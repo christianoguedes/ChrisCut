@@ -23,6 +23,9 @@ import type {
   RenderDefaults,
   RenderRequest,
   RemotionStatus,
+  TranscribeEngine,
+  TranscribeEngines,
+  WhisperModelStatus,
 } from "../../src/server/types.js";
 import type { TranscriptBundle } from "../../src/core/transcript.js";
 import { t } from "../../src/i18n/index.js";
@@ -98,7 +101,7 @@ export const api = {
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "animationPreview" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale" | "captionFont" | "captionStyle">> & { apiKey?: string | null }) =>
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "animationPreview" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale" | "captionFont" | "captionStyle" | "transcribeEngine">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
   /** Keeps the key of the ELEVENLABS_API_KEY variable. */
@@ -115,7 +118,13 @@ export const api = {
     if (!r.ok) throw new Error((data as ApiError).error || `HTTP ${r.status}`);
     return data as TranscriptBundle;
   },
-  transcribe: (assetId: string, o: { force?: boolean; language?: string } = {}) => req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}`, o),
+  transcribe: (assetId: string, o: { force?: boolean; language?: string; engine?: TranscribeEngine } = {}) => req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}`, o),
+  /** Which transcription engines can work right now (ElevenLabs key saved, Whisper model downloaded). */
+  transcribeEngines: () => req<TranscribeEngines>("GET", "/api/transcribe/engines"),
+  whisper: () => req<WhisperModelStatus>("GET", "/api/settings/whisper"),
+  whisperDownload: () => req<WhisperModelStatus>("POST", "/api/settings/whisper/download", {}),
+  whisperCancel: () => req<WhisperModelStatus>("DELETE", "/api/settings/whisper/download"),
+  whisperRemove: () => req<WhisperModelStatus>("DELETE", "/api/settings/whisper"),
   analyzeTranscript: (assetId: string, instructions?: string) =>
     req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
   checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),

@@ -67,6 +67,8 @@ export const SettingsSchema = z.object({
   claudeModels: z.array(z.string()).optional(),
   /** Last model chosen for each ACP agent (ids as the agent reports them). */
   agentModels: z.record(z.string(), z.string()).default({}),
+  /** Transcription engine used when the person does not choose one: ElevenLabs (online) or Whisper on this computer. */
+  transcribeEngine: z.enum(["elevenlabs", "local"]).default("elevenlabs"),
   /** Language of the app: "auto" follows the system's. */
   locale: z.enum(["auto", "en-US", "pt-BR", "es", "zh-CN"]).default("auto"),
   /** Animations in the preview: live while their video is prepared, or wait for the video (slow computers). */

@@ -55,7 +55,7 @@
 | Background music from public catalogs (Kevin MacLeod, Openverse): search, listen first, download only the chosen one, automatic credit | ✅ |
 | `snapshot` (image of a frame) and range render (`--from/--to`, or the I/O marks) | ✅ |
 | Animated word-by-word subtitles in 7 styles, made with HyperFrames; the preview shows the real composition | ✅ |
-| Transcription with ElevenLabs (a list of keys with automatic rotation) and automatic cuts suggested by the AI, approved in a diff screen | ✅ |
+| Transcription with ElevenLabs (a list of keys with automatic rotation) or offline with Whisper on the computer (whisper.cpp; the model downloaded once in Settings), and automatic cuts suggested by the AI, approved in a diff screen | ✅ |
 | Edit by text (Script tab): the whole timeline as a document; delete, restore, move, copy and paste words to edit the video, with find and a cursor that follows the playhead; text and timeline always in step | ✅ |
 | Export project: choose what to take, the whole files or only the parts used, as a folder or `.zip` | ✅ |
 | Google Drive: export the project to a Drive folder and open a project (folder or `.zip`) from there, with OAuth sign-in | ✅ |

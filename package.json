@@ -30,7 +30,8 @@
     "libs:build": "node scripts/animation-libs.mjs",
     "libs:check": "node scripts/animation-libs.mjs --check",
     "deepfilter": "node scripts/get-deepfilter.mjs",
-    "installer:slides": "tsx scripts/installer-slides.ts"
+    "installer:slides": "tsx scripts/installer-slides.ts",
+    "whisper": "node scripts/get-whisper.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.13.2",
@@ -143,6 +144,15 @@
           ]
         },
         {
+          "from": "vendor/whisper",
+          "to": "whisper",
+          "filter": [
+            "whisper-cli.exe",
+            "*.dll",
+            "LICENSE*"
+          ]
+        },
+        {
           "from": "build/file-icon.ico",
           "to": "file-icon.ico"
         }
@@ -209,6 +219,14 @@
           "to": "deep-filter",
           "filter": [
             "deep-filter",
+            "LICENSE*"
+          ]
+        },
+        {
+          "from": "vendor/whisper",
+          "to": "whisper",
+          "filter": [
+            "whisper-cli",
             "LICENSE*"
           ]
         }

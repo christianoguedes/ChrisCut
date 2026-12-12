@@ -5,6 +5,7 @@
  *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | {fromEnv: true} | DELETE /api/settings/elevenlabs-keys/:id
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
+ *   (the local transcription model's routes, /api/settings/whisper…, are in whisper.ts)
  *
  * Keys go in, never come back: the view only says where a key comes from
  * and its last characters.
@@ -76,6 +77,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       efforts: CHAT_EFFORTS,
       elevenLabsKeys: settings.elevenLabsSummary(),
       elevenLabsEnv: !!env.ELEVENLABS_API_KEY,
+      transcribeEngine: v.transcribeEngine,
       settingsFile: settings.file,
       version: APP_VERSION,
       desktop: !!o.desktop,
@@ -126,6 +128,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.agent === "string") patch.agent = b.agent as SettingsPatch["agent"];
       if (typeof b.onboarded === "boolean") patch.onboarded = b.onboarded;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
+      if (b.transcribeEngine === "elevenlabs" || b.transcribeEngine === "local") patch.transcribeEngine = b.transcribeEngine;
       if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();
       if (b.captionStyle !== undefined) {
         const cs = b.captionStyle as { ref?: unknown; style?: unknown } | null;

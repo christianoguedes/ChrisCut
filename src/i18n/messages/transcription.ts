@@ -10,8 +10,6 @@ export default {
   "transcription.insertError2": { en: "Could not insert: {message}", pt: "Não foi possível inserir: {message}", es: "No se pudo insertar: {message}", zh: "无法插入：{message}" },
   "transcription.title": { en: "Transcription — {name}", pt: "Transcrição — {name}", es: "Transcripción — {name}", zh: "转录 — {name}" },
   "transcription.elKeys": { en: "ElevenLabs keys…", pt: "Chaves do ElevenLabs…", es: "Claves de ElevenLabs…", zh: "ElevenLabs 密钥…" },
-  "transcription.needKey": { en: "To transcribe, add an ElevenLabs key in Settings.", pt: "Para transcrever, adicione uma chave do ElevenLabs nas Configurações.", es: "Para transcribir, agrega una clave de ElevenLabs en Configuración.", zh: "要进行转录，请在“设置”中添加 ElevenLabs 密钥。" },
-  "transcription.needKey2": { en: "You can add several: if one runs out of credit, the app moves to the next.", pt: "Você pode cadastrar várias: se uma ficar sem crédito, o app passa para a próxima.", es: "Puedes registrar varias: si una se queda sin crédito, la app pasa a la siguiente.", zh: "可以添加多个：某个额度用完时，应用会切换到下一个。" },
   "transcription.openSettings": { en: "Open Settings › Transcription", pt: "Abrir Configurações › Transcrição", es: "Abrir Configuración › Transcripción", zh: "打开 设置 › 转录" },
   "transcription.queued": { en: "Queued", pt: "Na fila", es: "En cola", zh: "排队中" },
   "transcription.progress": { en: "{pct}% · the transcription runs on the server; you can close this screen and come back later.", pt: "{pct}% · a transcrição roda no servidor; pode fechar esta tela e voltar depois.", es: "{pct}% · la transcripción se ejecuta en el servidor; puedes cerrar esta pantalla y volver después.", zh: "{pct}% · 转录在服务器上进行；你可以关闭此界面，稍后再回来。" },

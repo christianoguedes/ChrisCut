@@ -3,7 +3,8 @@
  * AI assistants (download, sign-in, keys, the chat's default; see
  * agents-panel.ts), Claude's default model and effort, the agent's memories (global and of this project), the
  * recursos folder, the preview quality, the graphics card or processor for
- * video encoding, and the ElevenLabs keys used to transcribe videos.
+ * video encoding, and transcription: the ElevenLabs keys, the local Whisper
+ * model (whisper-panel.ts) and the default engine.
  *
  * Layout: a navigation column (General, Performance, AI assistants, Memories,
  * Transcription, Google Drive, About) beside one scrolling page of sections;
@@ -19,6 +20,7 @@ import { h } from "./dom.js";
 import { driveSettingsSection } from "./drive.js";
 import { openAbout } from "./about.js";
 import { remotionPanel } from "./remotion-panel.js";
+import { whisperPanel } from "./whisper-panel.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
 import { secretField } from "./secret-field.js";
 
@@ -32,6 +34,8 @@ export function settingsMemoryChanged(): void {
 export interface SettingsOptions {
   /** Scrolls to a section when the dialog opens. */
   section?: "transcricao" | "desempenho" | "drive" | "assistentes" | "remotion";
+  /** Called when the dialog closes (e.g. to try a transcription again). */
+  onClose?: () => void;
 }
 
 export async function openSettings(
@@ -254,7 +258,13 @@ export async function openSettings(
     if (e.key === "Enter") elAdd.click();
   });
   showEleven();
-  const elHead = h("h3", { id: "set-transcricao" }, t("settings.elWhat"));
+  const elHead = h("h3", { id: "set-transcricao" }, t("settings.transcription"));
+  // The local engine (Whisper): the model, downloaded on demand, and the default engine.
+  const whisper = whisperPanel({
+    settings: () => s,
+    saveEngine: (engine) => savePref({ transcribeEngine: engine }, t("whisper.defaultEngine")),
+    message: (text, kind) => showStatus(text, kind ?? ""),
+  });
 
   // ---- Performance: graphics card or processor
   const accelBox = h("div", { class: "set-choices", role: "radiogroup", "aria-label": t("settings.encodeWith") });
@@ -384,7 +394,8 @@ export async function openSettings(
         h("a", { href: ELEVEN_HELP, target: "_blank", rel: "noreferrer" }, "elevenlabs.io"),
         t("settings.transcriptionLead2"),
       ],
-      group(elList, h("div", { class: "set-field set-eleven-add" }, secretField(elKey), elLabel, elAdd)),
+      group(h("div", { class: "set-label" }, "ElevenLabs"), elList, h("div", { class: "set-field set-eleven-add" }, secretField(elKey), elLabel, elAdd)),
+      whisper.el,
     ),
     section("remotion", "motion", t("remotion.section"), title(t("remotion.section"), "set-remotion"), [t("remotion.sectionLead")], remotion.el),
     section("drive", "cloudDown", "Google Drive", title("Google Drive", "set-drive"), null, group(driveSettingsSection(showStatus))),
@@ -452,8 +463,10 @@ export async function openSettings(
   dlg.addEventListener("close", () => {
     agents.dispose();
     remotion.dispose();
+    whisper.dispose();
     memoryListener = null;
     dlg.remove();
+    opts.onClose?.();
   });
   document.body.appendChild(dlg);
   dlg.showModal();

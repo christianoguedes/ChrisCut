@@ -1,5 +1,5 @@
 /**
- * Transcription UI: the ElevenLabs keys in Configurações, the library's
+ * Transcription UI: the ElevenLabs keys in Configurações, the engine choice, the library's
  * "📝" action and the transcription screen (diff of what was said × clean
  * text, cuts, pause rule, insertion on the timeline). The server's
  * transcription routes are mocked with page.route: these tests never call
@@ -119,6 +119,8 @@ async function mockRoutes(p: Page): Promise<void> {
     }
     return route.fallback();
   });
+  // Engines: ElevenLabs is ready once a key was added (the local model is not downloaded).
+  await p.route("**/api/transcribe/engines", (route) => json(route, { elevenlabs: keys.length > 0, local: false, default: "elevenlabs", localModel: false, localBinary: true }));
   // Transcripts: "bruto" has one, the others do not.
   await p.route("**/api/transcripts**", async (route) => {
     const req = route.request();
@@ -170,8 +172,8 @@ describe("ElevenLabs keys and starting a transcription", () => {
 
     const set = page.locator("dialog.settings");
     await set.waitFor();
-    expect(await set.locator("#set-transcricao").textContent()).toBe(t("settings.elWhat"));
-    expect(await set.textContent()).toContain("The keys are tried in order; if one runs out of credit, the app moves to the next.");
+    expect(await set.locator("#set-transcricao").textContent()).toBe(t("settings.transcription"));
+    expect(await set.textContent()).toContain("keys are tried in order; if one runs out of credit, the app moves to the next.");
     expect(await set.locator(".set-eleven-empty").count()).toBe(1);
 
     const keyInput = set.locator('.set-eleven-add input[type="password"]');
@@ -203,10 +205,13 @@ describe("ElevenLabs keys and starting a transcription", () => {
     await expect.poll(() => set.locator(".set-eleven-key").count()).toBe(1);
     expect(keys.map((k) => k.hint)).toEqual(["…1111"]);
 
-    // Closing settings goes back to the screen, which now starts the transcription.
+    // Closing settings goes back to the screen: ElevenLabs is ready and chosen, Whisper is not.
     await set.locator("header .ib[aria-label=Close]").click();
+    await dlg.locator(".te-card.on[data-engine=elevenlabs]").waitFor();
+    expect(await dlg.locator(".te-card[data-engine=local]").getAttribute("class")).toContain("off");
+    await dlg.getByRole("button", { name: t("whisper.go") }).click();
     await expect.poll(() => started.length).toBe(1);
-    expect(started[0]).toEqual({ assetId: "broll", body: { force: false } });
+    expect(started[0]).toEqual({ assetId: "broll", body: { force: false, engine: "elevenlabs" } });
     await expect.poll(() => dlg.locator(".tr-stage").textContent()).toBe("Extraindo o áudio");
 
     // Progress arrives through the job events.

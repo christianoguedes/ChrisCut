@@ -27,6 +27,7 @@ import exportSrvMsgs from "./exportSrv.js";
 import analysisMsgs from "./analysis.js";
 import elevenMsgs from "./eleven.js";
 import voiceMsgs from "./voice.js";
+import whisperMsgs from "./whisper.js";
 import cutoutMsgs from "./cutout.js";
 import scriptMsgs from "./script.js";
 import transcribeSrvMsgs from "./transcribeSrv.js";
@@ -92,6 +93,7 @@ export const MESSAGES = {
   ...analysisMsgs,
   ...elevenMsgs,
   ...voiceMsgs,
+  ...whisperMsgs,
   ...cutoutMsgs,
   ...scriptMsgs,
   ...transcribeSrvMsgs,

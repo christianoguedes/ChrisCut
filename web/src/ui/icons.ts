@@ -118,6 +118,8 @@ const PATHS: Record<string, string> = {
   fadeOut: `<path d="M20 18.5 4 5.5v13Z"/>`,
   motion: `<circle cx="15" cy="12" r="5"/><path d="M3.5 9h4.5M2.5 12h5.5M3.5 15h4.5"/>`,
   refresh: `<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>`,
+  cloud: `<path d="M7.5 18.5a4.5 4.5 0 0 1-.9-8.9A5.6 5.6 0 0 1 17.4 10a4.25 4.25 0 0 1-.4 8.5Z"/>`,
+  laptop: `<rect x="5" y="5.5" width="14" height="9.5" rx="1.5"/><path d="M3 18.5h18"/>`,
   download: `<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 19.5h15"/>`,
   upload: `<path d="M12 15.5v-11M7.5 9 12 4.5 16.5 9"/><path d="M4.5 19.5h15"/>`,
   dot: `<circle cx="12" cy="12" r="3" fill="currentColor"/>`,

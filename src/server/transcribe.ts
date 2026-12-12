@@ -1,18 +1,23 @@
 /**
  * Transcription of library videos and the suggested cuts.
  *
- * A "transcribe" job: extracts the audio (ffmpeg, 16 kHz mono AAC, small
- * upload) → ElevenLabs Scribe with key failover (elevenlabs.ts) → Claude's
- * analysis (transcript-analysis.ts). The result is stored per asset in
+ * A "transcribe" job, with one of two engines:
+ *   - "elevenlabs": extracts the audio (ffmpeg, 16 kHz mono AAC, small
+ *     upload) → ElevenLabs Scribe with key failover (elevenlabs.ts);
+ *   - "local": ffmpeg → 16 kHz mono WAV → whisper.cpp on this computer
+ *     (whisper.ts; the model is downloaded in Settings), offline;
+ * then Claude's analysis (transcript-analysis.ts). The result is stored per asset in
  * <project>/.chris-cache/transcricoes/<assetId>.json as a TranscriptBundle;
  * the media file's content key (path, size, mtime) is saved with it, so a
- * changed file is transcribed again. Every store emits
+ * changed file is transcribed again. The engine is stored too
+ * (`transcript.engine`): asking for the other engine transcribes again. Every store emits
  * ServerEvent {type: "transcript", assetId}.
  *
  * HTTP API (registered by registerTranscriptRoutes):
  *   GET  /api/transcripts                       [{assetId, hasAnalysis, createdAt}]
  *   GET  /api/transcripts/:assetId              TranscriptBundle | 404
- *   POST /api/transcripts/:assetId {force?, language?}   → JobSummary
+ *   POST /api/transcripts/:assetId {force?, language?, engine?}   → JobSummary
+ *   GET  /api/transcribe/engines                TranscribeEngines (what can transcribe now)
  *   POST /api/transcripts/:assetId/analyze {instructions?} → JobSummary
  */
 import { localizedPath } from "./localized-paths.js";
@@ -32,7 +37,8 @@ import { noKeysMessage, scribe, withKeyFailover, type ElevenFetch } from "./elev
 import type { Job, JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
 import { analyzeTranscript } from "./transcript-analysis.js";
-import type { JobSummary, ServerEvent } from "./types.js";
+import type { JobSummary, ServerEvent, TranscribeEngine, TranscribeEngines } from "./types.js";
+import { whisperModelId, whisperPath, whisperTranscribe, type WhisperModel } from "./whisper.js";
 import { t } from "../i18n/index.js";
 
 /** `.chris-cache/<transcripts>`: named in the app's language, found in any (src/core/folder-names.ts). */
@@ -45,6 +51,8 @@ export interface TranscriptHost {
   settings: UserSettings;
   jobs: JobQueue;
   fetch: ElevenFetch;
+  /** The local engine's model (downloaded on demand). */
+  whisper: WhisperModel;
   agent: { query?: AgentQuery; executable?: () => string | undefined; env?: () => Record<string, string> };
   emit(ev: ServerEvent): void;
 }
@@ -149,20 +157,50 @@ export class Transcripts {
     return info;
   }
 
+  /** Which engines can transcribe right now. */
+  engines(): TranscribeEngines {
+    const localModel = !!this.host.whisper.file();
+    const localBinary = !!whisperPath();
+    return {
+      elevenlabs: this.host.settings.elevenLabsKeys.length > 0,
+      local: localModel && localBinary,
+      default: this.host.settings.value.transcribeEngine,
+      localModel,
+      localBinary,
+    };
+  }
+
   /**
    * Transcribes (unless a valid transcript exists and !force) and analyses
    * (unless the stored transcript already has an analysis and !force).
+   * `engine` defaults to the one chosen in Settings (or the other one when only
+   * that one is ready); a stored transcript made
+   * by another engine is only reused when no engine is asked for.
    */
-  async start(assetId: string, o: { force?: boolean; language?: string } = {}): Promise<JobSummary> {
+  async start(assetId: string, o: { force?: boolean; language?: string; engine?: TranscribeEngine } = {}): Promise<JobSummary> {
     const info = this.checkMedia(assetId);
     const running = this.job(assetId);
     if (running) return running;
-    const cached = o.force ? null : await this.read(assetId);
-    if (!cached && !this.host.settings.elevenLabsKeys.length) throw new TranscriptError(400, noKeysMessage());
+    let engine = o.engine ?? this.host.settings.value.transcribeEngine;
+    if (!o.engine) {
+      // No engine asked for: the default, or the other one when only that one is ready.
+      const ready = this.engines();
+      const other: TranscribeEngine = engine === "local" ? "elevenlabs" : "local";
+      if (!ready[engine] && ready[other]) engine = other;
+    }
+    let cached = o.force ? null : await this.read(assetId);
+    if (cached && o.engine && (cached.transcript.engine ?? "elevenlabs") !== o.engine) cached = null;
+    if (!cached) {
+      if (engine === "elevenlabs" && !this.host.settings.elevenLabsKeys.length) throw new TranscriptError(400, noKeysMessage());
+      if (engine === "local") {
+        if (!whisperPath()) throw new TranscriptError(400, t("whisper.noBinary"));
+        if (!this.host.whisper.file()) throw new TranscriptError(400, t("whisper.noModel"));
+      }
+    }
     const job = this.host.jobs.add("transcribe", this.label(assetId), async ({ progress, signal }) => {
       let bundle = cached;
       if (!bundle) {
-        const transcript = await this.transcribe(assetId, info, o.language, progress, signal);
+        const transcript = engine === "local" ? await this.transcribeLocal(assetId, info, o.language, progress, signal) : await this.transcribe(assetId, info, o.language, progress, signal);
         bundle = { transcript, analysis: null };
         await this.write(bundle);
       }
@@ -211,11 +249,47 @@ export class Transcripts {
         duration: info.duration,
         words: r.words,
         model: r.model,
+        engine: "elevenlabs",
         createdAt: new Date().toISOString(),
         contentKey: key,
       };
     } finally {
       await rm(audio, { force: true });
+    }
+  }
+
+  /** whisper.cpp on this computer: ffmpeg → 16 kHz mono WAV → whisper-cli (JSON with one segment per word). */
+  private async transcribeLocal(assetId: string, info: MediaInfo, language: string | undefined, progress: (f: number, stage?: string) => void, signal: AbortSignal): Promise<Transcript> {
+    const bin = whisperPath();
+    const model = this.host.whisper.file();
+    if (!bin) throw new Error(t("whisper.noBinary"));
+    if (!model) throw new Error(t("whisper.noModel"));
+    progress(0, t("transcribeSrv.stageAudio"));
+    const key = (await this.currentKey(assetId)) ?? mediaKey(info);
+    await mkdir(this.folder(), { recursive: true });
+    const base = path.join(this.folder(), `${assetId}.${process.pid}.whisper`);
+    const wav = `${base}.wav`;
+    try {
+      await runFfmpeg(["-i", info.path, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], {
+        signal,
+        totalSeconds: info.duration || undefined,
+        onProgress: (f) => progress(f * 0.1, t("transcribeSrv.stageAudio")),
+      });
+      progress(0.1, t("transcribeSrv.stageLocal"));
+      const r = await whisperTranscribe({ bin, model, wav, outBase: base, language, signal, onProgress: (f) => progress(0.1 + f * 0.5, t("transcribeSrv.stageLocal")) });
+      return {
+        assetId,
+        language: r.language,
+        duration: info.duration,
+        words: r.words,
+        model: whisperModelId(this.host.whisper.spec),
+        engine: "local",
+        createdAt: new Date().toISOString(),
+        contentKey: key,
+      };
+    } finally {
+      await rm(wav, { force: true });
+      await rm(`${base}.json`, { force: true });
     }
   }
 
@@ -246,6 +320,9 @@ export function registerTranscriptRoutes(app: Express, tt: Transcripts): void {
     });
   const lang = (v: unknown) => (typeof v === "string" && /^[a-zA-Z-]{2,8}$/.test(v.trim()) ? v.trim().toLowerCase() : undefined);
 
+  app.get("/api/transcribe/engines", (_req, res) => {
+    res.json(tt.engines());
+  });
   app.get(
     "/api/transcripts",
     wrap(async (_req, res) => {
@@ -263,7 +340,8 @@ export function registerTranscriptRoutes(app: Express, tt: Transcripts): void {
   app.post(
     "/api/transcripts/:assetId",
     wrap(async (req, res) => {
-      res.status(202).json(await tt.start(String(req.params.assetId), { force: req.body?.force === true, language: lang(req.body?.language) }));
+      const engine = req.body?.engine === "local" || req.body?.engine === "elevenlabs" ? (req.body.engine as TranscribeEngine) : undefined;
+      res.status(202).json(await tt.start(String(req.params.assetId), { force: req.body?.force === true, language: lang(req.body?.language), engine }));
     }),
   );
   app.post(

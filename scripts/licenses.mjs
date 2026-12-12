@@ -156,6 +156,16 @@ export function components(root = ROOT, packages = npmPackages(root)) {
     texts: [readText(path.join(root, "vendor", "deep-filter", "LICENSE-deep-filter.txt"))].filter(Boolean),
   });
   list.push({
+    name: "whisper.cpp (whisper-cli)",
+    version: "1.9.2",
+    license: "MIT",
+    url: "https://github.com/ggml-org/whisper.cpp",
+    note:
+      "Ships in the installers: the offline engine of transcription (Windows: the project's release build, with the redistributable Microsoft Visual C++ runtime DLLs next to it; Mac: built from the v1.9.2 source with Metal). " +
+      "The Whisper model (large-v3-turbo, q5_0; OpenAI, MIT license) is not in the app: the user downloads it in Settings › Transcription from https://huggingface.co/ggerganov/whisper.cpp.",
+    texts: [readText(path.join(root, "vendor", "whisper", "LICENSE-whisper.txt"))].filter(Boolean),
+  });
+  list.push({
     name: "MODNet (portrait matting model)",
     version: "modnet_photographic_portrait_matting.onnx",
     license: "Apache-2.0",

@@ -54,6 +54,20 @@ jobs:
         run: |
           & vendor\deep-filter\deep-filter.exe --version
           if ($LASTEXITCODE -ne 0) { throw "deep-filter does not run" }
+      # whisper.cpp's whisper-cli (offline transcription; the model is downloaded in Settings).
+      # Its DLLs need the Visual C++ runtime: ship it next to them (app-local), in case the PC lacks it.
+      - name: whisper.cpp for Windows (offline transcription)
+        shell: pwsh
+        run: |
+          npm run whisper -- win32-x64
+          if ($LASTEXITCODE -ne 0) { throw "get-whisper failed" }
+          foreach ($d in "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
+            Copy-Item "$env:SystemRoot\System32\$d" vendor\whisper\ -ErrorAction Stop
+          }
+          $out = & vendor\whisper\whisper-cli.exe --help 2>&1
+          $code = $LASTEXITCODE
+          $out | Select-Object -First 3
+          if ($code -ne 0) { throw "whisper-cli does not run" }
       - name: Check ffmpeg (HDR, subtitles, H.264)
         shell: pwsh
         run: |
@@ -89,6 +103,17 @@ jobs:
       # HyperFrames CLI (run here with the app's Electron as Node), the model and the skills are there.
       - name: Check the app's content
         run: node scripts/check-package.mjs release\win-unpacked\resources release\win-unpacked\ChrisCut.exe
+      - name: Check whisper-cli in the app (offline transcription)
+        shell: pwsh
+        run: |
+          $w = "release\win-unpacked\resources\whisper"
+          foreach ($f in "whisper-cli.exe", "whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-x64.dll", "vcruntime140.dll") {
+            if (-not (Test-Path "$w\$f")) { throw "$f is not in the app's whisper folder" }
+          }
+          $out = & "$w\whisper-cli.exe" --help 2>&1
+          $code = $LASTEXITCODE
+          $out | Select-Object -First 1
+          if ($code -ne 0) { throw "whisper-cli does not run in the app" }
       # The packaged app itself (code in app.asar): opens a project, renders with animated subtitles
       # (HyperFrames), removes a background (onnxruntime) and compiles Remotion (esbuild).
       - name: Headless Chrome for the HyperFrames animations
@@ -110,7 +135,7 @@ jobs:
     name: Mac app (Apple Silicon)
     # macos-15 (arm64) often failed to get a machine ("capacity constraints"); macos-14 is retired.
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -139,6 +164,19 @@ jobs:
           npm run deepfilter -- darwin-arm64
           vendor/deep-filter/deep-filter --version
           lipo -archs vendor/deep-filter/deep-filter | grep -q arm64 || { echo "::error::deep-filter is not arm64"; exit 1; }
+      # whisper.cpp publishes no Mac command line: built from the pinned tag with Metal (static, system frameworks only).
+      - name: whisper.cpp for Mac (offline transcription, Metal)
+        run: |
+          npm run whisper -- darwin-arm64
+          w=vendor/whisper/whisper-cli
+          fail() { echo "::error::$1"; exit 1; }
+          lipo -archs "$w" | grep -q arm64 || fail "whisper-cli is not arm64"
+          libs=$(otool -L "$w" | tail -n +2 | awk '{print $1}')
+          echo "$libs"
+          bad=$(grep -v -E '^(/usr/lib/|/System/Library/)' <<<"$libs" || true)
+          [ -z "$bad" ] || fail "whisper-cli depends on libraries outside the system: $bad"
+          "$w" --help 2>&1 | head -n 3
+          codesign --verify --verbose=2 "$w"
       - name: Check ffmpeg (HDR, subtitles, H.264, VP9, static)
         run: |
           ff=vendor/ffmpeg/ffmpeg
@@ -194,6 +232,8 @@ jobs:
           "$res/ffmpeg/ffmpeg" -hide_banner -version | head -n 1
           [ -x "$res/deep-filter/deep-filter" ] || fail "deep-filter is not in the app"
           "$res/deep-filter/deep-filter" --version
+          [ -x "$res/whisper/whisper-cli" ] || fail "whisper-cli is not in the app"
+          "$res/whisper/whisper-cli" --help 2>&1 | head -n 1
           # The code is in app.asar; what other programs open in app.asar.unpacked (scripts/asar-unpack.cjs).
           # No Remotion (license: the user installs it) and no assistant CLI; esbuild, the HyperFrames CLI
           # (run with the app's Electron as Node), the model, the skills and the licenses are there.

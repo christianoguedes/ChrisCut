@@ -37,13 +37,15 @@ export interface TranscriptWord {
 
 export interface Transcript {
   assetId: string;
-  /** ISO 639 code reported by ElevenLabs (e.g. "pt", "por"). */
+  /** ISO 639 code reported by the engine (e.g. "pt", "por"). */
   language: string;
   /** Media duration, seconds. */
   duration: number;
   words: TranscriptWord[];
-  /** ElevenLabs model id used (e.g. "scribe_v1"). */
+  /** Model id used (e.g. "scribe_v1", "whisper-large-v3-turbo-q5_0"). */
   model: string;
+  /** Engine that made it: ElevenLabs Scribe (online) or whisper.cpp on this computer. Absent: "elevenlabs" (older transcripts). */
+  engine?: "elevenlabs" | "local";
   createdAt: string;
   /** Content key of the media file (re-transcribe when the file changes). */
   contentKey?: string;

@@ -30,6 +30,7 @@ import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { openSettings } from "./settings.js";
+import { chooseEngine } from "./transcribe-engine.js";
 import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 
 export interface TranscriptionEnv {
@@ -348,10 +349,14 @@ export class TranscriptionScreen {
 
   private async start(force: boolean): Promise<void> {
     try {
-      const s = await api.settings();
-      if (!s.elevenLabsKeys?.length) return this.showNoKeys();
+      // The engine: ElevenLabs (online) or Whisper (local); with neither ready, a way to Settings.
+      const assetId = this.assetId;
+      const host = h("div", { class: "tr-engine" });
+      this.center(host);
+      const engine = await chooseEngine(host, await api.transcribeEngines(), { openSettings: () => this.openKeys() });
+      if (!engine || this.assetId !== assetId || !this.isOpen) return;
       this.showLoading(t("transcription.starting"));
-      const job = await api.transcribe(this.assetId, { force });
+      const job = await api.transcribe(this.assetId, { force, engine });
       this.jobs.set(this.assetId, job);
       if (this.isOpen) this.showJob(job);
     } catch (e) {
@@ -510,22 +515,11 @@ export class TranscriptionScreen {
     );
   }
 
-  private showNoKeys(): void {
-    this.center(
-      h("p", {}, t("transcription.needKey")),
-      h("p", { class: "hint" }, t("transcription.needKey2")),
-      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => this.openKeys() }, t("transcription.openSettings"))),
-    );
-  }
-
   private openKeys(): void {
     const assetId = this.assetId;
     this.close();
-    void openSettings(this.env.message, undefined, { section: "transcricao" }).then(() => {
-      // Reopen the screen when settings close, so the person can try again.
-      const dlg = document.querySelector<HTMLDialogElement>("dialog.settings");
-      dlg?.addEventListener("close", () => void this.open(assetId), { once: true });
-    });
+    // Reopen the screen when settings close, so the person can try again.
+    void openSettings(this.env.message, undefined, { section: "transcricao", onClose: () => void this.open(assetId) });
   }
 
   private showJob(job: JobSummary): void {

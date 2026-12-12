@@ -2,7 +2,7 @@
 
 [← Guide](README.md) · [README](../../README.md)
 
-In the library, the **📝** button of a video (or audio) transcribes it with **ElevenLabs** and has the AI read the speech. The **Transcript** screen opens, like a diff:
+In the library, the **📝** button of a video (or audio) transcribes it and has the AI read the speech. First choose the engine in one of two cards: **☁ Online · ElevenLabs** (very accurate, tags laughter and noises, uses your keys' credits) or **💻 Local · Whisper** (on your computer: offline and free, slower on older machines). The card of an engine that is not set up yet takes you to Settings; the choice is remembered. With neither set up, a warning and a button open **⚙ Settings → Transcription**. The **Transcript** screen opens, like a diff:
 
 - **On the left, "What was said"**: everything exactly as spoken, with hesitations, repeated sentences, sounds ("(laughs)", coughs) and pauses ("⏸ 3.2 s"). What the AI suggests cutting shows **struck through**, with the reason (mistake, repetition, hesitation, sound, pause, off-topic). Click a cut to toggle it; uncertain suggestions come off (dashed underline). Drag over words (or Shift + click) and press **X** to cut a range yourself.
 - **On the right, "Final text"**: the clean text, with punctuation, only what stays. It updates as the cuts change.
@@ -30,4 +30,6 @@ The **Script** tab, on the left next to Media, Resources and Music, shows everyt
 
 The chat assistant can do this too ("transcribe the raw footage and suggest cuts"), but it always asks for your approval before inserting. Transcripts are kept in `.chris-cache/transcripts/` (named in the app's language) in the project folder; transcribing the same file again costs no credits unless you ask.
 
-**ElevenLabs keys:** in **⚙ Settings → Transcription (ElevenLabs)**, add one or more keys (create them at elevenlabs.io → API Keys). They are tried in order: if one runs out of credit, is refused or hits its limit, the app moves to the next and marks the error in the list. **Test** shows the remaining credits. Keys stay on your computer (encrypted in the app) and never come back to the screen.
+**ElevenLabs keys:** in **⚙ Settings → Transcription**, add one or more keys (create them at elevenlabs.io → API Keys). They are tried in order: if one runs out of credit, is refused or hits its limit, the app moves to the next and marks the error in the list. **Test** shows the remaining credits. Keys stay on your computer (encrypted in the app) and never come back to the screen.
+
+**Local transcription (Whisper):** in **⚙ Settings → Transcription**, the **Local model** line downloads OpenAI's Whisper (large-v3-turbo, about 550 MB, once) with the ⬇ button; ⏸ pauses the download (it resumes where it stopped) and 🗑 removes the model. Once it is downloaded, transcription works with no internet and no credits, on your computer (Apple Silicon Macs use the graphics chip). The words come with their timings like ElevenLabs', so the animated subtitles work the same; sounds such as laughter are not always tagged. **Default engine** chooses which card starts selected. The engine itself (whisper.cpp) comes with the app.

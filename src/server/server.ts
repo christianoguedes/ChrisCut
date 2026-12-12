@@ -90,6 +90,7 @@ import { EDITING_TTL_MS, IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem
 import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
+import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
 import { SpeechIndex } from "./speech.js";
@@ -155,6 +156,8 @@ export interface ServerOptions {
   settings?: UserSettings;
   /** Replaces fetch for ElevenLabs (tests: a fake API; never the real one). */
   elevenLabsFetch?: ElevenFetch;
+  /** Local transcription model: overrides for tests (fake model server, small fake model; never the real one). */
+  whisper?: Partial<WhisperModelOptions>;
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -1315,6 +1318,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   // ---------- transcription and automatic cuts ----------
 
+  // The local engine's model, downloaded on demand into the settings folder (Settings › Transcription).
+  const whisperModel = new WhisperModel({ dir: path.join(path.dirname(settings.file), "whisper"), ...opts.whisper });
+  registerWhisperRoutes(app, whisperModel);
   const transcripts = new Transcripts({
     dir: () => lp.dir,
     project: () => lp.project,
@@ -1322,6 +1328,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     settings,
     jobs,
     fetch: elevenFetch,
+    whisper: whisperModel,
     agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
     emit: (ev) => {
       broadcast(ev);

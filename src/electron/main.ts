@@ -36,7 +36,7 @@ const ICON = path.join(APP_ROOT, "build", process.platform === "win32" ? "icon.i
 const STATE_FILE = path.join(defaultSettingsDir(), "desktop.json");
 const MAX_RECENT = 10;
 
-// ffmpeg and deep-filter ("Improve voice") shipped with the installer.
+// ffmpeg, deep-filter ("Improve voice") and whisper-cli (offline transcription) shipped with the installer.
 {
   const exe = process.platform === "win32" ? ".exe" : "";
   const dir = path.join(process.resourcesPath ?? "", "ffmpeg");
@@ -46,6 +46,9 @@ const MAX_RECENT = 10;
   }
   const df = path.join(process.resourcesPath ?? "", "deep-filter", `deep-filter${exe}`);
   if (!process.env.CHRIS_DEEPFILTER && existsSync(df)) process.env.CHRIS_DEEPFILTER = df;
+  // whisper-cli: the offline transcription engine (its model is downloaded in Settings).
+  const wh = path.join(process.resourcesPath ?? "", "whisper", `whisper-cli${exe}`);
+  if (!process.env.CHRIS_WHISPER && existsSync(wh)) process.env.CHRIS_WHISPER = wh;
 }
 
 // macOS: an app opened from the Finder or the Dock gets a minimal PATH

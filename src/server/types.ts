@@ -411,10 +411,45 @@ export interface SettingsView {
   elevenLabsKeys: ElevenLabsKeySummary[];
   /** ELEVENLABS_API_KEY is set on this computer (offered in the setup). */
   elevenLabsEnv: boolean;
+  /** Transcription engine used when the person does not choose one. */
+  transcribeEngine: TranscribeEngine;
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */
   desktop: boolean;
+}
+
+/** Transcription engines: ElevenLabs Scribe (online) or whisper.cpp on this computer (src/server/whisper.ts). */
+export type TranscribeEngine = "elevenlabs" | "local";
+
+/** GET /api/transcribe/engines: which engines can transcribe right now. */
+export interface TranscribeEngines {
+  /** At least one ElevenLabs key is saved. */
+  elevenlabs: boolean;
+  /** The Whisper model is downloaded and whisper-cli was found. */
+  local: boolean;
+  /** The engine chosen in Settings. */
+  default: TranscribeEngine;
+  /** Parts of `local`: the model is downloaded / the binary was found. */
+  localModel: boolean;
+  localBinary: boolean;
+}
+
+/** GET /api/settings/whisper: the local transcription model (downloaded on demand). */
+export interface WhisperModelStatus {
+  /** e.g. "large-v3-turbo-q5_0". */
+  model: string;
+  installed: boolean;
+  /** Bytes: of the downloaded file, else the expected size. */
+  size: number;
+  /** whisper-cli was found (it ships with the app). */
+  binary: boolean;
+  /** A download is running. */
+  downloading?: { received: number; total: number };
+  /** Bytes of an interrupted download that the next one resumes from. */
+  partial?: number;
+  /** Why the last download failed. */
+  error?: string;
 }
 
 /** GET /api/about: "Sobre o ChrisCut". */
