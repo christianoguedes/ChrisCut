@@ -7,6 +7,7 @@
  * lives in the project file's folder, whatever the file is called.
  */
 import { applyCaptionPreset, defaultCaptionStyle, type CaptionPreset } from "./captions.js";
+import { writeCustomCaptionPreset } from "./caption-custom-file.js";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -158,6 +159,17 @@ export async function createProjectFolder(
   const p = newProject(title, aspect, 30, o);
   // A custom resolution: the nearest preset's layout, at the size asked for.
   if (o.size) p.format = { ...p.format, width: o.size.width, height: o.size.height };
+  // "My default" with a custom caption animation: its file goes into the new project.
+  if (o.captionStyle?.custom) {
+    try {
+      const custom = await writeCustomCaptionPreset(dir, o.captionStyle.custom);
+      const style = (p.subtitles as { style: Record<string, unknown> }).style;
+      style.custom = custom;
+      style.animation = "custom";
+    } catch {
+      /* an unusable preset: the project keeps the default animation */
+    }
+  }
   await saveProject(file, p);
   return { file, dir };
 }
@@ -171,6 +183,8 @@ export function newProject(name: string, aspect: Aspect = "9:16", fps = 30, o: {
     if (v === null) delete style[k];
     else style[k] = v;
   }
+  // A custom animation needs its file in the project (createProjectFolder writes it): until then, the default one.
+  if (style.animation === "custom") style.animation = defaultCaptionStyle(width, height).animation;
   return {
     $schema: "https://raw.githubusercontent.com/christianoguedes/chriscut/main/schema/project.schema.json",
     name,

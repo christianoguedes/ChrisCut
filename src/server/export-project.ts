@@ -49,6 +49,7 @@ import { toSrt } from "../core/srt.js";
 import { assertDriveReady, driveStagingDir, exportToDrive, sendDriveError, type DriveService } from "./google-drive.js";
 import type { JobQueue } from "./jobs.js";
 import { folderName } from "../core/folder-names.js";
+import { customCaptionFile } from "../core/caption-custom-file.js";
 import { localizedPath } from "./localized-paths.js";
 import type { JobSummary } from "./types.js";
 import { zipDirectory } from "./zip.js";
@@ -238,6 +239,12 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
     const text = toSrt(project.subtitles.items);
     candidates.push({ type: "text", group: "subtitles", dest, bytes: Buffer.byteLength(text), text });
     if (options.groups.subtitles) subtitlesSource = dest;
+  }
+  // The custom caption animation's file (subtitles.style.custom), at the same relative path.
+  const customCaption = project.subtitles.style.custom;
+  const customSrc = customCaption ? customCaptionFile(lp.dir, customCaption.path) : null;
+  if (customCaption && customSrc && existsSync(customSrc)) {
+    candidates.push({ type: "copy", group: "subtitles", src: customSrc, dest: customCaption.path, bytes: (await stat(customSrc)).size });
   }
   // Otherwise a relative `source` would point inside the exported folder: make it absolute.
   if (subtitlesSource === undefined && project.subtitles.source) subtitlesSource = path.resolve(lp.dir, project.subtitles.source);

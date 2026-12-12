@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { captionFontFaces, captionsHtml } from "../core/captions.js";
+import { readCustomCaption } from "../core/caption-custom-file.js";
 import { renderHyperframes, type HyperframesRenderOptions } from "../core/hyperframes.js";
 import { CACHE_DIR } from "../core/proxy.js";
 import type { Project } from "../schema/project.js";
@@ -49,7 +50,14 @@ export async function ensureCaptionsVideo(project: Project, o: CaptionsRenderOpt
     ? readdirSync(projFontsDir).filter((n) => /\.(ttf|otf|woff2?)$/i.test(n)).map((name) => ({ name, url: `fonts/${name}` }))
     : [];
   const faces = captionFontFaces(project.subtitles.style.fontFamily, "fonts/", projFonts);
-  const html = captionsHtml(project, { duration: o.duration, scale: o.scale, tarjas: o.tarjas, animate: o.animate, gsapUrl: "gsap.min.js", fonts: faces });
+  // A custom animation's code (checked, never run here): it runs in the captions page; unusable → still text.
+  let customCode: string | undefined;
+  if (project.subtitles.style.animation === "custom") {
+    const c = readCustomCaption(o.dir, project.subtitles.style.custom);
+    customCode = c.code;
+    if (c.error) o.onLine?.(`captions: ${c.error}`);
+  }
+  const html = captionsHtml(project, { duration: o.duration, scale: o.scale, tarjas: o.tarjas, animate: o.animate, gsapUrl: "gsap.min.js", fonts: faces, customCode });
   const h = createHash("sha1").update(html);
   for (const f of faces) {
     const src = fontSource(f.url, projFontsDir);

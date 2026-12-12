@@ -350,6 +350,14 @@ export class ChatPanel {
     this.input.focus();
   }
 
+  /** Puts a prompt in the box (not sent: the person completes it) and focuses it, the caret at the end. */
+  prefill(text: string): void {
+    this.focus();
+    this.input.value = text;
+    this.autosize();
+    this.input.setSelectionRange(text.length, text.length);
+  }
+
   async load(): Promise<void> {
     try {
       // The server follows the screen the panel is in (after a reload, or another project).
@@ -680,6 +688,16 @@ function questionEl(item: Extract<ChatItem, { kind: "question" }>): HTMLElement 
 
 /** Puts a text back in the message box (set by the panel). */
 let reuseHook: ((text: string) => void) | null = null;
+
+let askHook: ((text: string) => void) | null = null;
+/** main.ts: how `askAssistant` reaches the chat panel (open it where it is, prefill, focus). */
+export function setAskAssistant(fn: (text: string) => void): void {
+  askHook = fn;
+}
+/** Opens the assistant with a prompt to complete (e.g. "Adjust the subtitle animation …: "). */
+export function askAssistant(text: string): void {
+  askHook?.(text);
+}
 
 /** Small actions on a message, shown on hover: copy it, and for the person's own, write it again. */
 function msgActions(text: string, mine: boolean): HTMLElement {

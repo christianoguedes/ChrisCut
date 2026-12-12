@@ -367,8 +367,31 @@ export const SubtitleStyleSchema = z
      * - caixa ("Caixa na palavra"): a `boxColor` box behind the word being said
      * - foco ("Palavra em foco"): the word being said grows (`emphasisScale`) in `highlightColor`
      * - cor ("Só cor"): the phrase stands still; only the word being said turns `highlightColor`
+     * - custom ("✦ <name> · AI"): made by the assistant, drawn by the code of `custom.path`
      */
-    animation: z.enum(["none", "palavra", "subir", "maquina", "negrito", "karaoke", "caixa", "foco", "cor"]).default("none"),
+    animation: z.enum(["none", "palavra", "subir", "maquina", "negrito", "karaoke", "caixa", "foco", "cor", "custom"]).default("none"),
+    /**
+     * A caption animation made by the assistant (used when `animation` is
+     * "custom"; kept when another animation is chosen, so it can be chosen
+     * again). `path`: a plain-JS file in the project's
+     * `<animations>/<captions>/` folder declaring `function draw(w, u)` (see
+     * src/core/caption-custom.ts); `colors`: the colors it declares (id →
+     * label shown in the inspector, value); `letters`: the words are split in
+     * letters (the code may type them).
+     */
+    custom: z
+      .object({
+        name: z.string().min(1).max(40),
+        path: z
+          .string()
+          .min(1)
+          .max(260)
+          .refine((p) => !/^([a-z]+:|[\\/])/i.test(p) && !p.split(/[\\/]/).some((s) => s === ".." || s === "") && /\.js$/i.test(p), "a .js file inside the project folder (relative path)"),
+        colors: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,23}$/), z.object({ label: z.string().min(1).max(40), value: hexColor })).optional(),
+        letters: z.boolean().optional(),
+      })
+      .optional()
+      .describe("Custom caption animation made by the assistant (animation \"custom\"): name, file (relative to the project) with function draw(w, u), declared colors"),
     highlightColor: hexColor.default("#FC831E"),
     /** "caixa": color of the box behind the word being said. */
     boxColor: hexColor.default("#FC831E"),

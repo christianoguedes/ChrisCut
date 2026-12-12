@@ -20,7 +20,7 @@ import { frameSize, isAnimationAsset, resolveKeyColor, type Project } from "../.
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { Compositor, type DrawItem } from "./compositor.js";
 import { SoundPool } from "./sound-pool.js";
-import { SubtitleLayer } from "./subtitles.js";
+import { SubtitleLayer, setCustomCaptionState } from "./subtitles.js";
 import { LOOKAHEAD, VideoPool } from "./video-pool.js";
 import { htmlInCanvasForm, LiveLayer, type LiveClip } from "./live-layer.js";
 import { reportActivity } from "../activity.js";
@@ -149,6 +149,7 @@ export class PreviewEngine {
       this.timeline = null;
       this.emit("error", (e as Error).message);
     }
+    setCustomCaptionState(s.captionAnimation);
     this.subs.setFonts((s as { fonts?: string[] }).fonts ?? []);
     this.subs.setProject(s.project, this.timeline);
     this.preloadImages();

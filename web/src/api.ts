@@ -1,5 +1,5 @@
 /** Talks to the local server (HTTP + WebSocket). */
-import type { ProjectInput } from "../../src/schema/project.js";
+import type { ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -97,6 +97,9 @@ export const api = {
   catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
   catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
   openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
+  /** Writes a custom caption animation's file into the project; the value for subtitles.style.custom comes back. */
+  writeCaptionAnimation: (b: { name: string; code?: string; colors?: Record<string, { label: string; value: string }>; letters?: boolean }) =>
+    req<{ custom: NonNullable<SubtitleStyle["custom"]> }>("POST", "/api/caption-animation", b),
   settings: () => req<SettingsView>("GET", "/api/settings"),
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),

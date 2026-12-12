@@ -9,6 +9,7 @@
  *   GET  /api/project                     { file, project, timeline, media }
  *   PUT  /api/project                     replace the whole project (validated, saved)
  *   POST /api/project/open   {file}       open another project (.chris, legacy project.json, or its folder)
+ *   POST /api/caption-animation {name, code?, colors?, letters?}   write a custom caption animation's file → {custom} (the editor sets the style)
  *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
  *   POST /api/upload?name=   raw bytes    copy an uploaded file to <project>/media and import it
  *                                         (an animation script goes to <project>/<animations>/<name>/, checked first)
@@ -51,6 +52,7 @@
  *   WS   /api/events                      {type: "project"|"job", ...}
  */
 import { localizedPath } from "./localized-paths.js";
+import { customCaptionFile, CustomCaptionError, readCustomCaption, writeCustomCaption } from "../core/caption-custom-file.js";
 import { randomUUID } from "node:crypto";
 import { bundledAssetsDir, gsapFile } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -558,8 +560,44 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...(Object.keys(voice).length ? { voice } : {}),
       ...(Object.keys(cutout).length ? { cutout } : {}),
       ...speechIndex.snapshot(),
+      ...captionAnimationSnapshot(),
       fonts: fontUrls(),
     };
+  }
+
+  /**
+   * The custom caption animation's code for the preview (checked, never run
+   * here; it runs in the preview's captions page), and a watcher on its folder
+   * so an edit of the file shows at once.
+   */
+  let captionWatch: { dir: string; w: FSWatcher } | null = null;
+  function captionAnimationSnapshot(): Pick<ProjectSnapshot, "captionAnimation"> {
+    const st = lp.project.subtitles.style;
+    const file = st.custom ? customCaptionFile(lp.dir, st.custom.path) : null;
+    const dir = file ? path.dirname(file) : "";
+    if (captionWatch && captionWatch.dir !== dir) {
+      captionWatch.w.close();
+      captionWatch = null;
+    }
+    if (dir && !captionWatch && existsSync(dir)) {
+      try {
+        let timer: NodeJS.Timeout | undefined;
+        const w = watch(dir, () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => broadcast({ type: "project", reason: "caption-animation", snapshot: snapshot() }), 80);
+        });
+        w.on("error", () => {
+          w.close();
+          if (captionWatch?.w === w) captionWatch = null;
+        });
+        captionWatch = { dir, w };
+      } catch {
+        /* no watch here: the next snapshot still reads the file */
+      }
+    }
+    if (st.animation !== "custom") return {};
+    const r = readCustomCaption(lp.dir, st.custom);
+    return { captionAnimation: { ...(st.custom ? { path: st.custom.path } : {}), ...r } };
   }
 
   /** The project file on disk failed to load (the UI keeps the last valid version). */
@@ -813,6 +851,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       res.json(snapshot());
     }
   }
+
+  // A custom caption animation's file written into the project (the inspector's "apply my
+  // default"): only the file; the editor then sets the style itself (one undo step).
+  app.post(
+    "/api/caption-animation",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      try {
+        const custom = await writeCustomCaption(
+          lp.dir,
+          { name: String(b.name ?? ""), code: typeof b.code === "string" ? b.code : undefined, colors: b.colors as never, letters: b.letters === true },
+          lp.project.subtitles.style.custom,
+        );
+        res.json({ custom });
+      } catch (e) {
+        if (e instanceof CustomCaptionError) throw new HttpError(400, e.message);
+        throw e;
+      }
+    }),
+  );
 
   app.post(
     "/api/project/open",
@@ -1687,6 +1745,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(idleTimer);
       clearTimeout(hfWatchTimer);
       for (const w of hfWatchers.values()) w.close();
+      captionWatch?.w.close();
       driveSvc.auth.cancel();
       agentRoutes.close();
       chat.dispose();

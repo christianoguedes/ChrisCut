@@ -77,7 +77,19 @@ export const SettingsSchema = z.object({
   captionFont: z.string().min(1).max(200).optional(),
   /** "Save as my default" caption look (`CaptionPreset` of src/core/captions.ts): new projects start with it. */
   captionStyle: z
-    .object({ ref: z.number().positive(), style: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])) })
+    .object({
+      ref: z.number().positive(),
+      style: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+      /** A custom caption animation (animation "custom"), with its code: written into a project when applied. */
+      custom: z
+        .object({
+          name: z.string().min(1).max(40),
+          code: z.string().max(64 * 1024),
+          colors: z.record(z.string(), z.object({ label: z.string(), value: z.string() })).optional(),
+          letters: z.boolean().optional(),
+        })
+        .optional(),
+    })
     .optional(),
 });
 export type Settings = z.output<typeof SettingsSchema>;

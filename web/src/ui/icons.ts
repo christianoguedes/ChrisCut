@@ -93,6 +93,7 @@ const PATHS: Record<string, string> = {
   attach: `<path d="M19.5 11.5l-7.1 7.1a4.5 4.5 0 0 1-6.4-6.4l7.6-7.6a3 3 0 0 1 4.2 4.2l-7.4 7.4a1.5 1.5 0 0 1-2.1-2.1l6.8-6.8"/>`,
   send: `<path d="M12 19V5.5M6.5 11 12 5.5l5.5 5.5"/>`,
   history: `<path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4.5V9H8"/><path d="M12 7.5V12l3 2"/>`,
+  ask: `<path d="M5.5 5.5h13a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2H11l-4.5 3.5V17H5.5a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2Z"/><path d="M8 11.2h.01M12 11.2h.01M16 11.2h.01"/>`,
   newChat: `<path d="M12 20.5H6.5a3 3 0 0 1-3-3v-9a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3V12"/><path d="M18 15v6M15 18h6"/>`,
   laneHeight: `<rect x="4" y="4.5" width="16" height="6" rx="1.5"/><rect x="4" y="13.5" width="16" height="6" rx="1.5"/><path d="M7 7.5h6M7 16.5h4"/>`,
   info: `<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".6" fill="currentColor"/>`,

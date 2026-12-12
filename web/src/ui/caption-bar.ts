@@ -2,7 +2,9 @@
  * The caption look as a toolbar over the preview (the Text screen): font
  * (the computer's fonts too), size and letter spacing dragged in px, bold /
  * italic / capitals / shadow, color, the ready-made looks, one line / two lines / only the word being said, the animation and
- * its settings, and ☆ my default. Built from the shared helpers of
+ * its settings, and ☆ my default. With the project's custom animation (✦,
+ * made by the assistant) only font, size, color and its declared colors
+ * show, plus 💬 to ask the assistant for an adjustment. Built from the shared helpers of
  * caption-style.ts, so it is the same look as the inspector's. Dragging
  * updates the preview live (one undo step on release).
  */
@@ -11,7 +13,18 @@ import { frameSize } from "../../../src/schema/project.js";
 import { t } from "../../../src/i18n/index.js";
 import type { EditorStore } from "../state/store.js";
 import { fontInput } from "../system-fonts.js";
-import { captionAnimationChoices, captionDefaultButtons, captionLineControls, captionLookChips, captionParamControls, captionTextToggles } from "./caption-style.js";
+import {
+  askCaptionAdjustButton,
+  askNewCaptionAnimation,
+  captionAnimationChoices,
+  captionDefaultButtons,
+  captionLineControls,
+  captionLookChips,
+  captionParamControls,
+  captionTextToggles,
+  customStateMark,
+  isCustomCaption,
+} from "./caption-style.js";
 import { h } from "./dom.js";
 import { iconButton } from "./icons.js";
 import { scrubInput, type ScrubOptions } from "./inspector.js";
@@ -83,14 +96,29 @@ export class CaptionBar {
     const color = h("input", { type: "color", value: st.color.toLowerCase(), "data-tip": t("captionStyle.color"), class: "cap-color" });
     color.addEventListener("change", () => this.change({ color: color.value.toUpperCase() }));
     const spacing = this.scrub(st.letterSpacing ?? -0.5, (v) => ({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, tip: t("captionStyle.letterSpacingTip"), cls: "cs-spacing" });
+    // The project's custom animation (✦) and "+ ask the AI" are in the menu too.
+    const ASK = "__ask";
     const anim = h(
       "select",
-      { class: "cap-anim", "data-tip": captionAnimationChoices().find((a) => a.id === st.animation)?.hint ?? t("captionStyle.animation") },
-      ...captionAnimationChoices().map((a) => h("option", { value: a.id, selected: st.animation === a.id }, a.label)),
+      { class: "cap-anim", "data-tip": captionAnimationChoices(st).find((a) => a.id === st.animation)?.hint ?? t("captionStyle.animation") },
+      ...captionAnimationChoices(st).map((a) => h("option", { value: a.id, selected: st.animation === a.id }, a.label)),
+      h("option", { value: ASK }, `＋ ${t("captionCustom.askNew")}…`),
     );
-    anim.addEventListener("change", () => this.change({ animation: anim.value as SubtitleStyle["animation"] }));
+    anim.addEventListener("change", () => {
+      if (anim.value === ASK) {
+        anim.value = st.animation;
+        askNewCaptionAnimation();
+        return;
+      }
+      this.change({ animation: anim.value as SubtitleStyle["animation"] });
+    });
     const params = captionParamControls(st, this.change);
-    const more = params.length ? iconButton("sliders", t("captionBar.animSettings"), (e) => this.popover(e.currentTarget as HTMLElement, params), { cls: "sm flat" }) : null;
+    const more = params.length ? iconButton("sliders", t("captionBar.animSettings"), (e) => this.popover(e.currentTarget as HTMLElement, params), { cls: "sm flat cap-anim-settings" }) : null;
+    if (isCustomCaption(st)) {
+      // Made by the assistant: only the basic adjustments; movement and lines are asked for.
+      this.root.replaceChildren(font, size, color, anim, customStateMark() ?? "", ...(more ? [more] : []), askCaptionAdjustButton(st), looks, captionDefaultButtons(st, frame, this.change, this.message));
+      return;
+    }
     this.root.replaceChildren(
       font,
       size,

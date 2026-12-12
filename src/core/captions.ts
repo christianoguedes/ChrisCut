@@ -19,6 +19,7 @@
  */
 import { frameSize, type Project, type SubtitleItem, type SubtitleStyle } from "../schema/project.js";
 import { t } from "../i18n/index.js";
+import { customCaptionColorValues, customCaptionScripts, type CustomCaptionPreset } from "./caption-custom.js";
 
 export const CAPTIONS_COMPOSITION = "main";
 /** Seconds a phrase stays after its last word. */
@@ -296,6 +297,12 @@ export interface CaptionsHtmlOptions {
   fonts: FontFace[];
   /** false: the phrases just appear and disappear, no motion (drafts and still frames, like the editor shows). Default true. */
   animate?: boolean;
+  /**
+   * The code of the custom animation (`subtitles.style.custom.path`, already
+   * checked by the caller), used when the animation is "custom": it runs in
+   * the page only. Missing: the captions stay still.
+   */
+  customCode?: string;
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -334,6 +341,8 @@ export function defaultCaptionStyle(width: number, height: number): Partial<Subt
 export interface CaptionPreset {
   ref: number;
   style: Partial<SubtitleStyle>;
+  /** A custom animation (animation "custom"): carried with its code, written into a project when the preset is applied there. */
+  custom?: CustomCaptionPreset;
 }
 
 const PRESET_KEYS = [
@@ -342,13 +351,23 @@ const PRESET_KEYS = [
 ] as const satisfies readonly (keyof SubtitleStyle)[];
 const PRESET_PX = ["fontSize", "outlineWidth", "letterSpacing"] as const;
 
-/** The preset of a style, for a frame size. */
-export function captionPreset(style: SubtitleStyle, width: number, height: number): CaptionPreset {
+/**
+ * The preset of a style, for a frame size. A custom animation goes with its
+ * code (`customCode`, the file's text); without the code it cannot travel, so
+ * the preset keeps the default animation instead.
+ */
+export function captionPreset(style: SubtitleStyle, width: number, height: number, customCode?: string): CaptionPreset {
   const out: Record<string, unknown> = {};
   for (const k of PRESET_KEYS) if (style[k] !== undefined) out[k] = style[k];
   // A look without a box keeps "no box" when applied.
   if (style.backgroundColor === undefined) out.backgroundColor = null;
-  return { ref: Math.min(width, height), style: out as Partial<SubtitleStyle> };
+  const preset: CaptionPreset = { ref: Math.min(width, height), style: out as Partial<SubtitleStyle> };
+  if (style.animation === "custom") {
+    if (style.custom && customCode) {
+      preset.custom = { name: style.custom.name, code: customCode, ...(style.custom.colors ? { colors: style.custom.colors } : {}), ...(style.custom.letters ? { letters: true } : {}) };
+    } else out.animation = "palavra";
+  }
+  return preset;
 }
 
 /** The style fields of a preset for a frame size (null fields: remove them). */
@@ -381,6 +400,9 @@ export interface CaptionRuntimeData {
   /** Most lines a timed phrase may take (1 or 2; 0 = no limit) and the box width (px): a phrase that would take more is scaled down to fit. */
   L?: number;
   mw?: number;
+  /** Custom animation: its declared colors (id → hex) and the font size (px × k), for its draw() and css(). */
+  cc?: Record<string, string>;
+  fs?: number;
   /** Phrases: when they disappear, static or not, and the [start, end] of each word. */
   groups: { e: number; s: boolean; w: [number, number][] }[];
 }
@@ -392,7 +414,7 @@ export interface CaptionRuntimeData {
  * (#<p>g<i>w<j>, letters .c) for the time t, from scratch (seeking works both
  * ways).
  */
-export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
+export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D, H) {
   function cl(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
   function back(x) { var c = 2.4, c3 = c + 1; x = x - 1; return 1 + c3 * x * x * x + c * x * x; }
   function out2(x) { return 1 - (1 - x) * (1 - x); }
@@ -408,10 +430,52 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
       el: doc.getElementById(D.p + "g" + i),
       ws: g.w.map(function (_, j) {
         var el = doc.getElementById(D.p + "g" + i + "w" + j);
-        return { el: el, cs: el ? el.querySelectorAll(".c") : [] };
+        return { el: el, cs: el ? el.querySelectorAll(".c") : [], tx: el ? el.textContent : "" };
       }),
     };
   });
+  // A custom animation (src/core/caption-custom.ts): its draw(w, u) gives each
+  // word's look; without it (not loaded, or it failed) the words stay still.
+  var X = D.a === "custom" && H && typeof H.draw === "function" ? H : null;
+  var CC = Object.freeze(Object.assign({}, D.cc || {}));
+  var U = Object.freeze({ clamp: cl, back: back, out: out2, mix: mix, rgba: rgba, lerp: function (a, b, m) { return a + (b - a) * m; } });
+  function num(v, d) { return typeof v === "number" && isFinite(v) ? v : d; }
+  function str(v) { return typeof v === "string" && v.length < 400 && !/url\s*\(/i.test(v) ? v : ""; }
+  function hook(i, j, t) {
+    var g = D.groups[i], x = G[i].ws[j], w0 = g.w[j][0], w1 = g.w[j][1];
+    var nxt = j + 1 < g.w.length ? g.w[j + 1][0] : g.e;
+    var r = X.draw({
+      t: t, start: w0, end: w1, next: nxt, current: t >= w0 && t < Math.max(nxt, w1),
+      index: j, count: g.w.length, text: x.tx, letters: x.cs.length || x.tx.length,
+      phrase: { index: i, start: g.w[0][0], end: g.e, count: g.w.length },
+      k: D.k, color: D.base, colors: CC,
+    }, U);
+    return r && typeof r === "object" ? r : {};
+  }
+  // Extra CSS of the custom animation (only the export's page has the #cx element).
+  var cx = doc.getElementById(D.p + "cx");
+  if (cx) {
+    var ct = "";
+    if (X && typeof X.css === "function") {
+      try { ct = String(X.css({ k: D.k, colors: CC, color: D.base, fontSize: D.fs || 0 }) || ""); } catch (e) { ct = ""; }
+      if (/@import|url\s*\(|<\//i.test(ct)) ct = "";
+    }
+    cx.textContent = ct;
+  }
+  // An error shows at once rather than mid-video: try the first phrases first.
+  if (X) {
+    try {
+      for (var pi = 0; pi < D.groups.length && pi < 4; pi++) {
+        var pg = D.groups[pi];
+        if (pg.s || !G[pi].el) continue;
+        for (var pj = 0; pj < pg.w.length; pj++) {
+          var a0 = pg.w[pj][0], a1 = pg.w[pj][1];
+          var ts = [a0 - 0.2, a0, (a0 + a1) / 2, a1, pg.e - 0.01];
+          for (var pq = 0; pq < ts.length; pq++) hook(pi, pj, ts[pq]);
+        }
+      }
+    } catch (e) { X = null; }
+  }
   // A new look over phrases already drawn: start from their markup.
   G.forEach(function (E) {
     if (!E.el) return;
@@ -469,8 +533,8 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
     // Measured with the real font only: before it loads, measure again next time.
     if (!doc.fonts || doc.fonts.status === "loaded") E.f = f;
   }
-  var Y = [], S = [];
-  return function draw(t) {
+  var Y = [], S = [], XO = [], R = [];
+  function frame(t) {
     for (var i = 0; i < D.groups.length; i++) {
       var g = D.groups[i], E = G[i];
       if (!E.el) continue;
@@ -484,13 +548,22 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
       var a = g.s ? "none" : D.a;
       for (var j = 0; j < g.w.length; j++) {
         var x = E.ws[j];
-        Y[j] = 0; S[j] = 1;
+        Y[j] = 0; S[j] = 1; XO[j] = 0; R[j] = 0;
         if (!x.el) continue;
         var w0 = g.w[j][0], w1 = g.w[j][1];
         var nxt = j + 1 < g.w.length ? g.w[j + 1][0] : g.e;
         var cur = t >= w0 && t < Math.max(nxt, w1);
-        var o = 1, y = 0, sc = 1, c = D.base, bg = "", fw = "", m, p, b;
-        if (a === "palavra") {
+        var o = 1, y = 0, sc = 1, c = D.base, bg = "", fw = "", sh = "", lf = 1, m, p, b;
+        if (a === "custom") {
+          if (X) {
+            var cr = hook(i, j, t);
+            o = cl(num(cr.opacity, 1)); y = num(cr.y, 0) * D.k; XO[j] = num(cr.x, 0) * D.k;
+            sc = Math.max(0, num(cr.scale, 1)); R[j] = num(cr.rotate, 0);
+            c = str(cr.color) || D.base; sh = str(cr.textShadow); bg = str(cr.backgroundColor);
+            var fwn = num(cr.fontWeight, 0); fw = fwn >= 100 && fwn <= 1000 ? String(Math.round(fwn)) : "";
+            lf = cl(num(cr.letters, 1));
+          }
+        } else if (a === "palavra") {
           p = cl((t - w0) / 0.18); b = p > 0 ? back(p) : 0;
           o = cl(b); y = 28 * D.k * (1 - b); sc = 0.8 + 0.2 * b;
           m = t < w0 ? 0 : t < Math.max(w1, w0 + 0.14) ? cl((t - w0) / 0.06) : cl(1 - (t - Math.max(w1, w0 + 0.14)) / 0.14);
@@ -515,14 +588,15 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
         Y[j] = y; S[j] = sc;
         set(x, "opacity", String(o));
         set(x, "color", c);
-        if (bg) set(x, "backgroundColor", bg);
+        if (bg || (x.v && x.v.backgroundColor)) set(x, "backgroundColor", bg);
+        if (sh || (x.v && x.v.textShadow)) set(x, "textShadow", sh);
         set(x, "fontWeight", fw);
         if (x.cs.length) {
           var n = x.cs.length, shown = n;
           if (a === "maquina") {
             var dur = Math.max(0.05, Math.min(w1 - w0, n * 0.055));
             shown = t < w0 ? 0 : Math.ceil(n * cl((t - w0) / dur));
-          }
+          } else if (a === "custom") shown = Math.round(n * lf);
           if (x.shown !== shown) {
             x.shown = shown;
             for (var q = 0; q < n; q++) x.cs[q].style.visibility = q < shown ? "visible" : "hidden";
@@ -546,8 +620,19 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
           }
           dx = D.al === "left" ? before + own / 2 : D.al === "right" ? -(after + own / 2) : (before - after) / 2;
         }
-        set(x, "transform", Y[j] || dx || S[j] !== 1 ? "translate(" + dx.toFixed(2) + "px," + Y[j].toFixed(2) + "px) scale(" + S[j].toFixed(4) + ")" : "");
+        dx += XO[j];
+        set(x, "transform", Y[j] || dx || S[j] !== 1 || R[j] ? "translate(" + dx.toFixed(2) + "px," + Y[j].toFixed(2) + "px) scale(" + S[j].toFixed(4) + ")" + (R[j] ? " rotate(" + R[j].toFixed(2) + "deg)" : "") : "");
       }
+    }
+  }
+  return function draw(t) {
+    try {
+      frame(t);
+    } catch (e) {
+      // The custom code failed: every phrase drawn again as still text, from now on.
+      if (!X) throw e;
+      X = null;
+      frame(t);
     }
   };
 }`;
@@ -568,6 +653,7 @@ export function captionRuntimeData(project: Project, groups: CaptionGroup[], k =
     al: s.align,
     L: s.lines === "two" ? 2 : 1,
     mw: r3((s.maxWidth ?? frameSize(project).width * 0.85) * k),
+    ...(s.animation === "custom" ? { cc: customCaptionColorValues(s.custom), fs: r3(s.fontSize * k) } : {}),
     groups: groups.map((g) => ({ e: r3(g.end), s: !!g.static, w: g.words.map((w) => [r3(w.start), r3(w.end)] as [number, number]) })),
   };
 }
@@ -575,7 +661,8 @@ export function captionRuntimeData(project: Project, groups: CaptionGroup[], k =
 /** Markup of the phrases (absolute blocks, ids for the runtime), shared by the composition and the editor. */
 export function captionBlocksHtml(project: Project, groups: CaptionGroup[], tarjas: { start: number; end: number }[], k = 1, prefix = ""): string {
   const H = Math.round(frameSize(project).height * k);
-  const letters = project.subtitles.style.animation === "maquina";
+  const st = project.subtitles.style;
+  const letters = st.animation === "maquina" || (st.animation === "custom" && !!st.custom?.letters);
   return groups
     .map((g, i) => {
       const p = captionPlacement(project, g, tarjas, k);
@@ -615,6 +702,7 @@ export function captionsHtmlParts(project: Project, o: CaptionsHtmlOptions, grou
   const data = captionRuntimeData(project, groups, k, "", o.animate ?? true);
   const cssText = captionCss(project, k);
   const dur = r3(Math.max(o.duration, 0.1));
+  const custom = project.subtitles.style.animation === "custom" && (o.animate ?? true) && o.customCode ? o.customCode : "";
   const faces = o.fonts
     .map((f) => `@font-face{font-family:"${css(f.family)}";src:url("${css(f.url)}");font-weight:${f.weight};font-style:${f.style};}`)
     .join("\n");
@@ -632,6 +720,7 @@ html,body{width:${W}px;height:${H}px;overflow:hidden;background:transparent}
 <style id="cc">
 ${CSS_SLOT}
 </style>
+${custom ? `<style id="cx"></style>\n${customCaptionScripts(custom)}` : ""}
 </head>
 <body>
 <div id="root" data-composition-id="${CAPTIONS_COMPOSITION}" data-start="0" data-duration="${dur}" data-width="${W}" data-height="${H}" data-fps="${project.format.fps}">
@@ -641,7 +730,7 @@ ${captionBlocksHtml(project, groups, tarjas, k)}
   ${CAPTION_RUNTIME}
   // The data drawn (window.__chrisCaptionData: what the page shows, also after a restyle).
   window.__chrisCaptionData=${DATA_SLOT};
-  var draw=chrisCaptions(document, window.__chrisCaptionData);
+  var draw=chrisCaptions(document, window.__chrisCaptionData, window.__chrisCaptionHook);
   // HyperFrames seeks the timeline frame by frame (without events): the
   // modifier runs on every render and draws the frame of that time.
   var clock={t:0};
@@ -651,7 +740,7 @@ ${captionBlocksHtml(project, groups, tarjas, k)}
   window.__timelines=window.__timelines||{};
   window.__timelines[${JSON.stringify(CAPTIONS_COMPOSITION)}]=tl;
   // The editor changes the look in place (same phrases, new CSS and data).
-  window.__chrisRestyle=function(c,d){document.getElementById("cc").textContent=c;window.__chrisCaptionData=d;draw=chrisCaptions(document,d);draw(clock.t);};
+  window.__chrisRestyle=function(c,d){document.getElementById("cc").textContent=c;window.__chrisCaptionData=d;draw=chrisCaptions(document,d,window.__chrisCaptionHook);draw(clock.t);};
 })();
 </script>
 </div>

@@ -77,7 +77,7 @@ describe("Agent Skills", () => {
     const fm = frontMatter(md);
     expect(fm.name).toBe("chriscut-subtitles");
     expect(fm.description.length).toBeLessThanOrEqual(1024);
-    for (const s of ["get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words", "revision", "ripple", "Ctrl+Z", "wordsPerGroup", "letterSpacing", "lines", "palavra", "my default", "references/style.md"]) expect(md).toContain(s);
+    for (const s of ["get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words", "revision", "ripple", "Ctrl+Z", "wordsPerGroup", "letterSpacing", "lines", "palavra", "my default", "references/style.md", "set_caption_animation", "references/custom-animation.md"]) expect(md).toContain(s);
     // Always visible (not an animation engine), and its reference reads through read_skill.
     const sk = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: false, remotion: false }) });
     expect((await sk.list()).map((s) => s.name)).toContain("chriscut-subtitles");

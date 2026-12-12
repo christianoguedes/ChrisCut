@@ -9,7 +9,11 @@
  */
 import { folderName } from "../../../src/core/folder-names.js";
 import {
+  askCaptionAdjustButton,
+  askNewCaptionAnimation,
   captionAnimationChoices,
+  customStateMark,
+  isCustomCaption,
   captionBoxControls,
   captionDefaultButtons,
   captionLineControls,
@@ -1073,20 +1077,31 @@ export class Inspector {
     alignSel.addEventListener("change", () => this.apply(setStyle({ align: alignSel.value as typeof st.align })));
     const change = (patch: Partial<typeof st>) => this.apply(setStyle(patch));
 
-    // The animation is chosen here too (not only in the transcription screen).
+    // The animation is chosen here too (not only in the transcription screen); the
+    // project's custom one (✦, made by the assistant) and "+ ask the AI" are in the menu.
+    const custom = isCustomCaption(st);
+    const ASK = "__ask";
     const animSel = h(
       "select",
-      { class: "insp-anim", "data-tip": captionAnimationChoices().find((a) => a.id === st.animation)?.hint ?? "" },
-      ...captionAnimationChoices().map((a) => h("option", { value: a.id, selected: st.animation === a.id }, a.label)),
+      { class: "insp-anim", "data-tip": captionAnimationChoices(st).find((a) => a.id === st.animation)?.hint ?? "" },
+      ...captionAnimationChoices(st).map((a) => h("option", { value: a.id, selected: st.animation === a.id }, a.label)),
+      h("option", { value: ASK }, `＋ ${t("captionCustom.askNew")}…`),
     );
-    animSel.addEventListener("change", () => change({ animation: animSel.value as typeof st.animation }));
+    animSel.addEventListener("change", () => {
+      if (animSel.value === ASK) {
+        animSel.value = st.animation;
+        askNewCaptionAnimation();
+        return;
+      }
+      change({ animation: animSel.value as typeof st.animation });
+    });
     const params = captionParamControls(st, change);
     const styleSection = this.section(
       [t("inspector.captionStyle"), t("inspector.captionStyleHint")],
       captionLookChips(st, frame, change),
-      h("div", { class: "f" }, h("span", {}, t("captionStyle.animation")), animSel),
+      h("div", { class: "f" }, h("span", {}, t("captionStyle.animation")), custom ? h("span", { class: "cs-custom-row" }, animSel, customStateMark(), askCaptionAdjustButton(st)) : animSel),
       ...params,
-      ...(st.animation !== "none"
+      ...(st.animation !== "none" && !custom
         ? captionLineControls(st, change, (v) =>
             this.scrub(v, (n) => setStyle({ wordsPerGroup: Math.min(12, Math.max(1, Math.round(n))) }), { min: 1, max: 12, perPx: 0.1, tip: t("captionStyle.wordsPerLine") }),
           )
@@ -1095,8 +1110,18 @@ export class Inspector {
     // ☆ save as my default / ↺ apply it: small icons on the section's title.
     styleSection.querySelector("h3")?.append(captionDefaultButtons(st, frame, change, (m) => this.env.message?.(m)));
 
+    // Made by the assistant: only font, size and text color (with its declared colors above); the rest is asked for.
+    const textSection = custom
+      ? this.section(
+          t("captionStyle.text"),
+          h("label", { class: "f" }, h("span", {}, t("captionStyle.font")), font),
+          h("div", { "data-prop": "caption-size" }, this.prow(t("captionStyle.size"), this.scrub(st.fontSize, (v) => setStyle({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, suffix: "px", tip: t("captionStyle.sizeTip") }))),
+          this.color(t("captionStyle.color"), st.color, (v) => setStyle({ color: v })),
+        )
+      : null;
     return [
       styleSection,
+      textSection ??
       this.section(
         t("captionStyle.text"),
         h("label", { class: "f" }, h("span", {}, t("captionStyle.font")), font),

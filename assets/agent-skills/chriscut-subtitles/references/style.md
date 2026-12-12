@@ -20,7 +20,8 @@ Every field applies to all captions (items may override only `x`/`y`). Edit with
 | `x` | px, optional | frame center | Center of the text block. |
 | `y` | px, optional | 80 % of the height | Baseline (bottom) of the text block. |
 | `maxWidth` | px, optional | 85 % of the width | Wrap width; also decides how many words fit in "one line". |
-| `animation` | `none`, `palavra`, `subir`, `maquina`, `negrito`, `karaoke`, `caixa`, `foco`, `cor` | `none` (new projects `palavra`) | Only items with `words` animate. |
+| `animation` | `none`, `palavra`, `subir`, `maquina`, `negrito`, `karaoke`, `caixa`, `foco`, `cor`, `custom` | `none` (new projects `palavra`) | Only items with `words` animate. `custom`: the one in `custom`. |
+| `custom` | `{ name, path, colors?, letters? }`, optional | unset | Written by `set_caption_animation` (do not edit `path` by hand); kept when another animation is chosen. See custom-animation.md. |
 | `highlightColor` | `#RRGGBB` | `#FC831E` | `palavra`, `karaoke`, `foco`, `cor`. |
 | `boxColor` | `#RRGGBB` | `#FC831E` | `caixa`. |
 | `dimOpacity` | 0–1 | 0.45 | `negrito`, `karaoke`: words not said yet. |

@@ -912,7 +912,56 @@
                 "karaoke",
                 "caixa",
                 "foco",
-                "cor"
+                "cor",
+                "custom"
+              ]
+            },
+            "custom": {
+              "description": "Custom caption animation made by the assistant (animation \"custom\"): name, file (relative to the project) with function draw(w, u), declared colors",
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 260
+                },
+                "colors": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,23}$"
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40
+                      },
+                      "value": {
+                        "type": "string",
+                        "pattern": "^#[0-9A-Fa-f]{6}$"
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "value"
+                    ]
+                  }
+                },
+                "letters": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "path"
               ]
             },
             "highlightColor": {

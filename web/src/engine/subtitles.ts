@@ -23,6 +23,11 @@
  * (`captionBlocksHtml`, `captionCss`, `CAPTION_RUNTIME`): they are what the
  * mouse hits (drag to move, double click to edit) and what shows while a
  * new version of the composition loads, so nothing blinks.
+ *
+ * A custom caption animation (made by the assistant) runs only inside the
+ * composition's iframe: its code comes from the server, already checked
+ * (`ProjectSnapshot.captionAnimation`), and the DOM phrases of the editor's
+ * page draw that animation as still text (they are transparent anyway).
  */
 import {
   animatedCaptions,
@@ -70,6 +75,18 @@ interface LayerInput {
   duration: number;
   /** Fonts loaded so far (text measured with a font that just arrived is built again). */
   epoch: number;
+  /** The custom animation's code (runs in the composition only). */
+  code: string;
+}
+
+let customCaption: { path?: string; code?: string; error?: string } | undefined;
+/** The custom caption animation of the project (from the server's snapshot): every layer uses it. */
+export function setCustomCaptionState(s: { path?: string; code?: string; error?: string } | undefined): void {
+  customCaption = s;
+}
+/** What the server said about the custom animation (its code, or why it cannot be used). */
+export function customCaptionState(): { path?: string; code?: string; error?: string } | undefined {
+  return customCaption;
 }
 
 const loadedFaces = new Set<string>();
@@ -265,13 +282,14 @@ export class SubtitleLayer {
       fonts: this.fonts.map((f) => f.url).join("|"),
       duration: tl?.duration ?? 0,
       epoch: this.fontEpoch,
+      code: p.subtitles.style.animation === "custom" ? (customCaption?.code ?? "") : "",
     };
     const prev = this.input;
     this.project = p;
     const same = (k: keyof LayerInput) => prev && prev[k] === input[k];
     const itemsSame = !!prev && prev.subs.hidden === input.subs.hidden && sameItems(prev.subs.items, input.subs.items);
     this.input = input;
-    const placed = itemsSame && same("frame") && same("tarjas") && same("fonts") && same("duration") && same("epoch");
+    const placed = itemsSame && same("frame") && same("tarjas") && same("fonts") && same("duration") && same("epoch") && same("code");
     if (placed && same("style")) return;
     if (placed && this.restyle(p, tl ?? null, tarjas)) return;
     this.stats.builds++;
@@ -327,7 +345,13 @@ export class SubtitleLayer {
     const end = Math.max(tl?.duration ?? 0, ...p.subtitles.items.map((it) => it.end)) + 1;
     return captionsHtmlParts(
       p,
-      { duration: end, tarjas, gsapUrl: "/hf/_lib/gsap.min.js", fonts: captionFontFaces(p.subtitles.style.fontFamily, "/assets/fonts/", this.fonts) },
+      {
+        duration: end,
+        tarjas,
+        gsapUrl: "/hf/_lib/gsap.min.js",
+        fonts: captionFontFaces(p.subtitles.style.fontFamily, "/assets/fonts/", this.fonts),
+        customCode: p.subtitles.style.animation === "custom" ? customCaption?.code : undefined,
+      },
       groups,
     );
   }

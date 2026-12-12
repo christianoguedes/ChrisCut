@@ -20,6 +20,7 @@ import type { AccelerationView, SettingsView } from "./types.js";
 import { APP_VERSION } from "./version.js";
 import { getLocale, isLocale } from "../i18n/index.js";
 import { SubtitleStyleSchema } from "../schema/project.js";
+import { checkCustomCaptionCode, checkCustomCaptionColors } from "../core/caption-custom.js";
 import { t } from "../i18n/index.js";
 
 class RouteError extends Error {
@@ -141,7 +142,25 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
           typeof cs.style === "object" &&
           SubtitleStyleSchema.safeParse(Object.fromEntries(Object.entries(cs.style).filter(([, v]) => v !== null))).success;
         if (!ok) return res.status(400).json({ error: t("settingsSrv.badCaptionStyle") });
-        patch.captionStyle = { ref: cs.ref as number, style: cs.style as Record<string, string | number | boolean | null> };
+        // A custom animation travels with its code: checked like the file itself (never run).
+        const custom = (cs as { custom?: { name?: unknown; code?: unknown; colors?: unknown; letters?: unknown } }).custom;
+        if (custom !== undefined) {
+          const bad =
+            !custom ||
+            typeof custom.name !== "string" ||
+            !custom.name.trim() ||
+            custom.name.length > 40 ||
+            typeof custom.code !== "string" ||
+            (custom.letters !== undefined && typeof custom.letters !== "boolean") ||
+            checkCustomCaptionCode(custom.code) ||
+            checkCustomCaptionColors(custom.colors);
+          if (bad) return res.status(400).json({ error: typeof bad === "string" ? bad : t("settingsSrv.badCaptionStyle") });
+        }
+        patch.captionStyle = {
+          ref: cs.ref as number,
+          style: cs.style as Record<string, string | number | boolean | null>,
+          ...(custom ? { custom: custom as NonNullable<SettingsPatch["captionStyle"]>["custom"] } : {}),
+        };
       }
       try {
         await settings.update(patch);

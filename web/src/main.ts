@@ -13,7 +13,7 @@ import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
-import { ChatPanel, type AssistantDock } from "./ui/chat.js";
+import { ChatPanel, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
 import { CaptionBar } from "./ui/caption-bar.js";
@@ -688,6 +688,11 @@ function focusChat(): void {
   if (chat.where === "timeline" && !document.body.classList.contains("chat-open")) setChatOpen(true);
   chat.focus();
 }
+// "Ask the AI" buttons elsewhere (the caption animation cards): the chat with a prompt to complete.
+setAskAssistant((text) => {
+  focusChat();
+  chat.prefill(text);
+});
 
 const exportDialog = new ExportDialog(store, { message: showMessage });
 $("exportProject").onclick = () => void exportDialog.open();
