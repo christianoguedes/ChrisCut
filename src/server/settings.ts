@@ -63,6 +63,8 @@ export const SettingsSchema = z.object({
   onboarded: z.boolean().default(false),
   /** Assistant used by the chat: Claude Code (Agent SDK) or an ACP agent. */
   agent: z.enum(["claude", "codex", "gemini", "opencode"]).default("claude"),
+  /** Claude models the account can use, as Claude Code last reported them (the chat's menu shows only these). */
+  claudeModels: z.array(z.string()).optional(),
   /** Last model chosen for each ACP agent (ids as the agent reports them). */
   agentModels: z.record(z.string(), z.string()).default({}),
   /** Language of the app: "auto" follows the system's. */
@@ -335,6 +337,8 @@ export class UserSettings {
   async update(patch: SettingsPatch): Promise<Settings> {
     const { apiKey, ...rest } = patch;
     const next = SettingsSchema.parse({ ...this.data, ...rest });
+    // Another sign-in (subscription or key) may reach other models: the list is learned again.
+    if ((rest.agentAuth && rest.agentAuth !== this.data.agentAuth) || (apiKey !== undefined && (apiKey?.trim() || null) !== this.key)) delete next.claudeModels;
     if (next.recursosDir === "") delete next.recursosDir;
     if (next.googleClientId !== undefined) next.googleClientId = next.googleClientId.trim();
     if (next.googleClientId === "") delete next.googleClientId;

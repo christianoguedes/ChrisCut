@@ -9,7 +9,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
-import { applyPatch, needsApproval, sequenceLines } from "../src/server/chat.js";
+import { applyPatch, CHAT_MODELS, matchModels, needsApproval, sequenceLines } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ChatItem, ChatSessionInfo, ChatState, MemoryView } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
@@ -450,6 +450,26 @@ describe("chat in the editor", () => {
     const left = (await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[];
     expect(left.some((s) => s.id === old.id)).toBe(false);
     expect((await post("/api/chat/sessions/open", { id: "../../etc" })).status).toBe(400);
+  });
+
+  it("the model menu shows only the models this account can use, as Claude Code reports them", async () => {
+    expect(matchModels(CHAT_MODELS, [{ value: "default" }, { value: "opus", resolvedModel: "claude-opus-5-5" }, { value: "claude-haiku-5-5" }])).toEqual(["claude-opus-5-5", "claude-haiku-5-5"]);
+    expect(matchModels(CHAT_MODELS, [{ value: "sonnet" }])).toEqual(["claude-sonnet-5-5"]);
+    expect(matchModels(CHAT_MODELS, [{ value: "something-else" }])).toEqual(CHAT_MODELS.map((m) => m.id)); // nothing known: all
+    agent.models = [
+      { value: "default", displayName: "Default", description: "" },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet", description: "" },
+      { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku", description: "" },
+    ];
+    agent.script.push([{ text: "ok" }]);
+    await post("/api/chat", { text: "oi" });
+    await idle();
+    await expect.poll(async () => (await page.locator(".chat-model option").allTextContents()).join("|"), { timeout: 5000 }).not.toContain("Opus");
+    const opts = await page.locator(".chat-model option").allTextContents();
+    expect(opts.some((o) => o.includes("Sonnet"))).toBe(true);
+    expect(opts.some((o) => o.includes("Haiku"))).toBe(true);
+    expect(opts.some((o) => o.includes("Fable"))).toBe(false);
+    agent.models = undefined;
   });
 
   it("no errors in the page", () => {

@@ -1453,6 +1453,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       query: opts.agentQuery,
       executable: claudeExe,
       env: envFor,
+      claudeModels: () => settings.value.claudeModels,
+      setClaudeModels: (ids) => {
+        if (settings.value.claudeModels?.join(",") !== ids.join(",")) void settings.update({ claudeModels: ids }).catch(() => {});
+      },
       agents,
       serverUrl: () => serverUrl,
     },

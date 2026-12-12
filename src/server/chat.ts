@@ -76,6 +76,18 @@ export const CHAT_MODELS: ChatModelOption[] = [
   { id: "claude-fable-5-2", label: "Claude Fable 5.2", get note() { return t("chatSrv.noteFable"); } },
 ];
 
+/**
+ * Which of CHAT_MODELS an account can use, from Claude Code's model list
+ * (`supportedModels()`: aliases such as "sonnet" with the id they resolve to,
+ * or full ids). Nothing recognised: all of them (better than an empty menu).
+ */
+export function matchModels(all: ChatModelOption[], infos: { value: string; resolvedModel?: string }[]): string[] {
+  const ok = all.filter((m) =>
+    infos.some((i) => i.value === m.id || i.resolvedModel === m.id || (i.resolvedModel ?? "").startsWith(`${m.id}[`) || (!i.resolvedModel && /^[a-z]+$/.test(i.value) && m.id.startsWith(`claude-${i.value}-`))),
+  );
+  return (ok.length ? ok : all).map((m) => m.id);
+}
+
 export const CHAT_EFFORTS: ChatState["efforts"] = [
   { id: "low", get label() { return t("chatSrv.effortLow"); } },
   { id: "medium", get label() { return t("chatSrv.effortMedium"); } },
@@ -153,6 +165,10 @@ export type AgentQuery = (
 
 export interface AgentRuntime {
   query?: AgentQuery;
+  /** Claude models this account can use (ids of CHAT_MODELS), as last reported by Claude Code; undefined: not known yet. */
+  claudeModels?: () => string[] | undefined;
+  /** Claude Code reported the account's models (saved for the next launch). */
+  setClaudeModels?: (ids: string[]) => void;
   /** Path of the Claude Code binary (default: the one bundled with the SDK). */
   executable?: () => string | undefined;
   /** Environment of the CLI process (PATH with ffmpeg and hyperframes, API key when chosen…). */
@@ -1124,13 +1140,36 @@ export class ChatSession {
     return this.switched();
   }
 
+  /** The Claude models of the menu: the ones this account can use once Claude Code said so (the chosen one always stays). */
+  private claudeModels(): ChatModelOption[] {
+    const known = this.runtime.claudeModels?.();
+    if (!known?.length) return CHAT_MODELS;
+    return CHAT_MODELS.filter((m) => known.includes(m.id) || m.id === this.model);
+  }
+
+  /** Asks the running Claude Code which models the account has (no message, no credits). */
+  private async readModels(q: unknown): Promise<void> {
+    const sm = (q as { supportedModels?: () => Promise<{ value: string; resolvedModel?: string }[]> }).supportedModels;
+    if (typeof sm !== "function" || !this.runtime.setClaudeModels) return;
+    try {
+      const infos = await sm.call(q);
+      if (!Array.isArray(infos) || !infos.length) return;
+      const ids = matchModels(CHAT_MODELS, infos);
+      const before = this.runtime.claudeModels?.()?.join(",");
+      this.runtime.setClaudeModels(ids);
+      if (before !== ids.join(",")) this.host.emit({ op: "state", state: await this.state() });
+    } catch {
+      /* an older Claude Code: the full list stays */
+    }
+  }
+
   async state(): Promise<ChatState> {
     if (!this.loaded) await this.load();
     const agents = this.runtime.agents
       ? (await this.runtime.agents.list()).map((a) => ({ id: a.id, name: a.name, vendor: a.vendor, ready: a.ready }))
       : [{ id: "claude" as const, name: "Claude", vendor: "Anthropic", ready: true }];
     if (this.agent === "claude")
-      return { items: this.items, busy: !!this.abort, model: this.model, effort: this.effort, models: CHAT_MODELS, efforts: CHAT_EFFORTS, agent: this.agent, agents };
+      return { items: this.items, busy: !!this.abort, model: this.model, effort: this.effort, models: this.claudeModels(), efforts: CHAT_EFFORTS, agent: this.agent, agents };
     const acp = this.acp?.agent === this.agent ? this.acp : null;
     const model = this.acpSaved[this.agent]?.model ?? acp?.currentModel ?? "";
     const models = acp?.models.length ? acp.models : model ? [{ id: model, label: model, note: "" }] : [];
@@ -1451,7 +1490,9 @@ export class ChatSession {
       const attached = files.length
         ? `[Files the person attached to this message, in the project folder (read them with the Read tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
-      await this.consume(run({ prompt: handoff + contextBlock(this.host, context) + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) }), abort.signal);
+      const q = run({ prompt: handoff + contextBlock(this.host, context) + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) });
+      void this.readModels(q);
+      await this.consume(q, abort.signal);
       this.handoffFrom = undefined;
     } catch (e) {
       if (abort.signal.aborted) this.push({ kind: "error", text: t("chatSrv.interrupted") });

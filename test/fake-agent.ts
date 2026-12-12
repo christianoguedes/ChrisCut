@@ -25,6 +25,8 @@ export interface FakeAgent {
   /** Replies of the tools, per request. */
   results: { name: string; result: ToolResult | { denied: string } | { allowed: true; answers?: Record<string, string> } }[][];
   script: Turn[][];
+  /** What `supportedModels()` answers (as Claude Code does); unset: the query has no such method. */
+  models?: { value: string; resolvedModel?: string; displayName: string; description: string }[];
 }
 
 const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "list_animation_libs", "add_animation_libs", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts", "list_skills", "read_skill"]);
@@ -40,7 +42,7 @@ export function fakeAgent(): FakeAgent {
     const results: FakeAgent["results"][number] = [];
     fa.results.push(results);
     const sid = options.resume ?? `sess-${fa.calls.length}`;
-    return (async function* () {
+    const gen = (async function* () {
       yield msg({ type: "system", subtype: "init", session_id: sid });
       for (const [ti, turn] of turns.entries()) {
         const id = `msg_${fa.calls.length}_${ti}`;
@@ -95,6 +97,11 @@ export function fakeAgent(): FakeAgent {
       const last = turns[turns.length - 1] ?? {};
       yield msg({ type: "result", subtype: "success", is_error: false, result: last.result ?? "", structured_output: last.structured, session_id: sid });
     })();
+    if (fa.models) {
+      const models = fa.models;
+      return Object.assign(gen, { supportedModels: async () => models });
+    }
+    return gen;
   };
   return fa;
 }
