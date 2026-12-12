@@ -1,11 +1,11 @@
 ---
 name: chriscut-subtitles
-description: Subtitles, captions and the script (edit by text) in the ChrisCut video editor. Read this first whenever the person asks to fix words in the captions, cut or summarize a video by its text, remove filler words or repetitions, or change how the captions look or animate, above all when they talk to you from the Subtitles & script screen.
+description: Subtitles, captions and the script (edit by text) in the ChrisCut video editor. Read this first whenever the person asks to fix words in the captions, cut or summarize a video by its text, remove filler words or repetitions, or change how the captions look or animate, above all when they talk to you from the Text screen.
 ---
 
 # Subtitles and the script in ChrisCut
 
-ChrisCut edits a project file (`.chris`, JSON). Spoken videos are transcribed word by word (ElevenLabs); from the transcripts the editor builds the **script** of the edit and the **captions** (subtitles). The person sees both side by side in the **Subtitles & script** screen, with you next to them; the `<editor>` block of their message says `screen: Subtitles & script` while they talk to you from there.
+ChrisCut edits a project file (`.chris`, JSON). Spoken videos are transcribed word by word (ElevenLabs); from the transcripts the editor builds the **script** of the edit and the **captions** (subtitles). The person sees both side by side on the **Text** screen, with you next to them; the `<editor>` block of their message says `screen: Text` while they talk to you from there.
 
 Everything you do goes through the `editor` tools: it shows at once on the timeline and in the preview, and the person can undo it with Ctrl+Z, step by step. Never write the project file yourself.
 
@@ -53,7 +53,7 @@ If `get_script` says nothing is transcribed, or lists files "without a transcrip
 - Names, brands and technical terms are the usual errors. Fix every occurrence (search the script for each).
 - Keep the speaker's words: correcting is not rewriting. Do not paraphrase or "improve" what was said in captions unless asked.
 - Punctuation and casing belong to the word they stick to (`science.`, `Ana,`).
-- `correct_script_words` reports words that have no caption (captions not created yet, deleted, or the clip has none). If captions are missing, say so; you can create them with `patch_project` on `subtitles.items` (text, timeline `start`/`end`, `words` with the times `get_script` gives, `clip` = the clip id), or, for a file not on the timeline yet, insert it with `apply_transcript_cuts` and `captions: true`.
+- `correct_script_words` also keeps each correction with the transcript (`assets[].transcriptEdits.text` by word id), so the script and the Text screen read the corrected word and captions made again from the text keep it; it reports words that have no caption (captions not created yet, deleted, or the clip has none). If captions are missing, say so; you can create them with `patch_project` on `subtitles.items` (text, timeline `start`/`end`, `words` with the times `get_script` gives, `clip` = the clip id), or, for a file not on the timeline yet, insert it with `apply_transcript_cuts` and `captions: true`.
 
 ## The subtitle model (project file)
 

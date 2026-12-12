@@ -47,7 +47,7 @@ import { ProjectValidationError, type Project } from "../schema/project.js";
 import { memoryForPrompt, type MemoryFiles } from "./memory.js";
 import type { SkillInfo } from "./agent-skills.js";
 import { createHash, randomBytes } from "node:crypto";
-import { buildScript, captionOf, correctCaptions, deleteTokens, restoreTokens, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
+import { buildScript, captionOf, correctCaptions, deleteTokens, noteWordTexts, restoreTokens, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
 import { lengthOf, type Sources } from "../core/edit.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { animationLibs, installAnimationLibs } from "./animation-libs.js";
@@ -551,7 +551,9 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         const bad = list.filter((c) => !s.doc.tokens[c.index] || s.doc.tokens[c.index].cut || s.doc.tokens[c.index].kind === "pause");
         const ok = list.filter((c) => !bad.includes(c));
         const r = correctCaptions(h.project(), s.doc, ok.map((c) => ({ key: s.doc.tokens[c.index].key, text: c.text })));
-        if (r.changed.length) await h.setProject(r.project);
+        // Kept with the transcript too: the Text screen shows the corrected words, and captions made again keep them.
+        const noted = noteWordTexts(r.project, s.doc, s.scripts, ok.map((c) => [s.doc.tokens[c.index].key, c.text] as [string, string]));
+        if (noted !== h.project()) await h.setProject(noted);
         const idx = new Map(s.doc.tokens.map((k, n) => [k.key, n]));
         return text({
           ok: r.changed.length > 0,
@@ -762,11 +764,11 @@ ${skillsSection(remotion)}
 For spoken videos (interviews, testimonials, lessons), you can transcribe and suggest cuts:
 1. mcp__${EDITOR_SERVER}__transcribe_video (a library asset): ElevenLabs transcribes word by word (verbatim, with fillers and sounds) and Claude suggests cuts (mistakes, repetitions — the last good take stays —, hesitations, sounds, off-topic speech) and the clean text. Runs in the background; it needs an ElevenLabs key in ⚙ Settings → Transcription (if it is missing, explain that to the user).
 2. mcp__${EDITOR_SERVER}__read_transcript: see the transcript, the cuts (ids c1, c2…; pauses p<id of the word before>) and the clean text. Give the user a clear summary of the suggested cuts (what goes and why, how much time is left).
-3. ALWAYS ask for the user's approval before inserting. They can also review everything in the Transcription screen, turning each cut on and off.
+3. ALWAYS ask for the user's approval before inserting. Afterwards they can review everything on the Text screen, where struck words come back with a click.
 4. With their OK, mcp__${EDITOR_SERVER}__apply_transcript_cuts inserts the video already cut on the timeline (with word-by-word subtitles, if they want them), following the cuts they turned on or off.
 
 ## Subtitles and script (edit by text)
-The edit has a script: the words spoken in the clips of transcribed files, in timeline order. The person sees it, with the captions, in the Subtitles & script screen (the <editor> block says "screen: Subtitles & script" while they talk to you from there). Read the \`chriscut-subtitles\` skill (read_skill) before working on the script or the captions: it explains the subtitle and script models and which tool fits each request.
+The edit has a script: the words spoken in the clips of transcribed files, in timeline order. The person sees it, with the captions, in the Text screen (the <editor> block says "screen: Text" while they talk to you from there). Read the \`chriscut-subtitles\` skill (read_skill) before working on the script or the captions: it explains the subtitle and script models and which tool fits each request.
 - Two different things, never mix them up: fixing the TEXT (a misheard word, the spelling of a name, punctuation) changes only what the captions say: mcp__${EDITOR_SERVER}__correct_script_words, no timing or cut moves. CUTTING (remove words, filler, repetitions, a sentence; summarize to a target length) re-cuts the clips with ripple and moves everything after: mcp__${EDITOR_SERVER}__cut_script_ranges (restore with mcp__${EDITOR_SERVER}__restore_script_ranges).
 - Always start from mcp__${EDITOR_SERVER}__get_script (word indices, times, cut words, pauses, revision) and read it again after each change: indices move.
 - Summarizing to ~N seconds means choosing whole sentences to cut until the edit reaches the target, keeping the story natural; never cut mid-word or mid-sentence. Every cut is live and undoable (Ctrl+Z): afterwards say what you cut (which sentences, how many seconds) and the new duration.
@@ -896,11 +898,11 @@ export function sequenceLines(s: ChatContext["sequence"]): string[] {
   return out;
 }
 
-/** The screen the person is talking from: in Subtitles & script, "this text", "here" and "the captions" refer to the script and its captions. */
+/** The screen the person is talking from: on the Text screen, "this text", "here" and "the captions" refer to the script and its captions. */
 export function screenLines(c: ChatContext | undefined): string[] {
   if (c?.screen !== "text") return [];
   return [
-    'screen: Subtitles & script (the person is in the text screen: the transcript/script of the edit and its captions, with you beside them; "the text", "this sentence" and "the captions" refer to it). Read the script with get_script; follow the chriscut-subtitles skill',
+    'screen: Text (the person is in the text screen: the transcript/script of the edit and its captions, with you beside them; "the text", "this sentence" and "the captions" refer to it). Read the script with get_script; follow the chriscut-subtitles skill',
   ];
 }
 
@@ -973,7 +975,7 @@ interface Saved {
 interface Pointer {
   version: 3;
   current: string;
-  /** The screen the open conversation belongs to (the panel moves between the timeline and Subtitles & script). */
+  /** The screen the open conversation belongs to (the panel moves between the timeline and the Text screen). */
   screen?: ChatScreen;
   /** The last conversation of each screen: the panel shows it again when the person comes back there. */
   screens?: Partial<Record<ChatScreen, string>>;
@@ -1484,8 +1486,8 @@ export class ChatSession {
   }
 
   /**
-   * The panel moved to another screen (the timeline or Subtitles & script). Each screen keeps
-   * its last conversation: the first visit to Subtitles & script in a project starts a new,
+   * The panel moved to another screen (the timeline or the Text screen). Each screen keeps
+   * its last conversation: the first visit to the Text screen in a project starts a new,
    * empty one; later visits (and the way back to the timeline) reopen the screen's last one.
    * While a turn runs the conversation stays as it is (it follows the panel).
    */

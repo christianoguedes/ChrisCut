@@ -209,6 +209,11 @@ export class Library {
     return item;
   }
 
+  /** The file has a transcript. */
+  isTranscribed(assetId: string): boolean {
+    return this.transcribed.has(assetId);
+  }
+
   private insert(assetId: string): void {
     let p: Project = this.store.project;
     const r = addTrack(p);

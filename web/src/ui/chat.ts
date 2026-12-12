@@ -7,10 +7,10 @@
  * the project).
  *
  * One panel, wherever it shows: its usual column next to the timeline, or
- * docked in another screen (Subtitles & script) with `dock(host)`, which
+ * docked in another screen (the Text screen) with `dock(host)`, which
  * moves this very DOM there and back (same input, history and state). Docked,
  * it tells the server which screen it is in (each screen keeps its last
- * conversation; the first visit to Subtitles & script starts an empty one)
+ * conversation; the first visit to the Text screen starts an empty one)
  * and sends that screen with every message.
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
@@ -33,7 +33,7 @@ export interface AssistantDock {
 }
 
 const CONFIGURE = "__configurar";
-/** Docked in Subtitles & script: "1" collapsed, "0" expanded (expanded the first time). */
+/** Docked on the Text screen: "1" collapsed, "0" expanded (expanded the first time). */
 const TEXT_COLLAPSED = "chrisCut.textAssistantCollapsed";
 
 export class ChatPanel {
@@ -60,7 +60,7 @@ export class ChatPanel {
   private scope: "project" | "all" = "project";
   /** Where the panel lives when it is not docked elsewhere. */
   private readonly home: HTMLElement;
-  /** The screen the panel is in (the timeline's column, or docked in Subtitles & script). */
+  /** The screen the panel is in (the timeline's column, or docked on the Text screen). */
   private screen: ChatScreen = "timeline";
   private dockHost: HTMLElement | null = null;
   private screenChip = h("span", { class: "chat-screen-chip", hidden: true, "data-tip": t("chat.screenTextTip") }, inlineIcon("transcript", 12), h("span", {}, t("chat.screenText")));
@@ -160,7 +160,7 @@ export class ChatPanel {
    * Moves this panel (its very DOM: same input, history, state) into `host`, another
    * screen's place for the assistant, or back to its column with null. The server
    * switches to that screen's last conversation (an empty one the first time in
-   * Subtitles & script), and every message carries the screen.
+   * the Text screen), and every message carries the screen.
    */
   async dock(host: HTMLElement | null, o: { context?: Exclude<ChatScreen, "timeline"> } = {}): Promise<void> {
     const screen: ChatScreen = host ? (o.context ?? "text") : "timeline";
@@ -507,7 +507,7 @@ export class ChatPanel {
     );
   }
 
-  /** The empty conversation in Subtitles & script: what the assistant does with the text, and examples. */
+  /** The empty conversation on the Text screen: what the assistant does with the text, and examples. */
   private textEmpty(): HTMLElement {
     return h(
       "div",

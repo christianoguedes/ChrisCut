@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
 import {
-  buildScript, copyTokens, deleteTokens, moveBlock, moveTokens, pasteSegments, restoreTokens, searchScript, tokenAt,
+  buildScript, captionsFromScript, copyTokens, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
   type ScriptDoc, type ScriptSources,
 } from "../src/core/script.js";
 import type { SourceInfo } from "../src/core/timeline.js";
@@ -55,7 +55,7 @@ const base = (): Project =>
   });
 
 const words = (d: ScriptDoc) => d.tokens.filter((k) => k.kind !== "pause" && !k.cut).map((k) => k.text);
-const cut = (d: ScriptDoc) => d.tokens.filter((k) => k.cut).map((k) => k.text);
+const cut = (d: ScriptDoc) => d.tokens.filter((k) => k.cut && k.kind !== "pause").map((k) => k.text);
 const keysOf = (d: ScriptDoc, ...texts: string[]) => texts.map((tx) => d.tokens.find((k) => k.text === tx && !k.cut)!.key);
 const total = (p: Project, track = "v1") =>
   p.clips.filter((c) => c.track === track).reduce((s, c) => s + lengthOf(c, sources, p.assets), 0);
@@ -328,5 +328,115 @@ describe("the script of the edit", () => {
       const pieces = p.clips.filter((c) => c.id.startsWith("long")).sort((x, y) => x.start - y.start);
       expect(pieces.map((c) => [c.start, lengthOf(c, sources, p.assets)])).toEqual([[3, 1], [8, 1]]);
     });
+  });
+});
+
+describe("pauses: a threshold, and cut ones that come back", () => {
+  it("the threshold picks which silences show; a deleted pause shows struck and comes back", () => {
+    const p0 = base();
+    expect(buildScript(p0, sources, scripts, { pauseMin: 3 }).tokens.some((k) => k.kind === "pause")).toBe(false);
+    const d = buildScript(p0, sources, scripts);
+    const pause = d.tokens.find((k) => k.kind === "pause" && !k.cut)!;
+    const p = deleteTokens(p0, sources, d, [pause.key]);
+    const d2 = buildScript(p, sources, scripts);
+    const gone = d2.tokens.filter((k) => k.kind === "pause" && k.cut);
+    expect(gone).toHaveLength(1);
+    expect(Number.parseFloat(gone[0].text)).toBeGreaterThan(1.7);
+    expect(Number.parseFloat(gone[0].text)).toBeLessThan(2.1);
+    const back = restoreTokens(p, sources, d2, [gone[0].key], scripts);
+    expect(total(back)).toBeCloseTo(total(p0), 1);
+    expect(back.clips.filter((c) => c.asset === "fala")).toHaveLength(1);
+  });
+});
+
+describe("the text, apart from the cut", () => {
+  const withCaptions = () => {
+    const p0 = base();
+    // Small enough for five words a phrase.
+    p0.subtitles.style.fontSize = 40;
+    return captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+  };
+
+  it("captions from the text: linked to the clip, a word's timing each, phrases split at the long silence", () => {
+    const p = withCaptions();
+    const items = p.subtitles.items;
+    expect(items.every((it) => it.clip === "c1")).toBe(true);
+    expect(items.map((it) => it.text)).toEqual(["Olá pessoal hoje vamos falar", "de edição é muito fácil"]);
+    expect(items[0].words![2]).toEqual({ text: "hoje", start: 1.5, end: 1.9 });
+    // Made again: replaced, not added.
+    expect(captionsFromScript(p, sources, buildScript(p, sources, scripts)).subtitles.items).toHaveLength(2);
+    // They follow a cut like any linked caption.
+    const d = buildScript(p, sources, scripts);
+    const cutP = deleteTokens(p, sources, d, keysOf(d, "hoje", "vamos"));
+    expect(cutP.subtitles.items.flatMap((it) => it.words!.map((w) => w.text))).not.toContain("hoje");
+  });
+
+  it("correcting a word changes its text and its caption, never the clips nor the timing", () => {
+    const p = withCaptions();
+    const d = buildScript(p, sources, scripts);
+    const next = correctWords(p, d, scripts, [[keysOf(d, "edição")[0], "Edição!"]]);
+    expect(next.clips).toEqual(p.clips);
+    expect(next.assets.find((a) => a.id === "fala")!.transcriptEdits).toEqual({ text: { "6": "Edição!" } });
+    const d2 = buildScript(next, sources, scripts);
+    const k = d2.tokens.find((x) => x.wordId === 6)!;
+    expect([k.text, k.edited]).toEqual(["Edição!", true]);
+    expect(next.subtitles.items[1].text).toBe("de Edição! é muito fácil");
+    expect(next.subtitles.items.map((it) => [it.start, it.end])).toEqual(p.subtitles.items.map((it) => [it.start, it.end]));
+    // "" leaves it out of the captions (still said); back to the transcript's text drops the correction.
+    const hidden = correctWords(next, d2, scripts, [[k.key, ""]]);
+    expect(hidden.subtitles.items[1].text).toBe("de é muito fácil");
+    const undone = correctWords(next, d2, scripts, [[k.key, "edição"]]);
+    expect(undone.assets.find((a) => a.id === "fala")!.transcriptEdits).toBeUndefined();
+    expect(undone.subtitles.items[1].text).toBe("de edição é muito fácil");
+    // Captions made later keep the correction.
+    expect(captionsFromScript(next, sources, d2).subtitles.items.map((it) => it.text)).toEqual(["Olá pessoal hoje vamos falar", "de Edição!", "é muito fácil"]);
+  });
+
+  it("a correction made in the captions (the assistant's) is noted with the transcript, captions untouched", () => {
+    const p = withCaptions();
+    const d = buildScript(p, sources, scripts);
+    const next = noteWordTexts(p, d, scripts, [[keysOf(d, "muito")[0], "bem"]]);
+    expect(next.subtitles).toEqual(p.subtitles);
+    expect(next.clips).toEqual(p.clips);
+    expect(buildScript(next, sources, scripts).tokens.find((x) => x.wordId === 8)!.text).toBe("bem");
+    expect(noteWordTexts(next, d, scripts, [[keysOf(d, "muito")[0], "muito"]]).assets.find((a) => a.id === "fala")!.transcriptEdits).toBeUndefined();
+  });
+
+  it("a caption break splits the caption there and is kept; taking it away joins them again", () => {
+    const p = withCaptions();
+    const d = buildScript(p, sources, scripts);
+    const key = keysOf(d, "hoje")[0];
+    const next = setCaptionBreak(p, d, key, true);
+    expect(next.clips).toEqual(p.clips);
+    expect(next.subtitles.items.map((it) => it.text)).toEqual(["Olá pessoal", "hoje vamos falar", "de edição é muito fácil"]);
+    expect(next.subtitles.items[0].end).toBeLessThanOrEqual(next.subtitles.items[1].start);
+    expect(next.assets.find((a) => a.id === "fala")!.transcriptEdits).toEqual({ breaks: [2] });
+    const d2 = buildScript(next, sources, scripts);
+    expect(d2.tokens.find((k) => k.key === key)!.br).toBe(true);
+    expect(captionsFromScript(next, sources, d2).subtitles.items.map((it) => it.text)).toEqual(["Olá pessoal", "hoje vamos falar", "de edição é muito fácil"]);
+    const off = setCaptionBreak(next, d2, key, false);
+    expect(off.subtitles.items.map((it) => it.text)).toEqual(["Olá pessoal hoje vamos falar", "de edição é muito fácil"]);
+    expect(off.assets.find((a) => a.id === "fala")!.transcriptEdits).toBeUndefined();
+  });
+
+  it("the analysis' suggested cuts still in the edit, with their words", () => {
+    const withAnalysis: ScriptSources = new Map(scripts);
+    withAnalysis.set("fala", {
+      transcript: transcript("fala"),
+      analysis: {
+        display: {},
+        createdAt: "",
+        cuts: [
+          { id: "c1", reason: "repeticao", from: 2, to: 3, start: 1.5, end: 2.4, enabled: true },
+          { id: "c2", reason: "hesitacao", from: 8, to: 8, start: 4.5, end: 4.9, enabled: false },
+        ],
+      },
+    });
+    const p0 = base();
+    const d = buildScript(p0, sources, withAnalysis);
+    const s = suggestedCuts(d, withAnalysis);
+    expect(s.map((x) => [x.cut.id, x.keys.length])).toEqual([["c1", 2]]);
+    const p = deleteTokens(p0, sources, d, s[0].keys);
+    expect(suggestedCuts(buildScript(p, sources, withAnalysis), withAnalysis)).toEqual([]);
   });
 });

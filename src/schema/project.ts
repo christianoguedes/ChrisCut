@@ -82,6 +82,18 @@ export const AssetSchema = z
     license: z.string().optional(),
     /** Where the file came from (page URL). */
     source: z.string().optional(),
+    /**
+     * The person's changes to the TEXT of this file's transcript (the Text
+     * screen). They never cut anything: the video stays as it is.
+     */
+    transcriptEdits: z
+      .object({
+        /** Corrected text by transcript word id (a misheard word, a name); "" hides the word from the captions. */
+        text: z.record(z.string(), z.string()).optional(),
+        /** Transcript word ids that start a new caption phrase (Enter in the text). */
+        breaks: z.array(z.number().int().min(0)).optional(),
+      })
+      .optional(),
   })
   .describe("A media file used by the edit. Clips reference assets by id.");
 

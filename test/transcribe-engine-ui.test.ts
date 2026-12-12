@@ -1,6 +1,7 @@
 /**
  * The local transcription engine in the interface, on the real server: the
- * "no engine ready" warning and its button to Settings › Transcription, the
+ * "no engine ready" warning (in the file's place on the Text screen) and its
+ * button to Settings › Transcription, the
  * Whisper model there (download with progress, pause and resume, default
  * engine, removal) from a FAKE model server, and the engine cards
  * (transcribe-engine.ts) starting a real job through a FAKE whisper-cli.
@@ -96,11 +97,12 @@ describe("local transcription engine (Whisper)", () => {
   it("with no engine ready, warns and opens Settings at Transcription, where the model is downloaded, paused, resumed and set as default", async () => {
     await libItem("bruto").hover();
     await libItem("bruto").locator('[data-act="transcribe"]').click();
-    const dlg = page.locator("dialog.transcricao");
-    await dlg.locator(".te-none").waitFor();
-    expect(await dlg.locator(".te-warn").textContent()).toBe(t("whisper.none"));
-    expect(await dlg.locator(".te-card").count()).toBe(0);
-    await dlg.getByRole("button", { name: t("transcription.openSettings") }).click();
+    // The Text screen opens; the choice shows where the file's words will be.
+    const place = page.locator('section.pending[data-asset="bruto"]');
+    await place.locator(".te-none").waitFor();
+    expect(await place.locator(".te-warn").textContent()).toBe(t("whisper.none"));
+    expect(await place.locator(".te-card").count()).toBe(0);
+    await place.getByRole("button", { name: t("transcription.openSettings") }).click();
 
     const set = page.locator("dialog.settings");
     await set.waitFor();
@@ -142,8 +144,8 @@ describe("local transcription engine (Whisper)", () => {
     await set.locator("header .ib[aria-label=Close]").click();
   });
 
-  it("closing Settings brings back the screen with the engine cards; Local is ready and transcribes with Whisper", async () => {
-    const dlg = page.locator("dialog.transcricao");
+  it("closing Settings brings back the engine cards in place; Local is ready and transcribes with Whisper", async () => {
+    const dlg = page.locator('section.pending[data-asset="bruto"]');
     await dlg.locator(".te-choose:not(.te-none)").waitFor();
     const eleven = dlg.locator(".te-card[data-engine=elevenlabs]");
     const local = dlg.locator(".te-card[data-engine=local]");
@@ -155,33 +157,28 @@ describe("local transcription engine (Whisper)", () => {
 
     agent.script.push([{ text: "", structured: { display: [], cuts: [], summary: "" } }]);
     await dlg.getByRole("button", { name: t("whisper.go") }).click();
-    await dlg.locator(".tr-grid .tr-said").first().waitFor({ timeout: 30_000 });
-    expect(await dlg.locator(".tr-grid").textContent()).toContain("pessoal");
+    // The words take the file's place.
+    await expect.poll(() => page.locator(".script-text").first().textContent(), { timeout: 30_000 }).toContain("pessoal");
+    expect(await page.locator('section.pending[data-asset="bruto"]').count()).toBe(0);
     expect(await page.evaluate(() => localStorage.getItem("chriscut.transcribeEngine"))).toBe("local");
-    await dlg.locator("header .ib[aria-label=Close]").click();
   });
 
   it("an engine card that is not ready leads to Settings; removing the model there leaves no engine", async () => {
-    // Redo the transcription of bruto: the cards again; the ElevenLabs card opens Settings.
-    await libItem("bruto").hover();
-    await libItem("bruto").locator('[data-act="transcribe"]').click();
-    const dlg = page.locator("dialog.transcricao");
-    await dlg.locator(".tr-grid .tr-said").first().waitFor();
-    await dlg.locator('.tr-tab[data-tab="claude"]').click();
-    await dlg.getByRole("button", { name: t("transcription.redo") }).click();
-    await dlg.locator(".te-card[data-engine=elevenlabs]").click();
+    // Transcribe bruto again (the toolbar, with the cursor on its words): the cards, under the toolbar; the ElevenLabs card opens Settings.
+    await page.locator(".script-text .w").first().click();
+    await page.locator('[data-act="text-retranscribe"]').click();
+    const pop = page.locator(".script-engine-pop");
+    await pop.locator(".te-card[data-engine=elevenlabs]").click();
     const set = page.locator("dialog.settings");
     await set.waitFor();
     expect(await set.locator(".set-nav-item.on").getAttribute("data-sec")).toBe("transcricao");
     await set.locator('.wh-panel [data-act="whisper-remove"]').click();
     await expect.poll(() => set.locator(".wh-panel .wh-state").getAttribute("data-state")).toBe("none");
     await set.locator("header .ib[aria-label=Close]").click();
-    // Back on the screen (the transcript is still there): redoing it now finds no engine.
-    await dlg.locator(".tr-grid .tr-said").first().waitFor();
-    await dlg.locator('.tr-tab[data-tab="claude"]').click();
-    await dlg.getByRole("button", { name: t("transcription.redo") }).click();
-    await dlg.locator(".te-none").waitFor();
-    await dlg.locator("header .ib[aria-label=Close]").click();
+    // Back on the screen (the transcript is still there): asked again, there is no engine now.
+    await page.locator(".script-engine-pop .te-none").waitFor();
+    expect(await page.locator(".script-text").first().textContent()).toContain("pessoal");
+    await page.locator(".script-engine-pop .script-pop-x").click();
     expect(errors).toEqual([]);
   });
 });

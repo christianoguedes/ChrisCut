@@ -1,9 +1,12 @@
 /**
- * Transcription UI: the ElevenLabs keys in Configurações, the engine choice, the library's
- * "📝" action and the transcription screen (diff of what was said × clean
- * text, cuts, pause rule, insertion on the timeline). The server's
- * transcription routes are mocked with page.route: these tests never call
- * ElevenLabs or Claude.
+ * Transcribing in the Text screen: the ElevenLabs keys in Settings (reached
+ * from the screen when there is no way to transcribe), the library's "📝"
+ * action, the job's progress in the clip's place, and then the transcript as
+ * the edit: the analysis' suggested cuts (accept all), long pauses, captions
+ * made from the text with their look (the toolbar over the preview, the
+ * corner of the caption in the preview) and the clip menu's "Edit
+ * transcript". The server's transcription routes are mocked with page.route:
+ * these tests never call ElevenLabs or Claude.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import path from "node:path";
@@ -17,8 +20,8 @@ import { freshDir } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-/** Set to a file path to save a screenshot of the transcription screen. */
-const SHOT = process.env.TRANSCRICAO_SHOT;
+/** Set to a folder to save screenshots of the screen. */
+const SHOTS = process.env.TEXT_SHOTS;
 
 /** The pure functions of src/core/transcript.ts exist (they were stubs while the UI was written). */
 const implemented = (() => {
@@ -147,7 +150,7 @@ beforeAll(async () => {
   }
   browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement", "--autoplay-policy=no-user-gesture-required"] });
   // A 1366×768 laptop: the screen must fit there.
-  page = await browser.newPage({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 2 });
+  page = await browser.newPage({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => void d.accept());
   await mockRoutes(page);
@@ -163,12 +166,14 @@ afterAll(async () => {
 const libItem = (name: string) => page.locator(".lib-item", { hasText: name });
 
 describe("ElevenLabs keys and starting a transcription", () => {
-  it("without keys, links to Configurações › Transcrição; keys can be added, reordered, tested and removed", async () => {
+  it("without keys, links to Settings › Transcription; keys can be added, reordered, tested and removed", async () => {
     await libItem("broll").hover();
     await libItem("broll").locator('[data-act="transcribe"]').click();
-    const dlg = page.locator("dialog.transcricao");
-    await expect.poll(() => dlg.textContent()).toContain("add an ElevenLabs key");
-    await dlg.getByRole("button", { name: /Open Settings/ }).click();
+    // The Text screen opens; the engine choice shows in the clip's place and says what is missing (no modal).
+    const place = page.locator('section.pending[data-asset="broll"]');
+    await expect.poll(() => place.textContent()).toContain(t("whisper.none"));
+    expect(await page.locator("dialog.transcricao").count()).toBe(0);
+    await place.locator(".te-settings").click();
 
     const set = page.locator("dialog.settings");
     await set.waitFor();
@@ -205,177 +210,151 @@ describe("ElevenLabs keys and starting a transcription", () => {
     await expect.poll(() => set.locator(".set-eleven-key").count()).toBe(1);
     expect(keys.map((k) => k.hint)).toEqual(["…1111"]);
 
-    // Closing settings goes back to the screen: ElevenLabs is ready and chosen, Whisper is not.
+    // Closing settings goes back to the clip's place: ElevenLabs is ready and chosen, Whisper is not.
     await set.locator("header .ib[aria-label=Close]").click();
-    await dlg.locator(".te-card.on[data-engine=elevenlabs]").waitFor();
-    expect(await dlg.locator(".te-card[data-engine=local]").getAttribute("class")).toContain("off");
-    await dlg.getByRole("button", { name: t("whisper.go") }).click();
+    await place.locator(".te-card.on[data-engine=elevenlabs]").waitFor();
+    expect(await place.locator(".te-card[data-engine=local]").getAttribute("class")).toContain("off");
+    await place.getByRole("button", { name: t("whisper.go") }).click();
     await expect.poll(() => started.length).toBe(1);
     expect(started[0]).toEqual({ assetId: "broll", body: { force: false, engine: "elevenlabs" } });
-    await expect.poll(() => dlg.locator(".tr-stage").textContent()).toBe("Extraindo o áudio");
+    await expect.poll(() => place.locator(".script-stage").textContent()).toBe("Extraindo o áudio");
 
     // Progress arrives through the job events.
     await page.evaluate(() =>
-      window.chrisCut.transcription.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "running", progress: 0.42, stage: "Transcrevendo (ElevenLabs)", createdAt: 0 }),
+      window.chrisCut.text.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "running", progress: 0.42, stage: "Transcrevendo (ElevenLabs)", createdAt: 0 }),
     );
-    expect(await dlg.locator(".tr-stage").textContent()).toBe("Transcrevendo (ElevenLabs)");
-    expect(await dlg.textContent()).toContain("42%");
+    expect(await place.locator(".script-stage").textContent()).toBe("Transcrevendo (ElevenLabs)");
+    expect(await place.textContent()).toContain("42%");
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "transcribing.png") });
     await page.evaluate(() =>
-      window.chrisCut.transcription.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "error", progress: 0.42, error: "Todas as chaves estão sem crédito.", createdAt: 0 }),
+      window.chrisCut.text.onJob({ id: "j-tr", type: "transcribe", label: "broll", status: "error", progress: 0.42, error: "Todas as chaves estão sem crédito.", createdAt: 0 }),
     );
-    expect(await dlg.locator(".tr-error").textContent()).toBe("Todas as chaves estão sem crédito.");
-    await dlg.locator("header .ib[aria-label=Close]").click();
+    expect(await place.locator(".script-error").textContent()).toBe("Todas as chaves estão sem crédito.");
+    // Try again, from the same place.
+    await place.locator('[data-act="script-transcribe"]').click();
+    await place.getByRole("button", { name: t("whisper.go") }).click();
+    await expect.poll(() => started.length).toBe(2);
     expect(errors).toEqual([]);
   });
 });
 
-describe.skipIf(!implemented)("transcription screen", () => {
-  const dlg = () => page.locator("dialog.transcricao");
-  const finalText = () => dlg().locator(".tr-final").allTextContents().then((t) => t.join(" "));
-  const count = (s: string, word: string) => s.split(/\s+/).filter((x) => x.replace(/[.,]/g, "").toLowerCase() === word).length;
+describe.skipIf(!implemented)("the transcript as the edit", () => {
+  const played = () => page.locator(".script-text .w:not(.cut):not(.pause)").allTextContents();
+  const struck = () => page.locator(".script-text .w.cut:not(.pause)").allTextContents();
+  const brutoClips = async () => (await project()).clips.filter((c) => c.asset === "bruto").length;
 
-  it("shows the diff, toggles cuts, changes the pause rule and makes manual cuts", async () => {
+  it("shows the words in place, with the analysis' suggested cuts underlined: accept all cuts them live", async () => {
+    await page.locator('#leftTabs [data-tab="library"]').click();
     expect(await libItem("bruto").locator(".meta").textContent()).toContain("transcrito");
-    expect(await libItem("bruto").locator(".meta .ii").count()).toBeGreaterThan(0);
     await libItem("bruto").hover();
     await libItem("bruto").locator('[data-act="transcribe"]').click();
-    await dlg().locator(".tr-grid .tr-said").first().waitFor();
-
-    // Claude's summary is in its tab.
-    await dlg().locator('.tr-tab[data-tab="claude"]').click();
-    expect(await dlg().locator(".tr-summary").textContent()).toContain("Cortei a hesitação");
-    await dlg().locator('.tr-tab[data-tab="cortes"]').click();
-    const cutIds = (cls: string) => dlg().locator(`.tr-cut.${cls}`).evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.cut))].sort());
-    expect(await cutIds("on")).toEqual(["c1", "c2"]);
-    expect(await cutIds("off")).toEqual(["c3"]);
-    expect(await dlg().locator(".tr-w.ev").textContent()).toBe("(risos)");
-    // The default rule (5 s) keeps the 3.2 s pause; 1 s cuts it.
-    const pause = dlg().locator(".tr-pause-mark", { hasText: "3.2 s" });
-    expect(await pause.getAttribute("class")).not.toContain("cut");
-    expect(await dlg().locator(".tr-presets button.on").textContent()).toBe("5 s");
-    await dlg().locator('.tr-presets [data-pause="1"]').click();
-    expect(await pause.getAttribute("class")).toContain("cut on");
-
-    // The clean text: the first take and the hesitation are gone.
-    let text = await finalText();
-    expect(count(text, "mostrar")).toBe(1);
-    expect(text).not.toContain("é...");
-    expect(text).toContain("novo.");
-
-    // Toggle the repetition off: its words come back on the right.
-    await dlg().locator('.tr-cut[data-cut="c2"] .tr-chip').click();
-    expect(await dlg().locator('.tr-cut[data-cut="c2"]').getAttribute("class")).toContain("off");
-    text = await finalText();
-    expect(count(text, "mostrar")).toBe(2);
-
-    // Pause rule: 5 s keeps the 3.2 s pause; off disables the controls.
-    const before = await dlg().locator(".tr-counters").textContent();
-    await dlg().locator('.tr-presets [data-pause="5"]').click();
-    expect(await dlg().locator(".tr-pause-mark", { hasText: "3.2 s" }).getAttribute("class")).not.toContain("cut");
-    expect(await dlg().locator(".tr-counters").textContent()).not.toBe(before);
-    await dlg().locator(".tr-pause-n").fill("2");
-    await dlg().locator(".tr-pause-n").press("Enter");
-    await dlg().locator(".tr-pause-n").blur();
-    expect(await dlg().locator(".tr-pause-mark", { hasText: "3.2 s" }).getAttribute("class")).toContain("cut on");
-    await dlg().locator(".tr-pause input[type=checkbox]").uncheck();
-    expect(await dlg().locator(".tr-pause-n").isDisabled()).toBe(true);
-    expect(await dlg().locator(".tr-pause-mark.cut").count()).toBe(0);
-    await dlg().locator(".tr-pause input[type=checkbox]").check();
-
-    // Manual cut: drag over "Ele corta", press X.
-    const a = (await dlg().locator('[data-w="17"]').boundingBox())!;
-    const b = (await dlg().locator('[data-w="18"]').boundingBox())!;
-    await page.mouse.move(a.x + 3, a.y + a.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
-    await page.mouse.up();
-    expect(await dlg().locator(".tr-w.sel").count()).toBe(2);
-    await page.keyboard.press("x");
-    expect(await dlg().locator(".tr-cut.manual").count()).toBe(1);
-    expect(count(await finalText(), "corta")).toBe(0);
-    if (SHOT) await page.screenshot({ path: SHOT });
-
-    // Choices are remembered per asset.
-    await dlg().locator("header .ib[aria-label=Close]").click();
-    await libItem("bruto").hover();
-    await libItem("bruto").locator('[data-act="transcribe"]').click();
-    await dlg().locator(".tr-grid .tr-said").first().waitFor();
-    expect(await dlg().locator('.tr-cut[data-cut="c2"]').getAttribute("class")).toContain("off");
-    expect(await dlg().locator(".tr-cut.manual").count()).toBe(1);
-    expect(await dlg().locator(".tr-pause-n").inputValue()).toBe("2");
-
-    // Clicking a manual cut removes it.
-    await dlg().locator(".tr-cut.manual .tr-chip").click();
-    expect(await dlg().locator(".tr-cut.manual").count()).toBe(0);
-    expect(count(await finalText(), "corta")).toBe(1);
-    await dlg().locator('.tr-tab[data-tab="legenda"]').click();
-    expect(await dlg().locator(".tr-cap-on input[type=checkbox]").isChecked()).toBe(true);
+    await page.locator('.script-text .w[data-k^="c1:"]').first().waitFor();
+    // The readable text of the analysis; "né" is said but left out of the captions.
+    expect(await played()).toContain("sozinho.");
+    expect(await page.locator(".script-text .w.hidden-word").count()).toBe(1);
+    expect(await page.locator(".script-text .w.event").textContent()).toBe("(risos)");
+    // c1 (hesitation) and c2 (the first take) are underlined; c3 is off.
+    expect(await page.locator(".script-text .w.sug").count()).toBe(9);
+    expect(await page.locator('[data-act="text-accept"]').textContent()).toBe(t("texto.suggestions.other", { n: 2 }));
+    // The 3.1 s pause (from the cut between the two clips to “Ele”) is a chip.
+    expect(await page.locator(".script-text .w.pause", { hasText: "3.1 s" }).count()).toBe(1);
+    const before = await project();
+    await page.locator('[data-act="text-accept"]').click();
+    await expect.poll(struck).toEqual(["é...", "é,", "hoje", "eu", "vou", "mostrar", "(risos)", "o", "editor."]);
+    expect(await page.locator('[data-act="text-accept"]').isVisible()).toBe(false);
+    const after = await project();
+    // Live, with ripple: the edit is shorter, and nothing after it overlaps.
+    expect(after.clips.filter((c) => c.asset === "bruto").length).toBeGreaterThan(2);
+    expect(Math.max(...after.clips.filter((c) => c.asset === "bruto").map((c) => c.start))).toBeLessThan(Math.max(...before.clips.filter((c) => c.asset === "bruto").map((c) => c.start)));
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "accepted.png") });
+    await page.keyboard.press("Control+z");
+    await expect.poll(struck).toEqual([]);
+    expect(await brutoClips()).toBe(2);
     expect(errors).toEqual([]);
   });
 
-  it("approves: inserts the video already cut (with captions) at the playhead, undoable", async () => {
-    const before = await project();
-    await page.evaluate(() => window.chrisCut.engine.seek(1));
-    if (!(await dlg().isVisible())) {
-      await libItem("bruto").hover();
-      await libItem("bruto").locator('[data-act="transcribe"]').click();
-    }
-    await dlg().locator(".tr-grid .tr-said").first().waitFor();
-    // Caption look: the preview shows the cut with its animated captions.
-    await dlg().locator('.tr-tab[data-tab="legenda"]').click();
-    await dlg().locator('.cs-anim[data-anim="karaoke"]').click();
-    expect(await dlg().locator('.cs-anim.on').getAttribute("data-anim")).toBe("karaoke");
-    expect(await dlg().locator('.cs-params [data-param="highlightColor"]').count()).toBe(1);
-    expect(await dlg().locator(".tr-stage-box .subtitle-layer .grp").count()).toBeGreaterThan(0);
-    await dlg().locator(".tr-said > .tr-w").nth(3).click();
-    await page.waitForTimeout(400);
-    await expect.poll(() => dlg().locator(".tr-stage-box .subtitle-layer .grp").evaluateAll((els) => els.filter((e) => (e as HTMLElement).style.visibility === "visible").length)).toBe(1);
-    // What shows is the export's real composition, animated with the chosen look (the DOM phrases stay transparent, for the mouse).
-    const frame = dlg().locator(".tr-stage-box .subtitle-layer.ghost iframe.captions-frame");
-    await expect.poll(() => frame.count()).toBe(1);
-    // (a new look restyles the loaded composition in place: its data, not its srcdoc)
-    await expect.poll(() => frame.evaluate((f) => ((f as HTMLIFrameElement).contentWindow as unknown as { __chrisCaptionData?: { a: string } }).__chrisCaptionData?.a)).toBe("karaoke");
-    await expect
-      .poll(() => frame.evaluate((f) => [...(f as HTMLIFrameElement).contentDocument!.querySelectorAll<HTMLElement>(".grp")].filter((e) => e.style.visibility === "visible").length))
-      .toBe(1);
-    // It moves with the video: the composition's timeline is at the cut's time.
-    const tlTime = () => frame.evaluate((f) => ((f as HTMLIFrameElement).contentWindow as unknown as { __timelines: Record<string, { time(): number }> }).__timelines.main.time());
-    const t1 = await tlTime();
-    await dlg().locator(".tr-said > .tr-w").nth(6).click();
-    await expect.poll(tlTime).not.toBe(t1);
-    await dlg().locator(".tr-transport .ib[aria-label=Pause]").click();
-    await dlg().getByRole("button", { name: t("transcription.approve") }).click();
-    await expect.poll(() => dlg().count()).toBe(0);
-    expect(await page.locator("#message").textContent()).toContain(t("chat.canUndo"));
-    const after = await project();
-    expect(after.subtitles.style.animation).toBe("karaoke");
-    const group = after.clips.find((c) => c.asset === "bruto" && c.transcript)!.transcript!;
-    const groupClips = after.clips.filter((c) => c.transcript === group);
-    const linked = after.subtitles.items.filter((it) => it.clip);
-    expect(linked.length).toBeGreaterThan(0);
-    expect(linked.every((it) => groupClips.some((c) => c.id === it.clip))).toBe(true);
+  it("cuts a long pause with a click on its chip (and puts it back)", async () => {
+    // The pause opens c2 (from 6 s of the file to “Ele”): cutting it trims c2's head, and the rest moves left.
+    const c2 = async () => (await project()).clips.find((c) => c.id === "c2")!;
+    const before = await c2();
+    await page.locator(".script-text .w.pause", { hasText: "3.1 s" }).click();
+    await expect.poll(async () => (await c2()).in).toBeGreaterThan(before.in + 2.5);
+    expect((await c2()).start).toBe(before.start);
+    expect(await page.locator(".script-text .w.pause.cut").count()).toBe(1);
+    await page.locator(".script-text .w.pause.cut").click();
+    // The silence plays again (before “Ele”), and the edit is as long as before.
+    await expect.poll(() => page.locator(".script-text .w.pause.cut").count()).toBe(0);
+    const after = await c2();
+    expect(after.start + (after.out! - after.in)).toBeCloseTo(before.start + (before.out! - before.in), 1);
+    expect(await brutoClips()).toBe(2);
+  });
 
-    // Right click › Editar transcrição: redo the cut in place.
-    const first = groupClips.reduce((a, b) => (a.start <= b.start ? a : b));
-    await page.locator(`[data-clip="${first.id}"]`).click({ button: "right" });
+  it("makes the captions from the text, with the look chosen over the preview; the preview shows them", async () => {
+    await page.locator('[data-act="text-captions"]').click();
+    await expect.poll(async () => (await project()).subtitles.items.filter((it) => it.clip).length).toBeGreaterThan(0);
+    let p = await project();
+    expect(p.subtitles.style.animation).toBe("palavra");
+    const linked = p.subtitles.items.filter((it) => it.clip);
+    expect(linked.every((it) => p.clips.some((c) => c.id === it.clip && c.asset === "bruto"))).toBe(true);
+    // The analysis' text, and not the word left out.
+    const said = linked.flatMap((it) => it.words!.map((w) => w.text));
+    expect(said).toContain("sozinho.");
+    expect(said).not.toContain("né.");
+    // The look: the animation in the toolbar over the preview.
+    await page.locator("#captionBar .cap-anim").selectOption("karaoke");
+    await expect.poll(async () => (await project()).subtitles.style.animation).toBe("karaoke");
+    expect(await page.locator("#captionBar [data-param=highlightColor]").count()).toBe(0);
+    await page.locator('#captionBar [data-icon="sliders"]').click();
+    expect(await page.locator('.cap-pop [data-param="highlightColor"]').count()).toBe(1);
+    await page.mouse.click(5, 5);
+    // Size typed in px; bold toggles.
+    const size = page.locator("#captionBar .cs-size .sc-in");
+    await size.click();
+    await size.fill("72");
+    await size.press("Enter");
+    await expect.poll(async () => (await project()).subtitles.style.fontSize).toBe(72);
+    const bold = (await project()).subtitles.style.bold;
+    await page.locator('#captionBar [data-toggle="bold"]').click();
+    await expect.poll(async () => (await project()).subtitles.style.bold).toBe(!bold);
+    // The preview shows the export's own composition with that look.
+    await page.evaluate(() => window.chrisCut.seek(0.4));
+    const frame = page.locator("#overlay .subtitle-layer iframe.captions-frame");
+    await expect.poll(() => frame.count(), { timeout: 15000 }).toBe(1);
+    await expect.poll(() => frame.evaluate((f) => ((f as HTMLIFrameElement).contentWindow as unknown as { __chrisCaptionData?: { a: string } }).__chrisCaptionData?.a)).toBe("karaoke");
+    p = await project();
+    expect(p.subtitles.style.fontSize).toBe(72);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "captions.png") });
+    expect(errors).toEqual([]);
+  });
+
+  it("drag the caption's corner in the preview: the size changes live, one undo step", async () => {
+    const index = (await project()).subtitles.items.findIndex((it) => it.clip && it.start <= 0.45 && it.end > 0.45);
+    expect(index).toBeGreaterThanOrEqual(0);
+    await page.evaluate((i) => window.chrisCut.store.select({ kind: "subtitle", index: i }), index);
+    const corner = page.locator(".sub-box .sh.br");
+    await expect.poll(() => corner.isVisible()).toBe(true);
+    const b = (await corner.boundingBox())!;
+    const s0 = (await project()).subtitles.style.fontSize;
+    await page.mouse.move(b.x + 5, b.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 45, b.y + 25, { steps: 6 });
+    expect(await page.locator(".sub-size").textContent()).toMatch(/px$/);
+    await page.mouse.up();
+    const s1 = (await project()).subtitles.style.fontSize;
+    expect(s1).toBeGreaterThan(s0);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await project()).subtitles.style.fontSize).toBe(s0);
+  });
+
+  it("the clip's menu › Edit transcript opens the screen at its words", async () => {
+    await page.locator('#leftTabs [data-tab="library"]').click();
+    expect(await page.locator(".script").isVisible()).toBe(false);
+    await page.evaluate(() => window.chrisCut.seek(0));
+    await page.locator('[data-clip="c2"]').click({ button: "right" });
     await page.locator(".ctx-menu .ctx-item", { hasText: t("timeline.editTranscript") }).click();
-    await dlg().locator(".tr-grid .tr-said").first().waitFor();
-    await dlg().locator('.tr-cut[data-cut="c1"] .tr-chip').click();
-    await dlg().getByRole("button", { name: t("transcription.update") }).click();
-    await expect.poll(() => dlg().count()).toBe(0);
-    const redone = await project();
-    const newClips = redone.clips.filter((c) => c.transcript === group);
-    expect(Math.min(...newClips.map((c) => c.start))).toBeCloseTo(first.start, 3);
-    expect(redone.subtitles.items.filter((it) => it.clip).every((it) => newClips.some((c) => c.id === it.clip))).toBe(true);
-    await page.keyboard.press("Control+z");
-    expect((await project()).clips.length).toBe(after.clips.length);
-    const added = after.clips.filter((c) => !before.clips.some((o) => o.id === c.id));
-    expect(added.length).toBeGreaterThan(1);
-    expect(added.every((c) => c.asset === "bruto")).toBe(true);
-    expect(Math.min(...added.map((c) => c.start))).toBeCloseTo(1, 1);
-    expect(after.subtitles.items.length).toBeGreaterThan(before.subtitles.items.length);
-    await page.keyboard.press("Control+z");
-    expect((await project()).clips.length).toBe(before.clips.length);
+    await expect.poll(() => page.locator(".script").isVisible()).toBe(true);
+    // c2 plays from 6 s of the file: its first word is "Ele".
+    await expect.poll(() => page.locator(".script-text .w.caret").textContent()).toBe("Ele");
     expect(errors).toEqual([]);
   });
 });

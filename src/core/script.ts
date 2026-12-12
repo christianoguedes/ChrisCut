@@ -19,7 +19,8 @@
  */
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
 import { lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
-import { DEFAULT_PAD, type Transcript, type TranscriptAnalysis } from "./transcript.js";
+import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
+import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
 
 /** Silences at least this long (s) get their own token, to read and delete. */
 export const PAUSE_MIN = 1;
@@ -44,6 +45,12 @@ export interface ScriptToken {
   cut: boolean;
   /** Cut token: it goes back after (or before) `clipId`. */
   side?: "after" | "before";
+  /** Id of the transcript word (words and events). */
+  wordId?: number;
+  /** Its text was corrected by the person (`asset.transcriptEdits.text`). */
+  edited?: boolean;
+  /** A caption phrase starts at this word (`asset.transcriptEdits.breaks`). */
+  br?: boolean;
   srcStart: number;
   srcEnd: number;
   /** Timeline times (played tokens only). */
@@ -95,13 +102,44 @@ function scriptClips(p: Project, sources: Sources, scripts: ScriptSources): Clip
     .sort((a, b) => a.start - b.start || tracks.get(b.track)!.i - tracks.get(a.track)!.i);
 }
 
-function wordText(s: ScriptSource, id: number, text: string): string {
+/**
+ * The text a word shows before the person's corrections: the analysis'
+ * readable text ("" = said, but left out of the captions), else as said.
+ */
+export function baseWordText(s: ScriptSource, id: number): string {
   const d = s.analysis?.display?.[id];
-  return d && d.trim() ? d.trim() : text;
+  return typeof d === "string" ? d.trim() : (s.transcript.words[id]?.text ?? "");
+}
+
+/** The person's text edits of each asset's transcript. */
+type Edits = Map<string, { text: Record<string, string>; breaks: Set<number> }>;
+function editsOf(p: Project): Edits {
+  const m: Edits = new Map();
+  for (const a of p.assets) {
+    const e = a.transcriptEdits;
+    if (e) m.set(a.id, { text: e.text ?? {}, breaks: new Set(e.breaks ?? []) });
+  }
+  return m;
+}
+
+export interface ScriptOptions {
+  /** Silences at least this long (timeline s) get a pause token. Default PAUSE_MIN. */
+  pauseMin?: number;
 }
 
 /** Builds the script of the edit. */
-export function buildScript(p: Project, sources: Sources, scripts: ScriptSources): ScriptDoc {
+export function buildScript(p: Project, sources: Sources, scripts: ScriptSources, opts: ScriptOptions = {}): ScriptDoc {
+  const pauseMin = Math.max(0.1, opts.pauseMin ?? PAUSE_MIN);
+  const edits = editsOf(p);
+  /** What a word shows and its marks: the person's correction, else the analysis' text, else as said. */
+  const wordFields = (asset: string, s: ScriptSource, w: { id: number; text: string }): Pick<ScriptToken, "text" | "wordId" | "edited" | "br"> => {
+    const e = edits.get(asset);
+    const own = e?.text[String(w.id)];
+    const out: Pick<ScriptToken, "text" | "wordId" | "edited" | "br"> = { text: own ?? baseWordText(s, w.id) ?? w.text, wordId: w.id };
+    if (own !== undefined) out.edited = true;
+    if (e?.breaks.has(w.id)) out.br = true;
+    return out;
+  };
   const clips = scriptClips(p, sources, scripts);
   const blocks: ScriptBlock[] = [];
   const lenOf = new Map(clips.map((c) => [c.id, lengthOf(c, sources, p.assets)]));
@@ -173,23 +211,33 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     return fromTranscript.has(c.asset) ? [e, scripts.get(c.asset)!.transcript.duration || Infinity] : null;
   };
 
-  const cutTokens = (s: ScriptSource, anchor: Clip, side: "after" | "before", lo: number, hi: number): ScriptToken[] =>
-    wordsIn(anchor.asset, s, lo, hi)
-      .filter((w) => !isPlayed(anchor.asset, (w.start + w.end) / 2))
-      .map((w) => ({
+  const cutTokens = (s: ScriptSource, anchor: Clip, side: "after" | "before", lo: number, hi: number): ScriptToken[] => {
+    const at = toTimeline(anchor, side === "after" ? srcEnd.get(anchor.id)! : anchor.in);
+    const base = { assetId: anchor.asset, clipId: anchor.id, cut: true, side, start: at, end: at };
+    const out: ScriptToken[] = [];
+    // Silences of the cut part show too (struck), so a pause cut from here can come back with a click.
+    let prev = lo;
+    const silence = (from: number, to: number) => {
+      if (to - from < pauseMin * clipSpeed(anchor) - EPS || !Number.isFinite(to)) return;
+      out.push({ ...base, key: `x${side[0]}:${anchor.id}:p${Math.round(from * 1000)}`, kind: "pause", text: `${((to - from) / clipSpeed(anchor)).toFixed(1)} s`, srcStart: from, srcEnd: to });
+    };
+    for (const w of wordsIn(anchor.asset, s, lo, hi)) {
+      if (isPlayed(anchor.asset, (w.start + w.end) / 2)) continue;
+      silence(Math.max(lo, prev), Math.min(hi, w.start));
+      out.push({
+        ...base,
         key: `x${side[0]}:${anchor.id}:${w.id}`,
         kind: w.type === "event" ? "event" : "word",
-        text: wordText(s, w.id, w.text),
-        assetId: anchor.asset,
-        clipId: anchor.id,
-        cut: true,
-        side,
+        ...wordFields(anchor.asset, s, w),
         srcStart: w.start,
         srcEnd: w.end,
-        start: toTimeline(anchor, side === "after" ? srcEnd.get(anchor.id)! : anchor.in),
-        end: toTimeline(anchor, side === "after" ? srcEnd.get(anchor.id)! : anchor.in),
         speaker: w.speaker,
-      }));
+      });
+      prev = Math.max(prev, w.end);
+    }
+    silence(Math.max(lo, prev), hi);
+    return out;
+  };
 
   clips.forEach((c, ci) => {
     const s = scripts.get(c.asset)!;
@@ -203,7 +251,7 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     const pause = (id: string, from: number, to: number) => {
       // How long the silence lasts on the timeline (at the clip's speed).
       const dur = (to - from) / clipSpeed(c);
-      if (dur < PAUSE_MIN - EPS) return;
+      if (dur < pauseMin - EPS) return;
       tokens.push({
         key: `${c.id}:p${id}`,
         kind: "pause",
@@ -223,7 +271,7 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
       tokens.push({
         key: `${c.id}:${w.id}`,
         kind: w.type === "event" ? "event" : "word",
-        text: wordText(s, w.id, w.text),
+        ...wordFields(c.asset, s, w),
         assetId: c.asset,
         clipId: c.id,
         cut: false,
@@ -401,7 +449,12 @@ export function cutSource(p: Project, sources: Sources, clipId: string, from: nu
   const b = Math.min(end, snapFrame(toTimeline(c, to), fps));
   if (b - a < 1 / fps - EPS) return p;
   let next = p;
-  if (b < end - EPS) next = splitClip(next, sources, clipId, b).project;
+  let tail: string | undefined;
+  if (b < end - EPS) {
+    const r = splitClip(next, sources, clipId, b);
+    next = r.project;
+    tail = r.newId ?? undefined;
+  }
   let middle = clipId;
   if (a > start + EPS) {
     const r = splitClip(next, sources, clipId, a);
@@ -412,6 +465,11 @@ export function cutSource(p: Project, sources: Sources, clipId: string, from: nu
   // splitClip already gave a copy of its own.
   if (next === p) next = structuredClone(next);
   next.clips = next.clips.filter((x) => x.id !== middle);
+  // A cut head: what is left keeps the clip's id (and its linked captions).
+  if (middle === clipId && tail) {
+    for (const x of next.clips) if (x.id === tail) x.id = clipId;
+    for (const s of next.subtitles.items) if (s.clip === tail) s.clip = clipId;
+  }
   rippleClose(next, b, b - a);
   return next;
 }
@@ -649,8 +707,9 @@ export function restoreTokens(p: Project, sources: Sources, doc: ScriptDoc, keys
       while (j + 1 < list.length && want.has(list[j + 1].key)) j++;
       const prev = list[i - 1];
       const nxt = list[j + 1];
-      const from = !prev ? gapLo : Math.max(prev.srcEnd, list[i].srcStart - PAD, (prev.srcEnd + list[i].srcStart) / 2);
-      const to = !nxt ? gapHi : Math.min(nxt.srcStart, list[j].srcEnd + PAD);
+      // Next to a silence that stays cut, a little air of it comes back with the words.
+      const from = !prev ? gapLo : prev.kind === "pause" ? Math.max(prev.srcStart, list[i].srcStart - PAD) : Math.max(prev.srcEnd, list[i].srcStart - PAD, (prev.srcEnd + list[i].srcStart) / 2);
+      const to = !nxt ? gapHi : nxt.kind === "pause" ? Math.min(nxt.srcEnd, list[j].srcEnd + PAD) : Math.min(nxt.srcStart, list[j].srcEnd + PAD);
       if (to - from > EPS) todo.push({ clipId: c.id, side, from: Math.max(gapLo, from), to: Math.min(gapHi, to) });
       i = j;
     }
@@ -844,4 +903,246 @@ export function correctCaptions(
     changed.push({ key: c.key, item: hit.item, from: hit.text, to });
   }
   return { project: changed.length ? next : p, changed, missing };
+}
+
+// ---------------------------------------------------------------- the text (never the cut)
+//
+// Correcting what a word says (a misheard word, a name) and breaking a caption
+// phrase change only `asset.transcriptEdits` and the captions linked to the
+// clips: the video is not cut, nothing moves on the timeline.
+
+type Item = Project["subtitles"]["items"][number];
+
+/** The caption word (item index, word index) that shows a played token, if any. */
+function captionWordOf(p: Project, k: ScriptToken): { item: number; word: number } | null {
+  let best: { item: number; word: number; d: number } | null = null;
+  const tol = Math.max(0.15, k.end - k.start);
+  p.subtitles.items.forEach((it, i) => {
+    if (it.clip !== k.clipId || !it.words) return;
+    if (it.end < k.start - tol || it.start > k.end + tol) return;
+    it.words.forEach((w, j) => {
+      const d = Math.abs(w.start - k.start);
+      if (d <= tol && (!best || d < best.d)) best = { item: i, word: j, d };
+    });
+  });
+  return best ? { item: (best as { item: number }).item, word: (best as { word: number }).word } : null;
+}
+
+const itemText = (it: Item) => (it.words ?? []).map((w) => w.text).filter(Boolean).join(" ");
+
+function editsFor(p: Project, assetId: string): NonNullable<Project["assets"][number]["transcriptEdits"]> | null {
+  const a = p.assets.find((x) => x.id === assetId);
+  if (!a) return null;
+  return (a.transcriptEdits ??= {});
+}
+
+function tidyEdits(p: Project): void {
+  for (const a of p.assets) {
+    const e = a.transcriptEdits;
+    if (!e) continue;
+    if (e.text && !Object.keys(e.text).length) delete e.text;
+    if (e.breaks && !e.breaks.length) delete e.breaks;
+    if (!e.text && !e.breaks) delete a.transcriptEdits;
+  }
+}
+
+/**
+ * Keeps corrected word texts (key → new text) in `asset.transcriptEdits` only,
+ * without touching the captions: for edits whose captions were already
+ * changed another way (the assistant's `correctCaptions`), so the Text screen
+ * shows them and captions made again keep them.
+ */
+export function noteWordTexts(p: Project, doc: ScriptDoc, scripts: ScriptSources, changes: Iterable<[string, string]>): Project {
+  const byKey = new Map(doc.tokens.map((k) => [k.key, k]));
+  const next = structuredClone(p);
+  let changed = false;
+  for (const [key, raw] of changes) {
+    const k = byKey.get(key);
+    if (!k || k.wordId === undefined) continue;
+    const e = editsFor(next, k.assetId);
+    if (!e) continue;
+    const text = raw.replace(/\s+/g, " ").trim();
+    const s = scripts.get(k.assetId);
+    e.text ??= {};
+    if (s && text === baseWordText(s, k.wordId)) delete e.text[String(k.wordId)];
+    else e.text[String(k.wordId)] = text;
+    changed = true;
+  }
+  if (!changed) return p;
+  tidyEdits(next);
+  return next;
+}
+
+/**
+ * Corrects the text of words (key → new text): kept in `asset.transcriptEdits`
+ * and written into the captions that show them. "" hides a word from the
+ * captions (it is still said: nothing is cut). Text equal to the transcript's
+ * own drops the correction.
+ */
+export function correctWords(p: Project, doc: ScriptDoc, scripts: ScriptSources, changes: Map<string, string> | Iterable<[string, string]>): Project {
+  const byKey = new Map(doc.tokens.map((k) => [k.key, k]));
+  const next = structuredClone(p);
+  let changed = false;
+  const dropped: { item: number; word: number }[] = [];
+  for (const [key, raw] of changes) {
+    const k = byKey.get(key);
+    if (!k || k.wordId === undefined) continue;
+    const text = raw.replace(/\s+/g, " ").trim();
+    const e = editsFor(next, k.assetId);
+    if (!e) continue;
+    const s = scripts.get(k.assetId);
+    const base = s ? baseWordText(s, k.wordId) : undefined;
+    e.text ??= {};
+    const id = String(k.wordId);
+    if (text === base) delete e.text[id];
+    else e.text[id] = text;
+    changed = true;
+    if (k.cut) continue;
+    const at = captionWordOf(next, k);
+    if (!at) continue;
+    if (text) next.subtitles.items[at.item].words![at.word].text = text;
+    else dropped.push(at);
+  }
+  if (!changed) return p;
+  // Hidden words leave their captions (last first: indexes stay right); an empty caption goes.
+  dropped.sort((a, b) => b.item - a.item || b.word - a.word);
+  for (const d of dropped) next.subtitles.items[d.item].words!.splice(d.word, 1);
+  next.subtitles.items = next.subtitles.items.filter((it) => {
+    if (!it.clip || !it.words) return true;
+    it.text = itemText(it);
+    return it.words.length > 0;
+  });
+  tidyEdits(next);
+  return next;
+}
+
+/**
+ * A caption phrase starts at this word (`on`), or no longer does: kept in
+ * `asset.transcriptEdits.breaks`, and the caption that shows it is split
+ * there (or joined with the one before).
+ */
+export function setCaptionBreak(p: Project, doc: ScriptDoc, key: string, on: boolean): Project {
+  const k = doc.tokens.find((x) => x.key === key);
+  if (!k || k.wordId === undefined || !!k.br === on) return p;
+  const next = structuredClone(p);
+  const e = editsFor(next, k.assetId)!;
+  const set = new Set(e.breaks ?? []);
+  if (on) set.add(k.wordId);
+  else set.delete(k.wordId);
+  e.breaks = [...set].sort((a, b) => a - b);
+  tidyEdits(next);
+  if (k.cut) return next;
+  const at = captionWordOf(next, k);
+  if (!at) return next;
+  const items = next.subtitles.items;
+  const it = items[at.item];
+  const words = it.words!;
+  if (on && at.word > 0) {
+    const tail = words.splice(at.word);
+    const piece: Item = { ...structuredClone(it), id: nextId("s", items.map((x) => x.id ?? "")), start: tail[0].start, words: tail };
+    piece.text = itemText(piece);
+    it.end = round(Math.max(words[words.length - 1].end, Math.min(it.end, tail[0].start)));
+    it.text = itemText(it);
+    items.splice(at.item + 1, 0, piece);
+  } else if (!on && at.word === 0) {
+    // The caption of the same clip right before it takes its words back.
+    let prev = -1;
+    items.forEach((x, i) => {
+      if (i !== at.item && x.clip === it.clip && x.words && x.end <= it.start + 1e-3 && (prev < 0 || x.end > items[prev].end)) prev = i;
+    });
+    if (prev >= 0) {
+      const pv = items[prev];
+      pv.words = [...pv.words!, ...words];
+      pv.end = it.end;
+      pv.text = itemText(pv);
+      items.splice(at.item, 1);
+    }
+  }
+  return next;
+}
+
+/**
+ * Captions made from the text, for the clips whose words are in the script
+ * (all of them, or only `clipIds`): one phrase at a time with each word's
+ * timing, linked to its clip, with the person's corrections and phrase breaks.
+ * Captions already linked to those clips are replaced.
+ */
+export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc, clipIds?: Iterable<string>): Project {
+  const want = clipIds ? new Set(clipIds) : null;
+  const byClip = new Map<string, ScriptToken[]>();
+  for (const k of doc.tokens) {
+    if (k.cut || k.kind === "pause" || (want && !want.has(k.clipId))) continue;
+    const list = byClip.get(k.clipId) ?? [];
+    list.push(k);
+    byClip.set(k.clipId, list);
+  }
+  if (!byClip.size) return p;
+  const next = structuredClone(p);
+  const fps = next.format.fps;
+  next.subtitles.items = next.subtitles.items.filter((it) => !(it.clip && byClip.has(it.clip)));
+  const ids = next.subtitles.items.map((it) => it.id ?? "");
+  const maxChars = captionMaxChars(next);
+  for (const [clipId, list] of byClip) {
+    const c = next.clips.find((x) => x.id === clipId);
+    if (!c) continue;
+    const clipEnd = c.start + lengthOf(c, sources, next.assets);
+    // Phrases never cross a break the person made.
+    const chunks: CaptionWord[][] = [[]];
+    for (const k of list) {
+      const text = k.text.trim();
+      if (!text) continue;
+      if (k.br && chunks[chunks.length - 1].length) chunks.push([]);
+      const words = chunks[chunks.length - 1];
+      const prev = words[words.length - 1] ?? chunks[chunks.length - 2]?.[chunks[chunks.length - 2].length - 1];
+      let start = round(k.start);
+      if (prev && start < prev.end) {
+        prev.end = round(Math.max(prev.start + 0.01, start));
+        start = Math.max(start, prev.end);
+      }
+      words.push({ text, start, end: round(Math.max(k.end, start + 1 / fps, start + 0.01)) });
+    }
+    const groups = chunks.flatMap((ch) => (ch.length ? groupWords(ch, next.subtitles.style.wordsPerGroup, maxChars) : []));
+    groups.forEach((g, i) => {
+      const lastEnd = g[g.length - 1].end;
+      const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : clipEnd;
+      const end = Math.min(clipEnd, Math.max(lastEnd, Math.min(lastEnd + CAPTION_HOLD, nextStart)));
+      const id = nextId("s", ids);
+      ids.push(id);
+      next.subtitles.items.push({
+        id,
+        start: g[0].start,
+        end: round(Math.max(end, g[0].start + 1 / fps)),
+        text: g.map((x) => x.text).join(" "),
+        words: g.map((x) => ({ text: x.text, start: x.start, end: x.end })),
+        clip: clipId,
+      });
+    });
+  }
+  next.subtitles.items.sort((a, b) => a.start - b.start);
+  return next;
+}
+
+/** The analysis' suggested cuts still in the edit: the played words of each one (accept them to cut). */
+export function suggestedCuts(doc: ScriptDoc, scripts: ScriptSources): { cut: CutSuggestion; keys: string[] }[] {
+  const out = new Map<string, { cut: CutSuggestion; keys: string[] }>();
+  const owner = new Map<string, Map<number, CutSuggestion>>();
+  for (const k of doc.tokens) {
+    if (k.cut || k.wordId === undefined) continue;
+    let m = owner.get(k.assetId);
+    if (!m) {
+      m = new Map();
+      for (const c of scripts.get(k.assetId)?.analysis?.cuts ?? []) {
+        if (!c.enabled || c.reason === "pausa") continue;
+        for (let i = c.from; i <= c.to; i++) m.set(i, c);
+      }
+      owner.set(k.assetId, m);
+    }
+    const c = m.get(k.wordId);
+    if (!c) continue;
+    const id = `${k.assetId}:${c.id}`;
+    const e = out.get(id) ?? { cut: c, keys: [] };
+    e.keys.push(k.key);
+    out.set(id, e);
+  }
+  return [...out.values()];
 }

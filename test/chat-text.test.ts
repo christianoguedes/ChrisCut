@@ -1,5 +1,5 @@
 /**
- * The assistant in the Subtitles & script screen: the same chat panel docked
+ * The assistant in the Text screen: the same chat panel docked
  * in another screen (its own conversation per screen, the screen in every
  * message, collapsed/expanded remembered) and the script tools of the
  * `editor` MCP (get_script, cut_script_ranges, restore_script_ranges,
@@ -103,7 +103,7 @@ beforeAll(async () => {
   await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "1"));
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
-  // A stand-in for the Subtitles & script screen's place for the assistant.
+  // A stand-in for the Text screen's place for the assistant.
   await page.evaluate(() => {
     const host = document.createElement("div");
     host.id = "textHost";
@@ -141,11 +141,11 @@ describe("core: caption text fixes", () => {
   it("the screen line tells the model where the person is", () => {
     expect(screenLines(undefined)).toEqual([]);
     expect(screenLines({ screen: "timeline" })).toEqual([]);
-    expect(screenLines({ screen: "text" })[0]).toMatch(/^screen: Subtitles & script/);
+    expect(screenLines({ screen: "text" })[0]).toMatch(/^screen: Text/);
   });
 });
 
-describe("the assistant docked in Subtitles & script", () => {
+describe("the assistant docked on the Text screen", () => {
   it("the first visit shows a new empty conversation with text examples, expanded, with the screen chip", async () => {
     // Something in the timeline's conversation first.
     agent.script.push([{ text: "Oi!" }]);
@@ -174,7 +174,7 @@ describe("the assistant docked in Subtitles & script", () => {
     expect(ptr.current).not.toBe(timelineId);
   });
 
-  it("a summary request cuts the edit by the script, with ripple; the message says it comes from Subtitles & script", async () => {
+  it("a summary request cuts the edit by the script, with ripple; the message says it comes from the Text screen", async () => {
     const before = await project();
     expect(before.clips.find((c) => c.id === "c2")!.start).toBe(10);
     agent.script.push([
@@ -194,7 +194,7 @@ describe("the assistant docked in Subtitles & script", () => {
     await idle();
 
     const call = agent.calls.at(-1)!;
-    expect(call.prompt).toContain("screen: Subtitles & script");
+    expect(call.prompt).toContain("screen: Text");
     expect((call.options.systemPrompt as { append: string }).append).toContain("chriscut-subtitles");
     const script = agent.results.at(-1)![0].result as { content: { text: string }[] };
     expect(script.content[0].text).toMatch(/0@0\.50 Olá \| 1@1\.00 pessoal \| 2@1\.50 hoje/);
@@ -244,8 +244,11 @@ describe("the assistant docked in Subtitles & script", () => {
     expect((res[1].result as { content: { text: string }[] }).content[0].text).toMatch(/script changed since you read it/);
     const fix = JSON.parse((res[2].result as { content: { text: string }[] }).content[0].text);
     expect(fix.changed).toEqual([expect.objectContaining({ from: "edição", to: "Edição" })]);
-    // The script shows the caption's text next to the transcript's word.
-    expect((res[3].result as { content: { text: string }[] }).content[0].text).toMatch(/edição \{caption: "Edição"\}/);
+    // The correction is kept with the transcript too: the script (and the Text screen) reads the corrected word.
+    const script = (res[3].result as { content: { text: string }[] }).content[0].text;
+    expect(script).toMatch(/\bEdição\b/);
+    expect(script).not.toMatch(/\{caption: "Edição"\}/);
+    expect((await project()).assets.find((a) => a.id === "fala")!.transcriptEdits?.text).toEqual({ "6": "Edição" });
 
     await expect.poll(async () => (await project()).subtitles.items.some((i) => i.text.includes("Edição"))).toBe(true);
     const p = await project();

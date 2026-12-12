@@ -15,21 +15,21 @@ import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
 import { ChatPanel, type AssistantDock } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
-import { ScriptPanel } from "./ui/script-panel.js";
+import { TextScreen } from "./ui/text-screen.js";
+import { CaptionBar } from "./ui/caption-bar.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { openSettings, settingsMemoryChanged } from "./ui/settings.js";
 import { agentsChanged, agentsClaudeStatus } from "./ui/agents-panel.js";
 import { openAbout } from "./ui/about.js";
-import { TranscriptionScreen } from "./ui/transcription.js";
 import { ExportDialog } from "./ui/export.js";
 import { RenderDialog } from "./ui/render.js";
 import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { SequenceEditor } from "./ui/sequence.js";
-import { applyDissolve, changeFormat, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
+import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { KEYFRAME_PROPS as ANIMATABLE, type Aspect } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t } from "../../src/i18n/index.js";
@@ -58,10 +58,7 @@ const timeline = new TimelineView($("timeline"), store, {
   timeline: () => engine.timeline,
   marks,
   dropRecurso: (path, category, trackId, start) => void useRecurso(store, recursosEnv, path, category as RecursoCategory, { trackId, start }),
-  editTranscript: (clipId) => {
-    const c = store.project.clips.find((x) => x.id === clipId);
-    if (c?.transcript) void transcription.open(c.asset, { replace: c.transcript });
-  },
+  editTranscript: (clipId, time) => openText({ clipId, time }),
   openSequence: (clipId) => void openSequence(clipId),
   message: (text) => showMessage(text, "info"),
 });
@@ -112,18 +109,13 @@ async function openSequence(clipId: string): Promise<void> {
   await sequence.open(clipId);
 }
 
-const transcription = new TranscriptionScreen(store, {
-  time: () => engine.time,
-  pauseMain: () => stop(),
-  message: showMessage,
-});
-const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => void transcription.open(id) });
+const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id) });
 /** Refreshes the library's "📝" badges. */
 function loadTranscripts(): void {
   api.transcripts().then(
     (list) => {
       library.setTranscribed(list.map((t) => t.assetId));
-      script.setTranscripts(list);
+      text.setTranscripts(list);
     },
     () => {}, // older server without transcripts
   );
@@ -131,15 +123,61 @@ function loadTranscripts(): void {
 const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage };
 const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
 const music = new MusicPanel($("musicas"), store, recursosEnv);
-const script = new ScriptPanel($("script"), store, { time: () => engine.time, playing: () => engine.playing, seek: (t) => seek(t), message: showMessage });
+// The Text screen (tab "script"): the transcript as the edit, the preview with the caption
+// look over it, the timeline below and the assistant docked on the right.
+const text = new TextScreen($("script"), store, {
+  time: () => engine.time,
+  playing: () => engine.playing,
+  seek: (t) => seek(t),
+  message: showMessage,
+  openSettings: (closed) => void openSettings(showMessage, undefined, { section: "transcricao", onClose: closed }),
+  assistantHost: $("textoAssistant"),
+  // The same chat panel docks here (ChatPanel.dock through the AssistantDock below).
+  assistant: { enter: (host) => assistant.enter(host), leave: () => assistant.leave() },
+});
+const captionBar = new CaptionBar($("captionBar"), store, (m) => showMessage(m, "info"));
+/** The tab open before the Text screen (T goes back to it). */
+let tabBeforeText = "library";
 
-// Left panel tabs: Media | Resources | Music | Script.
+/** Opens the Text screen, at a clip's words or at the word said at a timeline time. */
+function openText(at?: { clipId?: string; time?: number }): void {
+  if ($("script").hidden) showTab("script");
+  if (at) text.goTo(at);
+}
+
+/**
+ * "Transcribe" from the library: the file goes on the timeline if it is not
+ * there yet (at the end), the Text screen opens at it and the transcription
+ * starts in place (or its words show, when it has a transcript).
+ */
+function transcribeAsset(assetId: string): void {
+  let p = store.project;
+  let clip = p.clips.find((c) => c.asset === assetId);
+  if (!clip) {
+    const end = Math.max(0, ...p.clips.map((c) => c.start + lengthOf(c, store.media, p.assets)));
+    const video = p.tracks.find((tr) => p.clips.some((c) => c.track === tr.id && store.media[c.asset]?.kind === "video"));
+    let trackId = video?.id;
+    if (!trackId) {
+      const r = addTrack(p);
+      p = r.project;
+      trackId = r.trackId;
+    }
+    const r = addClip(p, store.media, { assetId, trackId, start: end });
+    if (!store.apply(r.project)) return;
+    clip = store.project.clips.find((c) => c.id === r.clipId);
+  }
+  openText({ clipId: clip?.id });
+  if (!library.isTranscribed(assetId)) void text.transcribe([assetId]);
+}
+
+// Left panel tabs: Media | Resources | Music | Text.
 function showTab(tab: string): void {
+  if (tab !== "script") tabBeforeText = tab;
   for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
   for (const id of ["library", "recursos", "musicas", "script"]) $(id).hidden = id !== tab;
-  // The script reads better wider.
-  document.body.classList.toggle("script-tab", tab === "script");
-  script.show(tab === "script");
+  document.body.classList.toggle("texto", tab === "script");
+  text.show(tab === "script");
+  captionBar.show(tab === "script");
   if (store.project) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas" | "script") });
   if (tab === "recursos") void recursos.load();
   if (tab === "musicas") music.show();
@@ -152,7 +190,7 @@ const chat = new ChatPanel($("chat"), {
 });
 
 /**
- * The assistant inside another screen (Subtitles & script): the same panel, moved
+ * The assistant inside another screen (the Text screen): the same panel, moved
  * there on enter and back to its column on leave. Screens get it as `env.assistant`.
  */
 const assistant: AssistantDock = {
@@ -400,7 +438,7 @@ engine.on("time", (t) => {
   if (!sequence.isOpen) $("time").textContent = fmtTime(t, engine.fps);
   timeline.setTime(t, engine.playing || shuttleRate !== 0);
   inspector.onTime();
-  script.onTime();
+  text.onTime();
   savePlayhead();
 });
 engine.on("state", ({ playing }) => {
@@ -541,10 +579,8 @@ function pageTextSelected(): boolean {
 }
 
 window.addEventListener("keydown", (e) => {
-  // Transcription screen: X / Delete cut the selected words, Space plays its preview, Esc clears the selection.
-  if (transcription.handleKey(e)) return;
-  // Script panel focused: Delete, copy / cut / paste and find act on its words.
-  if (script.handleKey(e)) return;
+  // Text screen focused: Delete, arrows, copy / cut / paste, find / replace and Enter act on its words.
+  if (text.handleKey(e)) return;
   const el = e.target as HTMLElement;
   if (el.closest(`${EDITABLE}, dialog`)) return;
   // A sequence is open: its own playback, keyframes and Esc (back to the project).
@@ -616,6 +652,7 @@ window.addEventListener("keydown", (e) => {
   else if (code === "KeyV") timeline.setTool("select");
   else if (code === "KeyC") timeline.setTool("razor");
   else if (code === "KeyS") timeline.toggleMagnet();
+  else if (code === "KeyT") showTab($("script").hidden ? "script" : tabBeforeText);
   else if (code === "KeyQ") timeline.rippleTrimAtPlayhead("start");
   else if (code === "KeyW") timeline.rippleTrimAtPlayhead("end");
   else if (e.key === "=" || e.key === "+") timeline.zoomIn();
@@ -780,13 +817,12 @@ connectEvents(
     if (ev.type === "project" && ev.reason !== "hello" && store.project) store.receive(ev.snapshot);
     else if (ev.type === "job") {
       showJob(ev.job);
-      transcription.onJob(ev.job);
+      text.onJob(ev.job);
       exportDialog.onJob(ev.job);
       renderDialog.onJob(ev.job);
     } else if (ev.type === "transcript") {
       loadTranscripts();
-      transcription.onTranscript(ev.assetId);
-      script.onTranscript(ev.assetId);
+      text.onTranscript(ev.assetId);
     }
     else if (ev.type === "chat") chat.onEvent(ev.event);
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
@@ -844,9 +880,8 @@ declare global {
       engine: PreviewEngine;
       store: EditorStore;
       booted: Promise<void>;
-      transcription: TranscriptionScreen;
       sequence: SequenceEditor;
-      script: ScriptPanel;
+      text: TextScreen;
       chat: ChatPanel;
       assistant: AssistantDock;
       seek: (t: number) => Promise<void>;
@@ -858,9 +893,8 @@ window.chrisCut = {
   engine,
   store,
   booted,
-  transcription,
   sequence,
-  script,
+  text,
   chat,
   assistant,
   seek: async (t) => {

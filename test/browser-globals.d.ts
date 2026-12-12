@@ -22,7 +22,6 @@ interface Window {
       flush(): Promise<void>;
       setView(v: { in?: number; out?: number }): void;
     };
-    transcription: { onJob(job: import("../src/server/types.js").JobSummary): void };
     sequence: {
       isOpen: boolean;
       state: { assetId: string | null; clipId: string | null; time: number; selection: unknown; hash: string };
@@ -35,8 +34,8 @@ interface Window {
       run(ops: import("../src/core/hf-edit.js").SequenceOp[], label: string): Promise<boolean>;
       code: { state: { visible: boolean; file: string | null; dirty: boolean; text: string }; show(file?: string): Promise<void>; hide(): void };
     };
-    script: { text: string };
-    /** The assistant panel docked in another screen (Subtitles & script) and back. */
+    text: { text: string; isOpen: boolean; onJob(job: import("../src/server/types.js").JobSummary): void };
+    /** The assistant panel docked in another screen (the Text screen) and back. */
     assistant: { enter(host: HTMLElement): void; leave(): void };
     seek(t: number): Promise<void>;
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };

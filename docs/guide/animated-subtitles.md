@@ -2,7 +2,7 @@
 
 [← Guide](README.md) · [README](../../README.md)
 
-Subtitles from the **transcription** (with each word's timing) are animated. Pick the animation on the transcription screen, in the **Subtitles** tab, with a preview of each:
+Subtitles from the **transcription** (with each word's timing) are animated. Pick the animation in the caption bar over the preview on the **Text** screen (or in the inspector, with a caption selected):
 
 | Animation | What it does |
 |---|---|

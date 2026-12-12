@@ -4,6 +4,7 @@
  *  - drag to move (snaps to the frame center; Shift locks the axis)
  *  - drag a corner to zoom (uniform), drag the top knob to rotate (Shift: 15° steps)
  *  - drag a subtitle to move ALL subtitles (or just this one if it has its own position)
+ *  - drag a corner of the selected subtitle to change the text size, a side its width (px, live)
  *  - double click a subtitle to edit its text in place
  *  - eyedropper mode: the next click picks the source color of the selected clip
  *  - crop mode (double click a clip, or Crop in the inspector), as in Canva: the
@@ -24,6 +25,8 @@ type Drag =
   | { kind: "scale"; id: string; base: Project; cx: number; cy: number; d0: number; s0: number }
   | { kind: "rotate"; id: string; base: Project; cx: number; cy: number; a0: number; r0: number }
   | { kind: "sub"; index: number; base: Project; px0: number; py0: number; x0: number; y0: number; own: boolean }
+  | { kind: "subSize"; base: Project; cx: number; cy: number; d0: number; s0: number }
+  | { kind: "subWidth"; base: Project; cx: number }
   | { kind: "cropEdge"; id: string; base: Project; edges: string; full: ClipPlacement; crop: CropRect }
   | { kind: "cropPan"; id: string; base: Project; px0: number; py0: number; full: ClipPlacement; crop: CropRect; x0: number; y0: number };
 
@@ -33,6 +36,7 @@ export class PreviewHandles {
   private layer = document.createElement("div");
   private box = document.createElement("div");
   private subBox = document.createElement("div");
+  private subSize = document.createElement("div");
   private guideV = document.createElement("div");
   private guideH = document.createElement("div");
   private drag: Drag | null = null;
@@ -51,12 +55,14 @@ export class PreviewHandles {
     this.box.className = "sel-box";
     this.box.innerHTML = `<i data-h="scale" class="h tl"></i><i data-h="scale" class="h tr"></i><i data-h="scale" class="h bl"></i><i data-h="scale" class="h br"></i><i data-h="rotate" class="h rot"></i>`;
     this.subBox.className = "sub-box";
+    this.subBox.innerHTML = ["tl", "tr", "bl", "br"].map((c) => `<i data-sh="size" class="sh ${c}"></i>`).join("") + ["l", "r"].map((c) => `<i data-sh="width" class="sh ${c}"></i>`).join("");
+    this.subSize.className = "sub-size";
     this.guideV.className = "guide v";
     this.guideH.className = "guide h";
     this.cropBox.className = "crop-box";
     this.cropBox.innerHTML = ["tl", "t", "tr", "r", "br", "b", "bl", "l"].map((c) => `<i data-c="${c}" class="ch ${c}"></i>`).join("");
     this.cropFull.className = "crop-full";
-    this.layer.append(this.cropFull, this.box, this.cropBox, this.subBox, this.guideV, this.guideH);
+    this.layer.append(this.cropFull, this.box, this.cropBox, this.subBox, this.subSize, this.guideV, this.guideH);
     overlay.appendChild(this.layer);
 
     this.layer.addEventListener("pointerdown", (e) => this.down(e));
@@ -243,6 +249,20 @@ export class PreviewHandles {
       return;
     }
 
+    const subHandle = (e.target as HTMLElement).dataset.sh;
+    const subNode = sel?.kind === "subtitle" ? this.overlay.querySelector<HTMLElement>(`.subtitle[data-index="${sel.index}"]`) : null;
+    if (subHandle && subNode) {
+      // The caption's look (every caption): size from the corners, width from the sides.
+      const r = subNode.getBoundingClientRect();
+      const c = this.toFrame(r.left + r.width / 2, r.top + r.height / 2);
+      this.drag =
+        subHandle === "size"
+          ? { kind: "subSize", base: p, cx: c.x, cy: c.y, d0: Math.max(4, Math.hypot(f.x - c.x, f.y - c.y)), s0: p.subtitles.style.fontSize }
+          : { kind: "subWidth", base: p, cx: c.x };
+      this.layer.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
     const handle = (e.target as HTMLElement).dataset.h;
     if (handle && sel?.kind === "clip") {
       const hit = this.engine.clipsAtNow().find((c) => c.clip.clip.id === sel.id);
@@ -327,6 +347,15 @@ export class PreviewHandles {
       return;
     }
 
+    if (d.kind === "subSize" || d.kind === "subWidth") {
+      const next = structuredClone(d.base);
+      if (d.kind === "subSize") next.subtitles.style.fontSize = Math.max(8, Math.min(600, Math.round(d.s0 * (Math.hypot(f.x - d.cx, f.y - d.cy) / d.d0))));
+      else next.subtitles.style.maxWidth = Math.max(80, Math.min(W * 2, Math.round(Math.abs(f.x - d.cx) * 2)));
+      this.store.transient(next);
+      const st = next.subtitles.style;
+      this.subSize.textContent = d.kind === "subSize" ? `${st.fontSize} px` : `↔ ${st.maxWidth} px`;
+      return;
+    }
     if (d.kind === "move" || d.kind === "sub") {
       let dx = f.x - d.px0;
       let dy = f.y - d.py0;
@@ -423,7 +452,10 @@ export class PreviewHandles {
       const o = this.overlay.getBoundingClientRect();
       const r = this.subtitleRect(subNode);
       Object.assign(this.subBox.style, { display: "block", left: `${r.left - o.left - 4}px`, top: `${r.top - o.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
-    } else this.subBox.style.display = "none";
+      // While resizing, the size in px next to it.
+      const sizing = this.drag?.kind === "subSize" || this.drag?.kind === "subWidth";
+      Object.assign(this.subSize.style, { display: sizing ? "block" : "none", left: `${r.left - o.left}px`, top: `${r.bottom - o.top + 8}px` });
+    } else this.subBox.style.display = this.subSize.style.display = "none";
   }
 
   // ------------------------------------------------------------ inline text edit

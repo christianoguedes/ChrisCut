@@ -49,6 +49,17 @@ Changing the format in the editor moves what was positioned by hand (clips' `x`/
 
 `type`: `"video"`, `"image"` (PNG/JPG; PNG transparency is kept), `"audio"`, `"hyperframes"`<!-- engine:remotion --> or `"remotion"`<!-- /engine:remotion -->.
 
+**Transcript corrections** (`transcriptEdits`, optional, on transcribed video and audio files). What the Text screen changes in the captions' **text**, never in the cut (the transcript itself stays in `.chris-cache/`):
+
+```json
+"transcriptEdits": { "text": { "8": "bem", "12": "" }, "breaks": [3] }
+```
+
+- `text`: corrected text by transcript word id (the `id` of the word in the transcript). `""` leaves the word out of the captions (it is still said).
+- `breaks`: word ids that start a new caption phrase.
+
+Captions made from the transcript (the Text screen's captions button, inserting a transcribed file) use both.
+
 **HyperFrames animations** (`"type": "hyperframes"`): `path` points to the HTML composition, usually the `index.html` of an animation folder (e.g. `animations/lower-third/index.html`). The composition's root element needs `data-composition-id`, `data-width`, `data-height` and `data-duration`, and its GSAP timeline is registered in `window.__timelines`. The editor renders the animation by itself with HyperFrames (WebM with a transparent background, in `.chris-cache/hyperframes/`) and uses it in the preview and the render like a video with a transparent background. Editing any file in the folder renders it again. Transparent background: do not paint the `body`.
 
 **Sound in animations.** The `<audio>` and the `<video>` with sound inside the composition play in the preview and go into the export: the editor reads the HTML and plays each file as an audio source of the animation's clip (it does not use the sound of the rendered WebM). Attributes, with the same rules as HyperFrames:
@@ -152,7 +163,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 - Without `out` or `duration`, a video runs to the end of the file.
 - Several clips can use the same asset, e.g. several cuts of the same raw video.
 - Asking for more time than the file has gives a warning, and the clip is shortened.
-- `transcript`: "Edit transcript" (right click on the clip) reopens the transcript screen and, when approved, replaces every clip with that id and the linked subtitles, starting at the same place; what came after is pushed (or pulled) by the difference in duration.
+- `transcript`: marks the pieces of one transcribed insert (every piece of the same cut video has the same id). "Edit transcript" (right click on a clip) opens the Text screen at the clip's words; edits there are live cuts on the timeline.
 - `variables`: only on animation clips. The values, by id, of the variables the animation declares (see "Animation variables" above<!-- engine:remotion -->; in Remotion, the composition's props<!-- /engine:remotion -->); string, number or true/false. A missing id uses the animation's default. This is how two clips of the same lower third show different names.
 
 ### `audio`: the clip's sound
@@ -309,7 +320,7 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
 }
 ```
 
-**Animated subtitles** apply to the subtitles that have `words` (the timing of each word, from the Transcription screen or `hyperframes transcribe`); the others stay static. There is one animation for the whole project, chosen on the transcription screen or in the subtitles inspector:
+**Animated subtitles** apply to the subtitles that have `words` (the timing of each word, from a transcription or `hyperframes transcribe`); the others stay static. There is one animation for the whole project, chosen in the Text screen's caption bar or in the subtitles inspector:
 
 | `animation` | Name in the interface | What it does | Parameters |
 |---|---|---|---|
@@ -367,7 +378,7 @@ While you work, the editor writes here everything that does not change the video
 | `zoom` | timeline zoom in pixels per second (2 to 2000); without it, the whole project shows |
 | `snap` | timeline snapping (default `true`) |
 | `originalWhenPaused` | show the original file's frame when paused (default `true`) |
-| `panel` | left tab: `"library"`, `"recursos"`, `"musicas"` or `"script"` |
+| `panel` | left tab: `"library"`, `"recursos"`, `"musicas"` or `"script"` (the Text screen) |
 | `chatOpen` | chat column open |
 
 Every field is optional. Apart from these, everything the interface does (clips, tracks, transform, keyframes, transitions, chroma, subtitles, format) is in the sections above: there is no hidden setting outside the file. The only exceptions are the collapsed side panels (a screen choice, kept in the browser/app), the chat's model and effort, kept in `.chris-cache/chat.json` (they belong to the person, not the edit), and the transcripts with their suggested cuts, in `.chris-cache/transcripts/<assetId>.json` (named in the app's language) (working material: only what is inserted on the timeline goes into the project file).
@@ -386,7 +397,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Script tab); subtitle style `animation` `"cor"`, `letterSpacing`, `lines`, `uppercase` and `shadow`. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"`, `letterSpacing`, `lines`, `uppercase` and `shadow`. |
 
 ## Full example
 

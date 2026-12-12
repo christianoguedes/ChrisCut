@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { t } from "../src/i18n/index.js";
 import { captionGroups } from "../src/core/captions.js";
 import { deleteClip, moveClip, moveSubtitle, splitClip, syncLinked, trimEnd, unlinkCaptions } from "../src/core/edit.js";
-import { cleanText, insertTranscribed, keptRanges, pauseCuts, replaceTranscribed, transcriptGroup, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
+import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 
 /** Words as [text, start, end] (or [text, start, end, "event"]). */
@@ -361,31 +361,5 @@ describe("captions linked to the clips", () => {
     const j = free.subtitles.items.findIndex((x) => x.id === caps[0].id);
     const alone = syncLinked(free, moveSubtitle(free, j, caps[0].start + 1));
     expect(alone.clips.find((x) => x.id === c.id)!.start).toBe(c.start);
-  });
-
-  it("replaceTranscribed: same start and track, later content shifts by the change in length", () => {
-    const p0 = ins(base(), 2);
-    const end0 = Math.max(...p0.clips.map((c) => c.start + c.out! - c.in));
-    // Something after the transcription, on its track and in the subtitles.
-    const p = parseProject({
-      ...p0,
-      clips: [...p0.clips, { id: "after", asset: "other", track: p0.clips[0].track, start: end0, out: 2 }],
-      subtitles: { ...p0.subtitles, items: [...p0.subtitles.items, { id: "free", start: end0 + 0.5, end: end0 + 1, text: "depois" }] },
-    });
-    const group = p0.clips[0].transcript!;
-    // Cut "hoje vamos falar" (the first take): the new cut is shorter.
-    const next = replaceTranscribed(p, group, { assetId: "v", transcript: T, analysis: null, cuts: [cut("c1", 3, 5, T)], options: { pauseMin: 0.7, pad: 0.1 }, captions: true });
-    expect(() => parseProject(next)).not.toThrow();
-    const mine = next.clips.filter((c) => c.transcript === group);
-    expect(mine.length).toBeGreaterThan(0);
-    expect(mine[0].start).toBe(p0.clips[0].start);
-    expect(new Set(mine.map((c) => c.track))).toEqual(new Set([p0.clips[0].track]));
-    const newEnd = Math.max(...mine.map((c) => c.start + c.out! - c.in));
-    expect(newEnd).toBeLessThan(end0);
-    expect(next.clips.find((c) => c.id === "after")!.start).toBeCloseTo(newEnd, 6);
-    const free = next.subtitles.items.find((it) => it.id === "free")!;
-    expect(free.start).toBeCloseTo(end0 + 0.5 - (end0 - newEnd), 6);
-    expect(next.subtitles.items.filter((it) => it.clip).every((it) => mine.some((c) => c.id === it.clip))).toBe(true);
-    expect(transcriptGroup(next, group)!.start).toBe(p0.clips[0].start);
   });
 });

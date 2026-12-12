@@ -46,7 +46,8 @@ export interface TimelineEnv {
   /** A recurso (from the Recursos tab) dropped on the timeline. */
   dropRecurso(path: string, category: string, trackId: string | undefined, start: number): void;
   /** Reopen the transcription screen of a clip that came from it ("Edit transcript"). */
-  editTranscript(clipId: string): void;
+  /** Opens the Text screen at a clip's words (or at the word said at a timeline time). */
+  editTranscript(clipId: string, time?: number): void;
   /** Open an animation clip as a sequence (double click, "Open sequence"). */
   openSequence(clipId: string): void;
   /** A short notice (Ctrl+D with nowhere to put a dissolve). */
@@ -249,7 +250,7 @@ export class TimelineView {
       const owner = it.clip ? p.clips.find((c) => c.id === it.clip) : undefined;
       openMenu(e.clientX, e.clientY, [
         { label: t("timeline.editText"), icon: "caption", run: () => this.env.editSubtitle(index) },
-        owner?.transcript ? { label: t("timeline.editTranscript"), icon: "transcript", run: () => this.env.editTranscript(owner.id) } : "-",
+        owner ? { label: t("timeline.editTranscript"), icon: "transcript", run: () => this.env.editTranscript(owner.id, it.start) } : "-",
         owner ? { label: t("timeline.unlinkVideo"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [owner.id])) } : "-",
         "-",
         { label: t("timeline.deleteCaption"), icon: "trash", key: "Delete", danger: true, run: () => this.deleteSelected() },
@@ -272,7 +273,7 @@ export class TimelineView {
     const under = tt > c.start + 1e-3 && tt < c.start + len - 1e-3;
     openMenu(e.clientX, e.clientY, [
       isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
-      c.transcript ? { label: t("timeline.editTranscript"), icon: "transcript", run: () => this.env.editTranscript(id) } : "-",
+      kind === "video" || kind === "audio" ? { label: t("timeline.editTranscript"), icon: "transcript", key: "T", run: () => this.env.editTranscript(id, tt > c.start && tt < c.start + len ? tt : undefined) } : "-",
       linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
       kind !== "image"

@@ -107,23 +107,21 @@ export const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
-    title: t("shortcuts.transcript"),
-    items: [
-      [t("shortcuts.keyDragShift"), t("shortcuts.words")],
-      ["X / Delete", t("shortcuts.cutWords")],
-      [t("shortcuts.keySpace"), t("shortcuts.listen")],
-      ["Esc", t("shortcuts.transEsc")],
-    ],
-  },
-  {
+    // Dispatched by TextScreen.handleKey (ui/text-screen.ts), called first from main.ts; T is in main.ts.
     title: t("script.tab"),
     items: [
+      ["T", t("shortcuts.textOpen")],
       [t("shortcuts.keyDragShift"), t("shortcuts.words")],
+      ["Shift + ← / → / ↑ / ↓", t("shortcuts.textSelectKeys")],
+      ["Ctrl + A", t("shortcuts.textSelectAll")],
       [t("shortcuts.keyCtrlClick"), t("shortcuts.scriptAdd")],
       [t("shortcuts.keyDragTag"), t("shortcuts.scriptMoveBlock")],
       ["Delete / Backspace", t("shortcuts.scriptDelete")],
       ["Ctrl + C / Ctrl + X / Ctrl + V", t("shortcuts.scriptClipboard")],
+      [t("shortcuts.keyDblClickF2"), t("shortcuts.textCorrect")],
+      ["Enter", t("shortcuts.textBreak")],
       ["Ctrl + F", t("shortcuts.scriptFind")],
+      ["Ctrl + H", t("shortcuts.textReplace")],
     ],
   },
 ];

@@ -48,7 +48,7 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 ## What the editor already does (do not rebuild it in HTML)
 
 - **The user's footage** stays on the ChrisCut timeline: put the animation above it. A `<video>` inside the composition is for a small piece of the design (a loop in a card), not for the edit itself.
-- **Captions**: the project's subtitles are animated by the editor (word-by-word styles, from the Transcription screen). Do not make a captions composition unless the user asks for one.
+- **Captions**: the project's subtitles are animated by the editor (word-by-word styles, from the Text screen). Do not make a captions composition unless the user asks for one.
 - **Music and sound effects for the whole edit**: the editor's music catalog (`search_music`, `use_music`) and resources (`list_recursos`, `use_recurso`). Sound tied to the animation (a whoosh on an entrance) goes inside it, see below.
 - **Cuts, dissolves between clips, zoom and position of a video, color**: editor tools on the project (`patch_project`), not HTML.
 - **Media with HeyGen (`media-use`)**: generated voice, avatars and video need the user's HeyGen account; ask before using it. Free local tools are fine.
