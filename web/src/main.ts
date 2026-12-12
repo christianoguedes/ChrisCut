@@ -8,6 +8,7 @@ import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
 import { watchUserActivity } from "./activity.js";
 import { loadProjectFonts } from "./fonts.js";
+import { setCaptionDefaults } from "./caption-defaults.js";
 import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
@@ -64,15 +65,14 @@ const timeline = new TimelineView($("timeline"), store, {
   openSequence: (clipId) => void openSequence(clipId),
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
-// The caption font chosen in the settings ("Default style" uses it).
-let captionFont: string | undefined;
 function applySettings(v: SettingsView): void {
-  captionFont = v.captionFont;
+  // The caption font and "my default" look ("Default style" and new projects use them).
+  setCaptionDefaults(v);
   engine.waitForVideo = v.animationPreview === "wait";
 }
 void api.settings().then(applySettings, () => undefined);
 const inspector = new Inspector($("inspector"), store, {
-  defaultFont: () => captionFont,
+  message: (text) => showMessage(text, "info"),
   time: () => engine.time,
   seek,
   pickColor: (cb) => handles.pickColor(cb),

@@ -6,7 +6,7 @@
  * keep that name. Everything else (media, .chris-cache, memoria.md, out/)
  * lives in the project file's folder, whatever the file is called.
  */
-import { defaultCaptionStyle } from "./captions.js";
+import { applyCaptionPreset, defaultCaptionStyle, type CaptionPreset } from "./captions.js";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -148,7 +148,7 @@ export async function createProjectFolder(
   parent: string,
   name: string,
   aspect: Aspect = "9:16",
-  o: { captionFont?: string; size?: { width: number; height: number } } = {},
+  o: { captionFont?: string; captionStyle?: CaptionPreset; size?: { width: number; height: number } } = {},
 ): Promise<{ file: string; dir: string } | { existing: string; dir: string }> {
   const title = name.trim().replace(/\s+/g, " ");
   const dir = path.join(path.resolve(parent), safeFileName(title, "ChrisCut"));
@@ -162,13 +162,21 @@ export async function createProjectFolder(
   return { file, dir };
 }
 
-export function newProject(name: string, aspect: Aspect = "9:16", fps = 30, o: { captionFont?: string } = {}): ProjectInput {
+export function newProject(name: string, aspect: Aspect = "9:16", fps = 30, o: { captionFont?: string; captionStyle?: CaptionPreset } = {}): ProjectInput {
+  const { width, height } = ASPECT_SIZES[aspect];
+  // The person's own default look ("save as my default"), over the built-in one.
+  const preset = o.captionStyle ? Object.entries(applyCaptionPreset(o.captionStyle, width, height)) : [];
+  const style: Record<string, unknown> = { ...defaultCaptionStyle(width, height), ...(o.captionFont ? { fontFamily: o.captionFont } : {}) };
+  for (const [k, v] of preset) {
+    if (v === null) delete style[k];
+    else style[k] = v;
+  }
   return {
     $schema: "https://raw.githubusercontent.com/christianoguedes/chriscut/main/schema/project.schema.json",
     name,
     format: { aspect, fps },
     // New projects start with the UFCAT animated subtitles (word by word, made with HyperFrames on export).
-    subtitles: { style: { ...defaultCaptionStyle(ASPECT_SIZES[aspect].width, ASPECT_SIZES[aspect].height), ...(o.captionFont ? { fontFamily: o.captionFont } : {}) } },
+    subtitles: { style },
     tracks: [
       { id: "v1", name: "Base" },
       { id: "v2", name: "Meio" },

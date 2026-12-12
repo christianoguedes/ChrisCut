@@ -123,6 +123,11 @@ const PATHS: Record<string, string> = {
   window: `<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 8.5h17"/>`,
   dock: `<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M13.5 4.5v15"/>`,
   code: `<path d="m8.5 7.5-5 4.5 5 4.5M15.5 7.5l5 4.5-5 4.5M13.6 4.5l-3.2 15"/>`,
+  // ----- caption line modes and "my default" style
+  lineOne: `<path d="M4 12h16"/><path d="M4 7.5h16M4 16.5h16" opacity=".25"/>`,
+  lineTwo: `<path d="M4 9.5h16M6.5 14.5h11"/><path d="M4 19h16" opacity=".25"/>`,
+  lineWord: `<rect x="7" y="8.5" width="10" height="7" rx="1.6"/><path d="M3.5 12h1.5M19 12h1.5" opacity=".35"/>`,
+  star: `<path d="m12 3.8 2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8L12 3.8Z"/>`,
   bookmark: `<path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.5l-6.5 4V5A1.5 1.5 0 0 1 7 3.5Z"/><path d="M9.5 8.5h5"/>`,
   cpu: `<rect x="6.5" y="6.5" width="11" height="11" rx="1.8"/><rect x="9.8" y="9.8" width="4.4" height="4.4" rx=".6"/><path d="M9.5 3.8v2.7M14.5 3.8v2.7M9.5 17.5v2.7M14.5 17.5v2.7M3.8 9.5h2.7M3.8 14.5h2.7M17.5 9.5h2.7M17.5 14.5h2.7"/>`,
   gpu: `<rect x="2.5" y="6" width="19" height="10.5" rx="1.8"/><circle cx="9" cy="11.25" r="2.7"/><circle cx="16" cy="11.25" r="2.7"/><path d="M5.5 16.5v2.7M8.5 16.5v2.7M11.5 16.5v2.7"/>`,

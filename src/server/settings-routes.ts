@@ -18,6 +18,7 @@ import { checkApiKey, type SettingsPatch, type UserSettings } from "./settings.j
 import type { AccelerationView, SettingsView } from "./types.js";
 import { APP_VERSION } from "./version.js";
 import { getLocale, isLocale } from "../i18n/index.js";
+import { SubtitleStyleSchema } from "../schema/project.js";
 import { t } from "../i18n/index.js";
 
 class RouteError extends Error {
@@ -69,6 +70,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       onboarded: v.onboarded,
       locale: v.locale,
       captionFont: v.captionFont,
+      captionStyle: v.captionStyle as SettingsView["captionStyle"],
       activeLocale: getLocale(),
       models: CHAT_MODELS,
       efforts: CHAT_EFFORTS,
@@ -125,6 +127,19 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.onboarded === "boolean") patch.onboarded = b.onboarded;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
       if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();
+      if (b.captionStyle !== undefined) {
+        const cs = b.captionStyle as { ref?: unknown; style?: unknown } | null;
+        // Only a look a project could hold is kept.
+        const ok =
+          !!cs &&
+          typeof cs.ref === "number" &&
+          cs.ref > 0 &&
+          !!cs.style &&
+          typeof cs.style === "object" &&
+          SubtitleStyleSchema.safeParse(Object.fromEntries(Object.entries(cs.style).filter(([, v]) => v !== null))).success;
+        if (!ok) return res.status(400).json({ error: t("settingsSrv.badCaptionStyle") });
+        patch.captionStyle = { ref: cs.ref as number, style: cs.style as Record<string, string | number | boolean | null> };
+      }
       try {
         await settings.update(patch);
       } catch (e) {

@@ -354,8 +354,9 @@ export const SubtitleStyleSchema = z
      * - karaoke ("Karaokê"): the phrase shows dimmed; words fill with `highlightColor` as they are said
      * - caixa ("Caixa na palavra"): a `boxColor` box behind the word being said
      * - foco ("Palavra em foco"): the word being said grows (`emphasisScale`) in `highlightColor`
+     * - cor ("Só cor"): the phrase stands still; only the word being said turns `highlightColor`
      */
-    animation: z.enum(["none", "palavra", "subir", "maquina", "negrito", "karaoke", "caixa", "foco"]).default("none"),
+    animation: z.enum(["none", "palavra", "subir", "maquina", "negrito", "karaoke", "caixa", "foco", "cor"]).default("none"),
     highlightColor: hexColor.default("#FC831E"),
     /** "caixa": color of the box behind the word being said. */
     boxColor: hexColor.default("#FC831E"),
@@ -365,6 +366,18 @@ export const SubtitleStyleSchema = z
     emphasisScale: z.number().min(1).max(2.5).default(1.3),
     /** Animated subtitles: words shown together (a subtitle longer than this is split). */
     wordsPerGroup: z.number().int().min(1).max(12).default(5),
+    /**
+     * Space added between letters, in output px (negative = tighter). Unset:
+     * the animated subtitles use -0.5 px, the static ones 0.
+     */
+    letterSpacing: z.number().min(-20).max(100).optional(),
+    /**
+     * Animated subtitles: how much shows at once, re-split whenever the size or
+     * the width changes. "one": the words that fit in one line (up to
+     * `wordsPerGroup`); "two": up to two lines (twice as many words); "word":
+     * only the word being said. Static subtitles always show whole.
+     */
+    lines: z.enum(["one", "two", "word"]).default("one"),
   })
   .describe("Look of the subtitles. Applies to every item unless an item overrides x/y.");
 

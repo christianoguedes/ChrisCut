@@ -58,7 +58,7 @@ export function buildAss(project: Project, W: number, H: number, k = 1): string 
     0,
     100,
     100,
-    0,
+    +((s.letterSpacing ?? 0) * k).toFixed(2),
     0,
     box ? 3 : 1,
     box ? Math.round(fontSize * 0.25) : +(s.outlineWidth * k).toFixed(2),

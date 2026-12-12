@@ -97,7 +97,7 @@ export const api = {
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "animationPreview" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale" | "captionFont">> & { apiKey?: string | null }) =>
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "animationPreview" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale" | "captionFont" | "captionStyle">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
   /** Keeps the key of the ELEVENLABS_API_KEY variable. */

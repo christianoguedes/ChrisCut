@@ -645,10 +645,14 @@ export class TranscriptionScreen {
       return [
         h("label", { class: "toggle tr-cap-on" }, this.captions, t("transcription.makeCaption")),
         this.choices.captions
-          ? captionStyleControls(this.captionStyle(), (patch) => {
-              this.change({ style: { ...(this.choices.style ?? {}), ...patch } });
-              this.renderTabs();
-            })
+          ? captionStyleControls(
+              this.captionStyle(),
+              (patch) => {
+                this.change({ style: { ...(this.choices.style ?? {}), ...patch } });
+                this.renderTabs();
+              },
+              { frame: frameSize(this.store.project), message: (m) => this.env.message(m, "info") },
+            )
           : h("p", { class: "hint" }, t("transcription.noCaption")),
       ];
     }

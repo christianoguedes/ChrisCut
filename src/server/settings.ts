@@ -73,6 +73,10 @@ export const SettingsSchema = z.object({
   animationPreview: z.enum(["live", "wait"]).default("live"),
   /** Caption font for new projects and the "default style" button (a family installed on this computer). */
   captionFont: z.string().min(1).max(200).optional(),
+  /** "Save as my default" caption look (`CaptionPreset` of src/core/captions.ts): new projects start with it. */
+  captionStyle: z
+    .object({ ref: z.number().positive(), style: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])) })
+    .optional(),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };

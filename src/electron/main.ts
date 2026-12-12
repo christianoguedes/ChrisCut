@@ -158,6 +158,11 @@ function createWindow(): BrowserWindow {
   });
   if (b?.maximized) w.maximize();
   w.once("ready-to-show", () => w.show());
+  // The fonts installed on this computer (the caption font lists): the editor's own pages get them
+  // without a prompt. Every other permission keeps Electron's default (granted).
+  const ses = w.webContents.session;
+  ses.setPermissionCheckHandler((_wc, permission, origin) => (permission === "local-fonts" ? ownUrl(`${origin}/`) : true));
+  ses.setPermissionRequestHandler((wc, permission, done) => done(permission === "local-fonts" ? ownUrl(wc.getURL()) : true));
   const remember = () => {
     if (w.isDestroyed()) return;
     state.bounds = { ...w.getNormalBounds(), maximized: w.isMaximized() };
@@ -333,7 +338,7 @@ async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?
   if (!name) return { error: t("start.npNeedName") };
   if (!parent || !path.isAbsolute(parent)) return { error: t("start.npNeedFolder") };
   try {
-    const r = await createProjectFolder(parent, name, aspect, { captionFont: settings.value.captionFont, size });
+    const r = await createProjectFolder(parent, name, aspect, { captionFont: settings.value.captionFont, captionStyle: settings.value.captionStyle, size });
     if ("existing" in r) return { existing: r.existing, error: t("start.npExists", { name }) };
     state.projectsDir = parent;
     await saveState();

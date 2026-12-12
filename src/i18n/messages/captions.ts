@@ -15,6 +15,8 @@ export default {
   "captions.caixaHint": { en: "A colored box follows the word being spoken.", pt: "Uma caixa colorida acompanha a palavra que está sendo falada.", es: "Una caja de color sigue a la palabra que se está diciendo.", zh: "彩色方框跟随正在说的词。" },
   "captions.foco": { en: "Word in focus", pt: "Palavra em foco", es: "Palabra en foco", zh: "聚焦词语" },
   "captions.focoHint": { en: "The whole sentence appears and the spoken word grows in the highlight color.", pt: "A frase aparece inteira e a palavra falada cresce na cor de destaque.", es: "La frase aparece completa y la palabra hablada crece en el color de destaque.", zh: "整句出现，正在说的词以高亮色放大。" },
+  "captions.cor": { en: "Color only", pt: "Só cor", es: "Solo color", zh: "仅变色" },
+  "captions.corHint": { en: "The sentence stands still; only the spoken word changes to the highlight color. The next sentence comes when it ends.", pt: "A frase fica parada; só a palavra falada muda para a cor de destaque. A próxima frase entra quando ela termina.", es: "La frase queda quieta; solo la palabra hablada cambia al color de destaque. La siguiente frase entra cuando termina.", zh: "整句保持不动，只有正在说的词变为高亮色。说完后换下一句。" },
   "captions.highlightColor": { en: "Highlight color", pt: "Cor de destaque", es: "Color de destaque", zh: "高亮颜色" },
   "captions.boxColor": { en: "Box color", pt: "Cor da caixa", es: "Color de la caja", zh: "方框颜色" },
   "captions.dimOpacity": { en: "Upcoming words", pt: "Palavras por vir", es: "Palabras por venir", zh: "未读词语" },

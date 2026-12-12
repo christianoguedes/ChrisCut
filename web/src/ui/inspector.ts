@@ -8,7 +8,7 @@
  * Sliders update live (transient) and become one undo step on release.
  */
 import { folderName } from "../../../src/core/folder-names.js";
-import { CAPTION_ANIMATIONS, defaultCaptionStyle } from "../../../src/core/captions.js";
+import { captionAnimationChoices, captionDefaultButtons, captionLineControls, captionParamControls } from "./caption-style.js";
 import {
   deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipCutout, setClipDuck, lockDuck, unlockDuck, setClipSpeed,
 
@@ -42,8 +42,8 @@ export interface InspectorEnv {
   dragDissolve(e: PointerEvent): void;
   /** Crop mode on the preview (handles over the picture, Canva style). */
   cropOnPreview?(clipId: string): void;
-  /** The caption font chosen in the settings (the default style uses it). */
-  defaultFont?(): string | undefined;
+  /** A short note to the person (e.g. "saved as your default style"). */
+  message?(text: string): void;
   /** The preview's resolved timeline (automatic ducking reads it). */
   timelineNow?(): ResolvedTimeline | null;
 }
@@ -1043,32 +1043,49 @@ export class Inspector {
     alignSel.addEventListener("change", () => this.apply(setStyle({ align: alignSel.value as typeof st.align })));
     const check = (label: string, value: boolean, fn: (v: boolean) => Project) =>
       h("label", { class: "f check" }, h("input", { type: "checkbox", checked: value, onchange: (e: Event) => this.apply(fn((e.target as HTMLInputElement).checked)) }), h("span", {}, label));
+    const change = (patch: Partial<typeof st>) => this.apply(setStyle(patch));
 
-    const reset = h(
-      "button",
-      {
-        class: "btn sm",
-        "data-tip": t("inspector.defaultStyleTip"),
-        onclick: () => this.apply(setStyle({ ...defaultCaptionStyle(frame.width, frame.height), ...(this.env.defaultFont?.() ? { fontFamily: this.env.defaultFont() } : {}) })),
-      },
-      t("inspector.defaultStyle"),
+    // The animation is chosen here too (not only in the transcription screen).
+    const animSel = h(
+      "select",
+      { class: "insp-anim", "data-tip": captionAnimationChoices().find((a) => a.id === st.animation)?.hint ?? "" },
+      ...captionAnimationChoices().map((a) => h("option", { value: a.id, selected: st.animation === a.id }, a.label)),
     );
-    const anim = CAPTION_ANIMATIONS.find((a) => a.id === st.animation);
+    animSel.addEventListener("change", () => change({ animation: animSel.value as typeof st.animation }));
+    const params = captionParamControls(st, change);
     const hasBox = !!st.backgroundColor;
 
+    const styleSection = this.section(
+      [t("inspector.captionStyle"), t("inspector.captionStyleHint")],
+      h("div", { class: "f" }, h("span", {}, t("captionStyle.animation")), animSel),
+      ...params,
+      ...(st.animation !== "none"
+        ? captionLineControls(st, change, (v) =>
+            this.scrub(v, (n) => setStyle({ wordsPerGroup: Math.min(12, Math.max(1, Math.round(n))) }), { min: 1, max: 12, perPx: 0.1, tip: t("captionStyle.wordsPerLine") }),
+          )
+        : []),
+    );
+    // ☆ save as my default / ↺ apply it: small icons on the section's title.
+    styleSection.querySelector("h3")?.append(captionDefaultButtons(st, frame, change, (m) => this.env.message?.(m)));
+
     return [
-      this.section(
-        [t("inspector.captionStyle"), t("inspector.captionStyleHint")],
-        h("div", { class: "f" }, h("span", {}, t("captionStyle.animation")), h("span", { class: "val" }, anim ? anim.label : t("inspector.none")), reset),
-      ),
+      styleSection,
       this.section(
         t("captionStyle.text"),
         h("label", { class: "f" }, h("span", {}, t("captionStyle.font")), font),
-        this.slider(t("captionStyle.size"), st.fontSize, (v) => setStyle({ fontSize: Math.max(8, v) }), { min: 16, max: 200, step: 1, suffix: "px" }),
+        h(
+          "div",
+          { "data-prop": "caption-size" },
+          this.prow(
+            t("captionStyle.size"),
+            this.scrub(st.fontSize, (v) => setStyle({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, suffix: "px", tip: t("captionStyle.sizeTip") }),
+            this.scrub(st.letterSpacing ?? -0.5, (v) => setStyle({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, suffix: "AV", tip: t("captionStyle.letterSpacingTip") }),
+          ),
+        ),
         h("div", { class: "row" }, check(t("inspector.bold"), st.bold, (v) => setStyle({ bold: v })), check(t("inspector.italic"), st.italic, (v) => setStyle({ italic: v }))),
         this.color(t("captionStyle.color"), st.color, (v) => setStyle({ color: v })),
         this.color(t("inspector.outline"), st.outlineColor, (v) => setStyle({ outlineColor: v })),
-        this.slider(t("inspector.thickness"), st.outlineWidth, (v) => setStyle({ outlineWidth: Math.max(0, v) }), { min: 0, max: 20, step: 0.5, suffix: "px" }),
+        this.prow(t("inspector.thickness"), this.scrub(st.outlineWidth, (v) => setStyle({ outlineWidth: Math.max(0, Math.round(v * 10) / 10) }), { min: 0, max: 40, step: 0.5, digits: 1, suffix: "px" })),
         h("div", { class: "f" }, h("span", {}, t("inspector.align")), alignSel),
       ),
       // Where the whole caption sits: X is its center (or edge, by the alignment), Y its baseline.

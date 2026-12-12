@@ -57,6 +57,7 @@ export const CAPTION_ANIMATIONS: { id: Exclude<CaptionAnimation, "none">; label:
   { id: "karaoke", get label() { return t("captions.karaoke"); }, get hint() { return t("captions.karaokeHint"); }, params: ["highlightColor", "dimOpacity"] },
   { id: "caixa", get label() { return t("captions.caixa"); }, get hint() { return t("captions.caixaHint"); }, params: ["boxColor"] },
   { id: "foco", get label() { return t("captions.foco"); }, get hint() { return t("captions.focoHint"); }, params: ["highlightColor", "emphasisScale"] },
+  { id: "cor", get label() { return t("captions.cor"); }, get hint() { return t("captions.corHint"); }, params: ["highlightColor"] },
 ];
 
 export const CAPTION_PARAM_LABEL: Record<CaptionParam, string> = {
@@ -115,18 +116,33 @@ export function groupWords(words: CaptionWord[], maxWords: number, maxChars: num
   return groups;
 }
 
-/** Characters of one phrase line: what fits in maxWidth (bold sans ≈ 0.56 em per character; UFCAT: 34 at 1920 px wide). */
+/** Letter spacing of the animated subtitles (output px). */
+export const captionLetterSpacing = (s: SubtitleStyle): number => s.letterSpacing ?? -0.5;
+
+/**
+ * Characters of one phrase line: what fits in maxWidth (bold sans ≈ 0.56 em
+ * per character plus the letter spacing; UFCAT: 34 at 1920 px wide).
+ */
 export function captionMaxChars(project: Project): number {
   const s = project.subtitles.style;
   const { width } = frameSize(project);
   const maxWidth = s.maxWidth ?? width * 0.85;
-  return Math.max(10, Math.floor(maxWidth / (Math.max(8, s.fontSize) * 0.56)));
+  const perChar = Math.max(1, Math.max(8, s.fontSize) * 0.56 + captionLetterSpacing(s) + 0.5);
+  return Math.max(4, Math.floor(maxWidth / perChar));
+}
+
+/** Words and characters of one phrase for the style's line mode. */
+export function captionPhraseLimits(project: Project): { words: number; chars: number } {
+  const s = project.subtitles.style;
+  const chars = captionMaxChars(project);
+  if (s.lines === "word") return { words: 1, chars: Infinity };
+  if (s.lines === "two") return { words: s.wordsPerGroup * 2, chars: chars * 2 };
+  return { words: s.wordsPerGroup, chars };
 }
 
 /** Every phrase of the project, in time order. */
 export function captionGroups(project: Project): CaptionGroup[] {
-  const s = project.subtitles.style;
-  const maxChars = captionMaxChars(project);
+  const lim = captionPhraseLimits(project);
   const items = project.subtitles.items
     .map((it, index) => ({ it, index }))
     .filter(({ it }) => it.end > it.start && it.text.trim())
@@ -139,7 +155,7 @@ export function captionGroups(project: Project): CaptionGroup[] {
       out.push({ item: index, words, end: it.end, x: it.x, y: it.y, static: true });
       continue;
     }
-    const gs = groupWords(words, s.wordsPerGroup, maxChars);
+    const gs = groupWords(words, lim.words, lim.chars);
     gs.forEach((g, i) => {
       const lastEnd = g[g.length - 1].end;
       const next = i + 1 < gs.length ? gs[i + 1][0].start : Infinity;
@@ -224,6 +240,43 @@ export function defaultCaptionStyle(width: number, height: number): Partial<Subt
   };
 }
 
+/**
+ * A person's own default look ("save as my default"): the style without the
+ * placement, sizes kept relative to the frame's short side (`ref`) so the same
+ * look fits a 9:16 or a 16:9 project.
+ */
+export interface CaptionPreset {
+  ref: number;
+  style: Partial<SubtitleStyle>;
+}
+
+const PRESET_KEYS = [
+  "fontFamily", "fontSize", "bold", "italic", "color", "outlineColor", "outlineWidth", "backgroundColor", "backgroundOpacity",
+  "animation", "highlightColor", "boxColor", "dimOpacity", "emphasisScale", "wordsPerGroup", "letterSpacing", "lines",
+] as const satisfies readonly (keyof SubtitleStyle)[];
+const PRESET_PX = ["fontSize", "outlineWidth", "letterSpacing"] as const;
+
+/** The preset of a style, for a frame size. */
+export function captionPreset(style: SubtitleStyle, width: number, height: number): CaptionPreset {
+  const out: Record<string, unknown> = {};
+  for (const k of PRESET_KEYS) if (style[k] !== undefined) out[k] = style[k];
+  // A look without a box keeps "no box" when applied.
+  if (style.backgroundColor === undefined) out.backgroundColor = null;
+  return { ref: Math.min(width, height), style: out as Partial<SubtitleStyle> };
+}
+
+/** The style fields of a preset for a frame size (null fields: remove them). */
+export function applyCaptionPreset(preset: CaptionPreset, width: number, height: number): Record<string, unknown> {
+  const k = preset.ref > 0 ? Math.min(width, height) / preset.ref : 1;
+  const out: Record<string, unknown> = {};
+  for (const key of PRESET_KEYS) {
+    if (!(key in preset.style)) continue;
+    const v = (preset.style as Record<string, unknown>)[key];
+    out[key] = typeof v === "number" && (PRESET_PX as readonly string[]).includes(key) ? Math.round(v * k * 10) / 10 : v;
+  }
+  return out;
+}
+
 /** What the animation code needs to draw the phrases (JSON-safe). */
 export interface CaptionRuntimeData {
   /** Animation of the timed phrases. */
@@ -237,6 +290,8 @@ export interface CaptionRuntimeData {
   zoom: number;
   /** Prefix of the element ids (several layers in one page). */
   p: string;
+  /** Text alignment (words that grow push their neighbours from there). */
+  al?: "left" | "center" | "right";
   /** Phrases: when they disappear, static or not, and the [start, end] of each word. */
   groups: { e: number; s: boolean; w: [number, number][] }[];
 }
@@ -274,6 +329,14 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
     c[k] = v;
     x.el.style[k] = v;
   }
+  // Width and line (top) of each word of a phrase, measured once it is laid out.
+  function measure(E) {
+    if (E.m) return E.m;
+    var m = E.ws.map(function (x) { return x.el ? [x.el.offsetWidth, x.el.offsetTop] : [0, 0]; });
+    if (m.some(function (v) { return v[0] > 0; })) E.m = m;
+    return m;
+  }
+  var Y = [], S = [];
   return function draw(t) {
     for (var i = 0; i < D.groups.length; i++) {
       var g = D.groups[i], E = G[i];
@@ -287,6 +350,7 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
       var a = g.s ? "none" : D.a;
       for (var j = 0; j < g.w.length; j++) {
         var x = E.ws[j];
+        Y[j] = 0; S[j] = 1;
         if (!x.el) continue;
         var w0 = g.w[j][0], w1 = g.w[j][1];
         var nxt = j + 1 < g.w.length ? g.w[j + 1][0] : g.e;
@@ -311,9 +375,11 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
         } else if (a === "foco") {
           m = cur ? cl((t - w0) / 0.1) : 0;
           sc = 1 + (D.zoom - 1) * m; c = mix(D.base, D.hl, m);
+        } else if (a === "cor") {
+          c = mix(D.base, D.hl, cur ? cl((t - w0) / 0.06) : 0);
         }
+        Y[j] = y; S[j] = sc;
         set(x, "opacity", String(o));
-        set(x, "transform", y || sc !== 1 ? "translateY(" + y.toFixed(2) + "px) scale(" + sc.toFixed(4) + ")" : "");
         set(x, "color", c);
         if (bg) set(x, "backgroundColor", bg);
         set(x, "fontWeight", fw);
@@ -328,6 +394,25 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
             for (var q = 0; q < n; q++) x.cs[q].style.visibility = q < shown ? "visible" : "hidden";
           }
         }
+      }
+      // A word that grows pushes the others of its line aside (never over them).
+      var grow = false;
+      for (j = 0; j < g.w.length; j++) if (S[j] > 1.0005) grow = true;
+      var M = grow ? measure(E) : null;
+      for (j = 0; j < g.w.length; j++) {
+        x = E.ws[j];
+        if (!x.el) continue;
+        var dx = 0;
+        if (M) {
+          var before = 0, after = 0, own = Math.max(0, S[j] - 1) * M[j][0];
+          for (var r = 0; r < g.w.length; r++) {
+            if (r === j || M[r][1] !== M[j][1]) continue;
+            var gr = Math.max(0, S[r] - 1) * M[r][0];
+            if (r < j) before += gr; else after += gr;
+          }
+          dx = D.al === "left" ? before + own / 2 : D.al === "right" ? -(after + own / 2) : (before - after) / 2;
+        }
+        set(x, "transform", Y[j] || dx || S[j] !== 1 ? "translate(" + dx.toFixed(2) + "px," + Y[j].toFixed(2) + "px) scale(" + S[j].toFixed(4) + ")" : "");
       }
     }
   };
@@ -346,6 +431,7 @@ export function captionRuntimeData(project: Project, groups: CaptionGroup[], k =
     dim: s.dimOpacity,
     zoom: s.emphasisScale,
     p: prefix,
+    al: s.align,
     groups: groups.map((g) => ({ e: r3(g.end), s: !!g.static, w: g.words.map((w) => [r3(w.start), r3(w.end)] as [number, number]) })),
   };
 }
@@ -432,7 +518,7 @@ export function captionCss(project: Project, k = 1, scope = ""): string {
   const sc = scope ? scope + " " : "";
   return `${sc}.grp{position:absolute;width:${r3(maxW)}px;text-align:${s.align};margin:0;padding:0;
   font-family:"${css(s.fontFamily)}",sans-serif;font-weight:${s.bold ? 800 : 500};font-style:${s.italic ? "italic" : "normal"};
-  font-size:${r3(fs)}px;line-height:1.15;letter-spacing:${r3(-0.5 * k)}px;text-wrap:balance;white-space:normal}
+  font-size:${r3(fs)}px;line-height:1.15;letter-spacing:${r3(captionLetterSpacing(s) * k)}px;text-wrap:balance;white-space:normal}
 ${sc}.line{${box ? `background:${hexA(box, s.backgroundOpacity)};padding:${r3(fs * 0.12)}px ${r3(fs * 0.25)}px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:${r3(fs * 0.12)}px;` : ""}}
 ${sc}.w{display:inline-block;transform-origin:50% 70%;${s.animation === "caixa" ? `padding:0 ${r3(fs * 0.12)}px;margin:0 ${r3(-fs * 0.06)}px;border-radius:${r3(fs * 0.14)}px;` : ""}color:${s.color};${ow > 0 ? `-webkit-text-stroke:${r3(ow * 2)}px ${s.outlineColor};paint-order:stroke fill;` : ""}text-shadow:${box ? "none" : shadow}}`;
 }

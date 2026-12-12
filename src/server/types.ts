@@ -400,6 +400,8 @@ export interface SettingsView {
   activeLocale: "en-US" | "pt-BR" | "es" | "zh-CN";
   /** Caption font for new projects and the "default style" button. */
   captionFont?: string;
+  /** "Save as my default" caption look (a `CaptionPreset`). */
+  captionStyle?: { ref: number; style: Record<string, string | number | boolean | null> };
   /** ElevenLabs keys for transcription, in the order they are tried. */
   elevenLabsKeys: ElevenLabsKeySummary[];
   /** ELEVENLABS_API_KEY is set on this computer (offered in the setup). */

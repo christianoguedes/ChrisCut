@@ -965,6 +965,16 @@ dialog.transcricao h3 { font-size: 11px; text-transform: uppercase; letter-spaci
 .d-caixa i:nth-child(2) { background: var(--accent); border-radius: 3px; padding: 0 2px; }
 .d-foco i:nth-child(2) { color: var(--accent); font-size: 15px; }
 .d-none i { font-weight: 600; }
+.d-cor i:nth-child(2) { color: var(--accent); }
+.cs-label { display: flex; align-items: center; justify-content: space-between; }
+.cs-row { display: inline-flex; align-items: center; gap: 8px; }
+.cs-av { color: var(--muted); font-size: 11px; letter-spacing: 1.5px; font-weight: 600; cursor: help; }
+.cs-mine { display: inline-flex; gap: 2px; margin-left: auto; }
+.cs-lines.seg .ib { border: 0; border-radius: 0; padding: 3px 6px; }
+.cs-lines.seg .ib + .ib { border-left: 1px solid var(--line); }
+.insp .cs-row, .insp .cs-mine { grid-column: span 1; }
+.insp-anim { min-width: 0; flex: 1; }
+.insp h3 .cs-mine { float: right; margin-top: -4px; }
 .cs-name { white-space: normal; }
 .cs-params { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 8px; background: #1b1f24; }
 .cs .f { display: grid; grid-template-columns: 136px 1fr auto; align-items: center; gap: 8px; font-size: 12px; }

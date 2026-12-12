@@ -11,24 +11,36 @@ const BUNDLED = ["Work Sans"];
 const COMMON = ["Inter", "Arial", "Helvetica", "Roboto", "Montserrat", "Open Sans", "Poppins", "Segoe UI", "Verdana", "Impact"];
 
 let cache: Promise<string[]> | null = null;
+/** The list came from this computer (not the short common one). */
+let local = false;
 
-/** Font families, bundled first, then the system's in alphabetical order. */
+/**
+ * Font families, bundled first, then the system's in alphabetical order.
+ * The browser may only grant the font list after a click: until it does, the
+ * common list is returned and the next call (e.g. from a click) asks again.
+ */
 export function systemFonts(): Promise<string[]> {
-  cache ??= (async () => {
+  if (cache) return cache;
+  const ask = (async () => {
     const q = (window as unknown as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts;
     let families: string[] = [];
     if (q) {
       try {
-        families = (await q()).map((f) => f.family);
+        families = (await q.call(window)).map((f) => f.family);
       } catch {
-        // Permission refused or not available here: the common list below.
+        // Permission refused, no click yet, or not available here: the common list below.
       }
     }
-    if (!families.length) families = COMMON;
+    if (families.length) local = true;
+    else families = COMMON;
     const uniq = [...new Set(families)].filter((f) => !BUNDLED.includes(f)).sort((a, b) => a.localeCompare(b));
     return [...BUNDLED, ...uniq];
   })();
-  return cache;
+  // Only this computer's list is kept: the common one is asked for again next time.
+  void ask.then(() => {
+    if (local) cache = ask;
+  });
+  return ask;
 }
 
 /** A font field: type or pick from the list (filled as soon as the fonts are known). */
@@ -44,6 +56,11 @@ export function fontInput(value: string, onChange: (family: string) => void, o: 
     input.style.fontFamily = `"${v}", sans-serif`;
     onChange(v);
   });
-  void systemFonts().then((fonts) => list.replaceChildren(...fonts.map((f) => h("option", { value: f }))));
+  const fill = () => void systemFonts().then((fonts) => list.replaceChildren(...fonts.map((f) => h("option", { value: f }))));
+  fill();
+  // A click is what lets the browser hand over this computer's fonts: ask again then.
+  input.addEventListener("pointerdown", () => {
+    if (!local) fill();
+  });
   return h("span", { class: "font-input" }, input, list);
 }

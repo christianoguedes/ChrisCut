@@ -1,6 +1,7 @@
 import type { Msgs } from "./types.js";
 
 export default {
+  "settingsSrv.badCaptionStyle": { en: "this caption style cannot be saved", pt: "este estilo de legenda não pode ser salvo", es: "este estilo de subtítulo no se puede guardar", zh: "无法保存此字幕样式" },
   "settingsSrv.badAccel": { en: "unknown performance option: {acceleration}", pt: "opção de desempenho desconhecida: {acceleration}", es: "opción de rendimiento desconocida: {acceleration}", zh: "未知的性能选项：{acceleration}" },
   "settingsSrv.fullPath": { en: "use the folder's full path (for example D:\\\\Recursos)", pt: "use o caminho completo da pasta (por exemplo D:\\Recursos)", es: "usa la ruta completa de la carpeta (por ejemplo D:\\\\Recursos)", zh: "请使用文件夹的完整路径（例如 D:\\\\Recursos）" },
   "settingsSrv.noKeyToTest": { en: "No saved key to test.", pt: "Nenhuma chave salva para testar.", es: "No hay ninguna clave guardada para probar.", zh: "没有可测试的已保存密钥。" },

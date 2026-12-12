@@ -363,6 +363,7 @@ export class SubtitleLayer {
       fontWeight: s.bold ? "700" : "400",
       fontStyle: s.italic ? "italic" : "normal",
       lineHeight: `${s.fontSize}px`,
+      letterSpacing: `${s.letterSpacing ?? 0}px`,
       color: s.color,
       whiteSpace: "pre-line",
       textWrap: "balance",
