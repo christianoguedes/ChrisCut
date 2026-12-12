@@ -322,6 +322,7 @@ describe("chat with an ACP agent", () => {
     expect(names.split(",")).toEqual([
       "chriscut:chriscut-hyperframes",
       "chriscut:chriscut-remotion",
+      "chriscut:chriscut-subtitles",
       "hyperframes:hyperframes",
       "hyperframes:hyperframes-cli",
       "hyperframes:media-use",

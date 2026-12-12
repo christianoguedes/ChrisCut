@@ -13,7 +13,7 @@ import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
-import { ChatPanel } from "./ui/chat.js";
+import { ChatPanel, type AssistantDock } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
 import { ScriptPanel } from "./ui/script-panel.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
@@ -150,6 +150,15 @@ const chat = new ChatPanel($("chat"), {
   message: showMessage,
   openSettings: (section) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section }),
 });
+
+/**
+ * The assistant inside another screen (Subtitles & script): the same panel, moved
+ * there on enter and back to its column on leave. Screens get it as `env.assistant`.
+ */
+const assistant: AssistantDock = {
+  enter: (host) => void chat.dock(host, { context: "text" }),
+  leave: () => void chat.dock(null),
+};
 
 // The chat column: open by default on wide screens; the choice is remembered.
 function setChatOpen(open: boolean): void {
@@ -638,7 +647,8 @@ desktop?.onMenu((cmd) => {
 });
 
 function focusChat(): void {
-  if (!document.body.classList.contains("chat-open")) setChatOpen(true);
+  // Docked in another screen: it is already there, not in the column.
+  if (chat.where === "timeline" && !document.body.classList.contains("chat-open")) setChatOpen(true);
   chat.focus();
 }
 
@@ -837,6 +847,8 @@ declare global {
       transcription: TranscriptionScreen;
       sequence: SequenceEditor;
       script: ScriptPanel;
+      chat: ChatPanel;
+      assistant: AssistantDock;
       seek: (t: number) => Promise<void>;
       state: () => { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
     };
@@ -849,6 +861,8 @@ window.chrisCut = {
   transcription,
   sequence,
   script,
+  chat,
+  assistant,
   seek: async (t) => {
     await booted;
     engine.pause();

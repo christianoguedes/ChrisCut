@@ -753,3 +753,95 @@ function mergeContiguous(p: Project, sources: Sources): Project {
 export function tokenTime(doc: ScriptDoc, key: string): number | undefined {
   return doc.tokens.find((k) => k.key === key)?.start;
 }
+
+// ---------------------------------------------------------------- caption text
+
+/** Where a played word shows in the captions: the item and, when it has word timings, the word. */
+export interface CaptionHit {
+  item: number;
+  /** Index in the item's `words` (undefined: the item has no word timings). */
+  word?: number;
+  text: string;
+}
+
+const norm = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, "")
+    .toLowerCase();
+
+/**
+ * The caption word that shows a played token: a word of a caption item (linked
+ * to the token's clip, or not linked) whose middle falls inside the token's
+ * timeline range; else, for items without word timings, the item playing at
+ * the token's middle when its text contains the word.
+ */
+export function captionOf(p: Project, tok: ScriptToken): CaptionHit | undefined {
+  if (tok.cut || tok.kind === "pause") return undefined;
+  const mid = (tok.start + tok.end) / 2;
+  const items = p.subtitles.items;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.clip && it.clip !== tok.clipId) continue;
+    if (it.end < tok.start - EPS || it.start > tok.end + EPS) continue;
+    if (it.words?.length) {
+      const k = it.words.findIndex((w) => {
+        const m = (w.start + w.end) / 2;
+        return m >= tok.start - 0.02 && m <= tok.end + 0.02;
+      });
+      if (k >= 0) return { item: i, word: k, text: it.words[k].text };
+    } else if (mid >= it.start - EPS && mid <= it.end + EPS) {
+      const want = norm(tok.text);
+      const found = it.text.split(/\s+/).find((w) => want && norm(w) === want);
+      if (found) return { item: i, text: found };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Changes the caption text of played words (a misheard or misspelled word),
+ * nothing else: no clip, cut or timing moves. `corrections` maps token keys to
+ * the new text ("" drops the word from the caption). The item's text follows
+ * its words (the item's own spacing and line breaks are kept where the old
+ * word is found). Returns the edited project and what changed / was not found.
+ */
+export function correctCaptions(
+  p: Project,
+  doc: ScriptDoc,
+  corrections: { key: string; text: string }[],
+): { project: Project; changed: { key: string; item: number; from: string; to: string }[]; missing: string[] } {
+  const next = structuredClone(p);
+  const changed: { key: string; item: number; from: string; to: string }[] = [];
+  const missing: string[] = [];
+  const byKey = new Map(doc.tokens.map((k) => [k.key, k]));
+  for (const c of corrections) {
+    const tok = byKey.get(c.key);
+    const hit = tok && captionOf(next, tok);
+    if (!tok || !hit) {
+      missing.push(c.key);
+      continue;
+    }
+    const it = next.subtitles.items[hit.item];
+    const to = c.text.trim();
+    const replaceIn = (s: string, from: string): string => {
+      const esc = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(^|\\s)${esc}(?=\\s|$)`);
+      if (!re.test(s)) return s;
+      const out = s.replace(re, (_m, pre: string) => (to ? pre + to : pre));
+      return to ? out : out.replace(/[ \t]{2,}/g, " ").trim();
+    };
+    if (hit.word !== undefined && it.words) {
+      const before = it.words.map((w) => w.text).join(" ");
+      const joined = it.text.replace(/\s+/g, " ").trim() === before;
+      const prevText = it.text;
+      if (to) it.words[hit.word].text = to;
+      else it.words.splice(hit.word, 1);
+      // The item's text: rebuilt from the words when it was just them, else the word swapped in place.
+      it.text = joined ? it.words.map((w) => w.text).join(" ") : replaceIn(prevText, hit.text);
+    } else it.text = replaceIn(it.text, hit.text);
+    changed.push({ key: c.key, item: hit.item, from: hit.text, to });
+  }
+  return { project: changed.length ? next : p, changed, missing };
+}

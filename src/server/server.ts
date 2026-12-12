@@ -38,6 +38,7 @@
  *   POST /api/chat/stop | /api/chat/config {model?, effort?, agent?} | /api/chat/prepare | DELETE /api/chat (new conversation)
  *   GET  /api/chat/sessions?scope=project|all   saved conversations (history)
  *   POST /api/chat/sessions/open {id, dir?} | /continue {id, agent, dir?} | /delete {id}
+ *   POST /api/chat/screen {screen: "timeline"|"text"}   the panel moved: that screen's last conversation (a new one the first time in "text")
  *   GET  /api/agents · POST /api/agents/:id/install | /login … (agents-routes.ts) · POST /mcp/editor (editor tools for ACP agents)
  *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | DELETE /api/settings/elevenlabs-keys/:id
@@ -75,6 +76,7 @@ import { placeRecurso } from "../core/place-recurso.js";
 import { addClip, addTrack } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
 import { ChatSession, type AgentQuery } from "./chat.js";
+import type { ScriptSources } from "../core/script.js";
 import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
@@ -1406,6 +1408,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           .map((a) => ({ asset: a.id, path: a.path, clips: lp.project.clips.filter((c) => c.asset === a.id).map((c) => c.id), ...(snap.media[a.id]?.hyperframes ?? { status: "error", error: t("server.notFound") }) }));
       },
       startTranscription: (assetId, o) => transcripts.start(assetId, o),
+      script: async () => {
+        const scripts: ScriptSources = new Map();
+        for (const id of new Set(lp.project.clips.map((c) => c.asset))) {
+          const b = await transcripts.read(id).catch(() => null);
+          if (b) scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
+        }
+        return { sources: media, scripts };
+      },
       transcript: async (assetId) => {
         if (!lp.project.assets.some((a) => a.id === assetId)) throw new TranscriptError(404, t("server.assetMissing", { assetId: assetId }));
         return { bundle: await transcripts.read(assetId), job: transcripts.job(assetId) };
@@ -1624,6 +1634,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.post("/api/chat/sessions/open", chatAction((b) => chat.open(String(b.id ?? ""), optDir(b.dir))));
   app.post("/api/chat/sessions/continue", chatAction((b) => chat.continueWith(String(b.id ?? ""), String(b.agent ?? ""), optDir(b.dir))));
   app.post("/api/chat/sessions/delete", chatAction((b) => chat.remove(String(b.id ?? ""))));
+  app.post("/api/chat/screen", chatAction((b) => chat.useScreen(b.screen === "text" ? "text" : "timeline")));
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ProjectValidationError) {

@@ -306,7 +306,8 @@ describe("chat in the editor", () => {
     const [list, read, outside, rm] = agent.results.at(-1)!.map((r) => r.result as { isError?: boolean; content: { text: string }[] });
     const listed = JSON.parse(list.content[0].text) as { skills: { name: string; source: string }[]; note?: string };
     expect(listed.skills[0]).toEqual({ name: "chriscut-hyperframes", description: expect.any(String), source: "chriscut" });
-    expect(listed.skills.map((s) => s.source)).toEqual(["chriscut", "hyperframes", "hyperframes", "hyperframes"]);
+    expect(listed.skills.map((s) => s.source)).toEqual(["chriscut", "chriscut", "hyperframes", "hyperframes", "hyperframes"]);
+    expect(listed.skills[1].name).toBe("chriscut-subtitles");
     expect(JSON.stringify(listed)).not.toMatch(/remotion/i);
     expect(read.content[0].text).toMatch(/^<skill name="chriscut-hyperframes" file="SKILL.md">\n---\nname: chriscut-hyperframes/);
     expect(outside.isError).toBe(true);

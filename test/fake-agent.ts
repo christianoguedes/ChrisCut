@@ -29,7 +29,7 @@ export interface FakeAgent {
   models?: { value: string; resolvedModel?: string; displayName: string; description: string }[];
 }
 
-const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "list_animation_libs", "add_animation_libs", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts", "list_skills", "read_skill"]);
+const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "list_animation_libs", "add_animation_libs", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts", "list_skills", "read_skill", "get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words"]);
 const msg = (m: unknown) => m as SDKMessage;
 
 /** `script`: one entry per user message; each a list of model turns. */

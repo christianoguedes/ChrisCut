@@ -46,7 +46,9 @@ import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion
 import { ProjectValidationError, type Project } from "../schema/project.js";
 import { memoryForPrompt, type MemoryFiles } from "./memory.js";
 import type { SkillInfo } from "./agent-skills.js";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { buildScript, captionOf, correctCaptions, deleteTokens, restoreTokens, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
+import { lengthOf, type Sources } from "../core/edit.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { animationLibs, installAnimationLibs } from "./animation-libs.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -63,6 +65,7 @@ import type {
   ChatItem,
   ChatModelOption,
   ChatQuestion,
+  ChatScreen,
   ChatSessionInfo,
   ChatState,
   JobSummary,
@@ -129,6 +132,8 @@ export interface ChatHost {
   skills?(): SkillsHost;
   /** Starts transcribing a video (ElevenLabs) and analysing it (Claude) in the background. */
   startTranscription(assetId: string, o: { force?: boolean; language?: string }): Promise<JobSummary>;
+  /** What the script tools need: media info and the transcripts of the files on the timeline (core/script.ts). */
+  script?(): Promise<{ sources: Sources; scripts: ScriptSources }>;
   /** The stored transcript + analysis of an asset (null: none), and the transcription job running for it. */
   transcript(assetId: string): Promise<{ bundle: TranscriptBundle | null; job?: JobSummary }>;
   memoryFiles(): MemoryFiles;
@@ -502,6 +507,61 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         });
       },
     },
+    get_script: {
+      description:
+        "Reads the script of the edit: every word spoken in the clips of transcribed files, in timeline order, numbered. Each entry is index@time (timeline seconds) and the word; [pause N s] marks a silence of 1 s or more; ~~word~~ is a word that the edit does not play (cut, restorable); {caption: \"x\"} shows when the caption displays a different text for that word. Sentences end where the words carry . ! or ?. Also gives the edit's duration, the revision of the script and the files on the timeline that have no transcript yet. Indices change after every cut or restore: read again before the next change. from/to limit the listing to a range of indices.",
+      shape: { from: z.number().int().min(0).optional(), to: z.number().int().min(0).optional() },
+      run: async (i) => {
+        const s = await scriptState(h);
+        if (!s) return text("No script: nothing on the timeline comes from a transcribed file. Transcribe the videos first (transcribe_video).");
+        return text(scriptForModel(h.project(), s, i.from as number | undefined, i.to as number | undefined));
+      },
+    },
+    cut_script_ranges: {
+      description:
+        "CUTS the edit by the script: removes the words (and pauses) of each range of indices (from get_script, inclusive) from the video. The clips are cut at word boundaries (never mid-word) and everything after moves left to close the gap (ripple, on every track; captions linked to the clips follow). Live and undoable (Ctrl+Z) like any edit. All ranges refer to the same reading of the script; pass revision from get_script so a script changed in the meantime is refused. Words already cut are ignored. Returns what was cut (text, seconds) and the new duration. This is for removing speech; to fix the spelling of a word use correct_script_words.",
+      shape: {
+        ranges: z.array(z.object({ from: z.number().int().min(0), to: z.number().int().min(0) })).min(1),
+        revision: z.string().optional(),
+      },
+      run: async (i) => scriptEdit(h, i, "cut"),
+    },
+    restore_script_ranges: {
+      description:
+        "Puts cut words back into the edit: the ~~struck~~ words of each range of indices (from get_script, inclusive) go back next to the clip they were cut from, and everything after moves right (ripple). Played words in the ranges are ignored. Pass revision from get_script. Undoable (Ctrl+Z).",
+      shape: {
+        ranges: z.array(z.object({ from: z.number().int().min(0), to: z.number().int().min(0) })).min(1),
+        revision: z.string().optional(),
+      },
+      run: async (i) => scriptEdit(h, i, "restore"),
+    },
+    correct_script_words: {
+      description:
+        "Fixes the TEXT of words in the captions (a misheard word, the spelling of a name, punctuation, casing): each correction is the index of a played word (from get_script) and its new text (\"\" removes the word from the caption only). Only the caption text changes: no clip, cut or timing moves, and the video keeps the speech as it is. Pass revision from get_script. Undoable (Ctrl+Z). Words with no caption are reported back.",
+      shape: {
+        corrections: z.array(z.object({ index: z.number().int().min(0), text: z.string() })).min(1),
+        revision: z.string().optional(),
+      },
+      run: async (i) => {
+        const s = await scriptState(h);
+        if (!s) return { isError: true, content: [{ type: "text", text: "No script: nothing on the timeline comes from a transcribed file." }] };
+        const stale = staleRevision(s.doc, i.revision);
+        if (stale) return stale;
+        const list = i.corrections as { index: number; text: string }[];
+        const bad = list.filter((c) => !s.doc.tokens[c.index] || s.doc.tokens[c.index].cut || s.doc.tokens[c.index].kind === "pause");
+        const ok = list.filter((c) => !bad.includes(c));
+        const r = correctCaptions(h.project(), s.doc, ok.map((c) => ({ key: s.doc.tokens[c.index].key, text: c.text })));
+        if (r.changed.length) await h.setProject(r.project);
+        const idx = new Map(s.doc.tokens.map((k, n) => [k.key, n]));
+        return text({
+          ok: r.changed.length > 0,
+          changed: r.changed.map((c) => ({ index: idx.get(c.key), subtitle: c.item, from: c.from, to: c.to })),
+          ...(bad.length ? { notWords: bad.map((c) => c.index), notWordsNote: "not a played word (cut, a pause or out of range)" } : {}),
+          ...(r.missing.length ? { noCaption: r.missing.map((k) => idx.get(k)), noCaptionNote: "no caption shows these words; add or edit subtitles with patch_project if needed" } : {}),
+          note: "Only caption text changed; the timing and the cut are the same.",
+        });
+      },
+    },
     use_recurso: {
       description:
         'Puts a file from the resources folder (path from list_recursos) into the edit with its category\'s default: a transition with green chroma key centred on the cut nearest the playhead; a logo in the top right corner for the whole video; a sting at the start (where="start") or the end (where="end"); music as the background track.',
@@ -517,6 +577,105 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       },
     },
   };
+}
+
+// ------------------------------------------------------------------ script tools
+
+interface ScriptState {
+  doc: ScriptDoc;
+  sources: Sources;
+  scripts: ScriptSources;
+}
+
+async function scriptState(h: ChatHost): Promise<ScriptState | null> {
+  if (!h.script) return null;
+  const { sources, scripts } = await h.script();
+  const doc = buildScript(h.project(), sources, scripts);
+  return doc.tokens.length || doc.untranscribed.length ? { doc, sources, scripts } : null;
+}
+
+/** A short fingerprint of the script (which words, where, cut or not): edits made in between change it. */
+export function scriptRevision(doc: ScriptDoc): string {
+  const hash = createHash("sha1");
+  for (const k of doc.tokens) hash.update(`${k.key}|${k.cut ? 1 : 0}|${k.start.toFixed(3)};`);
+  return hash.digest("hex").slice(0, 10);
+}
+
+function staleRevision(doc: ScriptDoc, revision: unknown): ToolResult | null {
+  if (typeof revision !== "string" || !revision || revision === scriptRevision(doc)) return null;
+  return { isError: true, content: [{ type: "text", text: `The script changed since you read it (revision ${revision}, now ${scriptRevision(doc)}): nothing was changed. Call get_script again.` }] };
+}
+
+/** End of the edit on the timeline (s). */
+function editEnd(p: Project, sources: Sources): number {
+  return p.clips.reduce((m, c) => Math.max(m, c.start + lengthOf(c, sources, p.assets)), 0);
+}
+
+const r2 = (x: number) => Math.round(x * 100) / 100;
+const tokenWord = (k: ScriptToken) => (k.kind === "pause" ? `[pause ${k.text}]` : k.text);
+
+/** The script as compact text for the model (see get_script). */
+export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number.MAX_SAFE_INTEGER): string {
+  const { doc } = s;
+  const played = doc.tokens.filter((k) => !k.cut && k.kind !== "pause");
+  const spoken = played.reduce((a, k) => a + (k.end - k.start), 0);
+  const lines = [
+    `Script of the edit, revision ${scriptRevision(doc)}: ${played.length} words played (${doc.tokens.filter((k) => k.cut && k.kind !== "pause").length} cut), ${doc.blocks.length} paragraph(s); the edit lasts ${editEnd(p, s.sources).toFixed(2)} s (words alone: ${spoken.toFixed(1)} s).`,
+    "Legend: index@start text (timeline seconds); [pause N s]; ~~text~~ cut (not in the video, restorable); {caption: \"x\"} when the caption shows another text. Indices change after every cut or restore.",
+  ];
+  let n = 0;
+  for (const [bi, b] of doc.blocks.entries()) {
+    const parts: string[] = [];
+    for (const k of b.tokens) {
+      const i = n++;
+      if (i < from || i > to) continue;
+      if (k.cut) parts.push(`${i} ~~${tokenWord(k)}~~`);
+      else {
+        const cap = captionOf(p, k);
+        const capNote = cap && cap.text !== k.text ? ` {caption: "${cap.text}"}` : "";
+        parts.push(`${i}@${k.start.toFixed(2)} ${tokenWord(k)}${capNote}`);
+      }
+    }
+    if (!parts.length) continue;
+    lines.push("", `¶${bi + 1} file "${b.assetId}"${b.speaker ? ` (${b.speaker})` : ""}, clips ${b.clipIds.join(", ")}, from ${b.start.toFixed(2)} s:`, parts.join(" | "));
+  }
+  if (doc.untranscribed.length) lines.push("", `On the timeline without a transcript (not in the script): ${doc.untranscribed.join(", ")} (transcribe_video).`);
+  return lines.join("\n");
+}
+
+/** Cuts or restores ranges of the script (one reading, one project edit). */
+async function scriptEdit(h: ChatHost, i: Record<string, unknown>, mode: "cut" | "restore"): Promise<ToolResult> {
+  const s = await scriptState(h);
+  if (!s) return { isError: true, content: [{ type: "text", text: "No script: nothing on the timeline comes from a transcribed file." }] };
+  const stale = staleRevision(s.doc, i.revision);
+  if (stale) return stale;
+  const ranges = (i.ranges as { from: number; to: number }[]).map((r) => ({ from: Math.min(r.from, r.to), to: Math.max(r.from, r.to) }));
+  const out = ranges.filter((r) => r.from >= s.doc.tokens.length);
+  if (out.length) return { isError: true, content: [{ type: "text", text: `Indices out of range (the script has ${s.doc.tokens.length} entries, 0–${s.doc.tokens.length - 1}). Nothing was changed.` }] };
+  const want = mode === "cut" ? (k: ScriptToken) => !k.cut : (k: ScriptToken) => k.cut;
+  const picked = ranges.map((r) => s.doc.tokens.slice(r.from, r.to + 1).filter(want));
+  const keys = picked.flat().map((k) => k.key);
+  if (!keys.length) return { isError: true, content: [{ type: "text", text: mode === "cut" ? "Nothing to cut: the words in these ranges are already cut." : "Nothing to restore: the words in these ranges are played." }] };
+  const p = h.project();
+  const before = editEnd(p, s.sources);
+  const next = mode === "cut" ? deleteTokens(p, s.sources, s.doc, keys) : restoreTokens(p, s.sources, s.doc, keys, s.scripts);
+  if (next === p) return { isError: true, content: [{ type: "text", text: "The edit did not change (the words may sit on clips that cannot be cut here)." }] };
+  await h.setProject(next);
+  const after = editEnd(h.project(), s.sources);
+  return text({
+    ok: true,
+    [mode === "cut" ? "cut" : "restored"]: ranges.map((r, n) => ({
+      from: r.from,
+      to: r.to,
+      text: picked[n].filter((k) => k.kind !== "pause").map((k) => k.text).join(" "),
+      // About how long the stretch is (the exact total is removedSeconds / addedSeconds).
+      seconds: picked[n].length ? r2(mode === "cut" ? picked[n].at(-1)!.end - picked[n][0].start : picked[n].at(-1)!.srcEnd - picked[n][0].srcStart) : 0,
+    })),
+    durationBefore: r2(before),
+    durationAfter: r2(after),
+    [mode === "cut" ? "removedSeconds" : "addedSeconds"]: r2(Math.abs(before - after)),
+    note: "Indices changed: call get_script again before the next script edit. The user can undo with Ctrl+Z.",
+  });
 }
 
 /** Transcript + analysis as compact text for the model. */
@@ -606,6 +765,13 @@ For spoken videos (interviews, testimonials, lessons), you can transcribe and su
 3. ALWAYS ask for the user's approval before inserting. They can also review everything in the Transcription screen, turning each cut on and off.
 4. With their OK, mcp__${EDITOR_SERVER}__apply_transcript_cuts inserts the video already cut on the timeline (with word-by-word subtitles, if they want them), following the cuts they turned on or off.
 
+## Subtitles and script (edit by text)
+The edit has a script: the words spoken in the clips of transcribed files, in timeline order. The person sees it, with the captions, in the Subtitles & script screen (the <editor> block says "screen: Subtitles & script" while they talk to you from there). Read the \`chriscut-subtitles\` skill (read_skill) before working on the script or the captions: it explains the subtitle and script models and which tool fits each request.
+- Two different things, never mix them up: fixing the TEXT (a misheard word, the spelling of a name, punctuation) changes only what the captions say: mcp__${EDITOR_SERVER}__correct_script_words, no timing or cut moves. CUTTING (remove words, filler, repetitions, a sentence; summarize to a target length) re-cuts the clips with ripple and moves everything after: mcp__${EDITOR_SERVER}__cut_script_ranges (restore with mcp__${EDITOR_SERVER}__restore_script_ranges).
+- Always start from mcp__${EDITOR_SERVER}__get_script (word indices, times, cut words, pauses, revision) and read it again after each change: indices move.
+- Summarizing to ~N seconds means choosing whole sentences to cut until the edit reaches the target, keeping the story natural; never cut mid-word or mid-sentence. Every cut is live and undoable (Ctrl+Z): afterwards say what you cut (which sentences, how many seconds) and the new duration.
+- Caption look (font, size, colors, animation, one/two lines, letter spacing) is in subtitles.style (patch_project); change the style fields for that, not the text.
+
 ## Memories
 You have two permanent memories, Markdown files the user also sees and edits in Settings:
 - Global (applies to every project): ${mf.global}
@@ -673,6 +839,7 @@ function skillsSection(remotion: boolean): string {
   return `## Skills (Agent Skills)
 You have skills in the open Agent Skills format (agentskills.io), the same for any assistant, in English as published: mcp__${EDITOR_SERVER}__list_skills lists them (name, description, source) and mcp__${EDITOR_SERVER}__read_skill reads a SKILL.md or a file it links to (the skill's relative links work as \`file\`). Read on demand, only what the request needs.
 - Before making a new animation, ask whether the user wants it editable in the editor (every piece a layer they can adjust by hand: slower to make, heavier) or adjusted by the AI (lighter and quicker, but each change is a request to you), unless they already said or a memory says; the ChrisCut skill of the engine explains both.
+- Subtitles, captions and the script (fix words, cut or summarize by text, caption style and animation): read \`chriscut-subtitles\` first.
 - HyperFrames animation (create, change, fix): read \`chriscut-hyperframes\` first (how HyperFrames works inside ChrisCut: folder, CLI commands that apply, what the sequence editor can edit; it wins where it disagrees with the others), then the official \`hyperframes\` and the references it points to for the task (\`hyperframes-cli\` for commands, \`media-use\` for media). Do not run the official skills' preview, render, Studio, cloud, account, telemetry or skills-install commands: here the preview and the render belong to the editor.${
     remotion
       ? `
@@ -729,6 +896,14 @@ export function sequenceLines(s: ChatContext["sequence"]): string[] {
   return out;
 }
 
+/** The screen the person is talking from: in Subtitles & script, "this text", "here" and "the captions" refer to the script and its captions. */
+export function screenLines(c: ChatContext | undefined): string[] {
+  if (c?.screen !== "text") return [];
+  return [
+    'screen: Subtitles & script (the person is in the text screen: the transcript/script of the edit and its captions, with you beside them; "the text", "this sentence" and "the captions" refer to it). Read the script with get_script; follow the chriscut-subtitles skill',
+  ];
+}
+
 function contextBlock(h: ChatHost, c: ChatContext | undefined): string {
   const p = h.project();
   const t = c?.time ?? h.playhead();
@@ -736,6 +911,7 @@ function contextBlock(h: ChatHost, c: ChatContext | undefined): string {
   lines.push(...selectionLines(p, c));
   if (c?.marks && (c.marks.in !== undefined || c.marks.out !== undefined))
     lines.push(`marked range: ${c.marks.in?.toFixed(3) ?? "start"} s → ${c.marks.out?.toFixed(3) ?? "end"} s`);
+  lines.push(...screenLines(c));
   return `<editor>\n${lines.join("\n")}\n</editor>\n\n`;
 }
 
@@ -797,6 +973,10 @@ interface Saved {
 interface Pointer {
   version: 3;
   current: string;
+  /** The screen the open conversation belongs to (the panel moves between the timeline and Subtitles & script). */
+  screen?: ChatScreen;
+  /** The last conversation of each screen: the panel shows it again when the person comes back there. */
+  screens?: Partial<Record<ChatScreen, string>>;
 }
 
 /** A project that has conversations (global index, chat-projects.json). */
@@ -883,6 +1063,9 @@ export class ChatSession {
   private handoffFrom: number | undefined;
   /** Open conversation (its file in chats/). */
   private id = newId();
+  /** Where the panel is now, and the last conversation of each screen (chat.json). */
+  private screen: ChatScreen = "timeline";
+  private screenIds: Partial<Record<ChatScreen, string>> = {};
   private created = Date.now();
   /** Token of the editor's MCP server over HTTP (ACP agents). */
   readonly mcpToken = randomBytes(24).toString("hex");
@@ -960,10 +1143,17 @@ export class ChatSession {
   async load(): Promise<void> {
     this.loaded = true;
     this.blank();
+    this.screen = "timeline";
+    this.screenIds = {};
     try {
       const p = JSON.parse(await readFile(this.pointerFile, "utf8")) as Pointer | Saved | { version: 1; items: ChatItem[]; model: string; effort: ChatEffort };
-      if (p.version === 3) this.apply(JSON.parse(await readFile(this.chatFile(p.current), "utf8")) as Saved);
-      else {
+      if (p.version === 3) {
+        this.screenIds = { ...(p.screens ?? {}) };
+        if (p.screen && p.screen !== "timeline") this.screenIds[p.screen] = p.current;
+        // The editor opens on the timeline: its own conversation, when the last one open was another screen's.
+        const id = p.screen && p.screen !== "timeline" && this.screenIds.timeline && existsSync(this.chatFile(this.screenIds.timeline)) ? this.screenIds.timeline : p.current;
+        this.apply(JSON.parse(await readFile(this.chatFile(id), "utf8")) as Saved);
+      } else {
         // Before the history: chat.json held the one conversation. It becomes the first one in chats/.
         this.apply(p);
         if (this.items.length) await this.save();
@@ -991,7 +1181,8 @@ export class ChatSession {
     };
     await mkdir(this.chatsDir(), { recursive: true });
     await writeFile(this.chatFile(this.id), JSON.stringify(s), "utf8");
-    await writeFile(this.pointerFile, JSON.stringify({ version: 3, current: this.id } satisfies Pointer), "utf8");
+    this.screenIds[this.screen] = this.id;
+    await writeFile(this.pointerFile, JSON.stringify({ version: 3, current: this.id, screen: this.screen, screens: this.screenIds } satisfies Pointer), "utf8");
     if (this.items.length) await this.index(updated).catch(() => {});
   }
 
@@ -1290,6 +1481,36 @@ export class ChatSession {
     for (const [a, v] of Object.entries(keep.acp)) if (v?.model) this.acpSaved[a as AgentId] = { model: v.model };
     await this.save();
     this.host.emit({ op: "state", state: await this.state() });
+  }
+
+  /**
+   * The panel moved to another screen (the timeline or Subtitles & script). Each screen keeps
+   * its last conversation: the first visit to Subtitles & script in a project starts a new,
+   * empty one; later visits (and the way back to the timeline) reopen the screen's last one.
+   * While a turn runs the conversation stays as it is (it follows the panel).
+   */
+  async useScreen(screen: ChatScreen): Promise<ChatState> {
+    if (!this.loaded) await this.load();
+    if (screen === this.screen || this.abort) return this.state();
+    if (screen !== "timeline" && screen !== "text") throw new Error(`unknown screen: ${String(screen)}`);
+    if (this.items.length) await this.save();
+    else this.screenIds[this.screen] = this.id;
+    const keep = { agent: this.agent, model: this.model, effort: this.effort, acp: this.acpSaved };
+    const want = this.screenIds[screen];
+    let saved: Saved | null = null;
+    if (want && want !== this.id) saved = await this.readSession(want).catch(() => null);
+    this.screen = screen;
+    if (want === this.id) return this.switched();
+    this.blank();
+    if (saved) this.apply(saved);
+    else {
+      // A new conversation, with the assistant and model the person was using.
+      this.agent = keep.agent;
+      this.model = keep.model;
+      this.effort = keep.effort;
+      for (const [a, v] of Object.entries(keep.acp)) if (v?.model) this.acpSaved[a as AgentId] = { model: v.model };
+    }
+    return this.switched();
   }
 
   /** The server closes: stops the turn and the agent process. */
@@ -1598,6 +1819,14 @@ export function describeCall(name: string, input: unknown): string {
     }
     case "update_project":
       return t("chatSrv.toolUpdate");
+    case "get_script":
+      return t("chatSrv.toolGetScript");
+    case "cut_script_ranges":
+      return t("chatSrv.toolCutScript", { ranges: tn("chatSrv.ranges", Array.isArray(i.ranges) ? i.ranges.length : 0) });
+    case "restore_script_ranges":
+      return t("chatSrv.toolRestoreScript", { ranges: tn("chatSrv.ranges", Array.isArray(i.ranges) ? i.ranges.length : 0) });
+    case "correct_script_words":
+      return t("chatSrv.toolCorrectScript", { words: tn("chatSrv.words", Array.isArray(i.corrections) ? i.corrections.length : 0) });
     case "screenshot":
       return typeof i.time === "number" ? t("chatSrv.toolShotTime", { time: i.time.toFixed(2) }) : i.phrase ? t("chatSrv.toolShotPhrase", { short: short(i.phrase, 40) }) : t("chatSrv.toolShotCursor");
     case "import_media":

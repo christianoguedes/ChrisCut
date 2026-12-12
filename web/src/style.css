@@ -556,6 +556,19 @@ body.chat-open .panel.chatcol { display: block; }
 .chat-head .spacer { flex: 1; }
 .chat-title { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
 .chat-title .ii { color: var(--accent); }
+/* Docked in another screen (Subtitles & script): the same panel; its column next to the timeline stays empty, so it closes. */
+body.assistant-docked { --chat-w: 0px; }
+body.assistant-docked .panel.chatcol { display: none; }
+.chat.docked { border-left: 1px solid var(--line); background: var(--panel); }
+.chat-screen-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--muted); background: #ffffff0d; border: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.chat-screen-chip[hidden] { display: none; }
+.chat-head .chat-collapse[hidden] { display: none; }
+/* Collapsed: a thin strip with the spark and the button that opens it again. */
+.chat.collapsed { width: 40px; }
+.chat.collapsed > :not(.chat-head) { display: none; }
+.chat.collapsed .chat-head { flex-direction: column; border-bottom: 0; padding: 10px 4px; gap: 10px; }
+.chat.collapsed .chat-head > :not(.chat-collapse):not(.chat-title) { display: none; }
+.chat.collapsed .chat-title-name { display: none; }
 .chat-list { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .chat-empty { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .chat-empty p { margin: 0 0 8px; }

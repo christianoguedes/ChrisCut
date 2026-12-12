@@ -5,9 +5,16 @@
  * selection, in/out marks; the server adds what is on screen) and answers
  * the agent's permission requests (deleting files, changing things outside
  * the project).
+ *
+ * One panel, wherever it shows: its usual column next to the timeline, or
+ * docked in another screen (Subtitles & script) with `dock(host)`, which
+ * moves this very DOM there and back (same input, history and state). Docked,
+ * it tells the server which screen it is in (each screen keeps its last
+ * conversation; the first visit to Subtitles & script starts an empty one)
+ * and sends that screen with every message.
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
-import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
+import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { h } from "./dom.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
@@ -19,7 +26,15 @@ export interface ChatEnv {
   openSettings?(section?: "assistentes"): void;
 }
 
+/** The hook another screen calls to host the assistant (the same panel, moved in and back out). */
+export interface AssistantDock {
+  enter(host: HTMLElement): void;
+  leave(): void;
+}
+
 const CONFIGURE = "__configurar";
+/** Docked in Subtitles & script: "1" collapsed, "0" expanded (expanded the first time). */
+const TEXT_COLLAPSED = "chrisCut.textAssistantCollapsed";
 
 export class ChatPanel {
   private root = h("div", { class: "chat" });
@@ -43,15 +58,26 @@ export class ChatPanel {
   private history = h("div", { class: "chat-history", hidden: true });
   private historyBtn!: HTMLButtonElement;
   private scope: "project" | "all" = "project";
+  /** Where the panel lives when it is not docked elsewhere. */
+  private readonly home: HTMLElement;
+  /** The screen the panel is in (the timeline's column, or docked in Subtitles & script). */
+  private screen: ChatScreen = "timeline";
+  private dockHost: HTMLElement | null = null;
+  private screenChip = h("span", { class: "chat-screen-chip", hidden: true, "data-tip": t("chat.screenTextTip") }, inlineIcon("transcript", 12), h("span", {}, t("chat.screenText")));
+  private collapseBtn = iconButton("right", t("chat.collapse"), () => this.setCollapsed(!this.root.classList.contains("collapsed")), { cls: "sm flat chat-collapse", data: { act: "collapse" } });
 
   constructor(host: HTMLElement, private readonly env: ChatEnv) {
+    this.home = host;
+    this.collapseBtn.hidden = true;
     const head = h(
       "div",
       { class: "chat-head" },
       h("span", { class: "chat-title" }, inlineIcon("spark", 15), this.title),
+      this.screenChip,
       h("div", { class: "spacer" }),
       (this.historyBtn = iconButton("history", t("chat.history"), () => void this.toggleHistory(), { cls: "sm flat chat-history-btn" })),
       iconButton("newChat", t("chat.newChat"), () => void this.reset(), { cls: "sm flat" }),
+      this.collapseBtn,
     );
     this.agent.addEventListener("change", () => void this.switchAgent(this.agent.value));
     this.model.addEventListener("change", () => void this.configure({ model: this.model.value }));
@@ -122,6 +148,58 @@ export class ChatPanel {
   }
 
   private composer!: HTMLElement;
+
+  // ------------------------------------------------------------ docking
+
+  /** The screen the panel is in now. */
+  get where(): ChatScreen {
+    return this.screen;
+  }
+
+  /**
+   * Moves this panel (its very DOM: same input, history, state) into `host`, another
+   * screen's place for the assistant, or back to its column with null. The server
+   * switches to that screen's last conversation (an empty one the first time in
+   * Subtitles & script), and every message carries the screen.
+   */
+  async dock(host: HTMLElement | null, o: { context?: Exclude<ChatScreen, "timeline"> } = {}): Promise<void> {
+    const screen: ChatScreen = host ? (o.context ?? "text") : "timeline";
+    if (this.dockHost && this.dockHost !== host) this.dockHost.classList.remove("assistant-collapsed");
+    this.dockHost = host;
+    (host ?? this.home).appendChild(this.root);
+    this.root.classList.toggle("docked", !!host);
+    document.body.classList.toggle("assistant-docked", !!host);
+    this.screenChip.hidden = screen !== "text";
+    this.collapseBtn.hidden = !host;
+    // Expanded the first time; then as the person left it.
+    this.setCollapsed(!!host && localStorage.getItem(TEXT_COLLAPSED) === "1", false);
+    if (screen === this.screen) return;
+    this.screen = screen;
+    try {
+      this.setState(await api.chatScreen(screen));
+    } catch (e) {
+      this.env.message(t("chat.error", { message: (e as Error).message }), "error");
+    }
+  }
+
+  /** Docked: collapsed to a thin strip, or expanded (remembered for the next visit). */
+  private setCollapsed(on: boolean, remember = true): void {
+    this.root.classList.toggle("collapsed", on);
+    this.dockHost?.classList.toggle("assistant-collapsed", on);
+    setIcon(this.collapseBtn, on ? "left" : "right");
+    const tip = on ? t("chat.expand") : t("chat.collapse");
+    this.collapseBtn.dataset.tip = tip;
+    this.collapseBtn.setAttribute("aria-label", tip);
+    this.collapseBtn.setAttribute("aria-expanded", String(!on));
+    if (remember && this.dockHost) localStorage.setItem(TEXT_COLLAPSED, on ? "1" : "0");
+    if (!on && remember) this.input.focus();
+  }
+
+  /** The editor context of a message, plus the screen when docked. */
+  private context(): ChatContext {
+    const c = this.env.context();
+    return this.screen === "timeline" ? c : { ...c, screen: this.screen };
+  }
 
   // ------------------------------------------------------------ history
 
@@ -268,12 +346,14 @@ export class ChatPanel {
   }
 
   focus(): void {
+    if (this.root.classList.contains("collapsed")) this.setCollapsed(false);
     this.input.focus();
   }
 
   async load(): Promise<void> {
     try {
-      this.setState(await api.chat());
+      // The server follows the screen the panel is in (after a reload, or another project).
+      this.setState(await api.chatScreen(this.screen));
     } catch (e) {
       this.env.message(t("chat.error", { message: (e as Error).message }), "error");
     }
@@ -392,6 +472,7 @@ export class ChatPanel {
   }
 
   private empty(): HTMLElement {
+    if (this.screen === "text") return this.textEmpty();
     return h(
       "div",
       { class: "chat-empty" },
@@ -414,13 +495,7 @@ export class ChatPanel {
         "p",
         { class: "chat-cost" },
         inlineIcon("info", 13),
-        h(
-          "span",
-          {},
-          this.state?.agent === "opencode"
-            ? t("chat.costOpencode")
-            : t("chat.cost", { vendor: this.state?.agents.find((a) => a.id === this.state!.agent)?.vendor ?? "" }),
-        ),
+        h("span", {}, this.costText()),
       ),
       h("p", { class: "chat-lead" }, t("chat.tryThis")),
       ...[
@@ -428,8 +503,40 @@ export class ChatPanel {
         t("chat.example2"),
         t("chat.example3"),
         t("chat.example4"),
-      ].map((t) => h("button", { class: "chat-example", onclick: () => ((this.input.value = t), this.input.focus()) }, t)),
+      ].map((ex) => this.exampleButton(ex)),
     );
+  }
+
+  /** The empty conversation in Subtitles & script: what the assistant does with the text, and examples. */
+  private textEmpty(): HTMLElement {
+    return h(
+      "div",
+      { class: "chat-empty" },
+      h("p", { class: "chat-lead" }, t("chat.textLead", { agentName: this.agentName() })),
+      h(
+        "ul",
+        { class: "chat-can" },
+        ...(
+          [
+            ["razor", t("chat.textCanCut"), t("chat.canUndo")],
+            ["caption", t("chat.textCanFix"), t("chat.textCanFixSub")],
+            ["motion", t("chat.textCanStyle"), ""],
+          ] as const
+        ).map(([ic, label, sub]) => h("li", {}, inlineIcon(ic, 14), h("span", {}, label, sub ? h("em", {}, ` · ${sub}`) : null))),
+      ),
+      h("p", { class: "chat-cost" }, inlineIcon("info", 13), h("span", {}, this.costText())),
+      h("p", { class: "chat-lead" }, t("chat.tryThis")),
+      ...[t("chat.textExample1"), t("chat.textExample2"), t("chat.textExample3"), t("chat.textExample4"), t("chat.textExample5")].map((ex) => this.exampleButton(ex)),
+    );
+  }
+
+  private costText(): string {
+    return this.state?.agent === "opencode" ? t("chat.costOpencode") : t("chat.cost", { vendor: this.state?.agents.find((a) => a.id === this.state!.agent)?.vendor ?? "" });
+  }
+
+  /** An example prompt: a click puts it in the box, ready to send or adjust. */
+  private exampleButton(text: string): HTMLElement {
+    return h("button", { class: "chat-example", onclick: () => ((this.input.value = text), this.autosize(), this.input.focus()) }, text);
   }
 
   private renderItem(i: number): void {
@@ -494,7 +601,7 @@ export class ChatPanel {
     this.attached = [];
     this.renderChips();
     try {
-      await api.chatSend(text || t("chat.seeAttached"), this.env.context(), files);
+      await api.chatSend(text || t("chat.seeAttached"), this.context(), files);
     } catch (e) {
       this.input.value = text;
       this.env.message(t("chat.error", { message: (e as Error).message }), "error");

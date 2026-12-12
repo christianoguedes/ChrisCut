@@ -250,7 +250,12 @@ export interface ChatContext {
   activeTrack?: string | null;
   /** The animation open in the sequence editor (double click on its clip), if any. */
   sequence?: ChatSequenceContext;
+  /** The screen the assistant is docked in: "text" = Subtitles & script (transcript, script and captions); absent = the timeline. */
+  screen?: ChatScreen;
 }
+
+/** Where the assistant panel is: the timeline (its usual column) or the Subtitles & script screen. */
+export type ChatScreen = "timeline" | "text";
 
 /** The open sequence, for "this element" / "here" requests inside an animation (HyperFrames or Remotion alike). */
 export interface ChatSequenceContext {

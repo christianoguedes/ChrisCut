@@ -72,6 +72,18 @@ describe("Agent Skills", () => {
     for (const s of ["remotion.chris.json", "animacoes/", "add_hyperframes", "hyperframes_status", "screenshot", "@remotion/media", "npx remotion studio", "Interactive.Div", "zColor", "staticFile"]) expect(md).toContain(s);
   });
 
+  it("the subtitles skill ships with the app: text fixes versus cuts, the script tools and the caption model", async () => {
+    const md = await readFile(path.join(BUILTIN_SKILLS, "chriscut-subtitles", "SKILL.md"), "utf8");
+    const fm = frontMatter(md);
+    expect(fm.name).toBe("chriscut-subtitles");
+    expect(fm.description.length).toBeLessThanOrEqual(1024);
+    for (const s of ["get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words", "revision", "ripple", "Ctrl+Z", "wordsPerGroup", "letterSpacing", "lines", "palavra", "my default", "references/style.md"]) expect(md).toContain(s);
+    // Always visible (not an animation engine), and its reference reads through read_skill.
+    const sk = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: false, remotion: false }) });
+    expect((await sk.list()).map((s) => s.name)).toContain("chriscut-subtitles");
+    expect((await sk.read("chriscut-subtitles", "references/style.md")).text).toContain("highlightColor");
+  });
+
   it("HyperFrames: the official skills come inside the CLI package (its version), ChrisCut's adapts them, and links between them work", async () => {
     const dir = hyperframesSkillsDir()!;
     expect(dir).toBeTruthy();
@@ -107,6 +119,7 @@ describe("Agent Skills", () => {
     expect(await sk.list()).toEqual([
       { name: "chriscut-hyperframes", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-remotion", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
+      { name: "chriscut-subtitles", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "remotion-best-practices", description: "Router for all Remotion skills (test copy)", source: "remotion" },
       { name: "remotion-markup", description: "Content, animation and effects best practices (test copy)", source: "remotion" },
     ]);
@@ -124,7 +137,7 @@ describe("Agent Skills", () => {
     await expect(sk.read("remotion-markup", "nope.md")).rejects.toThrow(t("skills.noFile", { name: "remotion-markup", file: "nope.md" }));
     // Without Remotion: nothing of it, not even ChrisCut's Remotion skill (an assistant never hears of an engine that is off).
     const off = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: true, remotion: false }) });
-    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut-hyperframes"]);
+    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut-hyperframes", "chriscut-subtitles"]);
     await expect(off.read("chriscut-remotion")).rejects.toThrow(t("skills.notFound", { name: "chriscut-remotion" }));
   });
 

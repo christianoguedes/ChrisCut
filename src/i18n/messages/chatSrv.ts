@@ -68,4 +68,12 @@ export default {
   "chatSrv.noSession": { en: "conversation not found", pt: "conversa não encontrada", es: "conversación no encontrada", zh: "找不到该对话" },
   "chatSrv.toolSkills": { en: "Listing the skills", pt: "Vendo as skills", es: "Viendo las skills", zh: "查看技能" },
   "chatSrv.toolReadSkill": { en: "Reading the skill {name}", pt: "Lendo a skill {name}", es: "Leyendo la skill {name}", zh: "阅读技能 {name}" },
+  "chatSrv.toolGetScript": { en: "Read the script", pt: "Leu o roteiro", es: "Leyó el guion", zh: "读取了脚本" },
+  "chatSrv.toolCutScript": { en: "Cut {ranges} from the edit", pt: "Cortou {ranges} da edição", es: "Cortó {ranges} de la edición", zh: "从剪辑中剪掉了 {ranges}" },
+  "chatSrv.toolRestoreScript": { en: "Restored {ranges} to the edit", pt: "Devolveu {ranges} à edição", es: "Devolvió {ranges} a la edición", zh: "把 {ranges} 恢复到剪辑中" },
+  "chatSrv.toolCorrectScript": { en: "Fixed {words} in the captions", pt: "Corrigiu {words} nas legendas", es: "Corrigió {words} en los subtítulos", zh: "修正了字幕中的 {words}" },
+  "chatSrv.ranges.one": { en: "{n} stretch", pt: "{n} trecho", es: "{n} tramo", zh: "{n} 段" },
+  "chatSrv.ranges.other": { en: "{n} stretches", pt: "{n} trechos", es: "{n} tramos", zh: "{n} 段" },
+  "chatSrv.words.one": { en: "{n} word", pt: "{n} palavra", es: "{n} palabra", zh: "{n} 个词" },
+  "chatSrv.words.other": { en: "{n} words", pt: "{n} palavras", es: "{n} palabras", zh: "{n} 个词" },
 } satisfies Msgs;

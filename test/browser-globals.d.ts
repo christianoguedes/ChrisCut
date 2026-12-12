@@ -36,6 +36,8 @@ interface Window {
       code: { state: { visible: boolean; file: string | null; dirty: boolean; text: string }; show(file?: string): Promise<void>; hide(): void };
     };
     script: { text: string };
+    /** The assistant panel docked in another screen (Subtitles & script) and back. */
+    assistant: { enter(host: HTMLElement): void; leave(): void };
     seek(t: number): Promise<void>;
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
   };
