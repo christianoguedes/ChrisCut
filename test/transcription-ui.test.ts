@@ -244,6 +244,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
   const brutoClips = async () => (await project()).clips.filter((c) => c.asset === "bruto").length;
 
   it("shows the words in place, with the analysis' suggested cuts underlined: accept all cuts them live", async () => {
+    if (await page.locator("#textoWin").isVisible()) await page.locator("#textoWinClose").click();
     await page.locator('#leftTabs [data-tab="library"]').click();
     expect(await libItem("bruto").locator(".meta").textContent()).toContain("transcrito");
     await libItem("bruto").hover();
@@ -306,7 +307,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     expect(await page.locator("#captionBar [data-param=highlightColor]").count()).toBe(0);
     await page.locator('#captionBar [data-icon="sliders"]').click();
     expect(await page.locator('.cap-pop [data-param="highlightColor"]').count()).toBe(1);
-    await page.mouse.click(5, 5);
+    await page.locator(".tw-title").click(); // closes the popover, inside the window
     // Size typed in px; bold toggles.
     const size = page.locator("#captionBar .cs-size .sc-in");
     await size.click();
@@ -347,6 +348,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
   });
 
   it("the clip's menu › Edit transcript opens the screen at its words", async () => {
+    if (await page.locator("#textoWin").isVisible()) await page.locator("#textoWinClose").click();
     await page.locator('#leftTabs [data-tab="library"]').click();
     expect(await page.locator(".script").isVisible()).toBe(false);
     await page.evaluate(() => window.chrisCut.seek(0));

@@ -141,7 +141,7 @@ let tabBeforeText = "library";
 
 /** Opens the Text screen, at a clip's words or at the word said at a timeline time. */
 function openText(at?: { clipId?: string; time?: number }): void {
-  if ($("script").hidden) showTab("script");
+  if (!textWin.open) showTab("script");
   if (at) text.goTo(at);
 }
 
@@ -171,13 +171,59 @@ function transcribeAsset(assetId: string): void {
 }
 
 // Left panel tabs: Media | Resources | Music | Text.
+/**
+ * The Text window floats over the editor (like the old transcription window): the
+ * document, the preview with its caption bar and transport, and the assistant are
+ * moved into it while it is open, and back to their places when it closes. The
+ * timeline stays underneath and takes every cut at once.
+ */
+const textWin = {
+  el: $("textoWin"),
+  /** Where each moved part lives in the editor: parent and the node after it. */
+  homes: [] as { node: HTMLElement; parent: Node; next: Node | null }[],
+  get open(): boolean {
+    return !this.el.hidden;
+  },
+  move(node: HTMLElement, into: HTMLElement): void {
+    this.homes.push({ node, parent: node.parentNode!, next: node.nextSibling });
+    into.append(node);
+  },
+  show(on: boolean): void {
+    if (on === this.open) return;
+    if (on) {
+      this.move($("script"), $("textoWinDoc"));
+      this.move($("captionBar"), $("textoWinStage"));
+      this.move($("stage"), $("textoWinStage"));
+      this.move(document.querySelector<HTMLElement>(".center > .transport")!, $("textoWinStage"));
+      this.move($("textoAssistant"), $("textoWinAssist"));
+      $("script").hidden = false;
+      this.el.hidden = false;
+    } else {
+      this.el.hidden = true;
+      for (const h of this.homes.reverse()) h.parent.insertBefore(h.node, h.next);
+      this.homes = [];
+      $("script").hidden = true;
+    }
+    document.body.classList.toggle("texto", on);
+    fit();
+  },
+};
+$("textoWinClose").onclick = () => showTab(tabBeforeText);
+// A click on the dimmed editor around the window closes it too.
+textWin.el.addEventListener("mousedown", (e) => {
+  if (e.target === textWin.el) showTab(tabBeforeText);
+});
+
 function showTab(tab: string): void {
-  if (tab !== "script") tabBeforeText = tab;
-  for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
-  for (const id of ["library", "recursos", "musicas", "script"]) $(id).hidden = id !== tab;
-  document.body.classList.toggle("texto", tab === "script");
-  text.show(tab === "script");
-  captionBar.show(tab === "script");
+  const isText = tab === "script";
+  if (!isText) {
+    tabBeforeText = tab;
+    for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
+    for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
+  }
+  textWin.show(isText);
+  text.show(isText);
+  captionBar.show(isText);
   if (store.project) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas" | "script") });
   if (tab === "recursos") void recursos.load();
   if (tab === "musicas") music.show();
@@ -355,7 +401,7 @@ function applyView(): void {
   $<HTMLInputElement>("hq").checked = hq;
   engine.hqWhenPaused = hq;
   const tab = v.panel ?? "library";
-  if ($(tab).hidden) showTab(tab);
+  if (tab === "script" ? !textWin.open : $(tab).hidden || textWin.open) showTab(tab);
   if (v.chatOpen !== undefined && v.chatOpen !== document.body.classList.contains("chat-open")) setChatOpen(v.chatOpen);
 }
 
@@ -583,6 +629,12 @@ window.addEventListener("keydown", (e) => {
   if (text.handleKey(e)) return;
   const el = e.target as HTMLElement;
   if (el.closest(`${EDITABLE}, dialog`)) return;
+  // The Text window: Esc (nothing left to cancel in it) goes back to the timeline.
+  if (textWin.open && e.key === "Escape" && !document.querySelector(".script-pop, .cap-pop")) {
+    e.preventDefault();
+    showTab(tabBeforeText);
+    return;
+  }
   // A sequence is open: its own playback, keyframes and Esc (back to the project).
   if (sequence.handleKey(e)) return;
   // A focused button or checkbox would also take Space / Enter as a click.
@@ -652,7 +704,7 @@ window.addEventListener("keydown", (e) => {
   else if (code === "KeyV") timeline.setTool("select");
   else if (code === "KeyC") timeline.setTool("razor");
   else if (code === "KeyS") timeline.toggleMagnet();
-  else if (code === "KeyT") showTab($("script").hidden ? "script" : tabBeforeText);
+  else if (code === "KeyT") showTab(textWin.open ? tabBeforeText : "script");
   else if (code === "KeyQ") timeline.rippleTrimAtPlayhead("start");
   else if (code === "KeyW") timeline.rippleTrimAtPlayhead("end");
   else if (e.key === "=" || e.key === "+") timeline.zoomIn();

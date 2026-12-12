@@ -77,6 +77,22 @@
 
     <section class="timeline" id="timeline"></section>
 
+    <!-- The Text window: transcript + script, the preview with its caption look and the assistant, floating over the editor. -->
+    <div class="texto-win" id="textoWin" hidden>
+      <div class="tw-frame" role="dialog" aria-modal="true" aria-labelledby="textoWinTitle">
+        <header class="tw-head">
+          <span class="tw-title" id="textoWinTitle" data-i18n="script.tab">Text</span>
+          <span class="tw-spacer"></span>
+          <button class="ib flat" id="textoWinClose" data-icon="close" data-tip="Back to the timeline" data-i18n-data-tip="texto.closeWin" data-key="Esc" aria-label="Back to the timeline" data-i18n-aria-label="texto.closeWin"></button>
+        </header>
+        <div class="tw-body">
+          <div class="tw-doc" id="textoWinDoc"></div>
+          <div class="tw-stage" id="textoWinStage"></div>
+          <div class="tw-assist" id="textoWinAssist"></div>
+        </div>
+      </div>
+    </div>
+
     <aside class="jobs" id="jobs"></aside>
 
     <div id="media" hidden></div>

@@ -10,7 +10,7 @@ One screen does it all: **Text** (the tab next to Media, Resources and Music, or
 2. Open **Text** (or right-click the clip › **Edit transcript**, which opens it at that clip's words, or the library's **📝** on the file: it goes on the timeline if it is not there yet).
 3. A clip with no transcript shows in its place with **Transcribe**. Choose the engine right there, in one of two cards: **☁ Online · ElevenLabs** (very accurate, tags laughter and noises, uses your keys' credits) or **💻 Local · Whisper** (on your computer: offline and free, slower on older machines); the choice is remembered. The card of an engine that is not set up yet takes you to **Settings › Transcription**, and when Settings close the choice shows again. The progress shows in the same place, in the document; the words take its place when it is done, and the captions are made from them (one undo step).
 
-Coming back is easy: the tab stays, **T** toggles between the Text screen and the tab you were on, the clip's menu opens it at the clip, picking a caption on the timeline brings its words into view, and the screen remembers its scroll and cursor.
+The Text screen is a large window floating over the editor (like the old transcription window): the document on the left, the preview with the caption look and the playback controls in the middle, the assistant on the right. Every cut lands on the timeline underneath at once. **Esc**, the **✕** or a click outside the window go back to the timeline. Coming back is easy: the **Text** tab opens it again, **T** toggles it, the clip's menu opens it at the clip, picking a caption on the timeline brings its words into view, and the screen remembers its scroll and cursor.
 
 ## The document
 
@@ -44,7 +44,7 @@ In the preview, drag a caption to move every caption; select it and drag a **cor
 
 ## The assistant
 
-The editor's assistant docks on the right of the Text screen (the same chat as next to the timeline): ask it to summarize the video to 30 seconds, remove filler words or fix names; its cuts are live too, and its Undo brings them back.
+The editor's assistant docks on the right of the Text window (the same chat as next to the timeline): ask it to summarize the video to 30 seconds, remove filler words or fix names; its cuts are live too, and its Undo brings them back.
 
 The chat assistant can also transcribe and insert a video already cut ("transcribe the raw footage and suggest cuts"); it asks for your approval before inserting. Transcripts are kept in `.chris-cache/transcripts/` (named in the app's language) in the project folder; transcribing the same file again costs no credits unless you ask.
 

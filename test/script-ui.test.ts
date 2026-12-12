@@ -119,11 +119,13 @@ describe("script panel", () => {
     // The music has no transcript: offered to transcribe, in its place in the text.
     expect(await page.locator("section.pending .script-file").textContent()).toBe("musica.wav");
     expect(await page.locator('[data-act="script-transcribe"]').getAttribute("data-asset")).toBe("musica");
-    // The screen: the text is wide, the inspector gives way to the caption look over the preview, the timeline stays.
-    expect(await page.evaluate(() => document.getElementById("left")!.getBoundingClientRect().width)).toBeGreaterThan(380);
-    expect(await page.locator("#inspector").isVisible()).toBe(false);
-    expect(await page.locator("#captionBar").isVisible()).toBe(true);
-    expect(await page.locator("#timeline").isVisible()).toBe(true);
+    // A floating window over the editor: the text, the preview with its caption look and transport, the assistant.
+    expect(await page.locator("#textoWin").isVisible()).toBe(true);
+    expect(await page.locator("#textoWin #script").isVisible()).toBe(true);
+    expect(await page.locator("#textoWin #captionBar").isVisible()).toBe(true);
+    expect(await page.locator("#textoWin #stage #preview").isVisible()).toBe(true);
+    expect(await page.locator("#textoWin #play").isVisible()).toBe(true);
+    expect(await page.evaluate(() => document.getElementById("script")!.getBoundingClientRect().width)).toBeGreaterThan(380);
     // No fixed help text: the selection's actions only show with a selection.
     expect(await page.locator(".script-sel").isVisible()).toBe(false);
     if (shotDir) await page.screenshot({ path: path.join(shotDir, "script-ui.png") });
@@ -369,7 +371,7 @@ describe("script panel", () => {
     await page.locator(".script-pop .sc-in").click();
     await page.locator(".script-pop .sc-in").fill("1");
     await page.locator(".script-pop .sc-in").press("Enter");
-    await page.mouse.click(5, 5);
+    await page.locator(".tw-title").click(); // closes the popover, inside the window
     await expect
       .poll(() => page.locator(".script-text .w.pause").evaluateAll((els) => els.map((e) => e.className + ":" + e.textContent).join("|")))
       .toBe("w pause:2.1 s|w pause:2.6 s");
@@ -422,16 +424,22 @@ describe("script panel", () => {
 
   it("is easy to come back to: T, the clip's menu (at its words) and its place remembered", async () => {
     await word("muito").click();
-    await page.locator('#leftTabs [data-tab="library"]').click();
+    // Esc (nothing being edited) closes the window: the editor is back as it was.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("#textoWin").isVisible()).toBe(false);
     expect(await page.locator("#captionBar").isVisible()).toBe(false);
+    expect(await page.locator(".center #stage #preview").isVisible()).toBe(true);
     expect(await page.locator("#inspector").isVisible()).toBe(true);
     await page.locator("#timeline").click({ position: { x: 5, y: 5 } });
     await page.keyboard.press("t");
-    await expect.poll(() => page.locator(".script").isVisible()).toBe(true);
+    await expect.poll(() => page.locator("#textoWin .script").isVisible()).toBe(true);
     // The cursor is where it was.
     expect(await page.locator(".script-text .w.caret").textContent()).toBe("muito");
-    await page.keyboard.press("t");
+    // Its ✕ goes back to the timeline; T opens it again.
+    await page.locator("#textoWinClose").click();
     await expect.poll(() => page.locator("#library").isVisible()).toBe(true);
+    expect(await page.locator("#textoWin").isVisible()).toBe(false);
     // Right click on the second clip › Edit transcript: the screen opens at its words.
     await page.locator('[data-clip="c2"]').click({ button: "right" });
     await page.locator(".ctx-menu .ctx-item", { hasText: t("timeline.editTranscript") }).click();
