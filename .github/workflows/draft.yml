@@ -1,0 +1,114 @@
+# Draft: installers of the current main for testing, without a new version.
+#
+#   git push origin origin/main:refs/heads/draft     (or Actions → Draft → Run workflow)
+#
+# Same checks as a version (the commits come from main, tests, installers), but it
+# changes nothing in the repository: no "Version" commit, no tag, package.json and the
+# .chris format version (DOC_VERSION) stay as they are. The installers go to a GitHub
+# *draft* release (only people with write access see it; the app's update check never
+# does), and each new draft replaces the previous one. The file names carry the commit
+# (ChrisCut-Setup-0.5.0-draft-1a2b3c4.exe) so two drafts are never confused.
+name: Draft
+
+on:
+  push:
+    branches: ["draft"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# A newer draft makes an older one in progress pointless.
+concurrency:
+  group: draft
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    name: Check the branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      short: ${{ steps.info.outputs.short }}
+      version: ${{ steps.info.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The branch only has commits from main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME has commits that are not on main:"
+            git log --oneline origin/main.."$GITHUB_SHA"
+            exit 1
+          fi
+          echo "$GITHUB_SHA is on main"
+      - name: Commit and current version
+        id: info
+        run: |
+          echo "short=$(git rev-parse --short=7 "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+
+  installers:
+    name: Installers
+    needs: prepare
+    # No version input: package.json keeps its version.
+    uses: ./.github/workflows/installers.yml
+    secrets: inherit
+
+  publish:
+    name: Replace the draft
+    needs: [prepare, tests, installers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SHORT: ${{ needs.prepare.outputs.short }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags and history, for the notes
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+      - name: Name the files after the commit
+        run: |
+          ls dist-release/*.exe dist-release/*.dmg >/dev/null || { echo "::error::the installers are missing"; exit 1; }
+          for f in dist-release/*.exe dist-release/*.dmg; do
+            ext="${f##*.}"
+            mv "$f" "${f%.*}-draft-$SHORT.$ext"
+          done
+          ls -l dist-release
+      - name: Notes
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$GITHUB_SHA" 2>/dev/null || true)
+          changes=$(git log --no-merges --pretty='- %s' "${prev:+$prev..}$GITHUB_SHA" | grep -v -E '^- (v?[0-9]+\.[0-9]+\.[0-9]+|Versão [0-9]|Version [0-9])' || true)
+          {
+            echo "**Draft for testing** — commit \`$SHORT\` of main, built $(date -u '+%Y-%m-%d %H:%M UTC'). Not a version: the app still says $VERSION. The next draft replaces this one."
+            echo
+            echo "## What changed${prev:+ since $prev}"
+            echo
+            echo "${changes:-- (no changes recorded)}"
+          } > notes.md
+      - name: Replace the previous draft
+        run: |
+          # Only unpublished drafts made by this pipeline (tag name "draft"); never a version.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q '.[] | select(.draft and .tag_name == "draft") | "\(.id) \(.name)"' |
+            while read -r id name; do
+              echo "deleting the old draft: $name"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+            done
+          # A draft release does not create its tag (that happens only if someone publishes it).
+          gh release create draft dist-release/*.exe dist-release/*.dmg --draft --target "$GITHUB_SHA" \
+            --title "ChrisCut $VERSION draft ($SHORT)" --notes-file notes.md
+      - name: Delete the branch
+        if: always() && github.event_name == 'push'
+        run: git push origin --delete "$GITHUB_REF_NAME" || true

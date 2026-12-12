@@ -70,6 +70,8 @@ Icons: `build/icon.png` is the app's and `build/file-icon.png` is the **document
 
 The `.github/workflows/installers.yml` workflow does the same on GitHub Actions for each version. To test the build without a version, run it by hand (**Actions → Installers → Run workflow**): it builds the `.exe` and the `.dmg` as run artifacts, without publishing a Release.
 
+A **draft** gives installers of the current `main` for testing without a new version: `git push origin origin/main:refs/heads/draft` (or **Actions → Draft → Run workflow**). It runs the tests and builds both installers, then replaces the previous draft with a GitHub *draft* release (visible only to people with write access; the app's update check never sees it). The files are named after the commit (`…-0.5.0-draft-1a2b3c4.exe`). Nothing changes in the repository: no commit, no tag, the version in `package.json` and the project format version stay as they are.
+
 ## Versions
 
 - Each commit on `main` (and each pull request) only runs the tests.
