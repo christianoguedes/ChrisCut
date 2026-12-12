@@ -56,19 +56,28 @@ describe("render policy (pure)", () => {
   ];
   const base = { now: 10_000, idleMs: 3000, running: null, busy: false, items };
 
-  it("renders only after a quiet moment, one at a time, what is missing", () => {
+  it("renders after a quiet moment, or after the longest wait, one at a time, what is missing", () => {
     expect(missingRenders(items).map((i) => i.key)).toEqual(["b"]);
     expect(idleRenderDecision({ ...base, lastActivity: 9000 })).toEqual({ kind: "wait", ms: 2000 });
     expect(idleRenderDecision({ ...base, lastActivity: 6000 })).toEqual({ kind: "start", key: "b" });
     expect(idleRenderDecision({ ...base, lastActivity: 6000, running: "b" })).toEqual({ kind: "none" });
     expect(idleRenderDecision({ ...base, lastActivity: 0, items: [{ key: "a", ready: true }] })).toEqual({ kind: "none" });
+    // The person keeps working: it starts anyway after the longest wait.
+    const busyItems = [{ key: "b", ready: false, since: 0 }];
+    expect(idleRenderDecision({ ...base, lastActivity: 9900, items: busyItems, maxWaitMs: 8000 })).toEqual({ kind: "start", key: "b" });
+    expect(idleRenderDecision({ ...base, lastActivity: 9900, items: [{ key: "b", ready: false, since: 9000 }], maxWaitMs: 8000 })).toEqual({ kind: "wait", ms: 2900 });
+    // Slow-computer mode: at once.
+    expect(idleRenderDecision({ ...base, lastActivity: 9900, mode: "wait" })).toEqual({ kind: "start", key: "b" });
   });
 
-  it("cancels at the first interaction, when the version changed and during an export", () => {
-    expect(idleRenderDecision({ ...base, lastActivity: 9500, running: "b" })).toEqual({ kind: "cancel", key: "b", reason: "activity" });
+  it("keeps going through activity; stops for a new version, an export or editing that animation", () => {
+    expect(idleRenderDecision({ ...base, lastActivity: 9500, running: "b" })).toEqual({ kind: "none" });
     expect(idleRenderDecision({ ...base, lastActivity: 0, running: "old" })).toEqual({ kind: "cancel", key: "old", reason: "stale" });
     expect(idleRenderDecision({ ...base, lastActivity: 0, running: "b", busy: true })).toEqual({ kind: "cancel", key: "b", reason: "busy" });
     expect(idleRenderDecision({ ...base, lastActivity: 0, busy: true })).toEqual({ kind: "none" });
+    const editing = [{ key: "b", ready: false, editing: true }, { key: "d", ready: false }];
+    expect(idleRenderDecision({ ...base, lastActivity: 0, running: "b", items: editing })).toEqual({ kind: "cancel", key: "b", reason: "editing" });
+    expect(idleRenderDecision({ ...base, lastActivity: 0, items: editing })).toEqual({ kind: "start", key: "d" });
   });
 
   it("the preview prefers the current video, else live, else waits for the render", () => {
@@ -158,7 +167,7 @@ describe("live animations in the preview", () => {
 <script>window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.from("#box",{x:-400,rotation:-30,duration:1,ease:"none"});tl.set({},{},2);window.__timelines["main"]=tl;</script>
 </div></body></html>`,
     );
-    srv = await startServer({ projectFile: file, port: 0, log: false, agentQuery: agent.query, idleRenderMs: 1500 });
+    srv = await startServer({ projectFile: file, port: 0, log: false, agentQuery: agent.query, idleRenderMs: 1500, maxWaitRenderMs: 60_000 });
     hold();
     agent.script.push([{ tools: [{ name: "add_hyperframes", input: { path: "animacoes/caixa", start: 0.5, name: "Caixa" } }] }, { text: "ok" }]);
     await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "põe a caixa" }) });
@@ -239,17 +248,28 @@ describe("live animations in the preview", () => {
     await p2.close();
   });
 
-  it("renders only when idle, stops at the first interaction, then resumes", async () => {
+  it("waits while its sequence is open; else renders when idle and keeps going through activity", async () => {
+    const activity = (body: unknown) => fetch(srv.url + "/api/activity", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    // Being edited in its sequence: not rendered even when idle.
+    await activity({ editing: assetId });
     release();
+    await new Promise((r) => setTimeout(r, 2500));
+    expect((await hf()).status).toBe("pending");
+    await activity({ editing: null });
     await expect.poll(async () => (await hf()).status, { timeout: 15000, interval: 100 }).toBe("rendering");
+    // The person goes back to work: the render keeps going (it is not started over).
     hold();
-    await expect.poll(async () => (await hf()).status, { timeout: 5000, interval: 100 }).toBe("pending");
-    const jobs = (await (await fetch(srv.url + "/api/jobs")).json()) as JobSummary[];
-    expect(jobs.some((j) => j.type === "proxy" && j.label.includes("caixa") && j.status === "canceled")).toBe(true);
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await hf()).status).toBe("rendering");
     // Still live meanwhile.
     expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
-    release();
+    // The mark next to "Saved" says what is being prepared.
+    await expect.poll(() => page.locator("#prep").isVisible(), { timeout: 5000 }).toBe(true);
+    expect(await page.locator("#prep").getAttribute("data-tip")).toContain("caixa");
     await expect.poll(async () => { const h = await hf(); return h.status === "error" ? `error: ${h.error}` : h.status; }, { timeout: 120000, interval: 500 }).toBe("ready");
+    release();
+    const jobs = (await (await fetch(srv.url + "/api/jobs")).json()) as JobSummary[];
+    expect(jobs.some((j) => j.type === "proxy" && j.label.includes("caixa") && j.status === "canceled")).toBe(false);
   }, 150_000);
 
   it("with the current video ready, the preview uses it; live and video match", async () => {
@@ -296,6 +316,12 @@ describe("live animations in the preview", () => {
     expect(st.key).not.toBe(before);
     expect(st.status).toBe("pending");
     expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
+    // "Wait for the video" (slow computers): no live picture; the clip waits for its render.
+    await page.evaluate(() => (window.chrisCut.engine.waitForVideo = true));
+    await page.evaluate(() => window.chrisCut.seek(2.01));
+    await expect.poll(() => page.evaluate(() => window.chrisCut.engine.liveClips), { timeout: 5000 }).toEqual([]);
+    await page.evaluate(() => (window.chrisCut.engine.waitForVideo = false));
+    await page.evaluate(() => window.chrisCut.seek(2.0));
     // Any file counts, not only the HTML.
     const k2 = st.key;
     await writeFile(path.join(dir, "animacoes", "caixa", "nota.txt"), "x");

@@ -378,6 +378,7 @@ export interface SettingsView {
   recursosDir: string;
   recursosDirIsDefault: boolean;
   proxySize: 480 | 720 | 1080;
+  animationPreview: "live" | "wait";
   /** Video encoding by the graphics card (when it has a usable one) or by the processor. */
   acceleration: Acceleration;
   apiKey: {

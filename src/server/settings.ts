@@ -67,6 +67,8 @@ export const SettingsSchema = z.object({
   agentModels: z.record(z.string(), z.string()).default({}),
   /** Language of the app: "auto" follows the system's. */
   locale: z.enum(["auto", "en-US", "pt-BR", "es", "zh-CN"]).default("auto"),
+  /** Animations in the preview: live while their video is prepared, or wait for the video (slow computers). */
+  animationPreview: z.enum(["live", "wait"]).default("live"),
   /** Caption font for new projects and the "default style" button (a family installed on this computer). */
   captionFont: z.string().min(1).max(200).optional(),
 });

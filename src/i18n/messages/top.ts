@@ -11,7 +11,7 @@ export default {
   "top.width": { en: "Width (px)", pt: "Largura (px)", es: "Ancho (px)", zh: "宽度（像素）" },
   "top.height": { en: "Height (px)", pt: "Altura (px)", es: "Alto (px)", zh: "高度（像素）" },
   "top.horizontal": { en: "Horizontal 16:9", pt: "Horizontal 16:9", es: "Horizontal 16:9", zh: "横屏 16:9" },
-  "top.hqTip": { en: "Original when paused: shows the frame from the original file instead of the proxy", pt: "Original ao pausar: mostra o quadro do arquivo original em vez do proxy", es: "Original al pausar: muestra el fotograma del archivo original en lugar del proxy", zh: "暂停时显示原始画面：显示原始文件的画面而不是代理文件" },
+  "top.hqTip": { en: "Original when paused: shows the frame from the original file instead of the light preview copy", pt: "Original ao pausar: mostra o quadro do arquivo original em vez da cópia leve do preview", es: "Original al pausar: muestra el cuadro del archivo original en lugar de la copia ligera del preview", zh: "暂停时显示原片：显示原始文件的画面，而不是轻量预览副本" },
   "top.hq": { en: "Original when paused", pt: "Original ao pausar", es: "Original al pausar", zh: "暂停时显示原始画面" },
   "top.exportTip": { en: "Export project (folder or .zip with all the media)", pt: "Exportar projeto (pasta ou .zip com todas as mídias)", es: "Exportar proyecto (carpeta o .zip con todos los medios)", zh: "导出项目（包含全部媒体的文件夹或 .zip）" },
   "top.aboutTip": { en: "About ChrisCut (version, author and licenses)", pt: "Sobre o ChrisCut (versão, autor e licenças)", es: "Acerca de ChrisCut (versión, autor y licencias)", zh: "关于 ChrisCut（版本、作者和许可证）" },

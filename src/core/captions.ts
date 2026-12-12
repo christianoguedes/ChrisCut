@@ -268,14 +268,21 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
       }),
     };
   });
+  function set(x, k, v) {
+    var c = x.v || (x.v = {});
+    if (c[k] === v) return;
+    c[k] = v;
+    x.el.style[k] = v;
+  }
   return function draw(t) {
     for (var i = 0; i < D.groups.length; i++) {
       var g = D.groups[i], E = G[i];
       if (!E.el) continue;
       var s0 = g.w[0][0];
       var on = t >= Math.max(0, s0 - 0.02) && t < g.e;
-      E.el.style.visibility = on ? "visible" : "hidden";
-      E.el.style.opacity = on ? String(g.s ? 1 : cl((g.e - t) / 0.12)) : "0";
+      // Only what changed is written: a long video has hundreds of phrases off screen.
+      set(E, "visibility", on ? "visible" : "hidden");
+      set(E, "opacity", on ? String(g.s ? 1 : cl((g.e - t) / 0.12)) : "0");
       if (!on) continue;
       var a = g.s ? "none" : D.a;
       for (var j = 0; j < g.w.length; j++) {
@@ -305,19 +312,21 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
           m = cur ? cl((t - w0) / 0.1) : 0;
           sc = 1 + (D.zoom - 1) * m; c = mix(D.base, D.hl, m);
         }
-        var st = x.el.style;
-        st.opacity = String(o);
-        st.transform = y || sc !== 1 ? "translateY(" + y.toFixed(2) + "px) scale(" + sc.toFixed(4) + ")" : "";
-        st.color = c;
-        if (bg) st.backgroundColor = bg;
-        st.fontWeight = fw;
+        set(x, "opacity", String(o));
+        set(x, "transform", y || sc !== 1 ? "translateY(" + y.toFixed(2) + "px) scale(" + sc.toFixed(4) + ")" : "");
+        set(x, "color", c);
+        if (bg) set(x, "backgroundColor", bg);
+        set(x, "fontWeight", fw);
         if (x.cs.length) {
           var n = x.cs.length, shown = n;
           if (a === "maquina") {
             var dur = Math.max(0.05, Math.min(w1 - w0, n * 0.055));
             shown = t < w0 ? 0 : Math.ceil(n * cl((t - w0) / dur));
           }
-          for (var q = 0; q < n; q++) x.cs[q].style.visibility = q < shown ? "visible" : "hidden";
+          if (x.shown !== shown) {
+            x.shown = shown;
+            for (var q = 0; q < n; q++) x.cs[q].style.visibility = q < shown ? "visible" : "hidden";
+          }
         }
       }
     }

@@ -7,6 +7,7 @@ interface Window {
       pause(): void;
       ready(): Promise<void>;
       preferLive: boolean;
+      waitForVideo: boolean;
       readonly liveSupported: boolean;
       readonly liveClips: string[];
       timeline: { clips: { clip: { id: string } }[] } | null;

@@ -61,6 +61,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       recursosDir: o.recursosDir(),
       recursosDirIsDefault: o.recursosDirIsDefault(),
       proxySize: v.proxySize,
+      animationPreview: v.animationPreview,
       acceleration: v.acceleration,
       apiKey: key ? { source: "settings", hint: `…${key.slice(-4)}` } : { source: env.ANTHROPIC_API_KEY ? "env" : "none" },
       agentAuth: v.agentAuth,
@@ -107,6 +108,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
         patch.model = b.model;
       }
       if (typeof b.effort === "string") patch.effort = b.effort as SettingsPatch["effort"];
+      if (b.animationPreview === "live" || b.animationPreview === "wait") patch.animationPreview = b.animationPreview;
       if (typeof b.proxySize === "number") patch.proxySize = b.proxySize as SettingsPatch["proxySize"];
       if (b.acceleration !== undefined) {
         if (!isAcceleration(b.acceleration)) throw new RouteError(400, t("settingsSrv.badAccel", { acceleration: String(b.acceleration) }));

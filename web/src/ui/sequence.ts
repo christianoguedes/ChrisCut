@@ -42,6 +42,7 @@ import { SoundPool, type PoolSound } from "../engine/sound-pool.js";
 import type { EditorStore, ExternalStep } from "../state/store.js";
 import { CodeEditor, type CodeSaveResult, type CompileError } from "./code-editor.js";
 import { h } from "./dom.js";
+import { setEditingAnimation } from "../activity.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { dragText, prow, scrubInput, section, type ScrubOptions } from "./inspector.js";
 import { waveformElement } from "./waveform.js";
@@ -381,6 +382,7 @@ export class SequenceEditor {
     const wasOpen = this.isOpen;
     this.stopPlayback();
     this.assetId = asset.id;
+    setEditingAnimation(asset.id);
     this.clipId = clipId;
     this.cur = r.data;
     this.liveKey = r.data.engine === "remotion" ? r.data.hash : "";
@@ -415,6 +417,7 @@ export class SequenceEditor {
     void this.cropper.end(false);
     clearInterval(this.pollTimer);
     this.assetId = null;
+    setEditingAnimation(null);
     this.clipId = null;
     this.cur = null;
     this.sel = null;

@@ -136,6 +136,8 @@ export interface HyperframesRenderOptions {
   variables?: Record<string, unknown>;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
+  /** Progress 0–1 (from the CLI's `@hf-progress` lines; without it the CLI runs with --json). */
+  onProgress?: (f: number) => void;
   /** "balanced": about half the workers and a lower OS priority. Default "max". */
   performance?: PerformanceMode;
   /** "cpu": Chrome draws without the graphics card. Default: the user's choice (setAcceleration). */
@@ -162,7 +164,8 @@ export async function renderHyperframes(entry: string, out: string, o: Hyperfram
   const dir = path.dirname(entry);
   await mkdir(path.dirname(out), { recursive: true });
   const tmp = out.replace(/\.webm$/, `.part-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.webm`);
-  const args = [...r.args, "render", dir, "--format", "webm", "-o", tmp, "--json", "--no-wait"];
+  // --json silences the progress lines: kept only when nobody follows the progress.
+  const args = [...r.args, "render", dir, "--format", "webm", "-o", tmp, ...(o.onProgress ? [] : ["--json"]), "--no-wait"];
   if (path.basename(entry).toLowerCase() !== "index.html") args.push("-c", path.relative(dir, entry).replace(/\\/g, "/"));
   if (o.fps) args.push("-f", String(o.fps));
   if (o.range) args.push("--start", String(o.range.start), "--end", String(o.range.end));
@@ -222,7 +225,13 @@ function runOnce(command: string, args: string[], dir: string, env: Record<strin
     const onData = (d: Buffer) => {
       const s = d.toString();
       log = (log + s).slice(-8000);
-      for (const line of s.split(/\r?\n/)) if (line.trim()) o.onLine?.(line.trim());
+      for (const raw of s.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line) continue;
+        const pct = hfProgress(line);
+        if (pct !== null) o.onProgress?.(pct);
+        else o.onLine?.(line);
+      }
     };
     p.stdout.on("data", onData);
     p.stderr.on("data", onData);
@@ -267,6 +276,18 @@ function killTree(pid: number | undefined, fallback: () => void): void {
 }
 
 /** The useful part of a failed render's output (its --json error envelope when present). */
+/** The fraction of a `@hf-progress {"pct":N}` line, else null. */
+export function hfProgress(line: string): number | null {
+  const m = /^@hf-progress\s+(\{.*\})\s*$/.exec(line);
+  if (!m) return null;
+  try {
+    const pct = (JSON.parse(m[1]) as { pct?: unknown }).pct;
+    return typeof pct === "number" && Number.isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : null;
+  } catch {
+    return null;
+  }
+}
+
 function errorMessage(log: string): string {
   const j = log.match(/\{[\s\S]*"error"[\s\S]*\}/);
   if (j) {
@@ -278,5 +299,9 @@ function errorMessage(log: string): string {
       /* not JSON after all */
     }
   }
-  return log.trim().split("\n").slice(-6).join("\n");
+  const lines = log
+    .split(/\r?\n|\r/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("@hf-progress") && !/[█░]/.test(l));
+  return lines.slice(-6).join("\n");
 }

@@ -128,6 +128,11 @@ describe("settings", () => {
     await expect.poll(() => getProxyShortSide()).toBe(480);
     const s = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
     expect(s).toMatchObject({ recursosDir: rec, recursosDirIsDefault: false, proxySize: 480 });
+    // Animations in the preview: wait for their video (slower computers).
+    expect(s.animationPreview).toBe("live");
+    await page.selectOption("dialog.settings select.set-anim-preview", "wait");
+    await expect.poll(async () => ((await (await fetch(srv.url + "/api/settings")).json()) as SettingsView).animationPreview).toBe("wait");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.engine.waitForVideo)).toBe(true);
     // Default caption font for new projects: any font name (the list comes from the system).
     await page.fill("dialog.settings input.set-font", "Georgia");
     await page.locator("dialog.settings input.set-font").press("Enter");

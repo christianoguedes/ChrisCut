@@ -30,7 +30,7 @@ import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { SequenceEditor } from "./ui/sequence.js";
 import { applyDissolve, changeFormat, keyframeTimes, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { KEYFRAME_PROPS as ANIMATABLE, type Aspect } from "../../src/schema/project.js";
-import type { JobSummary } from "../../src/server/types.js";
+import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t } from "../../src/i18n/index.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -66,7 +66,11 @@ const timeline = new TimelineView($("timeline"), store, {
 const handles = new PreviewHandles($("overlay"), engine, store);
 // The caption font chosen in the settings ("Default style" uses it).
 let captionFont: string | undefined;
-void api.settings().then((v) => (captionFont = v.captionFont), () => undefined);
+function applySettings(v: SettingsView): void {
+  captionFont = v.captionFont;
+  engine.waitForVideo = v.animationPreview === "wait";
+}
+void api.settings().then(applySettings, () => undefined);
 const inspector = new Inspector($("inspector"), store, {
   defaultFont: () => captionFont,
   time: () => engine.time,
@@ -143,7 +147,7 @@ for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.o
 const chat = new ChatPanel($("chat"), {
   context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext }),
   message: showMessage,
-  openSettings: (section) => void openSettings(showMessage, () => void chat.load(), { section }),
+  openSettings: (section) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section }),
 });
 
 // The chat column: open by default on wide screens; the choice is remembered.
@@ -619,7 +623,7 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 $("help").onclick = () => toggleShortcutsHelp();
-$("settings").onclick = () => void openSettings(showMessage, () => void chat.load());
+$("settings").onclick = () => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()));
 $("about").onclick = () => void openAbout(showMessage);
 // Desktop app menu (File › Settings, Help › Shortcuts, Help › About).
 desktop?.onMenu((cmd) => {
@@ -662,8 +666,33 @@ $("render").onclick = () => void renderDialog.open();
 
 // ---------- jobs ----------
 
+/**
+ * Preview copies (videos and animations) being prepared: one quiet mark next
+ * to "Saved" (spinner and %), the list in its tooltip. No cards for them;
+ * only a failure gets one.
+ */
+const prepJobs = new Map<string, JobSummary>();
+function updatePrep(job: JobSummary): void {
+  if (job.status === "running" || job.status === "queued") prepJobs.set(job.id, job);
+  else prepJobs.delete(job.id);
+  const el = $("prep");
+  el.hidden = prepJobs.size === 0;
+  if (el.hidden) return;
+  const list = [...prepJobs.values()];
+  const running = list.filter((j) => j.status === "running");
+  const pct = running.length ? Math.round((running.reduce((a, j) => a + j.progress, 0) / running.length) * 100) : 0;
+  el.innerHTML = `${icon("refresh")}<span class="prep-n">${list.length > 1 ? `${list.length} · ` : ""}${pct}%</span>`;
+  const lines = list.map((j) => `${j.label} — ${j.status === "queued" ? t("main.prepQueued") : `${Math.round(j.progress * 100)}%`}`);
+  el.dataset.tip = [t("main.prepTitle"), ...lines].join("\n");
+  el.setAttribute("aria-label", t("main.prepTitle"));
+}
+
 const jobEls = new Map<string, HTMLDivElement>();
 function showJob(job: JobSummary): void {
+  if (job.type === "proxy") {
+    updatePrep(job);
+    if (job.status !== "error") return;
+  }
   // Background work shown elsewhere (an animation's render when idle: on its clip) only says something when it fails.
   if (job.quiet && job.status !== "error" && !jobEls.has(job.id)) return;
   let el = jobEls.get(job.id);

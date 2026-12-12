@@ -90,6 +90,8 @@ interface HfWindow extends Window {
 }
 
 interface Instance {
+  /** drawElementImage takes a target size here (undefined: not tried yet). */
+  sized?: boolean;
   url: string;
   /** Values the page shows now (varsKey). */
   vars: string;
@@ -284,6 +286,14 @@ export class LiveLayer {
     const k = captureScale(c.scale ?? 1);
     const w = Math.max(1, Math.round(c.width * k));
     const h = Math.max(1, Math.round(c.height * k));
+    // The composition's own size changed (its root's data-width/height): the page follows.
+    const cw = `${c.width}px`;
+    const ch = `${c.height}px`;
+    if (inst.iframe.style.width !== cw || inst.iframe.style.height !== ch) {
+      Object.assign(inst.canvas.style, { width: cw, height: ch });
+      Object.assign(inst.iframe.style, { width: cw, height: ch });
+      if (inst.captured !== null) inst.captured = -1;
+    }
     if (inst.canvas.width === w && inst.canvas.height === h) return;
     inst.canvas.width = w;
     inst.canvas.height = h;
@@ -320,10 +330,21 @@ export class LiveLayer {
     if (inst.pending === null) return;
     const t = inst.pending;
     inst.pending = null;
-    const ctx = inst.ctx as CanvasRenderingContext2D & { drawElementImage: (el: Element, x: number, y: number) => unknown };
+    const ctx = inst.ctx as CanvasRenderingContext2D & { drawElementImage: (el: Element, x: number, y: number, w?: number, h?: number) => unknown };
     try {
-      ctx.clearRect(0, 0, inst.canvas.width, inst.canvas.height);
-      ctx.drawElementImage(inst.iframe, 0, 0);
+      const { width, height } = inst.canvas;
+      ctx.clearRect(0, 0, width, height);
+      // The whole page into the whole backing store, whatever the display
+      // scaling or zoom (with only x, y some setups drew it at 80%).
+      if (inst.sized !== false) {
+        try {
+          ctx.drawElementImage(inst.iframe, 0, 0, width, height);
+          inst.sized = true;
+        } catch {
+          inst.sized = false;
+        }
+      }
+      if (inst.sized === false) ctx.drawElementImage(inst.iframe, 0, 0);
       inst.captured = t;
     } catch (e) {
       console.warn("live animation: capture failed", e);

@@ -84,7 +84,7 @@ import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
 import { AgentSkills, hyperframesSkillsDir } from "./agent-skills.js";
 import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
-import { IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core/render-policy.js";
+import { EDITING_TTL_MS, IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core/render-policy.js";
 import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
@@ -163,6 +163,8 @@ export interface ServerOptions {
   desktop?: boolean;
   /** Folder with licenses.json and THIRD-PARTY-NOTICES.txt (default: dist/, see scripts/licenses.mjs). */
   aboutDir?: string;
+  /** Longest wait (ms) for a quiet moment before rendering anyway (default MAX_WAIT_RENDER_MS). */
+  maxWaitRenderMs?: number;
   /** Quiet time (ms) before animations are rendered in the background (default IDLE_RENDER_MS). */
   idleRenderMs?: number;
   /** Replaces the graphics card's test encode (tests: a fake GPU; see core/gpu.ts). */
@@ -370,6 +372,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Last user activity (UI playback, edits, clicks: POST /api/activity, PUT /api/project). */
   let lastActivity = Date.now();
   const touch = () => (lastActivity = Date.now());
+  /** Animation whose sequence is open for editing (not rendered meanwhile): POST /api/activity {editing}. */
+  let editingAnimation: { assetId: string; at: number } | null = null;
+  /** When each missing render was first seen (the longest wait counts from there). */
+  const missingSince = new Map<string, number>();
   /** The one animation render running in the background. */
   let idleJob: { key: string; job: Job; canceled?: boolean } | null = null;
   const hfRenderKey = (info: MediaInfo) => `${info.path}|${info.hyperframes!.key}`;
@@ -393,9 +399,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   function idleTick(): void {
     if (opts.renderHyperframes === false) return;
     const infos = hfMedia();
-    const items: IdleRenderItem[] = infos.map((m) => ({ key: hfRenderKey(m), ready: hasProxy(lp.dir, m), failed: hfFailed(m) }));
+    const now = Date.now();
+    const editingPath = editingAnimation && now - editingAnimation.at < EDITING_TTL_MS ? media.get(editingAnimation.assetId)?.path : undefined;
+    const items: IdleRenderItem[] = infos.map((m) => {
+      const key = hfRenderKey(m);
+      const ready = hasProxy(lp.dir, m);
+      if (!ready && !missingSince.has(key)) missingSince.set(key, now);
+      return { key, ready, failed: hfFailed(m), editing: m.path === editingPath, since: missingSince.get(key) };
+    });
+    for (const k of missingSince.keys()) if (!items.some((i) => i.key === k && !i.ready)) missingSince.delete(k);
     const busy = jobs.list().some((j) => (j.type === "render" || j.type === "export") && (j.status === "running" || j.status === "queued"));
-    const a = idleRenderDecision({ now: Date.now(), lastActivity, idleMs, running: idleJob?.key ?? null, busy, items });
+    const a = idleRenderDecision({ now, lastActivity, idleMs, maxWaitMs: opts.maxWaitRenderMs, mode: settings.value.animationPreview, running: idleJob?.key ?? null, busy, items });
     if (a.kind === "cancel" && idleJob && !idleJob.canceled) {
       idleJob.canceled = true;
       jobs.cancel(idleJob.job.id);
@@ -405,10 +419,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const dir = lp.dir;
     const key = a.key;
     const job = jobs.add("proxy", t("server.jobAnimation", { name: path.basename(path.dirname(info.path)) }), ({ progress, signal }) =>
-      ensureProxy(dir, info, (f) => progress(f), signal)
+      // Lower priority: it keeps going while the person works, without competing with them.
+      ensureProxy(dir, info, (f) => progress(f), signal, { performance: "balanced" })
         .then(() => void hfErrors.delete(info.path))
         .catch((e: Error) => {
-          // Cancelled by an interaction: not an error, it starts again when idle.
+          // Cancelled (new version, export, its sequence opened): not an error, it starts again later.
           if (!signal.aborted) hfErrors.set(info.path, `${info.hyperframes!.key}|${e.message}`);
           throw e;
         })
@@ -737,8 +752,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
 
   /** The UI reports activity (playback, edits, clicks): animation renders wait for quiet. */
-  app.post("/api/activity", (_req, res) => {
+  app.post("/api/activity", (req, res) => {
     touch();
+    const editing = (req.body as { editing?: unknown } | undefined)?.editing;
+    if (typeof editing === "string" && editing) editingAnimation = { assetId: editing, at: Date.now() };
+    else if (editing === null) editingAnimation = null;
     res.json({ ok: true });
   });
 

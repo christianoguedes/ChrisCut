@@ -162,6 +162,13 @@ export async function openSettings(
     ].map(([v, l]) => h("option", { value: String(v), selected: v === s.proxySize }, String(l))),
   );
   proxy.onchange = () => void savePref({ proxySize: Number(proxy.value) as SettingsView["proxySize"] }, t("settings.proxy"));
+  const animPreview = h(
+    "select",
+    { class: "set-anim-preview", "data-tip": t("settings.animPreviewTip") },
+    h("option", { value: "live", selected: s.animationPreview !== "wait" }, t("settings.animLive")),
+    h("option", { value: "wait", selected: s.animationPreview === "wait" }, t("settings.animWait")),
+  );
+  animPreview.onchange = () => void savePref({ animationPreview: animPreview.value as SettingsView["animationPreview"] }, t("settings.animPreview"));
 
   // ---- ElevenLabs keys (transcription)
   const elList = h("div", { class: "set-eleven" });
@@ -336,6 +343,7 @@ export async function openSettings(
         t("settings.perfHint"),
       ),
       group(row(t("settings.proxy"), proxy), h("p", { class: "hint" }, t("settings.proxyHint"))),
+      group(row(t("settings.animPreview"), animPreview)),
     ),
     section(
       "assistentes",

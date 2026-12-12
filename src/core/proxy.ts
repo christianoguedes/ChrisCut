@@ -133,7 +133,7 @@ export async function ensureProxy(
   }
   if (info.hyperframes) {
     // Animations are rendered whole, at their own size, keeping the transparency.
-    await renderHyperframes(info.hyperframes.entry, out, { fps: info.fps, signal, variables: o.variables, performance: o.performance, acceleration: o.acceleration });
+    await renderHyperframes(info.hyperframes.entry, out, { fps: info.fps, signal, variables: o.variables, performance: o.performance, acceleration: o.acceleration, onProgress });
     onProgress?.(1);
     return out;
   }

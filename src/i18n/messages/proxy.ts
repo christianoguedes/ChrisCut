@@ -1,5 +1,5 @@
 import type { Msgs } from "./types.js";
 
 export default {
-  "proxy.warning": { en: "proxy of {name}: {warning}", pt: "proxy de {name}: {warning}", es: "proxy de {name}: {warning}", zh: "{name} 的代理文件：{warning}" },
+  "proxy.warning": { en: "preview copy of {name}: {warning}", pt: "cópia do preview de {name}: {warning}", es: "copia del preview de {name}: {warning}", zh: "{name} 的预览副本：{warning}" },
 } satisfies Msgs;

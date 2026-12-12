@@ -1611,3 +1611,8 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .msg.user:hover .msg-acts, .msg.assistant:hover .msg-acts, .msg-acts:focus-within { display: flex; }
 .msg-acts .ib { width: 22px; height: 22px; padding: 0; }
 .msg-acts .ib svg { width: 13px; height: 13px; }
+
+/* Preview copies being prepared (next to "Saved"). */
+.prep { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; cursor: default; white-space: pre-line; }
+.prep[hidden] { display: none; }
+.prep svg, .prep .ii { width: 13px; height: 13px; animation: spin 1.2s linear infinite; color: var(--accent); }

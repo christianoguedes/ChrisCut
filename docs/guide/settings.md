@@ -14,7 +14,8 @@ The ⚙ button at the top (or **File → Settings** in the app) keeps preference
 - **Memories:** the permanent one and the project's, to read, edit or clear.
 - **Default model** and **default effort** of the chat.
 - **Resources folder** (transitions, logos, intros/outros, music).
-- **Preview quality:** 480p, 720p or 1080p. Proxies are remade at the new size.
+- **Preview quality:** 480p, 720p or 1080p. The light preview copies are remade at the new size.
+- **Animations in the preview:** *live while their video is prepared* (default) or *wait for the video* (slower computers: the animation shows once its video is ready). Either way, what is being prepared shows next to "Saved" (hover it for the list).
 - **Performance:** graphics card or processor.
 
 They live in `%APPDATA%\ChrisCut\settings.json` (on the Mac, `~/Library/Application Support/ChrisCut/`); the key is in a separate file next to it (in the app, encrypted by Windows or the macOS Keychain), and the permanent memory in `memory.md` (named in the app's language: `memoria.md`…), in the same folder.

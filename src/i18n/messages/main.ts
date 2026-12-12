@@ -11,6 +11,8 @@ export default {
   "main.saveError": { en: "Error saving", pt: "Erro ao salvar", es: "Error al guardar", zh: "保存出错" },
   "main.autosaveTip": { en: "Changes are saved automatically to the project file", pt: "As alterações são salvas automaticamente no arquivo do projeto", es: "Los cambios se guardan automáticamente en el archivo del proyecto", zh: "更改会自动保存到项目文件" },
   "main.keyframeHint": { en: "Turn on animation (the stopwatch) for a property in the inspector to create keyframes.", pt: "Ative a animação (o cronômetro) de uma propriedade no inspetor para criar keyframes.", es: "Activa la animación (el cronómetro) de una propiedad en el inspector para crear fotogramas clave.", zh: "在检查器中为某个属性开启动画（秒表图标）即可创建关键帧。" },
+  "main.prepTitle": { en: "Preparing for the preview", pt: "Preparando para o preview", es: "Preparando para el preview", zh: "正在为预览做准备" },
+  "main.prepQueued": { en: "waiting", pt: "na fila", es: "en espera", zh: "等待中" },
   "main.jobProxy": { en: "Optimizing for the preview: {label}", pt: "Otimizando para a prévia: {label}", es: "Optimizando para la vista previa: {label}", zh: "正在为预览优化：{label}" },
   "main.jobTranscribe": { en: "Transcription: {label}", pt: "Transcrição: {label}", es: "Transcripción: {label}", zh: "转录：{label}" },
   "main.jobExport": { en: "Export project: {label}", pt: "Exportar projeto: {label}", es: "Exportar proyecto: {label}", zh: "导出项目：{label}" },
@@ -26,7 +28,7 @@ export default {
   "main.openVideo": { en: "open video", pt: "abrir vídeo", es: "abrir video", zh: "打开视频" },
   "main.error": { en: "error", pt: "erro", es: "error", zh: "错误" },
   "main.canceled": { en: "canceled", pt: "cancelado", es: "cancelado", zh: "已取消" },
-  "main.stagePreparingProxies": { en: "preparing proxies", pt: "preparando proxies", es: "preparando proxies", zh: "正在准备代理文件" },
+  "main.stagePreparingProxies": { en: "preparing the preview copies", pt: "preparando as cópias do preview", es: "preparando las copias del preview", zh: "正在准备预览副本" },
   "main.timelineResize": { en: "Drag to resize the timeline (double click: default size)", pt: "Arraste para mudar a altura da timeline (clique duplo: tamanho padrão)", es: "Arrastra para cambiar la altura de la línea de tiempo (doble clic: tamaño predeterminado)", zh: "拖动以调整时间线高度（双击：恢复默认）" },
   "main.projectName": { en: "Project name (click to rename)", pt: "Nome do projeto (clique para renomear)", es: "Nombre del proyecto (haz clic para renombrar)", zh: "项目名称（点击重命名）" },
 } satisfies Msgs;

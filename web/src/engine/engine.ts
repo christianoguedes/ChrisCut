@@ -46,6 +46,8 @@ export class PreviewEngine {
   private drawPending = false;
   /** Show animations live even when their video is ready (tests, comparisons). */
   preferLive = false;
+  /** "Wait for the video" (slow computers): animations are not played live; the clip waits for its render. */
+  waitForVideo = false;
   /** Fixed capture resolution of live animations (null: about their size on the preview canvas). */
   liveQuality: number | null = null;
   private images = new Map<string, HTMLImageElement>();
@@ -204,7 +206,8 @@ export class PreviewEngine {
       const imagesOk = [...this.images.values()].every((i) => i.complete);
       const live = tl ? tl.clips.filter((c) => this.isLive(c)) : [];
       const liveOk = live.every((c) => !c.visible || this._time < c.start || this._time >= c.end || this.live!.settled(c.clip.id, sourceTimeAt(c, this._time)));
-      if (tl && imagesOk && liveOk && this.pool.settled(tl.clips.filter((c) => !this.isLive(c)), this._time, tl.fps)) {
+      // An animation still waiting for its video (no live picture) has nothing to wait for yet.
+      if (tl && imagesOk && liveOk && this.pool.settled(tl.clips.filter((c) => !this.isLive(c) && !this.awaitingVideo(c)), this._time, tl.fps)) {
         // Two frames: one to upload the textures, one to be sure it was drawn.
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         return;
@@ -380,12 +383,20 @@ export class PreviewEngine {
     if (!hf?.live) return false;
     const src = previewSource({
       videoReady: hf.status === "ready",
-      liveSupported: true,
+      // Waiting for the video: live only for a clip with its own values (its video is made at export).
+      liveSupported: !this.waitForVideo || !!this.clipValues(c),
       liveFailed: this.live.failed.has(`${c.clip.id}|${hf.live}`),
       // The background render has the defaults: a clip with its own values is shown live.
       preferLive: this.preferLive || !!this.clipValues(c),
     });
     return src === "live";
+  }
+
+  /** An animation shown neither live nor from its video yet (its render is still missing). */
+  private awaitingVideo(c: ResolvedClip): boolean {
+    if (!isAnimationAsset(c.asset)) return false;
+    const hf = this.snapshot?.media[c.asset.id]?.hyperframes;
+    return !!hf && hf.status !== "ready" && !this.isLive(c);
   }
 
   /** An animation whose video became ready while it was live, before the video shows the frame. */
