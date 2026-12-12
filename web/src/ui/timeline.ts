@@ -21,7 +21,7 @@
 import { htmlInCanvasForm } from "../engine/live-layer.js";
 import { waveformElement } from "./waveform.js";
 import {
-  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
+  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
   trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
 } from "../../../src/core/edit.js";
@@ -49,6 +49,8 @@ export interface TimelineEnv {
   editTranscript(clipId: string): void;
   /** Open an animation clip as a sequence (double click, "Open sequence"). */
   openSequence(clipId: string): void;
+  /** A short notice (Ctrl+D with nowhere to put a dissolve). */
+  message(text: string): void;
 }
 
 export type Tool = "select" | "razor";
@@ -390,29 +392,43 @@ export class TimelineView {
 
   /**
    * Ctrl+D (Premiere's "apply default video transition"): a 1 s dissolve on
-   * both edges (start and end) of the selected clip; with nothing selected,
-   * on the edit point under the playhead.
+   * both edges of the selected clip (or of every clip in a Ctrl+click / Ctrl+A
+   * group); with no clip selected, on the edit point nearest the playhead
+   * (`defaultDissolveTarget`: the active track first). Returns null when
+   * applied, else the message saying why nothing could be.
    */
-  /** Ctrl+D: a dissolve on the selected clip (both ends) or on the cut nearest the playhead. False: nowhere to put it. */
-  applyDefaultDissolve(): boolean {
+  applyDefaultDissolve(): string | null {
     const p = this.store.project;
-    const tt = this.env.time();
+    if (!p) return t("timeline.noDissolve");
+    const locked = new Set(p.tracks.filter((tr) => tr.locked).map((tr) => tr.id));
     const s = this.store.selection;
-    if (s?.kind === "clip") {
-      if (!p.clips.some((c) => c.id === s.id)) return false;
-      let next = applyDissolve(p, this.store.media, s.id, "in").project;
-      next = applyDissolve(next, this.store.media, s.id, "out").project;
-      return this.store.apply(next);
+    const picked = s?.kind === "clip" ? [s.id] : this.groupClips.size ? [...this.groupClips] : [];
+    const clips = picked.flatMap((id) => p.clips.find((c) => c.id === id) ?? []);
+    if (clips.length) {
+      const free = clips.filter((c) => !locked.has(c.track));
+      if (!free.length) return t("timeline.dissolveLocked");
+      let next = p;
+      for (const c of free) {
+        next = applyDissolve(next, this.store.media, c.id, "in").project;
+        next = applyDissolve(next, this.store.media, c.id, "out").project;
+      }
+      return this.store.apply(next) ? null : t("timeline.noDissolve");
     }
-    const edges = edgesNear(p, this.store.media, tt, Math.max(0.25, 12 / this.pps));
-    // Prefer the top track, and the incoming clip of a cut.
-    edges.sort((a, b) => a.distance - b.distance || trackOf(p, b.clipId) - trackOf(p, a.clipId) || (a.side === "in" ? -1 : 1));
-    const target = edges[0];
-    if (!target) return false;
+    const target = defaultDissolveTarget(p, this.store.media, this.env.time(), {
+      tolerance: Math.max(0.25, 12 / (this.pps || 1)),
+      preferTrack: this.activeTrack,
+    });
+    if (!target) return t(p.clips.length && p.clips.every((c) => locked.has(c.track)) ? "timeline.dissolveLocked" : "timeline.noDissolve");
     const r = applyDissolve(p, this.store.media, target.clipId, target.side);
-    if (!this.store.apply(r.project)) return false;
+    if (!this.store.apply(r.project)) return t("timeline.noDissolve");
     this.store.select({ kind: "transition", clipId: r.clipId, side: r.side });
-    return true;
+    return null;
+  }
+
+  /** Ctrl+D and the toolbar's Dissolve chip: apply, or say why nothing could be. */
+  dissolveShortcut(): void {
+    const why = this.applyDefaultDissolve();
+    if (why) this.env.message(why);
   }
 
   /** ↑ / ↓: playhead to the previous / next edit point (clip edges). */
@@ -1338,7 +1354,7 @@ export class TimelineView {
     const b = iconButton(
       "dissolve",
       t("timeline.dissolveTool"),
-      () => this.applyDefaultDissolve(),
+      () => this.dissolveShortcut(),
       { cls: "tb-i dz-chip", key: "Ctrl+D", label: t("timeline.dissolve") },
     );
     b.addEventListener("pointerdown", (e) => this.beginDissolveDrag(e));

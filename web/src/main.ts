@@ -63,6 +63,7 @@ const timeline = new TimelineView($("timeline"), store, {
     if (c?.transcript) void transcription.open(c.asset, { replace: c.transcript });
   },
   openSequence: (clipId) => void openSequence(clipId),
+  message: (text) => showMessage(text, "info"),
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
 function applySettings(v: SettingsView): void {
@@ -556,15 +557,16 @@ window.addEventListener("keydown", (e) => {
   // Ctrl+A selects the timeline unless the last click was in the chat (there it selects its text).
   if (mod && !e.shiftKey && code === "KeyA" && lastArea === "chat") return;
   const frames = e.shiftKey ? 5 : 1;
+  // The D key by position (any layout, CapsLock); by its letter when the event has no key position
+  // (some remote desktops, virtual keyboards and key remappers on Windows send an empty code).
+  const keyD = code === "KeyD" || (!code.startsWith("Key") && k === "d");
 
   if (mod) {
     if (k === "z" && !e.shiftKey) store.undo();
     else if (k === "y" || (k === "z" && e.shiftKey)) store.redo();
     else if (code === "KeyK") timeline.splitAtPlayhead(e.shiftKey);
-    else if (code === "KeyD" && e.shiftKey) timeline.duplicateSelected();
-    else if (code === "KeyD") {
-      if (!timeline.applyDefaultDissolve()) showMessage(t("timeline.noDissolve"), "info");
-    }
+    else if (keyD && e.shiftKey) timeline.duplicateSelected();
+    else if (keyD) timeline.dissolveShortcut();
     else if (code === "KeyA") timeline.selectAll();
     else if (code === "KeyC") timeline.copySelected();
     else if (code === "KeyX" && e.shiftKey) {

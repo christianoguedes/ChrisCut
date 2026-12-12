@@ -1,7 +1,8 @@
 /**
  * Timeline and panel UI: dragging a dissolve onto a clip edge, the zoom bar,
  * collapsible side panels, preview handles outside the frame, renaming a
- * track inline, the active track and Ctrl+D on the selected clip.
+ * track inline, the active track and Ctrl+D (selected clip, group, nearest
+ * edit point, keyboard layouts, locked tracks).
  *
  * With UI_SHOTS_DIR set, it also saves screenshots of each feature there.
  */
@@ -195,11 +196,104 @@ describe("group selection", () => {
     expect((await project()).clips.map((c) => c.id)).toContain("c1");
   });
 
-  it("Ctrl+D with nowhere to put a dissolve says how to use it", async () => {
-    await page.keyboard.press("Escape");
-    await page.evaluate(() => window.chrisCut.seek(0.6));
+  it("Ctrl+D applies to every clip of a Ctrl+click group (no single selection)", async () => {
+    // A lone Ctrl+click: the clip shows selected but the store has no selection.
+    await page.click('[data-clip="logo1"]', { position: { x: 20, y: 10 }, modifiers: ["Control"] });
+    expect(await page.evaluate(() => window.chrisCut.state().selection)).toBeNull();
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 }, modifiers: ["Control"] });
     await page.keyboard.press("Control+d");
-    await expect.poll(() => page.textContent("#message")).toBe(t("timeline.noDissolve"));
+    for (const id of ["logo1", "c3"]) {
+      expect((await clip(id)).transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
+      expect((await clip(id)).transitionOut).toMatchObject({ type: "dissolve", duration: 1 });
+    }
+    expect((await clip("c1")).transitionIn).toBeUndefined();
+    await page.keyboard.press("Escape");
+  });
+});
+
+describe("Ctrl+D (default transition) like Premiere", () => {
+  const keydown = (init: { key: string; code: string; ctrlKey?: boolean; shiftKey?: boolean }) =>
+    page.evaluate((i) => document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...i })), init);
+  const lockTracks = (ids: string[] | "all") =>
+    page.evaluate((ids) => {
+      const p = structuredClone(window.chrisCut.store.project);
+      for (const tr of p.tracks) if (ids === "all" || ids.includes(tr.id)) tr.locked = true;
+      window.chrisCut.store.apply(p);
+    }, ids);
+  const message = () => page.textContent("#message");
+
+  it("with the playhead away from any cut: the nearest edit point, not a refusal", async () => {
+    await page.evaluate(() => window.chrisCut.seek(0.6)); // c1 0–2, logo1 0–4, c3 1–3, t1 1.5–2.5
+    await page.keyboard.press("Control+d");
+    const changed = (await project()).clips.filter((c) => c.transitionIn || c.transitionOut);
+    expect(changed.length).toBe(1);
+    expect(await page.evaluate(() => window.chrisCut.state().selection)).toMatchObject({ kind: "transition" });
+  });
+
+  it("an edit point under the playhead: the active track's wins over the top track's", async () => {
+    // At 0 both c1 (v1) and logo1 (v3, on top) start. With no active track, the top one.
+    await page.evaluate(() => window.chrisCut.seek(0));
+    // Clicking c1 makes v1 the active track; Esc clears the selection but keeps the track active.
+    await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => window.chrisCut.state().selection)).toBeNull();
+    await page.evaluate(() => window.chrisCut.seek(0));
+    await page.keyboard.press("Control+d");
+    expect((await clip("c1")).transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
+    expect((await clip("logo1")).transitionIn).toBeUndefined();
+    // On a cut: the cross dissolve, stored on the incoming clip.
+    await page.evaluate(() => window.chrisCut.seek(2));
+    await page.keyboard.press("Control+d");
+    expect((await clip("c2")).transitionIn).toMatchObject({ type: "dissolve", duration: 1, cross: true });
+  });
+
+  it("CapsLock (key \"D\"), a non-US layout (key by position: code KeyD) and an event without a code all apply it", async () => {
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    // CapsLock on: key is "D" without Shift.
+    expect(await keydown({ key: "D", code: "KeyD", ctrlKey: true })).toBe(false); // handled: default prevented (no browser bookmark)
+    expect((await clip("c3")).transitionIn).toMatchObject({ type: "dissolve" });
+    await reset();
+    // A Cyrillic layout: the D key types "в"; what counts is the key's position.
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    await keydown({ key: "в", code: "KeyD", ctrlKey: true });
+    expect((await clip("c3")).transitionOut).toMatchObject({ type: "dissolve" });
+    await reset();
+    // No key position (some remote desktops / remappers on Windows): the letter.
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    await keydown({ key: "d", code: "", ctrlKey: true });
+    expect((await clip("c3")).transitionIn).toMatchObject({ type: "dissolve" });
+    // Shift+Ctrl+D is still Duplicate, not a dissolve.
+    await reset();
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    const n = (await project()).clips.length;
+    await keydown({ key: "D", code: "KeyD", ctrlKey: true, shiftKey: true });
+    expect((await project()).clips.length).toBe(n + 1);
+    expect((await clip("c3")).transitionIn).toBeUndefined();
+  });
+
+  it("says why only when nothing could take it: locked tracks, an empty timeline", async () => {
+    await lockTracks(["v2"]);
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    await page.keyboard.press("Control+d");
+    await expect.poll(message).toBe(t("timeline.dissolveLocked"));
+    expect((await clip("c3")).transitionIn).toBeUndefined();
+
+    await reset();
+    await lockTracks("all");
+    await page.evaluate(() => window.chrisCut.seek(2));
+    await page.evaluate(() => (document.querySelector("#message")!.textContent = ""));
+    await page.click(".tl-toolbar .dz-chip"); // the toolbar chip does the same as Ctrl+D
+    await expect.poll(message).toBe(t("timeline.dissolveLocked"));
+    expect((await project()).clips.some((c) => c.transitionIn || c.transitionOut)).toBe(false);
+
+    await reset();
+    await page.evaluate(() => {
+      const p = structuredClone(window.chrisCut.store.project);
+      p.clips = [];
+      window.chrisCut.store.apply(p);
+    });
+    await page.keyboard.press("Control+d");
+    await expect.poll(message).toBe(t("timeline.noDissolve"));
   });
 });
 

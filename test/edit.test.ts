@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addClip, addSubtitle, addTrack, deleteClip, moveClip, moveSubtitle, moveTrack, removeTrack,
   snapPoints, snapTo, splitClip, trimEnd, trimStart, updateClip,
-  applyDissolve, rippleDelete, rippleTrim, setAnimated, setPropAt, toggleKeyframe, setTransition,
+  applyDissolve, defaultDissolveTarget, rippleDelete, rippleTrim, setAnimated, setPropAt, toggleKeyframe, setTransition,
 } from "../src/core/edit.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import { parseProject } from "../src/schema/project.js";
@@ -151,5 +151,46 @@ describe("phase 4 edit operations", () => {
     p = setAnimated(p, "A", "scale", 1, false, frame); // stopwatch off keeps the value at t
     expect(p.clips[0].keyframes).toBeUndefined();
     expect(p.clips[0].transform.scale).toBe(3);
+  });
+});
+
+describe("Ctrl+D target with no clip selected (defaultDissolveTarget)", () => {
+  const srcs = new Map<string, SourceInfo>([...sources, ["a", { kind: "audio", duration: 20, width: 0, height: 0, hasAudio: true }]]);
+  // a1: music M 0–3 · v1: A 0–2 | B 2–4 (a cut at 2) · v2 (top): image L 2–7
+  const p = (lockV1 = false) =>
+    parseProject({
+      format: { fps: 30 },
+      assets: [
+        { id: "v", type: "video", path: "v.mp4" },
+        { id: "img", type: "image", path: "logo.png" },
+        { id: "a", type: "audio", path: "m.mp3" },
+      ],
+      tracks: [{ id: "a1" }, { id: "v1", locked: lockV1 }, { id: "v2" }],
+      clips: [
+        { id: "M", asset: "a", track: "a1", start: 0, in: 0, out: 3 },
+        { id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 2 },
+        { id: "B", asset: "v", track: "v1", start: 2, in: 2, out: 4 },
+        { id: "L", asset: "img", track: "v2", start: 2, duration: 5 },
+      ],
+    });
+  const at = (tt: number, preferTrack?: string, q = p()) => defaultDissolveTarget(q, srcs, tt, { tolerance: 0.25, preferTrack });
+
+  it("an edit point under the playhead: the active track's (a cut: its incoming clip), else the top track's", () => {
+    expect(at(2, "v1")).toEqual({ clipId: "B", side: "in" });
+    expect(at(2.1, "v1")).toEqual({ clipId: "B", side: "in" });
+    expect(at(2)).toEqual({ clipId: "L", side: "in" });
+    // Close beats far, even on an audio track.
+    expect(at(3)).toEqual({ clipId: "M", side: "out" });
+  });
+
+  it("far from every edge: the nearest edit point of a picture clip instead of nothing", () => {
+    expect(at(3.3)).toEqual({ clipId: "B", side: "out" }); // 0.7 away; M's end (audio) is nearer but only counts when close
+    expect(at(2.7, "v1")).toEqual({ clipId: "B", side: "in" });
+    expect(at(6)).toEqual({ clipId: "L", side: "out" });
+  });
+
+  it("skips locked tracks; no clip at all: undefined", () => {
+    expect(at(2, "v1", p(true))).toEqual({ clipId: "L", side: "in" });
+    expect(at(2, undefined, parseProject({ ...p(), clips: [] }))).toBeUndefined();
   });
 });

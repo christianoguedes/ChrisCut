@@ -352,22 +352,51 @@ export function setTransition(p: Project, id: string, side: Side, duration: numb
   return next;
 }
 
-/** Clip edges within `tolerance` seconds of time t (for Ctrl+D without a selection). */
-export function edgesNear(p: Project, sources: Sources, tt: number, tolerance: number): { clipId: string; side: Side; distance: number }[] {
-  const out: { clipId: string; side: Side; distance: number }[] = [];
+/**
+ * Where Ctrl+D puts a dissolve when no clip is selected (Premiere's "apply
+ * default transition"): the edit point nearest time t. An edge within
+ * `tolerance` seconds wins first, on `preferTrack` (the active track), then on
+ * a video/image track, then on the top one; with none that close, the nearest
+ * edge of a video/image clip (audio clips only when there is none). Locked
+ * tracks are left out. Undefined: no clip to put it on.
+ */
+export function defaultDissolveTarget(
+  p: Project,
+  sources: Sources,
+  tt: number,
+  opts: { tolerance: number; preferTrack?: string | null },
+): { clipId: string; side: Side } | undefined {
+  const locked = new Set(p.tracks.filter((tr) => tr.locked).map((tr) => tr.id));
+  const order = new Map(p.tracks.map((tr, i) => [tr.id, i]));
+  type Cand = { clipId: string; side: Side; key: number[] };
+  const cands: Cand[] = [];
   for (const c of p.clips) {
+    if (locked.has(c.track)) continue;
     let len: number;
     try {
       len = lengthOf(c, sources, p.assets);
     } catch {
       continue;
     }
-    const ds = Math.abs(c.start - tt);
-    const de = Math.abs(c.start + len - tt);
-    if (ds <= tolerance) out.push({ clipId: c.id, side: "in", distance: ds });
-    if (de <= tolerance) out.push({ clipId: c.id, side: "out", distance: de });
+    const audio = src(sources, c.asset)?.kind === "audio" ? 1 : 0;
+    const pref = opts.preferTrack && c.track === opts.preferTrack ? 0 : 1;
+    const top = -(order.get(c.track) ?? -1);
+    for (const [side, at] of [["in", c.start], ["out", c.start + len]] as const) {
+      const d = Math.abs(at - tt);
+      const near = d <= opts.tolerance;
+      // Close to the playhead: the active track, then video, then the top track. Farther: the nearest edge.
+      const key = near ? [0, pref, audio, top, d] : [1, audio, d, pref, top];
+      cands.push({ clipId: c.id, side, key });
+    }
   }
-  return out.sort((a, b) => a.distance - b.distance);
+  const cmp = (a: number[], b: number[]) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
+    return 0;
+  };
+  // An incoming edge first on ties: the cross dissolve of a cut is stored there anyway.
+  cands.sort((a, b) => cmp(a.key, b.key) || (a.side === "in" ? -1 : 1));
+  const best = cands[0];
+  return best && { clipId: best.clipId, side: best.side };
 }
 
 // ---------------------------------------------------------------- keyframes
