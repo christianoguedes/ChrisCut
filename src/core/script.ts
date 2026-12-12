@@ -1065,7 +1065,8 @@ export function setCaptionBreak(p: Project, doc: ScriptDoc, key: string, on: boo
  * Captions made from the text, for the clips whose words are in the script
  * (all of them, or only `clipIds`): one phrase at a time with each word's
  * timing, linked to its clip, with the person's corrections and phrase breaks.
- * Captions already linked to those clips are replaced.
+ * Captions already linked to those clips, and loose captions (linked to no clip) over
+ * them, are replaced.
  */
 export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc, clipIds?: Iterable<string>): Project {
   const want = clipIds ? new Set(clipIds) : null;
@@ -1079,7 +1080,18 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
   if (!byClip.size) return p;
   const next = structuredClone(p);
   const fps = next.format.fps;
-  next.subtitles.items = next.subtitles.items.filter((it) => !(it.clip && byClip.has(it.clip)));
+  // Spans of these clips on the timeline: loose captions (not linked to any clip) whose middle
+  // falls inside one are replaced too, so old captions never pile up under the new ones.
+  const spans = [...byClip.keys()].flatMap((id) => {
+    const c = next.clips.find((x) => x.id === id);
+    return c ? [[c.start, c.start + lengthOf(c, sources, next.assets)] as const] : [];
+  });
+  const loose = (it: { start: number; end: number; clip?: string }) => {
+    if (it.clip && next.clips.some((c) => c.id === it.clip)) return false;
+    const mid = (it.start + it.end) / 2;
+    return spans.some(([a, b]) => mid >= a && mid < b);
+  };
+  next.subtitles.items = next.subtitles.items.filter((it) => !(it.clip && byClip.has(it.clip)) && !loose(it));
   const ids = next.subtitles.items.map((it) => it.id ?? "");
   const maxChars = captionMaxChars(next);
   for (const [clipId, list] of byClip) {

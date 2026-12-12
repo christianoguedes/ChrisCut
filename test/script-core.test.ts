@@ -365,6 +365,13 @@ describe("the text, apart from the cut", () => {
     expect(items[0].words![2]).toEqual({ text: "hoje", start: 1.5, end: 1.9 });
     // Made again: replaced, not added.
     expect(captionsFromScript(p, sources, buildScript(p, sources, scripts)).subtitles.items).toHaveLength(2);
+    // Loose captions (linked to no clip) over the clip are replaced too; one past its end stays.
+    const withLoose = structuredClone(p);
+    const end = withLoose.clips.find((c) => c.id === "c1")!;
+    withLoose.subtitles.items.push({ id: "old1", start: 1, end: 2, text: "velha" }, { id: "old2", start: end.start + 500, end: end.start + 501, text: "longe" });
+    const remade = captionsFromScript(withLoose, sources, buildScript(withLoose, sources, scripts)).subtitles.items.map((it) => it.text);
+    expect(remade).not.toContain("velha");
+    expect(remade).toContain("longe");
     // They follow a cut like any linked caption.
     const d = buildScript(p, sources, scripts);
     const cutP = deleteTokens(p, sources, d, keysOf(d, "hoje", "vamos"));
