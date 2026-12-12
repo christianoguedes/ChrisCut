@@ -203,7 +203,7 @@ describe("remove background", () => {
     const insp = page.locator("#inspector");
     expect(await insp.locator('[data-act="cutout-toggle"]').isChecked()).toBe(true);
     await expect.poll(() => insp.locator(".cutout-state").getAttribute("data-state")).toBe("ready");
-    expect(await insp.locator(".cutout-state").textContent()).toBe(t("cutout.ready"));
+    expect(await insp.locator(".cutout-state").getAttribute("data-tip")).toBe(t("cutout.ready"));
     // The transparent copy plays instead of the proxy.
     await expect.poll(() => page.evaluate(() => [...document.querySelectorAll("video")].some((v) => v.src.includes("/cutout/")))).toBe(true);
     const out = path.join(dir, "out", "cut.mp4");
@@ -296,7 +296,7 @@ describe("remove background", () => {
     const insp = page.locator("#inspector");
     await expect.poll(() => insp.locator(".cutout-state").getAttribute("data-state")).toBe("ready");
     const save = insp.locator('[data-act="cutout-save"]');
-    expect(await save.textContent()).toContain(t("cutout.savePng"));
+    expect(await save.getAttribute("data-tip")).toBe(t("cutout.savePng"));
     expect(await save.getAttribute("download")).toBe(t("cutout.pngName", { name: "foto" }));
     const href = (await save.getAttribute("href"))!;
     expect(href).toMatch(/\/cutout\/[0-9a-f]+\.png$/);

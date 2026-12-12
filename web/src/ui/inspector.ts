@@ -169,6 +169,20 @@ export function prow(label: string, ...vals: (HTMLElement | null)[]): HTMLElemen
 }
 
 /** A section; a title given as [title, tip] gets a small ⓘ whose tooltip explains it. */
+/**
+ * A small state mark (spinner with the percentage, a check or a warning)
+ * whose sentence is its tooltip: a state never takes a line of text.
+ */
+export function stateBadge(cls: string, state: string, text: string, label?: string): HTMLElement {
+  const ico = state === "ready" ? "check" : state === "error" ? "warning" : "refresh";
+  return h(
+    "span",
+    { class: `state-badge ${cls} ${state}`, "data-state": state, "data-tip": text, "aria-label": text, role: "status" },
+    inlineIcon(ico, 13),
+    label ? h("small", {}, label) : null,
+  );
+}
+
 export function section(title: string | [string, string], ...children: (HTMLElement | null)[]): HTMLElement {
   const head = typeof title === "string" ? h("h3", {}, title) : h("h3", {}, title[0], info(title[1]));
   return h("section", {}, head, ...children);
@@ -497,7 +511,7 @@ export class Inspector {
       [t("inspector.speed"), t("inspector.speedHint")],
       this.prow(t("inspector.speed"), this.scrub(sp, (v) => set(Math.min(MAX_SPEED, Math.max(MIN_SPEED, v))), { step: 0.05, min: MIN_SPEED, max: MAX_SPEED, digits: 2, suffix: "×", tip: t("inspector.speedTip") })),
       h("div", { class: "seg wrap speed-presets" }, ...[0.25, 0.5, 1, 2, 4].map(preset)),
-      quiet ? h("p", { class: "hint", "data-speed-hint": "" }, t("inspector.speedQuiet")) : null,
+      quiet ? h("span", { class: "state-badge error", "data-speed-hint": "", "data-tip": t("inspector.speedQuiet"), "aria-label": t("inspector.speedQuiet") }, inlineIcon("mute", 13)) : null,
     );
   }
 
@@ -514,8 +528,7 @@ export class Inspector {
     if (!d) return wrap;
     if (d.locked) {
       wrap.append(
-        h("p", { class: "hint" }, t("ducking.lockedHint")),
-        h("div", { class: "row end" }, h("button", { class: "btn sm", "data-act": "duck-restore", onclick: () => this.apply(unlockDuck(this.store.project, c.id)) }, t("ducking.restore"))),
+        h("div", { class: "row end" }, h("button", { class: "btn sm", "data-act": "duck-restore", "data-tip": t("ducking.lockedHint"), onclick: () => this.apply(unlockDuck(this.store.project, c.id)) }, t("ducking.restore"))),
       );
       return wrap;
     }
@@ -533,7 +546,9 @@ export class Inspector {
     const inside = rc ? spans.filter(([a, b]) => b + s.release > rc.start && a - s.lead < rc.end).length : 0;
     const pending = (this.store.snapshot.speechPending ?? []).length > 0;
     const state = pending ? t("ducking.finding") : inside ? tn("ducking.found", inside) : t("ducking.none");
-    wrap.append(h("p", { class: "hint duck-state", "data-state": pending ? "pending" : String(inside) }, state));
+    const badge = stateBadge("duck-state", pending ? "working" : inside ? "ready" : "none", state, pending ? undefined : String(inside));
+    badge.dataset.state = pending ? "pending" : String(inside);
+    wrap.querySelector(".f.prow .vals")?.append(badge);
     if (rc && inside) {
       wrap.append(
         h(
@@ -596,7 +611,7 @@ export class Inspector {
       "div",
       { class: "seg" },
       segBtn(v.engine === "local", t("inspector.voiceLocalShort"), t("inspector.voiceLocalHint"), () => v.engine !== "local" && set({ engine: "local" }), { "data-engine": "local" }),
-      segBtn(v.engine === "elevenlabs", t("inspector.voiceOnlineShort"), t("inspector.voiceOnlineHint"), () => v.engine !== "elevenlabs" && set({ engine: "elevenlabs" }), { "data-engine": "elevenlabs" }),
+      segBtn(v.engine === "elevenlabs", t("inspector.voiceOnlineShort"), `${t("inspector.voiceOnlineHint")} ${t("inspector.voiceCost")}`, () => v.engine !== "elevenlabs" && set({ engine: "elevenlabs" }), { "data-engine": "elevenlabs" }),
     );
     wrap.append(h("div", { class: "f prow" }, h("span", {}, t("inspector.voice")), h("div", { class: "vals" }, engineSeg)));
     if (v.engine === "local") {
@@ -606,23 +621,17 @@ export class Inspector {
       wrap.append(
         h("div", { class: "f prow" }, h("span", {}, t("inspector.voiceStrength")), h("div", { class: "vals" }, h("div", { class: "seg" }, sb("light", t("inspector.voiceLight")), sb("medium", t("inspector.voiceMedium")), sb("strong", t("inspector.voiceStrong"))))),
       );
-    } else {
-      wrap.append(h("p", { class: "hint" }, t("inspector.voiceCost")));
     }
     const status = this.store.snapshot.voice?.[c.id];
-    const state = h("p", { class: `hint voice-state ${status?.state ?? "working"}`, "data-state": status?.state ?? "working" });
-    if (!status || status.state === "working") state.textContent = t("inspector.voiceWorking");
-    else if (status.state === "ready") state.textContent = t("inspector.voiceReady");
-    else {
-      state.textContent = t("inspector.voiceError", { error: status.error });
-      state.append(
-        " ",
-        h("button", { class: "btn sm flat", "data-act": "voice-retry", onclick: () => void fetch(`/api/voice/${encodeURIComponent(c.id)}/retry`, { method: "POST" }) }, t("inspector.voiceRetry")),
-      );
-    }
-    wrap.append(
-      state,
-      h("div", { class: "row end" }, h("button", { class: "btn sm", "data-act": "voice-restore", "data-tip": t("inspector.voiceRestoreTip"), onclick: () => set(undefined) }, t("inspector.voiceRestore"))),
+    const st = status?.state ?? "working";
+    const text = st === "ready" ? t("inspector.voiceReady") : st === "error" ? t("inspector.voiceError", { error: (status as { error: string }).error }) : t("inspector.voiceWorking");
+    const head = wrap.querySelector<HTMLElement>(".f.prow .vals")!;
+    head.append(
+      ...[
+        stateBadge("voice-state", st, text),
+        st === "error" ? iconButton("refresh", t("inspector.voiceRetry"), () => void fetch(`/api/voice/${encodeURIComponent(c.id)}/retry`, { method: "POST" }), { cls: "sm flat", data: { act: "voice-retry" } }) : null,
+        iconButton("undo", `${t("inspector.voiceRestore")}: ${t("inspector.voiceRestoreTip")}`, () => set(undefined), { cls: "sm flat", data: { act: "voice-restore" } }),
+      ].filter((x): x is HTMLElement => !!x),
     );
     return wrap;
   }
@@ -865,42 +874,36 @@ export class Inspector {
     return sec;
   }
 
-  /** "Remove background": a toggle, then the state of the mask being made (or ready, or failed). */
+  /**
+   * "Remove background": one line — the toggle, then a state mark (its
+   * sentence in the tooltip) and, for a photo, the download of its PNG.
+   */
   private cutoutSection(c: Clip, photo = false): HTMLElement {
     const on = !!c.cutout;
     const toggle = h("input", { type: "checkbox", checked: on, "data-act": "cutout-toggle" });
     toggle.addEventListener("change", () => this.apply(setClipCutout(this.store.project, c.id, toggle.checked)));
-    let rows: (HTMLElement | null)[] = [];
+    const line = h("div", { class: "f cutout-line" }, h("label", { class: "f check", "data-tip": t("cutout.hint") }, toggle, h("span", {}, t("cutout.on"))));
     if (on) {
       const status = this.store.snapshot.cutout?.[c.id];
       const st = status?.state ?? "working";
-      const state = h("p", { class: `hint cutout-state ${st}`, "data-state": st });
       const pct = Math.round((status?.state === "working" ? status.progress : 0) * 100);
-      if (!status || status.state === "working") state.textContent = photo ? t("cutout.workingPhoto", { pct }) : t("cutout.working", { pct });
-      else if (status.state === "ready") state.textContent = t("cutout.ready");
-      else state.textContent = t("cutout.failed", { message: status.error });
-      rows = [
-        state,
-        // A photo: its cut-out PNG (same size as the photo, transparent around the person) can be saved.
-        photo && status?.state === "ready"
-          ? h(
-              "div",
-              { class: "row end" },
-              h(
-                "a",
-                { class: "btn sm", "data-act": "cutout-save", href: status.url, download: t("cutout.pngName", { name: this.assetBaseName(c) }) },
-                inlineIcon("download"),
-                t("cutout.savePng"),
-              ),
-            )
-          : null,
-        status?.state === "error"
-          ? h("div", { class: "row end" }, h("button", { class: "btn sm flat", "data-act": "cutout-retry", onclick: () => void fetch(`/api/cutout/${encodeURIComponent(c.id)}/retry`, { method: "POST" }) }, t("cutout.retry")))
-          : null,
-        c.backdrop ? null : h("p", { class: "hint" }, t("cutout.hint")),
-      ];
+      const text =
+        st === "ready" ? t("cutout.ready") : st === "error" ? t("cutout.failed", { message: (status as { error: string }).error }) : photo ? t("cutout.workingPhoto", { pct }) : t("cutout.working", { pct });
+      const save = (url: string) => {
+        // A photo: its cut-out PNG (same size as the photo, transparent around the person).
+        const a = h("a", { class: "ib sm flat", "data-act": "cutout-save", "data-tip": t("cutout.savePng"), "aria-label": t("cutout.savePng"), href: url, download: t("cutout.pngName", { name: this.assetBaseName(c) }) });
+        a.append(inlineIcon("download", 16));
+        return a;
+      };
+      line.append(
+        ...[
+          stateBadge("cutout-state", st, text, st === "working" ? `${pct}%` : undefined),
+          photo && status?.state === "ready" ? save(status.url) : null,
+          st === "error" ? iconButton("refresh", t("cutout.retry"), () => void fetch(`/api/cutout/${encodeURIComponent(c.id)}/retry`, { method: "POST" }), { cls: "sm flat", data: { act: "cutout-retry" } }) : null,
+        ].filter((x): x is HTMLElement => !!x),
+      );
     }
-    const sec = this.section([t("cutout.title"), t("cutout.tip")], h("label", { class: "f check" }, toggle, h("span", {}, t("cutout.on"))), ...rows);
+    const sec = this.section([t("cutout.title"), t("cutout.tip")], line);
     sec.classList.add("cutout-sec");
     return sec;
   }

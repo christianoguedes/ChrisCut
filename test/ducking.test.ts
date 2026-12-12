@@ -331,7 +331,7 @@ describe("ducking in the render and the editor", () => {
     const insp = page.locator("#inspector");
     expect(await insp.locator('[data-act="duck-toggle"]').isChecked()).toBe(true);
     const n = s.length;
-    expect(await insp.locator(".duck-state").textContent()).toBe(tn("ducking.found", n));
+    expect(await insp.locator(".duck-state").getAttribute("data-tip")).toBe(tn("ducking.found", n));
     // The timeline shades each stretch where the music goes down.
     expect(await page.locator(".tl-duck-zone").count()).toBe(n);
 

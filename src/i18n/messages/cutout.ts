@@ -16,7 +16,7 @@ export default {
   "cutout.pngName": { en: "{name} (no background).png", pt: "{name} (sem fundo).png", es: "{name} (sin fondo).png", zh: "{name}（无背景）.png" },
   "cutout.ready": { en: "Background removed in the preview and the export.", pt: "Fundo removido na prévia e na exportação.", es: "Fondo quitado en la vista previa y la exportación.", zh: "已在预览和导出中移除背景。" },
   "cutout.failed": { en: "Could not remove the background: {message}", pt: "Não deu para remover o fundo: {message}", es: "No se pudo quitar el fondo: {message}", zh: "无法移除背景：{message}" },
-  "cutout.on": { en: "Remove the background around the person", pt: "Remover o fundo em volta da pessoa", es: "Quitar el fondo alrededor de la persona", zh: "移除人物周围的背景" },
+  "cutout.on": { en: "Cut out the person", pt: "Recortar a pessoa", es: "Recortar a la persona", zh: "抠出人物" },
   "cutout.retry": { en: "Try again", pt: "Tentar de novo", es: "Intentar de nuevo", zh: "重试" },
   "cutout.hint": { en: "Tip: turn on the blurred backdrop for a portrait look, or put a video or image on the track below.", pt: "Dica: ligue o fundo desfocado para um efeito retrato, ou coloque um vídeo ou imagem na trilha de baixo.", es: "Consejo: activa el fondo desenfocado para un efecto retrato, o pon un video o imagen en la pista de abajo.", zh: "提示：开启模糊背景可获得人像效果，或在下方轨道放置视频或图片。" },
 } satisfies Msgs;

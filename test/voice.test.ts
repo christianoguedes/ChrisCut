@@ -286,7 +286,7 @@ describe("improve voice in the editor", () => {
     await insp.locator('.voice-card[data-engine="local"]').click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips[0]!.audio.voice?.engine)).toBe("local");
     await expect.poll(() => insp.locator(".voice-state").getAttribute("data-state"), { timeout: 20000 }).toBe("ready");
-    expect(await insp.locator(".voice-state").textContent()).toBe(t("inspector.voiceReady"));
+    expect(await insp.locator(".voice-state").getAttribute("data-tip")).toBe(t("inspector.voiceReady"));
 
     await page.evaluate(() => window.chrisCut.seek(0.5));
     await expect
