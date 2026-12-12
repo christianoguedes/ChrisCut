@@ -31,7 +31,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(HERE, "..", "..");
 const PRELOAD = path.join(HERE, "preload.cjs");
 const START_PAGE = path.join(APP_ROOT, "electron", "start.html");
-const ICON = path.join(APP_ROOT, "build", "icon.png");
+// Windows draws the title bar and taskbar from an .ico (all sizes); elsewhere the PNG.
+const ICON = path.join(APP_ROOT, "build", process.platform === "win32" ? "icon.ico" : "icon.png");
 const STATE_FILE = path.join(defaultSettingsDir(), "desktop.json");
 const MAX_RECENT = 10;
 
@@ -520,6 +521,10 @@ app.on("open-file", (e, file) => {
 
 /** A project file given on the command line (double click on a .chris file, "Abrir com"). */
 const projectArg = (argv: string[]) => argv.slice(app.isPackaged ? 1 : 2).find((a) => isProjectFile(a) && existsSync(a));
+
+// Windows: the same identity as the installer's shortcuts (electron-builder's appId), so the
+// taskbar groups the window under ChrisCut's icon (not Electron's) and pins the right app.
+if (process.platform === "win32") app.setAppUserModelId("com.christianoguedes.chris-editor-2000");
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

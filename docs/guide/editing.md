@@ -14,6 +14,7 @@ Shortcuts follow **Premiere Pro**. Press **?** (or the ⌨ button below the prev
 | V · C | Selection tool · razor (click the clip to cut there) |
 | Ctrl + K (Ctrl + Shift + K) | Cut the selected clip at the cursor (all tracks) |
 | Ctrl + D | 1 s dissolve at the in and out of the selected clip; with no selection, at the edit point nearest the cursor |
+| Ctrl + A | Selects the whole timeline (every clip on unlocked tracks and the free subtitles): drag one to move them all, Delete removes them all, Esc leaves. Ctrl + click adds a clip to the selection or takes it out |
 | Delete · Shift + Delete | Delete · delete closing the gap (ripple delete) |
 | Q / W | Trim the start / end of the clip to the cursor, closing the gap |
 | Alt + ← / → | Move the clip 1 frame (Alt + Shift: 5) |

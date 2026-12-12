@@ -15,6 +15,7 @@ import { remotionPanel, type RemotionPanel } from "./ui/remotion-panel.js";
 import { h } from "./ui/dom.js";
 import { inlineIcon } from "./ui/icons.js";
 import { getLocale, LOCALES, t, tn } from "../../src/i18n/index.js";
+import { secretField } from "./ui/secret-field.js";
 
 type StepId = "welcome" | "assistentes" | "transcricao" | "desempenho" | "preferencias" | "animacoes" | "pronto";
 const STEPS: StepId[] = ["welcome", "assistentes", "transcricao", "desempenho", "preferencias", "animacoes", "pronto"];
@@ -172,7 +173,9 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
           status((e as Error).message, "error");
         }
       };
-      input.onkeydown = (e) => e.key === "Enter" && void add();
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") void add();
+      });
       const fromEnv = settings.elevenLabsEnv && !keys.some((k) => k.label === "ELEVENLABS_API_KEY" || k.label === "variável ELEVENLABS_API_KEY");
       box.replaceChildren(
         h("h3", {}, t("onboarding.elTitle")),
@@ -203,7 +206,7 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
               ),
             )
           : h("span", {}),
-        h("div", { class: "ob-field" }, input, h("button", { class: "btn primary", onclick: () => void add() }, keys.length ? t("onboarding.addAnother") : t("onboarding.keep"))),
+        h("div", { class: "ob-field" }, secretField(input), h("button", { class: "btn primary", onclick: () => void add() }, keys.length ? t("onboarding.addAnother") : t("onboarding.keep"))),
         h(
           "p",
           { class: "ob-hint" },

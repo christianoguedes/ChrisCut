@@ -474,7 +474,7 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     const firstRows = await dlg.locator(".sc-row").count();
     expect(firstRows).toBe(8); // Playback
     await dlg.locator(".sc-cat").nth(3).click(); // Editing
-    expect(await dlg.locator(".sc-row").count()).toBe(11);
+    expect(await dlg.locator(".sc-row").count()).toBe(13);
     // Typing a letter goes to the search, across every category.
     await dlg.locator(".sc-cat.on").focus();
     await page.keyboard.type("undo");

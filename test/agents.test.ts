@@ -400,6 +400,14 @@ describe("first-run setup (onboarding)", () => {
       expect(settings.value.agentAuth).toBe("apiKey");
       await page.click("#next");
       await page.waitForSelector(".ob-box h3");
+      // The ElevenLabs key field takes typing key by key (and Ctrl+V); the eye shows what was typed.
+      await page.click(".ob-field .secret-input");
+      await page.keyboard.type("sk_abc");
+      expect(await page.inputValue(".ob-field .secret-input")).toBe("sk_abc");
+      expect(await page.getAttribute(".ob-field .secret-input", "type")).toBe("password");
+      await page.click('.ob-field [data-act="reveal"]');
+      expect(await page.getAttribute(".ob-field .secret-input", "type")).toBe("text");
+      await page.fill(".ob-field .secret-input", "");
       await page.click("#next");
       await page.click("#next");
       await page.click("#next");

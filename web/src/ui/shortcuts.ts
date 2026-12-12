@@ -55,6 +55,8 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["Alt + ← / →", t("shortcuts.nudge")],
       ["Ctrl + C / X / V", t("shortcuts.clipboard")],
       ["Ctrl + Shift + D", t("shortcuts.duplicate")],
+      ["Ctrl + A", t("shortcuts.selectAll")],
+      [t("shortcuts.keyCtrlClick"), t("shortcuts.groupToggle")],
       ["Ctrl + Z", t("shortcuts.undo")],
       ["Ctrl + Shift + Z / Ctrl + Y", t("shortcuts.redo")],
     ],

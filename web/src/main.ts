@@ -347,19 +347,37 @@ function updateSaveState(): void {
 }
 
 let messageOwner = "";
+let messageTimer = 0;
+/**
+ * The message over the preview. Information goes away by itself (warnings a little later,
+ * errors stay until clicked); the pointer over it holds it. Its ✕ (or a click) closes it.
+ */
 function showMessage(text: string, kind: "error" | "warn" | "info" = "error", action?: HTMLElement): void {
   const m = $("message");
+  clearTimeout(messageTimer);
   m.hidden = !text;
-  m.textContent = text;
+  m.replaceChildren(h("span", { class: "message-text" }, text), h("span", { class: "message-x", "aria-label": t("common.close") }, inlineIcon("close", 12)));
   if (action) m.append(h("div", { class: "message-action" }, action));
   m.className = `message ${kind}`;
   messageOwner = kind === "error" ? "user" : "auto";
+  if (text && !action && kind !== "error") armMessageTimer(kind === "info" ? 5000 : 10000);
+}
+function armMessageTimer(ms: number): void {
+  clearTimeout(messageTimer);
+  messageTimer = window.setTimeout(() => {
+    if ($("message").matches(":hover")) armMessageTimer(1500);
+    else $("message").hidden = true;
+  }, ms);
 }
 function hideMessage(owner: "auto" | "user"): void {
   if (owner === "auto" && messageOwner === "user") return;
+  clearTimeout(messageTimer);
   $("message").hidden = true;
 }
-$("message").onclick = () => hideMessage("user");
+$("message").onclick = (e) => {
+  // A button of its own (e.g. "Update") does its job; anywhere else closes it.
+  if (!(e.target as HTMLElement).closest(".message-action")) hideMessage("user");
+};
 
 // ---------- engine → views ----------
 
@@ -525,7 +543,10 @@ window.addEventListener("keydown", (e) => {
     else if (k === "y" || (k === "z" && e.shiftKey)) store.redo();
     else if (code === "KeyK") timeline.splitAtPlayhead(e.shiftKey);
     else if (code === "KeyD" && e.shiftKey) timeline.duplicateSelected();
-    else if (code === "KeyD") timeline.applyDefaultDissolve();
+    else if (code === "KeyD") {
+      if (!timeline.applyDefaultDissolve()) showMessage(t("timeline.noDissolve"), "info");
+    }
+    else if (code === "KeyA") timeline.selectAll();
     else if (code === "KeyC") timeline.copySelected();
     else if (code === "KeyX" && e.shiftKey) {
       store.setView({ in: undefined, out: undefined });
@@ -578,7 +599,7 @@ window.addEventListener("keydown", (e) => {
   } else if (e.key === "Escape") {
     handles.cancelPick();
     if (timeline.currentTool !== "select") timeline.setTool("select");
-    else store.select(null);
+    else if (!timeline.clearGroup()) store.select(null);
   } else return;
   e.preventDefault();
 });

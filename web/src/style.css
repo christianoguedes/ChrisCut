@@ -238,11 +238,14 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .overlay { position: absolute; inset: 0; overflow: visible; line-height: normal; }
 .overlay > .subtitle-layer { overflow: hidden; }
 .message {
-  position: absolute; inset: auto 16px 16px 16px; padding: 10px 12px; border-radius: 6px; cursor: pointer;
-  background: #3a1d1d; border: 1px solid #6b2a2a; white-space: pre-wrap; line-height: 1.4; z-index: 10;
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: min(520px, calc(100% - 32px));
+  padding: 8px 30px 8px 12px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
+  background: #3a1d1dee; border: 1px solid #6b2a2a; white-space: pre-wrap; line-height: 1.4; z-index: 10; box-shadow: 0 6px 20px #0007;
 }
-.message.warn { background: #3a321d; border-color: #6b5a2a; }
-.message.info { background: #1d2a3a; border-color: #2a4a6b; }
+.message-x { position: absolute; top: 7px; right: 8px; opacity: .6; }
+.message:hover .message-x { opacity: 1; }
+.message.warn { background: #3a321dee; border-color: #6b5a2a; }
+.message.info { background: #1d2a3aee; border-color: #2a4a6b; }
 .message-action { margin-top: 8px; }
 .update-app { display: inline-block; text-decoration: none; }
 .update-required p { margin: 0 0 8px; white-space: pre-wrap; }
@@ -833,7 +836,7 @@ dialog.about input[type=search] { width: 100%; }
 .set-eleven-key .err, .set-eleven-result.err { color: #ff8a80; }
 .set-eleven-result { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .set-eleven-result.ok { color: #7fd38a; }
-.set-eleven-add input[type=password] { flex: 2; }
+.set-eleven-add .secret { flex: 2; }
 .set-eleven-add .set-eleven-label { flex: 1; }
 
 /* ---------- transcription screen ---------- */
@@ -1372,7 +1375,8 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .ag-actions .btn { display: inline-flex; align-items: center; gap: 5px; }
 .ag-actions .ag-remove { margin-left: auto; color: var(--muted); }
 .ag-key { display: flex; gap: 6px; align-items: center; margin-top: 2px; }
-.ag-key input { flex: 1; max-width: 340px; }
+.ag-key .secret { flex: 1; max-width: 340px; }
+.ag-key input { flex: 1; }
 .ag-hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
 .ag-hint a, .ag-found a { color: var(--accent); text-decoration: none; }
 .ag-error { margin: 0; font-size: 12px; color: #ff8a80; }
@@ -1429,7 +1433,7 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .rm-opt span { display: flex; flex-direction: column; gap: 3px; }
 .rm-opt b { font-size: 12.5px; }
 .rm-opt small { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
-.rm-key { max-width: 360px; }
+.secret:has(> .rm-key) { max-width: 360px; }
 .rm-accept-row { display: flex; gap: 8px; align-items: center; font-size: 12px; color: #c9ced6; }
 .rm-accept-row input { accent-color: var(--accent); }
 .rm-actions { display: flex; gap: 8px; align-items: center; }
@@ -1581,3 +1585,11 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .rd-adv-f { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--muted); }
 .rd-adv-f select { width: 100%; }
 .rd-adv-f:has(select:disabled) { opacity: .5; }
+
+/* secret fields (API keys): paste and show buttons inside the field */
+.secret { position: relative; display: inline-flex; flex: 1 1 auto; min-width: 0; }
+.secret[hidden] { display: none; }
+.secret > .secret-input { flex: 1 1 auto; min-width: 0; width: 100%; padding-right: 58px; }
+.secret-btns { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: flex; gap: 1px; }
+.secret-btns .ib.secret-btn { width: 24px; height: 24px; padding: 0; }
+.secret-btns .ib.secret-btn svg { width: 14px; height: 14px; }

@@ -21,7 +21,7 @@
 import { htmlInCanvasForm } from "../engine/live-layer.js";
 import { waveformElement } from "./waveform.js";
 import {
-  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteSubtitle, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
+  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, edgesNear, keyframeTimes, lengthOf, moveClip,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
   trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
 } from "../../../src/core/edit.js";
@@ -64,6 +64,7 @@ type Drag =
   | { kind: "sub"; index: number; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; end0: number }
   | { kind: "trans"; clipId: string; side: Side; base: Project; anchor: number; dissolve: boolean }
   | { kind: "fade"; clipId: string; side: Side; base: Project; anchor: number }
+  | { kind: "group"; base: Project; x0: number; t0: number }
   | { kind: "scrub" };
 
 /** Zoom bar drag: move the thumb, or one of its ends (zoom keeping the other end). */
@@ -85,6 +86,9 @@ export class TimelineView {
   /** Height of the track lanes (px): taller lanes show the sound wave bigger. */
   private laneH = LANE_HEIGHTS.includes(Number(localStorage.getItem("chrisCut.laneHeight"))) ? Number(localStorage.getItem("chrisCut.laneHeight")) : LANE_HEIGHTS[1];
   private drag: Drag | null = null;
+  /** Several clips / subtitles selected together (Ctrl+A, Ctrl+click): moved and deleted as one. */
+  private groupClips = new Set<string>();
+  private groupSubs = new Set<number>();
   private tool: Tool = "select";
   private clipboard: Clip | null = null;
   private zoombar = div("tl-zoom");
@@ -283,7 +287,50 @@ export class TimelineView {
     ]);
   }
 
+  /** True when a group (Ctrl+A / Ctrl+click) is selected. */
+  get hasGroup(): boolean {
+    return this.groupClips.size + this.groupSubs.size > 1;
+  }
+
+  /** Ctrl+A: every clip on unlocked tracks and every subtitle not tied to a clip. */
+  selectAll(): void {
+    const p = this.store.project;
+    const locked = new Set(p.tracks.filter((tr) => tr.locked).map((tr) => tr.id));
+    this.groupClips = new Set(p.clips.filter((c) => !locked.has(c.track)).map((c) => c.id));
+    this.groupSubs = new Set(p.subtitles.items.flatMap((it, i) => (it.clip ? [] : [i])));
+    this.store.select(null);
+    this.render();
+  }
+
+  clearGroup(): boolean {
+    if (!this.groupClips.size && !this.groupSubs.size) return false;
+    this.groupClips.clear();
+    this.groupSubs.clear();
+    this.render();
+    return true;
+  }
+
+  /** Ctrl+click: adds or takes out a clip / subtitle (the one selected before joins the group). */
+  private toggleInGroup(kind: "clip" | "sub", id: string | number): void {
+    const s = this.store.selection;
+    if (s?.kind === "clip") this.groupClips.add(s.id);
+    if (s?.kind === "subtitle") this.groupSubs.add(s.index);
+    const set = (kind === "clip" ? this.groupClips : this.groupSubs) as Set<string | number>;
+    if (set.has(id)) set.delete(id);
+    else set.add(id);
+    this.store.select(null);
+    this.render();
+  }
+
   deleteSelected(): void {
+    if (this.groupClips.size || this.groupSubs.size) {
+      this.store.apply(deleteGroup(this.store.project, [...this.groupClips], [...this.groupSubs]));
+      this.groupClips.clear();
+      this.groupSubs.clear();
+      this.store.select(null);
+      this.render();
+      return;
+    }
     const s = this.store.selection;
     if (s?.kind === "clip") this.store.apply(deleteClip(this.store.project, s.id));
     else if (s?.kind === "subtitle") this.store.apply(deleteSubtitle(this.store.project, s.index));
@@ -346,24 +393,26 @@ export class TimelineView {
    * both edges (start and end) of the selected clip; with nothing selected,
    * on the edit point under the playhead.
    */
-  applyDefaultDissolve(): void {
+  /** Ctrl+D: a dissolve on the selected clip (both ends) or on the cut nearest the playhead. False: nowhere to put it. */
+  applyDefaultDissolve(): boolean {
     const p = this.store.project;
     const tt = this.env.time();
     const s = this.store.selection;
     if (s?.kind === "clip") {
-      if (!p.clips.some((c) => c.id === s.id)) return;
+      if (!p.clips.some((c) => c.id === s.id)) return false;
       let next = applyDissolve(p, this.store.media, s.id, "in").project;
       next = applyDissolve(next, this.store.media, s.id, "out").project;
-      this.store.apply(next);
-      return;
+      return this.store.apply(next);
     }
     const edges = edgesNear(p, this.store.media, tt, Math.max(0.25, 12 / this.pps));
     // Prefer the top track, and the incoming clip of a cut.
     edges.sort((a, b) => a.distance - b.distance || trackOf(p, b.clipId) - trackOf(p, a.clipId) || (a.side === "in" ? -1 : 1));
     const target = edges[0];
-    if (!target) return;
+    if (!target) return false;
     const r = applyDissolve(p, this.store.media, target.clipId, target.side);
-    if (this.store.apply(r.project)) this.store.select({ kind: "transition", clipId: r.clipId, side: r.side });
+    if (!this.store.apply(r.project)) return false;
+    this.store.select({ kind: "transition", clipId: r.clipId, side: r.side });
+    return true;
   }
 
   /** ↑ / ↓: playhead to the previous / next edit point (clip edges). */
@@ -550,7 +599,7 @@ export class TimelineView {
     lane.dataset.lane = "subs";
     const sel = this.store.selection;
     p.subtitles.items.forEach((s, i) => {
-      const b = div(`tl-clip tl-sub${sel?.kind === "subtitle" && sel.index === i ? " sel" : ""}${s.clip && sel?.kind === "clip" && sel.id === s.clip ? " sel-linked" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
+      const b = div(`tl-clip tl-sub${(sel?.kind === "subtitle" && sel.index === i) || this.groupSubs.has(i) ? " sel" : ""}${s.clip && sel?.kind === "clip" && sel.id === s.clip ? " sel-linked" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
       b.dataset.sub = String(i);
       place(b, s.start, s.end, this.pps);
       b.title = t("timeline.captionTip", { text: s.text, from: fmtRuler(s.start, 0.1), to: fmtRuler(s.end, 0.1) });
@@ -579,7 +628,7 @@ export class TimelineView {
           len = 1;
         }
         const b = div(
-          `tl-clip tl-${kind}${c.chromaKey?.enabled ? " tl-chroma" : ""}${sel?.kind === "clip" && sel.id === c.id ? " sel" : ""}${sel?.kind === "subtitle" && p.subtitles.items[sel.index]?.clip === c.id ? " sel-linked" : ""}${!this.store.media[c.asset] ? " missing" : ""}`,
+          `tl-clip tl-${kind}${c.chromaKey?.enabled ? " tl-chroma" : ""}${(sel?.kind === "clip" && sel.id === c.id) || this.groupClips.has(c.id) ? " sel" : ""}${sel?.kind === "subtitle" && p.subtitles.items[sel.index]?.clip === c.id ? " sel-linked" : ""}${!this.store.media[c.asset] ? " missing" : ""}`,
         );
         b.dataset.clip = c.id;
         place(b, c.start, c.start + len, this.pps);
@@ -938,6 +987,29 @@ export class TimelineView {
       return "move";
     };
 
+    const toggle = e.ctrlKey || e.metaKey;
+    if ((clipEl || subEl) && toggle) {
+      if (clipEl) this.toggleInGroup("clip", clipEl.dataset.clip!);
+      else this.toggleInGroup("sub", Number(subEl!.dataset.sub));
+      e.preventDefault();
+      return;
+    }
+    // A member of the group: drag the whole group.
+    if ((clipEl && this.groupClips.has(clipEl.dataset.clip!)) || (subEl && this.groupSubs.has(Number(subEl.dataset.sub)))) {
+      // Undo / edits since the group was made may have removed members.
+      for (const id of this.groupClips) if (!p.clips.some((c) => c.id === id)) this.groupClips.delete(id);
+      for (const i of this.groupSubs) if (!p.subtitles.items[i]) this.groupSubs.delete(i);
+      if (this.hasGroup) {
+        this.drag = { kind: "group", base: p, x0: e.clientX, t0: this.timeAt(e.clientX) };
+        this.content.setPointerCapture(e.pointerId);
+        e.preventDefault();
+        return;
+      }
+    }
+    if (this.groupClips.size || this.groupSubs.size) {
+      this.groupClips.clear();
+      this.groupSubs.clear();
+    }
     if (clipEl) {
       // Measure before select(): selecting re-renders the timeline and detaches clipEl.
       const m = mode(clipEl);
@@ -998,6 +1070,11 @@ export class TimelineView {
       const fps = d.base.format.fps;
       const dur = Math.max(1 / fps, Math.round((d.dissolve ? dist * 2 : dist) * fps) / fps);
       this.store.transient(setTransition(d.base, d.clipId, d.side, dur));
+      return;
+    }
+    if (d.kind === "group") {
+      if (Math.abs(e.clientX - d.x0) < 3) return;
+      this.store.transient(moveGroup(d.base, [...this.groupClips], [...this.groupSubs], this.timeAt(e.clientX) - d.t0));
       return;
     }
     if (Math.abs(e.clientX - d.x0) < 3 && d.mode === "move" && d.kind === "clip" && this.laneAt(e.clientY) === null) return;

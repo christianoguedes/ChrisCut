@@ -15,6 +15,7 @@ import { api } from "../api.js";
 import { h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
 import { t } from "../../../src/i18n/index.js";
+import { secretField } from "./secret-field.js";
 
 export interface AgentsPanelOptions {
   message(text: string, kind?: "error" | "warn" | "info" | "ok"): void;
@@ -290,12 +291,14 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
           keyOpen.delete(a.id);
           input.blur();
         }, t("agents.keySaved"));
-      input.onkeydown = (e) => e.key === "Enter" && save();
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") save();
+      });
       extra.push(
         h(
           "div",
           { class: "ag-key" },
-          input,
+          secretField(input),
           h("button", { class: "btn primary sm", onclick: save }, t("common.save")),
           saved ? h("button", { class: "btn sm", onclick: () => void act(() => api.agentKey(keyInfo.provider, null), t("agents.keyRemoved")) }, t("agents.removeKey")) : null,
         ),

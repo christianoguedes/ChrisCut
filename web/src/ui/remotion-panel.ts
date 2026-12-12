@@ -11,6 +11,7 @@ import { api } from "../api.js";
 import { h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
 import { t } from "../../../src/i18n/index.js";
+import { secretField } from "./secret-field.js";
 
 export const REMOTION_LICENSE_URL = "https://www.remotion.dev/license";
 
@@ -46,10 +47,11 @@ export function remotionPanel(message: (text: string, kind?: "ok" | "error") => 
   const state = h("div", { class: "rm-state" });
   const bar = h("div", { class: "rm-bar" }, h("i", {}));
 
+  const keyField = secretField(key);
   const choice = (): "free" | "company" | null => (el.querySelector<HTMLInputElement>('input[name="rm-license"]:checked')?.value as "free" | "company" | undefined) ?? null;
   const syncForm = () => {
     const c = choice();
-    key.hidden = c !== "company";
+    keyField.hidden = c !== "company";
     const ready = !!c && (c === "free" || key.value.trim().length > 0) && accept.checked;
     install.disabled = busy || !ready;
     saveLicense.disabled = busy || !c || (c === "company" && !key.value.trim());
@@ -136,7 +138,7 @@ export function remotionPanel(message: (text: string, kind?: "ok" | "error") => 
     bar,
     h("p", { class: "hint" }, t("remotion.lead")),
     h("div", { class: "rm-opts" }, free, company),
-    key,
+    keyField,
     acceptRow,
     h("div", { class: "rm-actions" }, install, saveLicense, remove),
   );

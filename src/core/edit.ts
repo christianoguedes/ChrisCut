@@ -183,6 +183,35 @@ export function splitClip(p: Project, sources: Sources, id: string, tt: number):
   return { project: next, newId: right.id };
 }
 
+/**
+ * Several clips and subtitles moved together by `delta` seconds (a group selected with
+ * Ctrl+A or Ctrl+click). The group never goes before 0: the delta is clamped as a whole,
+ * so the gaps between its members stay the same.
+ */
+export function moveGroup(p: Project, clipIds: string[], subIndexes: number[], delta: number): Project {
+  const fps = p.format.fps;
+  const starts = [...clipIds.map((id) => findClip(p, id).start), ...subIndexes.map((i) => p.subtitles.items[i]!.start)];
+  if (!starts.length) return p;
+  const d = snapFrame(Math.max(delta, -Math.min(...starts)), fps);
+  let next = clone(p);
+  for (const id of clipIds) {
+    const c = findClip(next, id);
+    c.start = snapFrame(Math.max(0, c.start + d), fps);
+  }
+  for (const i of subIndexes) next = moveSubtitle(next, i, next.subtitles.items[i]!.start + d);
+  return next;
+}
+
+/** Deletes several clips and subtitles at once (one undo step). */
+export function deleteGroup(p: Project, clipIds: string[], subIndexes: number[]): Project {
+  const next = clone(p);
+  const ids = new Set(clipIds);
+  const subs = new Set(subIndexes);
+  next.clips = next.clips.filter((c) => !ids.has(c.id));
+  next.subtitles.items = next.subtitles.items.filter((_, i) => !subs.has(i));
+  return next;
+}
+
 export function deleteClip(p: Project, id: string): Project {
   const next = clone(p);
   next.clips = next.clips.filter((c) => c.id !== id);

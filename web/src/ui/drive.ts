@@ -24,6 +24,7 @@ import { fmtBytes, h } from "./dom.js";
 import { PROJECT_TOO_NEW, updateRequiredView } from "./update-required.js";
 import { pickFolder } from "./filebrowser.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
+import { secretField } from "./secret-field.js";
 
 const CONSOLE_HELP = "https://console.cloud.google.com/apis/credentials";
 
@@ -225,8 +226,8 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
       t("drive.lead2"),
     ),
     row(t("drive.clientId"), clientId),
-    row(t("drive.clientSecretLabel"), secret),
-    row(t("drive.pickerKeyLabel"), pickerKey),
+    row(t("drive.clientSecretLabel"), secretField(secret)),
+    row(t("drive.pickerKeyLabel"), secretField(pickerKey)),
     row(t("drive.projectNumberLabel"), appId, save),
     source,
     acct,

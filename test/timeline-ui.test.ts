@@ -6,6 +6,7 @@
  * With UI_SHOTS_DIR set, it also saves screenshots of each feature there.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { t } from "../src/i18n/index.js";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
@@ -164,6 +165,41 @@ describe("Ctrl+D on the selected clip", () => {
     await page.keyboard.press("Control+d");
     expect((await clip("c2")).transitionIn).toMatchObject({ type: "dissolve", duration: 1 });
     expect((await clip("c1")).transitionIn).toBeUndefined();
+  });
+});
+
+describe("group selection", () => {
+  it("Ctrl+A selects every clip: dragging one moves them all, Delete removes them all, Esc leaves", async () => {
+    await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
+    await page.keyboard.press("Control+a");
+    expect(await page.locator(".tl-clip.sel[data-clip]").count()).toBe((await project()).clips.length);
+    const before = Object.fromEntries((await project()).clips.map((c) => [c.id, c.start]));
+    const b = await box('[data-clip="c2"]');
+    const pps = b.width / 2;
+    await drag({ x: b.x + b.width / 2, y: b.y + b.height / 2 }, { x: b.x + b.width / 2 + pps, y: b.y + b.height / 2 });
+    for (const c of (await project()).clips) expect(c.start).toBeCloseTo(before[c.id]! + 1, 1);
+    await page.keyboard.press("Control+z");
+    for (const c of (await project()).clips) expect(c.start).toBeCloseTo(before[c.id]!, 2);
+    // Esc leaves the group; Ctrl+click builds one by hand.
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".tl-clip.sel[data-clip]").count()).toBe(0);
+    await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
+    await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 }, modifiers: ["Control"] });
+    expect(await page.locator(".tl-clip.sel[data-clip]").count()).toBe(2);
+    await page.keyboard.press("Delete");
+    const ids = (await project()).clips.map((c) => c.id);
+    expect(ids).not.toContain("c1");
+    expect(ids).not.toContain("c3");
+    expect(ids).toContain("c2");
+    await page.keyboard.press("Control+z");
+    expect((await project()).clips.map((c) => c.id)).toContain("c1");
+  });
+
+  it("Ctrl+D with nowhere to put a dissolve says how to use it", async () => {
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.chrisCut.seek(0.6));
+    await page.keyboard.press("Control+d");
+    await expect.poll(() => page.textContent("#message")).toBe(t("timeline.noDissolve"));
   });
 });
 

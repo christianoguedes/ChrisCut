@@ -110,6 +110,7 @@
       "assets/**/*",
       "docs/PROJECT-FORMAT.md",
       "build/icon.png",
+      "build/icon.ico",
       "package.json",
       "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
       "!**/node_modules/remotion/**",
@@ -150,7 +151,7 @@
           ]
         }
       ],
-      "icon": "build/icon.png",
+      "icon": "build/icon.ico",
       "artifactName": "ChrisCut-${version}-setup.${ext}",
       "files": [
         "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
@@ -168,6 +169,9 @@
       ],
       "language": "1046",
       "include": "build/installer.nsh",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "ChrisCut",

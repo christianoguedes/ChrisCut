@@ -36,6 +36,8 @@ export default {
   "shortcuts.rippleTrim": { en: "Trim the clip's start / end to the cursor, closing the gap", pt: "Aparar o início / o fim do clipe até o cursor, fechando o buraco", es: "Recortar el inicio / el final del clip hasta el cursor, cerrando el hueco", zh: "将片段的开头 / 结尾修剪到光标处并合拢空隙" },
   "shortcuts.nudge": { en: "Move the clip 1 frame (Alt + Shift: 5 frames)", pt: "Mover o clipe 1 quadro (Alt + Shift: 5 quadros)", es: "Mover el clip 1 fotograma (Alt + Shift: 5 fotogramas)", zh: "将片段移动 1 帧（Alt + Shift：5 帧）" },
   "shortcuts.clipboard": { en: "Copy / cut / paste at the cursor", pt: "Copiar / recortar / colar no cursor", es: "Copiar / cortar / pegar en el cursor", zh: "在光标处复制 / 剪切 / 粘贴" },
+  "shortcuts.selectAll": { en: "Select the whole timeline (move or delete together; Esc leaves)", pt: "Selecionar a timeline inteira (mover ou apagar juntos; Esc sai)", es: "Seleccionar toda la línea de tiempo (mover o borrar juntos; Esc sale)", zh: "选中整条时间线（一起移动或删除；Esc 退出）" },
+  "shortcuts.groupToggle": { en: "Add a clip to the selection, or take it out", pt: "Pôr um clipe na seleção, ou tirar", es: "Añadir un clip a la selección, o quitarlo", zh: "将片段加入或移出选区" },
   "shortcuts.duplicate": { en: "Duplicate the clip", pt: "Duplicar o clipe", es: "Duplicar el clip", zh: "复制片段" },
   "shortcuts.undo": { en: "Undo", pt: "Desfazer", es: "Deshacer", zh: "撤销" },
   "shortcuts.redo": { en: "Redo", pt: "Refazer", es: "Rehacer", zh: "重做" },

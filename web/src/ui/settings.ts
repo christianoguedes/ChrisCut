@@ -20,6 +20,7 @@ import { driveSettingsSection } from "./drive.js";
 import { openAbout } from "./about.js";
 import { remotionPanel } from "./remotion-panel.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
+import { secretField } from "./secret-field.js";
 
 const ELEVEN_HELP = "https://elevenlabs.io/app/settings/api-keys";
 
@@ -242,7 +243,9 @@ export async function openSettings(
       showStatus((e as Error).message, "error");
     }
   };
-  elKey.addEventListener("keydown", (e) => e.key === "Enter" && elAdd.click());
+  elKey.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") elAdd.click();
+  });
   showEleven();
   const elHead = h("h3", { id: "set-transcricao" }, t("settings.elWhat"));
 
@@ -373,7 +376,7 @@ export async function openSettings(
         h("a", { href: ELEVEN_HELP, target: "_blank", rel: "noreferrer" }, "elevenlabs.io"),
         t("settings.transcriptionLead2"),
       ],
-      group(elList, h("div", { class: "set-field set-eleven-add" }, elKey, elLabel, elAdd)),
+      group(elList, h("div", { class: "set-field set-eleven-add" }, secretField(elKey), elLabel, elAdd)),
     ),
     section("remotion", "motion", t("remotion.section"), title(t("remotion.section"), "set-remotion"), [t("remotion.sectionLead")], remotion.el),
     section("drive", "cloudDown", "Google Drive", title("Google Drive", "set-drive"), null, group(driveSettingsSection(showStatus))),

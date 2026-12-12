@@ -5,6 +5,9 @@
 // Both hold PNG data (the ICO gets 256/64/32/16 px copies scaled down here,
 // with Node's zlib only), so no image tools are needed. The generated files
 // are not committed (.gitignore).
+// It also makes the app's Windows icon, build/icon.ico (from build/icon.png, sizes
+// 256 down to 16 px): the .exe, the shortcuts, the taskbar and the installer use it.
+// That one is committed, because electron-builder reads it before this hook runs.
 // Also runs by hand: `node scripts/file-icons.cjs`.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -109,10 +112,10 @@ function encodePng(data, size) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
 }
 
-/** ICO with PNG images of 256, 64, 32 and 16 px (Windows Vista and newer read PNG icons). */
-function ico(png) {
+/** ICO with PNG images (Windows Vista and newer read PNG icons). */
+function ico(png, sizes = [256, 64, 32, 16]) {
   const img = decodePng(png);
-  const images = [256, 64, 32, 16].map((size) => ({ size, png: encodePng(scale(img, size), size) }));
+  const images = sizes.map((size) => ({ size, png: encodePng(scale(img, size), size) }));
   const head = Buffer.alloc(6 + 16 * images.length);
   head.writeUInt16LE(1, 2); // type: icon
   head.writeUInt16LE(images.length, 4);
@@ -150,6 +153,8 @@ function makeFileIcons() {
   if (width !== height || width < 256) throw new Error(`${SRC} must be square, 256 px or more (${width}x${height})`);
   fs.writeFileSync(path.join(BUILD, "file-icon.ico"), ico(png));
   fs.writeFileSync(path.join(BUILD, "file-icon.icns"), icns(png, width));
+  // The app's icon: every size Windows asks for (title bar 16/24, taskbar 32/48, Explorer up to 256).
+  fs.writeFileSync(path.join(BUILD, "icon.ico"), ico(fs.readFileSync(path.join(BUILD, "icon.png")), [256, 128, 64, 48, 40, 32, 24, 20, 16]));
 }
 
 module.exports = async function beforePack() {
@@ -159,5 +164,5 @@ module.exports.makeFileIcons = makeFileIcons;
 
 if (require.main === module) {
   makeFileIcons();
-  console.log("build/file-icon.ico e build/file-icon.icns gerados");
+  console.log("build/file-icon.ico, build/file-icon.icns and build/icon.ico written");
 }

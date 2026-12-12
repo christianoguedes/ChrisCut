@@ -261,7 +261,9 @@ export class TranscriptionScreen {
   private loadChoices(): Choices {
     try {
       const raw = localStorage.getItem(this.storageKey());
-      if (raw) return { ...DEFAULT_CHOICES, ...(JSON.parse(raw) as Partial<Choices>) };
+      // The caption look always starts from the project's (it may have changed on the timeline
+      // since): only what is picked in this visit changes it.
+      if (raw) return { ...DEFAULT_CHOICES, ...(JSON.parse(raw) as Partial<Choices>), style: undefined };
     } catch {
       /* ignore broken entries */
     }
@@ -376,6 +378,13 @@ export class TranscriptionScreen {
     return st;
   }
 
+  /** What this visit changes in the project's caption look. */
+  private stylePatch(): Partial<SubtitleStyle> {
+    const full = this.captionStyle();
+    const base = this.store.project.subtitles.style;
+    return Object.fromEntries(Object.entries(full).filter(([k, v]) => base[k as keyof SubtitleStyle] !== v)) as Partial<SubtitleStyle>;
+  }
+
   private insertArgs() {
     const b = this.bundle!;
     return {
@@ -385,7 +394,8 @@ export class TranscriptionScreen {
       cuts: this.cuts(),
       options: this.options(),
       captions: this.choices.captions,
-      style: this.choices.captions ? this.captionStyle() : undefined,
+      // Only what was picked here: the rest of the project's style (e.g. a size set on the timeline) stays.
+      style: this.choices.captions ? this.stylePatch() : undefined,
     };
   }
 
