@@ -1,7 +1,7 @@
 import type { Msgs } from "./types.js";
 
 export default {
-  "start.sub": { en: "Video editor with a light preview, full-quality render and Claude by your side.", pt: "Editor de vídeo com preview leve, render em qualidade máxima e o Claude junto.", es: "Editor de video con vista previa ligera, render en máxima calidad y Claude a tu lado.", zh: "视频编辑器：轻量预览、最高质量渲染，还有 Claude 相伴。" },
+  "start.sub": { en: "Edit with AI: the assistant of your choice cuts, captions and creates animations with you.", pt: "Edite com IA: o assistente da sua escolha corta, legenda e cria animações com você.", es: "Edita con IA: el asistente que elijas corta, subtitula y crea animaciones contigo.", zh: "用 AI 剪辑：你选择的助手与你一起剪辑、加字幕、制作动画。" },
   "start.new": { en: "New project", pt: "Novo projeto", es: "Nuevo proyecto", zh: "新建项目" },
   "start.newHint": { en: "Creates a folder with the project's name, where everything about it stays", pt: "Cria uma pasta com o nome do projeto, onde fica tudo dele", es: "Crea una carpeta con el nombre del proyecto, donde queda todo", zh: "创建一个以项目命名的文件夹，项目的所有内容都放在里面" },
   "start.open": { en: "Open project…", pt: "Abrir projeto…", es: "Abrir proyecto…", zh: "打开项目…" },
@@ -26,7 +26,7 @@ export default {
   "start.npNeedName": { en: "Give the project a name.", pt: "Dê um nome ao projeto.", es: "Ponle un nombre al proyecto.", zh: "请为项目命名。" },
   "start.npNeedFolder": { en: "Choose where to save it.", pt: "Escolha onde salvar.", es: "Elige dónde guardarlo.", zh: "请选择保存位置。" },
   "start.npExists": { en: "There is already a project called “{name}” in this folder.", pt: "Já existe um projeto chamado “{name}” nessa pasta.", es: "Ya hay un proyecto llamado “{name}” en esta carpeta.", zh: "此文件夹中已有名为“{name}”的项目。" },
-  "start.npOpenExisting": { en: "Open it", pt: "Abrir ele", es: "Abrirlo", zh: "打开它" },
+  "start.npOpenExisting": { en: "Open it", pt: "Abrir", es: "Abrirlo", zh: "打开它" },
   "start.fmt916": { en: "Vertical 9:16 · Reels, Stories, TikTok", pt: "Vertical 9:16 · Reels, Stories, TikTok", es: "Vertical 9:16 · Reels, Stories, TikTok", zh: "竖屏 9:16 · Reels、Stories、TikTok" },
   "start.fmt45": { en: "Portrait 4:5 · Instagram feed", pt: "Retrato 4:5 · feed do Instagram", es: "Retrato 4:5 · feed de Instagram", zh: "竖版 4:5 · Instagram 动态" },
   "start.fmt11": { en: "Square 1:1 · feed", pt: "Quadrado 1:1 · feed", es: "Cuadrado 1:1 · feed", zh: "方形 1:1 · 动态" },

@@ -330,7 +330,10 @@ function updateHeader(): void {
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
   const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.map((id) => (store.snapshot.mediaErrors?.[id] ? `${id} (${store.snapshot.mediaErrors[id]})` : id)).join(", ") }) : ""].filter(Boolean);
   if (problems.length) showMessage(problems.join("\n"), "error", fileError && fileErrorCode === PROJECT_TOO_NEW ? updateButton() : undefined);
-  else if (engine.timeline?.warnings.length) showMessage(engine.timeline.warnings.join("\n"), "warn");
+  // An empty project is not a problem in the editor (the media panel already says what to do).
+  const warnings = engine.timeline?.warnings.filter((w) => w !== t("timelineCore.emptyProject")) ?? [];
+  if (problems.length) return;
+  if (warnings.length) showMessage(warnings.join("\n"), "warn");
   else hideMessage("auto");
 }
 
