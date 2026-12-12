@@ -23,7 +23,7 @@ import { ducking, speaks, type Span } from "../core/ducking.js";
 import { speechOf } from "../core/speech.js";
 import type { ResolvedClip } from "../core/timeline.js";
 import { findVoiceFile, makeVoiceFile, voiceRange, voiceTagFor, type VoiceFile } from "../core/voice.js";
-import { cutoutRange, cutoutTagFor, findCutoutFile, makeCutoutFile, type CutoutFile } from "../core/cutout.js";
+import { cutoutImageTagFor, cutoutRange, cutoutTagFor, findCutoutFile, findCutoutImage, makeCutoutFile, makeCutoutImage, type CutoutFile } from "../core/cutout.js";
 
 
 export interface RenderOptions {
@@ -64,6 +64,8 @@ export interface RenderOptions {
    * server's, which shares its jobs). Default: the cached one, or one made here.
    */
   cutoutFile?: (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal) => Promise<CutoutFile>;
+  /** "Remove background" on a photo: its cut-out PNG (the server's). Default: the cached one, or one made here. */
+  cutoutImage?: (info: MediaInfo, signal?: AbortSignal) => Promise<string>;
 }
 
 export interface RenderResult {
@@ -141,13 +143,20 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   // "Remove background": the mask of the visible video clips in the rendered part, and the size of
   // the picture it goes on (the original, or the proxy in drafts).
   const cutoutInputs = new Map<string, { file: string; start: number; width: number; height: number }>();
+  const cutoutImages = new Map<string, string>();
   {
     const R0 = Math.max(0, opts.range?.start ?? 0);
     const R1 = Math.min(timeline.duration, opts.range?.end ?? timeline.duration);
     const sizes = new Map<string, { width: number; height: number }>();
     for (const c of timeline.clips) {
       const info = media.get(c.asset.id);
-      if (!c.clip.cutout || !c.visible || info?.kind !== "video" || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
+      if (!c.clip.cutout || !c.visible || !info || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
+      if (info.kind === "image") {
+        opts.onProgress?.(0, t("renderSrv.stageCutout"));
+        cutoutImages.set(c.clip.id, await (opts.cutoutImage ?? defaultCutoutImage(lp.dir))(info, opts.signal));
+        continue;
+      }
+      if (info.kind !== "video") continue;
       opts.onProgress?.(0, t("renderSrv.stageCutout"));
       const m = await (opts.cutoutFile ?? defaultCutoutFile(lp.dir))(c, info, opts.signal);
       const file = inputs.get(c.asset.id) ?? info.path;
@@ -215,6 +224,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
       captionsVideo,
       voiceInput: (clipId) => voiceInputs.get(clipId),
       cutoutInput: (clipId) => cutoutInputs.get(clipId),
+      cutoutImage: (clipId) => cutoutImages.get(clipId),
       speech: (id) => speech.get(id),
       soundInput: (id, i) => {
         const s = media.get(id)?.sounds?.[i];
@@ -279,6 +289,13 @@ function defaultCutoutFile(dir: string) {
     const tag = cutoutTagFor(info);
     const range = cutoutRange(c.srcIn, c.duration * c.speed, info.duration);
     return (await findCutoutFile(dir, tag, range)) ?? (await makeCutoutFile(dir, info, tag, range, { signal, gpu: getAcceleration() === "gpu" }));
+  };
+}
+
+function defaultCutoutImage(dir: string) {
+  return async (info: MediaInfo, signal?: AbortSignal): Promise<string> => {
+    const tag = cutoutImageTagFor(info);
+    return findCutoutImage(dir, tag) ?? (await makeCutoutImage(dir, info, tag, { signal, gpu: getAcceleration() === "gpu" }));
   };
 }
 

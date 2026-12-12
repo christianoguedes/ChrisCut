@@ -59,6 +59,8 @@ export interface PlanOptions {
    * clip's input: the original, or the proxy in drafts). Used as its alpha.
    */
   cutoutInput?: (clipId: string) => { file: string; start: number; width: number; height: number } | undefined;
+  /** "Remove background" on a photo: its cut-out PNG (same size, the mask as alpha), drawn instead of the photo (not under the backdrop). */
+  cutoutImage?: (clipId: string) => string | undefined;
   /** Automatic ducking: where people speak in each asset (source seconds); clips with `audio.duck` go down under it. */
   speech?: (assetId: string) => TimeSpan[] | undefined;
   /** H.264 encoder (default libx264; a graphics card's, see core/gpu.ts). ProRes ignores it. */
@@ -117,8 +119,8 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   graph.push(`color=c=${ffColor(project.format.background)}:s=${W}x${H}:r=${f(fps)}:d=${f(D)},format=yuv420p,setsar=1[base]`);
   let last = "base";
 
-  const addInput = (c: ResolvedClip, sp: Span): number => {
-    const file = opts.inputFor(c.asset.id, c.clip.id);
+  const addInput = (c: ResolvedClip, sp: Span, picture = false): number => {
+    const file = (picture && c.source.kind === "image" && opts.cutoutImage?.(c.clip.id)) || opts.inputFor(c.asset.id, c.clip.id);
     if (c.source.kind === "image") {
       inputs.push("-loop", "1", "-framerate", f(fps), "-t", f(sp.take), "-i", file);
     } else {
@@ -139,7 +141,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     const to = Math.min(c.end, R0 + D);
     if (to - from < 1e-6) continue;
     const sp: Span = { skip: from - c.start, take: to - from, at: from - R0 };
-    const n = addInput(c, sp);
+    const n = addInput(c, sp, true);
 
     if (c.visible && c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
       // Blurred copy filling the frame, just under the clip (its own input: a filter input is used once).

@@ -516,7 +516,7 @@ export function setClipVoice(p: Project, id: string, voice: Clip["audio"]["voice
   return next;
 }
 
-/** Turns "remove background" (AI mask around the person) on or off for a video clip. */
+/** Turns "remove background" (AI mask around the person) on or off for a video or image clip. */
 export function setClipCutout(p: Project, id: string, on: boolean): Project {
   const next = clone(p);
   const c = findClip(next, id);

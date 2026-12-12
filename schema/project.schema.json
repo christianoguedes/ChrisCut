@@ -761,7 +761,7 @@
             }
           },
           "cutout": {
-            "description": "Remove the background around the person (AI mask, video clips only)",
+            "description": "Remove the background around the person (AI mask, video and image clips)",
             "type": "object",
             "properties": {}
           },

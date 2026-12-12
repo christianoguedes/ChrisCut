@@ -136,7 +136,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   "chromaKey": { ... },      // optional
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
-  "cutout": {},              // optional: remove the background around the person (AI mask; video clips only)
+  "cutout": {},              // optional: remove the background around the person (AI mask; video and image clips)
   "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity and volume
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // optional
@@ -252,7 +252,7 @@ Fills the whole frame behind the clip with the same picture, scaled to cover the
 "cutout": {}
 ```
 
-Removes the background around the people in a video clip, without a green screen: a small AI model (MODNet, Apache-2.0, shipped with the app) runs on the computer, offline, and finds the person in every frame; everything else becomes transparent, so the tracks below (or the clip's own `backdrop`, which still shows the whole picture, blurred: a portrait look) show through. Works best with one or a few people in front of the camera. The mask is made once per clip range, in the background, and cached in `.chris-cache/cutout/` (`<file>_<startMs>_<endMs>.mkv`, the mask at the model's size, and `.webm`, the picture with transparency the preview plays); until it is ready the preview plays the clip as it is, and an export waits for it. Trimming inside the range reuses it. The original file is not changed. Video clips only (not images, audio or animations). Works with position, zoom, rotation, crop, keyframes and dissolves.
+Removes the background around the people in a video clip, without a green screen: a small AI model (MODNet, Apache-2.0, shipped with the app) runs on the computer, offline, and finds the person in every frame; everything else becomes transparent, so the tracks below (or the clip's own `backdrop`, which still shows the whole picture, blurred: a portrait look) show through. Works best with one or a few people in front of the camera. The mask is made once per clip range, in the background, and cached in `.chris-cache/cutout/` (`<file>_<startMs>_<endMs>.mkv`, the mask at the model's size, and `.webm`, the picture with transparency the preview plays); until it is ready the preview plays the clip as it is, and an export waits for it. Trimming inside the range reuses it. The original file is not changed. Photos (image clips) work too: the model runs once on the photo (short side 512) and the result is a PNG at the photo's own size and bit depth (16-bit stays 16-bit), its pixels untouched, with the mask scaled up smoothly as its alpha channel (`.chris-cache/cutout/<tag>.png`); the preview and the export show it, and the inspector offers it as a download ("Save PNG without background"). Not for audio or animations. Works with position, zoom, rotation, crop, keyframes and dissolves.
 
 ### `chromaKey`
 
@@ -381,7 +381,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Script tab). |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Script tab). |
 
 ## Full example
 

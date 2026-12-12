@@ -11,6 +11,11 @@
  *   as its alpha (VP9 with transparency, at the proxy's size), which the
  *   preview plays instead of the proxy.
  *
+ * For a still image there is one file, `<tag>.png`: the photo at its own size
+ * with the mask (worked out at a larger size than for video, upscaled
+ * smoothly) as its alpha. Preview and render use it instead of the photo, and
+ * the person can save it.
+ *
  * Each pair covers a part of the source (whole seconds around the clip, with
  * a second to spare on each side, like "Improve voice") and `tag` hashes the
  * file's content key and the model, so any cached pair that covers what a
@@ -27,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "./color.js";
 import { contentKey, hashString } from "./content-key.js";
-import { ffmpegPath, runFfmpeg } from "./ffmpeg.js";
+import { ffmpegPath, runFfmpeg, runFfprobe } from "./ffmpeg.js";
 import type { MediaInfo } from "./probe.js";
 import { CACHE_DIR, getProxyShortSide, proxyFps } from "./proxy.js";
 import { voiceRange, type VoiceRange } from "./voice.js";
@@ -91,10 +96,10 @@ export async function findCutoutFile(projectDir: string, tag: string, need: Cuto
  * hair almost as fine at half the work (a vertical 1080×1920 video is read at
  * 384×672, about 7 frames a second on a 4-core processor alone).
  */
-export function modelSize(width: number, height: number): { width: number; height: number } {
+export function modelSize(width: number, height: number, side = 384): { width: number; height: number } {
   const r32 = (x: number) => Math.max(32, Math.round(x / 32) * 32);
   const short = Math.min(width, height);
-  const s = r32(Math.min(384, short));
+  const s = r32(Math.min(side, short));
   const l = r32((s * Math.max(width, height)) / Math.max(1, short));
   return width >= height ? { width: l, height: s } : { width: s, height: l };
 }
@@ -288,10 +293,104 @@ export async function makeCutoutFile(projectDir: string, info: MediaInfo, tag: s
   }
 }
 
-/** Cached pairs not in `keep` (mask paths), e.g. of clips that no longer remove their background. */
+// ---------------------------------------------------------------------------
+// Still images
+
+/** For a photo the model runs once: at 512, the size MODNet was trained at (finer hair than video's 384). */
+const IMAGE_SIDE = 512;
+const IMAGE_NAME = /^([0-9a-f]+)\.png$/;
+
+/** cutout tag of an image file as it is now. */
+export function cutoutImageTagFor(info: { path: string; size: number; mtimeMs: number }): string {
+  return hashString(`${cutoutTagFor(info)}|image-${IMAGE_SIDE}`);
+}
+
+/** The cached cut-out photo with this tag, or null. */
+export function findCutoutImage(projectDir: string, tag: string): string | null {
+  const file = path.join(cutoutFolder(projectDir), `${tag}.png`);
+  return existsSync(file) ? file : null;
+}
+
+/** Pixel format of the image's first picture (to keep 16-bit photos 16-bit). */
+async function pixelFormat(file: string): Promise<string> {
+  const out = await runFfprobe(["-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", file]).catch(() => "");
+  return out.trim();
+}
+
+/**
+ * Makes the cut-out of a photo: a PNG at the photo's own size and depth, its
+ * colours untouched, with the person's mask as alpha. Returns its path.
+ */
+export async function makeCutoutImage(projectDir: string, info: MediaInfo, tag: string, opts: MakeCutoutOptions = {}): Promise<string> {
+  const dir = cutoutFolder(projectDir);
+  const work = path.join(dir, `work-${process.pid}-${randomUUID().slice(0, 8)}`);
+  await mkdir(work, { recursive: true });
+  const p = (f: number) => opts.onProgress?.(Math.max(0, Math.min(1, f)));
+  const ms = modelSize(info.width, info.height, IMAGE_SIDE);
+  const base = `${work}${path.sep}`;
+  try {
+    const { ort, session: s } = await session(!!opts.gpu);
+    p(0.05);
+    const dec = ffmpegProcess(["-i", info.path, "-frames:v", "1", "-an", "-sn", "-vf", `scale=${ms.width}:${ms.height}:flags=area,format=rgb24`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], opts.signal);
+    const n = ms.width * ms.height;
+    let fr: Buffer | null = null;
+    for await (const f of frames(dec.child.stdout, 3 * n)) {
+      fr ??= Buffer.from(f);
+    }
+    await dec.done;
+    if (!fr) throw new Error(t("cutout.noFrames"));
+    p(0.3);
+    const input = new Float32Array(3 * n);
+    for (let i = 0, j = 0; i < n; i++, j += 3) {
+      input[i] = fr[j] / 127.5 - 1;
+      input[n + i] = fr[j + 1] / 127.5 - 1;
+      input[2 * n + i] = fr[j + 2] / 127.5 - 1;
+    }
+    const out = await s.run({ [s.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, ms.height, ms.width]) });
+    const m = out[s.outputNames[0]].data as Float32Array;
+    const g = Buffer.allocUnsafe(n);
+    for (let i = 0; i < n; i++) g[i] = Math.max(0, Math.min(255, Math.round(m[i] * 255)));
+    p(0.7);
+    const maskTmp = `${base}mask.png`;
+    const enc = ffmpegProcess(["-f", "rawvideo", "-pix_fmt", "gray", "-s", `${ms.width}x${ms.height}`, "-i", "pipe:0", "-frames:v", "1", maskTmp], opts.signal);
+    enc.child.stdin.end(g);
+    await enc.done;
+    // The photo at its own size, with the mask scaled up smoothly as its alpha.
+    // mergeplanes (not alphamerge, which is 8-bit only in ffmpeg 6) puts the
+    // mask in as the fourth plane of planar RGB: the photo's pixels are copied
+    // as they are, 16-bit ones included.
+    const deep = /(48|64|16)(le|be)$/.test(await pixelFormat(info.path));
+    const fmt = deep ? "rgba64be" : "rgba";
+    const rgb = deep ? "gbrp16le" : "gbrp";
+    const pngTmp = `${base}cut.png`;
+    await runFfmpeg(
+      [
+        "-i", info.path, "-i", maskTmp,
+        "-filter_complex",
+        `[0:v]format=${rgb},setsar=1[v];[1:v]scale=${info.width}:${info.height}:flags=bicubic,setsar=1,format=${deep ? "gray16le" : "gray"}[m];` +
+          `[v][m]mergeplanes=map0s=0:map0p=0:map1s=0:map1p=1:map2s=0:map2p=2:map3s=1:map3p=0:format=${deep ? "gbrap16le" : "gbrap"},format=${fmt}[out]`,
+        "-map", "[out]", "-frames:v", "1", "-c:v", "png", "-pix_fmt", fmt,
+        pngTmp,
+      ],
+      { signal: opts.signal },
+    );
+    const file = path.join(dir, `${tag}.png`);
+    await rename(pngTmp, file);
+    p(1);
+    return file;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
+/** Cached pairs (and cut-out photos) not in `keep` (mask or PNG paths), e.g. of clips that no longer remove their background. */
 export async function pruneCutoutFiles(projectDir: string, keep: Set<string>): Promise<void> {
   const dir = cutoutFolder(projectDir);
   for (const n of await readdir(dir).catch(() => [] as string[])) {
+    if (IMAGE_NAME.test(n)) {
+      if (!keep.has(path.join(dir, n))) await rm(path.join(dir, n), { force: true });
+      continue;
+    }
     const m = NAME.exec(n);
     if (!m) continue;
     const matte = path.join(dir, n.replace(/\.webm$/, ".mkv"));

@@ -1102,6 +1102,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       render(snap, {
         voiceFile: (c, info, signal) => voices.ensure(c, info, signal),
         cutoutFile: (c, info, signal) => cutouts.ensure(c, info, signal),
+        cutoutImage: (info, signal) => cutouts.ensureImage(info, signal),
         output: o.output,
         draft: o.draft,
         range: o.range,

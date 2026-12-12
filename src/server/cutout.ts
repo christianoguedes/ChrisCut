@@ -1,6 +1,7 @@
 /**
  * "Remove background" in the editor: keeps, for every video clip with
- * `cutout`, the mask and preview copy of what it plays (src/core/cutout.ts)
+ * `cutout`, the mask and preview copy of what it plays, and for every photo
+ * clip its cut-out PNG (src/core/cutout.ts)
  * and its state, which the project snapshot carries (`cutout`: clip id →
  * ready / working / error).
  *
@@ -10,13 +11,17 @@
  * the clip until `retry()`. The render asks `ensure()`, which waits for the
  * job or makes the files.
  *
- * Preview copies are served at /cutout/<name>.webm (registerCutoutRoutes).
+ * Preview copies are served at /cutout/<name>.webm and cut-out photos at
+ * /cutout/<tag>.png (registerCutoutRoutes).
  */
 import type { Express } from "express";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { getAcceleration } from "../core/gpu.js";
-import { cutoutFolder, cutoutRange, cutoutTagFor, findCutoutFile, makeCutoutFile, pruneCutoutFiles, type CutoutFile, type CutoutRange } from "../core/cutout.js";
+import {
+  cutoutFolder, cutoutImageTagFor, cutoutRange, cutoutTagFor, findCutoutFile, findCutoutImage, makeCutoutFile, makeCutoutImage, pruneCutoutFiles,
+  type CutoutFile, type CutoutRange,
+} from "../core/cutout.js";
 import type { MediaInfo } from "../core/probe.js";
 import { resolveTimeline, type ResolvedClip } from "../core/timeline.js";
 import type { Project } from "../schema/project.js";
@@ -39,20 +44,23 @@ interface Need {
   info: MediaInfo;
   tag: string;
   range: CutoutRange;
+  /** A photo: one cut-out PNG, no range. */
+  image: boolean;
   /** Identifies the work: same tag and range, same files. */
   key: string;
 }
 
-const NAME = /^[0-9a-f]+_\d+_\d+\.webm$/;
+/** What the browser may fetch: preview copies of videos, and cut-out photos. */
+const NAME = /^[0-9a-f]+(_\d+_\d+\.webm|\.png)$/;
 
-/** Clips that can remove their background: video files (not animations, which already have transparency). */
+/** Clips that can remove their background: video files and photos (not animations, which already have transparency). */
 export function canCutout(info: MediaInfo | undefined): info is MediaInfo {
-  return !!info && info.kind === "video" && !info.hyperframes && info.width > 0 && info.height > 0;
+  return !!info && (info.kind === "video" || info.kind === "image") && !info.hyperframes && info.width > 0 && info.height > 0;
 }
 
 export class Cutouts {
   private status = new Map<string, CutoutStatus>();
-  private making = new Map<string, { promise: Promise<CutoutFile>; progress: number }>();
+  private making = new Map<string, { promise: Promise<CutoutFile | string>; progress: number }>();
   private failed = new Map<string, string>();
   private generation = 0;
 
@@ -75,9 +83,14 @@ export class Cutouts {
     for (const c of clips) {
       const info = media.get(c.asset.id);
       if (!c.clip.cutout || !canCutout(info)) continue;
+      if (info.kind === "image") {
+        const tag = cutoutImageTagFor(info);
+        out.push({ clipId: c.clip.id, info, tag, range: { start: 0, end: 0 }, image: true, key: `${tag}_image` });
+        continue;
+      }
       const tag = cutoutTagFor(info);
       const range = cutoutRange(c.srcIn, c.duration * c.speed, info.duration);
-      out.push({ clipId: c.clip.id, info, tag, range, key: `${tag}_${range.start}_${range.end}` });
+      out.push({ clipId: c.clip.id, info, tag, range, image: false, key: `${tag}_${range.start}_${range.end}` });
     }
     return out;
   }
@@ -89,7 +102,15 @@ export class Cutouts {
     const next = new Map<string, CutoutStatus>();
     const keep = new Set<string>();
     for (const n of this.needs()) {
-      const cached = await findCutoutFile(dir, n.tag, n.range);
+      if (n.image) {
+        const png = findCutoutImage(dir, n.tag);
+        if (png) {
+          keep.add(png);
+          next.set(n.clipId, { state: "ready", url: `/cutout/${encodeURIComponent(path.basename(png))}`, start: 0 });
+          continue;
+        }
+      }
+      const cached = n.image ? null : await findCutoutFile(dir, n.tag, n.range);
       if (gen !== this.generation) return;
       if (cached) {
         keep.add(cached.matte);
@@ -109,11 +130,11 @@ export class Cutouts {
     if (!this.making.size && keep.size) await pruneCutoutFiles(dir, keep).catch(() => {});
   }
 
-  private start(n: Need): { promise: Promise<CutoutFile>; progress: number } {
+  private start(n: Need): { promise: Promise<CutoutFile | string>; progress: number } {
     const dir = this.host.dir();
-    let resolve!: (f: CutoutFile) => void;
+    let resolve!: (f: CutoutFile | string) => void;
     let reject!: (e: unknown) => void;
-    const promise = new Promise<CutoutFile>((a, b) => {
+    const promise = new Promise<CutoutFile | string>((a, b) => {
       resolve = a;
       reject = b;
     });
@@ -123,10 +144,10 @@ export class Cutouts {
     // The interface writes "Remove background: <file>" in its language.
     this.host.jobs.add("cutout", path.basename(n.info.path), async ({ progress, signal }) => {
       try {
-        const f = await makeCutoutFile(dir, n.info, n.tag, n.range, {
+        const opts = {
           signal,
           gpu: getAcceleration() === "gpu",
-          onProgress: (p) => {
+          onProgress: (p: number) => {
             entry.progress = p;
             progress(p);
             // The inspector shows the percentage: a new snapshot every 5%.
@@ -139,9 +160,10 @@ export class Cutouts {
               }
             }
           },
-        });
+        };
+        const f = n.image ? await makeCutoutImage(dir, n.info, n.tag, opts) : await makeCutoutFile(dir, n.info, n.tag, n.range, opts);
         resolve(f);
-        return { file: path.basename(f.preview) };
+        return { file: path.basename(typeof f === "string" ? f : f.preview) };
       } catch (e) {
         reject(e);
         if (!signal.aborted) this.failed.set(n.key, (e as Error).message);
@@ -173,8 +195,18 @@ export class Cutouts {
     const cached = await findCutoutFile(this.host.dir(), tag, range);
     if (cached) return cached;
     const running = this.making.get(`${tag}_${range.start}_${range.end}`);
-    if (running) return running.promise;
+    if (running) return running.promise as Promise<CutoutFile>;
     return makeCutoutFile(this.host.dir(), info, tag, range, { signal, gpu: getAcceleration() === "gpu" });
+  }
+
+  /** The cut-out PNG of a photo for the render (waits for the job, or makes it). */
+  async ensureImage(info: MediaInfo, signal?: AbortSignal): Promise<string> {
+    const tag = cutoutImageTagFor(info);
+    const cached = findCutoutImage(this.host.dir(), tag);
+    if (cached) return cached;
+    const running = this.making.get(`${tag}_image`);
+    if (running) return running.promise as Promise<string>;
+    return makeCutoutImage(this.host.dir(), info, tag, { signal, gpu: getAcceleration() === "gpu" });
   }
 }
 

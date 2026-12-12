@@ -4,7 +4,8 @@
  * transparent. The test video has nobody in it (a flat color), so the whole
  * clip disappears and the track below shows through, in the render and in
  * the preview. The way the mask is applied (size, timing) is checked with a
- * hand-made mask (left half kept, right half removed).
+ * hand-made mask (left half kept, right half removed). A photo (16-bit, odd
+ * size) gets one PNG at its own size and depth with its pixels untouched.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
@@ -13,6 +14,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { ffmpegPath, runFfmpeg } from "../src/core/ffmpeg.js";
 import { modelSize } from "../src/core/cutout.js";
+import { readFile } from "node:fs/promises";
 import { loadProject } from "../src/core/project-io.js";
 import { probe } from "../src/core/probe.js";
 import { resolveTimeline } from "../src/core/timeline.js";
@@ -42,17 +44,17 @@ const api = async <T,>(method: string, url: string, body?: unknown): Promise<{ s
 };
 const snap = async () => (await api<ProjectSnapshot>("GET", "/api/project")).json;
 
-async function setCutout(on: boolean): Promise<void> {
+async function setCutout(on: boolean, id = "top"): Promise<void> {
   const p = structuredClone((await snap()).project);
-  const c = p.clips.find((x) => x.id === "top")!;
+  const c = p.clips.find((x) => x.id === id)!;
   if (on) c.cutout = {};
   else delete c.cutout;
   expect((await api("PUT", "/api/project", p)).status).toBe(200);
 }
 
-async function cutoutState(until: (v: CutoutStatus | undefined) => boolean): Promise<CutoutStatus | undefined> {
+async function cutoutState(until: (v: CutoutStatus | undefined) => boolean, id = "top"): Promise<CutoutStatus | undefined> {
   for (let i = 0; i < 1200; i++) {
-    const v = (await snap()).cutout?.top;
+    const v = (await snap()).cutout?.[id];
     if (until(v)) return v;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -81,6 +83,8 @@ beforeAll(async () => {
   await mkdir(path.join(dir, "out"), { recursive: true });
   await runFfmpeg(["-f", "lavfi", "-i", "color=c=0x2050c0:s=320x180:r=30:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path.join(media, "plano.mp4")]);
   await runFfmpeg(["-f", "lavfi", "-i", "color=c=0xd02020:s=320x180:r=30:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path.join(media, "fundo.mp4")]);
+  // A 16-bit photo at an odd size (not a multiple of the model's 32): a gradient, so a lossy copy would show.
+  await runFfmpeg(["-f", "lavfi", "-i", "gradients=s=333x187:c0=0x20c050:c1=0x3070e0:nb_colors=2:seed=7,format=rgb48be", "-frames:v", "1", "-pix_fmt", "rgb48be", path.join(media, "foto.png")]);
   projFile = path.join(dir, "proj", "recorte.chris");
   await writeFile(
     projFile,
@@ -89,11 +93,13 @@ beforeAll(async () => {
       assets: [
         { id: "plano", type: "video", path: "media/plano.mp4" },
         { id: "fundo", type: "video", path: "media/fundo.mp4" },
+        { id: "foto", type: "image", path: "media/foto.png" },
       ],
       tracks: [{ id: "v1" }, { id: "v2" }],
       clips: [
         { id: "bg", asset: "fundo", track: "v1", start: 0, in: 0, out: 3 },
         { id: "top", asset: "plano", track: "v2", start: 0, in: 0.5, out: 3.5 },
+        { id: "photo", asset: "foto", track: "v2", start: 3, duration: 1 },
       ],
     }),
   );
@@ -112,10 +118,27 @@ describe("remove background", () => {
     expect(modelSize(320, 180)).toEqual({ width: 352, height: 192 });
   });
 
-  it("only video clips can remove their background", () => {
+  it("only video and image clips can remove their background", () => {
     expect(() =>
       parseProject({ assets: [{ id: "i", type: "image", path: "a.png" }], tracks: [{ id: "v1" }], clips: [{ id: "c", asset: "i", track: "v1", start: 0, duration: 1, cutout: {} }] }),
-    ).toThrow(/only video clips/);
+    ).not.toThrow();
+    expect(() =>
+      parseProject({ assets: [{ id: "s", type: "audio", path: "a.wav" }], tracks: [{ id: "a1" }], clips: [{ id: "c", asset: "s", track: "a1", start: 0, duration: 1, cutout: {} }] }),
+    ).toThrow(/only video and image clips/);
+  });
+
+  it("the render plan uses the cut-out PNG as a photo's picture (the backdrop keeps the photo)", () => {
+    const p = parseProject({
+      format: { aspect: "16:9", width: 320, height: 180, fps: 30 },
+      assets: [{ id: "i", type: "image", path: "i.png" }],
+      tracks: [{ id: "v1" }],
+      clips: [{ id: "c", asset: "i", track: "v1", start: 0, duration: 2, cutout: {}, backdrop: { blur: 0.5 } }],
+    });
+    const tl = resolveTimeline(p, new Map([["i", { kind: "image", width: 640, height: 360, duration: 0, fps: 0, hasAudio: false } as never]]));
+    const plan = buildRenderPlan(p, tl, { output: "o.mp4", inputFor: () => "i.png", cutoutImage: () => "cut.png" });
+    expect(plan.args).toContain("cut.png");
+    expect(plan.args).toContain("i.png");
+    expect(buildRenderPlan(p, tl, { output: "o.mp4", inputFor: () => "i.png" }).args).not.toContain("cut.png");
   });
 
   it("the render plan merges the mask into the clip's picture", () => {
@@ -234,5 +257,53 @@ describe("remove background", () => {
     const files = await readdir(path.join(dir, "proj", ".chris-cache", "cutout"));
     expect(files.filter((n) => n.endsWith(".mkv"))).toHaveLength(1);
     expect(files.filter((n) => n.startsWith("work-"))).toEqual([]);
+  });
+
+  it("a photo: one PNG at the photo's size and depth, its pixels untouched, the mask as alpha", async () => {
+    await setCutout(true, "photo");
+    const st = await cutoutState((x) => x?.state === "ready" || x?.state === "error", "photo");
+    expect(st).toMatchObject({ state: "ready", start: 0 });
+    const url = (st as { url: string }).url;
+    expect(url).toMatch(/^\/cutout\/[0-9a-f]+\.png$/);
+    const r = await fetch(srv.url + url);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("image/png");
+    const png = path.join(dir, "foto-cut.png");
+    await writeFile(png, Buffer.from(await r.arrayBuffer()));
+    const ffprobe = ffmpegPath().replace(/ffmpeg(\.exe)?$/, "ffprobe$1");
+    expect(execFileSync(ffprobe, ["-v", "error", "-show_entries", "stream=width,height,pix_fmt", "-of", "csv=p=0", png]).toString().trim()).toBe("333,187,rgba64be");
+    // The colors are the photo's, bit for bit (16-bit), only the alpha is new.
+    const raw = (f: string, vf: string) => execFileSync(ffmpegPath(), ["-v", "error", "-i", f, "-vf", vf, "-f", "rawvideo", "-"], { maxBuffer: 64 << 20 });
+    const src = raw(path.join(dir, "proj", "media", "foto.png"), "format=rgb48le");
+    const cut = raw(png, "format=rgb48le");
+    expect(cut.equals(src)).toBe(true);
+    // Nobody in the photo: (almost) everything is transparent.
+    const alpha = raw(png, "alphaextract,format=gray");
+    expect(alpha.reduce((a, b) => a + b, 0) / alpha.length).toBeLessThan(20);
+
+    // The render shows the cut-out: the photo is gone, the black canvas shows.
+    const out = await renderNow("photo");
+    const px = await pixelAt(out, 3.5, 160, 90);
+    expect(Math.max(...px)).toBeLessThan(40);
+    // Nothing else in the cache: the video's mask and the PNG.
+    const files = await readdir(path.join(dir, "proj", ".chris-cache", "cutout"));
+    expect(files.filter((n) => n.endsWith(".png"))).toEqual([path.basename(url)]);
+    expect((await readFile(path.join(dir, "proj", ".chris-cache", "cutout", path.basename(url)))).equals(await readFile(png))).toBe(true);
+  });
+
+  it("a photo in the editor: the preview draws the cut-out (as the render) and the inspector saves the PNG", async () => {
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "photo" }));
+    const insp = page.locator("#inspector");
+    await expect.poll(() => insp.locator(".cutout-state").getAttribute("data-state")).toBe("ready");
+    const save = insp.locator('[data-act="cutout-save"]');
+    expect(await save.textContent()).toContain(t("cutout.savePng"));
+    expect(await save.getAttribute("download")).toBe(t("cutout.pngName", { name: "foto" }));
+    const href = (await save.getAttribute("href"))!;
+    expect(href).toMatch(/\/cutout\/[0-9a-f]+\.png$/);
+    const [dl] = await Promise.all([page.waitForEvent("download"), save.click()]);
+    expect(dl.suggestedFilename()).toBe(t("cutout.pngName", { name: "foto" }));
+    const cmp = await comparePreview(page, path.join(dir, "out", "photo.mp4"), 3.5, path.join(dir, "photo-preview.png"));
+    expect(cmp.mean).toBeLessThan(12);
+    expect(errors).toEqual([]);
   });
 });

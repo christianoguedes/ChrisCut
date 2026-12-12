@@ -49,6 +49,8 @@ export class PreviewEngine {
   /** Fixed capture resolution of live animations (null: about their size on the preview canvas). */
   liveQuality: number | null = null;
   private images = new Map<string, HTMLImageElement>();
+  /** Photos with their background removed (by URL of the cut-out PNG). */
+  private cutoutImages = new Map<string, HTMLImageElement>();
   private snapshot: ProjectSnapshot | null = null;
   private duckMemo: { tl: ResolvedTimeline; speech: unknown; plan: Map<string, ClipDuck> } | null = null;
 
@@ -448,7 +450,8 @@ export class PreviewEngine {
         });
       }
       // Background removed: the backdrop is still the whole picture (as in the render), from the plain proxy.
-      const bdSource = this.snapshot?.cutout?.[c.clip.id]?.state === "ready" ? this.pool.plainFor(c.clip.id) : source;
+      const bdSource =
+        this.snapshot?.cutout?.[c.clip.id]?.state === "ready" ? (c.source.kind === "image" ? this.plainImage(c) : this.pool.plainFor(c.clip.id)) : source;
       if (c.clip.backdrop && bdSource && canHaveBackdrop(c.source.kind, c.source.alpha)) {
         // Blurred copy filling the frame, under the clip.
         items.push({
@@ -461,7 +464,7 @@ export class PreviewEngine {
         });
       }
       items.push({
-        key: c.source.kind === "image" ? `img:${c.asset.id}` : source instanceof HTMLCanvasElement ? `live:${c.clip.id}` : `clip:${c.clip.id}`,
+        key: c.source.kind === "image" ? `img:${source instanceof HTMLImageElement ? source.src : c.asset.id}` : source instanceof HTMLCanvasElement ? `live:${c.clip.id}` : `clip:${c.clip.id}`,
         source,
         dynamic: c.source.kind !== "image",
         placement: placementAt(c, frame, t),
@@ -474,10 +477,26 @@ export class PreviewEngine {
     return items;
   }
 
+  private plainImage(c: ResolvedClip): HTMLImageElement | null {
+    const img = this.images.get(c.asset.id);
+    return img?.complete && img.naturalWidth ? img : null;
+  }
+
   private sourceFor(c: ResolvedClip): HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | null {
     if (c.source.kind === "image") {
-      const img = this.images.get(c.asset.id);
-      return img?.complete && img.naturalWidth ? img : null;
+      // Background removed: the cut-out PNG (the photo shows until it has loaded).
+      const cut = this.snapshot?.cutout?.[c.clip.id];
+      if (cut?.state === "ready") {
+        let img = this.cutoutImages.get(cut.url);
+        if (!img) {
+          img = new Image();
+          img.crossOrigin = "anonymous";
+          img.src = cut.url;
+          this.cutoutImages.set(cut.url, img);
+        }
+        if (img.complete && img.naturalWidth) return img;
+      }
+      return this.plainImage(c);
     }
     if (this.isLive(c) || this.handingOver(c, this._time)) return this.live!.frameFor(c.clip.id);
     return this.pool.frameFor(c.clip.id);

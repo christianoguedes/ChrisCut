@@ -120,6 +120,7 @@ body.chat-open .claude-btn { border-color: var(--accent); background-color: rgba
 .btn.primary:hover:not(:disabled) { border-color: var(--accent); background: rgba(200, 98, 46, .2); }
 .btn.sm { padding: 3px 8px; font-size: 12px; }
 .btn.danger { color: var(--danger); }
+a.btn { color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
 
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { background: var(--panel-2); border: 0; padding: 5px 10px; cursor: pointer; }

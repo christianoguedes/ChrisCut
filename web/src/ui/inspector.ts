@@ -448,7 +448,7 @@ export class Inspector {
     const kind = media?.kind ?? (asset?.type === "image" ? "image" : asset?.type === "audio" ? "audio" : "video");
     const backdropSec = canHaveBackdrop(kind, media?.alpha ?? (asset ? isAnimationAsset(asset) : false)) ? this.backdropSection(c, up) : null;
 
-    const cutoutSec = kind === "video" && !media?.alpha && !(asset && isAnimationAsset(asset)) ? this.cutoutSection(c) : null;
+    const cutoutSec = (kind === "video" || kind === "image") && !media?.alpha && !(asset && isAnimationAsset(asset)) ? this.cutoutSection(c, kind === "image") : null;
 
     const audioSec =
       isImage || (media && !media.hasAudio)
@@ -866,7 +866,7 @@ export class Inspector {
   }
 
   /** "Remove background": a toggle, then the state of the mask being made (or ready, or failed). */
-  private cutoutSection(c: Clip): HTMLElement {
+  private cutoutSection(c: Clip, photo = false): HTMLElement {
     const on = !!c.cutout;
     const toggle = h("input", { type: "checkbox", checked: on, "data-act": "cutout-toggle" });
     toggle.addEventListener("change", () => this.apply(setClipCutout(this.store.project, c.id, toggle.checked)));
@@ -875,11 +875,25 @@ export class Inspector {
       const status = this.store.snapshot.cutout?.[c.id];
       const st = status?.state ?? "working";
       const state = h("p", { class: `hint cutout-state ${st}`, "data-state": st });
-      if (!status || status.state === "working") state.textContent = t("cutout.working", { pct: Math.round((status?.state === "working" ? status.progress : 0) * 100) });
+      const pct = Math.round((status?.state === "working" ? status.progress : 0) * 100);
+      if (!status || status.state === "working") state.textContent = photo ? t("cutout.workingPhoto", { pct }) : t("cutout.working", { pct });
       else if (status.state === "ready") state.textContent = t("cutout.ready");
       else state.textContent = t("cutout.failed", { message: status.error });
       rows = [
         state,
+        // A photo: its cut-out PNG (same size as the photo, transparent around the person) can be saved.
+        photo && status?.state === "ready"
+          ? h(
+              "div",
+              { class: "row end" },
+              h(
+                "a",
+                { class: "btn sm", "data-act": "cutout-save", href: status.url, download: t("cutout.pngName", { name: this.assetBaseName(c) }) },
+                inlineIcon("download"),
+                t("cutout.savePng"),
+              ),
+            )
+          : null,
         status?.state === "error"
           ? h("div", { class: "row end" }, h("button", { class: "btn sm flat", "data-act": "cutout-retry", onclick: () => void fetch(`/api/cutout/${encodeURIComponent(c.id)}/retry`, { method: "POST" }) }, t("cutout.retry")))
           : null,
@@ -889,6 +903,12 @@ export class Inspector {
     const sec = this.section([t("cutout.title"), t("cutout.tip")], h("label", { class: "f check" }, toggle, h("span", {}, t("cutout.on"))), ...rows);
     sec.classList.add("cutout-sec");
     return sec;
+  }
+
+  /** The clip's file name without its extension. */
+  private assetBaseName(c: Clip): string {
+    const a = this.store.project.assets.find((x) => x.id === c.asset);
+    return (a?.path.split(/[\\/]/).pop() ?? c.asset).replace(/\.[^.]+$/, "");
   }
 
   private backdropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {

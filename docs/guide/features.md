@@ -12,7 +12,7 @@
 | SRT subtitles (import, position, style, text editable in the JSON) | ✅ |
 | 9:16, 4:5, 1:1, 16:9 and custom sizes | ✅ |
 | Blurred background (fills the frame with a blurred copy of the clip) | ✅ |
-| **Remove background without a green screen** per video clip (AI person mask on your computer, offline; preview and export) | ✅ |
+| **Remove background without a green screen** per video or photo clip (AI person mask on your computer, offline; preview and export; a photo can be saved as a full-size transparent PNG) | ✅ |
 | Crop of the clip edges with feather | ✅ |
 | Crop on the preview with handles (Canva style), keyframes per edge | ✅ |
 | Crop of elements inside HyperFrames and Remotion animations (written in their code, keyframes per edge) | ✅ |
