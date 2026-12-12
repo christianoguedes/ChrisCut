@@ -24,5 +24,9 @@ describe("createProjectFolder", () => {
     const odd = await createProjectFolder(parent, "Vídeo: parte 1/2");
     expect("file" in odd && existsSync(odd.file)).toBe(true);
     expect(path.dirname(odd.dir)).toBe(parent);
+
+    // A custom resolution goes in the format.
+    const wide = await createProjectFolder(parent, "Larga", "16:9", { size: { width: 2560, height: 1080 } });
+    expect("file" in wide && JSON.parse(await readFile(wide.file, "utf8")).format).toMatchObject({ aspect: "16:9", width: 2560, height: 1080 });
   });
 });

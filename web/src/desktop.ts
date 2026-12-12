@@ -4,7 +4,7 @@ export interface DesktopBridge {
   pickFiles(opts: { title?: string; filters?: { name: string; extensions: string[] }[]; multi?: boolean }): Promise<string[]>;
   openProject(): Promise<void>;
   /** With a name and a parent folder: creates `<parent>/<name>/<name>.chris` and opens it; without: the start screen's new-project form. */
-  newProject(o?: { name: string; parent: string; aspect?: string }): Promise<{ error?: string; existing?: string } | void>;
+  newProject(o?: { name: string; parent: string; aspect?: string; width?: number; height?: number }): Promise<{ error?: string; existing?: string } | void>;
   showInFolder(path: string): Promise<void>;
   /** Opens a project file (and adds it to the recent ones). */
   openRecent?(file: string): Promise<void>;

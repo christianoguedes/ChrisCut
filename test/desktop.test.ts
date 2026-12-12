@@ -120,7 +120,14 @@ describe.skipIf(!canRun)("desktop app", () => {
     await w.fill("#np-name", "Minha Série");
     expect(await w.getAttribute("#np-where", "title")).toBe(path.join(parent, "Minha Série"));
     expect(await w.textContent("#np-where")).toBe(`Projetos ${path.sep} Minha Série`);
+    // Each format says where it fits; "Custom" asks for the size.
+    expect(await w.textContent("[data-aspect='9:16'] small")).toBe(t("start.use916"));
+    await w.click("[data-aspect='custom']");
+    expect(await w.isVisible("#np-size")).toBe(true);
+    await w.fill("#np-w", "5");
+    expect(await w.isDisabled("#np-create")).toBe(true);
     await w.click("[data-aspect='16:9']");
+    expect(await w.isVisible("#np-size")).toBe(false);
     await w.click("#np-create");
     await w.waitForFunction(() => !!window.chrisCut, null, { timeout: 30000 });
     await w.evaluate(() => (window.chrisCut as unknown as { booted: Promise<void> }).booted);
@@ -135,6 +142,20 @@ describe.skipIf(!canRun)("desktop app", () => {
     expect(await w.textContent("#recent li .name")).toBe("Minha Série");
     const r = await w.evaluate((p) => (window.chrisDesktop as unknown as { newProject(o: object): Promise<{ error?: string; existing?: string }> }).newProject({ name: "Minha Série", parent: p }), parent);
     expect(r).toEqual({ existing: made, error: t("start.npExists", { name: "Minha Série" }) });
+    // A custom resolution: the size asked for, with the layout of the nearest preset.
+    type NewProject = { newProject(o: object): Promise<{ error?: string; existing?: string }> };
+    expect(await w.evaluate((p) => (window.chrisDesktop as unknown as NewProject).newProject({ name: "Larga", parent: p, aspect: "custom", width: 10, height: 1080 }), parent)).toEqual({ error: t("start.npBadSize") });
+    await w.evaluate((p) => void (window.chrisDesktop as unknown as NewProject).newProject({ name: "Larga", parent: p, aspect: "custom", width: 2560, height: 1080 }), parent).catch(() => {});
+    const wide = path.join(parent, "Larga", "Larga.chris");
+    await expect.poll(() => existsSync(wide), { timeout: 15000 }).toBe(true);
+    expect(JSON.parse(await readFile(wide, "utf8")).format).toMatchObject({ aspect: "16:9", width: 2560, height: 1080 });
+    await w.waitForFunction(() => !!window.chrisCut, null, { timeout: 30000 });
+    await w.evaluate(() => void (window.chrisDesktop as unknown as { showStart(): Promise<void> }).showStart()).catch(() => {});
+    await w.waitForSelector("#recent li button");
+    await w.waitForFunction(() => document.querySelector("#recent li .name")?.textContent === "Larga");
+    await w.hover("#recent li");
+    await w.click("#recent li .forget");
+    await w.waitForFunction(() => document.querySelector("#recent li .name")?.textContent === "Minha Série");
     // Forget it: off the list, the files stay.
     await w.hover("#recent li");
     await w.click("#recent li .forget");

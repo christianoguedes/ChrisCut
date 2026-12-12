@@ -307,20 +307,32 @@ async function chooseProject(): Promise<void> {
 }
 
 const ASPECTS = ["9:16", "4:5", "1:1", "16:9"] as const;
+const ASPECT_RATIO: Record<(typeof ASPECTS)[number], number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
 
 /**
  * The start screen's "New project": a folder named after the project inside
  * `parent` becomes its place. A folder that already holds a project is not
  * touched: the answer names it so the page can offer to open it.
  */
-async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?: unknown }): Promise<{ error?: string; existing?: string }> {
+async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?: unknown; width?: unknown; height?: unknown }): Promise<{ error?: string; existing?: string }> {
   const name = typeof o.name === "string" ? o.name.trim() : "";
   const parent = typeof o.parent === "string" ? o.parent.trim() : "";
-  const aspect = ASPECTS.find((a) => a === o.aspect) ?? "9:16";
+  let aspect: (typeof ASPECTS)[number] = ASPECTS.find((a) => a === o.aspect) ?? "9:16";
+  // "Custom": a width and a height in px; the layout follows the preset with the nearest proportion.
+  let size: { width: number; height: number } | undefined;
+  if (o.aspect === "custom") {
+    const dim = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 16 && v <= 8192 ? v : 0);
+    const width = dim(o.width);
+    const height = dim(o.height);
+    if (!width || !height) return { error: t("start.npBadSize") };
+    size = { width, height };
+    const ratio = Math.log(width / height);
+    aspect = [...ASPECTS].sort((a, b) => Math.abs(Math.log(ASPECT_RATIO[a]) - ratio) - Math.abs(Math.log(ASPECT_RATIO[b]) - ratio))[0];
+  }
   if (!name) return { error: t("start.npNeedName") };
   if (!parent || !path.isAbsolute(parent)) return { error: t("start.npNeedFolder") };
   try {
-    const r = await createProjectFolder(parent, name, aspect, { captionFont: settings.value.captionFont });
+    const r = await createProjectFolder(parent, name, aspect, { captionFont: settings.value.captionFont, size });
     if ("existing" in r) return { existing: r.existing, error: t("start.npExists", { name }) };
     state.projectsDir = parent;
     await saveState();
@@ -472,7 +484,7 @@ function registerIpc(): void {
     else if (op === "cut") e.sender.cut();
   });
   ipcMain.handle("open-project", () => chooseProject());
-  ipcMain.handle("new-project", (_e, o?: { name?: unknown; parent?: unknown; aspect?: unknown }) =>
+  ipcMain.handle("new-project", (_e, o?: { name?: unknown; parent?: unknown; aspect?: unknown; width?: unknown; height?: unknown }) =>
     o ? createNamedProject(o) : showStart({ newProject: true }),
   );
   ipcMain.handle("projects-dir", () => (state.projectsDir && existsSync(state.projectsDir) ? state.projectsDir : app.getPath("documents")));

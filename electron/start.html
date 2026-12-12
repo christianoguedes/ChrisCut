@@ -101,7 +101,7 @@
       .empty svg { display: block; margin-bottom: 10px; color: #3a404a; }
 
       /* New project. */
-      dialog { overflow: visible; width: min(480px, 92vw); padding: 0; border-radius: 14px; border: 1px solid #343a43; background: #1d2025; color: inherit; box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
+      dialog { overflow: visible; width: min(640px, 94vw); padding: 0; border-radius: 14px; border: 1px solid #343a43; background: #1d2025; color: inherit; box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
       dialog::backdrop { background: rgba(8, 9, 11, .6); }
       form { padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 16px; }
       form h3 { margin: 0; font-size: 18px; }
@@ -116,11 +116,20 @@
       .where svg { flex: none; width: 14px; height: 14px; color: #6cc28a; }
       .where bdi { overflow: hidden; text-overflow: ellipsis; }
       .where b { color: #e6e8eb; font-weight: 600; }
-      .aspects { display: flex; gap: 8px; }
-      .aspects button { flex: 1; height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: #15171b; border-color: #3a404a; font-size: 12px; color: var(--muted); }
+      .aspects { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+      .aspects button { min-height: 104px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 5px; padding: 12px 6px 10px; background: #15171b; border-color: #3a404a; font-size: 12px; color: var(--muted); }
+      .aspects button .ic { height: 28px; display: grid; place-items: center; }
       .aspects button i { display: block; border: 2px solid currentColor; border-radius: 3px; }
+      .aspects button i.dash { border-style: dashed; }
+      .aspects button b { font-size: 13px; color: #c9ced5; }
+      .aspects button small { font-size: 11px; line-height: 1.3; text-align: center; }
+      .aspects button[aria-pressed=true] b { color: #fff; }
+      .size { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted); }
+      .size[hidden] { display: none; }
+      .size input { width: 96px; padding: 8px 10px; border-radius: 8px; border: 1px solid #3a404a; background: #15171b; color: inherit; font: inherit; font-size: 14px; }
+      .size input.bad { border-color: #e0806a; }
       .aspects button[aria-pressed=true] { border-color: var(--accent); color: #fff; background: #2a1f1c; }
-      .aspects [data-tip]:hover::after { right: auto; left: 50%; transform: translateX(-50%); }
+      .aspects [data-tip]:hover::after { right: auto; left: 50%; top: auto; bottom: calc(100% + 6px); transform: translateX(-50%); }
       .err { color: #ffb08f; font-size: 13px; display: flex; align-items: center; gap: 8px; }
       .err[hidden] { display: none; }
       .err button { flex: none; white-space: nowrap; padding: 4px 10px; font-size: 12px; }
@@ -243,7 +252,7 @@
     </div>
 
     <dialog id="np">
-      <form method="dialog" id="np-form">
+      <form method="dialog" id="np-form" novalidate>
         <h3 data-i18n="start.npTitle">New project</h3>
         <label class="f"><span data-i18n="start.npName">Name</span><input type="text" id="np-name" autocomplete="off" spellcheck="false" /></label>
         <div class="f">
@@ -259,10 +268,17 @@
         <div class="f">
           <div class="f-title" data-i18n="start.npFormat" style="margin-bottom: 6px">Format</div>
           <div class="aspects" role="group">
-            <button type="button" data-aspect="9:16" data-i18n-tip="start.fmt916"><i style="width: 13px; height: 22px"></i>9:16</button>
-            <button type="button" data-aspect="4:5" data-i18n-tip="start.fmt45"><i style="width: 17px; height: 21px"></i>4:5</button>
-            <button type="button" data-aspect="1:1" data-i18n-tip="start.fmt11"><i style="width: 20px; height: 20px"></i>1:1</button>
-            <button type="button" data-aspect="16:9" data-i18n-tip="start.fmt169"><i style="width: 28px; height: 16px"></i>16:9</button>
+            <button type="button" data-aspect="9:16" data-i18n-tip="start.fmt916"><span class="ic"><i style="width: 13px; height: 22px"></i></span><b>9:16</b><small data-i18n="start.use916">Reels, TikTok, Shorts, Stories</small></button>
+            <button type="button" data-aspect="4:5" data-i18n-tip="start.fmt45"><span class="ic"><i style="width: 17px; height: 21px"></i></span><b>4:5</b><small data-i18n="start.use45">Instagram and Facebook feed</small></button>
+            <button type="button" data-aspect="1:1" data-i18n-tip="start.fmt11"><span class="ic"><i style="width: 20px; height: 20px"></i></span><b>1:1</b><small data-i18n="start.use11">Square feed, LinkedIn</small></button>
+            <button type="button" data-aspect="16:9" data-i18n-tip="start.fmt169"><span class="ic"><i style="width: 28px; height: 16px"></i></span><b>16:9</b><small data-i18n="start.use169">YouTube, TV, presentations</small></button>
+            <button type="button" data-aspect="custom"><span class="ic"><i class="dash" style="width: 22px; height: 18px"></i></span><b data-i18n="start.custom">Custom</b><small data-i18n="start.useCustom">Your own resolution</small></button>
+          </div>
+          <div class="size" id="np-size" hidden>
+            <input type="number" id="np-w" min="16" max="8192" step="2" value="1080" data-i18n-label="start.width" />
+            <span>×</span>
+            <input type="number" id="np-h" min="16" max="8192" step="2" value="1920" data-i18n-label="start.height" />
+            <span class="px">px</span>
           </div>
         </div>
         <div class="err" id="np-error" role="alert" hidden><span></span><button type="button" id="np-open" data-i18n="start.npOpenExisting" hidden>Open it</button></div>
@@ -412,6 +428,13 @@
       let parent = "";
       let aspect = "9:16";
       const npName = () => $("np-name").value.trim();
+      const sizeOk = (input) => {
+        const v = Number(input.value);
+        const ok = Number.isInteger(v) && v >= 16 && v <= 8192;
+        input.classList.toggle("bad", !ok);
+        return ok;
+      };
+      for (const id of ["np-w", "np-h"]) $(id).oninput = () => updateWhere();
       function updateWhere() {
         $("np-parent").replaceChildren(Object.assign(document.createElement("bdi"), { textContent: parent }));
         $("np-parent").parentElement.title = parent;
@@ -429,7 +452,9 @@
           where.append(icon('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/>'), bdi);
           where.title = base + sep + name;
         }
-        $("np-create").disabled = !name || !parent;
+        $("np-size").hidden = aspect !== "custom";
+        const ok = aspect !== "custom" || (sizeOk($("np-w")) && sizeOk($("np-h")));
+        $("np-create").disabled = !name || !parent || !ok;
         for (const el of document.querySelectorAll("[data-aspect]")) el.setAttribute("aria-pressed", String(el.dataset.aspect === aspect));
       }
       function showError(msg, existing) {
@@ -462,12 +487,14 @@
         el.onclick = () => {
           aspect = el.dataset.aspect;
           updateWhere();
+          if (aspect === "custom") $("np-w").select();
         };
       $("np-cancel").onclick = () => np.close();
       $("np-form").onsubmit = async (e) => {
         e.preventDefault();
         $("np-create").disabled = true;
-        const r = await d.newProject({ name: npName(), parent, aspect });
+        const size = aspect === "custom" ? { width: Number($("np-w").value), height: Number($("np-h").value) } : {};
+        const r = await d.newProject({ name: npName(), parent, aspect, ...size });
         if (r && r.error) {
           showError(r.error, r.existing);
           updateWhere();

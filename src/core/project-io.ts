@@ -148,14 +148,17 @@ export async function createProjectFolder(
   parent: string,
   name: string,
   aspect: Aspect = "9:16",
-  o: { captionFont?: string } = {},
+  o: { captionFont?: string; size?: { width: number; height: number } } = {},
 ): Promise<{ file: string; dir: string } | { existing: string; dir: string }> {
   const title = name.trim().replace(/\s+/g, " ");
   const dir = path.join(path.resolve(parent), safeFileName(title, "ChrisCut"));
   const existing = findProjectFile(dir);
   if (existing) return { existing, dir };
   const file = path.join(dir, projectFileName(title));
-  await saveProject(file, newProject(title, aspect, 30, o));
+  const p = newProject(title, aspect, 30, o);
+  // A custom resolution: the nearest preset's layout, at the size asked for.
+  if (o.size) p.format = { ...p.format, width: o.size.width, height: o.size.height };
+  await saveProject(file, p);
   return { file, dir };
 }
 
