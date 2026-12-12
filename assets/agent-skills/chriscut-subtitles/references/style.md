@@ -8,6 +8,8 @@ Every field applies to all captions (items may override only `x`/`y`). Edit with
 | `fontFamily` | font name | `"Inter"` (new projects: `"Work Sans"` or the person's default look) | Any font installed on the computer, or a bundled one. |
 | `fontSize` | px, > 0 | 64 (new projects: 7 % of the short side) | Output pixels. |
 | `bold`, `italic` | boolean | true, false | |
+| `uppercase` | boolean | false | Capitals on screen; the text itself stays as typed. |
+| `shadow` | boolean, optional | unset (animated: on, static: off) | Drop shadow under the text (not drawn with a box). |
 | `color` | `#RRGGBB` | `#FFFFFF` | Text color. |
 | `outlineColor` | `#RRGGBB` | `#000000` (new projects `#0D2428`) | |
 | `outlineWidth` | px ≥ 0 | 4 | 0 = no outline. |
@@ -24,6 +26,6 @@ Every field applies to all captions (items may override only `x`/`y`). Edit with
 | `dimOpacity` | 0–1 | 0.45 | `negrito`, `karaoke`: words not said yet. |
 | `emphasisScale` | 1–2.5 | 1.3 | `foco`: size of the word being said. |
 | `wordsPerGroup` | 1–12 | 5 | Most words shown together. |
-| `lines` | `one` / `two` / `word` | `one` | How much shows at once (animated captions). |
+| `lines` | `one` / `two` / `word` | `one` | How much shows at once (animated captions); a phrase that would take more lines is scaled down to fit. |
 
 `subtitles.hidden: true` hides every caption (preview and render) without deleting them.
