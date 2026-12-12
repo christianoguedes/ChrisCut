@@ -1467,6 +1467,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
+  app.post(
+    "/api/chat/question",
+    wrap(async (req, res) => {
+      const raw = req.body?.answers;
+      const answers = raw && typeof raw === "object" ? Object.fromEntries(Object.entries(raw as Record<string, unknown>).map(([k, v]) => [k, String(v)])) : null;
+      try {
+        chat.answerQuestion(String(req.body?.id ?? ""), answers);
+      } catch (e) {
+        throw new HttpError(409, (e as Error).message);
+      }
+      res.json({ ok: true });
+    }),
+  );
+
   // ---------- assistants and Claude Code sign-in ----------
 
   const agentRoutes = registerAgentRoutes(app, {

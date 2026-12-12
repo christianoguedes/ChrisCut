@@ -1,6 +1,13 @@
 import type { Msgs } from "./types.js";
 
 export default {
+  "chat.copyMsg": { en: "Copy", pt: "Copiar", es: "Copiar", zh: "复制" },
+  "chat.reuseMsg": { en: "Write it again (edit and send)", pt: "Escrever de novo (editar e enviar)", es: "Escribirlo de nuevo (editar y enviar)", zh: "再次编写（编辑后发送）" },
+  "chat.qAnswer": { en: "Answer", pt: "Responder", es: "Responder", zh: "回答" },
+  "chat.qOther": { en: "Other answer…", pt: "Outra resposta…", es: "Otra respuesta…", zh: "其他回答…" },
+  "chat.qSkip": { en: "Skip", pt: "Pular", es: "Omitir", zh: "跳过" },
+  "chat.qSkipTip": { en: "The assistant chooses for you", pt: "O assistente escolhe por você", es: "El asistente elige por ti", zh: "由助手替你选择" },
+  "chat.qSkipped": { en: "(skipped: the assistant chose)", pt: "(pulada: o assistente escolheu)", es: "(omitida: el asistente eligió)", zh: "（已跳过：由助手选择）" },
   "chat.placeholder": { en: "Ask Claude for an edit…", pt: "Peça uma edição ao Claude…", es: "Pídele una edición a Claude…", zh: "请 Claude 帮你编辑…" },
   "chat.assistant": { en: "Assistant", pt: "Assistente", es: "Asistente", zh: "助手" },
   "chat.model": { en: "Model", pt: "Modelo", es: "Modelo", zh: "模型" },

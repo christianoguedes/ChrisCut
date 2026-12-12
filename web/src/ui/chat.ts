@@ -56,11 +56,17 @@ export class ChatPanel {
     this.agent.addEventListener("change", () => void this.switchAgent(this.agent.value));
     this.model.addEventListener("change", () => void this.configure({ model: this.model.value }));
     this.effort.addEventListener("change", () => void this.configure({ effort: this.effort.value }));
+    reuseHook = (text) => {
+      this.input.value = text;
+      this.autosize();
+      this.input.focus();
+    };
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         void this.submit();
       } else if (e.key === "Escape") this.input.blur();
+      else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) this.historyKey(e);
     });
     this.input.addEventListener("input", () => this.autosize());
     this.input.addEventListener("paste", (e) => {
@@ -450,7 +456,36 @@ export class ChatPanel {
     this.send.setAttribute("aria-label", busy ? t("chat.stop") : t("chat.send"));
   }
 
+  /** Messages already sent, newest last (↑ / ↓ in the box walk through them, like a terminal). */
+  private sentTexts(): string[] {
+    return (this.state?.items ?? []).flatMap((it) => (it.kind === "user" && it.text.trim() ? [it.text] : []));
+  }
+  private histPos = -1;
+  private histDraft = "";
+  private historyKey(e: KeyboardEvent): void {
+    const el = this.input;
+    const up = e.key === "ArrowUp";
+    // Only from the first line (↑) or the last line (↓): elsewhere the arrows move the caret.
+    if (up && el.value.slice(0, el.selectionStart).includes("\n")) return;
+    if (!up && el.value.slice(el.selectionEnd).includes("\n")) return;
+    const sent = this.sentTexts();
+    if (!sent.length || (!up && this.histPos < 0)) return;
+    if (this.histPos < 0) {
+      this.histDraft = el.value;
+      this.histPos = sent.length;
+    }
+    const next = this.histPos + (up ? -1 : 1);
+    if (next < 0) return;
+    e.preventDefault();
+    this.histPos = next;
+    el.value = next >= sent.length ? this.histDraft : sent[next]!;
+    if (next >= sent.length) this.histPos = -1;
+    this.autosize();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }
+
   private async submit(): Promise<void> {
+    this.histPos = -1;
     const text = this.input.value.trim();
     if ((!text && !this.attached.length) || this.state?.busy || this.uploading) return;
     const files = this.attached.map((f) => f.path);
@@ -481,6 +516,80 @@ export class ChatPanel {
   }
 }
 
+/**
+ * The assistant's questions (AskUserQuestion) as a card: the options as chips (one or
+ * several, as the question allows) plus a free answer; the turn waits for it. Once
+ * answered, the card keeps the choice.
+ */
+function questionEl(item: Extract<ChatItem, { kind: "question" }>): HTMLElement {
+  if (item.status !== "pending") {
+    return h(
+      "div",
+      { class: `msg question ${item.status}` },
+      ...item.questions.map((q) =>
+        h("div", { class: "q-done" }, h("span", { class: "q-text" }, q.question), h("b", {}, item.status === "skipped" ? t("chat.qSkipped") : (item.answers?.[q.question] ?? ""))),
+      ),
+    );
+  }
+  const picked = item.questions.map(() => new Set<string>());
+  const others = item.questions.map(() => h("input", { type: "text", class: "q-other", placeholder: t("chat.qOther") }) as HTMLInputElement);
+  const send = h("button", { class: "btn sm primary", "data-act": "answer", disabled: true }, t("chat.qAnswer")) as HTMLButtonElement;
+  const answerOf = (i: number): string => [...picked[i]!, others[i]!.value.trim()].filter(Boolean).join(", ");
+  const sync = () => (send.disabled = item.questions.some((_, i) => !answerOf(i)));
+  const blocks = item.questions.map((q, i) => {
+    const chips = q.options.map((o) => {
+      const b = h("button", { class: "q-opt", "data-tip": o.description ?? "", type: "button" }, o.label);
+      b.onclick = () => {
+        const set = picked[i]!;
+        if (!q.multiSelect) {
+          for (const x of chips) x.classList.remove("on");
+          const had = set.has(o.label);
+          set.clear();
+          if (!had) set.add(o.label);
+        } else if (set.has(o.label)) set.delete(o.label);
+        else set.add(o.label);
+        b.classList.toggle("on", set.has(o.label));
+        sync();
+      };
+      return b;
+    });
+    others[i]!.addEventListener("input", sync);
+    others[i]!.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !send.disabled) send.click();
+    });
+    return h(
+      "div",
+      { class: "q-block" },
+      q.header ? h("span", { class: "q-head" }, q.header) : null,
+      h("div", { class: "q-text" }, q.question),
+      h("div", { class: "q-opts" }, ...chips),
+      others[i]!,
+    );
+  });
+  send.onclick = () => void api.chatQuestion(item.id, Object.fromEntries(item.questions.map((q, i) => [q.question, answerOf(i)])));
+  const skip = h("button", { class: "btn sm flat", "data-act": "skip", "data-tip": t("chat.qSkipTip"), onclick: () => void api.chatQuestion(item.id, null) }, t("chat.qSkip"));
+  return h("div", { class: "msg question pending" }, ...blocks, h("div", { class: "perm-actions" }, send, skip));
+}
+
+/** Puts a text back in the message box (set by the panel). */
+let reuseHook: ((text: string) => void) | null = null;
+
+/** Small actions on a message, shown on hover: copy it, and for the person's own, write it again. */
+function msgActions(text: string, mine: boolean): HTMLElement {
+  const copy = iconButton("copy", t("chat.copyMsg"), () => {
+    void navigator.clipboard.writeText(text).then(() => {
+      setIcon(copy, "check");
+      setTimeout(() => setIcon(copy, "copy"), 1200);
+    });
+  }, { cls: "flat", data: { act: "copy" } });
+  return h(
+    "span",
+    { class: "msg-acts" },
+    copy,
+    mine ? iconButton("redo", t("chat.reuseMsg"), () => reuseHook?.(text), { cls: "flat", data: { act: "reuse" } }) : null,
+  );
+}
+
 /** Assistant names by id (set by the panel), for the summary items. */
 let agentNameOf = (id: string): string => id;
 
@@ -495,10 +604,12 @@ function itemEl(item: ChatItem): HTMLElement {
         { class: "msg user" },
         item.text,
         item.files?.length ? h("div", { class: "msg-files" }, ...item.files.map((f) => h("span", { class: "chat-file" }, inlineIcon("attach", 12), f.split("/").pop()!))) : null,
+        msgActions(item.text, true),
       );
     case "assistant": {
       const d = h("div", { class: "msg assistant" });
       d.innerHTML = markdown(item.text);
+      d.append(msgActions(item.text, false));
       return d;
     }
     case "thinking": {
@@ -530,6 +641,8 @@ function itemEl(item: ChatItem): HTMLElement {
             )
           : null,
       );
+    case "question":
+      return questionEl(item);
     case "summary":
       return h(
         "details",

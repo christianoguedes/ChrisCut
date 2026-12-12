@@ -62,6 +62,7 @@ import type {
   ChatEvent,
   ChatItem,
   ChatModelOption,
+  ChatQuestion,
   ChatSessionInfo,
   ChatState,
   JobSummary,
@@ -857,6 +858,8 @@ export class ChatSession {
   private readonly tools: Record<string, ToolDef>;
   /** Permission requests waiting for the user. */
   private pending = new Map<string, (allow: boolean) => void>();
+  /** Open AskUserQuestion cards: id → resolve with the answers (null: skipped). */
+  private questions = new Map<string, (answers: Record<string, string> | null) => void>();
   private nextPermission = 1;
   private agent: AgentId = "claude";
   private acpSaved: Partial<Record<AgentId, { sessionId?: string; model?: string }>> = {};
@@ -1269,6 +1272,45 @@ export class ChatSession {
     this.host.emit({ op: "state", state: await this.state() });
   }
 
+  /**
+   * AskUserQuestion: the questions show as a card in the panel and the turn waits for the
+   * person's choice. The answers go back in the tool's input (question text → answer), as the
+   * SDK expects; skipped, the agent reads "[No preference]" and goes on with its own choice.
+   */
+  private async askQuestions(input: Record<string, unknown>, signal: AbortSignal, toolSignal?: AbortSignal): Promise<PermissionResult> {
+    const raw = Array.isArray(input.questions) ? (input.questions as Record<string, unknown>[]) : [];
+    const questions: ChatQuestion[] = raw.map((q) => ({
+      question: String(q.question ?? ""),
+      header: typeof q.header === "string" ? q.header : undefined,
+      multiSelect: q.multiSelect === true,
+      options: (Array.isArray(q.options) ? (q.options as Record<string, unknown>[]) : []).map((o) => ({ label: String(o.label ?? ""), description: typeof o.description === "string" ? o.description : undefined })),
+    }));
+    const id = String(this.nextPermission++);
+    const idx = this.push({ kind: "question", id, questions, status: "pending" });
+    const answers = await new Promise<Record<string, string> | null>((resolve) => {
+      this.questions.set(id, resolve);
+      const onAbort = () => resolve(null);
+      signal.addEventListener("abort", onAbort, { once: true });
+      toolSignal?.addEventListener("abort", onAbort, { once: true });
+    });
+    this.questions.delete(id);
+    if (signal.aborted) {
+      this.update(idx, { kind: "question", id, questions, status: "skipped" });
+      return { behavior: "deny", message: "The user stopped the turn.", interrupt: true } as PermissionResult;
+    }
+    const final = answers ?? Object.fromEntries(questions.map((q) => [q.question, "[No preference]"]));
+    this.update(idx, { kind: "question", id, questions, status: answers ? "answered" : "skipped", answers: answers ?? undefined });
+    void this.save().catch(() => {});
+    return { behavior: "allow", updatedInput: { ...input, answers: final }, decisionClassification: "user_temporary" } as PermissionResult;
+  }
+
+  /** The user's choice in an AskUserQuestion card (null: skip, the agent decides). */
+  answerQuestion(id: string, answers: Record<string, string> | null): void {
+    const r = this.questions.get(id);
+    if (!r) throw new Error(t("chatSrv.answered"));
+    r(answers);
+  }
+
   /** The user's answer to a permission request shown in the panel. */
   answer(id: string, allow: boolean): void {
     const r = this.pending.get(id);
@@ -1339,6 +1381,7 @@ export class ChatSession {
 
   private canUseTool(signal: AbortSignal): CanUseTool {
     return async (toolName, input, opts): Promise<PermissionResult> => {
+      if (toolName === "AskUserQuestion") return this.askQuestions(input, signal, opts.signal);
       const mf = this.host.memoryFiles();
       const allowed = [this.host.dir(), ...this.host.extraDirs(), mf.global, mf.project];
       const ask = needsApproval(toolName, input, allowed, opts.blockedPath);

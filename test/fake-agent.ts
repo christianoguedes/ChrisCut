@@ -23,7 +23,7 @@ export interface FakeAgent {
   /** Each request: the prompt and the options the editor passed. */
   calls: { prompt: string; options: Options }[];
   /** Replies of the tools, per request. */
-  results: { name: string; result: ToolResult | { denied: string } | { allowed: true } }[][];
+  results: { name: string; result: ToolResult | { denied: string } | { allowed: true; answers?: Record<string, string> } }[][];
   script: Turn[][];
 }
 
@@ -77,10 +77,12 @@ export function fakeAgent(): FakeAgent {
             };
           } else {
             const perm = (await options.canUseTool!(t.name, t.input, { signal: new AbortController().signal, toolUseID: t.id } as never)) as
-              | { behavior: "allow" }
+              | { behavior: "allow"; updatedInput?: Record<string, unknown> }
               | { behavior: "deny"; message: string };
             if (perm.behavior === "allow") {
-              results.push({ name: t.name, result: { allowed: true } });
+              // AskUserQuestion: the answers come back in the tool's input, as with the CLI.
+              const answers = t.name === "AskUserQuestion" ? (perm.updatedInput?.answers as Record<string, string>) : undefined;
+              results.push({ name: t.name, result: answers ? { allowed: true, answers } : { allowed: true } });
               block = { type: "tool_result", tool_use_id: t.id, content: "ok" };
             } else {
               results.push({ name: t.name, result: { denied: perm.message } });

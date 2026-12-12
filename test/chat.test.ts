@@ -220,6 +220,64 @@ describe("chat in the editor", () => {
     expect(await page.locator(".msg.permission.allowed").count()).toBe(1);
   });
 
+  it("the assistant's questions (AskUserQuestion) wait for the person's choice", async () => {
+    const questions = [
+      { question: "Qual estilo?", header: "Estilo", multiSelect: false, options: [{ label: "3D realista", description: "three.js" }, { label: "2D", description: "SVG" }] },
+      { question: "Quais cores?", header: "Cores", multiSelect: true, options: [{ label: "Azul", description: "" }, { label: "Verde", description: "" }] },
+    ];
+    agent.script.push([{ tools: [{ name: "AskUserQuestion", input: { questions } }] }, { text: "Combinado." }]);
+    await page.fill(".chat textarea", "faz uma animação");
+    await page.press(".chat textarea", "Enter");
+    await page.waitForSelector(".msg.question.pending");
+    // Nothing goes back until the person answers.
+    expect(await page.locator('.msg.question [data-act="answer"]').isDisabled()).toBe(true);
+    await page.click('.msg.question .q-opt:has-text("2D")');
+    await page.click('.msg.question .q-opt:has-text("Azul")');
+    await page.click('.msg.question .q-opt:has-text("Verde")');
+    await page.click('.msg.question [data-act="answer"]');
+    await idle();
+    expect(agent.results.at(-1)![0].result).toEqual({ allowed: true, answers: { "Qual estilo?": "2D", "Quais cores?": "Azul, Verde" } });
+    expect(await page.locator(".msg.question.answered").count()).toBe(1);
+
+    // Skipped: the assistant reads "[No preference]" and chooses.
+    agent.script.push([{ tools: [{ name: "AskUserQuestion", input: { questions: questions.slice(0, 1) } }] }, { text: "Escolhi." }]);
+    await post("/api/chat", { text: "outra" });
+    await page.waitForSelector(".msg.question.pending");
+    await page.click('.msg.question [data-act="skip"]');
+    await idle();
+    expect(agent.results.at(-1)![0].result).toEqual({ allowed: true, answers: { "Qual estilo?": "[No preference]" } });
+  });
+
+  it("messages: Ctrl+C copies selected text, ↑ brings back what was sent, the reuse button writes it again", async () => {
+    agent.script.push([{ text: "Resposta para copiar." }]);
+    await page.fill(".chat textarea", "primeira mensagem");
+    await page.press(".chat textarea", "Enter");
+    await idle();
+    // Selected text in an answer: Ctrl+C is the browser's copy (not the timeline's clip copy).
+    await page.evaluate(() => {
+      (window as unknown as { copied: number }).copied = 0;
+      document.addEventListener("copy", () => (window as unknown as { copied: number }).copied++);
+      const el = [...document.querySelectorAll(".msg.assistant")].pop()!;
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      const r = document.createRange();
+      r.selectNodeContents(el.querySelector("p") ?? el);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(r);
+    });
+    await page.keyboard.press("Control+c");
+    expect(await page.evaluate(() => (window as unknown as { copied: number }).copied)).toBe(1);
+    // ↑ in the empty box: the last message sent; ↓ back to the draft.
+    await page.click(".chat textarea");
+    await page.keyboard.press("ArrowUp");
+    expect(await page.inputValue(".chat textarea")).toBe("primeira mensagem");
+    await page.keyboard.press("ArrowDown");
+    expect(await page.inputValue(".chat textarea")).toBe("");
+    await page.hover(".msg.user >> nth=-1");
+    await page.click('.msg.user >> nth=-1 >> [data-act="reuse"]');
+    expect(await page.inputValue(".chat textarea")).toBe("primeira mensagem");
+    await page.fill(".chat textarea", "");
+  });
+
   it("an invalid edit comes back to the agent as an error and changes nothing", async () => {
     const before = await readFile(path.join(dir, "Exemplo.chris"), "utf8");
     const errorsBefore = await page.locator(".msg.tool.error").count();

@@ -515,6 +515,17 @@ document.addEventListener(
   true,
 );
 
+/** Where the last click was: Ctrl+A acts there. */
+let lastArea: "chat" | "other" = "other";
+document.addEventListener("pointerdown", (e) => (lastArea = (e.target as Element | null)?.closest?.(".chat") ? "chat" : "other"), true);
+function pageTextSelected(): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.toString().trim()) return false;
+  const n = sel.anchorNode;
+  const el = n instanceof Element ? n : n?.parentElement;
+  return !el?.closest("#timeline");
+}
+
 window.addEventListener("keydown", (e) => {
   // Transcription screen: X / Delete cut the selected words, Space plays its preview, Esc clears the selection.
   if (transcription.handleKey(e)) return;
@@ -536,6 +547,10 @@ window.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key.toLowerCase();
   const code = e.code;
+  // Text selected on the page (a chat answer, a tooltip…): Ctrl+C copies it, not the timeline's clip.
+  if (mod && !e.shiftKey && (code === "KeyC" || code === "KeyX") && pageTextSelected()) return;
+  // Ctrl+A selects the timeline unless the last click was in the chat (there it selects its text).
+  if (mod && !e.shiftKey && code === "KeyA" && lastArea === "chat") return;
   const frames = e.shiftKey ? 5 : 1;
 
   if (mod) {

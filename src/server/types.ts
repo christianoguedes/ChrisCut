@@ -190,8 +190,18 @@ export type ChatItem =
   | { kind: "error"; text: string }
   /** The agent wants to delete files or change something outside the project: the user allows or denies. */
   | { kind: "permission"; id: string; summary: string; status: "pending" | "allowed" | "denied" }
+  /** The agent asks the user to choose (Claude's AskUserQuestion): the turn waits for the answer. */
+  | { kind: "question"; id: string; questions: ChatQuestion[]; status: "pending" | "answered" | "skipped"; answers?: Record<string, string> }
   /** Summary of an earlier conversation this one continues (another assistant or project); goes to the assistant with the first message. */
   | { kind: "summary"; from: string; project?: string; goal: string; done: string[]; recent: { who: "user" | "assistant"; text: string }[] };
+
+/** One question of an AskUserQuestion card. */
+export interface ChatQuestion {
+  question: string;
+  header?: string;
+  options: { label: string; description?: string }[];
+  multiSelect?: boolean;
+}
 
 /** One saved conversation, for the history list. */
 export interface ChatSessionInfo {

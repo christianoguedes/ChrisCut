@@ -811,7 +811,18 @@ dialog.about input[type=search] { width: 100%; }
 .msg.permission.denied { border-color: var(--line); opacity: 0.6; }
 .msg.permission .perm-q { font-weight: 600; margin-bottom: 4px; }
 .msg.permission pre { margin: 0 0 6px; white-space: pre-wrap; font-size: 12px; max-height: 160px; overflow: auto; }
-.msg.permission .perm-actions { display: flex; gap: 6px; }
+.msg.permission .perm-actions, .msg.question .perm-actions { display: flex; gap: 6px; }
+.msg.question { border: 1px solid var(--accent); background: #2a1d14; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.msg.question.answered, .msg.question.skipped { border-color: var(--line); background: transparent; gap: 4px; padding: 6px 10px; opacity: .85; }
+.msg.question .q-head { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.msg.question .q-text { font-weight: 600; margin: 2px 0 6px; }
+.msg.question .q-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.msg.question .q-opt { border: 1px solid var(--line); background: #0003; color: inherit; border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12.5px; }
+.msg.question .q-opt:hover { border-color: var(--accent); }
+.msg.question .q-opt.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.msg.question .q-other { width: 100%; }
+.msg.question .q-done { display: flex; flex-direction: column; font-size: 12.5px; }
+.msg.question .q-done .q-text { margin: 0; font-weight: 400; color: var(--muted); }
 .chat-login { display: flex; gap: 8px; align-items: center; padding: 8px 10px; background: #3a2c14; border-bottom: 1px solid var(--line); font-size: 12px; }
 .chat-login[hidden] { display: none; }
 .chat-login span { flex: 1; }
@@ -1593,3 +1604,10 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .secret-btns { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: flex; gap: 1px; }
 .secret-btns .ib.secret-btn { width: 24px; height: 24px; padding: 0; }
 .secret-btns .ib.secret-btn svg { width: 14px; height: 14px; }
+
+/* chat: actions on a message (hover) */
+.msg.user, .msg.assistant { position: relative; }
+.msg-acts { position: absolute; right: 3px; bottom: 3px; display: none; gap: 2px; background: var(--panel, #1c1f25); border: 1px solid var(--line); border-radius: 6px; padding: 1px; z-index: 2; }
+.msg.user:hover .msg-acts, .msg.assistant:hover .msg-acts, .msg-acts:focus-within { display: flex; }
+.msg-acts .ib { width: 22px; height: 22px; padding: 0; }
+.msg-acts .ib svg { width: 13px; height: 13px; }
