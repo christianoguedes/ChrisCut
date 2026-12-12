@@ -342,12 +342,17 @@ export interface AccelerationView {
 }
 
 /** POST /api/render body. */
+export type { RenderAdvanced } from "../core/render-format.js";
+import type { RenderAdvanced } from "../core/render-format.js";
+
 export interface RenderRequest {
   draft?: boolean;
   /** Output file (absolute, or relative to the project folder). */
   output?: string;
   range?: { start: number; end: number };
   performance?: RenderPerformance;
+  /** Format, frame rate, size and bitrates (src/core/render-format.ts); left out: the project's settings. */
+  advanced?: RenderAdvanced;
 }
 
 /** GET /api/render/defaults: default output files and the folder separator of this computer. */

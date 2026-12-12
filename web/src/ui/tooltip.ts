@@ -10,18 +10,23 @@ let current: HTMLElement | null = null;
 
 function show(el: HTMLElement): void {
   tip ??= Object.assign(document.createElement("div"), { className: "tip", role: "tooltip" });
-  if (!tip.isConnected) document.body.append(tip);
+  // Inside a modal dialog (the top layer) the tooltip has to live in the dialog, else it shows under it.
+  const host = el.closest("dialog[open]") ?? document.body;
+  if (tip.parentElement !== host) host.append(tip);
   tip.replaceChildren(el.dataset.tip ?? "");
   if (el.dataset.key) {
     const k = document.createElement("kbd");
     k.textContent = el.dataset.key;
     tip.append(k);
   }
+  // Kept inside the window, or inside the dialog (which clips it).
+  const b = host === document.body ? { left: 0, right: window.innerWidth } : host.getBoundingClientRect();
+  tip.style.maxWidth = `${Math.min(440, b.right - b.left - 12)}px`;
   tip.classList.add("on");
   const r = el.getBoundingClientRect();
   const t = tip.getBoundingClientRect();
   const below = r.top + r.height / 2 < window.innerHeight / 2;
-  const x = Math.min(window.innerWidth - t.width - 6, Math.max(6, r.left + r.width / 2 - t.width / 2));
+  const x = Math.min(b.right - t.width - 6, Math.max(b.left + 6, r.left + r.width / 2 - t.width / 2));
   const y = below ? r.bottom + 7 : r.top - t.height - 7;
   tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }

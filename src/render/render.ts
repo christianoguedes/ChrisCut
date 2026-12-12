@@ -8,12 +8,13 @@ import { assetPath, resolveLoaded, type LoadedProject } from "../core/project-io
 import { probe, type ProbeCache } from "../core/probe.js";
 import { CACHE_DIR, ensureProxy } from "../core/proxy.js";
 import type { H264Encoder } from "../core/encoders.js";
+import { projectFormat, withFormatExt, type RenderAdvanced, type RenderFormat } from "../core/render-format.js";
 import { chooseEncoder, getAcceleration, withH264Encoder, type Acceleration } from "../core/gpu.js";
 import { ffmpegThreads, type PerformanceMode } from "../core/performance.js";
 
 /** Short side of draft renders (px). */
 const DRAFT_SHORT_SIDE = 480;
-import { buildRenderPlan, shiftSubtitles, type RenderPlan } from "./plan.js";
+import { buildRenderPlan, shiftSubtitles, type PlanQuality, type RenderPlan } from "./plan.js";
 import { animatedCaptions, tarjaSpans } from "../core/captions.js";
 import { ensureCaptionsVideo } from "./captions.js";
 import { customValues } from "../core/hf-variables.js";
@@ -66,6 +67,29 @@ export interface RenderOptions {
   cutoutFile?: (c: ResolvedClip, info: MediaInfo, signal?: AbortSignal) => Promise<CutoutFile>;
   /** "Remove background" on a photo: its cut-out PNG (the server's). Default: the cached one, or one made here. */
   cutoutImage?: (info: MediaInfo, signal?: AbortSignal) => Promise<string>;
+  /** Format, frame rate, size and bitrates of this render (see core/render-format.ts). Drafts ignore them. */
+  advanced?: RenderAdvanced;
+}
+
+const CODEC: Record<RenderFormat, PlanQuality["videoCodec"]> = { mp4: "h264", hevc: "hevc", prores: "prores", webm: "vp9", audio: "none" };
+
+/** Codec, rate control, frame rate and size scale of a render. */
+function outputSettings(lp: LoadedProject, timeline: { width: number; height: number }, opts: RenderOptions): { quality: PlanQuality; scale: number; fps?: number; format: RenderFormat } {
+  const short = Math.min(timeline.width, timeline.height);
+  if (opts.draft) return { quality: { videoCodec: "h264", crf: 28, preset: "veryfast", audioBitrate: "128k" }, scale: DRAFT_SHORT_SIDE / short, format: "mp4" };
+  const a = opts.advanced ?? {};
+  const r = lp.project.render;
+  const format = a.format ?? projectFormat(r.videoCodec);
+  const quality: PlanQuality = {
+    videoCodec: CODEC[format],
+    crf: r.crf,
+    preset: r.preset,
+    audioBitrate: a.audioKbps ? `${a.audioKbps}k` : r.audioBitrate,
+    videoKbps: a.videoKbps,
+  };
+  // Sound only: the picture is still composed (it is never written), as small as it gets.
+  const scale = format === "audio" ? 64 / short : a.shortSide ? a.shortSide / short : 1;
+  return { quality, scale, fps: a.fps, format };
 }
 
 export interface RenderResult {
@@ -86,9 +110,10 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   const { timeline, media } = await resolveLoaded(lp, opts.probeCache);
   if (timeline.duration <= 0) throw new Error(t("renderSrv.nothing"));
 
+  const out = outputSettings(lp, timeline, opts);
   const output = path.resolve(
     lp.dir,
-    opts.output ?? (opts.still ? "out/frame.png" : opts.draft ? "out/draft.mp4" : lp.project.render.output),
+    opts.output ?? (opts.still ? "out/frame.png" : opts.draft ? "out/draft.mp4" : opts.advanced?.format ? withFormatExt(lp.project.render.output, out.format) : lp.project.render.output),
   );
   const inputs = new Map<string, string>();
   const warnings: string[] = [];
@@ -183,8 +208,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
 
   // Animated subtitles: rendered by HyperFrames for exactly the rendered part.
   let captionsVideo: string | undefined;
-  if (animatedCaptions(lp.project)) {
-    const scale = opts.draft ? DRAFT_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1;
+  if (animatedCaptions(lp.project) && out.format !== "audio") {
+    const scale = out.scale;
     const R0 = Math.max(0, opts.range?.start ?? 0);
     const R1 = Math.min(timeline.duration, opts.range?.end ?? timeline.duration);
     const D = opts.still ? 2 / timeline.fps : R1 - R0;
@@ -214,9 +239,10 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     const plan = buildRenderPlan(lp.project, timeline, {
       inputFor: (id, clipId) => (clipId && clipInputs.get(clipId)) || inputs.get(id) || assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
       output,
-      outputScale: opts.draft ? DRAFT_SHORT_SIDE / Math.min(timeline.width, timeline.height) : 1,
+      outputScale: out.scale,
       proxyInputs: opts.draft,
-      quality: opts.draft ? { videoCodec: "h264", crf: 28, preset: "veryfast", audioBitrate: "128k" } : undefined,
+      quality: out.quality,
+      fps: out.fps,
       fontsDir: existsSync(fontsDir) ? path.relative(workDir, fontsDir) : undefined,
       filterScriptArgs: scriptArgs,
       range: opts.range,
@@ -236,19 +262,19 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     plan.warnings.push(...warnings);
     return plan;
   };
-  return { plan: planFor(encoder), planFor, encoder, workDir, output };
+  return { plan: planFor(encoder), planFor, encoder, workDir, output, codec: out.quality.videoCodec };
 }
 
 export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promise<RenderResult> {
-  const { plan, planFor, encoder, workDir, output } = await prepareRender(lp, opts);
+  const { plan, planFor, encoder, workDir, output, codec } = await prepareRender(lp, opts);
   await mkdir(workDir, { recursive: true });
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(path.join(workDir, "graph.txt"), plan.filterGraph, "utf8");
   if (plan.ass) await writeFile(path.join(workDir, "subs.ass"), plan.ass, "utf8");
   for (const [name, text] of Object.entries(plan.files)) await writeFile(path.join(workDir, name), text, "utf8");
 
-  // ProRes and still images never use the graphics card.
-  const h264 = !opts.still && (opts.draft || lp.project.render.videoCodec === "h264");
+  // Only H.264 uses the graphics card (not ProRes, H.265, VP9, sound only or still images).
+  const h264 = !opts.still && codec === "h264";
   let used = plan;
   let r;
   try {

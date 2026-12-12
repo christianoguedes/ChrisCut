@@ -105,6 +105,7 @@ import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
 import type { CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest } from "./types.js";
+import { cleanAdvanced, type RenderAdvanced } from "../core/render-format.js";
 import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
 import { t } from "../i18n/index.js";
@@ -1096,7 +1097,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.json({ canceled: jobs.cancel(req.params.id) });
   });
 
-  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode }): JobSummary {
+  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode; advanced?: RenderAdvanced }): JobSummary {
     const snap = lp;
     return jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
@@ -1107,6 +1108,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         draft: o.draft,
         range: o.range,
         performance: o.performance,
+        advanced: o.advanced,
         probeCache: probes,
         signal,
         onProgress: (f, stage) => progress(f, stage),
@@ -1121,7 +1123,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       r && Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start ? { start: Number(r.start), end: Number(r.end) } : undefined;
     const output = typeof b.output === "string" && b.output.trim() ? b.output.trim() : undefined;
     if (b.performance !== undefined && !isPerformanceMode(b.performance)) return void res.status(400).json({ error: `desempenho desconhecido: ${String(b.performance)}` });
-    res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance }));
+    const advanced = cleanAdvanced(b.advanced);
+    if ("error" in advanced) return void res.status(400).json({ error: advanced.error });
+    res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance, advanced }));
   });
 
   app.get("/api/render/defaults", (_req, res) => {

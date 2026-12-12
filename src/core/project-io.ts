@@ -138,6 +138,27 @@ export function assetIdFor(file: string, taken: Set<string>): string {
 }
 
 /** A new empty project with three tracks (CLI `init` and the desktop app). */
+/**
+ * "New project": a folder named after the project inside `parent` (made if
+ * needed) that becomes the project's place, with `<name>.chris` in it. A
+ * folder that already has a project is left alone: its file is returned as
+ * `existing`.
+ */
+export async function createProjectFolder(
+  parent: string,
+  name: string,
+  aspect: Aspect = "9:16",
+  o: { captionFont?: string } = {},
+): Promise<{ file: string; dir: string } | { existing: string; dir: string }> {
+  const title = name.trim().replace(/\s+/g, " ");
+  const dir = path.join(path.resolve(parent), safeFileName(title, "ChrisCut"));
+  const existing = findProjectFile(dir);
+  if (existing) return { existing, dir };
+  const file = path.join(dir, projectFileName(title));
+  await saveProject(file, newProject(title, aspect, 30, o));
+  return { file, dir };
+}
+
 export function newProject(name: string, aspect: Aspect = "9:16", fps = 30, o: { captionFont?: string } = {}): ProjectInput {
   return {
     $schema: "https://raw.githubusercontent.com/christianoguedes/chriscut/main/schema/project.schema.json",

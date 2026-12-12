@@ -23,9 +23,9 @@
 | **Improve voice** per clip: local and offline (DeepFilterNet, free) or online (ElevenLabs Voice Isolator, uses credits), in the preview and the export; the original file is never changed and "Restore original audio" goes back | ✅ |
 | Settings (⚙) in sections (General, Performance, AI assistants, Memories, Transcription, Google Drive, Remotion) | ✅ |
 | Performance: encode on the **graphics card (GPU)** (NVIDIA, Intel, AMD or Apple, detected with a real test) or the **processor (CPU)**, for render, draft, proxies, export and animations. If the card fails, the processor finishes the job, with a warning | ✅ |
-| **Render** window (Ctrl+M): high quality or draft, the whole video or the marked range, folder and file name, **Maximum** (default) or **Balanced** performance (half the cores at low priority: the computer stays usable), progress, open the video, show in folder | ✅ |
-| Windows app (`.exe` installer) and Apple Silicon Mac app (`.dmg`) with a start screen and recent projects | ✅ |
-| Final render (H.264 or ProRes) and draft render (`--draft`, from the proxies) | ✅ |
+| **Render** window (Ctrl+M): high quality or draft, the whole video or the marked range, folder and file name, **Maximum** (default) or **Balanced** performance (half the cores at low priority: the computer stays usable), progress, open the video, show in folder. **Advanced** (closed; the defaults follow the project): format (MP4 H.264, MP4 H.265, MOV ProRes, WebM VP9 or audio only M4A), resolution, fps, video and audio bitrate | ✅ |
+| Windows app (`.exe` installer) and Apple Silicon Mac app (`.dmg`) with a start screen (new project = a named folder in the place you choose) and recent projects (format, when they changed, search, show in folder, remove from the list) | ✅ |
+| Final render (H.264, H.265, ProRes, VP9 or audio only) and draft render (`--draft`, from the proxies) | ✅ |
 | Local server: HTTP API + WebSocket + media with *range* support | ✅ |
 | WebGL preview: layers, chroma key, scale, subtitles, frame-by-frame play/pause | ✅ |
 | "Original when paused": shows the frame of the original (4K) file when the video is stopped | ✅ |

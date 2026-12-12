@@ -68,8 +68,9 @@ describe.skipIf(!canRun)("desktop app", () => {
     app = await launch();
     w = await app.firstWindow();
     await w.waitForSelector("#recent li button");
-    expect(await w.textContent("#recent")).toContain(file);
+    expect(await w.getAttribute("#recent li button", "title")).toBe(file);
     expect(await w.textContent("#recent li .name")).toBe("Exemplo");
+    expect(await w.textContent("#recent li .dir")).toBe(path.dirname(file).split(path.sep).filter(Boolean).slice(-2).join(` ${path.sep} `));
     await w.click("#recent li button");
     await w.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 30000 });
 
@@ -98,5 +99,46 @@ describe.skipIf(!canRun)("desktop app", () => {
     expect(calls[1]).toEqual({ url: APP_RELEASES_URL });
     expect(w.url()).toBe(before);
     expect(JSON.parse(await readFile(path.join(dir, "settings", "desktop.json"), "utf8")).recent).not.toContain(newer);
+    await app.close();
+
+    // New project: a name and a folder; a folder named after it is made there and the project opens.
+    const parent = path.join(dir, "Projetos");
+    await mkdir(parent, { recursive: true });
+    app = await launch();
+    w = await app.firstWindow();
+    await w.waitForSelector("#recent li button");
+    await app.evaluate(({ dialog }, p) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as unknown as typeof dialog.showOpenDialog;
+    }, parent);
+    await w.click("#new");
+    await w.waitForSelector("dialog#np[open]");
+    expect(await w.inputValue("#np-name")).toBe(t("start.npNameDefault"));
+    await w.click("#np-choose");
+    await w.waitForFunction((p) => document.querySelector("#np-parent")?.textContent === p, parent);
+    await w.fill("#np-name", "");
+    expect(await w.isDisabled("#np-create")).toBe(true);
+    await w.fill("#np-name", "Minha Série");
+    expect(await w.getAttribute("#np-where", "title")).toBe(path.join(parent, "Minha Série"));
+    expect(await w.textContent("#np-where")).toBe(`Projetos ${path.sep} Minha Série`);
+    await w.click("[data-aspect='16:9']");
+    await w.click("#np-create");
+    await w.waitForFunction(() => !!window.chrisCut, null, { timeout: 30000 });
+    await w.evaluate(() => (window.chrisCut as unknown as { booted: Promise<void> }).booted);
+    const made = path.join(parent, "Minha Série", "Minha Série.chris");
+    expect(existsSync(made)).toBe(true);
+    expect(JSON.parse(await readFile(made, "utf8")).format.aspect).toBe("16:9");
+    expect(JSON.parse(await readFile(path.join(dir, "settings", "desktop.json"), "utf8"))).toMatchObject({ projectsDir: parent, recent: [made, file] });
+
+    // The same name again: nothing is overwritten, the page offers to open the existing one.
+    await w.evaluate(() => void (window.chrisDesktop as unknown as { showStart(): Promise<void> }).showStart()).catch(() => {});
+    await w.waitForSelector("#recent li button");
+    expect(await w.textContent("#recent li .name")).toBe("Minha Série");
+    const r = await w.evaluate((p) => (window.chrisDesktop as unknown as { newProject(o: object): Promise<{ error?: string; existing?: string }> }).newProject({ name: "Minha Série", parent: p }), parent);
+    expect(r).toEqual({ existing: made, error: t("start.npExists", { name: "Minha Série" }) });
+    // Forget it: off the list, the files stay.
+    await w.hover("#recent li");
+    await w.click("#recent li .forget");
+    await w.waitForFunction(() => document.querySelector("#recent li .name")?.textContent === "Exemplo");
+    expect(existsSync(made)).toBe(true);
   });
 });

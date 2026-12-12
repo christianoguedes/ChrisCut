@@ -69,3 +69,14 @@ export function h264CodecArgs(enc: H264Encoder, q: H264Quality): string[] {
 export function h264OutputArgs(enc: H264Encoder, q: H264Quality): string[] {
   return [...h264CodecArgs(enc, q), "-pix_fmt", encoderPixFmt(enc), "-profile:v", "high"];
 }
+
+/**
+ * H.264 at an average bitrate (kbit/s, capped at 1.5× so it streams), for
+ * any encoder: x264 keeps its preset; the hardware ones use their default
+ * rate control for -b:v.
+ */
+export function h264BitrateArgs(enc: H264Encoder, preset: string, kbps: number): string[] {
+  const rate = ["-b:v", `${kbps}k`, "-maxrate", `${Math.round(kbps * 1.5)}k`, "-bufsize", `${kbps * 2}k`];
+  const head = enc === "libx264" ? ["-c:v", "libx264", "-preset", preset] : enc === "h264_nvenc" ? ["-c:v", enc, "-rc", "vbr"] : ["-c:v", enc];
+  return [...head, ...rate, "-pix_fmt", encoderPixFmt(enc), "-profile:v", "high"];
+}

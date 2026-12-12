@@ -57,7 +57,7 @@ describe("render dialog", () => {
     expect(await dlg().locator('.rd-part input[value="marks"]').isDisabled()).toBe(true);
     await expect.poll(() => dlg().locator(".rd-name").inputValue()).toBe("render.mp4");
     expect(await dlg().locator(".rd-folder").inputValue()).toBe(path.join(dir, "proj", "out"));
-    expect(await dlg().locator(".rd-summary").textContent()).toBe("1080×1920·30 fps·0:04·originals·maximum");
+    expect(await dlg().locator(".rd-summary").textContent()).toBe("1080×1920·30 fps·0:04·MP4·originals·maximum");
     await dlg().locator("header .ib").click();
     await expect.poll(() => dlg().count()).toBe(0);
   });
@@ -72,7 +72,7 @@ describe("render dialog", () => {
     await dlg().locator('.rd-choice[data-value="balanced"]').click();
     await dlg().locator('.rd-part input[value="marks"]').check();
     expect(await dlg().locator('.rd-part-opt[data-value="marks"]').textContent()).toContain("0:01 → 0:03 (0:02)");
-    expect(await dlg().locator(".rd-summary").textContent()).toBe("480×854·30 fps·0:02·draft·balanced");
+    expect(await dlg().locator(".rd-summary").textContent()).toBe("480×854·30 fps·0:02·MP4·draft·balanced");
     await dlg().locator(".rd-folder").fill(path.join(dir, "saida"));
     await dlg().locator(".rd-name").fill("meu rascunho");
     await dlg().locator(".rd-start").click();
@@ -107,6 +107,46 @@ describe("render dialog", () => {
     await page.keyboard.press("Escape");
     await expect.poll(() => dlg().count()).toBe(0);
   });
+
+  it("Advanced: closed and 'as the project'; WebM, 480p, 24 fps rename the file and really render; drafts lock it", async () => {
+    await page.click("#render");
+    await dlg().waitFor();
+    await dlg().locator('.rd-choice[data-value="hq"]').click();
+    const adv = dlg().locator(".rd-adv");
+    expect(await adv.getAttribute("open")).toBeNull();
+    expect(await adv.locator(".rd-adv-line").textContent()).toBe(t("render.asProject"));
+    await adv.locator("summary").click();
+    await adv.locator(".rd-format").selectOption("webm");
+    await adv.locator(".rd-res").selectOption("480");
+    await adv.locator(".rd-fps").selectOption("24");
+    await adv.locator(".rd-abr").selectOption("128");
+    expect(await dlg().locator(".rd-name").inputValue()).toBe("render.webm");
+    expect(await adv.locator(".rd-adv-line").textContent()).toBe(`${t("render.fmt_webm")} · 480p · 24 fps · 128 kbps`);
+    expect(await dlg().locator(".rd-summary").textContent()).toBe("480×854·24 fps·0:02·WEBM·originals·balanced");
+    // ProRes has no bitrate choices.
+    await adv.locator(".rd-format").selectOption("prores");
+    expect(await adv.locator(".rd-vbr").isDisabled()).toBe(true);
+    expect(await dlg().locator(".rd-name").inputValue()).toBe("render.mov");
+    await adv.locator(".rd-format").selectOption("webm");
+    await dlg().locator(".rd-start").click();
+    await dlg().locator(".rd-result.ok").waitFor({ timeout: 280_000 });
+    const out = path.join(dir, "proj", "out", "render.webm");
+    const info = await probe(out);
+    expect([Math.min(info.width, info.height), info.fps]).toEqual([480, 24]);
+    // Drafts use fixed settings: Advanced is locked, the name goes back to .mp4.
+    await dlg().locator('.rd-choice[data-value="draft"]').click();
+    expect(await adv.getAttribute("class")).toContain("off");
+    expect(await adv.locator(".rd-format").isDisabled()).toBe(true);
+    expect(await dlg().locator(".rd-name").inputValue()).toBe("draft.mp4");
+    // Back to HQ: the choices are kept; "back to the project's settings" clears them.
+    await dlg().locator('.rd-choice[data-value="hq"]').click();
+    expect(await dlg().locator(".rd-name").inputValue()).toBe("render.webm");
+    await adv.locator('[data-act="adv-reset"]').click();
+    expect(await adv.locator(".rd-adv-line").textContent()).toBe(t("render.asProject"));
+    expect(await dlg().locator(".rd-name").inputValue()).toBe("render.mp4");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => dlg().count()).toBe(0);
+  }, 300_000);
 
   it("Ctrl+Shift+M still renders a draft at once (no dialog)", async () => {
     const before = (await jobs()).filter((j) => j.type === "render").length;

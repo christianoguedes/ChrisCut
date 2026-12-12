@@ -11,12 +11,12 @@
  * - Menu: Arquivo (novo, abrir, importar do Google Drive, recentes, pasta do projeto), Exibir, Ajuda.
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOMEBREW_BIN } from "../core/ffmpeg.js";
-import { findProjectFile, isProjectFile, newProject, projectFileName, saveProject } from "../core/project-io.js";
+import { createProjectFolder, findProjectFile, isProjectFile } from "../core/project-io.js";
 import { startServer, type RunningServer } from "../server/server.js";
 import { APP_RELEASES_URL } from "../schema/doc-version.js";
 import { startDriveServer } from "../server/google-drive.js";
@@ -65,6 +65,8 @@ app.commandLine.appendSwitch("enable-blink-features", "CanvasDrawElement");
 
 interface DesktopState {
   recent: string[];
+  /** Folder the last new project went into (the start screen offers it again). */
+  projectsDir?: string;
   bounds?: { x: number; y: number; width: number; height: number; maximized?: boolean };
 }
 
@@ -201,10 +203,10 @@ function createWindow(): BrowserWindow {
   return w;
 }
 
-async function showStart(): Promise<void> {
+async function showStart(o: { newProject?: boolean } = {}): Promise<void> {
   currentProject = null;
   buildMenu();
-  await win?.loadFile(START_PAGE).catch(ignoreAbort);
+  await win?.loadFile(START_PAGE, o.newProject ? { query: { new: "1" } } : undefined).catch(ignoreAbort);
 }
 
 /** The first-run setup: on the project's server when one is open, otherwise on a small server of its own. */
@@ -304,39 +306,52 @@ async function chooseProject(): Promise<void> {
   if (!r.canceled && r.filePaths[0]) await openProject(r.filePaths[0]);
 }
 
-/** New project: a folder (new or empty) gets "<folder name>.chris". */
-async function createProject(): Promise<void> {
-  const r = await dialog.showOpenDialog(win!, {
-    title: t("desktop.newFolder"),
-    buttonLabel: t("desktop.createHere"),
-    properties: ["openDirectory", "createDirectory", "promptToCreate"],
-    defaultPath: app.getPath("documents"),
-  });
-  if (r.canceled || !r.filePaths[0]) return;
-  const dir = r.filePaths[0];
-  const existing = findProjectFile(dir);
-  if (existing) {
-    const c = await dialog.showMessageBox(win!, {
-      type: "question",
-      buttons: [t("desktop.openExisting"), t("common.cancel")],
-      message: t("desktop.folderHasProject"),
-      detail: existing,
-    });
-    if (c.response === 0) await openProject(existing);
-    return;
+const ASPECTS = ["9:16", "4:5", "1:1", "16:9"] as const;
+
+/**
+ * The start screen's "New project": a folder named after the project inside
+ * `parent` becomes its place. A folder that already holds a project is not
+ * touched: the answer names it so the page can offer to open it.
+ */
+async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?: unknown }): Promise<{ error?: string; existing?: string }> {
+  const name = typeof o.name === "string" ? o.name.trim() : "";
+  const parent = typeof o.parent === "string" ? o.parent.trim() : "";
+  const aspect = ASPECTS.find((a) => a === o.aspect) ?? "9:16";
+  if (!name) return { error: t("start.npNeedName") };
+  if (!parent || !path.isAbsolute(parent)) return { error: t("start.npNeedFolder") };
+  try {
+    const r = await createProjectFolder(parent, name, aspect, { captionFont: settings.value.captionFont });
+    if ("existing" in r) return { existing: r.existing, error: t("start.npExists", { name }) };
+    state.projectsDir = parent;
+    await saveState();
+    await openProject(r.file);
+    return {};
+  } catch (e) {
+    return { error: (e as Error).message };
   }
-  const file = path.join(dir, projectFileName(path.basename(dir)));
-  const aspect = await dialog.showMessageBox(win!, {
-    type: "question",
-    buttons: [t("desktop.vertical"), t("desktop.portrait45"), t("desktop.square"), t("desktop.horizontal"), t("common.cancel")],
-    cancelId: 4,
-    message: t("desktop.videoFormat"),
-    detail: t("desktop.formatLater"),
+}
+
+/** The recent projects with what the start screen shows (name, format, when it last changed). */
+function recentInfo(): { file: string; name: string; dir: string; aspect: string; mtimeMs: number }[] {
+  return state.recent.flatMap((file) => {
+    try {
+      const st = statSync(file);
+      let name = "";
+      let aspect = "9:16";
+      try {
+        const p = JSON.parse(readFileSync(file, "utf8")) as { name?: string; format?: { aspect?: string } };
+        name = typeof p.name === "string" ? p.name : "";
+        aspect = typeof p.format?.aspect === "string" ? p.format.aspect : aspect;
+      } catch {
+        /* unreadable: still listed, by its file name */
+      }
+      const base = path.basename(file);
+      if (!name) name = /\.chris$/i.test(base) ? base.slice(0, -6) : path.basename(path.dirname(file));
+      return [{ file, name, dir: path.dirname(file), aspect, mtimeMs: st.mtimeMs }];
+    } catch {
+      return [];
+    }
   });
-  if (aspect.response === 4) return;
-  await mkdir(dir, { recursive: true });
-  await saveProject(file, newProject(path.basename(dir), (["9:16", "4:5", "1:1", "16:9"] as const)[aspect.response], 30, { captionFont: settings.value.captionFont }));
-  await openProject(file);
 }
 
 // ------------------------------------------------------------------ menu
@@ -351,7 +366,7 @@ function buildMenu(): void {
     {
       label: t("desktop.mFile"),
       submenu: [
-        { label: t("desktop.mNew"), accelerator: "CmdOrCtrl+N", click: () => void createProject() },
+        { label: t("desktop.mNew"), accelerator: "CmdOrCtrl+N", click: () => void showStart({ newProject: true }) },
         { label: t("desktop.mOpen"), accelerator: "CmdOrCtrl+O", click: () => void chooseProject() },
         { label: t("desktop.mDrive"), click: () => void driveImport() },
         {
@@ -457,7 +472,15 @@ function registerIpc(): void {
     else if (op === "cut") e.sender.cut();
   });
   ipcMain.handle("open-project", () => chooseProject());
-  ipcMain.handle("new-project", () => createProject());
+  ipcMain.handle("new-project", (_e, o?: { name?: unknown; parent?: unknown; aspect?: unknown }) =>
+    o ? createNamedProject(o) : showStart({ newProject: true }),
+  );
+  ipcMain.handle("projects-dir", () => (state.projectsDir && existsSync(state.projectsDir) ? state.projectsDir : app.getPath("documents")));
+  ipcMain.handle("recent-info", () => recentInfo());
+  ipcMain.handle("forget-recent", async (_e, file: string) => {
+    state.recent = state.recent.filter((f) => f !== file);
+    await saveState();
+  });
   ipcMain.handle("open-recent", (_e, file: string) => openProject(file));
   ipcMain.handle("recent", () => state.recent);
   ipcMain.handle("show-in-folder", (_e, file: string) => shell.showItemInFolder(file));

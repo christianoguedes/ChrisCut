@@ -23,7 +23,7 @@ import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type Resol
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
 import { buildAss } from "./ass.js";
-import { h264OutputArgs, type H264Encoder } from "../core/encoders.js";
+import { h264BitrateArgs, h264OutputArgs, type H264Encoder } from "../core/encoders.js";
 import { t } from "../i18n/index.js";
 
 export interface PlanOptions {
@@ -35,7 +35,9 @@ export interface PlanOptions {
   proxyInputs?: boolean;
   output: string;
   /** Overrides project.render. */
-  quality?: { videoCodec: "h264" | "prores"; crf: number; preset: string; audioBitrate: string };
+  quality?: PlanQuality;
+  /** Output frame rate. Default: the project's. */
+  fps?: number;
   /** Directory (relative to ffmpeg's cwd) with extra fonts for subtitles, if any. */
   fontsDir?: string;
   /** How to pass graph.txt to ffmpeg (depends on its version). Default: ffmpeg 7+ syntax. */
@@ -67,6 +69,19 @@ export interface PlanOptions {
   encoder?: H264Encoder;
   /** Limit ffmpeg's threads (render performance "Equilibrado"). Default: ffmpeg decides (all cores). */
   threads?: number;
+}
+
+/**
+ * Codec and rate control. h264 and hevc: x264/x265 CRF + preset, or an
+ * average `videoKbps`; vp9: constant quality or `videoKbps`; prores: 422 HQ
+ * with PCM sound; none: sound only (AAC), the picture is not written.
+ */
+export interface PlanQuality {
+  videoCodec: "h264" | "prores" | "hevc" | "vp9" | "none";
+  crf: number;
+  preset: string;
+  audioBitrate: string;
+  videoKbps?: number;
 }
 
 export interface RenderPlan {
@@ -103,7 +118,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   const k = opts.outputScale ?? 1;
   const W = even(tl.width * k);
   const H = even(tl.height * k);
-  const fps = tl.fps;
+  const fps = opts.fps ?? tl.fps;
   const R0 = Math.max(0, opts.range?.start ?? 0);
   const R1 = Math.min(tl.duration, opts.range?.end ?? tl.duration);
   const D = opts.still ? 1 / fps : R1 - R0;
@@ -263,13 +278,13 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     }
   }
 
-  const codec =
-    q.videoCodec === "prores"
-      ? ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"]
-      : h264OutputArgs(opts.encoder ?? "libx264", { crf: q.crf, preset: q.preset });
+  const codec = videoCodecArgs(q, opts.encoder ?? "libx264");
+  const audioOnly = q.videoCodec === "none";
+  // Sound only: the picture's graph still has to end somewhere.
+  if (audioOnly && !opts.still) graph.push("[vout]nullsink");
   const threads = opts.threads ? ["-threads", String(opts.threads)] : [];
   const globalThreads = opts.threads ? ["-filter_complex_threads", String(opts.threads)] : [];
-  const audioCodec = q.videoCodec === "prores" ? ["-c:a", "pcm_s16le"] : ["-c:a", "aac", "-b:a", q.audioBitrate];
+  const audioCodec = q.videoCodec === "prores" ? ["-c:a", "pcm_s16le"] : q.videoCodec === "vp9" ? ["-c:a", "libopus", "-b:a", q.audioBitrate] : ["-c:a", "aac", "-b:a", q.audioBitrate];
 
   // Tag the output as BT.709 so players decode it the same way the preview does.
   const colorTags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
@@ -281,15 +296,12 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
         ...globalThreads,
         ...inputs,
         ...script,
-        "-map", "[vout]",
+        ...(audioOnly ? [] : ["-map", "[vout]"]),
         "-map", "[aout]",
-        ...codec,
-        ...threads,
-        ...colorTags,
-        "-r", f(fps),
+        ...(audioOnly ? ["-vn"] : [...codec, ...threads, ...colorTags, "-r", f(fps)]),
         ...audioCodec,
         "-t", f(D),
-        ...(q.videoCodec === "h264" ? ["-movflags", "+faststart"] : []),
+        ...(q.videoCodec === "h264" || q.videoCodec === "hevc" || audioOnly ? ["-movflags", "+faststart"] : []),
         opts.output,
       ];
 
@@ -588,4 +600,25 @@ function animatedGeometry(c: ResolvedClip, frame: { width: number; height: numbe
 /** Escapes a value for use inside a filter option (colons, backslashes, quotes). */
 function escapeFilterValue(v: string): string {
   return "'" + v.replace(/\\/g, "/").replace(/'/g, "'\\''").replace(/:/g, "\\:") + "'";
+}
+
+/** `-c:v …` and rate control of the output picture. */
+function videoCodecArgs(q: PlanQuality, encoder: H264Encoder): string[] {
+  const kbps = q.videoKbps;
+  // An average bitrate, capped at 1.5× (VBV) so players can stream it.
+  const vbr = (k: number) => ["-b:v", `${k}k`, "-maxrate", `${Math.round(k * 1.5)}k`, "-bufsize", `${k * 2}k`];
+  switch (q.videoCodec) {
+    case "prores":
+      return ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"];
+    case "hevc":
+      // x265 at about the same look as x264's CRF (x265 CRF 28 ≈ x264 23); hvc1 so Apple players open it.
+      return ["-c:v", "libx265", "-preset", q.preset, ...(kbps ? vbr(kbps) : ["-crf", String(Math.min(51, q.crf + 4))]), "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-x265-params", "log-level=error"];
+    case "vp9":
+      // Constant quality (CRF with -b:v 0), or the average bitrate; row-mt keeps it from being very slow.
+      return ["-c:v", "libvpx-vp9", ...(kbps ? vbr(kbps) : ["-crf", String(Math.min(63, q.crf + 14)), "-b:v", "0"]), "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-pix_fmt", "yuv420p"];
+    case "none":
+      return [];
+    default:
+      return kbps ? h264BitrateArgs(encoder, q.preset, kbps) : h264OutputArgs(encoder, { crf: q.crf, preset: q.preset });
+  }
 }
