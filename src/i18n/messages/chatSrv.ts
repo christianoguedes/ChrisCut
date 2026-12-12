@@ -56,6 +56,12 @@ export default {
   "chatSrv.toolTodo": { en: "Updated the task list", pt: "Atualizou a lista de tarefas", es: "Actualizó la lista de tareas", zh: "更新了任务列表" },
   "chatSrv.notConnected": { en: "Claude Code is not connected to your account. Open Settings (⚙) and click “Sign in with your Claude account” (or choose to use an API key).", pt: "O Claude Code não está conectado à sua conta. Abra as Configurações (⚙) e clique em “Entrar com a conta Claude” (ou escolha usar uma chave da API).", es: "Claude Code no está conectado a tu cuenta. Abre Configuración (⚙) y haz clic en “Iniciar sesión con tu cuenta de Claude” (o elige usar una clave de API).", zh: "Claude Code 尚未连接到你的账户。请打开“设置”（⚙），点击“使用 Claude 账户登录”（或选择使用 API 密钥）。" },
   "chatSrv.rateLimit": { en: "Your account's usage limit was reached. Wait a little and try again.", pt: "Limite de uso da sua conta atingido. Espere um pouco e tente de novo.", es: "Se alcanzó el límite de uso de tu cuenta. Espera un poco e inténtalo de nuevo.", zh: "已达到账户的使用上限。请稍等片刻后重试。" },
+  "chatSrv.modelNotFound": {
+    en: "This model is not available to your account. Pick another model in the chat, or update the assistant in Settings › AI assistants.",
+    pt: "Este modelo não está disponível na sua conta. Escolha outro modelo no chat ou atualize o assistente em Configurações › Assistentes de IA.",
+    es: "Este modelo no está disponible en tu cuenta. Elige otro modelo en el chat o actualiza el asistente en Configuración › Asistentes de IA.",
+    zh: "你的账户无法使用此模型。请在聊天中选择其他模型，或在“设置 › AI 助手”中更新助手。",
+  },
   "chatSrv.startError": { en: "Could not start Claude Code: {message}", pt: "Não consegui iniciar o Claude Code: {message}", es: "No pude iniciar Claude Code: {message}", zh: "无法启动 Claude Code：{message}" },
   "chatSrv.changes.one": { en: "{n} change", pt: "{n} mudança", es: "{n} cambio", zh: "{n} 处修改" },
   "chatSrv.changes.other": { en: "{n} changes", pt: "{n} mudanças", es: "{n} cambios", zh: "{n} 处修改" },

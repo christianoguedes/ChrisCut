@@ -30,7 +30,7 @@ class RouteError extends Error {
 }
 
 /** Sign-in method tried first for each ACP agent. */
-const PREFERRED_LOGIN: Partial<Record<AgentId, string[]>> = { codex: ["chatgpt"], gemini: ["oauth-personal"] };
+const PREFERRED_LOGIN: Partial<Record<AgentId, string[]>> = { codex: ["chat-gpt", "chatgpt"], gemini: ["oauth-personal"] };
 
 export interface AgentRoutesOptions {
   agents: AgentManager;

@@ -33,7 +33,7 @@ Agents that speak ACP today (official list at agentclientprotocol.com):
 | Agent | Vendor / models | How it speaks ACP | Sign-in |
 |---|---|---|---|
 | Claude Code | Anthropic | Zed's adapter on the Agent SDK (`claude-code-acp`) | Claude subscription or key |
-| Codex CLI | OpenAI | Zed's adapter (`codex-acp`) | ChatGPT account or key |
+| Codex CLI | OpenAI | ACP adapter (`codex-acp`, from `@agentclientprotocol/codex-acp`; it replaced Zed's) | ChatGPT account or key |
 | Gemini CLI | Google | native (`gemini --acp`) | Google account (free quota) or key |
 | Kimi CLI | Moonshot + others (Anthropic, OpenAI-compatible) | native (`kimi acp`) | Kimi account or keys |
 | OpenCode | any provider (75+, via models.dev) | native | keys (and some sign-ins) |

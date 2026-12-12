@@ -7,7 +7,7 @@
 The ⚙ button at the top (or **File → Settings** in the app) keeps preferences for every project:
 
 - **Language** (General): English (US), Portuguese (Brazil), Spanish or Simplified Chinese; **Automatic** follows the system language (English if it's none of them). It can also be chosen on the first-run setup's first screen. The assistant answers in the interface language, unless you write in another one.
-- **AI assistants:** for each (Claude, ChatGPT, Gemini, OpenCode), whether it's installed (and where), download or remove, sign in or use an API key (keys never come back to the screen), and which one is the chat's default.
+- **AI assistants:** for each (Claude, ChatGPT, Gemini, OpenCode), whether it's installed (and where), download, update (a ⚠ marks a copy older than the version this ChrisCut was tested with) or remove, sign in or use an API key (keys never come back to the screen), and which one is the chat's default.
 - **Remotion animations:** install or remove Remotion, after declaring the license.
 - **Transcription (ElevenLabs):** the key list, in order (add, remove, reorder, test).
 - **Google Drive:** the OAuth client, the picker key, connect and disconnect (see [Google Drive](export-and-drive.md#google-drive)).

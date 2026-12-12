@@ -104,6 +104,8 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
 
   function card(a: AgentSummary): HTMLElement {
     const installed = !!a.install;
+    // The app's own copy is older than the version this release was tested with (e.g. an adapter the vendor no longer accepts).
+    const outdated = a.install?.source === "app" && !!a.available && !!a.install.version && a.install.version !== a.available;
     const isDefault = a.id === def;
     const radio = h("input", { type: "radio", name: "ag-default", value: a.id, checked: isDefault, disabled: !a.ready && !isDefault });
     radio.onchange = () =>
@@ -133,8 +135,8 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
       const where = a.install.source === "app" ? t("agents.byApp") : t("agents.already");
       install = h(
         "li",
-        { class: "ok" },
-        h("span", { class: "ag-ico" }, inlineIcon("check", 14)),
+        { class: outdated ? "warn" : "ok", ...(outdated ? { "data-tip": t("agents.outdatedTip", { version: a.available }) } : {}) },
+        h("span", { class: "ag-ico" }, inlineIcon(outdated ? "warning" : "check", 14)),
         h("span", { title: a.install.path }, t("agents.installed", { version: a.install.version ? t("agents.installedVersion", { version: a.install.version }) : "", where: where })),
       );
     } else {
@@ -158,6 +160,15 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
           { class: "btn primary sm", "data-act": "install", onclick: () => void act(() => api.agentInstall(a.id)) },
           inlineIcon("download", 14),
           a.error ? t("common.tryAgain") : t("agents.install"),
+        ),
+      );
+    if (outdated && !a.installing)
+      actions.append(
+        h(
+          "button",
+          { class: "btn primary sm", "data-act": "update", "data-tip": t("agents.outdatedTip", { version: a.available }), onclick: () => void act(() => api.agentInstall(a.id)) },
+          inlineIcon("download", 14),
+          a.error ? t("common.tryAgain") : t("agents.update"),
         ),
       );
     const keyInfo = a.id === "claude" ? { provider: "anthropic", label: t("agents.anthropicKey"), url: "https://console.anthropic.com/settings/keys" } : a.savedKey;

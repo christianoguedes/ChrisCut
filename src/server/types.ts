@@ -440,6 +440,8 @@ export interface AgentInstall {
   version?: string;
   /** Run the file with Node (the app's Electron as Node in the desktop app). */
   runner?: "node";
+  /** Variables the agent needs (absolute paths inside the app's copy, e.g. CODEX_PATH). */
+  env?: Record<string, string>;
 }
 
 export interface AgentAuth {

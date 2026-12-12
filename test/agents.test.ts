@@ -12,8 +12,10 @@ import { createServer, type Server } from "node:http";
 import path from "node:path";
 import * as tar from "tar";
 import { makeSample } from "../examples/make-sample.js";
-import { AgentManager } from "../src/server/agents.js";
+import { AgentManager, PINNED } from "../src/server/agents.js";
 import { acpApproval } from "../src/server/chat-acp.js";
+import { AcpError } from "../src/server/acp.js";
+import { friendlyError } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { startSetupServer } from "../src/server/setup-server.js";
 import { UserSettings } from "../src/server/settings.js";
@@ -123,6 +125,86 @@ describe("download", () => {
     } finally {
       integrity = good;
     }
+  });
+});
+
+describe("Codex download (adapter + CLI + native binary)", () => {
+  let reg: Server;
+  let base = "";
+  const served = new Map<string, { tgz: Buffer; integrity: string }>();
+  const pack = async (key: string, files: Record<string, string>) => {
+    const src = path.join(dir, "codexsrc", key.replace(/[^a-z0-9.-]/gi, "_"));
+    for (const [f, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(src, "package", f)), { recursive: true });
+      await writeFile(path.join(src, "package", f), text);
+    }
+    const file = `${src}.tgz`;
+    await tar.c({ gzip: true, file, cwd: src }, ["package"]);
+    const tgz = await readFile(file);
+    served.set(key, { tgz, integrity: `sha512-${createHash("sha512").update(tgz).digest("base64")}` });
+  };
+  beforeAll(async () => {
+    await pack(`@agentclientprotocol%2Fcodex-acp/${PINNED.codexAcp}`, { "package.json": "{}", "dist/index.js": "// adapter\n" });
+    await pack(`@openai%2Fcodex/${PINNED.codex}`, { "package.json": "{}", "bin/codex.js": "// cli\n" });
+    await pack(`@openai%2Fcodex/${PINNED.codex}-linux-x64`, { "package.json": "{}", "vendor/x86_64-unknown-linux-musl/bin/codex": "#!/bin/sh\n" });
+    reg = createServer((req, res) => {
+      const url = decodeURIComponent(req.url ?? "").replace("@openai/", "@openai%2F").replace("@agentclientprotocol/", "@agentclientprotocol%2F");
+      const meta = served.get(url.slice(1));
+      const hit = [...served.entries()].find(([k]) => url === `/t/${k}.tgz`);
+      if (meta) {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ dist: { tarball: `${base}/t/${url.slice(1)}.tgz`, integrity: meta.integrity } }));
+      } else if (hit) {
+        res.setHeader("content-length", String(hit[1].tgz.length));
+        res.end(hit[1].tgz);
+      } else {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+    await new Promise<void>((r) => reg.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(reg.address() as { port: number }).port}`;
+  });
+  afterAll(() => new Promise<void>((r) => reg.close(() => r())));
+
+  it("replaces the old Zed build, installs the packages as node_modules and points the adapter at the binary", async () => {
+    const agDir = path.join(dir, "agcx");
+    // A copy of the old adapter (a native file of @zed-industries/codex-acp-*) is still there: shown as outdated.
+    await mkdir(path.join(agDir, "codex", "0.16.0"), { recursive: true });
+    await writeFile(path.join(agDir, "codex", "0.16.0", "codex-acp"), "");
+    await writeFile(path.join(agDir, "codex", "installed.json"), JSON.stringify({ version: "0.16.0", file: "codex-acp", name: "@zed-industries/codex-acp-linux-x64" }));
+    const m = new AgentManager({ dir: agDir, savedKey: () => undefined, registry: base, searchSystem: false, env: {}, platform: "linux", arch: "x64" });
+    const before = await m.summary("codex");
+    expect(before.install?.version).toBe("0.16.0");
+    expect(before.available).toBe(PINNED.codexAcp);
+
+    const inst = await m.install("codex");
+    const root = path.join(agDir, "codex", PINNED.codexAcp);
+    expect(inst).toMatchObject({ source: "app", version: PINNED.codexAcp, runner: "node", path: path.join(root, "dist", "index.js") });
+    expect(existsSync(path.join(root, "node_modules", "@openai", "codex", "bin", "codex.js"))).toBe(true);
+    const bin = path.join(root, "node_modules", "@openai", "codex-linux-x64", "vendor", "x86_64-unknown-linux-musl", "bin", "codex");
+    expect(existsSync(bin)).toBe(true);
+    expect(existsSync(path.join(agDir, "codex", "0.16.0"))).toBe(false);
+    const spec = await m.launch("codex", { A: "1" });
+    expect(spec.args).toEqual([inst.path]);
+    expect(spec.env).toMatchObject({ A: "1", CODEX_PATH: bin });
+  });
+
+  it("installs nothing when a dependency is missing from the registry", async () => {
+    const m = new AgentManager({ dir: path.join(dir, "agcx2"), savedKey: () => undefined, registry: base, searchSystem: false, env: {}, platform: "darwin", arch: "arm64" });
+    await expect(m.install("codex")).rejects.toThrow(/404/);
+    expect(await m.locate("codex")).toBeNull();
+  });
+});
+
+describe("chat errors", () => {
+  it("shows the agent's own cause instead of a bare 'Internal error', and explains a model the account cannot use", () => {
+    expect(friendlyError(new AcpError("Internal error", -32603, { message: "stream disconnected: bad gateway" }))).toBe("Internal error: stream disconnected: bad gateway");
+    expect(friendlyError(new AcpError("Internal error", -32603, "boom"))).toBe("Internal error: boom");
+    expect(friendlyError(new AcpError("Internal error", -32603, { codexErrorInfo: "x" }))).toBe('Internal error: {"codexErrorInfo":"x"}');
+    expect(friendlyError(new AcpError("Internal error", -32603, { message: '{"error":{"code":"model_not_found"}}' }))).toBe(t("chatSrv.modelNotFound"));
+    expect(friendlyError(new AcpError("Internal error", -32603, { error: { message: "model_not_in_accessible_catalog" } }))).toBe(t("chatSrv.modelNotFound"));
+    expect(friendlyError(new Error("plain"))).toBe("plain");
   });
 });
 
@@ -292,6 +374,10 @@ describe("first-run setup (onboarding)", () => {
       remotionKit: { packages: [], version: "0.0.0-test", skills: null },
     });
     await installFake(path.join(root, "agentes"), "claude").catch(() => {});
+    // An old Codex adapter the app downloaded before: the card offers the update.
+    await mkdir(path.join(root, "agentes", "codex", "0.16.0"), { recursive: true });
+    await writeFile(path.join(root, "agentes", "codex", "0.16.0", "codex-acp"), "");
+    await writeFile(path.join(root, "agentes", "codex", "installed.json"), JSON.stringify({ version: "0.16.0", file: "codex-acp" }));
     const browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
     try {
       const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
@@ -304,6 +390,9 @@ describe("first-run setup (onboarding)", () => {
       expect(await page.locator(".ag-card").count()).toBe(4);
       await page.waitForSelector(".ob-found > span");
       expect(await page.textContent(".ob-found")).toContain("ChatGPT (Codex): OPENAI_API_KEY variable");
+      await page.waitForSelector('.ag-card[data-agent="codex"] [data-act="update"]');
+      expect(await page.getAttribute('.ag-card[data-agent="codex"] .ag-checks li.warn', "data-tip")).toBe(t("agents.outdatedTip", { version: PINNED.codexAcp }));
+      expect(await page.locator('.ag-card[data-agent="gemini"] [data-act="update"]').count()).toBe(0);
       // Claude Code does not read ANTHROPIC_API_KEY by itself: the setup offers to keep it.
       await page.click('.ag-card[data-agent="claude"] [data-act="env-key"]');
       await page.waitForSelector('.ag-card[data-agent="claude"].ready');

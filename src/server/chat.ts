@@ -1578,9 +1578,29 @@ export function describeCall(name: string, input: unknown): string {
 const loginHelp = (): string => t("chatSrv.notConnected");
 
 export function friendlyError(e: unknown, stderr = ""): string {
-  const m = `${(e as Error)?.message ?? String(e)}\n${stderr}`;
+  const base = (e as Error)?.message ?? String(e);
+  // ACP agents put the real cause in the error's data ("Internal error" alone says nothing).
+  const detail = errorDetail((e as { data?: unknown })?.data);
+  const msg = detail && !base.includes(detail) ? `${base}: ${detail}` : base;
+  const m = `${msg}\n${stderr}`;
+  if (/model_not_found|model_not_in_accessible_catalog/i.test(m)) return t("chatSrv.modelNotFound");
   if (/auth|login|logged in|401|invalid api key|oauth/i.test(m)) return loginHelp();
   if (/rate.?limit|usage limit|429/i.test(m)) return t("chatSrv.rateLimit");
-  if (/ENOENT|not found.*claude|spawn/i.test(m)) return t("chatSrv.startError", { message: (e as Error)?.message ?? m });
-  return ((e as Error)?.message ?? String(e)).slice(0, 1000);
+  if (/ENOENT|not found.*claude|spawn/i.test(m)) return t("chatSrv.startError", { message: msg });
+  return msg.slice(0, 1000);
+}
+
+/** Readable text of an error's extra data: a string, its `message` (or `error.message`), else short JSON. */
+function errorDetail(data: unknown): string {
+  if (data == null) return "";
+  if (typeof data === "string") return data.trim();
+  if (typeof data === "object") {
+    const o = data as { message?: unknown; error?: { message?: unknown } | string; details?: unknown };
+    for (const v of [o.message, typeof o.error === "string" ? o.error : o.error?.message, o.details]) if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  try {
+    return JSON.stringify(data).slice(0, 300);
+  } catch {
+    return "";
+  }
 }

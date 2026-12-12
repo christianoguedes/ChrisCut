@@ -13,6 +13,13 @@ export default {
   "agents.already": { en: "already on this computer", pt: "já estava neste computador", es: "ya estaba en esta computadora", zh: "已在这台电脑上" },
   "agents.installed": { en: "Installed{version}, {where}", pt: "Instalado{version}, {where}", es: "Instalado{version}, {where}", zh: "已安装{version}，{where}" },
   "agents.installedVersion": { en: " (version {version})", pt: " (versão {version})", es: " (versión {version})", zh: "（版本 {version}）" },
+  "agents.update": { en: "Update", pt: "Atualizar", es: "Actualizar", zh: "更新" },
+  "agents.outdatedTip": {
+    en: "Outdated copy: version {version} is the one that works with this ChrisCut.",
+    pt: "Cópia desatualizada: a versão {version} é a que funciona com este ChrisCut.",
+    es: "Copia desactualizada: la versión {version} es la que funciona con este ChrisCut.",
+    zh: "副本已过期：版本 {version} 才能配合此版 ChrisCut 使用。",
+  },
   "agents.notInstalled": { en: "Not installed", pt: "Não instalado", es: "No instalado", zh: "未安装" },
   "agents.connected": { en: "Connected: {via}", pt: "Conectado: {via}", es: "Conectado: {via}", zh: "已连接：{via}" },
   "agents.waitingBrowser": { en: "Waiting for you to sign in in the browser…", pt: "Esperando você entrar no navegador…", es: "Esperando a que inicies sesión en el navegador…", zh: "正在等待你在浏览器中登录…" },

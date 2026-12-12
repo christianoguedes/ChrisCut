@@ -4,8 +4,10 @@
  *
  * - claude: Claude Code, driven through the Agent SDK (the binary of the SDK's
  *   platform package, at the SDK's own version).
- * - codex: OpenAI's Codex through `codex-acp` (Zed's ACP build of Codex; it
- *   shares the `codex` CLI's login in ~/.codex).
+ * - codex: OpenAI's Codex through `codex-acp` (the ACP adapter from
+ *   @agentclientprotocol/codex-acp, a bundled script run with the app's Node,
+ *   which drives the official `codex` binary of @openai/codex; it shares the
+ *   `codex` CLI's login in ~/.codex).
  * - gemini: Google's Gemini CLI, `gemini --acp` (a single bundled script, run
  *   with the app's own Node: Electron as Node in the desktop app).
  * - opencode: OpenCode, `opencode acp`: many providers, with free models.
@@ -48,7 +50,7 @@ export interface AgentDef {
   /** Arguments that start ACP mode. */
   acpArgs: string[];
   /** npm package (for this platform) and the file inside it to run. */
-  pkg(platform: NodeJS.Platform, arch: string): { name: string; version: string; file: string; runner?: "node" } | null;
+  pkg(platform: NodeJS.Platform, arch: string): AgentPackage | null;
   /** Environment variables holding an API key it accepts, with the provider of the key. */
   envKeys: { name: string; provider: string }[];
   /** Provider of the key the user can save for it in Settings (env variable it goes into). */
@@ -57,6 +59,21 @@ export interface AgentDef {
   authFiles(env: NodeJS.ProcessEnv, home: string): string[];
   /** Works with no sign-in at all (OpenCode's free models). */
   freeTier?: string;
+}
+
+/** What a download installs. */
+export interface AgentPackage {
+  name: string;
+  version: string;
+  /** File to run, relative to the package (found by name if it moved). */
+  file: string;
+  runner?: "node";
+  /** More packages unpacked into `node_modules/<as>` of the main one, each checked against its own sha512. */
+  deps?: { name: string; version: string; as: string }[];
+  /** Variables set when the agent starts: paths relative to the main package (must exist after the download). */
+  env?: Record<string, string>;
+  /** Files made executable after unpacking (relative to the main package). */
+  executables?: string[];
 }
 
 const exeSuffix = (p: NodeJS.Platform) => (p === "win32" ? ".exe" : "");
@@ -72,7 +89,14 @@ function sdkVersion(): string {
 }
 
 /** Tested versions (bump together with the tests that exercise them). */
-export const PINNED = { gemini: "0.73.0", codexAcp: "0.16.0", opencode: "1.19.6" };
+export const PINNED = { gemini: "0.73.0", codexAcp: "2.14.1", codex: "0.177.3", opencode: "1.19.6" };
+
+/** Rust target of Codex's platform package (its vendor/<triple>/bin folder). */
+const codexTriple = (p: NodeJS.Platform, a: string): string | null => {
+  const cpu = a === "x64" ? "x86_64" : a === "arm64" ? "aarch64" : null;
+  if (!cpu) return null;
+  return p === "win32" ? `${cpu}-pc-windows-msvc` : p === "darwin" ? `${cpu}-apple-darwin` : p === "linux" ? `${cpu}-unknown-linux-musl` : null;
+};
 
 export const AGENTS: Record<AgentId, AgentDef> = {
   claude: {
@@ -95,7 +119,25 @@ export const AGENTS: Record<AgentId, AgentDef> = {
     protocol: "acp",
     commands: ["codex-acp"],
     acpArgs: [],
-    pkg: (p, a) => ({ name: `@zed-industries/codex-acp-${npmPlatform(p)}-${a}`, version: PINNED.codexAcp, file: `codex-acp${exeSuffix(p)}` }),
+    pkg: (p, a) => {
+      const triple = codexTriple(p, a);
+      if (!triple) return null;
+      const plat = `codex-${npmPlatform(p)}-${a}`;
+      const bin = path.join("node_modules", "@openai", plat, "vendor", triple, "bin", `codex${exeSuffix(p)}`);
+      return {
+        name: "@agentclientprotocol/codex-acp",
+        version: PINNED.codexAcp,
+        file: path.join("dist", "index.js"),
+        runner: "node",
+        // The adapter runs `codex app-server`: the official CLI and its native binary (npm's optional dependency, by platform).
+        deps: [
+          { name: "@openai/codex", version: PINNED.codex, as: "@openai/codex" },
+          { name: "@openai/codex", version: `${PINNED.codex}-${npmPlatform(p)}-${a}`, as: `@openai/${plat}` },
+        ],
+        env: { CODEX_PATH: bin },
+        executables: [bin],
+      };
+    },
     envKeys: [{ name: "OPENAI_API_KEY", provider: "openai" }, { name: "CODEX_API_KEY", provider: "openai" }],
     savedKey: { provider: "openai", env: "OPENAI_API_KEY", get label() { return t("agentsSrv.keyOpenai"); }, url: "https://platform.openai.com/api-keys" },
     authFiles: (env, home) => [path.join(env.CODEX_HOME ?? path.join(home, ".codex"), "auth.json")],
@@ -224,10 +266,12 @@ export class AgentManager {
   /** The copy the app downloaded, if any. */
   private async appInstall(id: AgentId): Promise<AgentInstall | null> {
     try {
-      const meta = JSON.parse(await readFile(path.join(this.appDir(id), "installed.json"), "utf8")) as { version: string; file: string; runner?: "node" };
-      const file = path.join(this.appDir(id), meta.version, meta.file);
+      const meta = JSON.parse(await readFile(path.join(this.appDir(id), "installed.json"), "utf8")) as { version: string; file: string; runner?: "node"; env?: Record<string, string> };
+      const root = path.join(this.appDir(id), meta.version);
+      const file = path.join(root, meta.file);
       if (!existsSync(file)) return null;
-      return { source: "app", path: file, version: meta.version, runner: meta.runner };
+      const env = meta.env ? Object.fromEntries(Object.entries(meta.env).map(([k, v]) => [k, path.join(root, v)])) : undefined;
+      return { source: "app", path: file, version: meta.version, runner: meta.runner, ...(env ? { env } : {}) };
     } catch {
       return null;
     }
@@ -355,7 +399,7 @@ export class AgentManager {
   async launch(id: AgentId, base: Record<string, string>): Promise<LaunchSpec> {
     const inst = await this.locate(id);
     if (!inst) throw new Error(t("agentsSrv.notInstalled", { name: this.def(id).name }));
-    const env = this.agentEnv(id, base);
+    const env = { ...this.agentEnv(id, base), ...inst.env };
     const args = this.def(id).acpArgs;
     if (inst.runner === "node") {
       const node = this.o.node?.() ?? { command: process.execPath, env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {} };
@@ -375,46 +419,62 @@ export class AgentManager {
     const dir = this.appDir(id);
     const tmp = path.join(dir, `.download-${process.pid}-${Date.now()}`);
     try {
-      const metaUrl = `${this.registry}/${pkg.name.replace("/", "%2F")}/${pkg.version}`;
-      const metaRes = await this.fetchFn(metaUrl);
-      if (!metaRes.ok) throw new Error(t("agentsSrv.registry", { status: metaRes.status, name: pkg.name, version: pkg.version }));
-      const meta = (await metaRes.json()) as { dist?: { tarball?: string; integrity?: string } };
-      const url = meta.dist?.tarball;
-      const integrity = meta.dist?.integrity;
-      if (!url || !integrity?.startsWith("sha512-")) throw new Error(t("agentsSrv.noIntegrity"));
       await mkdir(tmp, { recursive: true });
-      const tgz = path.join(tmp, "pkg.tgz");
-      const res = await this.fetchFn(url);
-      if (!res.ok || !res.body) throw new Error(t("agentsSrv.downloadFailed", { status: res.status }));
-      const total = Number(res.headers.get("content-length") ?? 0);
-      const progress = { received: 0, total };
+      const out = path.join(tmp, "pkg");
+      const all = [{ name: pkg.name, version: pkg.version, to: out }, ...(pkg.deps ?? []).map((d) => ({ name: d.name, version: d.version, to: path.join(out, "node_modules", ...d.as.split("/")) }))];
+      // Every package's metadata first: a missing one fails before any download.
+      const metas: { url: string; integrity: string }[] = [];
+      for (const p of all) {
+        const metaUrl = `${this.registry}/${p.name.replace("/", "%2F")}/${encodeURIComponent(p.version)}`;
+        const metaRes = await this.fetchFn(metaUrl);
+        if (!metaRes.ok) throw new Error(t("agentsSrv.registry", { status: metaRes.status, name: p.name, version: p.version }));
+        const meta = (await metaRes.json()) as { dist?: { tarball?: string; integrity?: string; } };
+        const url = meta.dist?.tarball;
+        const integrity = meta.dist?.integrity;
+        if (!url || !integrity?.startsWith("sha512-")) throw new Error(t("agentsSrv.noIntegrity"));
+        metas.push({ url, integrity });
+      }
+      const progress = { received: 0, total: 0 };
       this.installing.set(id, progress);
       let last = 0;
-      const counter = new TransformStream<Uint8Array, Uint8Array>({
-        transform: (chunk, ctl) => {
-          progress.received += chunk.byteLength;
-          if (Date.now() - last > 250) {
-            last = Date.now();
-            this.changed();
-          }
-          ctl.enqueue(chunk);
-        },
-      });
-      await pipeline(Readable.fromWeb(res.body.pipeThrough(counter) as never), createWriteStream(tgz));
-      const hash = createHash("sha512");
-      await pipeline(createReadStream(tgz), hash);
-      if (`sha512-${hash.digest("base64")}` !== integrity) throw new Error(t("agentsSrv.badIntegrity"));
-      const out = path.join(tmp, "pkg");
-      await mkdir(out, { recursive: true });
-      await tar.x({ file: tgz, cwd: out, strip: 1 });
+      for (let i = 0; i < all.length; i++) {
+        const { url, integrity } = metas[i]!;
+        const tgz = path.join(tmp, `pkg-${i}.tgz`);
+        const res = await this.fetchFn(url);
+        if (!res.ok || !res.body) throw new Error(t("agentsSrv.downloadFailed", { status: res.status }));
+        const size = Number(res.headers.get("content-length") ?? 0);
+        // The total grows as each package starts (the native binary, the big one, comes last).
+        progress.total = size ? progress.received + size : 0;
+        this.changed();
+        const counter = new TransformStream<Uint8Array, Uint8Array>({
+          transform: (chunk, ctl) => {
+            progress.received += chunk.byteLength;
+            if (Date.now() - last > 250) {
+              last = Date.now();
+              this.changed();
+            }
+            ctl.enqueue(chunk);
+          },
+        });
+        await pipeline(Readable.fromWeb(res.body.pipeThrough(counter) as never), createWriteStream(tgz));
+        const hash = createHash("sha512");
+        await pipeline(createReadStream(tgz), hash);
+        if (`sha512-${hash.digest("base64")}` !== integrity) throw new Error(t("agentsSrv.badIntegrity"));
+        await mkdir(all[i]!.to, { recursive: true });
+        await tar.x({ file: tgz, cwd: all[i]!.to, strip: 1 });
+        await rm(tgz, { force: true });
+      }
       const file = await findFile(out, pkg.file);
       if (!file) throw new Error(t("agentsSrv.noFile", { file: pkg.file }));
       if (this.platform !== "win32" && !pkg.runner) await chmod(file, 0o755);
+      for (const rel of [...Object.values(pkg.env ?? {}), ...(pkg.executables ?? [])])
+        if (!existsSync(path.join(out, rel))) throw new Error(t("agentsSrv.noFile", { file: rel }));
+      if (this.platform !== "win32") for (const rel of pkg.executables ?? []) await chmod(path.join(out, rel), 0o755);
       const final = path.join(dir, pkg.version);
       await rm(final, { recursive: true, force: true });
       await rename(out, final);
       const rel = path.relative(out, file);
-      await writeFile(path.join(dir, "installed.json"), JSON.stringify({ version: pkg.version, file: rel, runner: pkg.runner, name: pkg.name, at: Date.now() }), "utf8");
+      await writeFile(path.join(dir, "installed.json"), JSON.stringify({ version: pkg.version, file: rel, runner: pkg.runner, name: pkg.name, env: pkg.env, at: Date.now() }), "utf8");
       // Older versions are removed.
       for (const e of await readdir(dir).catch(() => [] as string[])) if (e !== pkg.version && e !== "installed.json" && !e.startsWith(".download-")) await rm(path.join(dir, e), { recursive: true, force: true }).catch(() => {});
       return (await this.locate(id))!;

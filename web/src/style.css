@@ -1359,6 +1359,7 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .ag-checks li { display: flex; align-items: center; gap: 7px; color: #c9ced6; }
 .ag-checks li.ok { color: #9fdcaa; }
 .ag-checks li.todo { color: #e0b060; }
+.ag-checks li.warn { color: #e0b060; }
 .ag-checks li.busy { color: #d8dce2; }
 .ag-ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 50%; background: #ffffff0a; flex: none; }
 .ag-ico.spin .ii, .ag-ico.spin svg { animation: ag-spin 1s linear infinite; }
