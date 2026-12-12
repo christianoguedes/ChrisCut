@@ -983,7 +983,6 @@ dialog.transcricao h3 { font-size: 11px; text-transform: uppercase; letter-spaci
 .cs-row { display: inline-flex; align-items: center; gap: 8px; }
 .cs-av { color: var(--muted); font-size: 11px; letter-spacing: 1.5px; font-weight: 600; cursor: help; }
 .cs-mine { display: inline-flex; gap: 2px; margin-left: auto; }
-.cs-lines.seg .ib { border: 0; border-radius: 0; padding: 3px 6px; }
 .cs-lines.seg .ib + .ib { border-left: 1px solid var(--line); }
 .insp .cs-row, .insp .cs-mine { grid-column: span 1; }
 .insp-anim { min-width: 0; flex: 1; }
@@ -994,6 +993,25 @@ dialog.transcricao h3 { font-size: 11px; text-transform: uppercase; letter-spaci
 .cs .f > span { color: var(--muted); white-space: nowrap; }
 .cs .f em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
 .cs .f input[type=color] { width: 44px; height: 24px; padding: 0; border: 1px solid var(--line); background: none; }
+.cs .f .sc em { min-width: 0; text-align: left; }
+.cs .f .cs-row { justify-self: start; }
+/* Ready-made looks: chips with a sample drawn in the look itself. */
+.cs-looks { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 6px; }
+.cs-look { flex: 1 1 0; min-width: 38px; max-width: 64px; height: 30px; display: flex; align-items: center; justify-content: center; padding: 0 2px; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; background: linear-gradient(135deg, #6b7c8c 0%, #3a4552 55%, #252c35 100%); }
+.cs-look:hover { border-color: #8a96a6; }
+.cs-look.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.cs-look-txt { display: inline-flex; align-items: baseline; gap: 3px; font-size: 12.5px; line-height: 1.1; white-space: nowrap; letter-spacing: 0; }
+.cs-look-txt i { font-style: normal; display: inline-block; }
+.cs-toggles.seg .ib, .cs-lines.seg .ib { border: 0; border-radius: 0; padding: 3px 6px; }
+.cs-toggles.seg .ib + .ib { border-left: 1px solid var(--line); }
+.cs-toggles.seg .ib.on { background: var(--accent-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.cs-toggles.seg .ib:disabled { opacity: .35; }
+.cs-box { gap: 8px; }
+.cs-box input[type=checkbox] { margin: 0; }
+.f .cs-outline-w { margin-left: 4px; }
+.insp .f.cs-param > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cs .f .seg { justify-self: start; }
+.insp textarea.sub-text { min-height: 44px; max-height: 220px; resize: none; line-height: 1.4; font-size: 13px; padding: 6px 8px; }
 .tr-foot { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); }
 .tr-foot .toggle { color: var(--text); }
 .tr-foot .hint { margin: 0; }

@@ -33,12 +33,44 @@ import {
   captionFontFaces,
   captionGroups,
   captionRuntimeData,
-  captionsHtml,
+  captionsHtmlParts,
+  STATIC_SHADOW,
+  STATIC_SHADOW_OPACITY,
   tarjaSpans,
   type CaptionRuntimeData,
 } from "../../../src/core/captions.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
-import { frameSize, type Project, type SubtitleItem } from "../../../src/schema/project.js";
+import { frameSize, type Project, type SubtitleItem, type Subtitles } from "../../../src/schema/project.js";
+
+/** True when two subtitle lists hold the same items (compared field by field: edits clone the project). */
+function sameItems(a: SubtitleItem[], b: SubtitleItem[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x === y) continue;
+    if (x.start !== y.start || x.end !== y.end || x.text !== y.text || x.x !== y.x || x.y !== y.y || x.clip !== y.clip || x.id !== y.id) return false;
+    const wx = x.words;
+    const wy = y.words;
+    if (wx === wy) continue;
+    if (!wx || !wy || wx.length !== wy.length) return false;
+    for (let j = 0; j < wx.length; j++) if (wx[j].text !== wy[j].text || wx[j].start !== wy[j].start || wx[j].end !== wy[j].end) return false;
+  }
+  return true;
+}
+
+/** What the layer shows depends on: the subtitles, the frame, the speaker bars, the fonts and the length. */
+interface LayerInput {
+  subs: Subtitles;
+  style: string;
+  frame: string;
+  tarjas: string;
+  fonts: string;
+  duration: number;
+  /** Fonts loaded so far (text measured with a font that just arrived is built again). */
+  epoch: number;
+}
 
 const loadedFaces = new Set<string>();
 
@@ -95,6 +127,8 @@ const COMPOSITION_DELAY_MS = 150;
 /** The export's captions composition in an iframe, seeked by the layer. */
 class CaptionsFrame {
   readonly iframe: HTMLIFrameElement;
+  /** The page without its look (`captionsHtmlParts().frame`): the same frame can be restyled in place. */
+  frameKey = "";
   ready = false;
   private tl: { seek: (t: number, suppress?: boolean) => unknown } | null = null;
   private last = NaN;
@@ -155,6 +189,20 @@ class CaptionsFrame {
     this.iframe.style.visibility = on ? "visible" : "hidden";
   }
 
+  /** A new look for the same phrases, without loading the page again (false: not possible, load it). */
+  restyle(css: string, data: CaptionRuntimeData, html: string): boolean {
+    const w = this.iframe.contentWindow as (Window & { __chrisRestyle?: (c: string, d: CaptionRuntimeData) => void }) | null;
+    if (!this.ready || !w?.__chrisRestyle) return false;
+    try {
+      w.__chrisRestyle(css, data);
+    } catch {
+      return false;
+    }
+    (this as { html: string }).html = html;
+    this.last = NaN;
+    return true;
+  }
+
   dispose(): void {
     this.iframe.remove();
   }
@@ -178,6 +226,13 @@ export class SubtitleLayer {
   private waiting: { html: string; timer: ReturnType<typeof setTimeout> } | null = null;
   private fonts: { name: string; url: string }[] = [];
   private time = -1;
+  /** What the layer was last built from (an edit elsewhere in the project changes nothing here). */
+  private input: LayerInput | null = null;
+  private fontEpoch = 0;
+  /** The phrases' markup shown (a change of look only keeps it). */
+  private blocks = "";
+  /** Full rebuilds and in-place restyles (tests). */
+  readonly stats = { builds: 0, restyles: 0 };
 
   constructor(private readonly host: HTMLElement) {
     this.box = document.createElement("div");
@@ -188,6 +243,7 @@ export class SubtitleLayer {
     this.css = document.createElement("style");
     document.head.appendChild(this.css);
     document.fonts?.addEventListener?.("loadingdone", () => {
+      this.fontEpoch++;
       this.lastKey = "";
       metricsCache.clear();
     });
@@ -199,7 +255,26 @@ export class SubtitleLayer {
   }
 
   setProject(p: Project, tl?: ResolvedTimeline | null): void {
+    const { width, height } = frameSize(p);
+    const tarjas = tl ? tarjaSpans(tl.clips) : [];
+    const input: LayerInput = {
+      subs: p.subtitles,
+      style: JSON.stringify(p.subtitles.style),
+      frame: `${width}x${height}@${p.format.fps}`,
+      tarjas: JSON.stringify(tarjas),
+      fonts: this.fonts.map((f) => f.url).join("|"),
+      duration: tl?.duration ?? 0,
+      epoch: this.fontEpoch,
+    };
+    const prev = this.input;
     this.project = p;
+    const same = (k: keyof LayerInput) => prev && prev[k] === input[k];
+    const itemsSame = !!prev && prev.subs.hidden === input.subs.hidden && sameItems(prev.subs.items, input.subs.items);
+    this.input = input;
+    const placed = itemsSame && same("frame") && same("tarjas") && same("fonts") && same("duration") && same("epoch");
+    if (placed && same("style")) return;
+    if (placed && this.restyle(p, tl ?? null, tarjas)) return;
+    this.stats.builds++;
     this.lastKey = "";
     for (const n of this.nodes.values()) n.remove();
     this.nodes.clear();
@@ -212,29 +287,56 @@ export class SubtitleLayer {
       // The DOM phrases go transparent while the real composition is shown (they stay for the mouse).
       this.css.textContent = `${captionCss(p, 1, ".subtitle-layer")}\n.subtitle-layer.ghost .grp{opacity:0!important}`;
       const host = document.createElement("div");
-      host.innerHTML = captionBlocksHtml(p, groups, tarjas, 1, this.prefix);
+      this.blocks = captionBlocksHtml(p, groups, tarjas, 1, this.prefix);
+      host.innerHTML = this.blocks;
       this.box.appendChild(host);
       this.groupHost = host;
       this.draw = captionRuntime()(document, captionRuntimeData(p, groups, 1, this.prefix));
       // Fonts that come with the editor (Work Sans); the project's own fonts are loaded by fonts.ts.
       loadBundledFaces(p.subtitles.style.fontFamily, () => (this.lastKey = ""));
-      this.loadComposition(p, tl ?? null, tarjas);
+      this.loadComposition(p, tl ?? null, tarjas, groups);
     } else {
+      this.blocks = "";
       this.css.textContent = "";
       this.dropFrames();
     }
   }
 
-  /** The export's composition for this project (reloaded only when its HTML changes). */
-  private loadComposition(p: Project, tl: ResolvedTimeline | null, tarjas: { start: number; end: number }[]): void {
-    const { width, height } = frameSize(p);
+  /**
+   * Only the look changed and the phrases are the same (colors, outline, box,
+   * shadow, the animation…): new CSS and animation data over the same DOM, and
+   * the loaded composition restyled in place, so dragging a color is instant.
+   * False when the phrases changed (size, width, line mode…): rebuild.
+   */
+  private restyle(p: Project, tl: ResolvedTimeline | null, tarjas: { start: number; end: number }[]): boolean {
+    if (!this.groupHost || !animatedCaptions(p) || this.waiting || this.nextFrame) return false;
+    const groups = captionGroups(p);
+    const blocks = captionBlocksHtml(p, groups, tarjas, 1, this.prefix);
+    if (blocks !== this.blocks) return false;
+    const parts = this.compositionParts(p, tl, tarjas, groups);
+    if (this.frame && (this.frame.frameKey !== parts.frame || !this.frame.restyle(parts.css, parts.data, parts.html))) return false;
+    this.css.textContent = `${captionCss(p, 1, ".subtitle-layer")}\n.subtitle-layer.ghost .grp{opacity:0!important}`;
+    this.draw = captionRuntime()(document, captionRuntimeData(p, groups, 1, this.prefix));
+    loadBundledFaces(p.subtitles.style.fontFamily, () => (this.lastKey = ""));
+    this.stats.restyles++;
+    if (this.time >= 0) this.update(this.time);
+    return true;
+  }
+
+  private compositionParts(p: Project, tl: ResolvedTimeline | null, tarjas: { start: number; end: number }[], groups: ReturnType<typeof captionGroups>) {
     const end = Math.max(tl?.duration ?? 0, ...p.subtitles.items.map((it) => it.end)) + 1;
-    const html = captionsHtml(p, {
-      duration: end,
-      tarjas,
-      gsapUrl: "/hf/_lib/gsap.min.js",
-      fonts: captionFontFaces(p.subtitles.style.fontFamily, "/assets/fonts/", this.fonts),
-    });
+    return captionsHtmlParts(
+      p,
+      { duration: end, tarjas, gsapUrl: "/hf/_lib/gsap.min.js", fonts: captionFontFaces(p.subtitles.style.fontFamily, "/assets/fonts/", this.fonts) },
+      groups,
+    );
+  }
+
+  /** The export's composition for this project (reloaded only when its HTML changes). */
+  private loadComposition(p: Project, tl: ResolvedTimeline | null, tarjas: { start: number; end: number }[], groups: ReturnType<typeof captionGroups>): void {
+    const { width, height } = frameSize(p);
+    const parts = this.compositionParts(p, tl, tarjas, groups);
+    const html = parts.html;
     if (this.waiting?.html === html || this.nextFrame?.html === html) return;
     if (this.waiting) clearTimeout(this.waiting.timer);
     this.waiting = null;
@@ -252,7 +354,7 @@ export class SubtitleLayer {
     this.frame?.show(false);
     this.box.classList.remove("ghost");
     if (!this.frame) {
-      this.startFrame(html, width, height);
+      this.startFrame(html, parts.frame, width, height);
       return;
     }
     // Loading a long composition takes a while on the page's thread: let the edit show first
@@ -261,12 +363,12 @@ export class SubtitleLayer {
       html,
       timer: setTimeout(() => {
         this.waiting = null;
-        this.startFrame(html, width, height);
+        this.startFrame(html, parts.frame, width, height);
       }, COMPOSITION_DELAY_MS),
     };
   }
 
-  private startFrame(html: string, width: number, height: number): void {
+  private startFrame(html: string, frameKey: string, width: number, height: number): void {
     const next = new CaptionsFrame(this.box, html, width, height, () => {
       if (this.nextFrame !== next) return;
       this.frame?.dispose();
@@ -276,6 +378,7 @@ export class SubtitleLayer {
       next.show(true);
       this.box.classList.add("ghost");
     });
+    next.frameKey = frameKey;
     this.nextFrame = next;
   }
 
@@ -367,6 +470,7 @@ export class SubtitleLayer {
       color: s.color,
       whiteSpace: "pre-line",
       textWrap: "balance",
+      textTransform: s.uppercase ? "uppercase" : "none",
     } as Partial<CSSStyleDeclaration>);
 
     const span = document.createElement("span");
@@ -379,11 +483,15 @@ export class SubtitleLayer {
         boxDecorationBreak: "clone",
         webkitBoxDecorationBreak: "clone",
       } as Partial<CSSStyleDeclaration>);
-    } else if (s.outlineWidth > 0) {
-      Object.assign(span.style, {
-        webkitTextStroke: `${s.outlineWidth * 2}px ${s.outlineColor}`,
-        paintOrder: "stroke fill",
-      } as Partial<CSSStyleDeclaration>);
+    } else {
+      if (s.outlineWidth > 0)
+        Object.assign(span.style, {
+          webkitTextStroke: `${s.outlineWidth * 2}px ${s.outlineColor}`,
+          paintOrder: "stroke fill",
+        } as Partial<CSSStyleDeclaration>);
+      // libass draws the shadow as a hard copy of the outlined text, moved down.
+      // (a filter, not text-shadow: the outline must cast it too).
+      if (s.shadow === true) block.style.filter = `drop-shadow(0 ${Math.max(1, Math.round(s.fontSize * STATIC_SHADOW))}px 0 ${rgba("#000000", STATIC_SHADOW_OPACITY)})`;
     }
     block.appendChild(span);
     return block;

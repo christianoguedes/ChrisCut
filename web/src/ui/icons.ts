@@ -131,6 +131,11 @@ const PATHS: Record<string, string> = {
   lineOne: `<path d="M4 12h16"/><path d="M4 7.5h16M4 16.5h16" opacity=".25"/>`,
   lineTwo: `<path d="M4 9.5h16M6.5 14.5h11"/><path d="M4 19h16" opacity=".25"/>`,
   lineWord: `<rect x="7" y="8.5" width="10" height="7" rx="1.6"/><path d="M3.5 12h1.5M19 12h1.5" opacity=".35"/>`,
+  // ----- caption text toggles
+  bold: `<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7Z"/><path d="M7 12h7a3.5 3.5 0 0 1 0 7H7Z"/>`,
+  italic: `<path d="M10 5h8M6 19h8M15 5 9 19"/>`,
+  caseUpper: `<path d="m3 17 4-10 4 10M4.4 13.5h5.2"/><path d="M14 7h4a2.5 2.5 0 0 1 0 5h-4Zm0 5h4.5a2.5 2.5 0 0 1 0 5H14Z"/>`,
+  textShadow: `<path d="M8.5 8.5h11M14 8.5v12" opacity=".35" stroke-width="2.4"/><path d="M4.5 4.5h11M10 4.5v12"/>`,
   star: `<path d="m12 3.8 2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8L12 3.8Z"/>`,
   bookmark: `<path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.5l-6.5 4V5A1.5 1.5 0 0 1 7 3.5Z"/><path d="M9.5 8.5h5"/>`,
   cpu: `<rect x="6.5" y="6.5" width="11" height="11" rx="1.8"/><rect x="9.8" y="9.8" width="4.4" height="4.4" rx=".6"/><path d="M9.5 3.8v2.7M14.5 3.8v2.7M9.5 17.5v2.7M14.5 17.5v2.7M3.8 9.5h2.7M3.8 14.5h2.7M17.5 9.5h2.7M17.5 14.5h2.7"/>`,

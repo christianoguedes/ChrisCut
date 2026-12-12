@@ -8,7 +8,16 @@
  * Sliders update live (transient) and become one undo step on release.
  */
 import { folderName } from "../../../src/core/folder-names.js";
-import { captionAnimationChoices, captionDefaultButtons, captionLineControls, captionParamControls } from "./caption-style.js";
+import {
+  captionAnimationChoices,
+  captionBoxControls,
+  captionDefaultButtons,
+  captionLineControls,
+  captionLookChips,
+  captionParamControls,
+  captionTextToggles,
+  outlineScrub,
+} from "./caption-style.js";
 import {
   deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipCutout, setClipDuck, lockDuck, unlockDuck, setClipSpeed,
 
@@ -981,7 +990,7 @@ export class Inspector {
 
   private subtitlePanel(p: Project, index: number): HTMLElement[] {
     const it = p.subtitles.items[index];
-    const ta = h("textarea", { rows: 3, "data-focus": "subtext" }) as HTMLTextAreaElement;
+    const ta = h("textarea", { rows: 2, class: "sub-text", "data-focus": "subtext", spellcheck: true }) as HTMLTextAreaElement;
     ta.value = it.text;
     let base: Project | null = null;
     ta.addEventListener("input", () => {
@@ -992,6 +1001,27 @@ export class Inspector {
       base = null;
       this.store.commit();
     });
+    // Enter keeps the text (as in the preview's inline edit); Shift+Enter breaks the line
+    // (with an animation, a new phrase starts there); Esc puts the text back.
+    ta.addEventListener("keydown", (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        ta.blur();
+      } else if (e.key === "Escape" && base) {
+        e.preventDefault();
+        ta.value = it.text;
+        this.store.cancel();
+        base = null;
+        ta.blur();
+      }
+    });
+    const grow = () => {
+      ta.style.height = "auto";
+      ta.style.height = `${Math.min(220, ta.scrollHeight + 2)}px`;
+    };
+    ta.addEventListener("input", grow);
+    requestAnimationFrame(grow);
     const own = it.x !== undefined || it.y !== undefined;
     const st = p.subtitles.style;
     const frame = frameSize(p);
@@ -1041,8 +1071,6 @@ export class Inspector {
     const font = fontInput(st.fontFamily, (v) => this.apply(setStyle({ fontFamily: v })));
     const alignSel = h("select", {}, ...(["left", "center", "right"] as const).map((a) => h("option", { value: a, selected: st.align === a }, { left: t("inspector.left"), center: t("inspector.centerAlign"), right: t("inspector.right") }[a])));
     alignSel.addEventListener("change", () => this.apply(setStyle({ align: alignSel.value as typeof st.align })));
-    const check = (label: string, value: boolean, fn: (v: boolean) => Project) =>
-      h("label", { class: "f check" }, h("input", { type: "checkbox", checked: value, onchange: (e: Event) => this.apply(fn((e.target as HTMLInputElement).checked)) }), h("span", {}, label));
     const change = (patch: Partial<typeof st>) => this.apply(setStyle(patch));
 
     // The animation is chosen here too (not only in the transcription screen).
@@ -1053,10 +1081,9 @@ export class Inspector {
     );
     animSel.addEventListener("change", () => change({ animation: animSel.value as typeof st.animation }));
     const params = captionParamControls(st, change);
-    const hasBox = !!st.backgroundColor;
-
     const styleSection = this.section(
       [t("inspector.captionStyle"), t("inspector.captionStyleHint")],
+      captionLookChips(st, frame, change),
       h("div", { class: "f" }, h("span", {}, t("captionStyle.animation")), animSel),
       ...params,
       ...(st.animation !== "none"
@@ -1082,10 +1109,10 @@ export class Inspector {
             this.scrub(st.letterSpacing ?? -0.5, (v) => setStyle({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, suffix: "AV", tip: t("captionStyle.letterSpacingTip") }),
           ),
         ),
-        h("div", { class: "row" }, check(t("inspector.bold"), st.bold, (v) => setStyle({ bold: v })), check(t("inspector.italic"), st.italic, (v) => setStyle({ italic: v }))),
+        h("div", { class: "f", "data-prop": "caption-toggles" }, h("span", {}, t("captionStyle.textStyle")), captionTextToggles(st, change)),
         this.color(t("captionStyle.color"), st.color, (v) => setStyle({ color: v })),
-        this.color(t("inspector.outline"), st.outlineColor, (v) => setStyle({ outlineColor: v })),
-        this.prow(t("inspector.thickness"), this.scrub(st.outlineWidth, (v) => setStyle({ outlineWidth: Math.max(0, Math.round(v * 10) / 10) }), { min: 0, max: 40, step: 0.5, digits: 1, suffix: "px" })),
+        this.withExtra(this.color(t("inspector.outline"), st.outlineColor, (v) => setStyle({ outlineColor: v })), outlineScrub(st, change)),
+        h("div", { class: "f", "data-prop": "caption-box" }, h("span", { "data-tip": t("captionStyle.boxTip") }, t("captionStyle.box")), captionBoxControls(st, change)),
         h("div", { class: "f" }, h("span", {}, t("inspector.align")), alignSel),
       ),
       // Where the whole caption sits: X is its center (or edge, by the alignment), Y its baseline.
@@ -1106,13 +1133,12 @@ export class Inspector {
           this.prow(t("inspector.maxWidth"), this.scrub(st.maxWidth ?? Math.round(frame.width * 0.85), (v) => setStyle({ maxWidth: Math.max(50, Math.round(v)) }), { suffix: "px", min: 50 })),
         ),
       ),
-      this.section(
-        t("inspector.box"),
-        check(t("inspector.boxShow"), hasBox, (v) => setStyle({ backgroundColor: v ? "#000000" : undefined })),
-        hasBox ? this.color(t("inspector.boxColor"), st.backgroundColor!, (v) => setStyle({ backgroundColor: v })) : null,
-        hasBox ? this.slider(t("inspector.boxOpacity"), st.backgroundOpacity, (v) => setStyle({ backgroundOpacity: v }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
-      ),
     ];
+  }
+
+  /** A row with one more control at its end (a div: inside a label, a click on it would open the color well). */
+  private withExtra(row: HTMLElement, extra: HTMLElement): HTMLElement {
+    return h("div", { class: row.className }, ...row.childNodes, extra);
   }
 
   private subtitleList(p: Project): HTMLElement[] {

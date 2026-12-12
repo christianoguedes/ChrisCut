@@ -30,6 +30,8 @@ export interface CaptionWord {
   text: string;
   start: number;
   end: number;
+  /** A line break before this word in the subtitle's text: a new phrase starts here. */
+  br?: boolean;
 }
 
 export interface CaptionGroup {
@@ -72,22 +74,102 @@ const STOP = new Set(
 );
 const isStop = (w: CaptionWord) => STOP.has(w.text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""));
 
-/** The words of a subtitle: its own timings, or spread over the item by length. */
+/** The words of a text, each marked when a line break comes before it. */
+export function textTokens(text: string): { text: string; br: boolean }[] {
+  const out: { text: string; br: boolean }[] = [];
+  text.split(/\r?\n/).forEach((line, l) => {
+    line
+      .split(/\s+/)
+      .filter(Boolean)
+      .forEach((w, i) => out.push({ text: w, br: l > 0 && i === 0 && out.length > 0 }));
+  });
+  return out;
+}
+
+const weightOfWord = (w: string) => Math.max(2, w.length + 1);
+
+/** Spreads words over [from, to] by their length. */
+function spread(texts: string[], from: number, to: number): { start: number; end: number }[] {
+  const weights = texts.map(weightOfWord);
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  const span = Math.max(0, to - from);
+  let tt = from;
+  return weights.map((wt) => {
+    const d = (span * wt) / total;
+    const r = { start: tt, end: tt + d };
+    tt += d;
+    return r;
+  });
+}
+
+const normWord = (s: string) => s.toLowerCase().normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "");
+
+/**
+ * The timed words of a subtitle whose text was edited after the transcription:
+ * the words of the current text, with the timings of the words they match
+ * (same count: one to one; otherwise the longest common sequence), new words
+ * spread over the time of the words they replace (or shared with the word
+ * before them). Line breaks of the text are kept (`br`).
+ */
+export function alignWords(own: CaptionWord[], text: string): CaptionWord[] {
+  const toks = textTokens(text);
+  if (!toks.length || !own.length) return own;
+  const mk = (i: number, start: number, end: number): CaptionWord => ({ text: toks[i].text, start, end, ...(toks[i].br ? { br: true } : {}) });
+  if (toks.length === own.length) return toks.map((_, i) => mk(i, own[i].start, own[i].end));
+  const n = toks.length;
+  const m = own.length;
+  const a = toks.map((x) => normWord(x.text));
+  const b = own.map((x) => normWord(x.text));
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = a[i] && a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const pairs: [number, number][] = [[-1, -1]];
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (a[i] && a[i] === b[j]) pairs.push([i++, j++]);
+    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+  pairs.push([n, m]);
+  const out: CaptionWord[] = new Array(n);
+  for (const [i, j] of pairs) if (i >= 0 && i < n) out[i] = mk(i, own[j].start, own[j].end);
+  for (let q = 0; q + 1 < pairs.length; q++) {
+    const [i0, j0] = pairs[q];
+    const [i1, j1] = pairs[q + 1];
+    if (i1 - i0 <= 1) continue;
+    const idx = Array.from({ length: i1 - i0 - 1 }, (_, r) => i0 + 1 + r);
+    let from: number;
+    let to: number;
+    if (j1 - j0 > 1) {
+      // They replace the words in between: their time.
+      from = own[j0 + 1].start;
+      to = own[j1 - 1].end;
+    } else {
+      from = j0 >= 0 ? out[i0].end : own[0].start;
+      to = j1 < m ? own[j1].start : own[m - 1].end;
+      if (to - from < 0.08 * idx.length) {
+        // No time between the neighbours: share the word before (or after) them.
+        if (i0 >= 0) {
+          idx.unshift(i0);
+          from = out[i0].start;
+          to = Math.max(out[i0].end, to);
+        } else {
+          idx.push(i1);
+          from = Math.min(from, own[j1].start);
+          to = own[j1].end;
+        }
+      }
+    }
+    spread(idx.map((i) => toks[i].text), from, to).forEach((r, k) => (out[idx[k]] = mk(idx[k], r.start, r.end)));
+  }
+  return out;
+}
+
+/** The words of a subtitle: its own timings (matched to the current text), or spread over the item by length. */
 export function itemWords(it: SubtitleItem): { words: CaptionWord[]; timed: boolean } {
   const own = (it.words ?? []).filter((w) => w.text.trim() && w.end > w.start);
-  if (own.length) return { words: own.map((w) => ({ text: w.text.trim(), start: w.start, end: w.end })), timed: true };
-  const parts = it.text.split(/\s+/).filter(Boolean);
-  const weights = parts.map((p) => Math.max(2, p.length + 1));
-  const total = weights.reduce((a, b) => a + b, 0) || 1;
-  const span = Math.max(0, it.end - it.start);
-  let tt = it.start;
-  const words = parts.map((text, i) => {
-    const d = (span * weights[i]) / total;
-    const w = { text, start: tt, end: tt + d };
-    tt += d;
-    return w;
-  });
-  return { words, timed: false };
+  if (own.length) return { words: alignWords(own.map((w) => ({ text: w.text.trim(), start: w.start, end: w.end })), it.text), timed: true };
+  const toks = textTokens(it.text);
+  const times = spread(toks.map((x) => x.text), it.start, it.end);
+  return { words: toks.map((x, i) => ({ text: x.text, ...times[i], ...(x.br ? { br: true } : {}) })), timed: false };
 }
 
 /** Splits one subtitle's words into short phrases (same rules as the UFCAT make_captions.py). */
@@ -101,7 +183,7 @@ export function groupWords(words: CaptionWord[], maxWords: number, maxChars: num
       const sentenceEnd = /[.!?…]$/.test(last.text);
       const commaBreak = last.text.endsWith(",") && cur.length >= 3;
       const tooLong = [...cur, w].map((x) => x.text).join(" ").length > maxChars;
-      const hard = gap >= PAUSE || sentenceEnd || commaBreak;
+      const hard = gap >= PAUSE || sentenceEnd || commaBreak || !!w.br;
       if (hard || cur.length >= maxWords || tooLong) {
         const carry: CaptionWord[] = [];
         // Broken for length: linking words go to the next phrase ("transforma a | nossa região" → "transforma | a nossa região").
@@ -116,6 +198,10 @@ export function groupWords(words: CaptionWord[], maxWords: number, maxChars: num
   return groups;
 }
 
+/** Drop shadow of the static subtitles (ASS and the preview): offset straight down (× font size) and opacity. */
+export const STATIC_SHADOW = 0.06;
+export const STATIC_SHADOW_OPACITY = 0.5;
+
 /** Letter spacing of the animated subtitles (output px). */
 export const captionLetterSpacing = (s: SubtitleStyle): number => s.letterSpacing ?? -0.5;
 
@@ -127,7 +213,7 @@ export function captionMaxChars(project: Project): number {
   const s = project.subtitles.style;
   const { width } = frameSize(project);
   const maxWidth = s.maxWidth ?? width * 0.85;
-  const perChar = Math.max(1, Math.max(8, s.fontSize) * 0.56 + captionLetterSpacing(s) + 0.5);
+  const perChar = Math.max(1, Math.max(8, s.fontSize) * (s.uppercase ? 0.68 : 0.56) + captionLetterSpacing(s) + 0.5);
   return Math.max(4, Math.floor(maxWidth / perChar));
 }
 
@@ -252,7 +338,7 @@ export interface CaptionPreset {
 
 const PRESET_KEYS = [
   "fontFamily", "fontSize", "bold", "italic", "color", "outlineColor", "outlineWidth", "backgroundColor", "backgroundOpacity",
-  "animation", "highlightColor", "boxColor", "dimOpacity", "emphasisScale", "wordsPerGroup", "letterSpacing", "lines",
+  "animation", "highlightColor", "boxColor", "dimOpacity", "emphasisScale", "wordsPerGroup", "letterSpacing", "lines", "uppercase", "shadow",
 ] as const satisfies readonly (keyof SubtitleStyle)[];
 const PRESET_PX = ["fontSize", "outlineWidth", "letterSpacing"] as const;
 
@@ -292,6 +378,9 @@ export interface CaptionRuntimeData {
   p: string;
   /** Text alignment (words that grow push their neighbours from there). */
   al?: "left" | "center" | "right";
+  /** Most lines a timed phrase may take (1 or 2; 0 = no limit) and the box width (px): a phrase that would take more is scaled down to fit. */
+  L?: number;
+  mw?: number;
   /** Phrases: when they disappear, static or not, and the [start, end] of each word. */
   groups: { e: number; s: boolean; w: [number, number][] }[];
 }
@@ -323,6 +412,17 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
       }),
     };
   });
+  // A new look over phrases already drawn: start from their markup.
+  G.forEach(function (E) {
+    if (!E.el) return;
+    var st = E.el.style;
+    st.width = st.marginLeft = st.transform = st.transformOrigin = "";
+    E.ws.forEach(function (x) {
+      if (!x.el) return;
+      x.el.removeAttribute("style");
+      for (var q = 0; q < x.cs.length; q++) x.cs[q].style.visibility = "";
+    });
+  });
   function set(x, k, v) {
     var c = x.v || (x.v = {});
     if (c[k] === v) return;
@@ -336,6 +436,39 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
     if (m.some(function (v) { return v[0] > 0; })) E.m = m;
     return m;
   }
+  // Lines a phrase takes and its widest line (layout px, from the words' offsets).
+  function lay(E) {
+    var tops = [], w = 0, lo = {}, hi = {};
+    for (var j = 0; j < E.ws.length; j++) {
+      var el = E.ws[j].el;
+      if (!el) continue;
+      var top = el.offsetTop, l = el.offsetLeft, r = l + el.offsetWidth;
+      if (!(top in lo)) { tops.push(top); lo[top] = l; hi[top] = r; }
+      lo[top] = Math.min(lo[top], l); hi[top] = Math.max(hi[top], r);
+    }
+    for (var q = 0; q < tops.length; q++) w = Math.max(w, hi[tops[q]] - lo[tops[q]]);
+    return { n: tops.length, w: w };
+  }
+  // The line mode is exact: a phrase that takes more lines than allowed (or is
+  // wider than the box) is laid out wider and scaled down into the box.
+  function fit(E, g) {
+    if (E.f || g.s || !D.L || !D.mw) return;
+    var st = E.el.style, W = D.mw, f = 1, an = D.al === "left" ? 0 : D.al === "right" ? 1 : 0.5;
+    st.width = W + "px"; st.marginLeft = ""; st.transform = ""; st.transformOrigin = "";
+    for (var it = 0; it < 24; it++) {
+      var o = lay(E);
+      if (!o.w) return;
+      if (o.n <= D.L && o.w <= W / f + 0.5) break;
+      f = Math.max(0.2, o.n <= D.L ? (W / o.w) * 0.999 : f * 0.94);
+      st.width = (W / f).toFixed(2) + "px";
+      st.marginLeft = (-(W / f - W) * an).toFixed(2) + "px";
+      if (f <= 0.2) break;
+    }
+    if (f < 1) { st.transformOrigin = an * 100 + "% 100%"; st.transform = "scale(" + f.toFixed(4) + ")"; }
+    E.m = null;
+    // Measured with the real font only: before it loads, measure again next time.
+    if (!doc.fonts || doc.fonts.status === "loaded") E.f = f;
+  }
   var Y = [], S = [];
   return function draw(t) {
     for (var i = 0; i < D.groups.length; i++) {
@@ -347,6 +480,7 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D) {
       set(E, "visibility", on ? "visible" : "hidden");
       set(E, "opacity", on ? String(g.s ? 1 : cl((g.e - t) / 0.12)) : "0");
       if (!on) continue;
+      fit(E, g);
       var a = g.s ? "none" : D.a;
       for (var j = 0; j < g.w.length; j++) {
         var x = E.ws[j];
@@ -432,6 +566,8 @@ export function captionRuntimeData(project: Project, groups: CaptionGroup[], k =
     zoom: s.emphasisScale,
     p: prefix,
     al: s.align,
+    L: s.lines === "two" ? 2 : 1,
+    mw: r3((s.maxWidth ?? frameSize(project).width * 0.85) * k),
     groups: groups.map((g) => ({ e: r3(g.end), s: !!g.static, w: g.words.map((w) => [r3(w.start), r3(w.end)] as [number, number]) })),
   };
 }
@@ -449,25 +585,40 @@ export function captionBlocksHtml(project: Project, groups: CaptionGroup[], tarj
           return `<span class="w" id="${prefix}g${i}w${j}">${inner}</span>`;
         })
         .join(" ");
-      return `<div class="grp subtitle" id="${prefix}g${i}" data-index="${g.item}" style="left:${r3(p.left)}px;bottom:${r3(H - p.y)}px;visibility:hidden;opacity:0"><span class="line">${words}</span></div>`;
+      return `<div class="grp subtitle${g.static ? " st" : ""}" id="${prefix}g${i}" data-index="${g.item}" style="left:${r3(p.left)}px;bottom:${r3(H - p.y)}px;visibility:hidden;opacity:0"><span class="line">${words}</span></div>`;
     })
     .join("\n");
 }
 
 /** The composition: a transparent W×H page with one GSAP timeline registered as window.__timelines.main. */
 export function captionsHtml(project: Project, o: CaptionsHtmlOptions): string {
+  return captionsHtmlParts(project, o).html;
+}
+
+const CSS_SLOT = "\u0000css\u0000";
+const DATA_SLOT = "\u0000data\u0000";
+
+/**
+ * The composition and its parts: the phrases' CSS and the runtime data (what
+ * a change of colors, outline, box or animation changes) and `frame`, the
+ * rest of the page. Two projects with the same `frame` differ only in look:
+ * the editor restyles the loaded composition (`window.__chrisRestyle(css,
+ * data)`) instead of loading it again; the result is the same page.
+ */
+export function captionsHtmlParts(project: Project, o: CaptionsHtmlOptions, groupsIn?: CaptionGroup[]): { html: string; frame: string; css: string; data: CaptionRuntimeData } {
   const k = o.scale ?? 1;
   const full = frameSize(project);
   const W = Math.round(full.width * k);
   const H = Math.round(full.height * k);
-  const groups = project.subtitles.hidden ? [] : captionGroups(project);
+  const groups = project.subtitles.hidden ? [] : (groupsIn ?? captionGroups(project));
   const tarjas = o.tarjas ?? [];
   const data = captionRuntimeData(project, groups, k, "", o.animate ?? true);
+  const cssText = captionCss(project, k);
   const dur = r3(Math.max(o.duration, 0.1));
   const faces = o.fonts
     .map((f) => `@font-face{font-family:"${css(f.family)}";src:url("${css(f.url)}");font-weight:${f.weight};font-style:${f.style};}`)
     .join("\n");
-  return `<!doctype html>
+  const frame = `<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8"/>
@@ -477,7 +628,9 @@ export function captionsHtml(project: Project, o: CaptionsHtmlOptions): string {
 ${faces}
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:${W}px;height:${H}px;overflow:hidden;background:transparent}
-${captionCss(project, k)}
+</style>
+<style id="cc">
+${CSS_SLOT}
 </style>
 </head>
 <body>
@@ -486,7 +639,9 @@ ${captionBlocksHtml(project, groups, tarjas, k)}
 <script>
 (function(){
   ${CAPTION_RUNTIME}
-  var draw=chrisCaptions(document, ${JSON.stringify(data)});
+  // The data drawn (window.__chrisCaptionData: what the page shows, also after a restyle).
+  window.__chrisCaptionData=${DATA_SLOT};
+  var draw=chrisCaptions(document, window.__chrisCaptionData);
   // HyperFrames seeks the timeline frame by frame (without events): the
   // modifier runs on every render and draws the frame of that time.
   var clock={t:0};
@@ -495,12 +650,16 @@ ${captionBlocksHtml(project, groups, tarjas, k)}
   draw(0);
   window.__timelines=window.__timelines||{};
   window.__timelines[${JSON.stringify(CAPTIONS_COMPOSITION)}]=tl;
+  // The editor changes the look in place (same phrases, new CSS and data).
+  window.__chrisRestyle=function(c,d){document.getElementById("cc").textContent=c;window.__chrisCaptionData=d;draw=chrisCaptions(document,d);draw(clock.t);};
 })();
 </script>
 </div>
 </body>
 </html>
 `;
+  const html = frame.replace(CSS_SLOT, () => cssText).replace(DATA_SLOT, () => JSON.stringify(data));
+  return { html, frame, css: cssText, data };
 }
 
 /**
@@ -514,13 +673,14 @@ export function captionCss(project: Project, k = 1, scope = ""): string {
   const fs = s.fontSize * k;
   const ow = s.outlineWidth * k;
   const box = s.backgroundColor;
-  const shadow = `0 ${r3(6 * k)}px ${r3(18 * k)}px rgba(0,0,0,.45)`;
+  const shadow = box || s.shadow === false ? "none" : `0 ${r3(6 * k)}px ${r3(18 * k)}px rgba(0,0,0,.45)`;
   const sc = scope ? scope + " " : "";
   return `${sc}.grp{position:absolute;width:${r3(maxW)}px;text-align:${s.align};margin:0;padding:0;
   font-family:"${css(s.fontFamily)}",sans-serif;font-weight:${s.bold ? 800 : 500};font-style:${s.italic ? "italic" : "normal"};
-  font-size:${r3(fs)}px;line-height:1.15;letter-spacing:${r3(captionLetterSpacing(s) * k)}px;text-wrap:balance;white-space:normal}
+  font-size:${r3(fs)}px;line-height:1.15;letter-spacing:${r3(captionLetterSpacing(s) * k)}px;text-wrap:balance;white-space:${s.lines === "two" ? "normal" : "nowrap"}${s.uppercase ? ";text-transform:uppercase" : ""}}
+${sc}.grp.st{white-space:normal}
 ${sc}.line{${box ? `background:${hexA(box, s.backgroundOpacity)};padding:${r3(fs * 0.12)}px ${r3(fs * 0.25)}px;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:${r3(fs * 0.12)}px;` : ""}}
-${sc}.w{display:inline-block;transform-origin:50% 70%;${s.animation === "caixa" ? `padding:0 ${r3(fs * 0.12)}px;margin:0 ${r3(-fs * 0.06)}px;border-radius:${r3(fs * 0.14)}px;` : ""}color:${s.color};${ow > 0 ? `-webkit-text-stroke:${r3(ow * 2)}px ${s.outlineColor};paint-order:stroke fill;` : ""}text-shadow:${box ? "none" : shadow}}`;
+${sc}.w{display:inline-block;transform-origin:50% 70%;${s.animation === "caixa" ? `padding:0 ${r3(fs * 0.12)}px;margin:0 ${r3(-fs * 0.06)}px;border-radius:${r3(fs * 0.14)}px;` : ""}color:${s.color};${ow > 0 ? `-webkit-text-stroke:${r3(ow * 2)}px ${s.outlineColor};paint-order:stroke fill;` : ""}text-shadow:${shadow}}`;
 }
 
 /** Left edge and baseline-box bottom (y, from the top) of a phrase, in frame pixels times `k`. */

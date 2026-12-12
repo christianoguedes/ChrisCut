@@ -295,7 +295,9 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
     "emphasisScale": 1.3,        // size of the spoken word (Word in focus; 1 to 2.5)
     "wordsPerGroup": 5,          // most words on one line
     "lines": "one",              // animated: "one" line, "two" lines or only the spoken "word"
-    "letterSpacing": 1.5         // optional: space between letters in px (unset: -0.5 animated, 0 static)
+    "letterSpacing": 1.5,        // optional: space between letters in px (unset: -0.5 animated, 0 static)
+    "uppercase": false,          // capital letters on screen (the text stays as typed)
+    "shadow": true               // optional: drop shadow, not drawn with a box (unset: on animated, off static)
   },
   "items": [
     { "id": "s1", "start": 0.5, "end": 2.5, "text": "First line\nsecond line", "clip": "c3" },
@@ -320,7 +322,7 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
 | `foco` | Word in focus | the spoken word grows and takes the highlight color (the words beside it move aside) | `highlightColor`, `emphasisScale` |
 | `cor` | Color only | the phrase stands still; only the spoken word takes the highlight color, and the next phrase comes when it ends | `highlightColor` |
 
-Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the characters that fit follow `fontSize` and `letterSpacing`, so a bigger size re-splits them) and never end on an article or a preposition. `lines` changes that: `"two"` allows two lines (twice the words), `"word"` shows only the word being said. While a clip with `"role": "tarja"` is on screen, the phrases move up 13.5% of the height so they do not cover the lower third. The editor, the drafts and the frames (`snapshot`) show the same animation; in the final render it is made with HyperFrames (a transparent WebM on top of everything, kept in `.chris-cache/legendas/`).
+Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the characters that fit follow `fontSize` and `letterSpacing`, so a bigger size re-splits them) and never end on an article or a preposition. `lines` changes that: `"two"` allows two lines (twice the words), `"word"` shows only the word being said. The line mode is exact on screen: a phrase that would take more lines than that with the real font (or a word wider than `maxWidth`) is scaled down to fit, the same in the editor and in the render. A line break in `text` starts a new phrase. When the text of a subtitle with `words` is edited, the words of the new text take the timing of the words they match (the same count: one to one; new words share the time of the words they replace), so the animation follows the edit without a new transcription. While a clip with `"role": "tarja"` is on screen, the phrases move up 13.5% of the height so they do not cover the lower third. The editor, the drafts and the frames (`snapshot`) show the same animation; in the final render it is made with HyperFrames (a transparent WebM on top of everything, kept in `.chris-cache/legendas/`).
 - `words` (optional): the timing of each word, in timeline time.
 - `clip` (optional): the clip the subtitle is **linked** to (the Transcription screen links each subtitle to the piece of video the speech came from). Moving, splitting or deleting the clip does the same to its subtitles, and dragging a linked subtitle moves the clip. "Unlink" (right click) removes `clip`: then each moves on its own and the animation can drift from the speech.
 - The **default style** (the "Default style" button in the inspector) is: Work Sans ExtraBold (ships with the editor), white text with a night-gray outline `#0D2428`, orange highlight `#FC831E`, base at 65% of the height (y 1248 of 1920) in vertical.
@@ -384,7 +386,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Script tab); subtitle style `animation` `"cor"`, `letterSpacing` and `lines`. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Script tab); subtitle style `animation` `"cor"`, `letterSpacing`, `lines`, `uppercase` and `shadow`. |
 
 ## Full example
 

@@ -187,10 +187,21 @@ export class PreviewHandles {
     return null;
   }
 
+  /** The node of a subtitle on screen (an animated subtitle has one per phrase: the one showing). */
+  private subtitleNode(index: number): HTMLElement | null {
+    const all = [...this.overlay.querySelectorAll<HTMLElement>(`.subtitle[data-index="${index}"]`)];
+    return all.find((n) => n.style.visibility !== "hidden") ?? all[0] ?? null;
+  }
+
+  /** The box of a subtitle's text (an animated phrase's block is as wide as the caption area). */
+  private subtitleRect(node: HTMLElement): DOMRect {
+    return (node.querySelector<HTMLElement>(".line") ?? node).getBoundingClientRect();
+  }
+
   private subtitleAt(clientX: number, clientY: number): number | null {
     for (const n of this.overlay.querySelectorAll<HTMLElement>(".subtitle")) {
       if (n.style.visibility === "hidden") continue;
-      const r = n.getBoundingClientRect();
+      const r = this.subtitleRect(n);
       if (clientX >= r.left - 4 && clientX <= r.right + 4 && clientY >= r.top - 4 && clientY <= r.bottom + 4) return Number(n.dataset.index);
     }
     return null;
@@ -407,10 +418,10 @@ export class PreviewHandles {
       });
     } else this.box.style.display = "none";
 
-    const subNode = sel?.kind === "subtitle" ? this.overlay.querySelector<HTMLElement>(`.subtitle[data-index="${sel.index}"]`) : null;
-    if (subNode && !this.editor) {
+    const subNode = sel?.kind === "subtitle" ? this.subtitleNode(sel.index) : null;
+    if (subNode && subNode.style.visibility !== "hidden" && !this.editor) {
       const o = this.overlay.getBoundingClientRect();
-      const r = subNode.getBoundingClientRect();
+      const r = this.subtitleRect(subNode);
       Object.assign(this.subBox.style, { display: "block", left: `${r.left - o.left - 4}px`, top: `${r.top - o.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
     } else this.subBox.style.display = "none";
   }
@@ -418,18 +429,28 @@ export class PreviewHandles {
   // ------------------------------------------------------------ inline text edit
 
   editSubtitleInline(index: number): void {
-    const node = this.overlay.querySelector<HTMLElement>(`.subtitle[data-index="${index}"]`);
+    const node = this.subtitleNode(index);
     const it = this.store.project.subtitles.items[index];
     if (!node || !it) return;
     this.store.select({ kind: "subtitle", index });
     this.engine.pause();
     const o = this.overlay.getBoundingClientRect();
-    const r = node.getBoundingClientRect();
+    const r = this.subtitleRect(node);
     const ta = document.createElement("textarea");
     ta.className = "inline-edit";
     ta.value = it.text;
-    Object.assign(ta.style, { left: `${r.left - o.left - 8}px`, top: `${r.top - o.top - 8}px`, width: `${Math.max(160, r.width + 16)}px`, height: `${r.height + 16}px` });
+    // The whole subtitle is edited (an animated one shows a phrase at a time): as wide as
+    // the text needs within the preview, growing down from the phrase's top.
+    const width = Math.min(o.width - 8, Math.max(220, r.width + 16));
+    const left = Math.min(Math.max(4, r.left - o.left + r.width / 2 - width / 2), o.width - width - 4);
+    Object.assign(ta.style, { left: `${left}px`, top: `${Math.max(4, r.top - o.top - 8)}px`, width: `${width}px` });
     this.overlay.appendChild(ta);
+    const grow = () => {
+      ta.style.height = "auto";
+      ta.style.height = `${Math.min(o.height - 8, ta.scrollHeight + 4)}px`;
+    };
+    grow();
+    ta.addEventListener("input", grow);
     this.editor = ta;
     ta.focus();
     ta.select();

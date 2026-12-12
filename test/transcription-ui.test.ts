@@ -333,7 +333,8 @@ describe.skipIf(!implemented)("transcription screen", () => {
     // What shows is the export's real composition, animated with the chosen look (the DOM phrases stay transparent, for the mouse).
     const frame = dlg().locator(".tr-stage-box .subtitle-layer.ghost iframe.captions-frame");
     await expect.poll(() => frame.count()).toBe(1);
-    expect(await frame.evaluate((f) => (f as HTMLIFrameElement).srcdoc.includes('"a":"karaoke"'))).toBe(true);
+    // (a new look restyles the loaded composition in place: its data, not its srcdoc)
+    await expect.poll(() => frame.evaluate((f) => ((f as HTMLIFrameElement).contentWindow as unknown as { __chrisCaptionData?: { a: string } }).__chrisCaptionData?.a)).toBe("karaoke");
     await expect
       .poll(() => frame.evaluate((f) => [...(f as HTMLIFrameElement).contentDocument!.querySelectorAll<HTMLElement>(".grp")].filter((e) => e.style.visibility === "visible").length))
       .toBe(1);

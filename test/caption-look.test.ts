@@ -183,14 +183,23 @@ describe("subtitles inspector", () => {
     await size.hover();
     await page.mouse.wheel(0, -300);
     expect((await style()).fontSize).toBe(before);
-    const r = (await size.boundingBox())!;
+    // The panel can be redrawn by the save's echo: wait for the field on screen.
+    const boxOf = async () => {
+      let b = await size.boundingBox();
+      for (let i = 0; !b && i < 50; i++) {
+        await page.waitForTimeout(100);
+        b = await size.boundingBox();
+      }
+      return b!;
+    };
+    const r = await boxOf();
     await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
     await page.mouse.down();
     await page.mouse.move(r.x + r.width / 2 + 40, r.y + r.height / 2, { steps: 5 });
     await page.mouse.up();
     await expect.poll(async () => (await style()).fontSize).toBeGreaterThan(before + 30);
     // And back down, past where it was.
-    const r2 = (await size.boundingBox())!;
+    const r2 = await boxOf();
     await page.mouse.move(r2.x + r2.width / 2, r2.y + r2.height / 2);
     await page.mouse.down();
     await page.mouse.move(r2.x + r2.width / 2 - 80, r2.y + r2.height / 2, { steps: 8 });
@@ -198,10 +207,15 @@ describe("subtitles inspector", () => {
     await expect.poll(async () => (await style()).fontSize).toBeLessThan(before);
 
     const av = page.locator('.insp [data-prop="caption-size"] .sc-in').nth(1);
-    await av.click();
-    await av.fill("3");
-    await av.press("Enter");
-    await expect.poll(async () => (await style()).letterSpacing).toBe(3);
+    // Typed again if the panel was redrawn under the typing (the save's echo on a busy machine).
+    await expect
+      .poll(async () => {
+        await av.click();
+        await av.fill("3");
+        await av.press("Enter");
+        return (await style()).letterSpacing;
+      }, { timeout: 15000, interval: 300 })
+      .toBe(3);
   });
 
   it("☆ saves the look as my default (settings); ↺ applies it back", async () => {

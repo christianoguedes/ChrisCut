@@ -9,6 +9,7 @@
  * Phase 4 replaces this with animated subtitles rendered by headless Chrome.
  */
 import { frameSize, type Project, type SubtitleItem } from "../schema/project.js";
+import { STATIC_SHADOW, STATIC_SHADOW_OPACITY } from "../core/captions.js";
 
 /** "#RRGGBB" + opacity (0..1) → ASS "&HAABBGGRR" (AA: 00 = opaque). */
 function assColor(hex: string, opacity = 1): string {
@@ -43,6 +44,8 @@ export function buildAss(project: Project, W: number, H: number, k = 1): string 
   const an = s.align === "left" ? 1 : s.align === "right" ? 3 : 2;
   const box = !!s.backgroundColor;
   const fontSize = Math.round(s.fontSize * k);
+  // Drop shadow (static subtitles: only when asked): straight down, like the animated ones.
+  const shadow = !box && s.shadow === true ? Math.max(1, Math.round(s.fontSize * STATIC_SHADOW * k)) : 0;
 
   const style = [
     "Default",
@@ -51,7 +54,7 @@ export function buildAss(project: Project, W: number, H: number, k = 1): string 
     assColor(s.color),
     assColor(s.color),
     box ? assColor(s.backgroundColor!, s.backgroundOpacity) : assColor(s.outlineColor),
-    box ? assColor(s.backgroundColor!, s.backgroundOpacity) : "&H80000000",
+    box ? assColor(s.backgroundColor!, s.backgroundOpacity) : assColor("#000000", STATIC_SHADOW_OPACITY),
     s.bold ? -1 : 0,
     s.italic ? -1 : 0,
     0,
@@ -62,7 +65,7 @@ export function buildAss(project: Project, W: number, H: number, k = 1): string 
     0,
     box ? 3 : 1,
     box ? Math.round(fontSize * 0.25) : +(s.outlineWidth * k).toFixed(2),
-    0,
+    shadow,
     an,
     margin,
     margin,
@@ -73,13 +76,13 @@ export function buildAss(project: Project, W: number, H: number, k = 1): string 
   const pos = (it: SubtitleItem) => {
     const x = (it.x ?? s.x ?? full.width / 2) * k;
     const y = (it.y ?? s.y ?? full.height * 0.8) * k;
-    return `{\\an${an}\\pos(${Math.round(x)},${Math.round(y)})}`;
+    return `{\\an${an}\\pos(${Math.round(x)},${Math.round(y)})${shadow ? `\\xshad0\\yshad${shadow}` : ""}}`;
   };
 
   const events = project.subtitles.items
     .slice()
     .sort((a, b) => a.start - b.start)
-    .map((it) => `Dialogue: 0,${assTime(it.start)},${assTime(it.end)},Default,,0,0,0,,${pos(it)}${assText(it.text)}`);
+    .map((it) => `Dialogue: 0,${assTime(it.start)},${assTime(it.end)},Default,,0,0,0,,${pos(it)}${assText(s.uppercase ? it.text.toUpperCase() : it.text)}`);
 
   return [
     "[Script Info]",

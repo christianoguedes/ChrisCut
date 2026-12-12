@@ -375,9 +375,17 @@ export const SubtitleStyleSchema = z
      * Animated subtitles: how much shows at once, re-split whenever the size or
      * the width changes. "one": the words that fit in one line (up to
      * `wordsPerGroup`); "two": up to two lines (twice as many words); "word":
-     * only the word being said. Static subtitles always show whole.
+     * only the word being said. Exact on screen: a phrase that would take more
+     * lines (a wide font) is scaled down to fit. Static subtitles always show whole.
      */
     lines: z.enum(["one", "two", "word"]).default("one"),
+    /** Show the text in capital letters (the text itself is kept as typed). */
+    uppercase: z.boolean().default(false),
+    /**
+     * Drop shadow under the text (not drawn with a box). Unset: the animated
+     * subtitles have one, the static ones do not.
+     */
+    shadow: z.boolean().optional(),
   })
   .describe("Look of the subtitles. Applies to every item unless an item overrides x/y.");
 

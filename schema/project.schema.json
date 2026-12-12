@@ -934,6 +934,13 @@
                 "two",
                 "word"
               ]
+            },
+            "uppercase": {
+              "default": false,
+              "type": "boolean"
+            },
+            "shadow": {
+              "type": "boolean"
             }
           },
           "description": "Look of the subtitles. Applies to every item unless an item overrides x/y."
