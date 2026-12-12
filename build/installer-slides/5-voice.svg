@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 150" width="400" height="150">
+  <rect width="400" height="150" fill="#F0F0F0"/>
+  <rect x="6" y="4" width="388" height="142" rx="14" fill="#16181C"/>
+  <!-- Improve voice: the noise goes away and the speech stays (the bars calm down, left to right). -->
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="3s" repeatCount="indefinite"/>
+    <rect x="106" y="14" width="188" height="92" rx="8" fill="#23262C"/>
+    <g>
+      <rect x="118" y="55" width="4" height="10" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="10;56;24.5;10;56;7.3;7.3" keyTimes="0;0.1;0.2;0.3;0.35;0.4;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="55;32;47.8;55;32;56.3;56.3" keyTimes="0;0.1;0.2;0.3;0.35;0.4;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.375" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="126" y="49.7" width="4" height="20.5" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="20.5;46.5;36.6;20.5;46.5;15.9;15.9" keyTimes="0;0.1;0.2;0.3;0.36;0.41;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="49.7;36.8;41.7;49.7;36.8;52.1;52.1" keyTimes="0;0.1;0.2;0.3;0.36;0.41;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.385" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="134" y="46.8" width="4" height="26.5" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="26.5;47.6;47.8;26.5;47.6;19.6;19.6" keyTimes="0;0.1;0.2;0.3;0.37;0.42;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="46.8;36.2;36.1;46.8;36.2;50.2;50.2" keyTimes="0;0.1;0.2;0.3;0.37;0.42;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.395" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="142" y="41.4" width="4" height="37.1" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="37.1;44.2;41.8;37.1;44.2;7;7" keyTimes="0;0.1;0.2;0.3;0.38;0.43;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="41.4;37.9;39.1;41.4;37.9;56.5;56.5" keyTimes="0;0.1;0.2;0.3;0.38;0.43;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.405" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="150" y="34.6" width="4" height="50.8" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="50.8;22.1;28.7;50.8;22.1;27.7;27.7" keyTimes="0;0.1;0.2;0.3;0.39;0.44;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="34.6;48.9;45.6;34.6;48.9;46.1;46.1" keyTimes="0;0.1;0.2;0.3;0.39;0.44;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.415" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="158" y="37.3" width="4" height="45.4" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="45.4;44.9;12.7;45.4;44.9;39.1;39.1" keyTimes="0;0.1;0.2;0.3;0.4;0.45;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="37.3;37.5;53.7;37.3;37.5;40.4;40.4" keyTimes="0;0.1;0.2;0.3;0.4;0.45;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.425" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="166" y="37.9" width="4" height="44.2" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="44.2;33.4;56.1;44.2;33.4;23.7;23.7" keyTimes="0;0.1;0.2;0.3;0.41;0.46;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="37.9;43.3;31.9;37.9;43.3;48.2;48.2" keyTimes="0;0.1;0.2;0.3;0.41;0.46;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.435" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="174" y="34.8" width="4" height="50.4" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="50.4;16.1;35.7;50.4;16.1;22.8;22.8" keyTimes="0;0.1;0.2;0.3;0.42;0.47;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="34.8;51.9;42.2;34.8;51.9;48.6;48.6" keyTimes="0;0.1;0.2;0.3;0.42;0.47;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.445" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="182" y="31.9" width="4" height="56.2" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="56.2;44.4;42.2;56.2;44.4;48.5;48.5" keyTimes="0;0.1;0.2;0.3;0.43;0.48;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="31.9;37.8;38.9;31.9;37.8;35.7;35.7" keyTimes="0;0.1;0.2;0.3;0.43;0.48;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.455" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="190" y="40.6" width="4" height="38.9" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="38.9;55.6;55.4;38.9;55.6;42.3;42.3" keyTimes="0;0.1;0.2;0.3;0.44;0.49;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="40.6;32.2;32.3;40.6;32.2;38.8;38.8" keyTimes="0;0.1;0.2;0.3;0.44;0.49;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.465" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="198" y="45.7" width="4" height="28.6" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="28.6;26.8;51.9;28.6;26.8;7.1;7.1" keyTimes="0;0.1;0.2;0.3;0.45;0.5;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="45.7;46.6;34.1;45.7;46.6;56.4;56.4" keyTimes="0;0.1;0.2;0.3;0.45;0.5;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.475" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="206" y="46.7" width="4" height="26.6" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="26.6;17.6;24.9;26.6;17.6;40.9;40.9" keyTimes="0;0.1;0.2;0.3;0.46;0.51;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="46.7;51.2;47.6;46.7;51.2;39.5;39.5" keyTimes="0;0.1;0.2;0.3;0.46;0.51;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.485" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="214" y="44.3" width="4" height="31.4" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="31.4;24.7;56.9;31.4;24.7;49;49" keyTimes="0;0.1;0.2;0.3;0.47;0.52;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="44.3;47.6;31.6;44.3;47.6;35.5;35.5" keyTimes="0;0.1;0.2;0.3;0.47;0.52;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.495" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="222" y="41.1" width="4" height="37.9" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="37.9;46.5;53.9;37.9;46.5;24.6;24.6" keyTimes="0;0.1;0.2;0.3;0.48;0.53;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="41.1;36.8;33.1;41.1;36.8;47.7;47.7" keyTimes="0;0.1;0.2;0.3;0.48;0.53;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.505" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="230" y="53.5" width="4" height="12.9" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="12.9;23.7;38;12.9;23.7;22;22" keyTimes="0;0.1;0.2;0.3;0.49;0.54;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="53.5;48.2;41;53.5;48.2;49;49" keyTimes="0;0.1;0.2;0.3;0.49;0.54;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.515" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="238" y="42.3" width="4" height="35.4" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="35.4;31.1;19.6;35.4;31.1;38.8;38.8" keyTimes="0;0.1;0.2;0.3;0.5;0.55;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="42.3;44.5;50.2;42.3;44.5;40.6;40.6" keyTimes="0;0.1;0.2;0.3;0.5;0.55;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.525" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="246" y="32.3" width="4" height="55.4" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="55.4;12.7;28.3;55.4;12.7;28.6;28.6" keyTimes="0;0.1;0.2;0.3;0.51;0.56;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="32.3;53.6;45.9;32.3;53.6;45.7;45.7" keyTimes="0;0.1;0.2;0.3;0.51;0.56;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.535" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="254" y="46.4" width="4" height="27.2" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="27.2;43.2;56.2;27.2;43.2;6.2;6.2" keyTimes="0;0.1;0.2;0.3;0.52;0.57;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="46.4;38.4;31.9;46.4;38.4;56.9;56.9" keyTimes="0;0.1;0.2;0.3;0.52;0.57;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.545" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="262" y="42.1" width="4" height="35.7" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="35.7;18.3;30.3;35.7;18.3;19.1;19.1" keyTimes="0;0.1;0.2;0.3;0.53;0.58;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="42.1;50.9;44.9;42.1;50.9;50.5;50.5" keyTimes="0;0.1;0.2;0.3;0.53;0.58;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.555" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="270" y="47.9" width="4" height="24.2" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="24.2;28.2;31.2;24.2;28.2;16;16" keyTimes="0;0.1;0.2;0.3;0.54;0.59;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="47.9;45.9;44.4;47.9;45.9;52;52" keyTimes="0;0.1;0.2;0.3;0.54;0.59;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.565" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+      <rect x="278" y="46.7" width="4" height="26.6" rx="2" fill="#6B7280">
+        <animate attributeName="height" values="26.6;36.6;40.7;26.6;36.6;7.5;7.5" keyTimes="0;0.1;0.2;0.3;0.55;0.6;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="y" values="46.7;41.7;39.6;46.7;41.7;56.3;56.3" keyTimes="0;0.1;0.2;0.3;0.55;0.6;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="fill" values="#6B7280;#FC5C1E" keyTimes="0;0.575" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+    <rect x="114" y="18" width="2.5" height="84" fill="#FFB24A" opacity="0">
+      <animate attributeName="x" values="114;114;286;286" keyTimes="0;0.35;0.6;1" dur="3s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.34;0.35;0.6;0.61;1" dur="3s" repeatCount="indefinite"/>
+    </rect>
+    <text id="label" x="200" y="135" text-anchor="middle" font-family="'Work Sans', 'WenQuanYi Zen Hei', 'Segoe UI', sans-serif" font-weight="800" font-size="16" fill="#FFFFFF">Improve voice</text>
+  </g>
+</svg>

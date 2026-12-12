@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { getHyperframesRunner } from "./hyperframes.js";
 import type { VariableDecl } from "./hf-variables.js";
 import type { RemotionProbeCall, RemotionProbeSequence } from "./remotion-sequence.js";
+import { importEsbuild, unpackedPath } from "./unpacked.js";
 import { t } from "../i18n/index.js";
 
 export const REMOTION_MARKER = "remotion.chris.json";
@@ -143,19 +144,20 @@ const MIME: Record<string, string> = {
 };
 export const mimeOf = (file: string) => MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream";
 
-/** The page runtime's source (compiled .js next to this file, or the .ts in development). */
+/**
+ * The page runtime's source (compiled .js next to this file, or the .ts in development).
+ * esbuild reads it from disk: in the packaged app, its unpacked copy (with its imports, dist/core).
+ */
 function runtimeFile(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
   for (const f of ["runtime.js", "runtime.ts"]) {
     const p = path.join(here, "..", "remotion-page", f);
-    if (existsSync(p)) return p;
+    if (existsSync(p)) return unpackedPath(p);
   }
   throw new Error("remotion-page/runtime not found");
 }
 
-type Esbuild = typeof import("esbuild");
-let esbuildMod: Promise<Esbuild> | null = null;
-const esbuild = () => (esbuildMod ??= import("esbuild"));
+const esbuild = importEsbuild;
 
 /** Bare imports of the shared build resolve from the kit only (never a second copy elsewhere). */
 function kitResolver(kit: string) {

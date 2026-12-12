@@ -19,6 +19,7 @@ import path from "node:path";
 import { ffmpegPath, ffprobePath } from "./ffmpeg.js";
 import { getAcceleration, type Acceleration } from "./gpu.js";
 import { hyperframesWorkers, lowerPriority, type PerformanceMode } from "./performance.js";
+import { unpackedPath } from "./unpacked.js";
 import { t } from "../i18n/index.js";
 
 const require = createRequire(import.meta.url);
@@ -118,7 +119,7 @@ export function setHyperframesRunner(r: HyperframesRunner): void {
 export function getHyperframesRunner(): HyperframesRunner | null {
   if (runner) return runner;
   try {
-    const cli = path.join(path.dirname(require.resolve("hyperframes/package.json")), "bin", "hyperframes.mjs");
+    const cli = unpackedPath(path.join(path.dirname(require.resolve("hyperframes/package.json")), "bin", "hyperframes.mjs"));
     const env: Record<string, string> = { HYPERFRAMES_NO_TELEMETRY: "1" };
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
     if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";

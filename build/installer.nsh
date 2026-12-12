@@ -3,7 +3,7 @@
 ; The installer is "assisted" (oneClick: false) but kept to the fewest pages:
 ;   1. Options: a checkbox, checked by default,
 ;      "Associate .chris files with ChrisCut";
-;   2. progress; 3. finish (with "run the app").
+;   2. progress, with the feature slides playing; 3. finish (with "run the app").
 ; It always installs for the current user only (no admin): the "for all users
 ; or only me?" page is skipped (customInstallMode) and the folder cannot be
 ; changed (allowToChangeInstallationDirectory is off).
@@ -15,6 +15,14 @@
 ; and "open" running the app with the file. The uninstaller removes it.
 ; Silent installs (/S) associate (the checkbox default).
 ;
+;
+; The progress page plays the feature slides: build/installer-slides/slides-<lang>.avi
+; (animated SVGs captured by `npm run installer:slides`), in the system's language.
+; NSIS cannot show SVG nor run script code while the files are copied (the
+; install runs in its own thread), so the slides are an AVI (RLE8) played by the
+; Windows animation control (SysAnimate32) by itself. If anything fails (no
+; control, no file), the page stays as it was and the install goes on.
+;
 ; This file must stay UTF-8 *with BOM*: makensis reads files without a BOM in
 ; the system code page, which would garble the accents.
 
@@ -22,6 +30,8 @@
 
 !define CHRIS_EXT ".chris"
 !define CHRIS_PROGID "ChrisCut.project"
+; The slides, next to this file (defined here: inside a macro ${__FILEDIR__} would be the caller's folder).
+!define CHRIS_SLIDES "${__FILEDIR__}\installer-slides"
 
 ; Removes the association, if it is ours. Used on uninstall and when the box is unchecked.
 !macro chrisRemoveAssociation
@@ -53,9 +63,24 @@
     StrCpy $chrisAssociate 1
   !macroend
 
-  ; The "Options" page, shown before the files are copied.
+  ; Animation control (commctrl.h).
+  !define /ifndef WS_CHILD 0x40000000
+  !define /ifndef WS_VISIBLE 0x10000000
+  !define CHRIS_ACS_CENTER 0x1
+  !define CHRIS_ACS_TRANSPARENT 0x2
+  !define CHRIS_ACS_AUTOPLAY 0x4
+  !define CHRIS_ICC_ANIMATE_CLASS 0x80
+  !ifdef NSIS_UNICODE
+    !define CHRIS_ACM_OPEN 0x467 ; ACM_OPENW
+  !else
+    !define CHRIS_ACM_OPEN 0x464 ; ACM_OPENA
+  !endif
+
+  ; The "Options" page, shown before the files are copied; then the progress
+  ; page (electron-builder inserts MUI_PAGE_INSTFILES right after this macro).
   !macro customPageAfterChangeDir
     Page custom chrisOptionsPageCreate chrisOptionsPageLeave
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW chrisSlidesShow
 
     Function chrisOptionsPageCreate
       !insertmacro MUI_HEADER_TEXT "Options" "Installing ChrisCut for your user."
@@ -76,6 +101,72 @@
 
     Function chrisOptionsPageLeave
       ${NSD_GetState} $chrisAssociateBox $chrisAssociate
+    FunctionEnd
+
+    ; Progress page shown (before the install thread starts): the slides go
+    ; below the progress bar, as wide as it, down to the bottom of the page.
+    Function chrisSlidesShow
+      Push $0
+      Push $1
+      Push $2
+      Push $3
+      Push $4
+      Push $5
+      Push $6
+      Push $7
+      InitPluginsDir
+      ; The system's display language (its primary language id).
+      System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
+      IntOp $0 $0 & 0x3FF
+      ClearErrors
+      ${If} $0 = 0x16
+        File "/oname=$PLUGINSDIR\chris-slides.avi" "${CHRIS_SLIDES}\slides-pt.avi"
+      ${ElseIf} $0 = 0x0A
+        File "/oname=$PLUGINSDIR\chris-slides.avi" "${CHRIS_SLIDES}\slides-es.avi"
+      ${ElseIf} $0 = 0x04
+        File "/oname=$PLUGINSDIR\chris-slides.avi" "${CHRIS_SLIDES}\slides-zh.avi"
+      ${Else}
+        File "/oname=$PLUGINSDIR\chris-slides.avi" "${CHRIS_SLIDES}\slides-en.avi"
+      ${EndIf}
+      ${IfNot} ${Errors}
+        FindWindow $1 "#32770" "" $HWNDPARENT
+        GetDlgItem $2 $1 1004 ; the progress bar
+        ${If} $1 <> 0
+        ${AndIf} $2 <> 0
+          System::Call '*(i 0, i 0, i 0, i 0) p .r3'
+          ${If} $3 <> 0
+            System::Call 'user32::GetWindowRect(p r2, p r3)'
+            System::Call 'user32::MapWindowPoints(p 0, p r1, p r3, i 2)'
+            System::Call '*$3(i .r4, i, i .r5, i .r6)'
+            System::Call 'user32::GetClientRect(p r1, p r3)'
+            System::Call '*$3(i, i, i, i .r7)'
+            System::Free $3
+            IntOp $5 $5 - $4 ; width
+            IntOp $6 $6 + 16 ; top
+            IntOp $7 $7 - $6 ; height
+            ${If} $5 > 0
+            ${AndIf} $7 > 0
+              System::Call '*(i 8, i ${CHRIS_ICC_ANIMATE_CLASS}) p .r3'
+              System::Call 'comctl32::InitCommonControlsEx(p r3)'
+              System::Free $3
+              System::Call 'user32::CreateWindowEx(i 0, t "SysAnimate32", p 0, i ${WS_CHILD}|${WS_VISIBLE}|${CHRIS_ACS_CENTER}|${CHRIS_ACS_TRANSPARENT}|${CHRIS_ACS_AUTOPLAY}, i r4, i r6, i r5, i r7, p r1, p 0, p 0, p 0) p .r0'
+              ${If} $0 <> 0
+                ; Opens the AVI and, with ACS_AUTOPLAY, loops it in the control's own thread.
+                SendMessage $0 ${CHRIS_ACM_OPEN} 0 "STR:$PLUGINSDIR\chris-slides.avi"
+              ${EndIf}
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      ClearErrors
+      Pop $7
+      Pop $6
+      Pop $5
+      Pop $4
+      Pop $3
+      Pop $2
+      Pop $1
+      Pop $0
     FunctionEnd
   !macroend
 

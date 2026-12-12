@@ -27,6 +27,7 @@ import { builtinModules } from "node:module";
 import path from "node:path";
 import { parseComposition } from "../core/hyperframes.js";
 import { REMOTION_MARKER } from "../core/remotion.js";
+import { importEsbuild } from "../core/unpacked.js";
 import { t } from "../i18n/index.js";
 
 /** Scripts the import recognizes (by extension). */
@@ -170,7 +171,7 @@ export async function checkRemotionScript(code: string, fileName: string, opts: 
   if (code.includes("\u0000")) fail(t("animImport.binary", { file: fileName }));
   const ext = path.extname(fileName).toLowerCase();
   const loader = ext === ".ts" ? "ts" : ext === ".tsx" ? "tsx" : "jsx";
-  const eb = await import("esbuild");
+  const eb = await importEsbuild();
   const imports: { path: string; kind: string }[] = [];
   let res: import("esbuild").BuildResult<{ metafile: true; write: false }>;
   try {

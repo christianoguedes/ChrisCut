@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 150" width="400" height="150">
+  <rect width="400" height="150" fill="#F0F0F0"/>
+  <rect x="6" y="4" width="388" height="142" rx="14" fill="#16181C"/>
+  <!-- Animated subtitles: the words appear as they are said, the one being said in the accent color. -->
+  <defs><clipPath id="frame"><rect x="130" y="12" width="140" height="98" rx="8"/></clipPath></defs>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="3s" repeatCount="indefinite"/>
+    <g clip-path="url(#frame)">
+      <rect x="130" y="12" width="140" height="98" fill="#2A2E35"/>
+      <circle cx="200" cy="44" r="14" fill="#5B6370"/>
+      <path d="M168 112 Q168 66 200 66 Q232 66 232 112 Z" fill="#5B6370"/>
+    </g>
+    <rect x="163" y="88" width="22" height="9" rx="4.5" fill="#FFFFFF" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.12;0.15;1" dur="3s" repeatCount="indefinite"/>
+      <animate attributeName="fill" values="#FFFFFF;#FC5C1E;#FFFFFF" keyTimes="0;0.12;0.37" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="191" y="88" width="30" height="9" rx="4.5" fill="#FFFFFF" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.37;0.40;1" dur="3s" repeatCount="indefinite"/>
+      <animate attributeName="fill" values="#FFFFFF;#FC5C1E;#FFFFFF" keyTimes="0;0.37;0.6" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="227" y="88" width="12" height="9" rx="4.5" fill="#FFFFFF" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.6;0.63;1" dur="3s" repeatCount="indefinite"/>
+      <animate attributeName="fill" values="#FFFFFF;#FC5C1E;#FFFFFF" keyTimes="0;0.6;0.85" calcMode="discrete" dur="3s" repeatCount="indefinite"/>
+    </rect>
+    <text id="label" x="200" y="135" text-anchor="middle" font-family="'Work Sans', 'WenQuanYi Zen Hei', 'Segoe UI', sans-serif" font-weight="800" font-size="16" fill="#FFFFFF">Captions</text>
+  </g>
+</svg>

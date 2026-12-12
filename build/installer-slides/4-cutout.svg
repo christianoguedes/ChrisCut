@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 150" width="400" height="150">
+  <rect width="400" height="150" fill="#F0F0F0"/>
+  <rect x="6" y="4" width="388" height="142" rx="14" fill="#16181C"/>
+  <!-- Remove background: a sweep turns the scene behind the person into transparency (checkerboard). -->
+  <defs>
+    <clipPath id="frame"><rect x="130" y="12" width="140" height="98" rx="8"/></clipPath>
+    <clipPath id="swept"><rect x="130" y="12" width="0" height="98"><animate attributeName="width" values="0;0;140;140" keyTimes="0;0.2;0.6;1" dur="3s" repeatCount="indefinite"/></rect></clipPath>
+    <pattern id="checker" width="12" height="12" patternUnits="userSpaceOnUse"><rect width="12" height="12" fill="#F3F4F6"/><rect width="6" height="6" fill="#CBD0D6"/><rect x="6" y="6" width="6" height="6" fill="#CBD0D6"/></pattern>
+    <linearGradient id="scene" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3B6FD8"/><stop offset="0.65" stop-color="#7FB0F0"/><stop offset="0.66" stop-color="#3E9B5A"/><stop offset="1" stop-color="#2F7D47"/></linearGradient>
+  </defs>
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="3s" repeatCount="indefinite"/>
+    <g clip-path="url(#frame)">
+      <rect x="130" y="12" width="140" height="98" fill="url(#scene)"/>
+      <circle cx="160" cy="34" r="8" fill="#FFE08A"/>
+      <rect x="130" y="12" width="140" height="98" fill="url(#checker)" clip-path="url(#swept)"/>
+      <circle cx="200" cy="46" r="15" fill="#F5C6A5"/>
+      <path d="M166 112 Q166 68 200 68 Q234 68 234 112 Z" fill="#FC5C1E"/>
+      <rect x="129" y="12" width="2.5" height="98" fill="#FFB24A">
+        <animate attributeName="x" values="129;129;269;269" keyTimes="0;0.2;0.6;1" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.19;0.2;0.6;0.61;1" dur="3s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+    <text id="label" x="200" y="135" text-anchor="middle" font-family="'Work Sans', 'WenQuanYi Zen Hei', 'Segoe UI', sans-serif" font-weight="800" font-size="16" fill="#FFFFFF">Remove background</text>
+  </g>
+</svg>

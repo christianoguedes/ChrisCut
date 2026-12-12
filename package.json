@@ -29,7 +29,8 @@
     "ffmpeg:mac": "bash scripts/get-ffmpeg-mac.sh",
     "libs:build": "node scripts/animation-libs.mjs",
     "libs:check": "node scripts/animation-libs.mjs --check",
-    "deepfilter": "node scripts/get-deepfilter.mjs"
+    "deepfilter": "node scripts/get-deepfilter.mjs",
+    "installer:slides": "tsx scripts/installer-slides.ts"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.13.2",
@@ -97,6 +98,7 @@
   "productName": "ChrisCut",
   "author": "Christiano Guedes",
   "build": {
+    "extends": "./scripts/asar-unpack.cjs",
     "appId": "com.christianoguedes.chris-editor-2000",
     "productName": "ChrisCut",
     "directories": {
@@ -112,11 +114,13 @@
       "build/icon.png",
       "build/icon.ico",
       "package.json",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/**/*.d.{ts,mts,cts}",
       "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
       "!**/node_modules/remotion/**",
       "!**/node_modules/@remotion/**"
     ],
-    "asar": false,
+    "asar": true,
     "beforePack": "scripts/file-icons.cjs",
     "afterPack": "scripts/mac-adhoc-sign.cjs",
     "win": {

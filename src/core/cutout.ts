@@ -35,6 +35,7 @@ import { contentKey, hashString } from "./content-key.js";
 import { ffmpegPath, runFfmpeg, runFfprobe } from "./ffmpeg.js";
 import type { MediaInfo } from "./probe.js";
 import { CACHE_DIR, getProxyShortSide, proxyFps } from "./proxy.js";
+import { unpackedPath } from "./unpacked.js";
 import { voiceRange, type VoiceRange } from "./voice.js";
 import { t } from "../i18n/index.js";
 
@@ -53,9 +54,9 @@ export interface CutoutFile extends CutoutRange {
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** The MODNet model: CHRIS_MODNET, else the one in assets/models/modnet. */
+/** The MODNet model: CHRIS_MODNET, else the one in assets/models/modnet (unpacked in the app: onnxruntime reads it itself). */
 export function modnetPath(): string {
-  return process.env.CHRIS_MODNET || path.join(repoRoot, "assets", "models", "modnet", "modnet_photographic_portrait_matting.onnx");
+  return process.env.CHRIS_MODNET || unpackedPath(path.join(repoRoot, "assets", "models", "modnet", "modnet_photographic_portrait_matting.onnx"));
 }
 
 export function cutoutFolder(projectDir: string): string {

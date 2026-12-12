@@ -84,19 +84,22 @@ jobs:
         run: npm run licenses
       - name: Build the installer
         run: npx electron-builder --win --x64 --publish never
-      # Remotion never ships in the app (license: the user installs it, remotion-kit.ts); esbuild compiles it there.
+      # The code is in app.asar; what other programs open in app.asar.unpacked (scripts/asar-unpack.cjs).
+      # No Remotion (license: the user installs it, remotion-kit.ts) and no assistant CLI; esbuild, the
+      # HyperFrames CLI (run here with the app's Electron as Node), the model and the skills are there.
       - name: Check the app's content
-        shell: pwsh
-        run: |
-          $nm = "release\win-unpacked\resources\app\node_modules"
-          if ((Test-Path "$nm\remotion") -or (Test-Path "$nm\@remotion")) { throw "Remotion should not be in the app" }
-          if (-not (Test-Path "$nm\@esbuild\win32-x64\esbuild.exe")) { throw "esbuild is not in the app" }
-          # The prompt's project manual and the ChrisCut skill for the assistants (the official Remotion skills come with the kit).
-          $app = "release\win-unpacked\resources\app"
-          if (-not (Test-Path "$app\docs\PROJECT-FORMAT.md")) { throw "the format manual is not in the app" }
-          if (-not (Test-Path "$app\assets\agent-skills\chriscut-remotion\SKILL.md")) { throw "the ChrisCut skill is not in the app" }
-          if (-not (Test-Path "$app\assets\agent-skills\chriscut-hyperframes\SKILL.md")) { throw "the ChrisCut HyperFrames skill is not in the app" }
-          if (-not (Test-Path "$app\node_modules\hyperframes\dist\skills\hyperframes\SKILL.md")) { throw "the official HyperFrames skills are not in the app" }
+        run: node scripts/check-package.mjs release\win-unpacked\resources release\win-unpacked\ChrisCut.exe
+      # The packaged app itself (code in app.asar): opens a project, renders with animated subtitles
+      # (HyperFrames), removes a background (onnxruntime) and compiles Remotion (esbuild).
+      - name: Headless Chrome for the HyperFrames animations
+        run: npx playwright install chromium-headless-shell
+      - name: Packaged app test
+        run: npx vitest run test/packaged.test.ts
+        env:
+          CHRISCUT_SKIP_WEB_BUILD: "1"
+          CHRISCUT_PACKAGED_APP: release\win-unpacked\ChrisCut.exe
+          CHRIS_FFMPEG: ${{ github.workspace }}\vendor\ffmpeg\ffmpeg.exe
+          CHRIS_FFPROBE: ${{ github.workspace }}\vendor\ffmpeg\ffprobe.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -191,17 +194,10 @@ jobs:
           "$res/ffmpeg/ffmpeg" -hide_banner -version | head -n 1
           [ -x "$res/deep-filter/deep-filter" ] || fail "deep-filter is not in the app"
           "$res/deep-filter/deep-filter" --version
-          # No assistant CLI goes in the installer (detected or downloaded on first use: agents.ts).
-          if compgen -G "$res/app/node_modules/@anthropic-ai/claude-agent-sdk-*" >/dev/null; then fail "Claude Code should not be in the app"; fi
-          # Remotion never ships in the app (license: the user installs it, remotion-kit.ts); esbuild compiles it there.
-          if [ -e "$res/app/node_modules/remotion" ] || [ -e "$res/app/node_modules/@remotion" ]; then fail "Remotion should not be in the app"; fi
-          [ -x "$res/app/node_modules/@esbuild/darwin-arm64/bin/esbuild" ] || fail "esbuild is not in the app"
-          [ -f "$res/app/node_modules/hyperframes/bin/hyperframes.mjs" ] || fail "HyperFrames is not in the app"
-          [ -f "$res/app/docs/PROJECT-FORMAT.md" ] || fail "the format manual is not in the app"
-          [ -f "$res/app/assets/agent-skills/chriscut-remotion/SKILL.md" ] || fail "the ChrisCut skill is not in the app"
-          [ -f "$res/app/assets/agent-skills/chriscut-hyperframes/SKILL.md" ] || fail "the ChrisCut HyperFrames skill is not in the app"
-          [ -f "$res/app/node_modules/hyperframes/dist/skills/hyperframes/SKILL.md" ] || fail "the official HyperFrames skills are not in the app"
-          [ -f "$res/app/dist/licenses.json" ] && [ -f "$res/app/dist/THIRD-PARTY-NOTICES.txt" ] || fail "the third-party licenses are not in the app"
+          # The code is in app.asar; what other programs open in app.asar.unpacked (scripts/asar-unpack.cjs).
+          # No Remotion (license: the user installs it) and no assistant CLI; esbuild, the HyperFrames CLI
+          # (run with the app's Electron as Node), the model, the skills and the licenses are there.
+          node scripts/check-package.mjs "$res" "$app/Contents/MacOS/ChrisCut"
           # Every Mach-O binary in the app must have a valid signature (Apple Silicon refuses to run it otherwise).
           n=0
           while IFS= read -r -d '' f; do
@@ -216,6 +212,15 @@ jobs:
           ls -lh release/*.dmg
           du -sh "$app"
           hdiutil verify release/*.dmg
+      # The packaged app itself (code in app.asar): opens a project, renders with animated subtitles
+      # (HyperFrames), removes a background (onnxruntime) and compiles Remotion (esbuild).
+      - name: Packaged app test
+        run: npx vitest run test/packaged.test.ts
+        env:
+          CHRISCUT_SKIP_WEB_BUILD: "1"
+          CHRISCUT_PACKAGED_APP: release/mac-arm64/ChrisCut.app/Contents/MacOS/ChrisCut
+          CHRIS_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
+          CHRIS_FFPROBE: ${{ github.workspace }}/vendor/ffmpeg/ffprobe
       - uses: actions/upload-artifact@v4
         with:
           name: macos

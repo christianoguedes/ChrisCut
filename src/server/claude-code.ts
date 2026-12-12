@@ -19,6 +19,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { ffmpegPath } from "../core/ffmpeg.js";
+import { unpackedPath } from "../core/unpacked.js";
 import { t } from "../i18n/index.js";
 
 const require = createRequire(import.meta.url);
@@ -43,9 +44,9 @@ export function nodeRuntime(): { command: string; env: Record<string, string> } 
   return { command: process.execPath, env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {} };
 }
 
-/** Entry script of the HyperFrames CLI (npm package `hyperframes`). */
+/** Entry script of the HyperFrames CLI (npm package `hyperframes`; in the app, its unpacked copy: it runs as its own process). */
 export function hyperframesCli(): string {
-  return path.join(path.dirname(require.resolve("hyperframes/package.json")), "bin", "hyperframes.mjs");
+  return unpackedPath(path.join(path.dirname(require.resolve("hyperframes/package.json")), "bin", "hyperframes.mjs"));
 }
 
 /**
