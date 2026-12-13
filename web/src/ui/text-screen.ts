@@ -21,10 +21,27 @@
  *
  * A clip with no transcript shows in its place, with "Transcribe" and the
  * job's progress right there.
+ *
+ * Drawing, for an hour of talk in one paragraph (thousands of words):
+ * - a paragraph is drawn in pieces of a couple of hundred words (`chunkEnds`:
+ *   each a <p>, ending at a sentence or a pause), and only the pieces near
+ *   what is on screen hold their word elements (`settle`); the others are
+ *   empty, as tall as they were (or as they are expected to be). Selection,
+ *   find, the cursor and the spoken word are kept by token key, so they work
+ *   over text that is not drawn, and going to a word draws its piece first
+ *   (`elOf`);
+ * - a project change that does not change what the text shows (a caption
+ *   look, a b-roll edit, a progress event) draws nothing: `buildScript` gives
+ *   the same document back; one that does redraws only the pieces whose words
+ *   changed (the others keep their elements, renamed in place when only the
+ *   clip id in their keys changed);
+ * - selection, find hits and the spoken word change classes only on the words
+ *   whose state changed.
  */
 import {
   buildScript,
   captionsFromScript,
+  chunkEnds,
   copyTokens,
   correctWords,
   deleteTokens,
@@ -48,7 +65,8 @@ import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
-import { scrubInput } from "./inspector.js";
+import { scrubInput, stateBadge } from "./inspector.js";
+import { perfCount } from "../perf.js";
 import { chooseEngine } from "./transcribe-engine.js";
 import type { AssistantDock } from "./chat.js";
 
@@ -84,6 +102,35 @@ interface Memory {
   caret: string | null;
 }
 
+/**
+ * A piece of a paragraph: its <p>, the tokens it shows and, while it is near
+ * what is on screen, their elements. Not drawn, the <p> is empty and as tall
+ * as it was when last drawn (or as its text is expected to be).
+ */
+interface Chunk {
+  el: HTMLElement;
+  /** Index of its first token in the document. */
+  from: number;
+  tokens: ScriptToken[];
+  /** Per token: a cut mark goes before it (the clip changes there), and its suggestion's note (undefined: none). */
+  marks: boolean[];
+  notes: (string | undefined)[];
+  /** What it starts with, whatever the clip is called: finds it again after an edit. */
+  anchor: string;
+  chars: number;
+  /** The word elements, in the tokens' order (null: not drawn). */
+  words: HTMLElement[] | null;
+  /** Its height when last measured (null: never). */
+  h: number | null;
+}
+
+/** Pieces within this many screens of what is visible are drawn; past KEEP screens they are emptied again. */
+const NEAR = 1;
+const KEEP = 2.5;
+/** Documents longer than this search a moment after the last key, not on every one. */
+const FIND_DEBOUNCE_TOKENS = 3000;
+const NO_HITS: string[][] = [];
+
 export class TextScreen {
   private root = h("div", { class: "script texto", tabindex: "0" });
   private top = h("div", { class: "script-top" });
@@ -114,11 +161,38 @@ export class TextScreen {
   private choosing = new Map<string, HTMLElement>();
   /** Asked to transcribe, then went to Settings: asked again when Settings close. */
   private wanted = new Map<string, boolean>();
+  /** Transcripts that could not be fetched: their files show "Transcribe" (and are not asked for again). */
+  private failed = new Set<string>();
   private doc: ScriptDoc = { blocks: [], tokens: [], untranscribed: [] };
   private index = new Map<string, number>();
+  /** The word elements that exist now (the drawn pieces'), by token key. */
   private els = new Map<string, HTMLElement>();
-  /** The drawn runs (a clip's words in a row), by what they show: an edit redraws only what changed. */
-  private runs = new Map<string, { el: HTMLElement; keys: string[] }>();
+  /** The pieces of the document in reading order (and per paragraph), and the drawn ones. */
+  private chunks: Chunk[] = [];
+  private blockChunks: Chunk[][] = [];
+  private live = new Set<Chunk>();
+  /** What is drawn around the words (files, times, what is loading), to draw it again only when it changes. */
+  private frameSig: string | null = null;
+  /** Height of text per character, learned from the drawn pieces: how tall the others are expected to be. */
+  private pxPerChar = 0.35;
+  private measured = { h: 0, chars: 0 };
+  private bodyWidth = 0;
+  /** The body's scroll position, kept from its scroll events (reading it would force a layout). */
+  private scrollPos = 0;
+  private settling = false;
+  /** What is painted now: classes change only on the words whose state changed. */
+  private paintedSel = new Set<string>();
+  private paintedCaret: string | null = null;
+  private paintedBar = "";
+  private paintedHits: string[][] = NO_HITS;
+  private paintedCur: string[] | undefined;
+  private hitOf = new Map<string, number>();
+  private findTimer = 0;
+  private dropEl: HTMLElement | null = null;
+  /** Tells when the spoken word leaves the view while following, without measuring anything per word. */
+  private nowWatch: IntersectionObserver;
+  private sourcesOf: { media: unknown; map: Map<string, SourceInfo> } | null = null;
+  private sugCount = 0;
   /** Suggested cuts still in the edit: key → its note. */
   private sugs = new Map<string, string>();
   private sugKeys: string[] = [];
@@ -146,6 +220,8 @@ export class TextScreen {
     moved: boolean;
     target?: { key: string; before: boolean };
     base?: Set<string>;
+    /** The word the pointer was over at the last step. */
+    over?: string;
   } | null = null;
   /** Dragging a paragraph by its file tag: `to` is the paragraph it would go before. */
   private blockDrag: { from: number; x: number; y: number; moved: boolean; to?: number } | null = null;
@@ -187,11 +263,18 @@ export class TextScreen {
     this.root.append(this.top, this.findBar, this.body, this.bar);
     host.append(this.root);
 
-    this.find.addEventListener("input", () => this.runFind(true));
+    this.find.addEventListener("input", () => {
+      clearTimeout(this.findTimer);
+      this.findTimer = 0;
+      // A long text: one search when the typing pauses (Enter searches at once).
+      if (this.doc.tokens.length > FIND_DEBOUNCE_TOKENS) this.findTimer = window.setTimeout(() => this.runFind(true), 120);
+      else this.runFind(true);
+    });
     this.find.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        this.stepHit(e.shiftKey ? -1 : 1);
+        if (this.findTimer) this.runFind(true);
+        else this.stepHit(e.shiftKey ? -1 : 1);
       } else if (e.key === "Escape") this.closeFind();
     });
     this.replaceIn.addEventListener("keydown", (e) => {
@@ -204,6 +287,38 @@ export class TextScreen {
     this.body.addEventListener("dblclick", (e) => this.onDouble(e));
     window.addEventListener("mousemove", (e) => this.onMove(e));
     window.addEventListener("mouseup", (e) => this.onUp(e));
+    this.body.addEventListener(
+      "scroll",
+      () => {
+        if (!this.visible) return;
+        this.scrollPos = this.body.scrollTop;
+        this.settle();
+      },
+      { passive: true },
+    );
+    // A new width: the lines break elsewhere, every piece's height is to be measured again.
+    new ResizeObserver((entries) => {
+      const w = Math.round(entries[entries.length - 1].contentRect.width);
+      if (!w || w === this.bodyWidth) return;
+      const first = !this.bodyWidth;
+      this.bodyWidth = w;
+      if (first) return;
+      this.measured = { h: 0, chars: 0 };
+      for (const c of this.chunks) c.h = null;
+      this.settle();
+    }).observe(this.body);
+    this.nowWatch = new IntersectionObserver(
+      (entries) => {
+        const e = entries[entries.length - 1];
+        const b = e.rootBounds;
+        if (!b || !e.target.isConnected || e.target !== (this.now ? this.els.get(this.now) : undefined)) return;
+        if (!this.visible || !this.follow || this.drag || this.editing || !this.env.playing()) return;
+        // The root is the body less 8 px above and below: out of it, the word goes to a third of the way down.
+        const r = e.boundingClientRect;
+        if (r.top < b.top || r.bottom > b.bottom) this.scrollTo(this.scrollPos + r.top - (b.top - 8) - (b.height + 16) / 3);
+      },
+      { root: this.body, rootMargin: "-8px 0px", threshold: [0, 1] },
+    );
     this.store.on((r) => {
       if (r === "project" || r === "history" || r === "media") this.changed();
       else if (r === "selection") this.followSelection();
@@ -222,8 +337,11 @@ export class TextScreen {
       if (this.env.assistantHost) this.env.assistant?.enter(this.env.assistantHost);
       this.restoreMemory ??= this.recall();
       void this.load();
+      // Its nodes were moved into the window: the scroll starts at the top again.
+      this.scrollPos = 0;
       if (this.dirty) this.render();
       this.applyMemory();
+      this.settle();
     } else {
       this.remember();
       this.stopEditing(false);
@@ -248,7 +366,7 @@ export class TextScreen {
     this.selected.clear();
     this.anchor = this.caret = k.key;
     this.paintSelection();
-    const el = this.els.get(k.key);
+    const el = this.elOf(k.key);
     if (el) this.keepInView(el, true);
     this.root.focus({ preventScroll: true });
   }
@@ -267,7 +385,8 @@ export class TextScreen {
   }
 
   private remember(): void {
-    const m: Memory = { scroll: this.body.scrollTop, caret: this.caret };
+    // Kept from the scroll events: by now the window may be hidden already.
+    const m: Memory = { scroll: this.scrollPos, caret: this.caret };
     this.restoreMemory = m;
     localStorage.setItem(this.memoryKey(), JSON.stringify(m));
   }
@@ -281,20 +400,27 @@ export class TextScreen {
       this.caret = this.anchor = m.caret;
       this.paintSelection();
     }
-    this.body.scrollTop = m.scroll;
+    this.scrollTo(m.scroll);
   }
 
   /** Assets that have a transcript (from GET /api/transcripts), with their dates. */
   setTranscripts(list: { assetId: string; createdAt?: string }[]): void {
     this.transcribed = new Map(list.map((x) => [x.assetId, x.createdAt ?? ""]));
-    for (const x of list) if (this.have.get(x.assetId) !== (x.createdAt ?? "")) this.have.delete(x.assetId);
+    for (const x of list) {
+      if (this.have.get(x.assetId) === (x.createdAt ?? "")) continue;
+      this.have.delete(x.assetId);
+      this.failed.delete(x.assetId);
+    }
     for (const id of [...this.scripts.keys()]) if (!this.transcribed.has(id)) this.scripts.delete(id);
     this.changed();
+    // Fetched while the editor is idle: the screen then opens with its words at once.
+    if (!this.visible) (window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 300)))(() => void this.load(true));
   }
 
   /** A transcript was made or changed: fetch it again. */
   onTranscript(assetId: string): void {
     this.have.delete(assetId);
+    this.failed.delete(assetId);
     if (!this.transcribed.has(assetId)) this.transcribed.set(assetId, "");
     void this.load(true);
   }
@@ -319,7 +445,7 @@ export class TextScreen {
     const p = this.store.project;
     if (!p || (!this.visible && !always && !this.autoCaption.size)) return;
     const used = new Set(p.clips.map((c) => c.asset));
-    const want = [...this.transcribed.keys()].filter((id) => used.has(id) && !this.have.has(id) && !this.pending.has(id));
+    const want = [...this.transcribed.keys()].filter((id) => used.has(id) && !this.have.has(id) && !this.pending.has(id) && !this.failed.has(id));
     if (!want.length) return;
     await Promise.all(
       want.map(async (id) => {
@@ -329,9 +455,10 @@ export class TextScreen {
           if (b) {
             this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
             this.have.set(id, this.transcribed.get(id) ?? "");
-          }
+          } else this.failed.add(id);
         } catch {
-          /* shown as untranscribed */
+          // Shown as untranscribed.
+          this.failed.add(id);
         } finally {
           this.pending.delete(id);
         }
@@ -354,7 +481,14 @@ export class TextScreen {
   }
 
   private get sources(): Map<string, SourceInfo> {
-    return new Map(Object.entries(this.store.media ?? {})) as Map<string, SourceInfo>;
+    const media = this.store.media;
+    if (this.sourcesOf?.media !== media) this.sourcesOf = { media, map: new Map(Object.entries(media ?? {})) as Map<string, SourceInfo> };
+    return this.sourcesOf.map;
+  }
+
+  /** A file whose transcript exists and is on its way: its place says so, not "Transcribe". */
+  private loading(assetId: string): boolean {
+    return this.transcribed.has(assetId) && !this.scripts.has(assetId) && !this.failed.has(assetId);
   }
 
   private changed(): void {
@@ -367,38 +501,133 @@ export class TextScreen {
 
   // ------------------------------------------------------------ drawing
 
+  /**
+   * Draws what changed. Nothing, when the project changed in a way the text
+   * does not show; the frame (file names, times, what is loading) when only
+   * that did; and when the words did, the pieces whose words changed.
+   */
   private render(): void {
     const p = this.store.project;
     if (!p) return;
     this.dirty = false;
-    this.stopEditing(false);
-    this.doc = buildScript(p, this.sources, this.scripts, { pauseMin: this.pauseMin });
-    this.index = new Map(this.doc.tokens.map((k, i) => [k.key, i]));
-    this.sugs.clear();
-    this.sugKeys = [];
-    for (const s of suggestedCuts(this.doc, this.scripts)) {
-      for (const k of s.keys) this.sugs.set(k, s.cut.note ?? "");
-      this.sugKeys.push(...s.keys);
+    const doc = buildScript(p, this.sources, this.scripts, { pauseMin: this.pauseMin });
+    const frame = this.frame(p, doc);
+    // `buildScript` gives the same tokens back while everything it reads is the same.
+    const words = doc.tokens !== this.doc.tokens || this.frameSig === null;
+    if (!words && frame.sig === this.frameSig) {
+      this.doc = doc;
+      return;
     }
-    const scroll = this.body.scrollTop;
-    if (this.now) this.els.get(this.now)?.classList.remove("now");
-    for (const ks of this.hits) for (const k of ks) this.els.get(k)?.classList.remove("hit", "cur");
-    this.els.clear();
-    for (const k of [...this.selected]) if (!this.index.has(k)) this.selected.delete(k);
-    if (this.caret && !this.index.has(this.caret)) this.caret = null;
-    if (this.anchor && !this.index.has(this.anchor)) this.anchor = null;
+    if (words) {
+      this.stopEditing(false);
+      if (this.now) this.els.get(this.now)?.classList.remove("now");
+      this.now = null;
+      this.doc = doc;
+      const index = new Map<string, number>();
+      for (let i = 0; i < doc.tokens.length; i++) index.set(doc.tokens[i].key, i);
+      this.index = index;
+      this.sugs.clear();
+      this.sugKeys = [];
+      const sugs = suggestedCuts(doc, this.scripts);
+      for (const s of sugs) {
+        for (const k of s.keys) this.sugs.set(k, s.cut.note ?? "");
+        this.sugKeys.push(...s.keys);
+      }
+      this.sugCount = new Set(sugs.map((s) => s.cut.id + s.keys[0])).size;
+      for (const k of [...this.selected]) if (!index.has(k)) this.selected.delete(k);
+      if (this.caret && !index.has(this.caret)) this.caret = null;
+      if (this.anchor && !index.has(this.anchor)) this.anchor = null;
+      // The state first (selection, find hits), painted on the words that stay; new and renamed words take it as they are made.
+      this.paintSelection();
+      this.runFind(false);
+    } else this.doc = doc;
+    this.frameSig = frame.sig;
+    const reused = this.layout(frame, words);
+    // A full render: the words changed and no piece of the document before could be kept.
+    perfCount(words && !reused && this.chunks.length ? "text.render" : "text.patch");
+    this.renderTop();
+    // As it was: an edit never scrolls the text.
+    this.settle(this.scrollPos);
+    this.onTime();
+    this.applyMemory();
+  }
 
+  /** The parts in timeline order (paragraphs, and the files not transcribed yet where they are) and what their headers say. */
+  private frame(p: NonNullable<EditorStore["project"]>, doc: ScriptDoc) {
     const names = new Map(p.assets.map((a) => [a.id, a.name ?? a.path.split(/[\\/]/).pop() ?? a.id]));
     const kinds = new Map(p.assets.map((a) => [a.id, a.type]));
-    // The parts in timeline order: paragraphs, and the files not transcribed yet where they are.
-    type Part = { block: number; start: number } | { todo: string; start: number };
-    const parts: Part[] = this.doc.blocks.map((b, i) => ({ block: i, start: b.start }));
-    for (const id of this.doc.untranscribed) {
-      const start = Math.min(...p.clips.filter((c) => c.asset === id).map((c) => c.start));
+    type Part = { block: number; start: number; sig: string } | { todo: string; start: number; sig: string };
+    const head = (id: string, start: number, more: string) => `${id}\u0001${names.get(id) ?? id}\u0001${kinds.get(id)}\u0001${fmtDuration(start)}\u0001${more}`;
+    const parts: Part[] = doc.blocks.map((b, i) => ({ block: i, start: b.start, sig: head(b.assetId, b.start, b.speaker ?? "") }));
+    for (const id of doc.untranscribed) {
+      let start = Infinity;
+      for (const c of p.clips) if (c.asset === id && c.start < start) start = c.start;
       const at = parts.findIndex((x) => x.start > start + 1e-6);
-      parts.splice(at < 0 ? parts.length : at, 0, { todo: id, start });
+      parts.splice(at < 0 ? parts.length : at, 0, { todo: id, start, sig: `?${head(id, start, this.loading(id) ? "1" : "0")}` });
     }
-    const runs = new Map<string, { el: HTMLElement; keys: string[] }>();
+    return { parts, names, kinds, sig: parts.map((x) => x.sig).join("\u0002") };
+  }
+
+  /**
+   * The sections and, when the words changed, the pieces of each paragraph:
+   * a piece that shows the same words keeps its <p> (and its elements, when
+   * drawn); the others are new and empty until `settle` draws the ones near
+   * the screen. Returns how many pieces were kept.
+   */
+  private layout(frame: ReturnType<TextScreen["frame"]>, words: boolean): number {
+    const { parts, names, kinds } = frame;
+    let reused = 0;
+    if (words) {
+      const old = new Map<string, Chunk[]>();
+      for (const c of this.chunks) {
+        const list = old.get(c.anchor);
+        if (list) list.push(c);
+        else old.set(c.anchor, [c]);
+      }
+      const kept = new Set<Chunk>();
+      const chunks: Chunk[] = [];
+      let at = 0;
+      this.blockChunks = this.doc.blocks.map((b) => {
+        const mine: Chunk[] = [];
+        let from = 0;
+        let lastClip: string | null = null;
+        for (const to of chunkEnds(b.tokens)) {
+          const tokens = b.tokens.slice(from, to);
+          const marks: boolean[] = [];
+          const notes: (string | undefined)[] = [];
+          let chars = 0;
+          for (const k of tokens) {
+            // The clip changes here (a cut made on the timeline, a moved piece).
+            marks.push(!k.cut && lastClip !== null && k.clipId !== lastClip);
+            if (!k.cut) lastClip = k.clipId;
+            notes.push(!k.cut && this.sugs.has(k.key) ? this.sugs.get(k.key) : undefined);
+            chars += k.text.length + 1;
+          }
+          const k0 = tokens[0];
+          const anchor = `${k0.assetId}\u0001${k0.cut ? 1 : 0}\u0001${k0.wordId ?? `p${Math.round(k0.srcStart * 1000)}`}`;
+          let c = old.get(anchor)?.find((x) => !kept.has(x) && sameWords(x, tokens, marks, notes));
+          if (c) {
+            kept.add(c);
+            reused++;
+            this.rename(c, tokens);
+          } else {
+            c = { el: h("p", { class: "script-text" }), from: 0, tokens, marks, notes, anchor, chars, words: null, h: null };
+            c.el.style.height = `${this.guess(c)}px`;
+          }
+          c.from = at + from;
+          mine.push(c);
+          chunks.push(c);
+          from = to;
+        }
+        at += b.tokens.length;
+        return mine;
+      });
+      for (const c of this.live) if (!kept.has(c)) this.live.delete(c);
+      this.chunks = chunks;
+      this.els.clear();
+      for (const c of this.live) c.words!.forEach((el, i) => this.els.set(c.tokens[i].key, el));
+    }
+
     const sections = [...this.body.querySelectorAll<HTMLElement>(":scope > section.script-block")];
     this.body.querySelector(":scope > .script-empty")?.remove();
     const fileTag = (assetId: string, tip: string) =>
@@ -417,60 +646,206 @@ export class TextScreen {
           else this.body.append(fresh);
           sec = fresh;
         }
-        sec.querySelector("header")!.replaceChildren(fileTag(part.todo, names.get(part.todo) ?? part.todo), h("span", { class: "script-at" }, fmtDuration(part.start)));
+        if (sec.dataset.head !== part.sig) {
+          sec.dataset.head = part.sig;
+          sec.querySelector("header")!.replaceChildren(fileTag(part.todo, names.get(part.todo) ?? part.todo), h("span", { class: "script-at" }, fmtDuration(part.start)));
+        }
         this.paintTodo(sec, part.todo);
         return;
       }
       const b = this.doc.blocks[part.block];
-      const want: Node[] = [];
-      let lastClip: string | null = null;
-      let i = 0;
-      while (i < b.tokens.length) {
-        const k0 = b.tokens[i];
-        let j = i + 1;
-        while (j < b.tokens.length && b.tokens[j].clipId === k0.clipId && b.tokens[j].cut === k0.cut) j++;
-        const list = b.tokens.slice(i, j);
-        const mark = !k0.cut && lastClip !== null && k0.clipId !== lastClip;
-        if (!k0.cut) lastClip = k0.clipId;
-        const sig = `${mark ? "|" : ""}${list.map((k) => `${k.key}\u0001${k.kind}\u0001${k.cut ? 1 : 0}\u0001${k.text}\u0001${k.br ? 1 : 0}${k.edited ? 1 : 0}\u0001${this.sugs.get(k.key) ?? "-"}`).join("\u0002")}`;
-        let run = this.runs.get(sig) ?? runs.get(sig);
-        if (!run) {
-          const el = h("span", { class: "script-run" });
-          if (mark) el.append(h("span", { class: "script-cutmark", "aria-hidden": "true" }, "|"));
-          for (const k of list) {
-            if (k.br) el.append(this.breakEl(k));
-            el.append(this.tokenEl(k), " ");
-          }
-          run = { el, keys: list.map((k) => k.key) };
-        }
-        runs.set(sig, run);
-        const { el: runEl, keys } = run;
-        runEl.querySelectorAll<HTMLElement>(":scope > .w").forEach((el, n) => this.els.set(keys[n], el));
-        want.push(run.el);
-        i = j;
-      }
       if (!sec || sec.dataset.asset !== b.assetId || sec.dataset.todo) {
-        const fresh = h("section", { class: "script-block", "data-asset": b.assetId }, h("header", { class: "script-head" }), h("p", { class: "script-text" }));
+        const fresh = h("section", { class: "script-block", "data-asset": b.assetId }, h("header", { class: "script-head" }));
         if (sec) sec.replaceWith(fresh);
         else this.body.append(fresh);
         sec = fresh;
       }
       sec.dataset.block = String(part.block);
-      const head: Node[] = [fileTag(b.assetId, t("script.dragBlock", { name: names.get(b.assetId) ?? b.assetId })), h("span", { class: "script-at" }, fmtDuration(b.start))];
-      if (b.speaker) head.push(h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")));
-      sec.querySelector("header")!.replaceChildren(...head);
-      patchChildren(sec.querySelector("p")!, want);
+      const header = sec.querySelector("header")!;
+      if (sec.dataset.head !== part.sig) {
+        sec.dataset.head = part.sig;
+        const head: Node[] = [fileTag(b.assetId, t("script.dragBlock", { name: names.get(b.assetId) ?? b.assetId })), h("span", { class: "script-at" }, fmtDuration(b.start))];
+        if (b.speaker) head.push(h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")));
+        header.replaceChildren(...head);
+      }
+      patchChildren(sec, [header, ...this.blockChunks[part.block].map((c) => c.el)]);
     });
     for (const sec of sections.slice(parts.length)) sec.remove();
-    this.runs = runs;
     if (!parts.length) this.body.append(h("p", { class: "hint script-empty" }, t("script.empty")));
-    this.renderTop();
-    this.body.scrollTop = scroll;
-    this.paintSelection();
-    this.runFind(false);
-    this.now = null;
-    this.onTime();
-    this.applyMemory();
+    return reused;
+  }
+
+  /** How tall a piece that was never measured is expected to be. */
+  private guess(c: Chunk): number {
+    return Math.max(30, Math.round(c.chars * this.pxPerChar));
+  }
+
+  /** A kept piece shows the tokens of the new document: the same words, maybe under new keys (the clip was split). */
+  private rename(c: Chunk, tokens: ScriptToken[]): void {
+    const was = c.tokens;
+    c.tokens = tokens;
+    if (!c.words) return;
+    for (let i = 0; i < tokens.length; i++) {
+      const key = tokens[i].key;
+      if (was[i].key === key) continue;
+      const el = c.words[i];
+      el.dataset.k = key;
+      if (tokens[i].br) (el.previousElementSibling as HTMLElement).dataset.br = key;
+      this.dress(el, key);
+    }
+  }
+
+  /** A word element takes the state of its token: selected, the cursor, a find hit, being said. */
+  private dress(el: HTMLElement, key: string): void {
+    const cl = el.classList;
+    cl.toggle("sel", this.selected.has(key));
+    cl.toggle("caret", this.caret === key && !this.selected.size);
+    cl.toggle("hit", this.hitOf.has(key));
+    cl.toggle("cur", !!this.hits[this.hitIndex]?.includes(key));
+    cl.toggle("now", this.now === key);
+  }
+
+  private draw(c: Chunk): void {
+    if (c.words) return;
+    const nodes: (Node | string)[] = [];
+    const words: HTMLElement[] = [];
+    const cur = this.hits[this.hitIndex];
+    c.tokens.forEach((k, i) => {
+      if (c.marks[i]) nodes.push(h("span", { class: "script-cutmark", "aria-hidden": "true" }, "|"));
+      if (k.br) nodes.push(this.breakEl(k));
+      const el = this.tokenEl(k);
+      if (this.selected.has(k.key)) el.classList.add("sel");
+      else if (this.caret === k.key && !this.selected.size) el.classList.add("caret");
+      if (this.hitOf.has(k.key)) el.classList.add("hit");
+      if (cur?.includes(k.key)) el.classList.add("cur");
+      if (this.now === k.key) el.classList.add("now");
+      this.els.set(k.key, el);
+      words.push(el);
+      nodes.push(el, " ");
+    });
+    c.el.replaceChildren(...nodes);
+    c.el.style.height = "";
+    c.words = words;
+    this.live.add(c);
+    perfCount("text.words", words.length);
+  }
+
+  private undraw(c: Chunk): void {
+    if (!c.words) return;
+    c.words.forEach((el, i) => {
+      if (this.els.get(c.tokens[i].key) === el) this.els.delete(c.tokens[i].key);
+    });
+    c.el.replaceChildren();
+    c.el.style.height = `${c.h ?? this.guess(c)}px`;
+    c.words = null;
+    this.live.delete(c);
+  }
+
+  /** The piece that holds token number `i`. */
+  private chunkAt(i: number): Chunk | undefined {
+    let a = 0;
+    let b = this.chunks.length;
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (this.chunks[m].from <= i) a = m + 1;
+      else b = m;
+    }
+    return this.chunks[a - 1];
+  }
+
+  /** A token's element, drawing its piece when it is not drawn (it is far from the screen). */
+  private elOf(key: string, around = false): HTMLElement | undefined {
+    const i = this.index.get(key);
+    if (i === undefined) return undefined;
+    const c = this.chunkAt(i);
+    if (!c) return undefined;
+    this.draw(c);
+    if (around) {
+      // The lines above and below it too (arrow up / down look there).
+      const n = this.chunks.indexOf(c);
+      for (const x of [this.chunks[n - 1], this.chunks[n + 1]]) if (x) this.draw(x);
+    }
+    return this.els.get(key);
+  }
+
+  private scrollTo(y: number): void {
+    this.body.scrollTop = y;
+    this.scrollPos = this.body.scrollTop;
+    this.settle();
+  }
+
+  /**
+   * Draws the pieces near what is on screen and empties the ones far from it,
+   * so the page holds a couple of screens of words however long the text is.
+   * Measures (one layout per pass, of what is drawn only), then writes; again
+   * while something changed, because a drawn piece is rarely as tall as it was
+   * expected to be. What is on screen stays where it is: the piece at the top
+   * of the view is held in place when pieces above it change height.
+   * `scroll`: the position to be at (a redraw keeps the one it had).
+   */
+  private settle(scroll?: number): void {
+    if (!this.visible || this.settling) return;
+    this.settling = true;
+    try {
+      const rect = (c: Chunk) => c.el.getBoundingClientRect();
+      if (scroll !== undefined && this.body.scrollTop !== scroll) this.body.scrollTop = scroll;
+      let hold: { c: Chunk; top: number } | null = null;
+      const pinned = this.editing ? this.els.get(this.editing.key) : undefined;
+      for (let pass = 0; pass < 6; pass++) {
+        const view = this.body.getBoundingClientRect();
+        if (!view.height || !this.chunks.length) break;
+        if (hold && hold.c.el.isConnected) {
+          const d = rect(hold.c).top - hold.top;
+          if (Math.abs(d) >= 1) this.body.scrollTop += d;
+        }
+        hold = null;
+        const near = view.height * NEAR;
+        // The first piece that ends below the top of what is to be drawn (pieces are in page order).
+        let a = 0;
+        let b = this.chunks.length;
+        while (a < b) {
+          const m = (a + b) >> 1;
+          if (rect(this.chunks[m]).bottom > view.top - near) b = m;
+          else a = m + 1;
+        }
+        const want: Chunk[] = [];
+        for (let i = a; i < this.chunks.length; i++) {
+          const c = this.chunks[i];
+          const r = rect(c);
+          if (r.top >= view.bottom + near) break;
+          if (!hold && r.bottom > view.top) hold = { c, top: r.top };
+          if (!c.words) want.push(c);
+        }
+        const drop: Chunk[] = [];
+        let learned = false;
+        for (const c of this.live) {
+          const r = rect(c);
+          if (c.h === null) {
+            this.measured.h += r.height;
+            this.measured.chars += c.chars;
+            learned = true;
+          }
+          c.h = r.height;
+          if ((r.bottom < view.top - view.height * KEEP || r.top > view.bottom + view.height * KEEP) && !(pinned && c.words!.includes(pinned))) drop.push(c);
+        }
+        // Writes from here on.
+        let wrote = false;
+        if (learned && this.measured.chars > 200) {
+          const per = this.measured.h / this.measured.chars;
+          if (Math.abs(per - this.pxPerChar) > this.pxPerChar * 0.1) {
+            this.pxPerChar = per;
+            for (const c of this.chunks) if (!c.words && c.h === null) c.el.style.height = `${this.guess(c)}px`;
+            wrote = true;
+          }
+        }
+        for (const c of want) this.draw(c);
+        for (const c of drop) this.undraw(c);
+        if (!wrote && !want.length && !drop.length) break;
+      }
+      this.scrollPos = this.body.scrollTop;
+    } finally {
+      this.settling = false;
+    }
   }
 
   private tokenEl(k: ScriptToken): HTMLElement {
@@ -502,8 +877,7 @@ export class TextScreen {
     const n = this.sugKeys.length;
     this.sugBtn.hidden = !n;
     if (n) {
-      const cuts = new Set(suggestedCuts(this.doc, this.scripts).map((s) => s.cut.id + s.keys[0])).size;
-      this.sugBtn.replaceChildren(inlineIcon("spark", 12), tn("texto.suggestions", cuts));
+      this.sugBtn.replaceChildren(inlineIcon("spark", 12), tn("texto.suggestions", this.sugCount));
       this.sugBtn.dataset.tip = t("texto.acceptTip");
     }
     this.pauseBtn.replaceChildren(inlineIcon("pause", 12), `> ${fmtS(this.pauseMin)}`);
@@ -531,6 +905,10 @@ export class TextScreen {
       );
       return;
     }
+    if (this.loading(assetId) && !this.choosing.has(assetId)) {
+      box.replaceChildren(stateBadge("script-loading", "working", t("common.loading")));
+      return;
+    }
     const go = h("button", { class: "btn sm primary script-todo-go", "data-act": "script-transcribe", "data-asset": assetId, onclick: () => void this.transcribe([assetId]) }, inlineIcon("transcript", 14), t("script.transcribe"));
     const choice = this.choosing.get(assetId);
     if (choice) box.replaceChildren(choice);
@@ -539,31 +917,48 @@ export class TextScreen {
     } else box.replaceChildren(go);
   }
 
+  /** The selection and the cursor: classes change on the words that entered or left it, the action bar when what it offers changed. */
   private paintSelection(): void {
-    for (const [k, el] of this.els) {
-      el.classList.toggle("sel", this.selected.has(k));
-      el.classList.toggle("caret", this.caret === k && !this.selected.size);
+    const sel = this.selected;
+    const was = this.paintedSel;
+    for (const k of was) if (!sel.has(k)) this.els.get(k)?.classList.remove("sel");
+    for (const k of sel) if (!was.has(k)) this.els.get(k)?.classList.add("sel");
+    this.paintedSel = new Set(sel);
+    const caret = sel.size ? null : this.caret;
+    if (caret !== this.paintedCaret) {
+      if (this.paintedCaret) this.els.get(this.paintedCaret)?.classList.remove("caret");
+      if (caret) this.els.get(caret)?.classList.add("caret");
+      this.paintedCaret = caret;
     }
-    const n = this.selected.size;
+    const n = sel.size;
     // Floats over the text (never pushes it), only while something is selected (or ready to paste).
+    const canPaste = this.clipboard.length > 0 && !!(this.caret ?? [...sel][0]);
+    let played = 0;
+    let cut = 0;
+    let word: string | undefined;
+    for (const k of sel) {
+      const x = this.token(k);
+      if (!x) continue;
+      if (x.cut) cut++;
+      else played++;
+      if (word === undefined && x.wordId !== undefined) word = x.key;
+    }
+    const sig = !n && !canPaste ? "" : `${n}|${played > 0}|${cut > 0}|${canPaste}|${word ?? ""}`;
+    if (sig === this.paintedBar) return;
+    this.paintedBar = sig;
     this.bar.replaceChildren();
-    const canPaste = this.clipboard.length > 0 && !!(this.caret ?? [...this.selected][0]);
-    this.bar.hidden = !n && !canPaste;
+    this.bar.hidden = !sig;
     if (this.bar.hidden) return;
-    const tokens = [...this.selected].map((k) => this.token(k)).filter((x): x is ScriptToken => !!x);
-    const played = tokens.filter((x) => !x.cut);
-    const cut = tokens.filter((x) => x.cut);
-    const words = tokens.filter((x) => x.wordId !== undefined);
     const btn = (act: string, icon: string, tip: string, key: string | undefined, run: () => void, on = true) =>
       on ? iconButton(icon, tip, run, { cls: "sm flat", key, data: { act } }) : null;
     const items = [
       n ? h("span", { class: "script-n" }, tn("script.selected", n)) : null,
-      btn("script-delete", "razor", t("script.deleteTip"), "Del", () => this.deleteSel(), played.length > 0),
-      btn("script-restore", "refresh", t("script.restoreTip"), cut.length && !played.length ? "Del" : undefined, () => this.restoreSel(), cut.length > 0),
-      btn("script-copy", "copy", t("script.copy"), "Ctrl+C", () => this.copySel(false), played.length > 0),
-      btn("script-cutsel", "split", t("script.cut"), "Ctrl+X", () => this.copySel(true), played.length > 0),
+      btn("script-delete", "razor", t("script.deleteTip"), "Del", () => this.deleteSel(), played > 0),
+      btn("script-restore", "refresh", t("script.restoreTip"), cut && !played ? "Del" : undefined, () => this.restoreSel(), cut > 0),
+      btn("script-copy", "copy", t("script.copy"), "Ctrl+C", () => this.copySel(false), played > 0),
+      btn("script-cutsel", "split", t("script.cut"), "Ctrl+X", () => this.copySel(true), played > 0),
       btn("script-paste", "paste", t("script.pasteTip"), "Ctrl+V", () => this.paste(), canPaste),
-      btn("text-correct", "pencil", t("texto.correctTip"), undefined, () => this.startEditing(words[0].key), words.length > 0),
+      btn("text-correct", "pencil", t("texto.correctTip"), undefined, () => this.startEditing(word!), word !== undefined),
     ];
     this.bar.append(...items.filter((x): x is HTMLElement => !!x));
   }
@@ -646,9 +1041,9 @@ export class TextScreen {
   /** The look of captions made here: animated ("Highlight") unless the project already chose one. */
   private applyCaptions(next: ReturnType<typeof captionsFromScript>): void {
     if (next === this.store.project) return;
-    if (next.subtitles.style.animation === "none") next.subtitles.style.animation = "palavra";
-    next.subtitles.hidden = false;
-    if (this.store.apply(next)) this.env.message(t("texto.captionsMade"), "info");
+    // A new project object, never a write on one (projects are shared with the undo history and the other views).
+    const style = next.subtitles.style.animation === "none" ? { ...next.subtitles.style, animation: "palavra" as const } : next.subtitles.style;
+    if (this.store.apply({ ...next, subtitles: { ...next.subtitles, style, hidden: false } })) this.env.message(t("texto.captionsMade"), "info");
   }
 
   private makeCaptions(): void {
@@ -708,24 +1103,38 @@ export class TextScreen {
 
   // ------------------------------------------------------------ playhead
 
-  /** The playhead moved: highlight the word being said (and keep it in view while following). */
+  /**
+   * The playhead moved: highlight the word being said (and keep it in view while following).
+   * Runs on every frame of playback: a binary search, and nothing else until the word changes.
+   */
   onTime(): void {
     if (!this.visible) return;
-    const k = tokenAt(this.doc, this.env.time());
-    const key = k?.key ?? null;
+    const key = tokenAt(this.doc, this.env.time())?.key ?? null;
     if (key === this.now) return;
     if (this.now) this.els.get(this.now)?.classList.remove("now");
     this.now = key;
-    const el = key ? this.els.get(key) : undefined;
-    if (!el) return;
-    el.classList.add("now");
-    if (this.follow && !this.drag && !this.editing && this.env.playing()) this.keepInView(el);
+    if (!key) return;
+    const following = this.follow && !this.drag && !this.editing && this.env.playing();
+    const el = this.els.get(key);
+    if (el) {
+      el.classList.add("now");
+      // Whether it is still in view is the observer's to say (no measuring here).
+      if (following) {
+        this.nowWatch.disconnect();
+        this.nowWatch.observe(el);
+      }
+    } else if (following) {
+      // Said in a part that is not drawn (the person scrolled away): back to it.
+      const drawn = this.elOf(key);
+      if (drawn) this.keepInView(drawn);
+    }
   }
 
   private keepInView(el: HTMLElement, center = false): void {
     const b = this.body.getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    if (center || r.top < b.top + 8 || r.bottom > b.bottom - 8) this.body.scrollTop += r.top - b.top - b.height / 3;
+    if (center || r.top < b.top + 8 || r.bottom > b.bottom - 8) this.scrollTo(this.body.scrollTop + r.top - b.top - b.height / 3);
+    else this.settle();
   }
 
   private setFollow(on: boolean): void {
@@ -744,7 +1153,7 @@ export class TextScreen {
     const it = this.store.project.subtitles.items[sel.index];
     if (!it) return;
     const k = tokenAt(this.doc, it.start + 1e-3) ?? this.doc.tokens.find((x) => !x.cut && x.start >= it.start - 1e-3);
-    const el = k && this.els.get(k.key);
+    const el = k && this.elOf(k.key);
     if (el) this.keepInView(el);
   }
 
@@ -771,20 +1180,45 @@ export class TextScreen {
     this.root.focus({ preventScroll: true });
   }
 
+  /**
+   * Searches (the words are folded once per document and one more letter only looks at the last
+   * matches: `searchScript`) and marks the hits; stepping between hits does not search again.
+   */
   private runFind(jump: boolean): void {
-    for (const ks of this.hits) for (const k of ks) this.els.get(k)?.classList.remove("hit", "cur");
+    clearTimeout(this.findTimer);
+    this.findTimer = 0;
     const q = this.find.value;
-    this.hits = q.trim() ? searchScript(this.doc, q) : [];
-    for (const ks of this.hits) for (const k of ks) this.els.get(k)?.classList.add("hit");
+    const hits = q.trim() ? searchScript(this.doc, q) : NO_HITS;
+    if (hits !== this.hits) {
+      this.hits = hits;
+      this.hitOf = new Map();
+      for (let i = 0; i < hits.length; i++) for (const k of hits[i]) if (!this.hitOf.has(k)) this.hitOf.set(k, i);
+    }
     this.replaceBtn.textContent = tn("texto.replaceAll", this.hits.length);
     this.replaceBtn.disabled = !this.hits.length;
     if (!this.hits.length) {
       this.hitIndex = -1;
       this.count.textContent = q.trim() ? t("script.findNone") : "";
+      this.paintHits();
       return;
     }
     if (jump || this.hitIndex >= this.hits.length || this.hitIndex < 0) this.hitIndex = jump ? this.firstHitAfterPlayhead() : 0;
     this.showHit(jump);
+  }
+
+  /** The hits' marks: on the drawn words that became (or stopped being) a hit, and the current one. */
+  private paintHits(): void {
+    if (this.paintedHits !== this.hits) {
+      for (const ks of this.paintedHits) for (const k of ks) if (!this.hitOf.has(k)) this.els.get(k)?.classList.remove("hit", "cur");
+      for (const ks of this.hits) for (const k of ks) this.els.get(k)?.classList.add("hit");
+      this.paintedHits = this.hits;
+    }
+    const cur = this.hits[this.hitIndex];
+    if (cur !== this.paintedCur) {
+      for (const k of this.paintedCur ?? []) this.els.get(k)?.classList.remove("cur");
+      for (const k of cur ?? []) this.els.get(k)?.classList.add("cur");
+      this.paintedCur = cur;
+    }
   }
 
   private firstHitAfterPlayhead(): number {
@@ -800,12 +1234,11 @@ export class TextScreen {
   }
 
   private showHit(go: boolean): void {
-    for (const ks of this.hits) for (const k of ks) this.els.get(k)?.classList.remove("cur");
+    this.paintHits();
     const ks = this.hits[this.hitIndex];
-    for (const k of ks) this.els.get(k)?.classList.add("cur");
     this.count.textContent = t("script.findCount", { i: this.hitIndex + 1, n: this.hits.length });
     if (!go) return;
-    const el = this.els.get(ks[0]);
+    const el = this.elOf(ks[0]);
     if (el) this.keepInView(el);
     const k = this.token(ks[0]);
     if (k && !k.cut) this.env.seek(k.start);
@@ -838,7 +1271,7 @@ export class TextScreen {
 
   private startEditing(key: string): void {
     const k = this.token(key);
-    const el = this.els.get(key);
+    const el = this.elOf(key);
     if (!k || !el || k.wordId === undefined) return;
     this.stopEditing(false);
     const input = h("input", { class: "script-edit", value: k.text, spellcheck: true, "data-tip": t("texto.correctHint") });
@@ -1009,20 +1442,25 @@ export class TextScreen {
     d.moved = true;
     const key = this.keyAt(e);
     if (d.mode === "select" || d.mode === "add") {
-      if (key) {
+      // Still over the same word: the selection is the same.
+      if (key && key !== d.over) {
+        d.over = key;
         this.anchor = d.from;
         this.selectRange(d.from, key, d.mode === "add" ? d.base : undefined);
       }
       return;
     }
+    // Read first (where the pointer is in the word), then the marks: on the word that had one and the one that gets it.
+    const el = key && !this.selected.has(key) ? this.els.get(key) : undefined;
+    const r = el?.getBoundingClientRect();
     this.root.classList.add("moving");
-    for (const el of this.body.querySelectorAll(".drop-before, .drop-after")) el.classList.remove("drop-before", "drop-after");
+    this.dropEl?.classList.remove("drop-before", "drop-after");
+    this.dropEl = null;
     d.target = undefined;
-    if (!key || this.selected.has(key)) return;
-    const el = this.els.get(key)!;
-    const r = el.getBoundingClientRect();
+    if (!key || !el || !r) return;
     const before = e.clientX < r.left + r.width / 2;
     el.classList.add(before ? "drop-before" : "drop-after");
+    this.dropEl = el;
     d.target = { key, before };
   }
 
@@ -1032,7 +1470,8 @@ export class TextScreen {
     if (!d) return;
     this.drag = null;
     this.root.classList.remove("moving");
-    for (const el of this.body.querySelectorAll(".drop-before, .drop-after")) el.classList.remove("drop-before", "drop-after");
+    this.dropEl?.classList.remove("drop-before", "drop-after");
+    this.dropEl = null;
     if (!d.moved && d.mode === "add") {
       if (this.selected.has(d.from)) this.selected.delete(d.from);
       else this.selected.add(d.from);
@@ -1107,7 +1546,7 @@ export class TextScreen {
     const tokens = this.doc.tokens;
     if (dir === "left") return tokens[Math.max(0, i - 1)].key;
     if (dir === "right") return tokens[Math.min(tokens.length - 1, i + 1)].key;
-    const from = this.els.get(key)?.getBoundingClientRect();
+    const from = this.elOf(key, true)?.getBoundingClientRect();
     if (!from) return null;
     const d = dir === "up" ? -1 : 1;
     let best: { key: string; dy: number; dx: number } | null = null;
@@ -1153,12 +1592,13 @@ export class TextScreen {
   }
 
   private keepVisible(key: string): void {
-    const el = this.els.get(key);
+    const el = this.elOf(key);
     if (!el) return;
     const b = this.body.getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    if (r.top < b.top + 4) this.body.scrollTop -= b.top + 4 - r.top;
-    else if (r.bottom > b.bottom - 4) this.body.scrollTop += r.bottom - b.bottom + 4;
+    if (r.top < b.top + 4) this.scrollTo(this.body.scrollTop - (b.top + 4 - r.top));
+    else if (r.bottom > b.bottom - 4) this.scrollTo(this.body.scrollTop + r.bottom - b.bottom + 4);
+    else this.settle();
   }
 
   // ------------------------------------------------------------ edits
@@ -1262,6 +1702,7 @@ export class TextScreen {
  * stay keep their place, so the browser does not lay them out again).
  */
 function patchChildren(parent: HTMLElement, want: Node[]): void {
+  if (parent.childNodes.length === want.length && want.every((n, i) => parent.childNodes[i] === n)) return;
   const keep = new Set(want);
   for (const n of [...parent.childNodes]) if (!keep.has(n)) n.remove();
   let cur = parent.firstChild;
@@ -1269,4 +1710,15 @@ function patchChildren(parent: HTMLElement, want: Node[]): void {
     if (n === cur) cur = cur.nextSibling;
     else parent.insertBefore(n, cur);
   }
+}
+
+/** A piece shows exactly these tokens already: the same words, marks and suggestions (their keys may differ). */
+function sameWords(c: Chunk, tokens: ScriptToken[], marks: boolean[], notes: (string | undefined)[]): boolean {
+  if (c.tokens.length !== tokens.length) return false;
+  for (let i = 0; i < tokens.length; i++) {
+    const a = c.tokens[i];
+    const b = tokens[i];
+    if (a.kind !== b.kind || a.cut !== b.cut || a.text !== b.text || !a.br !== !b.br || !a.edited !== !b.edited || c.marks[i] !== marks[i] || c.notes[i] !== notes[i]) return false;
+  }
+  return true;
 }

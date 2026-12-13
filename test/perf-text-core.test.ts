@@ -179,3 +179,44 @@ describe("buildScript gives the same document back while what the text shows is 
     expect(script.buildScript(loose, media, scripts)).not.toBe(d1);
   });
 });
+
+describe("the pieces a long paragraph is drawn in", () => {
+  const one = (n: number): script.ScriptToken[] => {
+    const r = rng(11);
+    const scripts: script.ScriptSources = new Map([["v", { transcript: transcript("v", r, n), analysis: null }]]);
+    const dur = scripts.get("v")!.transcript.duration;
+    const p = parseProject({ format: { fps: 30 }, assets: [{ id: "v", type: "video", path: "v.mp4" }], tracks: [{ id: "v1" }], clips: [{ id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: dur, transcript: "t" }] });
+    return script.buildScript(p, new Map<string, SourceInfo>([["v", { kind: "video", duration: dur, width: 10, height: 10, hasAudio: true }]]), scripts).tokens;
+  };
+
+  it("cover every token once, in pieces of a few hundred words that end at a sentence or a pause", () => {
+    const tokens = one(9000);
+    const ends = script.chunkEnds(tokens);
+    expect(ends[ends.length - 1]).toBe(tokens.length);
+    expect(ends.every((e, i) => e > (ends[i - 1] ?? 0))).toBe(true);
+    const sizes = ends.map((e, i) => e - (ends[i - 1] ?? 0));
+    expect(Math.max(...sizes)).toBeLessThan(400);
+    expect(ends.length).toBeGreaterThan(30);
+    expect(ends.length).toBeLessThan(90);
+    const soft = ends.slice(0, -1).filter((e) => tokens[e - 1]!.kind === "pause" || /[.!?]$/.test(tokens[e - 1]!.text)).length;
+    expect(soft / (ends.length - 1)).toBeGreaterThan(0.9);
+    // A short paragraph is one piece, as it always was.
+    expect(script.chunkEnds(tokens.slice(0, 40))).toEqual([40]);
+    expect(script.chunkEnds([])).toEqual([]);
+    // No punctuation at all (a raw transcript): still split, a little after each multiple.
+    const raw = tokens.filter((k) => k.kind !== "pause").map((k) => ({ ...k, text: "palavra" }));
+    const rawSizes = script.chunkEnds(raw).map((e, i, l) => e - (l[i - 1] ?? 0));
+    expect(Math.max(...rawSizes)).toBeLessThan(300);
+  });
+
+  it("stay where they were when words elsewhere are cut", () => {
+    const tokens = one(3000);
+    const ends = script.chunkEnds(tokens);
+    // Words 1000-1002 struck where they were (what a delete does in a transcribed clip), and gone altogether.
+    const at = tokens.findIndex((k) => k.wordId === 1000);
+    const struck = tokens.map((k, i) => (i >= at && i < at + 3 ? { ...k, cut: true, key: `xa:${k.key}` } : k));
+    expect(script.chunkEnds(struck)).toEqual(ends);
+    const gone = tokens.filter((_, i) => i < at || i >= at + 3);
+    expect(script.chunkEnds(gone)).toEqual(ends.map((e) => (e > at ? e - 3 : e)));
+  });
+});

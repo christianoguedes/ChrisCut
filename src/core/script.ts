@@ -405,6 +405,52 @@ function sourceHasAudio(sources: Sources, id: string): boolean {
   return !s || s.kind === "audio" || (s as { hasAudio?: boolean }).hasAudio !== false;
 }
 
+/** About how many transcript words a drawn piece of a paragraph holds. */
+export const CHUNK_WORDS = 160;
+const CHUNK_MIN = 60;
+const CHUNK_SLACK = 48;
+const CHUNK_MAX = 600;
+const SENTENCE_END = /[.!?…]["'”’)\]]*$/;
+
+/**
+ * Where to split a paragraph's tokens into the pieces the Text screen draws (it only draws the
+ * ones near what is on screen): the end index (exclusive) of each piece.
+ *
+ * The places depend on the words themselves, not on a count from the paragraph's start: a piece
+ * ends at the first sentence end (or pause, cut edge, clip change, caption break) after the
+ * transcript's word numbers pass a multiple of CHUNK_WORDS, so cutting or restoring words
+ * somewhere leaves every other piece exactly as it was (and its drawing reusable).
+ */
+export function chunkEnds(tokens: ScriptToken[]): number[] {
+  const ends: number[] = [];
+  let n = 0;
+  // Tokens since a split became due (-1: not due).
+  let due = -1;
+  let bucket: string | undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const k = tokens[i];
+    if (n > 0 && due >= 0) {
+      const prev = tokens[i - 1];
+      const soft = prev.kind === "pause" || prev.clipId !== k.clipId || prev.cut !== k.cut || !!k.br || SENTENCE_END.test(prev.text);
+      if (soft || due >= CHUNK_SLACK) {
+        ends.push(i);
+        n = 0;
+        due = -1;
+      }
+    }
+    n++;
+    if (due >= 0) due++;
+    else if (n >= CHUNK_MAX) due = 0;
+    if (k.wordId !== undefined) {
+      const b = `${k.assetId}:${Math.floor(k.wordId / CHUNK_WORDS)}`;
+      if (due < 0 && bucket !== undefined && b !== bucket && n >= CHUNK_MIN) due = 0;
+      bucket = b;
+    }
+  }
+  if (n > 0) ends.push(tokens.length);
+  return ends;
+}
+
 /** The played tokens of a document in reading order, and whether their times only go forward. */
 const playedTokens = new WeakMap<ScriptToken[], { list: ScriptToken[]; ordered: boolean }>();
 
