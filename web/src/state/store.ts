@@ -75,7 +75,7 @@ const VIEW_DELAY = 800;
 
 /** What of a snapshot, besides the project, the views draw. */
 function mediaKey(s: MediaState): string {
-  return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout]);
+  return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout, s.captionAnimation]);
 }
 
 /** An editor state as text: equal states give equal text. */
