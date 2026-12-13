@@ -1,5 +1,5 @@
 /** Talks to the local server (HTTP + WebSocket). */
-import type { ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
+import type { EditorState, ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -7,8 +7,10 @@ import type {
   ChatSessionInfo,
   ChatState,
   ChatScreen,
+  EditorSaved,
   JobSummary,
   ProjectSnapshot,
+  SaveAck,
   RecursoCategory,
   RecursosState,
   ServerEvent,
@@ -64,10 +66,24 @@ async function req<T>(method: string, url: string, body?: unknown, headers: Reco
   return data as T;
 }
 
+/**
+ * Names this page to the server: its saves are answered in the request and
+ * not sent back to it over the WebSocket as well.
+ */
+const CLIENT = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
 export const api = {
   project: () => req<ProjectSnapshot & { fonts: string[] }>("GET", "/api/project"),
-  /** `base`: content key of the version this edit started from (see core/content-key.ts). */
-  saveProject: (p: ProjectInput, base?: string) => req<ProjectSnapshot>("PUT", "/api/project", p, base ? { "x-chris-base": base } : {}),
+  /**
+   * Saves the whole project. `base`: content key of the version this edit
+   * started from (see core/content-key.ts). The answer has no project when
+   * the server stored it as sent; a snapshot comes back when it kept a newer
+   * project file and took only the editor state.
+   */
+  saveProject: (p: ProjectInput, base?: string) =>
+    req<SaveAck | (ProjectSnapshot & { fonts?: string[] })>("PUT", "/api/project", p, { "x-chris-client": CLIENT, ...(base ? { "x-chris-base": base } : {}) }),
+  /** Saves the editor state alone (playhead, selection, zoom…): the project is not sent. */
+  saveEditor: (editor: EditorState | null, base: string) => req<EditorSaved>("PUT", "/api/editor", { editor }, { "x-chris-client": CLIENT, "x-chris-base": base }),
   render: (r: RenderRequest) => req<JobSummary>("POST", "/api/render", r),
   renderDefaults: () => req<RenderDefaults>("GET", "/api/render/defaults"),
   jobs: () => req<JobSummary[]>("GET", "/api/jobs"),
@@ -209,7 +225,7 @@ export function connectEvents(onEvent: (e: ServerEvent) => void, onStatus: (conn
   let retry = 500;
   const open = () => {
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}/api/events`);
+    ws = new WebSocket(`${proto}://${location.host}/api/events?client=${CLIENT}`);
     ws.onopen = () => {
       retry = 500;
       onStatus(true);

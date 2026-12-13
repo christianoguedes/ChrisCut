@@ -1,7 +1,7 @@
 /** Shapes exchanged between the server and the browser UI. No Node imports. */
 import type { CompositionSound } from "../core/composition-audio.js";
 import type { VariableDecl } from "../core/hf-variables.js";
-import type { Project } from "../schema/project.js";
+import type { EditorState, Project } from "../schema/project.js";
 
 export interface MediaSummary {
   kind: "video" | "image" | "audio";
@@ -69,6 +69,34 @@ export interface ProjectSnapshot {
    * captions page), or why it cannot be used (the captions show as still text).
    */
   captionAnimation?: { path?: string; code?: string; error?: string };
+  /**
+   * Content key of `project` (core/content-key.ts), worked out by the server:
+   * the editor sends it back as the base of its next save without having to
+   * serialize the project itself.
+   */
+  key?: string;
+}
+
+/**
+ * A snapshot without the project: what the server knows about the files and
+ * the work on them (media, missing files, voices, cutouts, speech, fonts…).
+ * Sent alone when only that changed (`media` events) and as the answer to a
+ * save the server stored as sent.
+ */
+export type MediaState = Omit<ProjectSnapshot, "project" | "key"> & { fonts?: string[] };
+
+/** Answer to `PUT /api/project` from the editor when the project was stored as sent: the project does not come back. */
+export type SaveAck = MediaState & { key: string };
+
+/**
+ * Answer to `PUT /api/editor` (the editor state alone). `key`: content key of
+ * the project the server has. `snapshot` only when that is not the version
+ * the editor sent as its base (an agent wrote the file): the newer project,
+ * with the editor state just saved.
+ */
+export interface EditorSaved {
+  key: string;
+  snapshot?: ProjectSnapshot & { fonts?: string[] };
 }
 
 /**
@@ -316,7 +344,14 @@ export interface MemoryView {
 }
 
 export type ServerEvent =
-  | { type: "project"; reason: string; snapshot: ProjectSnapshot }
+  /** First message of a connection: nothing to apply (the page reads GET /api/project itself). */
+  | { type: "project"; reason: "hello"; snapshot?: undefined }
+  /** The project changed (another window saved, an agent or the chat edited it, another file was opened). Never sent to the window whose save it is. */
+  | { type: "project"; reason: string; snapshot: ProjectSnapshot & { fonts?: string[] } }
+  /** Only the editor state (playhead, selection, zoom…) changed, saved by another window. `key`: content key of the project it belongs to. */
+  | { type: "editor"; editor: EditorState | null; key: string }
+  /** The files or the work on them changed (a preview copy finished, voice/cutout/speech progress, an animation's render): no project inside. */
+  | { type: "media"; reason: string; state: MediaState }
   | { type: "job"; job: JobSummary }
   | { type: "chat"; event: ChatEvent }
   | { type: "recursos" }

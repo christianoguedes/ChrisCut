@@ -6,21 +6,44 @@
  *                      `commit()` turns it into one history step, `cancel()` reverts.
  * - `pushExternal(step)` an edit outside the project file (a sequence's HTML) as
  *                      a step of the same history; undo/redo replay it (async).
- * - Saves are debounced and sent as PUT /api/project. The server echoes every
- *   save to all open windows; an echo equal to what we have is ignored, a
- *   different project (an agent edited the project file) replaces ours and can
- *   be undone like any other step. Echoes of our own earlier saves can
- *   arrive after newer local edits, so the last saves sent are remembered.
  * - `project.editor` (playhead, marks, selection, zoom…) is saved too, so an
  *   agent reading the project file sees what the person sees, and an agent
  *   writing it moves the editor. It is not part of undo: `setView` changes it
  *   without a history step, and a change that only touches it emits "view".
+ *
+ * CONTRACT, unchanged parts keep their identity. Projects are never changed
+ * in place, and every project that enters the store (an edit, a step of a
+ * drag, undo/redo, a project from the server) goes through `share`
+ * (core/share.ts) against the one it replaces. So after any change, for every
+ * listener: `project.clips[i]`, `project.subtitles` (and its `items[i]` and
+ * `style`), `project.assets`, `project.tracks`, `project.format` are `===`
+ * the objects the previous project had exactly when their content did not
+ * change (elements with an `id` are followed by id, so a clip keeps its
+ * object when clips before it come or go). Views may compare with `===` to
+ * redraw only what changed; a new `project` object alone means nothing (a
+ * view change makes one). The undo history shares memory the same way.
+ *
+ * Saving (debounced; nothing here serializes the project to compare it):
+ * - Content is compared by identity, which the contract makes exact, and by
+ *   the content key the server works out and sends with every project.
+ * - A change of the editor state alone is sent as that state alone
+ *   (PUT /api/editor) once the view has been still for a moment: the project
+ *   is not serialized, sent or validated. Anything else is one PUT
+ *   /api/project. A pending edit is never postponed by a view change, and a
+ *   save sends only committed work (never a drag in progress).
+ * - The server answers a save in the request and does not echo it to this
+ *   window. Projects that do arrive (another window, an agent or the chat
+ *   edited the project file) are compared with ours: equal, or an earlier
+ *   save of ours, they are ignored; different, they replace ours and can be
+ *   undone like any other step.
  */
-import { parseProject, type EditorSelection, type EditorState, type Project } from "../../../src/schema/project.js";
+import type { EditorSelection, EditorState, Project } from "../../../src/schema/project.js";
 import { syncLinked } from "../../../src/core/edit.js";
-import type { ProjectSnapshot } from "../../../src/server/types.js";
+import type { MediaState, ProjectSnapshot } from "../../../src/server/types.js";
 import { api, type SaveConflict } from "../api.js";
-import { contentJson as content, contentKey, stableJson } from "../../../src/core/content-key.js";
+import { contentKeyOf, rememberContentKey, stableJson, withEditor } from "../../../src/core/content-key.js";
+import { parseEdit, sameExcept, share } from "../../../src/core/share.js";
+import { perfCount } from "../perf.js";
 
 export { stableJson };
 
@@ -46,10 +69,28 @@ type Listener = (reason: Reason) => void;
 
 const HISTORY_LIMIT = 200;
 
+/** Delay of a save after an edit, and after a change of the view alone (ms). */
+const EDIT_DELAY = 400;
+const VIEW_DELAY = 800;
+
 /** What of a snapshot, besides the project, the views draw. */
-function mediaKey(s: ProjectSnapshot): string {
+function mediaKey(s: MediaState): string {
   return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout]);
 }
+
+/** An editor state as text: equal states give equal text. */
+const editorKey = (e: EditorState | null | undefined): string => stableJson(e ?? null);
+
+/**
+ * Same content (everything but the editor state), by identity of the parts.
+ * Exact for two projects of the store when one was shared with the other
+ * (see the contract above); otherwise a false "different" is possible and
+ * only costs a whole save where the view alone would have done.
+ */
+const sameContent = (a: Project, b: Project): boolean => sameExcept(a, b, "editor");
+
+/** The content key of a project: known from the server, or computed once per object (and counted). */
+const keyOf = (p: Project): string => contentKeyOf(p, () => perfCount("store.stringify"));
 
 /** Drops undefined keys so equal states compare equal. */
 function cleanView(v: EditorState): EditorState | undefined {
@@ -72,14 +113,19 @@ export class EditorStore {
   private future: (Project | ExternalStep)[] = [];
   private transientBase: Project | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
-  private lastSaved = "";
+  /** The last version the server has, as far as we know (content and editor state). */
+  private known!: Project;
+  /** Content key of `known`: sent with each save as the version it started from. */
+  private base = "";
   private saving: Promise<void> = Promise.resolve();
   /** Counts projects adopted from the server (external edits). */
   private received = 0;
-  /** Content key of the version the server has, as far as we know: sent with each save. */
-  private base = "";
-  /** Recent projects we sent to the server: their echoes may arrive after newer local edits. */
+  /** Keys of the recent whole saves the server took: one may come back in a later snapshot, after newer local edits. */
   private sent: string[] = [];
+  /** The project being saved right now. */
+  private inFlight: Project | null = null;
+  /** mediaKey of `snapshot`. */
+  private mediaNow = "";
   private listeners = new Set<Listener>();
 
   on(fn: Listener): () => void {
@@ -108,34 +154,75 @@ export class EditorStore {
   /** Changes the editor state: saved, but not an undo step. */
   setView(patch: Partial<EditorState>): void {
     const next = cleanView({ ...this.view, ...patch });
-    if (stableJson(next ?? null) === stableJson(this.project.editor ?? null)) return;
-    this.project = { ...this.project, editor: next };
-    if (this.transientBase) this.transientBase = { ...this.transientBase, editor: next };
-    this.scheduleSave(800);
+    if (editorKey(next) === editorKey(this.project.editor)) return;
+    this.project = withEditor(this.project, next);
+    if (this.transientBase) this.transientBase = withEditor(this.transientBase, next);
+    this.scheduleSave(VIEW_DELAY);
   }
 
   get dragging(): boolean {
     return this.transientBase !== null;
   }
 
-  /** A snapshot arrived from the server (first load, echo of a save, or external edit). */
+  /** The project without the drag in progress, if any: what a save writes. */
+  private get committed(): Project {
+    return this.transientBase ?? this.project;
+  }
+
+  /** A project with its editor state as one key (content key + editor state). */
+  private fullKey(p: Project): string {
+    return `${keyOf(p)}\n${editorKey(p.editor)}`;
+  }
+
+  /** Keeps what the server knows besides the project. True when what the views draw of it changed. */
+  private setState(s: MediaState, project: Project): boolean {
+    const key = mediaKey(s);
+    const changed = !!this.snapshot && key !== this.mediaNow;
+    this.mediaNow = key;
+    this.snapshot = { ...s, project, fonts: s.fonts ?? this.snapshot?.fonts };
+    return changed;
+  }
+
+  /** The files or the work on them changed on the server (a preview copy finished, voice, cutout, speech…): nothing about the project. */
+  receiveMedia(s: MediaState): void {
+    if (!this.snapshot) return;
+    if (this.setState(s, this.snapshot.project)) this.emit("media");
+  }
+
+  /**
+   * Another window saved its editor state (playhead, selection, zoom…) for the
+   * project with content key `key`: handled as the whole project with that
+   * state would be. If it is about a version we do not have, we read it.
+   */
+  receiveEditor(editor: EditorState | null, key: string): void {
+    if (!this.snapshot) return;
+    if (key === this.base) this.receive({ ...this.snapshot, project: withEditor(this.known, editor ?? undefined), key });
+    else void api.project().then((s) => this.receive(s), () => {});
+  }
+
+  /** A snapshot arrived from the server (first load, another window's save, or an external edit). */
   receive(s: ProjectSnapshot & { fonts?: string[] }): void {
     const first = !this.snapshot;
-    const incoming = stableJson(s.project);
-    const mediaChanged = !first && mediaKey(s) !== mediaKey(this.snapshot);
-    this.snapshot = s;
+    if (s.key) rememberContentKey(s.project, s.key);
+    const key = keyOf(s.project);
     if (first) {
+      this.setState(s, s.project);
       this.project = s.project;
-      this.lastSaved = incoming;
-      this.base = contentKey(s.project);
+      this.known = s.project;
+      this.base = key;
       this.selection = s.project.editor?.selection ?? null;
       this.fixSelection();
       this.emit("project");
       this.emit("view");
       return;
     }
-    if (incoming === stableJson(this.project) || incoming === this.lastSaved || this.sent.includes(incoming) || this.dragging) {
-      // Our own save coming back (or a media/proxy update): keep local state.
+    // Ours again where nothing changed: the comparison is the sharing itself, and `incoming` is the project we have when they are equal.
+    const incoming = share(this.project, s.project);
+    rememberContentKey(incoming, key);
+    const mediaChanged = this.setState(s, incoming);
+    const full = this.fullKey(incoming);
+    if (incoming === this.project || full === this.fullKey(this.known) || this.sent.includes(full) || (this.inFlight && full === this.fullKey(this.inFlight)) || this.dragging) {
+      // What we have, a save of ours coming back, or a drag in progress: keep local state.
       // Re-render only if the media changed: a re-render would cancel a drag.
       if (mediaChanged) this.emit("media");
       return;
@@ -143,45 +230,54 @@ export class EditorStore {
     // Editor fields: follow only those the other program changed since the
     // last version we know of. An agent that writes back the playhead it read
     // must not move the playhead the person has moved since.
-    const knownProject = JSON.parse(this.lastSaved) as Project;
-    const known: EditorState = knownProject.editor ?? {};
-    const theirs: EditorState = s.project.editor ?? {};
+    const known: EditorState = this.known.editor ?? {};
+    const theirs: EditorState = incoming.editor ?? {};
     const merged: Record<string, unknown> = { ...this.view };
     for (const k of new Set([...Object.keys(known), ...Object.keys(theirs)]) as Set<keyof EditorState>)
       if (stableJson(known[k] ?? null) !== stableJson(theirs[k] ?? null)) merged[k] = theirs[k];
     const editor = cleanView(merged as EditorState);
-    this.lastSaved = incoming;
-    this.base = contentKey(s.project);
+    // Content: compared with the last version we know the server had, so a
+    // project that only carries editor fields does not drop a pending local edit.
+    const contentChanged = key !== this.base && !sameContent(incoming, this.project);
+    this.known = incoming;
+    this.base = key;
     this.received++;
-    const viewChanged = stableJson(editor ?? null) !== stableJson(this.project.editor ?? null);
-    // Content: compared with the last version we know the server had, so an
-    // echo that only carries editor fields does not drop a pending local edit.
-    const contentChanged = content(s.project) !== content(knownProject) && content(s.project) !== content(this.project);
+    const viewChanged = editorKey(editor) !== editorKey(this.project.editor);
     if (contentChanged) {
       this.past.push(this.project);
       if (this.past.length > HISTORY_LIMIT) this.past.shift();
       this.future = [];
     }
-    this.project = { ...(contentChanged ? s.project : this.project), editor };
+    this.project = withEditor(contentChanged ? incoming : this.project, editor);
     if (viewChanged) this.selection = editor?.selection ?? null;
     // Our view differs from the file's: save it (no-op if they are the same).
-    if (stableJson(editor ?? null) !== stableJson(theirs)) this.scheduleSave(800);
+    if (editorKey(editor) !== stableJson(theirs)) this.scheduleSave(VIEW_DELAY);
     this.fixSelection();
     if (contentChanged) this.emit("project");
+    else if (mediaChanged) this.emit("media");
     if (viewChanged) this.emit("view");
   }
 
   /** Commits a finished edit. Returns false (and keeps the old project) if it is invalid. */
   apply(next: Project): boolean {
+    return this.applyFrom(this.transientBase ?? this.project, next, this.project);
+  }
+
+  /**
+   * `base`: the version the edit started from (it becomes the undo step).
+   * `seen`: the project the listeners have (the last step of a drag).
+   */
+  private applyFrom(base: Project, next: Project, seen: Project): boolean {
     // Captions linked to a clip follow it (move, trim, split, delete).
-    next = syncLinked(this.transientBase ?? this.project, next);
-    const valid = this.validate(next);
+    next = syncLinked(base, next);
+    const valid = this.validate(base, next);
     if (!valid) return false;
-    this.past.push(this.transientBase ?? this.project);
+    this.past.push(base);
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
     this.future = [];
     this.transientBase = null;
-    this.project = valid;
+    // `valid` shares its unchanged parts with the undo step; what the drag's last step already showed keeps those objects too.
+    this.project = seen === base ? valid : share(base, share(seen, valid));
     this.fixSelection();
     this.scheduleSave();
     this.emit("project");
@@ -191,22 +287,26 @@ export class EditorStore {
   /** Live update while dragging. */
   transient(next: Project): void {
     if (!this.transientBase) this.transientBase = this.project;
-    this.project = syncLinked(this.transientBase, next);
+    const base = this.transientBase;
+    // Shared with the previous step (what the views compare with) and with the
+    // base: whatever is back to how the drag found it is the base's own object
+    // again, so commit() and cancel() need no comparison of contents.
+    this.project = share(base, share(this.project, syncLinked(base, next)));
     this.emit("transient");
   }
 
   commit(): void {
-    if (!this.transientBase) return;
     const base = this.transientBase;
-    if (stableJson(base) === stableJson(this.project)) {
-      this.transientBase = null;
+    if (!base) return;
+    const current = this.project;
+    this.transientBase = null;
+    // Nothing changed (see transient()): no undo step, nothing to save.
+    if (sameContent(base, current)) {
       this.emit("project");
       return;
     }
-    const current = this.project;
     this.project = base;
-    this.transientBase = null;
-    if (!this.apply(current)) this.emit("project");
+    if (!this.applyFrom(base, current, current)) this.emit("project");
   }
 
   cancel(): void {
@@ -260,7 +360,8 @@ export class EditorStore {
       return;
     }
     to.push(this.project);
-    this.project = { ...entry, editor: this.project.editor };
+    // History entries already share their unchanged parts with their neighbours; `share` keeps the contract whatever the entry.
+    this.project = withEditor(share(this.project, entry), this.project.editor);
     this.fixSelection();
     this.scheduleSave();
     this.emit("project");
@@ -280,13 +381,16 @@ export class EditorStore {
     } else await this.saving;
   }
 
-  private validate(p: Project): Project | null {
+  /**
+   * Validates an edit of `base` (a valid project: every committed project of
+   * the store is one). Only what the edit changed is validated (parseEdit);
+   * the server validates the whole project again when it is saved.
+   */
+  private validate(base: Project, p: Project): Project | null {
     try {
-      return parseProject(p);
+      return parseEdit(base, p);
     } catch (e) {
-      this.saveState = "error";
-      this.saveError = (e as Error).message;
-      this.emit("save");
+      this.setSaveState("error", (e as Error).message);
       return null;
     }
   }
@@ -299,16 +403,27 @@ export class EditorStore {
       const c = this.project.clips.find((c) => c.id === s.clipId);
       if (!c || !(s.side === "in" ? c.transitionIn : c.transitionOut)) this.selection = null;
     }
-    if (!this.selection && this.project.editor?.selection) this.project = { ...this.project, editor: cleanView({ ...this.project.editor, selection: undefined }) };
+    if (!this.selection && this.project.editor?.selection) this.project = withEditor(this.project, cleanView({ ...this.project.editor, selection: undefined }));
   }
 
-  private scheduleSave(delay = 400): void {
-    if (delay <= 400) this.unsavedEdits = true;
-    const wasPending = this.saveState === "pending";
-    this.saveState = "pending";
+  /** "save" is emitted only when what the header shows changes. */
+  private setSaveState(state: SaveState, error = ""): void {
+    // An error is always told: the same one again is a new failure the person must see.
+    if (state === this.saveState && state !== "error") return;
+    this.saveState = state;
+    if (state === "error") this.saveError = error;
     this.emit("save");
-    // A view change must not postpone a pending edit's save.
-    if (wasPending && delay > 400) return;
+  }
+
+  private scheduleSave(delay = EDIT_DELAY): void {
+    const edit = delay <= EDIT_DELAY;
+    if (edit) this.unsavedEdits = true;
+    const wasPending = this.saveState === "pending";
+    this.setSaveState("pending");
+    // A view change must not postpone a pending edit's save. A pending save
+    // of the view alone waits for the view to be still (one save when a
+    // scrub ends, not one every VIEW_DELAY while it lasts).
+    if (wasPending && !edit && this.unsavedEdits) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => void this.save(), delay);
   }
@@ -319,50 +434,86 @@ export class EditorStore {
     return this.saving;
   }
 
+  /** The server has everything committed here (content and editor state), as far as we know. */
+  private get upToDate(): boolean {
+    return sameContent(this.committed, this.known) && editorKey(this.committed.editor) === editorKey(this.known.editor);
+  }
+
   private async doSave(): Promise<void> {
     if (this.saveState !== "pending") return;
     clearTimeout(this.saveTimer);
-    const gen = this.received;
-    const body = this.project;
-    const json = stableJson(body);
     const edits = this.unsavedEdits;
     this.unsavedEdits = false;
-    this.sent.push(json);
-    if (this.sent.length > 20) this.sent.shift();
-    this.saveState = "saving";
-    this.emit("save");
+    if (this.upToDate) {
+      // Changed and changed back, or already there (the server sent it): nothing to send.
+      this.setSaveState("saved");
+      return;
+    }
+    const gen = this.received;
+    const body = this.committed;
+    // Same content as the server has: only the editor state travels.
+    const viewOnly = sameContent(body, this.known);
+    if (viewOnly) rememberContentKey(body, this.base);
+    this.inFlight = body;
+    this.setSaveState("saving");
     try {
-      const snap = await api.saveProject(body, this.base);
-      if (gen !== this.received) {
-        // A newer project arrived over the WebSocket meanwhile: it already counts.
-      } else if (content(snap.project) !== content(body)) {
-        // The server kept a newer project file (an agent) and took only our editor state.
-        this.receive({ ...snap, fonts: this.snapshot.fonts });
-      } else {
-        this.lastSaved = json;
-        this.base = contentKey(snap.project);
-        const mediaChanged = mediaKey(snap) !== mediaKey(this.snapshot);
-        this.snapshot = { ...snap, fonts: this.snapshot.fonts };
-        if (mediaChanged) this.emit("media");
-      }
-      // Another edit may have happened while saving.
-      this.saveState = stableJson(this.project) === json ? "saved" : "pending";
-      if (this.saveState === "pending") this.scheduleSave();
+      if (viewOnly) await this.saveView(body, gen);
+      else await this.saveWhole(body, gen);
+      this.inFlight = null;
+      // Another change may have happened while saving.
+      if (this.upToDate) this.setSaveState("saved");
+      else this.scheduleSave(sameContent(this.committed, this.known) ? VIEW_DELAY : EDIT_DELAY);
     } catch (e) {
+      this.inFlight = null;
       const conflict = (e as SaveConflict).conflict;
       if (conflict) {
         // The project file changed on disk (an agent) while we were editing: theirs
         // wins, ours stays one Ctrl+Z away.
-        this.saveState = "saved";
+        this.setSaveState("saved");
         this.receive(conflict);
         this.onConflict?.();
-        this.emit("save");
         return;
       }
-      this.saveState = "error";
-      this.saveError = (e as Error).message;
       this.unsavedEdits ||= edits;
+      this.setSaveState("error", (e as Error).message);
     }
-    this.emit("save");
+  }
+
+  /** PUT of the whole project: the one place that serializes it. */
+  private async saveWhole(body: Project, gen: number): Promise<void> {
+    perfCount("save.full");
+    perfCount("store.stringify");
+    const r = await api.saveProject(body, this.base);
+    // A newer project arrived over the WebSocket meanwhile: it already counts.
+    if (gen !== this.received) return;
+    if ("project" in r) {
+      if (r.key) rememberContentKey(r.project, r.key);
+      // The server kept a newer project file (an agent) and took only our editor state.
+      if (!sameContent(share(body, r.project), body)) return this.receive({ ...r, fonts: r.fonts ?? this.snapshot.fonts });
+    }
+    // Stored as sent: the server's key of it is the key of what we sent.
+    const key = r.key ?? keyOf("project" in r ? r.project : body);
+    rememberContentKey(body, key);
+    this.known = body;
+    this.base = key;
+    this.sent.push(this.fullKey(body));
+    if (this.sent.length > 20) this.sent.shift();
+    if (this.setState(r, body)) this.emit("media");
+  }
+
+  /** PUT of the editor state alone (the content is what the server has). */
+  private async saveView(body: Project, gen: number): Promise<void> {
+    perfCount("save.view");
+    const r = await api.saveEditor(body.editor ?? null, this.base);
+    // A newer project arrived over the WebSocket meanwhile: it already counts.
+    if (gen !== this.received) return;
+    if (r.snapshot) {
+      // The server has a newer project file (an agent): it kept that and took our
+      // editor state, which is therefore known to it even if the project is not
+      // adopted right now (a drag in progress: the next save of content meets it).
+      this.known = withEditor(this.known, body.editor);
+      return this.receive({ ...r.snapshot, fonts: r.snapshot.fonts ?? this.snapshot.fonts });
+    }
+    this.known = body;
   }
 }

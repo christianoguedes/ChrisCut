@@ -872,7 +872,11 @@ function escapeHtml(s: string): string {
 let wasConnected = false;
 connectEvents(
   (ev) => {
-    if (ev.type === "project" && ev.reason !== "hello" && store.project) store.receive(ev.snapshot);
+    if (ev.type === "project") {
+      // "hello" carries nothing: the page reads the project itself (`booted`).
+      if (ev.snapshot && store.project) store.receive(ev.snapshot);
+    } else if (ev.type === "media") store.receiveMedia(ev.state);
+    else if (ev.type === "editor") store.receiveEditor(ev.editor, ev.key);
     else if (ev.type === "job") {
       showJob(ev.job);
       text.onJob(ev.job);

@@ -9,7 +9,7 @@
 import { applyCaptionPreset, defaultCaptionStyle, type CaptionPreset } from "./captions.js";
 import { writeCustomCaptionPreset } from "./caption-custom-file.js";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
+import { readFile, rename, stat, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { safeFileName } from "./export-plan.js";
 import { ASPECT_SIZES, parseProject, type Aspect, type Project, type ProjectInput } from "../schema/project.js";
@@ -71,23 +71,73 @@ export function resolveProjectPath(p: string): string {
 /** Loads a project file (.chris or legacy project.json), or the one inside a folder. */
 export async function loadProject(file: string): Promise<LoadedProject> {
   const abs = resolveProjectPath(file);
+  return projectFromText(abs, await readProjectText(abs));
+}
+
+/** The text of a project file, as it is on disk. */
+export async function readProjectText(file: string): Promise<string> {
+  try {
+    return await readFile(file, "utf8");
+  } catch (e) {
+    throw new Error(`cannot read ${file}: ${(e as Error).message}`);
+  }
+}
+
+/** The project a file's text holds (`abs`: the file's absolute path), validated. */
+export function projectFromText(abs: string, text: string): LoadedProject {
   let data: unknown;
   try {
-    data = JSON.parse(await readFile(abs, "utf8"));
+    data = JSON.parse(text);
   } catch (e) {
     throw new Error(`cannot read ${abs}: ${(e as Error).message}`);
   }
   return { file: abs, dir: path.dirname(abs), project: parseProject(data) };
 }
 
-/** Validates, then writes atomically (temp file + rename). */
-export async function saveProject(file: string, project: Project | ProjectInput): Promise<Project> {
-  const parsed = parseProject(project);
+/**
+ * What `stat` says about a file. The same signature later means the file was
+ * not written in between, except for a write of the same size within the
+ * file system's time step (callers that must not miss one compare the bytes
+ * while the signature is recent: see syncFromDisk in server.ts).
+ */
+export interface FileSig {
+  size: number;
+  mtimeMs: number;
+  ino: number;
+}
+
+export async function fileSig(file: string): Promise<FileSig | null> {
+  try {
+    const st = await stat(file);
+    return { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino };
+  } catch {
+    return null;
+  }
+}
+
+export const sameSig = (a: FileSig, b: FileSig): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
+
+/**
+ * Writes an already validated project atomically (temp file + rename), with
+ * one serialization. Returns the text written and the file's signature,
+ * taken from the temp file before the rename (same inode, and nobody else
+ * writes that file), so it is the signature of exactly these bytes.
+ */
+export async function writeProjectFile(file: string, project: Project): Promise<{ text: string; sig: FileSig | null }> {
   const abs = path.resolve(file);
   await mkdir(path.dirname(abs), { recursive: true });
   const tmp = `${abs}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(parsed, null, 2) + "\n", "utf8");
+  const text = JSON.stringify(project, null, 2) + "\n";
+  await writeFile(tmp, text, "utf8");
+  const sig = await fileSig(tmp);
   await rename(tmp, abs);
+  return { text, sig };
+}
+
+/** Validates, then writes atomically (temp file + rename). */
+export async function saveProject(file: string, project: Project | ProjectInput): Promise<Project> {
+  const parsed = parseProject(project);
+  await writeProjectFile(file, parsed);
   return parsed;
 }
 

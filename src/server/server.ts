@@ -8,6 +8,7 @@
  *   GET  /api/schema                      JSON Schema of the project file
  *   GET  /api/project                     { file, project, timeline, media }
  *   PUT  /api/project                     replace the whole project (validated, saved)
+ *   PUT  /api/editor         {editor}     save the editor state alone (playhead, selection, zoom…) into the project file
  *   POST /api/project/open   {file}       open another project (.chris, legacy project.json, or its folder)
  *   POST /api/caption-animation {name, code?, colors?, letters?}   write a custom caption animation's file → {custom} (the editor sets the style)
  *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
@@ -49,7 +50,7 @@
  *   GET  /api/sequence/:assetId · POST /api/sequence/:assetId/op {hash, op} · PUT /api/sequence/:assetId {hash, text}
  *                                         HyperFrames composition as a sequence: read the model, edit the HTML (see sequence.ts)
  *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
- *   WS   /api/events                      {type: "project"|"job", ...}
+ *   WS   /api/events?client=<id>          {type: "project"|"editor"|"media"|"job", ...} (ServerEvent in types.ts)
  */
 import { localizedPath } from "./localized-paths.js";
 import { customCaptionFile, CustomCaptionError, readCustomCaption, writeCustomCaption } from "../core/caption-custom-file.js";
@@ -66,13 +67,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { ProbeCache, type MediaInfo } from "../core/probe.js";
-import { contentKey } from "../core/content-key.js";
+import { contentKeyOf, stableJson, withEditor } from "../core/content-key.js";
+import { sameExcept } from "../core/share.js";
 import { ensureWaveform } from "../core/waveform.js";
-import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
+import { assetIdFor, assetPath, fileSig, loadProject, portablePath, projectFromText, readProjectText, sameSig, writeProjectFile, type FileSig, type LoadedProject } from "../core/project-io.js";
 import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, setProxyShortSide } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
 import { APP_RELEASES_URL, isDocVersionError } from "../schema/doc-version.js";
-import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
+import { EditorStateSchema, frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
 import { addClip, addTrack } from "../core/edit.js";
@@ -109,7 +111,7 @@ import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
-import type { CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest } from "./types.js";
+import type { CatalogQuery, EditorSaved, JobSummary, MediaState, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest, SaveAck } from "./types.js";
 import { cleanAdvanced, type RenderAdvanced } from "../core/render-format.js";
 import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
@@ -255,9 +257,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.use(express.json({ limit: "20mb" }));
 
   const wss = new WebSocketServer({ noServer: true });
-  const broadcast = (msg: unknown) => {
+  /** The page each socket belongs to (the id it gave when it connected): a page's own save is not sent back to it. */
+  const socketClient = new WeakMap<WebSocket, string>();
+  /**
+   * Reasons of "project" events that are not about the project's content (a preview
+   * copy finished, voice/cutout/speech progress, an animation's render…): they go
+   * out as "media" events, without the project, so no page receives, parses and
+   * compares the whole project for them.
+   */
+  const MEDIA_REASONS = new Set(["proxy", "voice", "cutout", "speech", "media", "caption-animation"]);
+  /** Sends an event to every open page (`except`: all but that page). Nothing is serialized when nobody listens. */
+  const broadcast = (msg: unknown, except?: string) => {
+    const to = [...wss.clients].filter((c) => c.readyState === WebSocket.OPEN && !(except && socketClient.get(c) === except));
+    if (!to.length) return;
+    const ev = msg as { type?: string; reason?: string; snapshot?: ProjectSnapshot };
+    if (ev.type === "project" && ev.snapshot && MEDIA_REASONS.has(ev.reason ?? "")) {
+      const { project: _project, key: _key, ...state } = ev.snapshot;
+      msg = { type: "media", reason: ev.reason, state: state satisfies MediaState };
+    }
     const data = JSON.stringify(msg);
-    for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(data);
+    for (const c of to) c.send(data);
   };
   jobs.on("job", (job: Job) => broadcast({ type: "job", job }));
 
@@ -489,7 +508,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       .map((f) => `/fonts/${encodeURIComponent(f)}`);
   }
 
-  function snapshot(): ProjectSnapshot & { fonts: string[] } {
+  /** What the server knows besides the project: the files, the missing ones, voices, cutouts, speech, fonts. */
+  function mediaState(): MediaState & { fonts: string[] } {
     const mediaOut: Record<string, MediaSummary> = {};
     const missing: string[] = [];
     for (const a of lp.project.assets) {
@@ -551,7 +571,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const cutout = cutouts.snapshot();
     return {
       file: lp.file,
-      project: lp.project,
       media: mediaOut,
       missing,
       ...(Object.keys(errs).length ? { mediaErrors: errs } : {}),
@@ -563,6 +582,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...captionAnimationSnapshot(),
       fonts: fontUrls(),
     };
+  }
+
+  /** The project with its content key (worked out once per version of the project) and the state of its files. */
+  function snapshot(): ProjectSnapshot & { fonts: string[] } {
+    return { project: lp.project, key: contentKeyOf(lp.project), ...mediaState() };
   }
 
   /**
@@ -627,28 +651,109 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     });
   }
 
-  async function writeProject(next: unknown, reason: string): Promise<void> {
-    const project = await saveProject(lp.file, next as never);
+  /**
+   * The project file as we last read or wrote it. While the file still has this
+   * signature (size, time, inode) nobody else wrote it, and syncFromDisk is one
+   * stat instead of read + parse + validate + compare. A write of the same size
+   * within the file system's time step would leave the signature as it is, so
+   * until the signature has been seen unchanged RACY_MS after it was taken
+   * (`settled`) the bytes are compared too: a read and a string comparison,
+   * still no parse. Our own writes go through here, so the folder watcher's
+   * reaction to them stops at that comparison.
+   */
+  let disk: { file: string; text: string; sig: FileSig; at: number; settled: boolean } | null = null;
+  /** Longer than the coarsest file time step we may meet (2 s on FAT, 1 s on HFS+ and ext3). */
+  const RACY_MS = 2500;
+
+  /** Writes a validated project to the file (one serialization) and makes it the current one. */
+  async function storeProject(project: Project): Promise<void> {
+    const file = lp.file;
+    const { text, sig } = await writeProjectFile(file, project);
+    disk = sig ? { file, text, sig, at: Date.now(), settled: false } : null;
     lp = { ...lp, project };
+  }
+
+  /** Validates, writes and announces a project (the chat's and the server's own edits). */
+  async function writeProject(next: unknown, reason: string): Promise<void> {
+    await commitProject(parseProject(next), reason);
+  }
+
+  /**
+   * Writes and announces an already validated project. `except`: the page
+   * whose save this is; it gets the answer of its request instead of the
+   * event. Returns the snapshot it made, the only one of the save.
+   */
+  async function commitProject(project: Project, reason: string, except?: string): Promise<ProjectSnapshot & { fonts: string[] }> {
+    const before = lp.project;
+    await storeProject(project);
     if (fileError) {
       fileError = false;
       broadcast({ type: "file-error", message: null });
     }
-    await refreshMedia();
-    broadcast({ type: "project", reason, snapshot: snapshot() });
+    await refreshFor(before);
+    const snap = snapshot();
+    broadcast({ type: "project", reason, snapshot: snap }, except);
+    return snap;
+  }
+
+  /**
+   * After the project changed from `before`. The files are read again only when
+   * the assets changed, or one of them is unknown or no longer the file that
+   * was read; an edit that left the files alone only updates what depends on
+   * the clips; a change of the editor state alone needs nothing. (Animations
+   * are followed by their folder watchers and checkHyperframes, not by saves.)
+   */
+  async function refreshFor(before: Project): Promise<void> {
+    const now = lp.project;
+    if (sameExcept(before, now, "editor") || contentKeyOf(before) === contentKeyOf(now)) return;
+    if (JSON.stringify(before.assets) !== JSON.stringify(now.assets) || (await filesChanged())) return refreshMedia();
+    await voices.sync().catch(() => {});
+    await cutouts.sync().catch(() => {});
+    await speechIndex.sync().catch(() => {});
+  }
+
+  /** A file of the project is not known yet, or is no longer the one that was read (its size or date changed). */
+  async function filesChanged(): Promise<boolean> {
+    const dir = lp.dir;
+    const changed = await Promise.all(
+      lp.project.assets.map(async (a) => {
+        const m = media.get(a.id);
+        if (!m) return true;
+        if (m.hyperframes) return false;
+        const st = await stat(assetPath(dir, a.path)).catch(() => null);
+        return !st || st.size !== m.size || st.mtimeMs !== m.mtimeMs;
+      }),
+    );
+    return changed.includes(true);
   }
 
   /**
    * Loads the project file if it changed on disk (an agent wrote it). Called by the
    * file watcher, and before every save so a save never overwrites a change the
-   * watcher has not picked up yet.
+   * watcher has not picked up yet. A file that is still the one we read or
+   * wrote costs a stat (see `disk`).
    */
   async function syncFromDisk(): Promise<void> {
     const file = lp.file;
+    const at = Date.now();
+    const sig = await fileSig(file);
+    const mine = disk?.file === file ? disk : null;
+    const unchanged = !!sig && !!mine && sameSig(sig, mine.sig);
+    if (unchanged && mine!.settled) return;
+    let text: string;
     let next: LoadedProject;
     try {
-      next = await loadProject(file);
+      text = await readProjectText(file);
+      if (mine && text === mine.text) {
+        // The bytes we know. Seen unchanged long enough after the signature was taken, a later write cannot keep it.
+        if (!unchanged) disk = sig ? { ...mine, sig, at, settled: false } : null;
+        else if (at - mine.at > RACY_MS) mine.settled = true;
+        return;
+      }
+      next = projectFromText(file, text);
     } catch (e) {
+      // Unknown again: the next look reads it whole, also when it is put back as it was.
+      disk = null;
       if (!existsSync(file) || file !== lp.file) return;
       if (!fileError) {
         fileError = true;
@@ -658,6 +763,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return;
     }
     if (file !== lp.file) return;
+    disk = sig ? { file, text, sig, at, settled: false } : null;
     if (fileError) {
       fileError = false;
       broadcast({ type: "file-error", message: null });
@@ -819,37 +925,90 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   );
 
   async function putProject(req: Request, res: Response): Promise<void> {
-    // An edit (not just the playhead or the selection) counts as activity.
+    /** The editor's page names itself: it gets a short answer, and no event for its own save. */
+    const client = req.get("x-chris-client") || undefined;
+    // Validated once: the same parsed project is compared, merged and written below.
+    let incoming: Project;
     try {
-      if (contentKey(parseProject(req.body)) !== contentKey(lp.project)) touch();
-    } catch {
+      incoming = parseProject(req.body);
+    } catch (e) {
       touch();
+      throw e;
     }
-    {
-      await syncFromDisk();
-      // The editor sends the content key of the version it edited from. If
-      // the project file changed since (an agent), only its editor state (playhead,
-      // marks, selection…) is taken; a content edit is refused with the current
-      // project, so the agent's work is never overwritten.
-      const base = req.get("x-chris-base");
-      if (base && base !== contentKey(lp.project)) {
-        const incoming = parseProject(req.body);
-        if (contentKey(incoming) !== base) throw new HttpError(409, t("server.conflict"), snapshot());
-        const merged = { ...lp.project, editor: incoming.editor };
-        if (fileError) lp = { ...lp, project: merged };
-        else await writeProject(merged, "put");
+    // The one sorted serialization of a save: it tells an edit from a view change, a conflict from a merge, and stays as the key of what gets written.
+    const incomingKey = contentKeyOf(incoming);
+    // An edit (not just the playhead or the selection) counts as activity.
+    if (incomingKey !== contentKeyOf(lp.project)) touch();
+    await syncFromDisk();
+    // The editor sends the content key of the version it edited from. If
+    // the project file changed since (an agent), only its editor state (playhead,
+    // marks, selection…) is taken; a content edit is refused with the current
+    // project, so the agent's work is never overwritten.
+    const base = req.get("x-chris-base");
+    if (base && base !== contentKeyOf(lp.project)) {
+      if (incomingKey !== base) throw new HttpError(409, t("server.conflict"), snapshot());
+      const merged = withEditor(lp.project, incoming.editor);
+      if (fileError) {
+        lp = { ...lp, project: merged };
         res.json(snapshot());
-        return;
-      }
-      if (fileError && base && contentKey(parseProject(req.body)) === base) {
-        // The file on disk is broken (maybe being written): keep view-only changes in memory.
-        lp = { ...lp, project: parseProject(req.body) };
-        res.json(snapshot());
-        return;
-      }
-      await writeProject(req.body, "put");
+      } else res.json(await commitProject(merged, "put"));
+      return;
+    }
+    if (fileError && base && incomingKey === base) {
+      // The file on disk is broken (maybe being written): keep view-only changes in memory.
+      lp = { ...lp, project: incoming };
       res.json(snapshot());
+      return;
     }
+    const snap = await commitProject(incoming, "put", client);
+    if (!client) {
+      res.json(snap);
+      return;
+    }
+    // Stored as sent: the project does not travel back.
+    const { project: _project, ...state } = snap;
+    res.json({ ...state, key: contentKeyOf(lp.project) } satisfies SaveAck);
+  }
+
+  app.put(
+    "/api/editor",
+    wrap((req, res) => exclusive(() => putEditor(req, res))),
+  );
+
+  /**
+   * The editor state alone (playhead, marks, selection, zoom, panel…): what the
+   * editor sends when nothing else changed. It still goes into the project
+   * file (agents read it there), with one serialization; the project is not
+   * sent, not validated again (its content is the validated one we hold), the
+   * files are left alone and the other windows get a small event.
+   */
+  async function putEditor(req: Request, res: Response): Promise<void> {
+    const parsed = EditorStateSchema.nullish().safeParse((req.body as { editor?: unknown } | undefined)?.editor);
+    if (!parsed.success) throw new ProjectValidationError(parsed.error.issues.map((i) => ({ path: ["editor", ...i.path.map(String)].join("."), message: i.message })));
+    const editor = parsed.data ?? undefined;
+    // An agent may have written the file since the last look: its version is the one that takes the editor state.
+    await syncFromDisk();
+    const key = contentKeyOf(lp.project);
+    const base = req.get("x-chris-base");
+    if (base && base !== key) {
+      // Not the version this editor has: as with a whole-project save, it gets
+      // the newer project back with its editor state in it, and so does every window.
+      const merged = withEditor(lp.project, editor);
+      if (fileError) lp = { ...lp, project: merged };
+      const snapshotNow = fileError ? snapshot() : await commitProject(merged, "put");
+      res.json({ key, snapshot: snapshotNow } satisfies EditorSaved);
+      return;
+    }
+    if (stableJson(editor ?? null) !== stableJson(lp.project.editor ?? null)) {
+      const project = withEditor(lp.project, editor);
+      // A broken file on disk (maybe being written): the editor state stays in memory, as a view-only save does.
+      if (fileError) lp = { ...lp, project };
+      else {
+        await storeProject(project);
+        broadcast({ type: "editor", editor: editor ?? null, key }, req.get("x-chris-client") || undefined);
+      }
+    }
+    res.json({ key } satisfies EditorSaved);
   }
 
   // A custom caption animation's file written into the project (the inspector's "apply my
@@ -1721,7 +1880,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   server.on("upgrade", (req, socket, head) => {
     if (req.url?.startsWith("/api/events")) {
       wss.handleUpgrade(req, socket, head, (ws) => {
-        ws.send(JSON.stringify({ type: "project", reason: "hello", snapshot: snapshot() }));
+        const client = new URL(req.url ?? "", "http://localhost").searchParams.get("client");
+        if (client) socketClient.set(ws, client);
+        // No snapshot inside: the page reads GET /api/project itself.
+        ws.send(JSON.stringify({ type: "project", reason: "hello" }));
       });
     } else socket.destroy();
   });
