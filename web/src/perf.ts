@@ -1,6 +1,6 @@
 /**
  * Counters of expensive work (full rebuilds, draws, uploads, saves…), read by
- * the performance tests (test/perf-ui.test.ts) and scripts/perf-bench.ts
+ * the performance tests (test/perf-*.test.ts) and scripts/perf-bench.ts
  * through window.chrisCut.perf. Counting costs nothing; the budgets in
  * docs/PERFORMANCE.md are written in these counters, not in milliseconds.
  *
