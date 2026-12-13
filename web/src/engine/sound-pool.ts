@@ -23,6 +23,8 @@ import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 
 const LOOKAHEAD = 2.0;
 const HARD_DRIFT = 0.15;
+/** Steps of the rate nudge that corrects small drift (as in the VideoPool). */
+const RATE_STEP = 0.005;
 
 interface Slot {
   el: HTMLAudioElement;
@@ -51,48 +53,68 @@ export interface PoolSound {
 export class SoundPool {
   private slots = new Map<string, Slot>();
   private lengths = new Map<string, number>();
+  /**
+   * The sounds of a clip as last worked out, kept while what they are made
+   * from is the same (a resolved clip is never changed): nothing is built per
+   * frame for a clip that keeps playing.
+   */
+  private memo = new WeakMap<ResolvedClip, { voice: VoiceStatus | undefined; duck: Map<string, ClipDuck> | undefined; list: PoolSound[] }>();
+  /** An element loaded or landed a seek: whoever drives the pool may want to `sync` again. */
+  onChange: (() => void) | null = null;
 
   constructor(private readonly container: HTMLElement) {}
 
-  /** Keeps the elements of the animation clips' sounds in step with the timeline clock. Call once per animation frame. */
+  /**
+   * Keeps the elements of the animation clips' sounds in step with the timeline clock.
+   * `clips`: at least the clips playing at t or starting within LOOKAHEAD seconds.
+   */
   sync(clips: ResolvedClip[], t: number, playing: boolean, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>): void {
     const list: PoolSound[] = [];
     for (const c of clips) {
+      if (!c.audible || c.end <= t || c.start - t > LOOKAHEAD) continue;
       const v = voice?.[c.clip.id];
-      if (c.audible && v?.state === "ready" && !c.source.sounds) {
-        // "Improve voice": the clip's cleaned sound (the file starts at v.start seconds of the source).
-        list.push({
-          key: `${c.clip.id}#voice`,
-          url: v.url,
-          sound: { src: v.url, kind: "audio", start: 0, duration: c.duration, mediaStart: 0, rate: c.speed, loop: false, volume: 1, fadeIn: 0, fadeOut: 0 },
-          start: c.start,
-          end: c.end,
-          gainAt: (x) => {
-            const d = duck?.get(c.clip.id);
-            return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
-          },
-          sourceTimeAt: (x) => Math.max(0, sourceTimeAt(c, x) - v.start),
-        });
-        continue;
-      }
-      if (!c.audible || !c.source.sounds?.length) continue;
-      for (const cs of clipSounds(c)) {
-        const url = cs.sound.url;
-        if (!url) continue;
-        const s = cs.sound;
-        list.push({
-          key: `${c.clip.id}#${cs.index}`,
-          url,
-          // Media seconds per clock second: the sound's own rate times the clip's speed.
-          sound: c.speed !== 1 ? { ...s, rate: s.rate * c.speed } : s,
-          start: cs.start,
-          end: cs.end,
-          gainAt: (x) => clipSoundGainAt(c, s, x),
-          sourceTimeAt: (x) => soundSourceTime(s, compositionTimeAt(c, x)),
-        });
-      }
+      let m = this.memo.get(c);
+      if (!m || m.voice !== v || m.duck !== duck) this.memo.set(c, (m = { voice: v, duck, list: this.soundsOf(c, v, duck) }));
+      for (const ps of m.list) list.push(ps);
     }
     this.syncSounds(list, t, playing);
+  }
+
+  private soundsOf(c: ResolvedClip, v: VoiceStatus | undefined, duck: Map<string, ClipDuck> | undefined): PoolSound[] {
+    const list: PoolSound[] = [];
+    if (c.audible && v?.state === "ready" && !c.source.sounds) {
+      // "Improve voice": the clip's cleaned sound (the file starts at v.start seconds of the source).
+      list.push({
+        key: `${c.clip.id}#voice`,
+        url: v.url,
+        sound: { src: v.url, kind: "audio", start: 0, duration: c.duration, mediaStart: 0, rate: c.speed, loop: false, volume: 1, fadeIn: 0, fadeOut: 0 },
+        start: c.start,
+        end: c.end,
+        gainAt: (x) => {
+          const d = duck?.get(c.clip.id);
+          return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
+        },
+        sourceTimeAt: (x) => Math.max(0, sourceTimeAt(c, x) - v.start),
+      });
+      return list;
+    }
+    if (!c.audible || !c.source.sounds?.length) return list;
+    for (const cs of clipSounds(c)) {
+      const url = cs.sound.url;
+      if (!url) continue;
+      const s = cs.sound;
+      list.push({
+        key: `${c.clip.id}#${cs.index}`,
+        url,
+        // Media seconds per clock second: the sound's own rate times the clip's speed.
+        sound: c.speed !== 1 ? { ...s, rate: s.rate * c.speed } : s,
+        start: cs.start,
+        end: cs.end,
+        gainAt: (x) => clipSoundGainAt(c, s, x),
+        sourceTimeAt: (x) => soundSourceTime(s, compositionTimeAt(c, x)),
+      });
+    }
+    return list;
   }
 
   /** Keeps one element per sound that plays now (or starts soon) in step with clock time t. */
@@ -106,8 +128,9 @@ export class SoundPool {
       const slot = this.slotFor(ps.key, ps.url);
       const el = slot.el;
       const s = ps.sound;
-      el.loop = s.loop;
-      el.volume = Math.max(0, Math.min(1, ps.gainAt(Math.max(t, ps.start))));
+      if (el.loop !== s.loop) el.loop = s.loop;
+      const volume = Math.max(0, Math.min(1, ps.gainAt(Math.max(t, ps.start))));
+      if (el.volume !== volume) el.volume = volume;
       const target = ps.sourceTimeAt(active ? t : ps.start);
       if (!active || !playing) {
         if (!el.paused) el.pause();
@@ -116,7 +139,7 @@ export class SoundPool {
       }
       if (el.paused) {
         this.seek(slot, target);
-        el.playbackRate = s.rate;
+        if (el.playbackRate !== s.rate) el.playbackRate = s.rate;
         void el.play().catch(() => {
           /* autoplay blocked: nothing to hear until the person interacts */
         });
@@ -124,9 +147,11 @@ export class SoundPool {
         const drift = el.currentTime - target;
         if (Math.abs(drift) > HARD_DRIFT * s.rate) {
           this.seek(slot, target);
-          el.playbackRate = s.rate;
+          if (el.playbackRate !== s.rate) el.playbackRate = s.rate;
         } else {
-          el.playbackRate = s.rate * Math.min(1.05, Math.max(0.95, 1 - drift * 0.5));
+          // In steps: drift of a few ms keeps the exact rate, so the rate is not written on every frame.
+          const nudged = s.rate * Math.min(1.05, Math.max(0.95, Math.round((1 - drift * 0.5) / RATE_STEP) * RATE_STEP));
+          if (Math.abs(el.playbackRate - nudged) > 1e-9) el.playbackRate = nudged;
         }
       }
     }
@@ -162,9 +187,13 @@ export class SoundPool {
       el.src = url;
       this.container.appendChild(el);
       const slot: Slot = { el, url, seekingTo: null };
-      el.addEventListener("seeked", () => (slot.seekingTo = null));
+      el.addEventListener("seeked", () => {
+        slot.seekingTo = null;
+        this.onChange?.();
+      });
       el.addEventListener("loadedmetadata", () => {
         if (Number.isFinite(el.duration) && el.duration > 0) this.lengths.set(slot.url, el.duration);
+        this.onChange?.();
       });
       this.slots.set(key, slot);
       s = slot;

@@ -65,9 +65,17 @@ export interface LiveClip {
   variables?: Record<string, unknown>;
 }
 
-/** Stable text of a set of values (to tell when they changed). */
-const varsKey = (v: Record<string, unknown> | undefined) =>
-  v && Object.keys(v).length ? JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))) : "";
+/** Stable text of a set of values (to tell when they changed), worked out once per object. */
+const varsKeys = new WeakMap<object, string>();
+function varsKey(v: Record<string, unknown> | undefined): string {
+  if (!v) return "";
+  let k = varsKeys.get(v);
+  if (k === undefined) {
+    k = Object.keys(v).length ? JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))) : "";
+    varsKeys.set(v, k);
+  }
+  return k;
+}
 
 /** The page URL with the values the runtime reads at start (`?vars=`). */
 function withVars(url: string, key: string): string {
@@ -121,6 +129,23 @@ export class LiveLayer {
   onFrame: (() => void) | null = null;
   /** Clips whose composition failed (never got ready): they use the video. */
   readonly failed = new Set<string>();
+  /**
+   * After `sync`: something is still loading, being captured or was just
+   * created or dropped, so `sync` is wanted again on the next frame. False
+   * when every clip shows what was asked: nothing to do until that changes.
+   */
+  busy = false;
+  /** Captures made into each canvas (see `version`). */
+  private versions = new WeakMap<HTMLCanvasElement, number>();
+
+  /** A number that changes whenever the canvas holds a new picture (the compositor uploads it again only then). */
+  version(canvas: HTMLCanvasElement): number {
+    return this.versions.get(canvas) ?? 0;
+  }
+
+  private touch(inst: Instance): void {
+    this.versions.set(inst.canvas, (this.versions.get(inst.canvas) ?? 0) + 1);
+  }
 
   constructor(private readonly form: HtmlInCanvasForm) {
     this.box = document.createElement("div");
@@ -148,6 +173,7 @@ export class LiveLayer {
   /** Creates, seeks and disposes the iframes. Call once per animation frame. */
   sync(clips: LiveClip[]): void {
     const wanted = new Set<string>();
+    let busy = false;
     for (const c of clips) {
       if (this.failed.has(`${c.clipId}|${c.url}`)) continue;
       wanted.add(c.clipId);
@@ -155,29 +181,42 @@ export class LiveLayer {
       if (!e) {
         e = { clipId: c.clipId, cur: this.create(c) };
         this.entries.set(c.clipId, e);
+        busy = true;
       } else if (e.cur.url !== c.url || (e.cur.ready && e.cur.vars !== varsKey(c.variables) && !this.setVariables(e.cur, c))) {
         // New version of the composition (or values only a reload shows): keep showing the old one until the new is ready.
         if (e.old) this.dispose(e.old);
         e.old = e.cur.captured !== null ? e.cur : undefined;
         if (!e.old) this.dispose(e.cur);
         e.cur = this.create(c);
+        busy = true;
       }
       if (e.cur.failed) {
         this.failed.add(`${c.clipId}|${c.url}`);
         this.drop(e);
+        busy = true;
         continue;
       }
       if (e.cur.ready && e.old) {
         if (e.cur.captured !== null) {
           this.dispose(e.old);
           e.old = undefined;
+          busy = true;
         }
       }
       this.resize(e.cur, c);
-      if (!c.active) continue;
-      for (const inst of [e.cur, e.old]) if (inst?.ready) this.capture(inst, c.time);
+      if (c.active) {
+        if (e.cur.ready) this.capture(e.cur, c.time);
+        if (e.old?.ready) this.capture(e.old, c.time);
+      }
+      // Still loading (its readiness is polled, not announced), a capture on its way, or a version being replaced.
+      if (!e.cur.ready || e.old || e.cur.pending !== null || (c.active && (e.cur.captured === null || Math.abs(e.cur.captured - c.time) >= 1e-6))) busy = true;
     }
-    for (const [id, e] of this.entries) if (!wanted.has(id)) this.drop(e);
+    for (const [id, e] of this.entries) {
+      if (wanted.has(id)) continue;
+      this.drop(e);
+      busy = true;
+    }
+    this.busy = busy;
   }
 
   /** The capture canvas of a clip (its latest frame), or null before the first capture. */
@@ -297,6 +336,7 @@ export class LiveLayer {
     if (inst.canvas.width === w && inst.canvas.height === h) return;
     inst.canvas.width = w;
     inst.canvas.height = h;
+    this.touch(inst);
     if (inst.captured !== null) inst.captured = -1;
   }
 
@@ -349,6 +389,7 @@ export class LiveLayer {
     } catch (e) {
       console.warn("live animation: capture failed", e);
     }
+    this.touch(inst);
     if (!this.pending) this.onFrame?.();
   }
 
