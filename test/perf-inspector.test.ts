@@ -13,7 +13,7 @@
  *   it resizes nothing behind it.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
@@ -35,6 +35,9 @@ interface W {
       selection: unknown;
       canUndo: boolean;
       saveState: string;
+      flush(): Promise<void>;
+      receiveMedia(s: unknown): void;
+      snapshot: Record<string, unknown>;
       apply(p: Project): boolean;
       transient(p: Project): void;
       commit(): void;
@@ -389,6 +392,96 @@ describe("the Text window over the editor", () => {
       return { x: ph.left, clip: c.left };
     });
     expect(playhead.x).toBeLessThan(playhead.clip);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("what the routing must not swallow", () => {
+  it("a refused edit is told every time, also the same one after its message was closed", async () => {
+    const refused = () =>
+      page.evaluate(() => {
+        const { store } = (window as unknown as W).chrisCut;
+        const p = store.project;
+        return store.apply({ ...p, clips: p.clips.map((c) => (c.id === "c2" ? { ...c, asset: "nope" } : c)) });
+      });
+    expect(await refused()).toBe(false);
+    const message = page.locator("#message");
+    expect(await message.isVisible()).toBe(true);
+    const text = await message.locator(".message-text").textContent();
+    expect(text).toContain("nope");
+    await message.locator(".message-x").click();
+    expect(await message.isHidden()).toBe(true);
+    // The same edit again: the same error, and the person sees it again.
+    expect(await refused()).toBe(false);
+    expect(await message.isVisible()).toBe(true);
+    expect(await message.locator(".message-text").textContent()).toBe(text);
+    await message.locator(".message-x").click();
+    expect((await clip("c2")).asset).toBe("outra");
+  });
+
+  it("the timeline follows a change of the project's duration alone", async () => {
+    const end = () => page.evaluate(() => parseFloat(document.querySelector<HTMLElement>("#timeline .tl-end")!.style.left));
+    const before = await end();
+    await page.evaluate(() => {
+      const { store } = (window as unknown as W).chrisCut;
+      store.apply({ ...store.project, duration: 120 });
+    });
+    await frame();
+    expect(await end()).toBeGreaterThan(before * 2);
+    await page.evaluate(() => (window as unknown as W).chrisCut.store.undo());
+    await frame();
+    expect(await end()).toBeCloseTo(before, 3);
+  });
+
+  it("the caption panel shows the custom animation's state that came with a project; other news about the files do not rebuild it", async () => {
+    const custom = await page.evaluate(async () => {
+      const r = await fetch("/api/caption-animation", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Sobe", code: "function draw(w, u) { return { y: -4 * w.p }; }" }) });
+      const { custom } = (await r.json()) as { custom: { name: string; path: string } };
+      const { store } = (window as unknown as W).chrisCut;
+      const p = store.project;
+      store.apply({ ...p, subtitles: { ...p.subtitles, items: [{ start: 0.2, end: 1.5, text: "um dois" }], style: { ...p.subtitles.style, animation: "custom", custom } } } as Project);
+      store.select({ kind: "subtitle", index: 0 });
+      await store.flush();
+      return custom;
+    });
+    const badge = page.locator(".insp .cs-custom-error");
+    await expect.poll(() => page.locator(".insp .insp-anim").count()).toBe(1);
+    expect(await badge.count()).toBe(0);
+    await page.waitForFunction(() => (window as unknown as W).chrisCut.store.saveState === "saved", null, { timeout: 15000 });
+
+    /** Another program edits the project file: the server tells it as a project, with the files' state. */
+    const editOutside = async (x: number) => {
+      const file = path.join(dir, "Inspector.chris");
+      const p = JSON.parse(await readFile(file, "utf8")) as Project;
+      p.clips = p.clips.map((c) => (c.id === "c2" ? { ...c, transform: { ...c.transform, x } } : c));
+      await writeFile(file, JSON.stringify(p, null, 2));
+      await expect.poll(async () => (await clip("c2")).transform.x, { timeout: 15000 }).toBe(x);
+    };
+    // The assistant breaks the animation's file and edits a clip in the same turn.
+    await writeFile(path.join(dir, custom.path), "const nothing = 1;\n");
+    await editOutside(31);
+    await expect.poll(() => badge.count(), { timeout: 15000 }).toBe(1);
+    // And fixes it, with another edit.
+    await writeFile(path.join(dir, custom.path), "function draw(w, u) { return { y: -8 * w.p }; }\n");
+    await editOutside(32);
+    await expect.poll(() => badge.count(), { timeout: 15000 }).toBe(0);
+
+    // News about the files that the panel does not show (speech being looked for): the fields stay.
+    await frame();
+    await page.evaluate(() => ((window as unknown as W).marked = document.querySelector(".insp .insp-anim")));
+    await reset();
+    await page.evaluate(() => {
+      const { store } = (window as unknown as W).chrisCut;
+      store.receiveMedia({ ...store.snapshot, speechPending: ["fala"] });
+    });
+    await frame();
+    await page.evaluate(() => {
+      const { store } = (window as unknown as W).chrisCut;
+      store.receiveMedia({ ...store.snapshot, speechPending: [] });
+    });
+    await frame();
+    expect(await count("inspector.render")).toBe(0);
+    expect(await page.evaluate(() => document.querySelector(".insp .insp-anim") === (window as unknown as W).marked)).toBe(true);
     expect(errors).toEqual([]);
   });
 });

@@ -51,6 +51,7 @@ import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 import { duckKeyframes, duckPlan, duckSettings, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import { perfCount } from "../perf.js";
+import { customCaptionState } from "../engine/subtitles.js";
 
 /** Ducking off: also drops the volume keyframes a "Lock as keyframes" made. */
 function unlockAndOff(p: Project, id: string): Project {
@@ -238,6 +239,15 @@ export function section(title: string | [string, string], ...children: (Node | n
 
 /** Fields of the inspector that hold the panel while the person types in them (checkboxes, color wells and sliders commit at once). */
 const TYPING = "input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), textarea";
+/**
+ * What the caption panels show of the custom animation (its warning mark; its code goes into a saved look).
+ * Read where the panel reads it, so it is exact whichever event brought it (a project or a media one) and
+ * nothing else about the files (a preview copy's progress) rebuilds the panel.
+ */
+const customShape = (): unknown[] => {
+  const s = customCaptionState();
+  return [s?.path, s?.code, s?.error];
+};
 const sameShape = (a: unknown[], b: unknown[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
 export class Inspector {
@@ -248,8 +258,6 @@ export class Inspector {
   private syncs: (() => void)[] = [];
   /** What the panel was built from, besides the values the syncs keep current (see `shapeOf`). */
   private shape: unknown[] | null = null;
-  /** Counts the media events: the caption panels show states that come with them. */
-  private mediaGen = 0;
   /** Not on screen (covered by the Text window, or its panel collapsed): nothing is drawn until it shows again. */
   private hidden = false;
   private pendingForce = false;
@@ -302,11 +310,6 @@ export class Inspector {
     perfCount("inspector.patch");
     for (const sync of this.syncs) sync();
     this.timeKey = this.frameKey();
-  }
-
-  /** The files or the work on them changed (voice, cutout, speech, a custom caption animation's state): the next render() looks at them again. */
-  mediaChanged(): void {
-    this.mediaGen++;
   }
 
   /** Hidden, the panel is not drawn; shown again, it catches up once. */
@@ -372,9 +375,9 @@ export class Inspector {
       const it = p.subtitles.items[sel.index];
       // Left out: its text, times and position (fields with a sync). The style's own fields are rebuilt with the style: its controls are made from a copy of it.
       const rest = { ...it, start: 0, end: 0, text: "", words: 0, x: it.x !== undefined || it.y !== undefined, y: 0 };
-      return ["subtitle", p.format, p.subtitles.style, this.mediaGen, JSON.stringify(rest)];
+      return ["subtitle", p.format, p.subtitles.style, ...customShape(), JSON.stringify(rest)];
     }
-    if (sel?.kind === "subtitles") return ["subtitles", p.format, p.subtitles.style, this.mediaGen, p.subtitles.items, p.name];
+    if (sel?.kind === "subtitles") return ["subtitles", p.format, p.subtitles.style, ...customShape(), p.subtitles.items, p.name];
     return ["project", p.format, p.name];
   }
 

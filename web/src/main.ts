@@ -443,22 +443,29 @@ function inspectorShown(): void {
   inspector.setVisible(!covered && !document.body.classList.contains("right-collapsed"));
 }
 
-/** The parts of the project the views were last told about (compared by identity, as the store's contract allows). */
-let told: (Pick<typeof store.project, "clips" | "tracks" | "assets" | "subtitles" | "format" | "name"> & { state: typeof store.snapshot }) | null = null;
+/** The project and the files' state the views were last told about (the project's parts are compared by identity, as the store's contract allows). */
+let told: { project: typeof store.project; state: typeof store.snapshot } | null = null;
 /** The views that draw something that is not the same object as at the last event. */
 function changedViews(): View[] {
-  const p = store.project;
+  const p = store.project as Record<string, unknown>;
   const was = told;
   // `state`: what the server knows about the files; the store replaces the object only when it takes a new one (a project from another program can bring one).
-  told = { clips: p.clips, tracks: p.tracks, assets: p.assets, subtitles: p.subtitles, format: p.format, name: p.name, state: store.snapshot };
+  told = { project: store.project, state: store.snapshot };
   if (!was || was.state !== told.state) return VIEWS;
-  const content = was.clips !== p.clips || was.tracks !== p.tracks || was.assets !== p.assets || was.subtitles !== p.subtitles || was.format !== p.format;
+  const old = was.project as Record<string, unknown>;
+  const differs = new Set<string>();
+  for (const k of new Set([...Object.keys(old), ...Object.keys(p)])) if (old[k] !== p[k]) differs.add(k);
+  // The editor state has its own events ("view", "selection"); the name is not drawn on the timeline.
+  // Everything else counts as content, so a part of the project added later redraws by default.
+  differs.delete("editor");
+  const name = differs.delete("name");
+  const content = differs.size > 0;
   const views: View[] = [];
   if (content) views.push("timeline");
   // The inspector also shows the project's name; it compares the rest for itself and writes only the fields that changed.
-  if (content || was.name !== p.name) views.push("inspector");
+  if (content || name) views.push("inspector");
   // The library lists the files and marks the ones in use.
-  if (was.assets !== p.assets || was.clips !== p.clips) views.push("library");
+  if (differs.has("assets") || differs.has("clips")) views.push("library");
   return views;
 }
 
@@ -480,8 +487,7 @@ store.on((reason) => {
       break;
     case "media":
       engine.setSnapshot({ ...store.snapshot, project: store.project });
-      // "Improve voice", "Remove background" and the caption animation show their state in the inspector.
-      inspector.mediaChanged();
+      // "Improve voice", "Remove background" and the caption animation show their state in the inspector (it compares what it shows of them).
       drawSoon(["library", "timeline", "inspector"]);
       break;
     case "save":
@@ -573,13 +579,14 @@ let saveShown = "";
 function updateSaveState(): void {
   const s = store.saveState;
   const key = s === "error" ? `error\n${store.saveError}` : s;
+  // A failure is always told, the same one again too (the store says it again on purpose): the person may have closed the message of the last one.
+  if (s === "error") showMessage(store.saveError, "error");
   if (key === saveShown) return;
   saveShown = key;
   const el = $("save");
   el.className = `save ${s}`;
   el.textContent = { saved: t("main.saved"), pending: t("main.changed"), saving: t("main.saving"), error: t("main.saveError") }[s];
   el.title = s === "error" ? store.saveError : t("main.autosaveTip");
-  if (s === "error") showMessage(store.saveError, "error");
 }
 
 let messageOwner = "";
