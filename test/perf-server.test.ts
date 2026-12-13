@@ -5,12 +5,13 @@
  * animation-folder fingerprints. Work is counted, never timed.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { existsSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, type watch } from "node:fs";
 import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { makeSample } from "../examples/make-sample.js";
 import { ffmpegPath } from "../src/core/ffmpeg.js";
-import { compositionFingerprint, fingerprintChanged, FINGERPRINT_MAX_AGE_MS, rememberedFingerprint, watchingFingerprints } from "../src/core/hyperframes.js";
+import { compositionFingerprint, fingerprintChanged, fingerprintStats, FINGERPRINT_MAX_AGE_MS, rememberedFingerprint, watchingFingerprints } from "../src/core/hyperframes.js";
 import { limiter } from "../src/core/limit.js";
 import { probe, ProbeCache, probeStats } from "../src/core/probe.js";
 import { ensureProxy, proxyPath, proxyRanks, proxyStats } from "../src/core/proxy.js";
@@ -292,6 +293,39 @@ describe("waveforms", () => {
     await ensureWaveform(d, infos[3]);
     expect(waveformStats.runs).toBe(6);
   });
+
+  it("the server answers other requests while waveforms wait for their turn", async () => {
+    const d = path.join(dir, "waves-server");
+    const file = await makeSample(d, { long: false });
+    const project = JSON.parse(await readFile(file, "utf8")) as { assets: { id: string; type: string; path: string }[] };
+    for (let i = 0; i < 8; i++) {
+      await run(ffmpegPath(), ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=${200 + i * 50}:duration=120`, path.join(d, "media", `tone${i}.wav`)]);
+      project.assets.push({ id: `tone${i}`, type: "audio", path: `media/tone${i}.wav` });
+    }
+    await writeFile(file, JSON.stringify(project, null, 2));
+    const srv = await startServer({ projectFile: file, port: 0, log: false });
+    try {
+      waveformStats.runs = 0;
+      waveformStats.peak = 0;
+      let answered = 0;
+      // What the timeline does when a project opens: every file's waveform at once.
+      const waves = Array.from({ length: 8 }, (_, i) =>
+        fetch(`${srv.url}/api/waveform/tone${i}`).then((r) => {
+          answered++;
+          return r.json() as Promise<{ rate: number; peaks: string }>;
+        }),
+      );
+      const other = await fetch(srv.url + "/api/project");
+      expect(other.status).toBe(200);
+      // The project was answered while waveforms were still being made or waiting.
+      expect(answered).toBeLessThan(8);
+      for (const w of await Promise.all(waves)) expect(Buffer.from(w.peaks, "base64").length).toBe(120 * 50);
+      expect(waveformStats.runs).toBe(8);
+      expect(waveformStats.peak).toBe(WAVEFORM_CONCURRENCY);
+    } finally {
+      await srv.close();
+    }
+  });
 });
 
 describe("opening a project", () => {
@@ -465,6 +499,132 @@ describe("animation folders", () => {
     expect(rememberedFingerprint(entry)).toBeUndefined();
     await compositionFingerprint(entry);
     expect(rememberedFingerprint(entry)).toBeUndefined();
+  });
+
+  /** fs.watch replaced: the test says when the "system" reports a change, and sees what was closed. */
+  function fakeWatch() {
+    const watchers: { root: string; closed: boolean; report: (name: string) => void; fail: () => void }[] = [];
+    const fn = ((root: string, _o: unknown, cb: (ev: string, name: string) => void) => {
+      const w = Object.assign(new EventEmitter(), { close: () => void (entry.closed = true) });
+      const entry = { root, closed: false, report: (name: string) => cb("change", name), fail: () => void w.emit("error", new Error("watch failed")) };
+      watchers.push(entry);
+      return w;
+    }) as unknown as typeof watch;
+    return { fn, watchers, open: () => watchers.filter((w) => !w.closed) };
+  }
+
+  /** A project with one animation (never rendered here: only its folder's fingerprint matters). */
+  async function animationProject(name: string) {
+    const d = path.join(dir, name);
+    const file = await makeSample(d, { long: false });
+    const root = path.join(d, "animacoes", "caixa");
+    await mkdir(root, { recursive: true });
+    const entry = path.join(root, "index.html");
+    await writeFile(entry, `<!doctype html><html><body><div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1080" data-height="1920"></div></body></html>`);
+    const project = JSON.parse(await readFile(file, "utf8")) as { name?: string; assets: { id: string; type: string; path: string }[] };
+    project.assets.push({ id: "caixa", type: "hyperframes", path: path.join("animacoes", "caixa", "index.html") });
+    await writeFile(file, JSON.stringify(project, null, 2));
+    return { file, root, entry };
+  }
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("the server: a silent watcher means no folder read on a save; its news, an error and the close are followed", async () => {
+    const { file, root, entry } = await animationProject("anim-server");
+    const fw = fakeWatch();
+    // A long trust and a quick periodic check: whatever happens below comes from the watcher, not from age.
+    const srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, animationWatch: { remember: true, maxAgeMs: 600_000, pollMs: 50, watch: fw.fn } });
+    const snapshot = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+    let saves = 0;
+    const save = async () => {
+      const s = await snapshot();
+      const r = await fetch(srv.url + "/api/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...s.project, name: `save ${++saves}` }) });
+      expect(r.status).toBe(200);
+    };
+    try {
+      // The animation's folder is watched, and that is the folder whose fingerprint is remembered.
+      expect(fw.open().map((w) => w.root)).toEqual([root]);
+      await expect.poll(() => rememberedFingerprint(entry)?.key, { interval: 20 }).toBeTruthy();
+      const key0 = (await snapshot()).media.caixa.hyperframes!.key;
+      expect(key0).toBe(rememberedFingerprint(entry)!.key);
+
+      // Saves and periodic checks while the watcher is silent: the folder is not read.
+      fingerprintStats.reads = 0;
+      await save();
+      await save();
+      await wait(200);
+      expect(fingerprintStats.reads).toBe(0);
+
+      // A change in a folder that is not part of the animation (its renders) is not news.
+      fw.open()[0].report(path.join("renders", "out.webm"));
+      await wait(150);
+      expect(fingerprintStats.reads).toBe(0);
+
+      // A file changes. Until the watcher says so the remembered version stands, even through a save...
+      await writeFile(entry, (await readFile(entry, "utf8")).replace('data-duration="2"', 'data-duration="3"'));
+      await save();
+      expect((await snapshot()).media.caixa.hyperframes!.key).toBe(key0);
+      // ...and its news brings the new version to the snapshot.
+      fw.open()[0].report("index.html");
+      await expect.poll(async () => (await snapshot()).media.caixa.hyperframes!.key, { interval: 20 }).not.toBe(key0);
+      const s1 = await snapshot();
+      expect(s1.media.caixa.duration).toBe(3);
+      expect(s1.media.caixa.hyperframes!.key).toBe((await compositionFingerprint(entry)).key);
+      await expect.poll(() => rememberedFingerprint(entry)?.key, { interval: 20 }).toBe(s1.media.caixa.hyperframes!.key);
+
+      // The watcher fails: it is closed and nothing is remembered for the folder (read at every check again).
+      const failed = fw.open()[0];
+      failed.fail();
+      expect(failed.closed).toBe(true);
+      expect(rememberedFingerprint(entry)).toBeUndefined();
+      fingerprintStats.reads = 0;
+      await wait(200);
+      expect(fingerprintStats.reads).toBeGreaterThan(0);
+      expect(rememberedFingerprint(entry)).toBeUndefined();
+      // The next save watches the folder again.
+      await save();
+      expect(fw.open().map((w) => w.root)).toEqual([root]);
+      await expect.poll(() => rememberedFingerprint(entry)?.key, { interval: 20 }).toBeTruthy();
+    } finally {
+      await srv.close();
+    }
+    // Closed: no watcher left, nothing remembered.
+    expect(fw.open()).toEqual([]);
+    await compositionFingerprint(entry);
+    expect(rememberedFingerprint(entry)).toBeUndefined();
+  });
+
+  it("the server: a change the watcher did not report is found once the remembered fingerprint is old", async () => {
+    const { file, entry } = await animationProject("anim-age");
+    const fw = fakeWatch();
+    const srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, animationWatch: { remember: true, maxAgeMs: 400, pollMs: 50, watch: fw.fn } });
+    const snapshot = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+    try {
+      await expect.poll(() => rememberedFingerprint(entry)?.key, { interval: 20 }).toBeTruthy();
+      const key0 = (await snapshot()).media.caixa.hyperframes!.key;
+      await writeFile(entry, (await readFile(entry, "utf8")).replace('data-duration="2"', 'data-duration="4"'));
+      // The watcher never says a word.
+      await expect.poll(async () => (await snapshot()).media.caixa.hyperframes!.key, { interval: 50, timeout: 5000 }).not.toBe(key0);
+      expect((await snapshot()).media.caixa.duration).toBe(4);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("the server: where the watcher is not trusted, the folders are read at every check, as before", async () => {
+    const { file, entry } = await animationProject("anim-untrusted");
+    const fw = fakeWatch();
+    const srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, animationWatch: { remember: false, pollMs: 50, watch: fw.fn } });
+    const snapshot = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+    try {
+      expect(fw.open().length).toBe(1);
+      const key0 = (await snapshot()).media.caixa.hyperframes!.key;
+      await wait(150);
+      expect(rememberedFingerprint(entry)).toBeUndefined();
+      await writeFile(entry, (await readFile(entry, "utf8")).replace('data-duration="2"', 'data-duration="5"'));
+      await expect.poll(async () => (await snapshot()).media.caixa.hyperframes!.key, { interval: 20 }).not.toBe(key0);
+    } finally {
+      await srv.close();
+    }
   });
 });
 

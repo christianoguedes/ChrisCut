@@ -184,6 +184,12 @@ export interface ServerOptions {
   idleRenderMs?: number;
   /** Replaces the graphics card's test encode (tests: a fake GPU; see core/gpu.ts). */
   encoderProbe?: EncoderProbe;
+  /**
+   * Animation folders (tests): `remember` trusts a silent folder watcher (default: on Windows and macOS, see
+   * WATCHER_SEES_EVERY_CHANGE), `maxAgeMs` for how long (default FINGERPRINT_MAX_AGE_MS), `pollMs` is the
+   * period of the check that does not depend on the watcher (default 2500), `watch` replaces fs.watch.
+   */
+  animationWatch?: { remember?: boolean; maxAgeMs?: number; pollMs?: number; watch?: typeof watch };
 }
 
 export interface RunningServer {
@@ -323,6 +329,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const probeSlot = limiter(4);
   /** Animations one at a time, as before: a Remotion probe compiles and opens a headless browser. */
   const animationSlot = limiter(1);
+  const rememberFolders = opts.animationWatch?.remember ?? WATCHER_SEES_EVERY_CHANGE;
+  /** For the checks that run again by themselves: a watched animation folder that reported no change is not read. */
+  const rememberedProbe = { remembered: true, maxAgeMs: opts.animationWatch?.maxAgeMs };
+  const watchFolder = opts.animationWatch?.watch ?? watch;
   /** The project folder whose probe results are kept on disk (see ProbeCache.persist), and its file being read. */
   let probesFor: { dir: string; ready: Promise<void> } | undefined;
   /** Whether some clip asked for "Improve voice" / "Remove background" at the last refresh. */
@@ -339,7 +349,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const found = await Promise.all(
       project.assets.map((a) =>
         (isAnimationAsset(a) ? animationSlot : probeSlot)(() =>
-          probes.get(assetPath(dir, a.path), { remembered: true }).then(
+          probes.get(assetPath(dir, a.path), rememberedProbe).then(
             (info) => ({ info }),
             (error: Error) => ({ error }),
           ),
@@ -437,7 +447,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     let changed = false;
     for (const a of assets) {
       let failed = false;
-      const info = await probes.get(assetPath(lp.dir, a.path), { remembered }).catch((e: Error) => {
+      const info = await probes.get(assetPath(lp.dir, a.path), remembered ? rememberedProbe : {}).catch((e: Error) => {
         failed = true;
         // A Remotion animation that failed (code error): changed when the message changes.
         if (a.type === "remotion" && (mediaErrors.get(a.id) ?? codeErrors.get(a.id)) !== e.message) changed = true;
@@ -464,7 +474,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     void checkHyperframes(true)
       .catch(() => {})
       .finally(() => (hfChecking = false));
-  }, 2500);
+  }, opts.animationWatch?.pollMs ?? 2500);
 
   // ---------------------------------------------------------------- animations: render when idle
 
@@ -579,7 +589,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const root of roots) {
       if (hfWatchers.has(root)) continue;
       try {
-        const w = watch(root, { recursive: true }, (_ev, name) => {
+        const w = watchFolder(root, { recursive: true }, (_ev, name) => {
           const first = String(name ?? "").split(/[\\/]/)[0];
           if (HF_IGNORED.has(first)) return;
           // The folder's remembered fingerprint is dropped at once; the check itself waits for the burst to end.
@@ -590,7 +600,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         w.on("error", () => (hfWatchers.get(root)?.w === w ? unwatch(root) : w.close()));
         // From here on the folder's fingerprint is remembered between changes (hyperframes.ts), where the
         // watcher can be trusted to report every one of them.
-        hfWatchers.set(root, { w, stop: WATCHER_SEES_EVERY_CHANGE ? watchingFingerprints(root) : () => {} });
+        hfWatchers.set(root, { w, stop: rememberFolders ? watchingFingerprints(root) : () => {} });
       } catch {
         /* folder gone or no recursive watch here: the poll still notices */
       }

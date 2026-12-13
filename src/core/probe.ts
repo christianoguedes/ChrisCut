@@ -263,6 +263,8 @@ export interface ProbeOptions {
    * reading the folder again. For checks that run again by themselves.
    */
   remembered?: boolean;
+  /** How long a remembered fingerprint is trusted (default FINGERPRINT_MAX_AGE_MS). */
+  maxAgeMs?: number;
 }
 
 /**
@@ -354,7 +356,7 @@ export class ProbeCache {
   async get(file: string, o: ProbeOptions = {}): Promise<MediaInfo> {
     const abs = path.resolve(file);
     // A composition depends on every file in its folder.
-    const fingerprint = async (entry: string) => (o.remembered ? rememberedFingerprint(entry) : undefined) ?? (await compositionFingerprint(entry));
+    const fingerprint = async (entry: string) => (o.remembered ? rememberedFingerprint(entry, Date.now(), o.maxAgeMs) : undefined) ?? (await compositionFingerprint(entry));
     const animation = isRemotionPath(abs) ? remotionMarkerFile(abs) : isHyperframesPath(abs) ? compositionEntry(abs) : null;
     const key = animation ? `${abs}|${(await fingerprint(animation)).key}` : await (async () => {
       const st = await stat(abs);

@@ -72,6 +72,9 @@ export async function readComposition(entry: string): Promise<CompositionInfo> {
   return parseComposition(await readFile(entry, "utf8"));
 }
 
+/** Counter for tests: times a composition's folder was read from disk. */
+export const fingerprintStats = { reads: 0 };
+
 export interface Fingerprint {
   key: string;
   size: number;
@@ -83,6 +86,7 @@ export interface Fingerprint {
  * files): changes whenever the animation is edited. Always read from disk.
  */
 export async function compositionFingerprint(entry: string): Promise<Fingerprint> {
+  fingerprintStats.reads++;
   const root = path.dirname(entry);
   const w = watched.get(root);
   const gen = w?.gen;
@@ -160,9 +164,9 @@ export function fingerprintChanged(root: string): void {
  * a check that runs again fixes a late answer (the periodic check, a save),
  * and `compositionFingerprint` where the answer must be exact now.
  */
-export function rememberedFingerprint(entry: string, now = Date.now()): Fingerprint | undefined {
+export function rememberedFingerprint(entry: string, now = Date.now(), maxAgeMs = FINGERPRINT_MAX_AGE_MS): Fingerprint | undefined {
   const k = watched.get(path.dirname(entry))?.known.get(path.basename(entry));
-  return k && now - k.at < FINGERPRINT_MAX_AGE_MS ? k.fp : undefined;
+  return k && now - k.at < maxAgeMs ? k.fp : undefined;
 }
 
 export interface HyperframesRunner {
