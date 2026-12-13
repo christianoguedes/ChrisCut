@@ -55,7 +55,12 @@ const chatState = async () => (await (await fetch(srv.url + "/api/chat")).json()
 const post = (url: string, body: unknown) => fetch(srv.url + url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const idle = async () => {
   for (let i = 0; i < 300; i++) {
-    if (!(await chatState()).busy) return;
+    if (!(await chatState()).busy) {
+      // The panel too: it learns the turn ended over the WebSocket, a moment after the server knows, and
+      // until then the send button is "stop" and Enter sends nothing.
+      await page.waitForFunction(() => !document.querySelector(".chat.busy"));
+      return;
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error("chat still busy");
