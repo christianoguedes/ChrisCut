@@ -38,6 +38,8 @@ export interface CaptionWord {
 export interface CaptionGroup {
   /** Index of the subtitle item (in project.subtitles.items) the phrase comes from. */
   item: number;
+  /** Which phrase of that item this is (0 = its first). */
+  n: number;
   words: CaptionWord[];
   /** When the phrase disappears. */
   end: number;
@@ -177,13 +179,15 @@ export function itemWords(it: SubtitleItem): { words: CaptionWord[]; timed: bool
 export function groupWords(words: CaptionWord[], maxWords: number, maxChars: number): CaptionWord[][] {
   const groups: CaptionWord[][] = [];
   let cur: CaptionWord[] = [];
+  // Characters of the phrase so far, as its words joined by one space.
+  let len = 0;
   for (const w of words) {
     if (cur.length) {
       const last = cur[cur.length - 1];
       const gap = w.start - last.end;
       const sentenceEnd = /[.!?…]$/.test(last.text);
       const commaBreak = last.text.endsWith(",") && cur.length >= 3;
-      const tooLong = [...cur, w].map((x) => x.text).join(" ").length > maxChars;
+      const tooLong = len + 1 + w.text.length > maxChars;
       const hard = gap >= PAUSE || sentenceEnd || commaBreak || !!w.br;
       if (hard || cur.length >= maxWords || tooLong) {
         const carry: CaptionWord[] = [];
@@ -191,8 +195,10 @@ export function groupWords(words: CaptionWord[], maxWords: number, maxChars: num
         if (!hard) while (cur.length > 1 && isStop(cur[cur.length - 1]) && carry.length < 2) carry.unshift(cur.pop()!);
         groups.push(cur);
         cur = carry;
+        len = carry.reduce((a, x) => a + x.text.length, 0) + Math.max(0, carry.length - 1);
       }
     }
+    len += (cur.length ? 1 : 0) + w.text.length;
     cur.push(w);
   }
   if (cur.length) groups.push(cur);
@@ -227,31 +233,81 @@ export function captionPhraseLimits(project: Project): { words: number; chars: n
   return { words: s.wordsPerGroup, chars };
 }
 
-/** Every phrase of the project, in time order. */
+/** The phrases of one subtitle, kept while the subtitle and the limits are the same (projects are never changed in place). */
+interface ItemPhrases {
+  start: number;
+  end: number;
+  text: string;
+  own: SubtitleItem["words"];
+  words: number;
+  chars: number;
+  static: boolean;
+  phrases: CaptionWord[][];
+  /** When each phrase disappears, before looking at the next subtitle. */
+  ends: number[];
+}
+const itemPhrases = new WeakMap<SubtitleItem, ItemPhrases>();
+
+function phrasesOf(it: SubtitleItem, lim: { words: number; chars: number }): ItemPhrases {
+  const m = itemPhrases.get(it);
+  // The fields are checked too: an item edited in place is not served stale.
+  if (m && m.words === lim.words && m.chars === lim.chars && m.start === it.start && m.end === it.end && m.text === it.text && m.own === it.words) return m;
+  const { words, timed } = itemWords(it);
+  const r: ItemPhrases = { start: it.start, end: it.end, text: it.text, own: it.words, words: lim.words, chars: lim.chars, static: !timed, phrases: [], ends: [] };
+  if (!timed) {
+    // Not from a transcription: the whole subtitle, standing still.
+    r.phrases = [words];
+    r.ends = [it.end];
+  } else {
+    r.phrases = groupWords(words, lim.words, lim.chars);
+    r.ends = r.phrases.map((g, i) => {
+      const lastEnd = g[g.length - 1].end;
+      const next = i + 1 < r.phrases.length ? r.phrases[i + 1][0].start : Infinity;
+      return Math.max(lastEnd + 0.05, Math.min(lastEnd + HOLD, next - 0.04));
+    });
+  }
+  itemPhrases.set(it, r);
+  return r;
+}
+
+/** The last list of phrases made: the same list again while its subtitles and limits are the same. */
+let lastGroups: { items: SubtitleItem[]; parts: ItemPhrases[]; xy: (number | undefined)[]; out: CaptionGroup[] } | null = null;
+
+/**
+ * Every phrase of the project, in time order. The list is shared (the same
+ * array comes back while the subtitles and the phrase limits are unchanged):
+ * read only.
+ */
 export function captionGroups(project: Project): CaptionGroup[] {
   const lim = captionPhraseLimits(project);
-  const items = project.subtitles.items
+  const all = project.subtitles.items;
+  const parts: ItemPhrases[] = new Array(all.length);
+  const xy: (number | undefined)[] = new Array(all.length * 2);
+  const last = lastGroups && lastGroups.items.length === all.length ? lastGroups : null;
+  let same = !!last;
+  for (let i = 0; i < all.length; i++) {
+    const it = all[i];
+    parts[i] = phrasesOf(it, lim);
+    xy[2 * i] = it.x;
+    xy[2 * i + 1] = it.y;
+    if (same && (last!.items[i] !== it || last!.parts[i] !== parts[i] || last!.xy[2 * i] !== it.x || last!.xy[2 * i + 1] !== it.y)) same = false;
+  }
+  if (same) return last!.out;
+  const items = all
     .map((it, index) => ({ it, index }))
     .filter(({ it }) => it.end > it.start && it.text.trim())
     .sort((a, b) => a.it.start - b.it.start);
   const out: CaptionGroup[] = [];
   for (const { it, index } of items) {
-    const { words, timed } = itemWords(it);
-    if (!timed) {
-      // Not from a transcription: the whole subtitle, standing still.
-      out.push({ item: index, words, end: it.end, x: it.x, y: it.y, static: true });
-      continue;
+    const m = parts[index];
+    for (let n = 0; n < m.phrases.length; n++) {
+      if (m.static) out.push({ item: index, n, words: m.phrases[n], end: m.ends[n], x: it.x, y: it.y, static: true });
+      else out.push({ item: index, n, words: m.phrases[n], end: m.ends[n], x: it.x, y: it.y });
     }
-    const gs = groupWords(words, lim.words, lim.chars);
-    gs.forEach((g, i) => {
-      const lastEnd = g[g.length - 1].end;
-      const next = i + 1 < gs.length ? gs[i + 1][0].start : Infinity;
-      const end = Math.max(lastEnd + 0.05, Math.min(lastEnd + HOLD, next - 0.04));
-      out.push({ item: index, words: g, end, x: it.x, y: it.y });
-    });
   }
   // A phrase never stays over the next one.
   for (let i = 0; i + 1 < out.length; i++) out[i].end = Math.max(out[i].words[out[i].words.length - 1].end, Math.min(out[i].end, out[i + 1].words[0].start - 0.02));
+  lastGroups = { items: all, parts, xy, out };
   return out;
 }
 
@@ -403,18 +459,21 @@ export interface CaptionRuntimeData {
   /** Custom animation: its declared colors (id → hex) and the font size (px × k), for its draw() and css(). */
   cc?: Record<string, string>;
   fs?: number;
-  /** Phrases: when they disappear, static or not, and the [start, end] of each word. */
+  /** Phrases: when they disappear, static or not, and the [start, end] of each word (shared between calls: read only). */
   groups: { e: number; s: boolean; w: [number, number][] }[];
 }
 
 /**
  * The animation code, as plain JavaScript source (so the very same code runs
  * inside the export's composition and in the editor): `chrisCaptions(doc, data)`
- * returns `draw(t)`, which sets the style of every phrase (#<p>g<i>) and word
- * (#<p>g<i>w<j>, letters .c) for the time t, from scratch (seeking works both
- * ways).
+ * returns `draw(t)`, which sets the style of the phrases on screen at the time t
+ * (#<p>g<i>, their words .w and letters .c), from scratch (seeking works both
+ * ways), and hides the ones that left it. Every phrase starts hidden in its
+ * markup, so a frame costs what is on screen, whatever the length of the video
+ * (phrases are found by time). The editor passes `M` ({ make(i), drop(el) }): it
+ * keeps in its page only the elements of the phrases on screen.
  */
-export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D, H) {
+export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D, H, M) {
   function cl(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
   function back(x) { var c = 2.4, c3 = c + 1; x = x - 1; return 1 + c3 * x * x * x + c * x * x; }
   function out2(x) { return 1 - (1 - x) * (1 - x); }
@@ -425,24 +484,41 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D, H) {
     return "rgb(" + Math.round(A[0] + (B[0] - A[0]) * m) + "," + Math.round(A[1] + (B[1] - A[1]) * m) + "," + Math.round(A[2] + (B[2] - A[2]) * m) + ")";
   }
   function rgba(h, a) { var c = rgb(h); return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")"; }
-  var G = D.groups.map(function (g, i) {
-    return {
-      el: doc.getElementById(D.p + "g" + i),
-      ws: g.w.map(function (_, j) {
-        var el = doc.getElementById(D.p + "g" + i + "w" + j);
-        return { el: el, cs: el ? el.querySelectorAll(".c") : [], tx: el ? el.textContent : "" };
-      }),
-    };
-  });
+  // Phrases looked at so far, by index: { i, el, ws: [{ el, cs, tx }] }. A phrase is
+  // looked up (or, in the editor, made by M.make) the first time it shows.
+  var G = {}, ON = [], stamp = 0;
+  function ent(i) {
+    var E = G[i];
+    if (E) return E;
+    var el = M ? M.make(i) : doc.getElementById(D.p + "g" + i);
+    var ws = el ? el.querySelectorAll(".w") : [];
+    E = G[i] = { i: i, el: el, ws: [] };
+    for (var j = 0; j < D.groups[i].w.length; j++) {
+      var w = ws[j] || null;
+      E.ws.push({ el: w, cs: w ? w.querySelectorAll(".c") : [], tx: w ? w.textContent : "" });
+    }
+    return E;
+  }
+  // Phrases by start time, with the latest end so far: the ones on at a time
+  // are found without visiting the rest (a long video has thousands).
+  var IX, PM;
+  function from(i) { var w = D.groups[i].w; return w.length ? w[0][0] : Infinity; }
+  function index() {
+    var n = D.groups.length, sorted = true, i, m = -Infinity;
+    IX = new Array(n); PM = new Array(n);
+    for (i = 0; i < n; i++) { IX[i] = i; if (i && from(i) < from(i - 1)) sorted = false; }
+    if (!sorted) IX.sort(function (a, b) { return from(a) - from(b) || a - b; });
+    for (i = 0; i < n; i++) { m = Math.max(m, D.groups[IX[i]].e); PM[i] = m; }
+  }
+  index();
   // A custom animation (src/core/caption-custom.ts): its draw(w, u) gives each
   // word's look; without it (not loaded, or it failed) the words stay still.
-  var X = D.a === "custom" && H && typeof H.draw === "function" ? H : null;
-  var CC = Object.freeze(Object.assign({}, D.cc || {}));
+  var X = null, CC = null;
   var U = Object.freeze({ clamp: cl, back: back, out: out2, mix: mix, rgba: rgba, lerp: function (a, b, m) { return a + (b - a) * m; } });
   function num(v, d) { return typeof v === "number" && isFinite(v) ? v : d; }
   function str(v) { return typeof v === "string" && v.length < 400 && !/url\s*\(/i.test(v) ? v : ""; }
   function hook(i, j, t) {
-    var g = D.groups[i], x = G[i].ws[j], w0 = g.w[j][0], w1 = g.w[j][1];
+    var g = D.groups[i], x = ent(i).ws[j], w0 = g.w[j][0], w1 = g.w[j][1];
     var nxt = j + 1 < g.w.length ? g.w[j + 1][0] : g.e;
     var r = X.draw({
       t: t, start: w0, end: w1, next: nxt, current: t >= w0 && t < Math.max(nxt, w1),
@@ -452,41 +528,51 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D, H) {
     }, U);
     return r && typeof r === "object" ? r : {};
   }
-  // Extra CSS of the custom animation (only the export's page has the #cx element).
-  var cx = doc.getElementById(D.p + "cx");
-  if (cx) {
-    var ct = "";
-    if (X && typeof X.css === "function") {
-      try { ct = String(X.css({ k: D.k, colors: CC, color: D.base, fontSize: D.fs || 0 }) || ""); } catch (e) { ct = ""; }
-      if (/@import|url\s*\(|<\//i.test(ct)) ct = "";
-    }
-    cx.textContent = ct;
-  }
-  // An error shows at once rather than mid-video: try the first phrases first.
-  if (X) {
-    try {
-      for (var pi = 0; pi < D.groups.length && pi < 4; pi++) {
-        var pg = D.groups[pi];
-        if (pg.s || !G[pi].el) continue;
-        for (var pj = 0; pj < pg.w.length; pj++) {
-          var a0 = pg.w[pj][0], a1 = pg.w[pj][1];
-          var ts = [a0 - 0.2, a0, (a0 + a1) / 2, a1, pg.e - 0.01];
-          for (var pq = 0; pq < ts.length; pq++) hook(pi, pj, ts[pq]);
-        }
+  // What depends on the look (D's colors and animation): the custom animation and its CSS.
+  function look() {
+    X = D.a === "custom" && H && typeof H.draw === "function" ? H : null;
+    CC = Object.freeze(Object.assign({}, D.cc || {}));
+    // Extra CSS of the custom animation (only the export's page has the #cx element).
+    var cx = doc.getElementById(D.p + "cx");
+    if (cx) {
+      var ct = "";
+      if (X && typeof X.css === "function") {
+        try { ct = String(X.css({ k: D.k, colors: CC, color: D.base, fontSize: D.fs || 0 }) || ""); } catch (e) { ct = ""; }
+        if (/@import|url\s*\(|<\//i.test(ct)) ct = "";
       }
-    } catch (e) { X = null; }
+      cx.textContent = ct;
+    }
+    // An error shows at once rather than mid-video: try the first phrases first.
+    if (X) {
+      try {
+        for (var pi = 0; pi < D.groups.length && pi < 4; pi++) {
+          var pg = D.groups[pi];
+          if (pg.s || !ent(pi).el) continue;
+          for (var pj = 0; pj < pg.w.length; pj++) {
+            var a0 = pg.w[pj][0], a1 = pg.w[pj][1];
+            var ts = [a0 - 0.2, a0, (a0 + a1) / 2, a1, pg.e - 0.01];
+            for (var pq = 0; pq < ts.length; pq++) hook(pi, pj, ts[pq]);
+          }
+        }
+      } catch (e) { X = null; }
+      // Phrases made only to be tried go away again.
+      if (M) for (var gk in G) if (ON.indexOf(G[gk]) < 0) { if (G[gk].el) M.drop(G[gk].el); delete G[gk]; }
+    }
   }
-  // A new look over phrases already drawn: start from their markup.
-  G.forEach(function (E) {
+  look();
+  // A new look over a phrase already drawn: start from its markup.
+  function clear(E) {
     if (!E.el) return;
     var st = E.el.style;
     st.width = st.marginLeft = st.transform = st.transformOrigin = "";
+    E.f = 0; E.m = null;
     E.ws.forEach(function (x) {
       if (!x.el) return;
       x.el.removeAttribute("style");
+      x.v = null; x.shown = undefined;
       for (var q = 0; q < x.cs.length; q++) x.cs[q].style.visibility = "";
     });
-  });
+  }
   function set(x, k, v) {
     var c = x.v || (x.v = {});
     if (c[k] === v) return;
@@ -534,98 +620,117 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D, H) {
     if (!doc.fonts || doc.fonts.status === "loaded") E.f = f;
   }
   var Y = [], S = [], XO = [], R = [];
+  // A phrase that left the screen: hidden (in the editor, its element goes away).
+  function off(E) {
+    set(E, "visibility", "hidden");
+    set(E, "opacity", "0");
+    if (M) { M.drop(E.el); if (G[E.i] === E) delete G[E.i]; }
+  }
   function frame(t) {
-    for (var i = 0; i < D.groups.length; i++) {
-      var g = D.groups[i], E = G[i];
+    var s = ++stamp, lo = 0, hi = IX.length - 1, k = -1, q, E, now = [];
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (Math.max(0, from(IX[mid]) - 0.02) <= t) { k = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    // Only the phrases on at t are visited (and those that were on before, to hide them):
+    // every phrase starts hidden in its markup.
+    for (; k >= 0 && PM[k] > t; k--) {
+      if (!(t < D.groups[IX[k]].e)) continue;
+      E = ent(IX[k]);
       if (!E.el) continue;
-      var s0 = g.w[0][0];
-      var on = t >= Math.max(0, s0 - 0.02) && t < g.e;
-      // Only what changed is written: a long video has hundreds of phrases off screen.
-      set(E, "visibility", on ? "visible" : "hidden");
-      set(E, "opacity", on ? String(g.s ? 1 : cl((g.e - t) / 0.12)) : "0");
-      if (!on) continue;
-      fit(E, g);
-      var a = g.s ? "none" : D.a;
-      for (var j = 0; j < g.w.length; j++) {
-        var x = E.ws[j];
-        Y[j] = 0; S[j] = 1; XO[j] = 0; R[j] = 0;
-        if (!x.el) continue;
-        var w0 = g.w[j][0], w1 = g.w[j][1];
-        var nxt = j + 1 < g.w.length ? g.w[j + 1][0] : g.e;
-        var cur = t >= w0 && t < Math.max(nxt, w1);
-        var o = 1, y = 0, sc = 1, c = D.base, bg = "", fw = "", sh = "", lf = 1, m, p, b;
-        if (a === "custom") {
-          if (X) {
-            var cr = hook(i, j, t);
-            o = cl(num(cr.opacity, 1)); y = num(cr.y, 0) * D.k; XO[j] = num(cr.x, 0) * D.k;
-            sc = Math.max(0, num(cr.scale, 1)); R[j] = num(cr.rotate, 0);
-            c = str(cr.color) || D.base; sh = str(cr.textShadow); bg = str(cr.backgroundColor);
-            var fwn = num(cr.fontWeight, 0); fw = fwn >= 100 && fwn <= 1000 ? String(Math.round(fwn)) : "";
-            lf = cl(num(cr.letters, 1));
-          }
-        } else if (a === "palavra") {
-          p = cl((t - w0) / 0.18); b = p > 0 ? back(p) : 0;
-          o = cl(b); y = 28 * D.k * (1 - b); sc = 0.8 + 0.2 * b;
-          m = t < w0 ? 0 : t < Math.max(w1, w0 + 0.14) ? cl((t - w0) / 0.06) : cl(1 - (t - Math.max(w1, w0 + 0.14)) / 0.14);
-          c = mix(D.base, D.hl, m);
-        } else if (a === "subir") {
-          p = out2(cl((t - w0) / 0.3)); o = p; y = 18 * D.k * (1 - p);
-        } else if (a === "negrito") {
-          o = t >= w0 ? 1 : D.dim; fw = t >= w0 ? "800" : "500";
-          c = cur ? D.hl : D.base;
-        } else if (a === "karaoke") {
-          o = t >= w0 ? 1 : D.dim;
-          c = mix(D.base, D.hl, cl((t - w0) / 0.08));
-        } else if (a === "caixa") {
-          m = cur ? cl((t - w0) / 0.08) : 0;
-          bg = m > 0 ? rgba(D.box, m) : "transparent";
-        } else if (a === "foco") {
-          m = cur ? cl((t - w0) / 0.1) : 0;
-          sc = 1 + (D.zoom - 1) * m; c = mix(D.base, D.hl, m);
-        } else if (a === "cor") {
-          c = mix(D.base, D.hl, cur ? cl((t - w0) / 0.06) : 0);
+      E.s = s;
+      now.push(E);
+    }
+    var was = ON;
+    ON = now;
+    for (q = 0; q < was.length; q++) if (was[q].s !== s) off(was[q]);
+    for (q = now.length - 1; q >= 0; q--) phrase(now[q], t);
+  }
+  function phrase(E, t) {
+    var i = E.i, g = D.groups[i], j;
+    set(E, "visibility", "visible");
+    set(E, "opacity", String(g.s ? 1 : cl((g.e - t) / 0.12)));
+    fit(E, g);
+    var a = g.s ? "none" : D.a;
+    for (j = 0; j < g.w.length; j++) {
+      var x = E.ws[j];
+      Y[j] = 0; S[j] = 1; XO[j] = 0; R[j] = 0;
+      if (!x.el) continue;
+      var w0 = g.w[j][0], w1 = g.w[j][1];
+      var nxt = j + 1 < g.w.length ? g.w[j + 1][0] : g.e;
+      var cur = t >= w0 && t < Math.max(nxt, w1);
+      var o = 1, y = 0, sc = 1, c = D.base, bg = "", fw = "", sh = "", lf = 1, m, p, b;
+      if (a === "custom") {
+        if (X) {
+          var cr = hook(i, j, t);
+          o = cl(num(cr.opacity, 1)); y = num(cr.y, 0) * D.k; XO[j] = num(cr.x, 0) * D.k;
+          sc = Math.max(0, num(cr.scale, 1)); R[j] = num(cr.rotate, 0);
+          c = str(cr.color) || D.base; sh = str(cr.textShadow); bg = str(cr.backgroundColor);
+          var fwn = num(cr.fontWeight, 0); fw = fwn >= 100 && fwn <= 1000 ? String(Math.round(fwn)) : "";
+          lf = cl(num(cr.letters, 1));
         }
-        Y[j] = y; S[j] = sc;
-        set(x, "opacity", String(o));
-        set(x, "color", c);
-        if (bg || (x.v && x.v.backgroundColor)) set(x, "backgroundColor", bg);
-        if (sh || (x.v && x.v.textShadow)) set(x, "textShadow", sh);
-        set(x, "fontWeight", fw);
-        if (x.cs.length) {
-          var n = x.cs.length, shown = n;
-          if (a === "maquina") {
-            var dur = Math.max(0.05, Math.min(w1 - w0, n * 0.055));
-            shown = t < w0 ? 0 : Math.ceil(n * cl((t - w0) / dur));
-          } else if (a === "custom") shown = Math.round(n * lf);
-          if (x.shown !== shown) {
-            x.shown = shown;
-            for (var q = 0; q < n; q++) x.cs[q].style.visibility = q < shown ? "visible" : "hidden";
-          }
-        }
+      } else if (a === "palavra") {
+        p = cl((t - w0) / 0.18); b = p > 0 ? back(p) : 0;
+        o = cl(b); y = 28 * D.k * (1 - b); sc = 0.8 + 0.2 * b;
+        m = t < w0 ? 0 : t < Math.max(w1, w0 + 0.14) ? cl((t - w0) / 0.06) : cl(1 - (t - Math.max(w1, w0 + 0.14)) / 0.14);
+        c = mix(D.base, D.hl, m);
+      } else if (a === "subir") {
+        p = out2(cl((t - w0) / 0.3)); o = p; y = 18 * D.k * (1 - p);
+      } else if (a === "negrito") {
+        o = t >= w0 ? 1 : D.dim; fw = t >= w0 ? "800" : "500";
+        c = cur ? D.hl : D.base;
+      } else if (a === "karaoke") {
+        o = t >= w0 ? 1 : D.dim;
+        c = mix(D.base, D.hl, cl((t - w0) / 0.08));
+      } else if (a === "caixa") {
+        m = cur ? cl((t - w0) / 0.08) : 0;
+        bg = m > 0 ? rgba(D.box, m) : "transparent";
+      } else if (a === "foco") {
+        m = cur ? cl((t - w0) / 0.1) : 0;
+        sc = 1 + (D.zoom - 1) * m; c = mix(D.base, D.hl, m);
+      } else if (a === "cor") {
+        c = mix(D.base, D.hl, cur ? cl((t - w0) / 0.06) : 0);
       }
-      // A word that grows pushes the others of its line aside (never over them).
-      var grow = false;
-      for (j = 0; j < g.w.length; j++) if (S[j] > 1.0005) grow = true;
-      var M = grow ? measure(E) : null;
-      for (j = 0; j < g.w.length; j++) {
-        x = E.ws[j];
-        if (!x.el) continue;
-        var dx = 0;
-        if (M) {
-          var before = 0, after = 0, own = Math.max(0, S[j] - 1) * M[j][0];
-          for (var r = 0; r < g.w.length; r++) {
-            if (r === j || M[r][1] !== M[j][1]) continue;
-            var gr = Math.max(0, S[r] - 1) * M[r][0];
-            if (r < j) before += gr; else after += gr;
-          }
-          dx = D.al === "left" ? before + own / 2 : D.al === "right" ? -(after + own / 2) : (before - after) / 2;
+      Y[j] = y; S[j] = sc;
+      set(x, "opacity", String(o));
+      set(x, "color", c);
+      if (bg || (x.v && x.v.backgroundColor)) set(x, "backgroundColor", bg);
+      if (sh || (x.v && x.v.textShadow)) set(x, "textShadow", sh);
+      set(x, "fontWeight", fw);
+      if (x.cs.length) {
+        var n = x.cs.length, shown = n;
+        if (a === "maquina") {
+          var dur = Math.max(0.05, Math.min(w1 - w0, n * 0.055));
+          shown = t < w0 ? 0 : Math.ceil(n * cl((t - w0) / dur));
+        } else if (a === "custom") shown = Math.round(n * lf);
+        if (x.shown !== shown) {
+          x.shown = shown;
+          for (var q = 0; q < n; q++) x.cs[q].style.visibility = q < shown ? "visible" : "hidden";
         }
-        dx += XO[j];
-        set(x, "transform", Y[j] || dx || S[j] !== 1 || R[j] ? "translate(" + dx.toFixed(2) + "px," + Y[j].toFixed(2) + "px) scale(" + S[j].toFixed(4) + ")" + (R[j] ? " rotate(" + R[j].toFixed(2) + "deg)" : "") : "");
       }
     }
+    // A word that grows pushes the others of its line aside (never over them).
+    var grow = false;
+    for (j = 0; j < g.w.length; j++) if (S[j] > 1.0005) grow = true;
+    var M = grow ? measure(E) : null;
+    for (j = 0; j < g.w.length; j++) {
+      x = E.ws[j];
+      if (!x.el) continue;
+      var dx = 0;
+      if (M) {
+        var before = 0, after = 0, own = Math.max(0, S[j] - 1) * M[j][0];
+        for (var r = 0; r < g.w.length; r++) {
+          if (r === j || M[r][1] !== M[j][1]) continue;
+          var gr = Math.max(0, S[r] - 1) * M[r][0];
+          if (r < j) before += gr; else after += gr;
+        }
+        dx = D.al === "left" ? before + own / 2 : D.al === "right" ? -(after + own / 2) : (before - after) / 2;
+      }
+      dx += XO[j];
+      set(x, "transform", Y[j] || dx || S[j] !== 1 || R[j] ? "translate(" + dx.toFixed(2) + "px," + Y[j].toFixed(2) + "px) scale(" + S[j].toFixed(4) + ")" + (R[j] ? " rotate(" + R[j].toFixed(2) + "deg)" : "") : "");
+    }
   }
-  return function draw(t) {
+  function draw(t) {
     try {
       frame(t);
     } catch (e) {
@@ -634,13 +739,60 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D, H) {
       X = null;
       frame(t);
     }
+  }
+  // Every phrase back to its markup (hidden), before another runtime draws over them.
+  draw.drop = function () {
+    for (var k in G) {
+      var E = G[k];
+      if (!E.el) continue;
+      clear(E);
+      E.el.style.visibility = "hidden";
+      E.el.style.opacity = "0";
+      if (M) M.drop(E.el);
+    }
+    G = {}; ON = [];
   };
+  // New data over the phrases on screen (the editor, which makes the elements
+  // itself: M). map(i, el) gives the new index of a phrase that is still the
+  // same text (or -1); look: the CSS or the look's data changed, so what was
+  // measured and written on the kept phrases starts over.
+  draw.swap = function (d, map, relook) {
+    var was = ON, q, E, ni;
+    D = d; G = {}; ON = [];
+    index();
+    for (q = 0; q < was.length; q++) {
+      E = was[q];
+      ni = map ? map(E.i, E.el) : -1;
+      if (ni >= 0 && ni < D.groups.length && !G[ni] && D.groups[ni].w.length === E.ws.length) {
+        E.i = ni; G[ni] = E; ON.push(E);
+        if (relook) clear(E);
+      } else if (M) M.drop(E.el);
+    }
+    if (relook) look();
+  };
+  return draw;
 }`;
+
+type RuntimeGroups = CaptionRuntimeData["groups"];
+/** The runtime's times of a phrase's words and of a list of phrases, kept while they are the same objects (shared: read only). */
+const wordTimes = new WeakMap<CaptionWord[], [number, number][]>();
+const runtimeGroups = new WeakMap<CaptionGroup[], RuntimeGroups>();
+
+function runtimeGroupsOf(groups: CaptionGroup[]): RuntimeGroups {
+  let out = runtimeGroups.get(groups);
+  if (out) return out;
+  out = groups.map((g) => {
+    let w = wordTimes.get(g.words);
+    if (!w) wordTimes.set(g.words, (w = g.words.map((x) => [r3(x.start), r3(x.end)] as [number, number])));
+    return { e: r3(g.end), s: !!g.static, w };
+  });
+  runtimeGroups.set(groups, out);
+  return out;
+}
 
 /** The runtime data of the phrases. */
 export function captionRuntimeData(project: Project, groups: CaptionGroup[], k = 1, prefix = "", animate = true): CaptionRuntimeData {
   const s = project.subtitles.style;
-  const r3 = (n: number) => Math.round(n * 1000) / 1000;
   return {
     a: animate ? s.animation : "none",
     k,
@@ -654,27 +806,32 @@ export function captionRuntimeData(project: Project, groups: CaptionGroup[], k =
     L: s.lines === "two" ? 2 : 1,
     mw: r3((s.maxWidth ?? frameSize(project).width * 0.85) * k),
     ...(s.animation === "custom" ? { cc: customCaptionColorValues(s.custom), fs: r3(s.fontSize * k) } : {}),
-    groups: groups.map((g) => ({ e: r3(g.end), s: !!g.static, w: g.words.map((w) => [r3(w.start), r3(w.end)] as [number, number]) })),
+    groups: runtimeGroupsOf(groups),
   };
 }
 
-/** Markup of the phrases (absolute blocks, ids for the runtime), shared by the composition and the editor. */
-export function captionBlocksHtml(project: Project, groups: CaptionGroup[], tarjas: { start: number; end: number }[], k = 1, prefix = ""): string {
+/** True when the words are split into letters (animations that show them one by one). */
+export function captionLetters(st: SubtitleStyle): boolean {
+  return st.animation === "maquina" || (st.animation === "custom" && !!st.custom?.letters);
+}
+
+/** Markup of one phrase: an absolute block with the element id `id` (its words: `<id>w<j>`). */
+export function captionBlockHtml(project: Project, g: CaptionGroup, id: string, tarjas: { start: number; end: number }[], k = 1): string {
   const H = Math.round(frameSize(project).height * k);
-  const st = project.subtitles.style;
-  const letters = st.animation === "maquina" || (st.animation === "custom" && !!st.custom?.letters);
-  return groups
-    .map((g, i) => {
-      const p = captionPlacement(project, g, tarjas, k);
-      const words = g.words
-        .map((w, j) => {
-          const inner = letters && !g.static ? [...w.text].map((ch) => `<span class="c">${esc(ch)}</span>`).join("") : esc(w.text);
-          return `<span class="w" id="${prefix}g${i}w${j}">${inner}</span>`;
-        })
-        .join(" ");
-      return `<div class="grp subtitle${g.static ? " st" : ""}" id="${prefix}g${i}" data-index="${g.item}" style="left:${r3(p.left)}px;bottom:${r3(H - p.y)}px;visibility:hidden;opacity:0"><span class="line">${words}</span></div>`;
+  const letters = captionLetters(project.subtitles.style);
+  const p = captionPlacement(project, g, tarjas, k);
+  const words = g.words
+    .map((w, j) => {
+      const inner = letters && !g.static ? [...w.text].map((ch) => `<span class="c">${esc(ch)}</span>`).join("") : esc(w.text);
+      return `<span class="w" id="${id}w${j}">${inner}</span>`;
     })
-    .join("\n");
+    .join(" ");
+  return `<div class="grp subtitle${g.static ? " st" : ""}" id="${id}" data-index="${g.item}" style="left:${r3(p.left)}px;bottom:${r3(H - p.y)}px;visibility:hidden;opacity:0"><span class="line">${words}</span></div>`;
+}
+
+/** Markup of the phrases (ids `<prefix>g<i>` for the runtime), shared by the composition and the editor. */
+export function captionBlocksHtml(project: Project, groups: CaptionGroup[], tarjas: { start: number; end: number }[], k = 1, prefix = ""): string {
+  return groups.map((g, i) => captionBlockHtml(project, g, `${prefix}g${i}`, tarjas, k)).join("\n");
 }
 
 /** The composition: a transparent W×H page with one GSAP timeline registered as window.__timelines.main. */
@@ -739,8 +896,10 @@ ${captionBlocksHtml(project, groups, tarjas, k)}
   draw(0);
   window.__timelines=window.__timelines||{};
   window.__timelines[${JSON.stringify(CAPTIONS_COMPOSITION)}]=tl;
-  // The editor changes the look in place (same phrases, new CSS and data).
-  window.__chrisRestyle=function(c,d){document.getElementById("cc").textContent=c;window.__chrisCaptionData=d;draw=chrisCaptions(document,d,window.__chrisCaptionHook);draw(clock.t);};
+  // The editor drives the page in place: a new look and data (m makes the phrases'
+  // elements on demand), or new data over the phrases on screen (see draw.swap).
+  window.__chrisRestyle=function(c,d,m){document.getElementById("cc").textContent=c;draw.drop();window.__chrisCaptionData=d;draw=chrisCaptions(document,d,window.__chrisCaptionHook,m);draw(clock.t);};
+  window.__chrisSwap=function(c,d,map,look){if(c!=null)document.getElementById("cc").textContent=c;window.__chrisCaptionData=d;draw.swap(d,map,look);draw(clock.t);};
 })();
 </script>
 </div>
