@@ -315,8 +315,10 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     await page.locator('#captionBar [data-act="cap-anim"]').click();
     expect(await page.locator('.cap-pop [data-param="highlightColor"]').count()).toBe(1);
     await page.locator(".tw-title").click(); // closes the popover, inside the window
-    // Lines: always in the bar, as short labels.
-    await page.locator('#captionBar .cs-lines-txt [data-lines="two"]').click();
+    // Lines ▾: cards with a small screen showing one line, two lines or only the spoken word.
+    await page.locator('#captionBar [data-act="cap-lines"]').click();
+    expect(await page.locator(".cap-pop .cs-line-card .cs-phone").count()).toBe(3);
+    await page.locator('.cap-pop .cs-line-card[data-lines="two"]').click();
     await expect.poll(async () => (await project()).subtitles.style.lines).toBe("two");
     // Font ▾: a search over recent, this computer's and built-in fonts, each in itself.
     await page.locator('#captionBar [data-act="cap-font"]').click();

@@ -18,7 +18,7 @@ import {
   captionAnimationCards,
   captionAnimationChoices,
   captionDefaultButtons,
-  captionLineSeg,
+  captionLineCards,
   captionLookChips,
   captionParamControls,
   captionTextPanel,
@@ -95,6 +95,9 @@ export class CaptionBar {
     const livePop = (e: Event, build: () => HTMLElement[]) => this.popover(e.currentTarget as HTMLElement, build(), build);
     const chip = (label: string | HTMLElement, tip: string, act: string, open: (e: Event) => void) =>
       h("button", { type: "button", class: "cap-chip", "data-tip": tip, "data-act": act, onclick: open }, label, h("span", { class: "cap-caret" }, "▾"));
+    // A chip that says what it sets: a small title over the current value.
+    const named = (title: string, value: string, tip: string, act: string, open: (e: Event) => void) =>
+      chip(h("span", { class: "cap-kv" }, h("small", {}, title), h("span", { class: "cap-v" }, value)), tip, act, open);
     // Font ▾: search, recent, this computer's, built in; each written in itself.
     const font = chip(st.fontFamily, t("captionStyle.font"), "cap-font", (e) =>
       pop(
@@ -117,7 +120,7 @@ export class CaptionBar {
     const av = h("span", { class: "cap-av", "data-tip": t("captionStyle.letterSpacingTip") }, "AV", spacing());
     // Animation ▾: cards that show each one, then its settings and the words per phrase.
     const current = captionAnimationChoices(st).find((a) => a.id === st.animation);
-    const anim = chip(current?.label ?? t("captionStyle.animation"), current?.hint ?? t("captionStyle.animation"), "cap-anim", (e) => {
+    const anim = named(t("captionStyle.animation"), current?.label ?? "", current?.hint ?? t("captionStyle.animation"), "cap-anim", (e) => {
       const s = this.store.project.subtitles.style;
       const extra = isCustomCaption(s) ? [] : [...captionParamControls(s, this.change)];
       if (s.lines !== "word" && !isCustomCaption(s)) extra.push(h("div", { class: "f" }, h("span", {}, t("captionStyle.wordsPerLine")), this.scrub(s.wordsPerGroup, (v) => ({ wordsPerGroup: Math.max(1, Math.min(12, Math.round(v))) }), { min: 1, max: 12, step: 1, digits: 0, suffix: "", perPx: 0.05, tip: t("captionStyle.wordsPerLine"), cls: "cs-words" })));
@@ -132,7 +135,13 @@ export class CaptionBar {
       this.root.replaceChildren(font, size, color, ...captionParamControls(st, this.change), anim, customStateMark() ?? "", askCaptionAdjustButton(st), looks, mine);
       return;
     }
-    this.root.replaceChildren(font, size, text, color, av, captionLineSeg(st, this.change), anim, looks, mine);
+    // Lines ▾: cards with a small vertical screen showing one line, two lines or only the spoken word.
+    const lineLabel = { one: t("captionBar.oneLine"), two: t("captionBar.twoLines"), word: t("captionBar.word") }[st.lines];
+    const lines = named(t("captionBar.lines"), lineLabel, t("captionBar.linesTip"), "cap-lines", (e) =>
+      pop(e, h("div", { class: "cs-ph" }, t("captionBar.linesTitle")), captionLineCards(this.store.project.subtitles.style, (patch) => (this.close(), this.change(patch)))),
+    );
+    lines.classList.add("cs-lines");
+    this.root.replaceChildren(font, size, text, color, av, lines, anim, looks, mine);
   }
 
   /** Letter spacing, dragged in px. */

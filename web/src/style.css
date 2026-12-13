@@ -1645,7 +1645,6 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .cap-chip .cap-caret { color: var(--muted); font-size: 9px; }
 .cap-chip .cap-font-name { overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 .cap-chip.ai { border-style: dashed; border-color: #a78bfa; color: #d8c7ff; }
-.cap-bar .cs-lines-txt button { height: 28px; padding: 0 9px; font-size: 12px; }
 .cap-pop.wide { width: min(560px, 92vw); }
 .cap-pop .cs-ph { font-size: 10px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
 .cs-anim-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
@@ -1673,3 +1672,13 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .cs-anim-extra .f > span:first-child { margin-right: 2px; }
 .cs-anim-extra .cs-words .sc-in { width: 34px; }
 .cs-anim-extra .cs-words { margin-left: 8px; }
+.cap-kv { display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
+.cap-kv small { font-size: 8.5px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+.cap-kv .cap-v { font-size: 12px; }
+.cap-chip:has(.cap-kv) { height: 32px; }
+.cs-line-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.cs-line-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-3, #23262c); color: var(--text); cursor: pointer; font: inherit; }
+.cs-line-card:hover { border-color: var(--accent-line); }
+.cs-line-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.cs-phone { width: 54px; height: 92px; border-radius: 6px; background: linear-gradient(160deg, #56657a, #2b333e); display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 3px 14px; gap: 1px; font-size: 8px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px #000; text-align: center; white-space: nowrap; }
+.cs-phone.big { font-size: 12px; }

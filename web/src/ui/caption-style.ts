@@ -402,17 +402,25 @@ export function captionAnimationCards(st: SubtitleStyle, change: Change, done?: 
   return h("div", { class: "cs-anim-cards", role: "listbox" }, ...captionAnimationChoices(st).map(card), ask);
 }
 
-/** One line / two lines / only the spoken word, as short labels (the toolbar over the preview). */
-export function captionLineSeg(st: SubtitleStyle, change: Change): HTMLElement {
+/** One line / two lines / only the spoken word, as cards with a small vertical screen showing each. */
+export function captionLineCards(st: SubtitleStyle, change: Change): HTMLElement {
+  const words = t("captionBar.sample").split(" ");
   const modes = [
-    { id: "one", label: t("captionBar.oneLine"), tip: t("captionStyle.lineOne") },
-    { id: "two", label: t("captionBar.twoLines"), tip: t("captionStyle.lineTwo") },
-    { id: "word", label: t("captionBar.word"), tip: t("captionStyle.lineWord") },
+    { id: "one", label: t("captionBar.oneLine"), tip: t("captionStyle.lineOne"), lines: [words.join(" ")] },
+    { id: "two", label: t("captionBar.twoLines"), tip: t("captionStyle.lineTwo"), lines: [words.slice(0, 2).join(" "), words.slice(2).join(" ") || words.join(" ")] },
+    { id: "word", label: t("captionBar.word"), tip: t("captionStyle.lineWord"), lines: [words[Math.min(1, words.length - 1)]] },
   ] as const;
   return h(
-    "span",
-    { class: "seg cs-lines cs-lines-txt" },
-    ...modes.map((m) => h("button", { type: "button", class: `sm${st.lines === m.id ? " on" : ""}`, "data-lines": m.id, "data-tip": m.tip, onclick: () => change({ lines: m.id }) }, m.label)),
+    "div",
+    { class: "cs-line-cards", role: "listbox" },
+    ...modes.map((m) =>
+      h(
+        "button",
+        { type: "button", class: `cs-line-card${st.lines === m.id ? " on" : ""}`, "data-lines": m.id, "data-tip": m.tip, onclick: () => change({ lines: m.id }) },
+        h("span", { class: `cs-phone${m.id === "word" ? " big" : ""}` }, ...m.lines.map((l) => h("span", {}, l))),
+        h("span", { class: "cs-anim-name" }, m.label),
+      ),
+    ),
   );
 }
 
