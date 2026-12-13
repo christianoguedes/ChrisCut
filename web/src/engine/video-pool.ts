@@ -15,8 +15,9 @@
  * composes, and the pool tells the engine (`onChange`) when an element has
  * something new to show (a seek landed, a frame was decoded, the original is
  * ready), which is what makes the engine compose again. While paused, a seek
- * in flight is not interrupted by every new target of a scrub: the newest
- * target is asked when it lands, and the clip keeps its last frame meanwhile.
+ * in flight is not interrupted by every new target of a scrub: it lands, its
+ * frame is shown, and then the newest target is asked; the clip keeps its
+ * last frame meanwhile (also the original's, until the proxy has one).
  */
 import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
 import { volumeAt } from "../../../src/core/animation.js";
@@ -32,8 +33,8 @@ interface Follower {
   el: HTMLVideoElement;
   /** Target of the seek in flight (null: none). */
   seekingTo: number | null;
-  /** Newest target asked while that seek was in flight: asked when it lands. */
-  next: number | null;
+  /** A seek landed and its frame was not composed yet: it is shown before the next seek starts. */
+  fresh?: boolean;
   /** The element has shown a frame (it may be drawn while a later seek is in flight). */
   shown: boolean;
   /**
@@ -59,7 +60,8 @@ interface Slot extends Follower {
   /** Seconds the element's file starts into the source (the "remove background" copy covers only a range). */
   offset: number;
   seekingTo: number | null;
-  hq?: { el: HTMLVideoElement; target: number; ready: boolean };
+  /** `retired`: the playhead moved on; its frame stays on screen until the proxy has one. */
+  hq?: { el: HTMLVideoElement; target: number; ready: boolean; retired?: boolean };
 
   /**
    * The proxy as it is, muted, for the blurred backdrop of a clip whose
@@ -146,7 +148,7 @@ export class VideoPool {
       if (wantsPlain && !slot.plain) {
         const p = this.makeVideo(this.opts.urlFor(c, "proxy"));
         p.muted = true;
-        const plain: Follower = { el: p, seekingTo: null, next: null, shown: false };
+        const plain: Follower = { el: p, seekingTo: null, shown: false };
         this.follow(plain);
         slot.plain = plain;
       } else if (!wantsPlain && slot.plain) {
@@ -170,7 +172,7 @@ export class VideoPool {
       else if (this.hqEnabled && slot.url === this.opts.urlFor(c, "proxy")) {
         if (now - this.restingSince > HQ_DELAY_MS) this.ensureHq(slot, c, target);
         else {
-          this.dropHq(slot);
+          this.retireHq(slot);
           hqSoon = true;
         }
       } else this.dropHq(slot);
@@ -193,6 +195,7 @@ export class VideoPool {
       return;
     }
     f.landed = null;
+    f.fresh = false;
     if (el.paused) {
       this.seek(f, target, 0);
       if (el.playbackRate !== rate) el.playbackRate = rate;
@@ -223,7 +226,7 @@ export class VideoPool {
   frameFor(clipId: string): HTMLVideoElement | null {
     const s = this.slots.get(clipId);
     if (!s) return null;
-    if (s.hq?.ready && Math.abs(s.hq.el.currentTime - s.hq.target) < 0.02) return s.hq.el;
+    if (s.hq?.ready && (s.hq.retired || Math.abs(s.hq.el.currentTime - s.hq.target) < 0.02)) return s.hq.el;
     return this.drawable(s) ? s.el : null;
   }
 
@@ -271,14 +274,13 @@ export class VideoPool {
       s.url = url;
       s.offset = offset;
       s.seekingTo = null;
-      s.next = null;
       s.landed = null;
       s.el.currentTime = Math.max(0, pos);
       this.dropHq(s);
     }
     if (!s) {
       const el = this.makeVideo(url);
-      s = { clipId: c.clip.id, el, url, offset, seekingTo: null, next: null, shown: false };
+      s = { clipId: c.clip.id, el, url, offset, seekingTo: null, shown: false };
       this.follow(s);
       this.slots.set(c.clip.id, s);
     }
@@ -299,15 +301,11 @@ export class VideoPool {
   private follow(f: Follower): void {
     const el = f.el;
     el.addEventListener("seeked", () => {
+      // News of an earlier seek, arriving after a newer one started: that one will send its own.
+      if (el.seeking) return;
       f.landed = f.seekingTo;
       f.seekingTo = null;
-      if (f.next !== null) {
-        // The scrub moved on while this seek was in flight: now to where it is.
-        const target = f.next;
-        f.next = null;
-        f.seekingTo = target;
-        el.currentTime = target + 0.0005;
-      }
+      f.fresh = true;
       this.bump(el, true);
     });
     el.addEventListener("emptied", () => (f.landed = null));
@@ -326,24 +324,29 @@ export class VideoPool {
   }
 
   /**
-   * `coalesce` (paused: a scrub): a seek in flight is left to land, and the
-   * newest target is asked then. Restarting it for every target would show no
-   * frame until the pointer stops.
+   * `coalesce` (paused: a scrub): a seek in flight is left to land, its frame
+   * is composed once, and only then the newest target is asked. Restarting
+   * the seek for every target would show no frame until the pointer stops.
    */
   private seek(s: Follower, target: number, tolerance: number, coalesce = false): void {
     const el = s.el;
-    if (s.seekingTo !== null && Math.abs(s.seekingTo - target) <= tolerance + 1e-4) {
-      s.next = null;
+    if (s.seekingTo !== null && Math.abs(s.seekingTo - target) <= tolerance + 1e-4) return;
+    if (s.seekingTo === null && Math.abs(el.currentTime - target) <= tolerance + 1e-4 && el.readyState >= 1) {
+      s.fresh = false;
       return;
     }
-    if (s.seekingTo === null && Math.abs(el.currentTime - target) <= tolerance + 1e-4 && el.readyState >= 1) return;
-    if (coalesce && s.seekingTo === null && s.landed === target) return;
-    // `el.seeking`: the browser will say when it lands ("seeked"), which is what asks the next one.
-    if (coalesce && s.seekingTo !== null && el.seeking) {
-      s.next = target;
-      return;
+    if (coalesce) {
+      if (s.seekingTo === null && s.landed === target) return;
+      // `el.seeking`: the browser will say when it lands ("seeked"), which brings `sync` back here.
+      if (s.seekingTo !== null && el.seeking) return;
+      if (s.fresh) {
+        // Just landed somewhere the scrub already left: that frame is shown first (this
+        // `sync` is followed by a composed frame), and the next `sync` asks the newest.
+        s.fresh = false;
+        this.opts.onChange?.(false);
+        return;
+      }
     }
-    s.next = null;
     s.seekingTo = target;
     // A hair past the frame start so the decoder lands on the intended frame.
     el.currentTime = target + 0.0005;
@@ -353,7 +356,7 @@ export class VideoPool {
     // HDR originals look washed out in the browser: the proxy is tone mapped.
     // Animations (WebM with transparency) only exist as their render.
     if (this.hqBroken.has(c.asset.id) || c.source.hdr || c.source.alpha) return;
-    if (s.hq && Math.abs(s.hq.target - target) < 1e-4) return;
+    if (s.hq && !s.hq.retired && Math.abs(s.hq.target - target) < 1e-4) return;
     if (!s.hq) {
       const el = this.makeVideo(this.opts.urlFor(c, "original"));
       el.muted = true;
@@ -371,7 +374,19 @@ export class VideoPool {
     }
     s.hq.target = target;
     s.hq.ready = false;
+    s.hq.retired = false;
     s.hq.el.currentTime = target + 0.0005;
+  }
+
+  /**
+   * The playhead left the instant the original shows. Its frame stays while
+   * the proxy is seeking (the proxy's texture was let go when the original
+   * took over), and goes as soon as the proxy has a frame to show.
+   */
+  private retireHq(s: Slot): void {
+    if (!s.hq) return;
+    if (!s.hq.ready || (s.el.readyState >= 2 && !s.el.seeking && s.seekingTo === null)) this.dropHq(s);
+    else s.hq.retired = true;
   }
 
   private dropHq(s: Slot): void {

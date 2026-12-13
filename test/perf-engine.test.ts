@@ -149,23 +149,47 @@ describe("the preview draws only when something changed", () => {
     await page.evaluate(() => ((window as unknown as W).chrisCut.engine.hqWhenPaused = true));
   });
 
-  it("scrubbing: a run of seeks ends on the frame of the last one", async () => {
+  it("scrubbing: no seek in flight is restarted, the picture never goes empty, and it ends on the frame of the last position", async () => {
     await rest(0.5);
     await reset();
-    await page.evaluate(async () => {
+    const seen = await page.evaluate(async () => {
       const e = (window as unknown as W).chrisCut.engine;
-      for (let i = 1; i <= 30; i++) {
-        e.seek(0.5 + i * 0.07);
+      // Seeks started while the element was still seeking (what a scrub must not do).
+      let restarted = 0;
+      const time = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")!;
+      Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+        configurable: true,
+        get: time.get,
+        set(this: HTMLMediaElement, v: number) {
+          if (this.seeking) restarted++;
+          time.set!.call(this, v);
+        },
+      });
+      const cv = document.querySelector<HTMLCanvasElement>("#preview")!;
+      const gl = cv.getContext("webgl2")!;
+      const px = new Uint8Array(4);
+      // The base clip fills the frame: its corner is never the background (black) while it is on screen.
+      const filled = () => (gl.readPixels(8, 8, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px), px[0] + px[1] + px[2] > 0);
+      const start = filled();
+      let empty = 0;
+      // Within the first clip, back and forth, faster than the frames can land.
+      for (let i = 1; i <= 40; i++) {
+        e.seek(0.5 + ((i * 7) % 40) * 0.035);
         await new Promise((r) => requestAnimationFrame(r));
+        if (!filled()) empty++;
       }
+      e.seek(1.9);
+      await new Promise((r) => setTimeout(r, 1000));
+      Object.defineProperty(HTMLMediaElement.prototype, "currentTime", time);
+      return { restarted, empty, start };
     });
-    await page.waitForTimeout(1000);
+    expect(seen).toEqual({ restarted: 0, empty: 0, start: true });
     const { draws } = await work();
     // One draw per step at most, plus the frames landing after it.
     expect(draws).toBeGreaterThan(0);
-    expect(draws).toBeLessThanOrEqual(30 + 16);
+    expect(draws).toBeLessThanOrEqual(41 + 16);
     const shown = await picture();
-    await page.evaluate(() => (window as unknown as W).chrisCut.seek(0.5 + 30 * 0.07));
+    await page.evaluate(() => (window as unknown as W).chrisCut.seek(1.9));
     expect(await picture()).toBe(shown);
   });
 
