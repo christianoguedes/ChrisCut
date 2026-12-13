@@ -842,10 +842,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /**
    * Every save asks again for the preview copies that are missing (one that
    * failed or was cancelled): a check per video already probed, no probe.
-   * Animations are left to their own watchers.
+   * Animations are left to their own watchers; a folder whose watcher failed
+   * is watched again here (a map lookup per animation when all are watched).
    */
   function retryProxies(): void {
     for (const info of media.values()) if (!info.hyperframes) queueProxy(info);
+    watchAnimations();
   }
 
   /** A file of the project is not known yet, or is no longer the one that was read (its size or date changed). */
