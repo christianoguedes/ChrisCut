@@ -1,4 +1,5 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
+import { perf } from "./perf.js";
 import { applyIcons, icon, inlineIcon, setIcon } from "./ui/icons.js";
 import { FormatMenu } from "./ui/format-menu.js";
 import { h } from "./ui/dom.js";
@@ -935,6 +936,7 @@ declare global {
   interface Window {
     chrisCut: {
       engine: PreviewEngine;
+      perf: typeof perf;
       store: EditorStore;
       booted: Promise<void>;
       sequence: SequenceEditor;
@@ -949,6 +951,7 @@ declare global {
 window.chrisCut = {
   engine,
   store,
+  perf,
   booted,
   sequence,
   text,

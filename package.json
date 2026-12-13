@@ -18,6 +18,7 @@
     "dev": "tsx src/cli/index.ts",
     "check:doc-version": "tsx scripts/check-doc-version.ts",
     "screenshots": "tsx scripts/screenshots.ts",
+    "perf": "tsx scripts/perf-bench.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json",
     "test": "vitest run",
     "example": "tsx examples/make-sample.ts",
