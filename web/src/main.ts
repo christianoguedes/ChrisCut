@@ -324,6 +324,47 @@ function setTimelineHeight(px: number | undefined): void {
   });
 }
 
+// The chat column's left edge drags sideways, like the timeline's top line (double click:
+// back to the default width). Remembered in this browser.
+const CHAT_MIN = 300;
+function setChatWidth(px: number | undefined): void {
+  if (px === undefined) {
+    document.body.style.removeProperty("--chat-open-w");
+    localStorage.removeItem("chrisCut.chatWidth");
+  } else {
+    // The preview column keeps at least 320 px next to the side panels.
+    const [left = 0, , right = 0] = getComputedStyle(document.body).gridTemplateColumns.split(" ").map(parseFloat);
+    const max = Math.max(CHAT_MIN, window.innerWidth - left - right - 320);
+    const w = Math.round(Math.max(CHAT_MIN, Math.min(px, max)));
+    document.body.style.setProperty("--chat-open-w", `${w}px`);
+    localStorage.setItem("chrisCut.chatWidth", String(w));
+  }
+  fit();
+}
+{
+  const saved = Number(localStorage.getItem("chrisCut.chatWidth"));
+  if (saved > 0) document.body.style.setProperty("--chat-open-w", `${Math.max(CHAT_MIN, saved)}px`);
+  const grip = h("div", { class: "chat-resize", role: "separator", "aria-orientation": "vertical", "data-tip": t("main.chatResize") });
+  $("chat").before(grip);
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startW = $("chat").getBoundingClientRect().width;
+    document.body.classList.add("chat-resizing");
+    const move = (ev: PointerEvent) => setChatWidth(startW + (startX - ev.clientX));
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      document.body.classList.remove("chat-resizing");
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up, { once: true });
+    grip.addEventListener("pointercancel", up, { once: true });
+  });
+  grip.addEventListener("dblclick", () => setChatWidth(undefined));
+}
+
 // The project name in the top bar: click to rename.
 $("projectName").addEventListener("click", () => {
   const el = $("projectName");

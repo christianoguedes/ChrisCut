@@ -148,6 +148,28 @@ describe("timeline editing", () => {
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.name)).toBe(before);
   });
 
+  it("the chat column's left edge drags it wider (the preview gives way); double click goes back", async () => {
+    const wasOpen = await page.evaluate(() => document.body.classList.contains("chat-open"));
+    if (!wasOpen) await page.click("#chatToggle");
+    const chatW = () => page.evaluate(() => document.getElementById("chat")!.getBoundingClientRect().width);
+    const stageW = () => page.evaluate(() => document.getElementById("stage")!.getBoundingClientRect().width);
+    const w0 = await chatW();
+    const s0 = await stageW();
+    const g = (await page.locator(".chat-resize").boundingBox())!;
+    await page.mouse.move(g.x + g.width / 2, g.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(g.x + g.width / 2 - 60, g.y + 200, { steps: 3 });
+    await page.mouse.move(g.x + g.width / 2 - 120, g.y + 200, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(chatW).toBeCloseTo(w0 + 120, 0);
+    expect(await stageW()).toBeLessThan(s0);
+    expect(await page.evaluate(() => localStorage.getItem("chrisCut.chatWidth"))).toBe(String(Math.round(w0 + 120)));
+    await page.locator(".chat-resize").dblclick();
+    await expect.poll(chatW).toBeCloseTo(w0, 0);
+    expect(await page.evaluate(() => localStorage.getItem("chrisCut.chatWidth"))).toBeNull();
+    if (!wasOpen) await page.click("#chatToggle");
+  });
+
   it("drags a clip later in time (with undo/redo)", async () => {
     const before = await clip("c3");
     const b = await box('[data-clip="c3"]');

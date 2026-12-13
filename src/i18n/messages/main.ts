@@ -29,6 +29,7 @@ export default {
   "main.error": { en: "error", pt: "erro", es: "error", zh: "错误" },
   "main.canceled": { en: "canceled", pt: "cancelado", es: "cancelado", zh: "已取消" },
   "main.stagePreparingProxies": { en: "preparing the preview copies", pt: "preparando as cópias do preview", es: "preparando las copias del preview", zh: "正在准备预览副本" },
+  "main.chatResize": { en: "Drag to resize the chat (double click: default size)", pt: "Arraste para mudar a largura do chat (clique duplo: tamanho padrão)", es: "Arrastra para cambiar el ancho del chat (doble clic: tamaño predeterminado)", zh: "拖动以调整聊天宽度（双击：恢复默认）" },
   "main.timelineResize": { en: "Drag to resize the timeline (double click: default size)", pt: "Arraste para mudar a altura da timeline (clique duplo: tamanho padrão)", es: "Arrastra para cambiar la altura de la línea de tiempo (doble clic: tamaño predeterminado)", zh: "拖动以调整时间线高度（双击：恢复默认）" },
   "main.projectName": { en: "Project name (click to rename)", pt: "Nome do projeto (clique para renomear)", es: "Nombre del proyecto (haz clic para renombrar)", zh: "项目名称（点击重命名）" },
 } satisfies Msgs;

@@ -561,7 +561,13 @@ dialog.shortcuts .sc-search { flex: 1; max-width: 280px; margin-left: auto; heig
 kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--panel-2); font: 11px/1.4 ui-monospace, monospace; }
 
 /* ---------- chat ---------- */
-body.chat-open { --chat-w: 360px; }
+body.chat-open { --chat-w: var(--chat-open-w, 360px); }
+/* The chat column's left edge: drag to resize (like .tl-resize). */
+.chat-resize { grid-area: chat; justify-self: start; width: 7px; margin-left: -4px; cursor: col-resize; z-index: 20; position: relative; display: none; }
+body.chat-open:not(.assistant-docked) .chat-resize { display: block; }
+.chat-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; transition: background .12s; }
+.chat-resize:hover::after, body.chat-resizing .chat-resize::after { background: var(--accent); width: 2px; left: 2.5px; }
+body.chat-resizing, body.chat-resizing * { cursor: col-resize !important; user-select: none; }
 .panel.chatcol { grid-area: chat; border-left: 1px solid var(--line); display: none; }
 body.chat-open .panel.chatcol { display: block; }
 .chat { display: flex; flex-direction: column; height: 100%; min-height: 0; }
