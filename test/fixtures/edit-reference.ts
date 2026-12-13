@@ -1,0 +1,957 @@
+/**
+ * TEST ORACLE, not used by the app: src/core/edit.ts as it was before the edits
+ * became copy-on-write (commit 8593d18), where every function began with a
+ * structuredClone of the whole project. test/perf-edit.test.ts runs each edit
+ * through both and expects the same project back.
+ *
+ * When an edit's behaviour changes on purpose, change it here too (or take the
+ * function out of the comparison there).
+ */
+import { clipDuration, clipSpeed, MAX_SPEED, MIN_SPEED, speedApplies, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../../src/schema/project.js";
+import { valueAt } from "../../src/core/animation.js";
+import type { SourceInfo } from "../../src/core/timeline.js";
+import { t } from "../../src/i18n/index.js";
+
+export type Sources = Map<string, SourceInfo> | Record<string, SourceInfo>;
+
+const MIN_FRAMES = 1;
+/** Default length of a still image dropped on the timeline (s). */
+export const DEFAULT_IMAGE_DURATION = 5;
+
+function src(sources: Sources, id: string): SourceInfo | undefined {
+  return sources instanceof Map ? sources.get(id) : sources[id];
+}
+
+function clone(p: Project): Project {
+  return structuredClone(p);
+}
+
+/** Rounds a time to the nearest frame (and drops float noise). */
+export function snapFrame(tt: number, fps: number): number {
+  return Math.round(tt * fps) / fps;
+}
+
+function round(tt: number): number {
+  return Math.round(tt * 1e6) / 1e6;
+}
+
+function findClip(p: Project, id: string): Clip {
+  const c = p.clips.find((c) => c.id === id);
+  if (!c) throw new Error(t("edit.noClip", { id: id }));
+  return c;
+}
+
+/** Unique id with a prefix: c1, c2, ... */
+export function nextId(prefix: string, taken: Iterable<string>): string {
+  const set = new Set(taken);
+  for (let i = 1; ; i++) if (!set.has(`${prefix}${i}`)) return `${prefix}${i}`;
+}
+
+/** Effective playback speed of a clip: its own for video/audio, 1 for images and animations. */
+export function speedOf(c: Clip, assets: Asset[]): number {
+  return speedApplies(assets.find((a) => a.id === c.asset)?.type) ? clipSpeed(c) : 1;
+}
+
+/** Timeline duration of a clip (source length needed when it has no out/duration). */
+export function lengthOf(c: Clip, sources: Sources, assets: Asset[]): number {
+  const a = assets.find((a) => a.id === c.asset);
+  const s = a ? src(sources, a.id) : undefined;
+  return clipDuration(c, s && s.kind !== "image" ? s.duration : undefined, speedOf(c, assets));
+}
+
+/** Sets a clip's timeline length, keeping whichever field (out or duration) it uses (`out` in source time: len × speed). */
+function setLength(c: Clip, len: number, kind: SourceInfo["kind"] | undefined, speed = 1): void {
+  if (kind === "image" || c.duration !== undefined) {
+    c.duration = round(len);
+    delete c.out;
+  } else {
+    c.out = round(c.in + len * speed);
+  }
+}
+
+// ---------------------------------------------------------------- clips
+
+export interface AddClipOptions {
+  assetId: string;
+  trackId: string;
+  start: number;
+  /** Image/explicit length (s). Videos default to their full length. */
+  duration?: number;
+}
+
+export function addClip(p: Project, sources: Sources, o: AddClipOptions): { project: Project; clipId: string } {
+  const next = clone(p);
+  const asset = next.assets.find((a) => a.id === o.assetId);
+  if (!asset) throw new Error(t("edit.noAsset", { assetId: o.assetId }));
+  if (!next.tracks.some((tt) => tt.id === o.trackId)) throw new Error(t("server.noTrack", { trackId: o.trackId }));
+  const info = src(sources, asset.id);
+  const fps = next.format.fps;
+  const id = nextId("c", next.clips.map((c) => c.id));
+  const clip: Clip = {
+    id,
+    asset: asset.id,
+    track: o.trackId,
+    start: snapFrame(Math.max(0, o.start), fps),
+    in: 0,
+    transform: { fit: asset.type === "image" ? "none" : "contain", scale: 1, rotation: 0, opacity: 1 },
+    audio: { volume: 1, muted: false },
+  };
+  if (asset.type === "image" || info?.kind === "image") {
+    clip.duration = o.duration ?? DEFAULT_IMAGE_DURATION;
+  } else if (o.duration !== undefined) {
+    clip.out = round(Math.min(o.duration, info?.duration ?? o.duration));
+  } else if (info) {
+    clip.out = round(info.duration);
+  }
+  next.clips.push(clip);
+  return { project: next, clipId: id };
+}
+
+/** Moves a clip in time (and optionally to another track). */
+export function moveClip(p: Project, id: string, start: number, trackId?: string): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  c.start = snapFrame(Math.max(0, start), next.format.fps);
+  if (trackId !== undefined) {
+    if (!next.tracks.some((tt) => tt.id === trackId)) throw new Error(t("server.noTrack", { trackId: trackId }));
+    c.track = trackId;
+  }
+  return next;
+}
+
+/**
+ * Drags the LEFT edge of a clip to timeline time `t`: start and `in` move
+ * together so the content under the right edge stays put.
+ */
+export function trimStart(p: Project, sources: Sources, id: string, tt: number): Project {
+  const next = clone(p);
+  const fps = next.format.fps;
+  const c = findClip(next, id);
+  const kind = src(sources, c.asset)?.kind;
+  const sp = speedOf(c, next.assets);
+  const end = c.start + lengthOf(c, sources, next.assets);
+  let start = snapFrame(tt, fps);
+  // Videos cannot start before the beginning of the file.
+  if (kind !== "image") start = Math.max(start, c.start - c.in / sp);
+  start = Math.max(0, Math.min(start, end - MIN_FRAMES / fps));
+  const delta = start - c.start;
+  if (kind !== "image") c.in = round(Math.max(0, c.in + delta * sp));
+  c.start = round(start);
+  // Keyframes stay on the same content (their times count from the clip start).
+  shiftKeyframes(c, -delta);
+  setLength(c, end - start, kind, sp);
+  return next;
+}
+
+/** Drags the RIGHT edge of a clip to timeline time `t`. */
+export function trimEnd(p: Project, sources: Sources, id: string, tt: number): Project {
+  const next = clone(p);
+  const fps = next.format.fps;
+  const c = findClip(next, id);
+  const info = src(sources, c.asset);
+  let end = snapFrame(tt, fps);
+  end = Math.max(end, c.start + MIN_FRAMES / fps);
+  // Videos cannot run past the end of the file.
+  const sp = speedOf(c, next.assets);
+  if (info && info.kind !== "image" && info.duration > 0) end = Math.min(end, c.start + (info.duration - c.in) / sp);
+  setLength(c, end - c.start, info?.kind, sp);
+  return next;
+}
+
+/** Cuts a clip in two at timeline time t. Returns the id of the new (right) piece. */
+export function splitClip(p: Project, sources: Sources, id: string, tt: number): { project: Project; newId: string | null } {
+  const fps = p.format.fps;
+  const c0 = findClip(p, id);
+  const len = lengthOf(c0, sources, p.assets);
+  const at = snapFrame(tt, fps);
+  if (at <= c0.start + 1e-6 || at >= c0.start + len - 1e-6) return { project: p, newId: null };
+  const next = clone(p);
+  const left = findClip(next, id);
+  const kind = src(sources, left.asset)?.kind;
+  const sp = speedOf(left, next.assets);
+  const right: Clip = structuredClone(left);
+  right.id = nextId(`${left.id}_`, next.clips.map((c) => c.id));
+  const leftLen = round(at - left.start);
+  setLength(left, leftLen, kind, sp);
+  right.start = round(at);
+  if (kind !== "image") right.in = round(left.in + leftLen * sp);
+  setLength(right, len - leftLen, kind, sp);
+  shiftKeyframes(right, -leftLen);
+  // The left piece keeps the transition at the start, the right piece the one at the end.
+  delete left.transitionOut;
+  delete right.transitionIn;
+  next.clips.splice(next.clips.indexOf(left) + 1, 0, right);
+  return { project: next, newId: right.id };
+}
+
+/**
+ * Several clips and subtitles moved together by `delta` seconds (a group selected with
+ * Ctrl+A or Ctrl+click). The group never goes before 0: the delta is clamped as a whole,
+ * so the gaps between its members stay the same.
+ */
+export function moveGroup(p: Project, clipIds: string[], subIndexes: number[], delta: number): Project {
+  const fps = p.format.fps;
+  const starts = [...clipIds.map((id) => findClip(p, id).start), ...subIndexes.map((i) => p.subtitles.items[i]!.start)];
+  if (!starts.length) return p;
+  const d = snapFrame(Math.max(delta, -Math.min(...starts)), fps);
+  let next = clone(p);
+  for (const id of clipIds) {
+    const c = findClip(next, id);
+    c.start = snapFrame(Math.max(0, c.start + d), fps);
+  }
+  for (const i of subIndexes) next = moveSubtitle(next, i, next.subtitles.items[i]!.start + d);
+  return next;
+}
+
+/** Deletes several clips and subtitles at once (one undo step). */
+export function deleteGroup(p: Project, clipIds: string[], subIndexes: number[]): Project {
+  const next = clone(p);
+  const ids = new Set(clipIds);
+  const subs = new Set(subIndexes);
+  next.clips = next.clips.filter((c) => !ids.has(c.id));
+  next.subtitles.items = next.subtitles.items.filter((_, i) => !subs.has(i));
+  return next;
+}
+
+export function deleteClip(p: Project, id: string): Project {
+  const next = clone(p);
+  next.clips = next.clips.filter((c) => c.id !== id);
+  return next;
+}
+
+export function duplicateClip(p: Project, sources: Sources, id: string): { project: Project; newId: string } {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const copy = structuredClone(c);
+  copy.id = nextId(`${c.id}_`, next.clips.map((x) => x.id));
+  copy.start = round(c.start + lengthOf(c, sources, next.assets));
+  next.clips.push(copy);
+  return { project: next, newId: copy.id };
+}
+
+function shiftKeyframes(c: Clip, dt: number): void {
+  if (!c.keyframes || Math.abs(dt) < 1e-9) return;
+  for (const list of Object.values(c.keyframes)) for (const k of list ?? []) k.t = round(k.t + dt);
+}
+
+/** Moves a clip by whole frames (Alt+←/→). */
+export function nudgeClip(p: Project, id: string, frames: number): Project {
+  const c = findClip(p, id);
+  return moveClip(p, id, c.start + frames / p.format.fps);
+}
+
+/** Clips on the same track that touch `c` on the left / right (within half a frame). */
+export function neighbors(p: Project, sources: Sources, id: string): { prev?: Clip; next?: Clip } {
+  const c = findClip(p, id);
+  const half = 0.5 / p.format.fps;
+  const end = c.start + lengthOf(c, sources, p.assets);
+  const same = p.clips.filter((x) => x.track === c.track && x.id !== c.id);
+  return {
+    prev: same.find((x) => Math.abs(x.start + lengthOf(x, sources, p.assets) - c.start) <= half),
+    next: same.find((x) => Math.abs(x.start - end) <= half),
+  };
+}
+
+/** Deletes a clip and pulls the later clips of its track left to close the gap (Shift+Delete). */
+/**
+ * Opens a gap: every clip and subtitle starting at or after `at` moves `d`
+ * seconds later (used to put an opening vinheta in front of the edit).
+ */
+export function insertGap(p: Project, at: number, d: number): Project {
+  const next = clone(p);
+  const eps = 1e-6;
+  for (const c of next.clips) if (c.start >= at - eps) c.start = round(c.start + d);
+  for (const s of next.subtitles.items) {
+    if (s.start >= at - eps) {
+      s.start = round(s.start + d);
+      s.end = round(s.end + d);
+    }
+  }
+  if (next.duration !== undefined) next.duration = round(next.duration + d);
+  return next;
+}
+
+export function rippleDelete(p: Project, sources: Sources, id: string): Project {
+  const c = findClip(p, id);
+  const len = lengthOf(c, sources, p.assets);
+  const end = c.start + len - 1e-6;
+  const next = deleteClip(p, id);
+  for (const x of next.clips) if (x.track === c.track && x.start >= end) x.start = round(x.start - len);
+  return next;
+}
+
+/**
+ * Ripple trim to the playhead (Q / W): cuts the part of the clip before (Q)
+ * or after (W) time t and pulls everything after it on the track left.
+ */
+export function rippleTrim(p: Project, sources: Sources, id: string, tt: number, side: "start" | "end"): Project {
+  const c = findClip(p, id);
+  const len = lengthOf(c, sources, p.assets);
+  const at = snapFrame(tt, p.format.fps);
+  if (at <= c.start + 1e-6 || at >= c.start + len - 1e-6) return p;
+  const removed = side === "start" ? at - c.start : c.start + len - at;
+  const oldEnd = c.start + len - 1e-6;
+  let next = side === "start" ? trimStart(p, sources, id, at) : trimEnd(p, sources, id, at);
+  if (side === "start") next = moveClip(next, id, c.start);
+  for (const x of next.clips) if (x.track === c.track && x.id !== id && x.start >= oldEnd) x.start = round(x.start - removed);
+  return next;
+}
+
+/** Inserts a copy of a clip (from the clipboard) at time `start`, on its track or `trackId`. */
+export function pasteClip(p: Project, clip: Clip, start: number, trackId?: string): { project: Project; clipId: string } {
+  const next = clone(p);
+  const copy = structuredClone(clip);
+  copy.id = nextId(`${clip.id.replace(/_\d+$/, "")}_`, next.clips.map((x) => x.id));
+  copy.start = snapFrame(Math.max(0, start), next.format.fps);
+  const track = trackId ?? copy.track;
+  copy.track = next.tracks.some((tt) => tt.id === track) ? track : (next.tracks[0]?.id ?? track);
+  next.clips.push(copy);
+  return { project: next, clipId: copy.id };
+}
+
+// ---------------------------------------------------------------- transitions
+
+export type Side = "in" | "out";
+export const DEFAULT_TRANSITION_SECONDS = 1;
+
+/**
+ * Applies a dissolve to one edge of a clip (Ctrl+D or a drop). If another clip
+ * touches that edge on the same track right now, it is a cross dissolve
+ * (`cross: true`), stored as the `transitionIn` of the clip on the right
+ * (whatever edge was clicked). Otherwise it is a fade (`cross: false`) and
+ * stays one even if a clip is later placed against that edge.
+ * Returns the clip/side where it was stored.
+ */
+export function applyDissolve(p: Project, sources: Sources, id: string, side: Side, duration = DEFAULT_TRANSITION_SECONDS): { project: Project; clipId: string; side: Side } {
+  const { prev, next: nxt } = neighbors(p, sources, id);
+  // Cross dissolve: owner is the clip on the right of the cut, `left` the one before it.
+  let owner = id;
+  let ownerSide: Side = side;
+  let left: string | undefined = side === "in" ? prev?.id : undefined;
+  if (side === "out" && nxt) {
+    owner = nxt.id;
+    ownerSide = "in";
+    left = id;
+  }
+  const next = clone(p);
+  const c = findClip(next, owner);
+  // Cross only when a clip touches this edge now; a fade stays a fade if a clip is placed here later.
+  const tt = { type: "dissolve" as const, duration: round(duration), cross: Boolean(left) };
+  if (ownerSide === "in") c.transitionIn = tt;
+  else c.transitionOut = tt;
+  if (left) delete findClip(next, left).transitionOut;
+  return { project: next, clipId: owner, side: ownerSide };
+}
+
+/** Changes (or with `duration` undefined, removes) a clip's transition. */
+export function setTransition(p: Project, id: string, side: Side, duration: number | undefined): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const key = side === "in" ? "transitionIn" : "transitionOut";
+  if (duration === undefined) delete c[key];
+  else c[key] = { ...c[key], type: "dissolve", duration: round(Math.max(1 / next.format.fps, duration)) };
+  return next;
+}
+
+/**
+ * Where Ctrl+D puts a dissolve when no clip is selected (Premiere's "apply
+ * default transition"): the edit point nearest time t. An edge within
+ * `tolerance` seconds wins first, on `preferTrack` (the active track), then on
+ * a video/image track, then on the top one; with none that close, the nearest
+ * edge of a video/image clip (audio clips only when there is none). Locked
+ * tracks are left out. Undefined: no clip to put it on.
+ */
+export function defaultDissolveTarget(
+  p: Project,
+  sources: Sources,
+  tt: number,
+  opts: { tolerance: number; preferTrack?: string | null },
+): { clipId: string; side: Side } | undefined {
+  const locked = new Set(p.tracks.filter((tr) => tr.locked).map((tr) => tr.id));
+  const order = new Map(p.tracks.map((tr, i) => [tr.id, i]));
+  type Cand = { clipId: string; side: Side; key: number[] };
+  const cands: Cand[] = [];
+  for (const c of p.clips) {
+    if (locked.has(c.track)) continue;
+    let len: number;
+    try {
+      len = lengthOf(c, sources, p.assets);
+    } catch {
+      continue;
+    }
+    const audio = src(sources, c.asset)?.kind === "audio" ? 1 : 0;
+    const pref = opts.preferTrack && c.track === opts.preferTrack ? 0 : 1;
+    const top = -(order.get(c.track) ?? -1);
+    for (const [side, at] of [["in", c.start], ["out", c.start + len]] as const) {
+      const d = Math.abs(at - tt);
+      const near = d <= opts.tolerance;
+      // Close to the playhead: the active track, then video, then the top track. Farther: the nearest edge.
+      const key = near ? [0, pref, audio, top, d] : [1, audio, d, pref, top];
+      cands.push({ clipId: c.id, side, key });
+    }
+  }
+  const cmp = (a: number[], b: number[]) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
+    return 0;
+  };
+  // An incoming edge first on ties: the cross dissolve of a cut is stored there anyway.
+  cands.sort((a, b) => cmp(a.key, b.key) || (a.side === "in" ? -1 : 1));
+  const best = cands[0];
+  return best && { clipId: best.clipId, side: best.side };
+}
+
+// ---------------------------------------------------------------- keyframes
+
+const CROP_FIELD = { cropLeft: "left", cropTop: "top", cropRight: "right", cropBottom: "bottom" } as const;
+const isCrop = (prop: Animatable): prop is keyof typeof CROP_FIELD => prop in CROP_FIELD;
+
+const fallbackValue = (c: Clip, prop: Animatable, frameW: number, frameH: number): number =>
+  prop === "volume"
+    ? c.audio.volume
+    : isCrop(prop)
+      ? (c.crop?.[CROP_FIELD[prop]] ?? 0)
+      : (c.transform[prop] ?? (prop === "x" ? frameW / 2 : prop === "y" ? frameH / 2 : 0));
+
+/** Sets the static (not animated) value of a property. */
+function setStatic(c: Clip, prop: Animatable, value: number): void {
+  if (prop === "volume") c.audio.volume = value;
+  else if (isCrop(prop)) c.crop = { left: 0, top: 0, right: 0, bottom: 0, feather: 0, ...c.crop, [CROP_FIELD[prop]]: Math.max(0, Math.min(1, value)) };
+  else c.transform[prop] = value;
+}
+
+/** Current value of a property at local time t (keyframes or static). */
+export function propValue(c: Clip, prop: Animatable, tt: number, frame: { width: number; height: number }): number {
+  const k = c.keyframes?.[prop];
+  return k?.length ? valueAt(k, tt) : fallbackValue(c, prop, frame.width, frame.height);
+}
+
+/**
+ * Sets a property at local time t: with keyframes, adds/updates the keyframe
+ * at t (Premiere's behaviour once the stopwatch is on); without, changes the
+ * static value.
+ */
+export function setPropAt(p: Project, id: string, prop: Animatable, time: number, value: number): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const list = c.keyframes?.[prop];
+  if (!list?.length) {
+    setStatic(c, prop, value);
+    return next;
+  }
+  const tt = snapFrame(time, next.format.fps);
+  const half = 0.5 / next.format.fps;
+  const hit = list.find((k) => Math.abs(k.t - tt) <= half);
+  if (hit) hit.v = value;
+  else {
+    const prev = [...list].reverse().find((k) => k.t < tt);
+    list.push({ t: tt, v: value, ease: prev?.ease ?? "linear" });
+    list.sort((a, b) => a.t - b.t);
+  }
+  // x and y form one "position" keyframe: keep the other axis keyed at the same instant.
+  const other = prop === "x" ? "y" : prop === "y" ? "x" : null;
+  const olist = other ? c.keyframes?.[other] : undefined;
+  if (other && olist?.length && !olist.some((k) => Math.abs(k.t - tt) <= half)) {
+    const prev = [...olist].reverse().find((k) => k.t < tt);
+    olist.push({ t: tt, v: valueAt(olist, tt), ease: prev?.ease ?? "linear" });
+    olist.sort((a, b) => a.t - b.t);
+  }
+  return next;
+}
+
+/** Stopwatch: turns animation of a property on (first keyframe at t) or off (keeps the value at t). */
+export function setAnimated(p: Project, id: string, prop: Animatable, tt: number, on: boolean, frame: { width: number; height: number }): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const value = propValue(c, prop, tt, frame);
+  if (on) {
+    c.keyframes = { ...c.keyframes, [prop]: [{ t: snapFrame(tt, next.format.fps), v: value, ease: "linear" }] };
+  } else {
+    setStatic(c, prop, value);
+    if (c.keyframes) {
+      delete c.keyframes[prop];
+      if (!Object.keys(c.keyframes).length) delete c.keyframes;
+    }
+  }
+  return next;
+}
+
+/** Adds a keyframe at t with the current value, or removes the one there (the ◆ button / Alt+K). */
+export function toggleKeyframe(p: Project, id: string, prop: Animatable, tt: number, frame: { width: number; height: number }): Project {
+  const c = findClip(p, id);
+  const list = c.keyframes?.[prop];
+  if (!list?.length) return setAnimated(p, id, prop, tt, true, frame);
+  const half = 0.5 / p.format.fps;
+  const i = list.findIndex((k) => Math.abs(k.t - tt) <= half);
+  if (i < 0) return setPropAt(p, id, prop, tt, propValue(c, prop, tt, frame));
+  const next = clone(p);
+  const nc = findClip(next, id);
+  const nl = nc.keyframes![prop]!;
+  if (nl.length === 1) return setAnimated(p, id, prop, tt, false, frame);
+  nl.splice(i, 1);
+  return next;
+}
+
+/** Keyframe times (local) of a clip, all properties together, sorted and unique. */
+export function keyframeTimes(c: Clip, prop?: Animatable): number[] {
+  const lists = prop ? [c.keyframes?.[prop] ?? []] : Object.values(c.keyframes ?? {});
+  return [...new Set(lists.flatMap((l) => (l ?? []).map((k: Keyframe) => k.t)))].sort((a, b) => a - b);
+}
+
+/** Changes the interpolation from the keyframe at t to the next. */
+export function setKeyframeEase(p: Project, id: string, prop: Animatable, tt: number, ease: Ease): Project {
+  const next = clone(p);
+  const k = findClip(next, id).keyframes?.[prop]?.find((k) => Math.abs(k.t - tt) <= 0.5 / next.format.fps);
+  if (k) k.ease = ease;
+  return next;
+}
+
+/** Moves a keyframe in time (local seconds), keeping the list sorted. */
+export function moveKeyframe(p: Project, id: string, prop: Animatable, from: number, to: number): Project {
+  const next = clone(p);
+  const list = findClip(next, id).keyframes?.[prop];
+  const half = 0.5 / next.format.fps;
+  const k = list?.find((k) => Math.abs(k.t - from) <= half);
+  if (!list || !k) return p;
+  const tt = snapFrame(to, next.format.fps);
+  if (list.some((o) => o !== k && Math.abs(o.t - tt) <= half)) return p;
+  k.t = tt;
+  list.sort((a, b) => a.t - b.t);
+  return next;
+}
+
+/** Shallow-merges fields into a clip (transform/chromaKey/audio are merged one level deep). */
+export function updateClip(p: Project, id: string, patch: Partial<Clip>): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  for (const [k, v] of Object.entries(patch) as [keyof Clip, unknown][]) {
+    if (v === undefined) delete (c as Record<string, unknown>)[k];
+    else if ((k === "transform" || k === "chromaKey" || k === "audio") && v && typeof v === "object") {
+      (c as Record<string, unknown>)[k] = { ...((c as Record<string, unknown>)[k] as object), ...(v as object) };
+    } else (c as Record<string, unknown>)[k] = v;
+  }
+  return next;
+}
+
+/** Automatic ducking of a clip (`undefined`: off). */
+export function setClipDuck(p: Project, id: string, duck: Clip["audio"]["duck"]): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (duck) c.audio.duck = Object.fromEntries(Object.entries(duck).filter(([, v]) => v !== undefined)) as typeof duck;
+  else delete c.audio.duck;
+  return next;
+}
+
+/** "Lock as keyframes": the ducked curve becomes the clip's volume keyframes; the rule waits, locked. */
+export function lockDuck(p: Project, id: string, keyframes: Keyframe[]): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (!c.audio.duck) return next;
+  c.audio.duck = { ...c.audio.duck, locked: true };
+  c.keyframes = { ...(c.keyframes ?? {}), volume: keyframes };
+  return next;
+}
+
+/** "Restore automatic": back to the rule; the locked volume keyframes go away. */
+export function unlockDuck(p: Project, id: string): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (!c.audio.duck) return next;
+  const { locked: _locked, ...rule } = c.audio.duck;
+  c.audio.duck = rule;
+  if (c.keyframes?.volume) {
+    const { volume: _v, ...rest } = c.keyframes;
+    if (Object.keys(rest).length) c.keyframes = rest;
+    else delete c.keyframes;
+  }
+  return next;
+}
+
+/** "Improve voice" of a clip (`undefined`: back to the original sound). */
+export function setClipVoice(p: Project, id: string, voice: Clip["audio"]["voice"]): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (voice) c.audio.voice = { ...voice };
+  else delete c.audio.voice;
+  return next;
+}
+
+/** Turns "remove background" (AI mask around the person) on or off for a video or image clip. */
+export function setClipCutout(p: Project, id: string, on: boolean): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (on) c.cutout = {};
+  else delete c.cutout;
+  return next;
+}
+
+/**
+ * Changes a video/audio clip's playback speed (0.5 = slow motion, 2 = twice
+ * as fast; 1 removes the field). The clip keeps its start and the same piece
+ * of the file (`in`/`out` in source time), so it gets longer or shorter on
+ * the timeline; keyframes stay on the same content. With `ripple` (default)
+ * the clips after it on the same track move by the difference, so nothing
+ * overlaps and no gap opens. Linked captions follow through syncLinked.
+ */
+export function setClipSpeed(p: Project, sources: Sources, id: string, speed: number, o: { ripple?: boolean } = {}): Project {
+  const c0 = findClip(p, id);
+  const asset = p.assets.find((a) => a.id === c0.asset);
+  if (!speedApplies(asset?.type)) throw new Error(t("edit.speedVideoOnly"));
+  const sp = Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(speed * 1000) / 1000));
+  const old = clipSpeed(c0);
+  if (Math.abs(sp - old) < 1e-9) return p;
+  const oldLen = lengthOf(c0, sources, p.assets);
+  const next = clone(p);
+  const c = findClip(next, id);
+  // A clip measured by `duration` keeps the same piece of the file too.
+  if (c.duration !== undefined) c.duration = round((c.duration * old) / sp);
+  if (sp === 1) delete c.speed;
+  else c.speed = sp;
+  // Keyframe times count from the clip start in timeline time: scale them with the clip.
+  if (c.keyframes) for (const list of Object.values(c.keyframes)) for (const k of list ?? []) k.t = round((k.t * old) / sp);
+  const newLen = lengthOf(c, sources, next.assets);
+  if (o.ripple !== false) {
+    const oldEnd = c0.start + oldLen - 1e-6;
+    const d = newLen - oldLen;
+    for (const x of next.clips) if (x.track === c.track && x.id !== id && x.start >= oldEnd) x.start = round(Math.max(0, x.start + d));
+  }
+  return next;
+}
+
+/**
+ * Sets one value of an animation clip's variables (`undefined` goes back to
+ * the composition's default); an empty map is removed.
+ */
+export function setClipVariable(p: Project, id: string, varId: string, value: string | number | boolean | undefined): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const vars = { ...(c.variables ?? {}) };
+  if (value === undefined) delete vars[varId];
+  else vars[varId] = value;
+  if (Object.keys(vars).length) c.variables = vars;
+  else delete c.variables;
+  return next;
+}
+
+// ---------------------------------------------------------------- tracks
+
+export function addTrack(p: Project, name?: string): { project: Project; trackId: string } {
+  const next = clone(p);
+  const id = nextId("v", next.tracks.map((tt) => tt.id));
+  next.tracks.push({ id, name: name ?? t("edit.trackN", { n: next.tracks.length + 1 }), hidden: false, muted: false, locked: false });
+  return { project: next, trackId: id };
+}
+
+/** Removes a track and every clip on it. */
+export function removeTrack(p: Project, id: string): Project {
+  const next = clone(p);
+  next.tracks = next.tracks.filter((tt) => tt.id !== id);
+  next.clips = next.clips.filter((c) => c.track !== id);
+  return next;
+}
+
+/** Moves a track up (+1 = drawn more on top) or down (-1). */
+export function moveTrack(p: Project, id: string, dir: 1 | -1): Project {
+  const next = clone(p);
+  const i = next.tracks.findIndex((tt) => tt.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= next.tracks.length) return p;
+  [next.tracks[i], next.tracks[j]] = [next.tracks[j], next.tracks[i]];
+  return next;
+}
+
+export function updateTrack(p: Project, id: string, patch: Partial<Track>): Project {
+  const next = clone(p);
+  const tt = next.tracks.find((tt) => tt.id === id);
+  if (!tt) throw new Error(t("edit.noTrackId", { id: id }));
+  Object.assign(tt, patch);
+  return next;
+}
+
+// ---------------------------------------------------------------- subtitles
+
+export function updateSubtitle(p: Project, index: number, patch: Partial<SubtitleItem>): Project {
+  const next = clone(p);
+  const it = next.subtitles.items[index];
+  if (!it) throw new Error(t("edit.noCaption", { index: index }));
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete (it as Record<string, unknown>)[k];
+    else (it as Record<string, unknown>)[k] = typeof v === "number" && (k === "start" || k === "end") ? snapFrame(v, next.format.fps) : v;
+  }
+  if (it.end <= it.start) it.end = round(it.start + 1 / next.format.fps);
+  return next;
+}
+
+/** Moves a subtitle keeping its length. */
+export function moveSubtitle(p: Project, index: number, start: number): Project {
+  const it = p.subtitles.items[index];
+  const len = it.end - it.start;
+  const s = snapFrame(Math.max(0, start), p.format.fps);
+  const d = s - it.start;
+  // Word timings (captions of a transcription) move with the text.
+  const words = it.words?.map((w) => ({ ...w, start: round(Math.max(0, w.start + d)), end: round(Math.max(0, w.end + d)) }));
+  return updateSubtitle(p, index, { start: s, end: s + len, ...(words ? { words } : {}) });
+}
+
+export function addSubtitle(p: Project, start: number, text = t("edit.newCaption"), duration = 2): { project: Project; index: number } {
+  const next = clone(p);
+  const fps = next.format.fps;
+  const s = snapFrame(Math.max(0, start), fps);
+  const item: SubtitleItem = { id: nextId("s", next.subtitles.items.map((i) => i.id ?? "")), start: s, end: snapFrame(s + duration, fps), text };
+  next.subtitles.items.push(item);
+  next.subtitles.items.sort((a, b) => a.start - b.start);
+  return { project: next, index: next.subtitles.items.indexOf(item) };
+}
+
+export function deleteSubtitle(p: Project, index: number): Project {
+  const next = clone(p);
+  next.subtitles.items.splice(index, 1);
+  return next;
+}
+
+// ---------------------------------------------------------------- snapping
+
+/** Times worth snapping to: 0, the playhead, every clip/subtitle edge (except `ignoreClip`'s own). */
+export function snapPoints(p: Project, sources: Sources, opts: { playhead?: number; ignoreClip?: string; ignoreSubtitle?: number } = {}): number[] {
+  const pts = new Set<number>([0]);
+  if (opts.playhead !== undefined) pts.add(opts.playhead);
+  for (const c of p.clips) {
+    if (c.id === opts.ignoreClip) continue;
+    const s = c.start;
+    pts.add(s);
+    try {
+      pts.add(round(s + lengthOf(c, sources, p.assets)));
+    } catch {
+      /* unknown length */
+    }
+  }
+  p.subtitles.items.forEach((it, i) => {
+    if (i === opts.ignoreSubtitle) return;
+    pts.add(it.start);
+    pts.add(it.end);
+  });
+  return [...pts].sort((a, b) => a - b);
+}
+
+/** Snaps t to the closest point within `tolerance` seconds; returns the point used (or null). */
+export function snapTo(tt: number, points: number[], tolerance: number): { t: number; snapped: number | null } {
+  let best: number | null = null;
+  for (const p of points) if (Math.abs(p - tt) <= tolerance && (best === null || Math.abs(p - tt) < Math.abs(best - tt))) best = p;
+  return best === null ? { t: tt, snapped: null } : { t: best, snapped: best };
+}
+
+// ---------------------------------------------------------------- linked captions
+
+/** Timeline length of a clip without the media info (Infinity when unknown). */
+function knownLength(c: Clip, assets: Asset[]): number {
+  try {
+    return clipDuration(c, undefined, speedOf(c, assets));
+  } catch {
+    return Infinity;
+  }
+}
+
+/**
+ * Keeps the captions linked to a clip (`SubtitleItem.clip`) in sync after an
+ * edit `before` → `after`, wherever the edit came from:
+ *
+ * - the clip moved, was trimmed or rippled: its captions follow its content
+ *   (the same source time stays under the same words);
+ * - the clip was split: captions after the cut go with the new piece;
+ * - part of the clip was cut away: captions there are cut too (words outside
+ *   are dropped), captions entirely outside go away; the clip was deleted:
+ *   its captions are deleted;
+ * - a linked caption was dragged (start and end moved by the same amount):
+ *   its clip and the other captions of the clip move along.
+ *
+ * Captions the edit itself changed in any other way are left as they are.
+ * Returns `after` untouched when there is nothing to do.
+ */
+export function syncLinked(before: Project, after: Project): Project {
+  if (before === after || !after.subtitles.items.some((it) => it.clip)) return after;
+  const eps = 1e-6;
+  const fps = after.format.fps;
+  const prevItems = new Map(before.subtitles.items.filter((it) => it.id).map((it) => [it.id!, it]));
+  const beforeClips = new Map(before.clips.map((c) => [c.id, c]));
+  let next: Project | null = null;
+  const work = () => (next ??= clone(after));
+
+  // A linked caption dragged on its own: move its clip (and so the others) along.
+  for (const it of after.subtitles.items) {
+    const old = it.id ? prevItems.get(it.id) : undefined;
+    if (!it.clip || !old || old.clip !== it.clip) continue;
+    const d = it.start - old.start;
+    if (Math.abs(d) < eps || Math.abs(it.end - old.end - d) > 1 / fps + eps || it.text !== old.text) continue;
+    const bc = beforeClips.get(it.clip);
+    const ac = after.clips.find((c) => c.id === it.clip);
+    if (!bc || !ac || Math.abs(ac.start - bc.start) > eps) continue;
+    const p = work();
+    const clip = p.clips.find((c) => c.id === it.clip)!;
+    clip.start = round(Math.max(0, clip.start + d));
+    for (const other of p.subtitles.items) {
+      if (other.clip !== it.clip || other.id === it.id) continue;
+      other.start = round(other.start + d);
+      other.end = round(other.end + d);
+      if (other.words) for (const w of other.words) ((w.start = round(w.start + d)), (w.end = round(w.end + d)));
+    }
+    // The clip moved through the caption: the caption itself is already in place.
+    return syncLinked(before, p);
+  }
+
+  const items: SubtitleItem[] = [];
+  let changed = false;
+  const afterClips = new Map(after.clips.map((c) => [c.id, c]));
+  /** Clips the edit made (pieces of a split, pasted copies), per file. */
+  const madeByAsset = new Map<string, Clip[]>();
+  for (const c of after.clips) {
+    if (beforeClips.has(c.id)) continue;
+    const list = madeByAsset.get(c.asset) ?? [];
+    list.push(c);
+    madeByAsset.set(c.asset, list);
+  }
+  for (const it0 of (next ?? after).subtitles.items) {
+    const old = it0.id ? prevItems.get(it0.id) : undefined;
+    const bc = it0.clip ? beforeClips.get(it0.clip) : undefined;
+    // Only captions the edit did not touch, linked to a clip that existed before.
+    if (!it0.clip || !bc || !old || old.start !== it0.start || old.end !== it0.end || old.text !== it0.text) {
+      items.push(it0);
+      continue;
+    }
+    // Timeline time in the old clip → source time → timeline time in the clip that plays it now.
+    const srcOf = (tt: number) => (tt - bc.start) * speedOf(bc, before.assets) + bc.in;
+    const candidates = [afterClips.get(bc.id), ...(madeByAsset.get(bc.asset) ?? [])].filter((c): c is Clip => !!c);
+    const homeOf = (src: number) => candidates.find((c) => src >= c.in - eps && src < c.in + knownLength(c, after.assets) * speedOf(c, after.assets) - eps);
+    // Words (or the whole caption) by the clip that now plays them; a caption across a cut is split.
+    const words = it0.words?.length ? it0.words : null;
+    const parts: { home: Clip; words: typeof it0.words; from: number; to: number }[] = [];
+    if (words) {
+      for (const w of words) {
+        const home = homeOf(srcOf((w.start + w.end) / 2));
+        if (!home) continue;
+        const last = parts[parts.length - 1];
+        if (last && last.home === home) {
+          last.words!.push(w);
+          last.to = w.end;
+        } else parts.push({ home, words: [w], from: w.start, to: w.end });
+      }
+      if (parts.length) {
+        parts[0].from = Math.min(parts[0].from, it0.start);
+        parts[parts.length - 1].to = Math.max(parts[parts.length - 1].to, it0.end);
+      }
+    } else {
+      const home = homeOf(srcOf((it0.start + it0.end) / 2));
+      if (home) parts.push({ home, words: undefined, from: it0.start, to: it0.end });
+    }
+    if (!parts.length) {
+      // Its piece of the clip is gone (deleted or trimmed away).
+      changed = true;
+      continue;
+    }
+    if (parts.length > 1 || words?.length !== parts[0].words?.length) changed = true;
+    parts.forEach((part, k) => {
+      const { home } = part;
+      const map = (tt: number) => round((srcOf(tt) - home.in) / speedOf(home, after.assets) + home.start);
+      const lo = home.start;
+      const hi = home.start + knownLength(home, after.assets);
+      const start = Math.max(lo, map(part.from));
+      const end = Math.min(hi, map(part.to));
+      // Nothing moves (most captions of a long video): keep the caption as it is, without copying it.
+      if (
+        k === 0 &&
+        parts.length === 1 &&
+        end - start >= 1 / fps - eps &&
+        start === it0.start &&
+        end === it0.end &&
+        home.id === it0.clip &&
+        (!part.words || (part.words.length === words!.length && part.words.every((w) => map(w.start) === w.start && map(w.end) === w.end)))
+      ) {
+        items.push(it0);
+        return;
+      }
+      const moved: SubtitleItem = { ...structuredClone(it0), start, end, clip: home.id };
+      if (part.words) {
+        moved.words = part.words.map((w) => ({ ...w, start: map(w.start), end: map(w.end) }));
+        if (part.words.length !== words!.length) moved.text = part.words.map((w) => w.text).join(" ");
+      }
+      if (k > 0) moved.id = nextId("s", [...(next ?? after).subtitles.items.map((x) => x.id ?? ""), ...items.map((x) => x.id ?? "")]);
+      if (moved.end - moved.start < 1 / fps - eps) {
+        changed = true;
+        return;
+      }
+      if (moved.start !== it0.start || moved.end !== it0.end || moved.clip !== it0.clip || moved.text !== it0.text) changed = true;
+      items.push(moved);
+    });
+  }
+  if (!changed) return next ?? after;
+  const p = work();
+  p.subtitles.items = items.sort((a, b) => a.start - b.start);
+  return p;
+}
+
+/** Unlinks the captions of these clips: from then on they move on their own. */
+export function unlinkCaptions(p: Project, clipIds: string[]): Project {
+  const ids = new Set(clipIds);
+  if (!p.subtitles.items.some((it) => it.clip && ids.has(it.clip))) return p;
+  const next = clone(p);
+  for (const it of next.subtitles.items) if (it.clip && ids.has(it.clip)) delete it.clip;
+  return next;
+}
+
+/** True when some caption is linked to the clip. */
+export function hasLinkedCaptions(p: Project, clipId: string): boolean {
+  return p.subtitles.items.some((it) => it.clip === clipId);
+}
+
+/** Sets the audio fade in/out of a clip (seconds; 0 removes it), kept within the clip. */
+export function setAudioFade(p: Project, sources: Sources, id: string, side: Side, seconds: number): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  let len = Infinity;
+  try {
+    len = lengthOf(c, sources, next.assets);
+  } catch {
+    /* unknown length */
+  }
+  const other = side === "in" ? (c.audio.fadeOut ?? 0) : (c.audio.fadeIn ?? 0);
+  const v = round(Math.max(0, Math.min(seconds, len - other, 60)));
+  const key = side === "in" ? "fadeIn" : "fadeOut";
+  if (v < 1 / next.format.fps) delete c.audio[key];
+  else c.audio[key] = snapFrame(v, next.format.fps);
+  return next;
+}
+
+/**
+ * Changes the output format (a preset aspect, or a custom size, which keeps
+ * `aspect` as the nearest preset for the defaults) keeping the
+ * layout: positions set by hand (clips, their x/y keyframes, the subtitles)
+ * move with the frame, in proportion, and the subtitle size follows the
+ * frame's short side. Clips without a position stay centered on their own.
+ */
+export function changeFormat(p: Project, aspect: Aspect, size?: { width: number; height: number }): Project {
+  const from = frameSize(p);
+  // A size given = custom (kept even if it matches the preset); none = the preset's size.
+  const next: Project = { ...p, format: { ...p.format, aspect, width: size ? Math.round(size.width) : undefined, height: size ? Math.round(size.height) : undefined } };
+  const to = frameSize(next);
+  if (to.width === from.width && to.height === from.height) return next;
+  const sx = to.width / from.width;
+  const sy = to.height / from.height;
+  const sm = Math.min(to.width, to.height) / Math.min(from.width, from.height);
+  const r = (v: number) => Math.round(v * 100) / 100;
+  const kf = (list: Keyframe[] | undefined, s: number) => list?.map((k) => ({ ...k, v: r(k.v * s) }));
+  next.clips = p.clips.map((c) => {
+    const tr = { ...c.transform };
+    if (tr.x !== undefined) tr.x = r(tr.x * sx);
+    if (tr.y !== undefined) tr.y = r(tr.y * sy);
+    const keyframes = c.keyframes ? { ...c.keyframes, x: kf(c.keyframes.x, sx), y: kf(c.keyframes.y, sy) } : undefined;
+    if (keyframes && !keyframes.x) delete keyframes.x;
+    if (keyframes && !keyframes.y) delete keyframes.y;
+    return { ...c, transform: tr, ...(keyframes ? { keyframes } : {}) };
+  });
+  const st = { ...p.subtitles.style };
+  if (st.x !== undefined) st.x = r(st.x * sx);
+  if (st.y !== undefined) st.y = r(st.y * sy);
+  if (st.maxWidth !== undefined) st.maxWidth = r(st.maxWidth * sx);
+  st.fontSize = r(st.fontSize * sm);
+  st.outlineWidth = r(st.outlineWidth * sm);
+  next.subtitles = { ...p.subtitles, style: st };
+  return next;
+}

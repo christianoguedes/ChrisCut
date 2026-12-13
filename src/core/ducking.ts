@@ -67,6 +67,39 @@ export function wordsToSpeech(words: { start: number; end: number; type: string 
   );
 }
 
+/*
+ * Lists of spans in order (starts and ends both going up, none ending before
+ * it starts): what `mergeSpans` gives, and so every list the ducking works
+ * with. Lookups in such a list can start by bisection instead of at the top.
+ * Checked once per list (kept by the list itself: span lists are made and
+ * handed out, never edited in place); any other list takes the plain loop.
+ */
+const orderedLists = new WeakMap<Span[], boolean>();
+function ordered(spans: Span[]): boolean {
+  let ok = orderedLists.get(spans);
+  if (ok === undefined) {
+    ok = true;
+    for (let i = 0; i < spans.length && ok; i++) {
+      const [a, b] = spans[i]!;
+      if (!(a <= b) || (i > 0 && !(spans[i - 1]![0] <= a && spans[i - 1]![1] <= b))) ok = false;
+    }
+    orderedLists.set(spans, ok);
+  }
+  return ok;
+}
+
+/** First index of an ordered list whose span passes `test` (false, then true along the list); its length when none does. */
+function firstSpan(spans: Span[], test: (s: Span) => boolean): number {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (test(spans[mid]!)) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
 /** Clips whose sound counts as speech for the ducking. */
 export function speaks(c: ResolvedClip): boolean {
   return c.audible && !c.clip.audio.muted && !c.clip.audio.duck && !!c.source.hasAudio && !c.source.sounds && (c.source.kind === "video" || c.source.kind === "audio");
@@ -84,7 +117,12 @@ export function speechOnTimeline(clips: ResolvedClip[], speech: (assetId: string
     if (!s?.length) continue;
     const from = c.srcIn;
     const to = c.srcIn + c.duration * c.speed;
-    for (const [a, b] of s) {
+    // A clip plays a small part of its file: start at the first span that ends inside it and stop at the first
+    // that starts after it (the ones before and after give nothing: `y > x` fails for them).
+    const sorted = ordered(s);
+    for (let i = sorted ? firstSpan(s, (sp) => sp[1] > from) : 0; i < s.length; i++) {
+      const [a, b] = s[i]!;
+      if (sorted && a >= to) break;
       const x = Math.max(a, from);
       const y = Math.min(b, to);
       if (y > x) out.push([c.start + (x - from) / c.speed, c.start + (y - from) / c.speed]);
@@ -104,7 +142,13 @@ export const duckFloor = (s: DuckSettings) => Math.pow(10, -s.amount / 20);
 /** 0 (no speech) to 1 (fully down) at timeline time t. */
 export function duckDepthAt(spans: Span[], t: number, s: DuckSettings): number {
   let e = 0;
-  for (const [a, b] of spans) {
+  // Asked for hundreds of points per clip (the timeline's gain line) and on every frame: skip the stretches
+  // already over at `t`. Their `fall` below is <= 0, so they add nothing, and in an ordered list none of them
+  // can stop the loop early (they start before `t`). The numbers that come out are the same.
+  const release = s.release > 0;
+  const i0 = t === t && s.lead >= 0 && ordered(spans) ? firstSpan(spans, release ? (sp) => sp[1] + s.release - t > 0 : (sp) => t <= sp[1]) : 0;
+  for (let i = i0; i < spans.length; i++) {
+    const [a, b] = spans[i]!;
     if (t < a - s.lead) break;
     const rise = s.lead > 0 ? (t - (a - s.lead)) / s.lead : t >= a ? 1 : 0;
     const fall = s.release > 0 ? (b + s.release - t) / s.release : t <= b ? 1 : 0;
@@ -170,8 +214,44 @@ export interface ClipDuck {
   settings: DuckSettings;
 }
 
-/** The curve of every clip with `audio.duck` (by clip id), from the speech of the files (source seconds, by asset id). */
+/** What the last plan was worked out from: see `duckPlan`. */
+let lastPlan: { clips: ResolvedClip[]; speech: Record<string, Span[]> | undefined; key: unknown[]; plan: Map<string, ClipDuck> } | null = null;
+
+/**
+ * The curve of every clip with `audio.duck` (by clip id), from the speech of the files (source seconds, by asset id).
+ *
+ * The last plan is kept and given again (the same map) while what it depends
+ * on is the same: which clips are ducked and their settings, where the
+ * speaking clips play (start, source in, length, speed) and the speech of
+ * their files. So the preview, the timeline's gain line and the inspector
+ * share one plan, and a drag that moves no speaking clip (a new resolved
+ * timeline on every pointer move) does not work it out again. Read-only for
+ * whoever gets it.
+ */
 export function duckPlan(clips: ResolvedClip[], speech: Record<string, Span[]> | undefined): Map<string, ClipDuck> {
+  if (lastPlan && lastPlan.clips === clips && lastPlan.speech === speech) return lastPlan.plan;
+  // Everything `duckPlanNow` reads, in order.
+  const key: unknown[] = [];
+  let any = false;
+  for (const c of clips) {
+    if (ducking(c.clip)) {
+      const d = c.clip.audio.duck!;
+      key.push("duck", c.clip.id, d.amount, d.lead, d.release, d.gap);
+      any = true;
+    }
+    if (speaks(c)) key.push("speech", speech?.[c.asset.id], c.srcIn, c.duration, c.speed, c.start);
+  }
+  if (!any) return new Map();
+  const old = lastPlan?.key;
+  if (old && old.length === key.length && key.every((v, i) => Object.is(v, old[i]))) {
+    lastPlan = { ...lastPlan!, clips, speech };
+    return lastPlan.plan;
+  }
+  lastPlan = { clips, speech, key, plan: duckPlanNow(clips, speech) };
+  return lastPlan.plan;
+}
+
+function duckPlanNow(clips: ResolvedClip[], speech: Record<string, Span[]> | undefined): Map<string, ClipDuck> {
   const out = new Map<string, ClipDuck>();
   const ducked = clips.filter((c) => ducking(c.clip));
   if (!ducked.length) return out;
