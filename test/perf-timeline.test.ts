@@ -173,7 +173,14 @@ describe("what the timeline holds", () => {
     expect(await zoomNow()).toBe(PPS);
     const v = await view();
     expect(v.width).toBeGreaterThan(700);
-    const d = await dom();
+    // Waveforms arrive two at a time after the page opens and add their elements: count once they are all in.
+    let d = await dom();
+    for (let same = 0; same < 3; ) {
+      await page.waitForTimeout(150);
+      const next = await dom();
+      same = next.nodes === d.nodes ? same + 1 : 0;
+      d = next;
+    }
     const p = await project();
     expect(p.clips.length).toBe(516);
     expect(p.subtitles.items.length).toBe(675);
