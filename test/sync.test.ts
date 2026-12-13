@@ -118,7 +118,8 @@ describe("project file → editor (an agent edits the file)", () => {
     expect(await page.locator("#library").isHidden()).toBe(false);
     expect(await page.locator("#inspector .insp-name").evaluate((e: HTMLInputElement) => e.value || e.placeholder)).toContain("selo");
     // The ruler at 120 px/s: 1 s apart = 120 px.
-    const x = await page.locator(".tl-playhead").evaluate((e) => parseFloat((e as HTMLElement).style.left));
+    // The playhead is moved with a transform (no layout of the lanes on every playing frame).
+    const x = await page.locator(".tl-playhead").evaluate((e) => new DOMMatrix(getComputedStyle(e).transform).m41);
     expect(x).toBeCloseTo(1.75 * 120, 0);
   });
 

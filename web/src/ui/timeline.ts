@@ -17,19 +17,38 @@
  *    end of a clip to put a 1 s dissolve there (Esc cancels)
  *  - click a track header to make it the active track; double click its name to rename
  * Snapping (magnet) to 0, playhead, clip and subtitle edges; Alt disables it while dragging.
+ *
+ * Drawing. `render()` is called on every change of the store, so it does only
+ * what the change asks for:
+ *  - the DOM holds what the lanes show now plus a margin (`window`), never the
+ *    whole project: scrolling and zooming fill in what comes into view. Blocks
+ *    too narrow to tell apart are drawn bare, and of several on the same
+ *    pixels only the top one. Everything that asks "what is at this point"
+ *    (timeAt, laneAt, the drop targets) is worked out from the project and
+ *    from sizes measured once per layout, not from the elements;
+ *  - each block is kept with the clip / caption object it was drawn from. The
+ *    store keeps the objects of what did not change, so a change is found by
+ *    comparing them (`===`) and only those blocks are touched: position
+ *    through style, inner parts (name, sound wave, gain line…) when what
+ *    they show changed, selection through classes;
+ *  - a full rebuild ("timeline.render") happens only on the first draw, a
+ *    zoom change, a lane height change or when the tracks come, go or change
+ *    order. Everything else is "timeline.patch", one per block touched.
  */
 import { htmlInCanvasForm } from "../engine/live-layer.js";
-import { waveformElement } from "./waveform.js";
+import { pruneWaveforms, waveData, waveKey, waveSvg, type Wave } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
   trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
+  assetIndex, clipIndex, linkedClipIds,
 } from "../../../src/core/edit.js";
 import { openMenu } from "./menu.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import { duckGainAt, ducking, duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
-import { isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
+import { perfCount } from "../perf.js";
+import { isAnimationAsset, type Asset, type Clip, type Project, type SubtitleItem, type Track } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
@@ -61,14 +80,88 @@ const EDGE_PX = 7;
 const SNAP_PX = 8;
 const TAIL_S = 10; // empty space after the end, so clips can be dragged further
 const LANE_HEIGHTS = [34, 56, 88];
+/** A block narrower than this (px) is drawn bare: its two edge grips alone would cover it, and no name or wave fits. */
+const TINY_PX = 8;
+/** No block is drawn narrower than this (px): bare blocks of a lane that start on the same stretch of it are one block. */
+const MIN_PX = 4;
+/** The drawn window moves in steps of this many px and keeps at least one step of margin on each side of the view. */
+const WIN_STEP = 256;
 
 type Drag =
-  | { kind: "clip"; id: string; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; len: number }
-  | { kind: "sub"; index: number; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; end0: number }
+  | { kind: "clip"; id: string; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; len: number; snap?: SnapMemo }
+  | { kind: "sub"; index: number; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; end0: number; snap?: SnapMemo }
   | { kind: "trans"; clipId: string; side: Side; base: Project; anchor: number; dissolve: boolean }
   | { kind: "fade"; clipId: string; side: Side; base: Project; anchor: number }
   | { kind: "group"; base: Project; x0: number; t0: number }
   | { kind: "scrub" };
+
+/** The snap points of a drag: the same for every move while the playhead stays where it is. */
+type SnapMemo = { playhead: number; points: number[] };
+
+/** A lane and the blocks in it, in the order they are in the DOM. */
+interface LaneRec {
+  el: HTMLElement;
+  cls: string;
+  order: HTMLElement[];
+}
+
+/** What the sound part of a clip (wave, gain line, fades) was drawn from. */
+interface SoundKey {
+  audio: Clip["audio"];
+  volume: unknown;
+  srcIn: number;
+  len: number;
+  speed: number;
+  duck: ClipDuck | undefined;
+  start: number;
+  wave: Wave | null | undefined;
+  from: number;
+  to: number;
+}
+
+/** A clip's block and what each of its parts was drawn from (compared on the next draw). */
+interface ClipRec {
+  el: HTMLDivElement;
+  stamp: number;
+  lane: string;
+  c: Clip | null;
+  asset: Asset | undefined;
+  media: string;
+  linked: boolean;
+  len: number;
+  tiny: boolean;
+  cls: string;
+  title: string;
+  left: number;
+  width: number;
+  hasSound: boolean;
+  speed: number;
+  labelKey: string;
+  label: HTMLElement | null;
+  edgeL: HTMLElement | null;
+  edgeR: HTMLElement | null;
+  sound: SoundKey | null;
+  soundEls: Element[];
+  muteKey: string;
+  mute: HTMLElement | null;
+  kfClip: Clip | null;
+  kfs: HTMLElement[];
+}
+
+interface SubRec {
+  el: HTMLDivElement;
+  stamp: number;
+  item: SubtitleItem | null;
+  cls: string;
+  tiny: boolean;
+  label: HTMLElement | null;
+}
+
+interface TransRec {
+  el: HTMLDivElement;
+  stamp: number;
+  key: string;
+}
 
 /** Zoom bar drag: move the thumb, or one of its ends (zoom keeping the other end). */
 type BarDrag = { mode: "move" | "l" | "r"; x0: number; t0: number; t1: number; span: number };
@@ -107,6 +200,49 @@ export class TimelineView {
   /** Track whose name is being edited inline (double click on the name). */
   private renaming: { id: string; value: string; focus: boolean } | null = null;
 
+  // What is drawn now (see "Drawing" at the top of the file).
+  private drawn: { pps: number; laneH: number; tracks: Track[]; trackIds: string; lo: number; hi: number } | null = null;
+  private lanes = new Map<string, LaneRec>();
+  private subsLane: LaneRec | null = null;
+  private clipRecs = new Map<string, ClipRec>();
+  private subRecs = new Map<number, SubRec>();
+  private transRecs = new Map<string, TransRec>();
+  private rulerEl = div("tl-ruler");
+  private ticks: HTMLElement[] = [];
+  private ticksKey = "";
+  private marksEl: HTMLElement | null = null;
+  private marksKey = "";
+  private endEl = div("tl-end");
+  private endAt = -1;
+  private headsFor: { tracks: Track[]; hidden: boolean; active: string | null; renaming: string | null } | null = null;
+  private toolbarKey = "";
+  private stamp = 0;
+  /** A full rebuild is counted once, not once per block. */
+  private quiet = false;
+  private wavesFor: { assets: Asset[]; media: unknown } | null = null;
+  private waveFrame = 0;
+  private durationFor: { clips: Clip[]; items: SubtitleItem[]; own: number | undefined; media: unknown; value: number } | null = null;
+
+  // Sizes and positions, measured when the layout changes (ResizeObserver, scroll events) instead
+  // of read on every pointer move, wheel event or playing frame (a read after a change of the
+  // DOM makes the browser lay everything out again, there and then).
+  /** Width and height of the lanes' viewport, and width of the zoom bar. */
+  private viewW = 0;
+  private viewH = 0;
+  private zbW = 0;
+  /** Scroll position of the lanes. */
+  private sl = 0;
+  private st = 0;
+  private contentW = 0;
+  /** Where the lanes' viewport is on the page. */
+  private viewAt: { left: number; top: number } | null = null;
+  /** Top and bottom of each lane inside the content. */
+  private laneBoxes: { id: string; top: number; bottom: number }[] | null = null;
+  private headX = NaN;
+  private cursor = "";
+  /** Ctrl+wheel steps waiting for the next frame (a burst of wheel events is one zoom). */
+  private wheelZoom: { factor: number; anchor: number } | null = null;
+
   constructor(host: HTMLElement, private readonly store: EditorStore, private readonly env: TimelineEnv) {
     const body = div("tl-body");
     this.scroll.appendChild(this.content);
@@ -143,10 +279,17 @@ export class TimelineView {
       },
       { passive: false },
     );
+    // Scroll events come once per frame, before it is drawn: what scrolled into view is filled in here.
     this.scroll.addEventListener("scroll", () => {
-      this.heads.scrollTop = this.scroll.scrollTop;
+      this.st = this.scroll.scrollTop;
+      this.heads.scrollTop = this.st;
+      this.sl = this.scroll.scrollLeft;
       this.updateZoomBar();
+      this.fillWindow();
     });
+    const moved = () => (this.viewAt = null);
+    window.addEventListener("resize", moved);
+    this.content.addEventListener("pointerenter", moved);
     this.content.addEventListener("dragover", (e) => {
       if (e.dataTransfer?.types.includes("application/x-chris-asset") || e.dataTransfer?.types.includes("application/x-chris-recurso")) {
         e.preventDefault();
@@ -160,27 +303,44 @@ export class TimelineView {
         this.store.cancel();
       }
     });
-    new ResizeObserver(() => this.render()).observe(this.scroll);
+    const sizes = new ResizeObserver(() => {
+      this.measure();
+      this.render();
+    });
+    sizes.observe(this.scroll);
+    sizes.observe(this.zbTrack);
   }
 
   // ------------------------------------------------------------ public
 
-  render(): void {
+  /**
+   * Brings the timeline up to date with the store: called on every change, it
+   * touches only what changed (see "Drawing" at the top of the file).
+   * `scrollTo`: the scroll position (px) the lanes go to with this draw.
+   */
+  render(scrollTo?: number): void {
     const p = this.store.project;
     if (!p) return;
-    this.root.style.setProperty("--lane-h", `${this.laneH}px`);
+    if (!this.viewW) this.measure();
     const duration = this.duration();
     if (this.pps <= 0) this.fit();
-    const width = (duration + TAIL_S) * this.pps;
-    this.content.style.width = `${Math.max(width, this.scroll.clientWidth)}px`;
-    this.content.replaceChildren(this.ruler(duration), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.playhead, this.guide);
-    this.heads.replaceChildren(...this.headRows(p));
-    if (this.renaming?.focus) {
-      this.renaming.focus = false;
-      const input = this.heads.querySelector<HTMLInputElement>("input.rename");
-      input?.focus();
-      input?.select();
+    this.updateActiveTrack(p);
+    const d = this.drawn;
+    const trackIds = d && d.tracks === p.tracks ? d.trackIds : p.tracks.map((tr) => tr.id).join("\n");
+    const full = !d || d.pps !== this.pps || d.laneH !== this.laneH || d.trackIds !== trackIds;
+    const contentW = Math.max((duration + TAIL_S) * this.pps, this.viewW);
+    if (contentW !== this.contentW) {
+      this.contentW = contentW;
+      this.content.style.width = `${contentW}px`;
     }
+    // Where the lanes will be: the window is drawn for that place, then they are scrolled to it.
+    if (scrollTo !== undefined) this.sl = Math.min(Math.max(0, scrollTo), Math.max(0, contentW - this.viewW));
+    if (full) this.rebuild(p, trackIds);
+    this.quiet = full;
+    this.fill(p, duration);
+    this.quiet = false;
+    this.drawHeads(p);
+    if (scrollTo !== undefined) this.scrollTo(scrollTo);
     this.setTime(this.env.time());
     this.updateToolbar();
     this.updateZoomBar();
@@ -188,25 +348,25 @@ export class TimelineView {
 
   setTime(tt: number, follow = false): void {
     const x = tt * this.pps;
-    this.playhead.style.left = `${x}px`;
-    if (follow) {
-      const { scrollLeft, clientWidth } = this.scroll;
-      if (x > scrollLeft + clientWidth - 40 || x < scrollLeft) this.scroll.scrollLeft = Math.max(0, x - 80);
+    if (x !== this.headX) {
+      this.headX = x;
+      // A transform: the playhead moves on every playing frame without a new layout of the lanes.
+      this.playhead.style.transform = `translateX(${x}px)`;
     }
+    if (follow && (x > this.sl + this.viewW - 40 || x < this.sl)) this.scrollTo(Math.max(0, x - 80));
   }
 
   fit(): void {
-    const w = Math.max(200, this.scroll.clientWidth - 24);
+    const w = Math.max(200, this.viewW - 24);
     this.pps = w / Math.max(1, this.duration());
   }
 
   zoom(factor: number, anchorX?: number): void {
-    const anchor = anchorX ?? this.scroll.clientWidth / 2;
-    const tAtAnchor = (this.scroll.scrollLeft + anchor) / this.pps;
+    const anchor = anchorX ?? this.viewW / 2;
+    const tAtAnchor = (this.sl + anchor) / this.pps;
     this.pps = Math.min(2000, Math.max(2, this.pps * factor));
     this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
-    this.render();
-    this.scroll.scrollLeft = tAtAnchor * this.pps - anchor;
+    this.render(tAtAnchor * this.pps - anchor);
   }
 
   /** Split / delete / duplicate the selection (also used by keyboard shortcuts). */
@@ -471,24 +631,21 @@ export class TimelineView {
   zoomFit(): void {
     this.pps = 0;
     this.store.setView({ zoom: undefined });
-    this.render();
-    this.scroll.scrollLeft = 0;
+    this.render(0);
   }
 
   /** Visible time range of the lanes (s), as the zoom bar shows it. */
   visibleRange(): { start: number; end: number } {
     const pps = this.pps || 1;
-    return { start: this.scroll.scrollLeft / pps, end: (this.scroll.scrollLeft + this.scroll.clientWidth) / pps };
+    return { start: this.sl / pps, end: (this.sl + this.viewW) / pps };
   }
 
   /** Shows exactly [start, end] (s): zoom to fit that range, then scroll to it. */
   showRange(start: number, end: number): void {
-    const cw = Math.max(1, this.scroll.clientWidth);
+    const cw = Math.max(1, this.viewW);
     this.pps = Math.min(2000, Math.max(2, cw / Math.max(1e-3, end - start)));
     this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
-    this.render();
-    this.scroll.scrollLeft = start * this.pps;
-    this.updateZoomBar();
+    this.render(start * this.pps);
   }
 
   duplicateSelected(): void {
@@ -516,16 +673,22 @@ export class TimelineView {
 
   private duration(): number {
     const p = this.store.project;
+    const media = this.store.media;
+    const m = this.durationFor;
+    // Asked on every draw, scroll and zoom bar update: worked out again only when what it reads changed.
+    if (m && m.clips === p.clips && m.items === p.subtitles.items && m.own === p.duration && m.media === media) return m.value;
     let end = p.duration ?? 0;
     for (const c of p.clips) {
       try {
-        end = Math.max(end, c.start + lengthOf(c, this.store.media, p.assets));
+        end = Math.max(end, c.start + lengthOf(c, media, p.assets));
       } catch {
         /* asset without media info yet */
       }
     }
     for (const s of p.subtitles.items) end = Math.max(end, s.end);
-    return Math.max(end, 1);
+    const value = Math.max(end, 1);
+    this.durationFor = { clips: p.clips, items: p.subtitles.items, own: p.duration, media, value };
+    return value;
   }
 
   private buildToolbar(): void {
@@ -580,6 +743,9 @@ export class TimelineView {
 
   private updateToolbar(): void {
     const s = this.store.selection;
+    const key = `${s?.kind}|${this.magnet}|${this.tool}`;
+    if (key === this.toolbarKey) return;
+    this.toolbarKey = key;
     for (const b of this.toolbar.querySelectorAll<HTMLButtonElement>(".needs-clip")) b.disabled = s?.kind !== "clip";
     for (const b of this.toolbar.querySelectorAll<HTMLButtonElement>(".needs-sel")) b.disabled = !s || s.kind === "subtitles";
     this.toolbar.querySelector(".magnet")?.classList.toggle("on", this.magnet);
@@ -587,161 +753,527 @@ export class TimelineView {
     this.toolbar.querySelector(".tool-razor")?.classList.toggle("on", this.tool === "razor");
   }
 
-  private ruler(duration: number): HTMLElement {
-    const r = div("tl-ruler");
+  // ---- sizes and the drawn window
+
+  /** Reads the sizes everything else is worked out from (after a resize, or before the first draw). */
+  private measure(): void {
+    this.viewW = this.scroll.clientWidth;
+    this.viewH = this.scroll.clientHeight;
+    this.zbW = this.zbTrack.clientWidth;
+    this.sl = this.scroll.scrollLeft;
+    this.st = this.scroll.scrollTop;
+    this.viewAt = null;
+  }
+
+  /** Where the lanes' viewport is on the page (measured once, until something may have moved it). */
+  private view(): { left: number; top: number } {
+    if (!this.viewAt) {
+      const r = this.scroll.getBoundingClientRect();
+      this.viewAt = { left: r.left, top: r.top };
+    }
+    return this.viewAt;
+  }
+
+  /** The stretch of the content (px) that is drawn: the view and a margin, in steps (so most scrolling changes nothing). */
+  private windowPx(): [number, number] {
+    return [Math.floor(this.sl / WIN_STEP) * WIN_STEP - WIN_STEP, Math.ceil((this.sl + this.viewW) / WIN_STEP) * WIN_STEP + WIN_STEP];
+  }
+
+  /** After scrolling: draws what came into the window and drops what left it. */
+  private fillWindow(): void {
+    const d = this.drawn;
+    const p = this.store.project;
+    if (!d || !p) return;
+    const [lo, hi] = this.windowPx();
+    if (lo !== d.lo || hi !== d.hi) this.fill(p, this.duration());
+  }
+
+  /** Scrolls the lanes to `x` px (the browser keeps it inside the content) and draws what shows there. */
+  private scrollTo(x: number): void {
+    this.scroll.scrollLeft = x;
+    this.sl = this.scroll.scrollLeft;
+    this.updateZoomBar();
+    this.fillWindow();
+  }
+
+  /** One block touched outside a full rebuild. */
+  private patched(): void {
+    if (!this.quiet) perfCount("timeline.patch");
+  }
+
+  // ---- full rebuild
+
+  private laneClass(track: Track): string {
+    return `tl-lane${track.locked ? " locked" : ""}${track.hidden ? " off" : ""}${track.id === this.activeTrack ? " active" : ""}`;
+  }
+
+  /** Starts over: the ruler and the empty lanes. `fill` then draws the blocks of the window. */
+  private rebuild(p: Project, trackIds: string): void {
+    perfCount("timeline.render");
+    this.root.style.setProperty("--lane-h", `${this.laneH}px`);
+    this.clipRecs.clear();
+    this.subRecs.clear();
+    this.transRecs.clear();
+    this.lanes.clear();
+    this.rulerEl = div("tl-ruler");
+    this.ticks = [];
+    this.ticksKey = "";
+    this.marksEl = null;
+    this.marksKey = "";
+    this.endEl = div("tl-end");
+    this.endEl.title = t("timeline.videoEnd");
+    this.endAt = -1;
+    this.rulerEl.appendChild(this.endEl);
+    const subs = div("tl-lane tl-lane-subs");
+    subs.dataset.lane = "subs";
+    this.subsLane = { el: subs, cls: subs.className, order: [] };
+    const lanes: HTMLElement[] = [];
+    for (let i = p.tracks.length - 1; i >= 0; i--) {
+      const track = p.tracks[i]!;
+      const cls = this.laneClass(track);
+      const el = div(cls);
+      el.dataset.lane = track.id;
+      this.lanes.set(track.id, { el, cls, order: [] });
+      lanes.push(el);
+    }
+    this.content.replaceChildren(this.rulerEl, subs, ...lanes, this.dropLane(), this.playhead, this.guide);
+    this.drawn = { pps: this.pps, laneH: this.laneH, tracks: p.tracks, trackIds, lo: NaN, hi: NaN };
+    this.laneBoxes = null;
+  }
+
+  // ---- drawing what changed
+
+  /** Brings the ruler, the lanes and the blocks of the window in line with the project. */
+  private fill(p: Project, duration: number): void {
+    const d = this.drawn!;
+    const [lo, hi] = this.windowPx();
+    d.lo = lo;
+    d.hi = hi;
+    d.tracks = p.tracks;
+    for (const track of p.tracks) {
+      const lane = this.lanes.get(track.id);
+      const cls = this.laneClass(track);
+      if (!lane || lane.cls === cls) continue;
+      lane.cls = lane.el.className = cls;
+      this.patched();
+    }
+    this.drawRuler(duration, lo, hi);
+    const stamp = ++this.stamp;
+    this.fillSubs(p, lo, hi, stamp);
+    this.fillClips(p, lo, hi, stamp);
+    this.pruneWaves(p);
+  }
+
+  private drawRuler(duration: number, lo: number, hi: number): void {
     const minPx = 70;
     const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * this.pps >= minPx) ?? 600;
-    for (let tt = 0; tt <= duration + TAIL_S; tt += step) {
-      const tick = div("tl-tick");
-      tick.style.left = `${tt * this.pps}px`;
-      tick.textContent = fmtRuler(tt, step);
-      r.appendChild(tick);
+    // Only the ticks of the window.
+    const first = Math.max(0, Math.floor(lo / this.pps / step));
+    const last = Math.min(Math.floor((duration + TAIL_S) / step + 1e-9), Math.floor(hi / this.pps / step));
+    const key = `${step}|${first}|${last}`;
+    if (key !== this.ticksKey) {
+      this.ticksKey = key;
+      for (const tick of this.ticks) tick.remove();
+      this.ticks = [];
+      for (let i = first; i <= last; i++) {
+        const tt = i * step;
+        const tick = div("tl-tick");
+        tick.style.left = `${tt * this.pps}px`;
+        tick.textContent = fmtRuler(tt, step);
+        this.ticks.push(tick);
+      }
+      this.rulerEl.prepend(...this.ticks);
+      this.patched();
     }
     const m = this.env.marks();
-    if (m.in !== undefined || m.out !== undefined) {
-      const range = div("tl-marks");
-      place(range, m.in ?? 0, m.out ?? duration, this.pps);
-      range.title = t("timeline.range");
-      r.appendChild(range);
+    const marksKey = m.in !== undefined || m.out !== undefined ? `${m.in ?? 0}|${m.out ?? duration}` : "";
+    if (marksKey !== this.marksKey) {
+      this.marksKey = marksKey;
+      if (!marksKey) {
+        this.marksEl?.remove();
+        this.marksEl = null;
+      } else {
+        if (!this.marksEl) {
+          this.marksEl = div("tl-marks");
+          this.marksEl.title = t("timeline.range");
+          this.rulerEl.insertBefore(this.marksEl, this.endEl);
+        }
+        place(this.marksEl, m.in ?? 0, m.out ?? duration, this.pps);
+      }
+      this.patched();
     }
-    const end = div("tl-end");
-    end.style.left = `${duration * this.pps}px`;
-    end.title = t("timeline.videoEnd");
-    r.appendChild(end);
-    return r;
+    if (duration !== this.endAt) {
+      this.endAt = duration;
+      this.endEl.style.left = `${duration * this.pps}px`;
+    }
   }
 
-  private subtitleLane(p: Project): HTMLElement {
-    const lane = div("tl-lane tl-lane-subs");
-    lane.dataset.lane = "subs";
-    const sel = this.store.selection;
-    p.subtitles.items.forEach((s, i) => {
-      const b = div(`tl-clip tl-sub${(sel?.kind === "subtitle" && sel.index === i) || this.groupSubs.has(i) ? " sel" : ""}${s.clip && sel?.kind === "clip" && sel.id === s.clip ? " sel-linked" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
-      b.dataset.sub = String(i);
-      place(b, s.start, s.end, this.pps);
-      b.title = t("timeline.captionTip", { text: s.text, from: fmtRuler(s.start, 0.1), to: fmtRuler(s.end, 0.1) });
-      b.append(div("tl-edge l"), text(s.text.replace(/\n/g, " ")), div("tl-edge r"));
-      lane.appendChild(b);
-    });
-    return lane;
+  /** Puts the blocks of a lane in the order `want` (they are stacked in that order); most draws change nothing. */
+  private setOrder(lane: LaneRec, want: HTMLElement[]): void {
+    const had = lane.order;
+    lane.order = want;
+    if (had.length === want.length && want.every((el, i) => el === had[i])) return;
+    let cur = lane.el.firstElementChild;
+    for (const el of want) {
+      if (el === cur) cur = cur.nextElementSibling;
+      else lane.el.insertBefore(el, cur);
+    }
   }
 
-  private trackLanes(p: Project): HTMLElement[] {
+  /**
+   * True when a bare block starting at `left` px would sit on one already
+   * drawn in its lane (blocks are visited from the top one down, so the one
+   * kept is the one that shows).
+   */
+  private covered(taken: Map<string, Set<number>>, lane: string, left: number): boolean {
+    let set = taken.get(lane);
+    if (!set) taken.set(lane, (set = new Set()));
+    const slot = Math.floor(left / MIN_PX);
+    if (set.has(slot)) return true;
+    set.add(slot);
+    return false;
+  }
+
+  private fillSubs(p: Project, lo: number, hi: number, stamp: number): void {
+    const lane = this.subsLane!;
+    const pps = this.pps;
     const sel = this.store.selection;
-    this.updateActiveTrack(p);
-    const out: HTMLElement[] = [];
-    for (let i = p.tracks.length - 1; i >= 0; i--) {
-      const track = p.tracks[i];
-      const lane = div(`tl-lane${track.locked ? " locked" : ""}${track.hidden ? " off" : ""}${track.id === this.activeTrack ? " active" : ""}`);
-      lane.dataset.lane = track.id;
-      for (const c of p.clips.filter((c) => c.track === track.id)) {
-        const asset = p.assets.find((a) => a.id === c.asset);
-        const hf = this.store.media[c.asset]?.hyperframes;
-        const kind = isAnimationAsset(asset) ? "hyperframes" : (this.store.media[c.asset]?.kind ?? asset?.type ?? "video");
-        let len = 0;
-        try {
-          len = lengthOf(c, this.store.media, p.assets);
-        } catch {
-          len = 1;
-        }
-        const b = div(
-          `tl-clip tl-${kind}${c.chromaKey?.enabled ? " tl-chroma" : ""}${(sel?.kind === "clip" && sel.id === c.id) || this.groupClips.has(c.id) ? " sel" : ""}${sel?.kind === "subtitle" && p.subtitles.items[sel.index]?.clip === c.id ? " sel-linked" : ""}${!this.store.media[c.asset] ? " missing" : ""}`,
-        );
-        b.dataset.clip = c.id;
-        place(b, c.start, c.start + len, this.pps);
-        // With the live engine an animation shows at once: its render (when idle) is only for the export.
-        const live = !!hf && hf.status !== "error" && liveSupported();
-        const hfNote = live
-          ? ""
-          : hf?.status === "rendering"
-            ? t("timeline.hfRendering")
-            : hf?.status === "pending"
-              ? t("timeline.hfPending")
-              : hf?.status === "error"
-                ? t("timeline.hfError")
-                : "";
-        if (hf && hf.status !== "ready" && !live) b.classList.add(`tl-hf-${hf.status === "pending" ? "rendering" : hf.status}`);
-        const liveNote = live ? (hf!.status === "ready" ? t("timeline.liveReady") : hf!.status === "rendering" ? t("timeline.liveRendering") : t("timeline.liveIdle")) : "";
-        b.title = `${c.name ?? asset?.name ?? c.asset}  (${c.id})${hf ? t("timeline.hfNote") : ""}${hf?.error ? `\n${hf.error}` : hfNote}${liveNote}\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
-        const m = this.store.media[c.asset];
-        const sound = !!m?.hasAudio && kind !== "image";
-        if (sound) {
-          const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
-          // The wave covers the source seconds the clip plays (len × speed), squeezed or stretched to its width.
-          const wave = waveformElement(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len * speedOf(c, p.assets), len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
-          if (wave) b.appendChild(wave);
-          b.append(...this.soundOverlay(c, len, waveH));
-          if (c.audio.muted) b.classList.add("muted");
-        }
-        const label = text(`${c.name ?? asset?.name ?? c.asset}${hfNote}`);
+    const selIndex = sel?.kind === "subtitle" ? sel.index : -1;
+    const selClip = sel?.kind === "clip" ? sel.id : null;
+    const off = p.subtitles.hidden ? " off" : "";
+    const items = p.subtitles.items;
+    const taken = new Map<string, Set<number>>();
+    const want: HTMLElement[] = [];
+    for (let i = items.length - 1; i >= 0; i--) {
+      const s = items[i]!;
+      const left = s.start * pps;
+      const w = (s.end - s.start) * pps;
+      if (left > hi || left + Math.max(MIN_PX, w) < lo) continue;
+      const isSel = selIndex === i || this.groupSubs.has(i);
+      const selLinked = !!s.clip && selClip === s.clip;
+      const tiny = w < TINY_PX && !isSel && !selLinked;
+      if (tiny && this.covered(taken, "subs", left)) continue;
+      let r = this.subRecs.get(i);
+      let dirty = false;
+      if (!r) {
+        const el = div("");
+        el.dataset.sub = String(i);
+        this.subRecs.set(i, (r = { el, stamp, item: null, cls: "", tiny: false, label: null }));
+        dirty = true;
+      }
+      r.stamp = stamp;
+      const cls = `tl-clip tl-sub${isSel ? " sel" : ""}${selLinked ? " sel-linked" : ""}${off}${s.clip ? " tl-linked" : ""}${tiny ? " tl-tiny" : ""}`;
+      if (cls !== r.cls) {
+        r.cls = r.el.className = cls;
+        dirty = true;
+      }
+      if (r.item !== s || r.tiny !== tiny) {
+        const before = r.item;
+        if (!before || before.start !== s.start || before.end !== s.end) place(r.el, s.start, s.end, pps);
+        if (!before || before.start !== s.start || before.end !== s.end || before.text !== s.text)
+          r.el.title = t("timeline.captionTip", { text: s.text, from: fmtRuler(s.start, 0.1), to: fmtRuler(s.end, 0.1) });
+        if (tiny) {
+          if (r.label) r.el.replaceChildren();
+          r.label = null;
+        } else if (!r.label) {
+          r.label = text(s.text.replace(/\n/g, " "));
+          r.el.replaceChildren(div("tl-edge l"), r.label, div("tl-edge r"));
+        } else if (before?.text !== s.text) r.label.textContent = s.text.replace(/\n/g, " ");
+        r.item = s;
+        r.tiny = tiny;
+        dirty = true;
+      }
+      if (dirty) this.patched();
+      want.push(r.el);
+    }
+    for (const [i, r] of this.subRecs) {
+      if (r.stamp === stamp) continue;
+      r.el.remove();
+      this.subRecs.delete(i);
+      this.patched();
+    }
+    this.setOrder(lane, want.reverse());
+  }
+
+  private fillClips(p: Project, lo: number, hi: number, stamp: number): void {
+    const pps = this.pps;
+    const sel = this.store.selection;
+    const selClip = sel?.kind === "clip" ? sel.id : null;
+    const selSubClip = sel?.kind === "subtitle" ? p.subtitles.items[sel.index]?.clip : undefined;
+    const media = this.store.media;
+    const taken = new Map<string, Set<number>>();
+    const want = new Map<string, HTMLElement[]>();
+    /** Clips of the window with a transition of their own, for the boxes drawn after. */
+    const fades: [Clip, number][] = [];
+    for (let i = p.clips.length - 1; i >= 0; i--) {
+      const c = p.clips[i]!;
+      if (!this.lanes.has(c.track)) continue;
+      let len: number;
+      let known = true;
+      try {
+        len = lengthOf(c, media, p.assets);
+      } catch {
+        len = 1;
+        known = false;
+      }
+      const left = c.start * pps;
+      const w = len * pps;
+      if (left > hi || left + Math.max(MIN_PX, w) < lo) continue;
+      const isSel = selClip === c.id || this.groupClips.has(c.id);
+      const selLinked = selSubClip !== undefined && selSubClip === c.id;
+      const tiny = w < TINY_PX && !isSel && !selLinked;
+      if (tiny && this.covered(taken, c.track, left)) continue;
+      if (known && (c.transitionIn || c.transitionOut)) fades.push([c, len]);
+      // Two clips with one id (a project written by hand): the second gets a key of its own.
+      let key = c.id;
+      let r = this.clipRecs.get(key);
+      if (r?.stamp === stamp) r = this.clipRecs.get((key = `${c.id}\n${i}`));
+      if (!r) {
+        const el = div("");
+        el.dataset.clip = c.id;
+        r = {
+          el, stamp, lane: c.track, c: null, asset: undefined, media: "", linked: false, len: 0, tiny: false, cls: "", title: "", left: NaN, width: NaN,
+          hasSound: false, speed: 1, labelKey: "", label: null, edgeL: null, edgeR: null, sound: null, soundEls: [], muteKey: "", mute: null, kfClip: null, kfs: [],
+        };
+        this.clipRecs.set(key, r);
+      }
+      r.stamp = stamp;
+      if (r.lane !== c.track) {
+        // Dragged to another track: its lane puts it in place below.
+        r.el.remove();
+        r.lane = c.track;
+      }
+      if (this.patchClip(r, p, c, len, tiny, isSel, selLinked, selClip === c.id, lo, hi)) this.patched();
+      let list = want.get(c.track);
+      if (!list) want.set(c.track, (list = []));
+      list.push(r.el);
+    }
+    for (const [key, r] of this.clipRecs) {
+      if (r.stamp === stamp) continue;
+      r.el.remove();
+      this.clipRecs.delete(key);
+      this.patched();
+    }
+    const boxes = this.fillTransitions(p, fades.reverse(), lo, hi, stamp);
+    for (const [id, lane] of this.lanes) this.setOrder(lane, [...(want.get(id)?.reverse() ?? []), ...(boxes.get(id) ?? [])]);
+  }
+
+  /** What a clip's block shows of its file's state (the media info is a new object on every update from the server). */
+  private mediaKey(m: EditorStore["media"][string] | undefined): string {
+    if (!m) return "-";
+    const hf = m.hyperframes;
+    return `${m.kind}|${m.hasAudio}|${m.duration}|${m.url}|${hf ? `${hf.status}|${hf.error ?? ""}|${hf.codeError ?? ""}` : ""}`;
+  }
+
+  /**
+   * Draws clip `c` in its block, part by part, each only when what it shows
+   * changed since the last draw. True when something was written.
+   */
+  private patchClip(r: ClipRec, p: Project, c: Clip, len: number, tiny: boolean, isSel: boolean, selLinked: boolean, showKeys: boolean, lo: number, hi: number): boolean {
+    const pps = this.pps;
+    const b = r.el;
+    const asset = assetIndex(p.assets).get(c.asset);
+    const m = this.store.media[c.asset];
+    const mk = this.mediaKey(m);
+    const linked = linkedClipIds(p.subtitles.items).has(c.id);
+    let dirty = false;
+    if (r.tiny !== tiny || !r.c) {
+      // Bare or whole: start from an empty block.
+      b.replaceChildren();
+      r.label = r.mute = null;
+      r.labelKey = r.muteKey = "";
+      r.sound = null;
+      r.soundEls = [];
+      r.kfClip = null;
+      r.kfs = [];
+      r.edgeL = tiny ? null : div("tl-edge l");
+      r.edgeR = tiny ? null : div("tl-edge r");
+      if (!tiny) b.append(r.edgeL!, r.edgeR!);
+      r.tiny = tiny;
+      r.c = null;
+      dirty = true;
+    }
+    if (r.c !== c || r.asset !== asset || r.media !== mk || r.linked !== linked || r.len !== len) {
+      const hf = m?.hyperframes;
+      const kind = isAnimationAsset(asset) ? "hyperframes" : (m?.kind ?? asset?.type ?? "video");
+      const left = c.start * pps;
+      const width = Math.max(MIN_PX, len * pps);
+      if (left !== r.left) b.style.left = `${(r.left = left)}px`;
+      if (width !== r.width) b.style.width = `${(r.width = width)}px`;
+      // With the live engine an animation shows at once: its render (when idle) is only for the export.
+      const live = !!hf && hf.status !== "error" && liveSupported();
+      const hfNote = live
+        ? ""
+        : hf?.status === "rendering"
+          ? t("timeline.hfRendering")
+          : hf?.status === "pending"
+            ? t("timeline.hfPending")
+            : hf?.status === "error"
+              ? t("timeline.hfError")
+              : "";
+      const liveNote = live ? (hf!.status === "ready" ? t("timeline.liveReady") : hf!.status === "rendering" ? t("timeline.liveRendering") : t("timeline.liveIdle")) : "";
+      const name = c.name ?? asset?.name ?? c.asset;
+      const sound = !!m?.hasAudio && kind !== "image";
+      const sp = speedOf(c, p.assets);
+      let title = `${name}  (${c.id})${hf ? t("timeline.hfNote") : ""}${hf?.error ? `\n${hf.error}` : hfNote}${liveNote}\n${fmtRuler(c.start, 0.1)} → ${fmtRuler(c.start + len, 0.1)}${c.chromaKey?.enabled ? "\nchroma key" : ""}`;
+      // Remotion: the code stopped compiling; the clip keeps playing the last version that did.
+      if (hf?.codeError) title += `\n⚠ ${t("timeline.codeError")}\n${hf.codeError}`;
+      if (sp !== 1) title += `\n${t("timeline.speedNote", { speed: fmtSpeed(sp) })}`;
+      if (linked) title += t("timeline.linkedNote");
+      if (title !== r.title) b.title = r.title = title;
+      r.cls =
+        `tl-clip tl-${kind}${c.chromaKey?.enabled ? " tl-chroma" : ""}${!m ? " missing" : ""}` +
+        `${hf && hf.status !== "ready" && !live ? ` tl-hf-${hf.status === "pending" ? "rendering" : hf.status}` : ""}` +
+        `${sound && c.audio.muted ? " muted" : ""}${hf?.codeError ? " tl-code-error" : ""}${linked ? " tl-linked" : ""}`;
+      const labelKey = `${name}${hfNote}\n${hf ? 1 : 0}${hf?.codeError ? 1 : 0}${linked ? 1 : 0}|${sp}`;
+      if (!tiny && labelKey !== r.labelKey) {
+        r.labelKey = labelKey;
+        const label = text(`${name}${hfNote}`);
         if (hf) label.prepend(inlineIcon("motion", 12));
         if (hf?.codeError) {
-          // Remotion: the code stopped compiling; the clip keeps playing the last version that did.
-          b.classList.add("tl-code-error");
-          b.title += `\n⚠ ${t("timeline.codeError")}\n${hf.codeError}`;
           const warn = text("⚠");
           warn.className = "tl-code-warn";
           warn.setAttribute("aria-label", t("timeline.codeError"));
           label.prepend(warn);
         }
-        const sp = speedOf(c, p.assets);
         if (sp !== 1) {
           // Speed badge (slow motion or faster) before the name.
           const badge = text(fmtSpeed(sp));
           badge.className = `tl-speed${sp < 1 ? " slow" : ""}`;
           badge.dataset.speed = String(sp);
           label.prepend(badge);
-          b.title += `\n${t("timeline.speedNote", { speed: fmtSpeed(sp) })}`;
         }
-        if (hasLinkedCaptions(p, c.id)) {
-          label.prepend(inlineIcon("link", 11));
-          b.classList.add("tl-linked");
-          b.title += t("timeline.linkedNote");
-        }
-        b.append(div("tl-edge l"), label, div("tl-edge r"));
-        if (sound && len * this.pps > 46) {
-          const mute = iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? t("timeline.unmuteClip") : t("timeline.muteClip"), () =>
-            this.store.apply(updateClip(this.store.project, c.id, { audio: { ...c.audio, muted: !c.audio.muted } })),
-          { cls: `tl-mute${c.audio.muted ? " on" : ""}`, data: { mute: c.id } });
-          b.appendChild(mute);
-        }
-        if (sel?.kind === "clip" && sel.id === c.id) {
-          for (const kt of keyframeTimes(c)) {
-            if (kt < 0 || kt > len) continue;
-            const d = div("tl-kf");
-            d.style.left = `${kt * this.pps}px`;
-            d.dataset.kf = String(c.start + kt);
-            d.title = t("timeline.kfTip", { time: fmtRuler(c.start + kt, 0.1) });
-            b.appendChild(d);
-          }
-        }
-        lane.appendChild(b);
+        if (linked) label.prepend(inlineIcon("link", 11));
+        if (r.label) r.label.replaceWith(label);
+        else b.insertBefore(label, r.edgeR);
+        r.label = label;
       }
-      for (const box of this.transitionBoxes(p, track.id)) lane.appendChild(box);
-      out.push(lane);
+      r.hasSound = sound;
+      r.speed = sp;
+      r.c = c;
+      r.asset = asset;
+      r.media = mk;
+      r.linked = linked;
+      r.len = len;
+      dirty = true;
     }
-    return out;
+    const cls = `${r.cls}${isSel ? " sel" : ""}${selLinked ? " sel-linked" : ""}${tiny ? " tl-tiny" : ""}`;
+    if (cls !== b.className) {
+      b.className = cls;
+      dirty = true;
+    }
+    if (tiny) return dirty;
+    if (this.drawSound(r, c, len, m, asset, lo, hi)) dirty = true;
+    const muteKey = r.hasSound && len * pps > 46 ? (c.audio.muted ? "on" : "off") : "";
+    if (muteKey !== r.muteKey) {
+      r.muteKey = muteKey;
+      r.mute?.remove();
+      r.mute = null;
+      if (muteKey) {
+        const id = c.id;
+        r.mute = iconButton(
+          c.audio.muted ? "mute" : "volume",
+          c.audio.muted ? t("timeline.unmuteClip") : t("timeline.muteClip"),
+          () => {
+            // The clip as it is when clicked (this button outlives the object it was drawn from).
+            const now = clipIndex(this.store.project.clips).get(id);
+            if (now) this.store.apply(updateClip(this.store.project, id, { audio: { ...now.audio, muted: !now.audio.muted } }));
+          },
+          { cls: `tl-mute${c.audio.muted ? " on" : ""}`, data: { mute: id } },
+        );
+        b.insertBefore(r.mute, r.kfs[0] ?? null);
+      }
+      dirty = true;
+    }
+    const kfClip = showKeys ? c : null;
+    if (kfClip !== r.kfClip) {
+      r.kfClip = kfClip;
+      for (const k of r.kfs) k.remove();
+      r.kfs = [];
+      if (kfClip) {
+        for (const kt of keyframeTimes(c)) {
+          if (kt < 0 || kt > len) continue;
+          const d = div("tl-kf");
+          d.style.left = `${kt * pps}px`;
+          d.dataset.kf = String(c.start + kt);
+          d.title = t("timeline.kfTip", { time: fmtRuler(c.start + kt, 0.1) });
+          r.kfs.push(d);
+        }
+        b.append(...r.kfs);
+      }
+      dirty = true;
+    }
+    return dirty;
+  }
+
+  /** The waves that arrived are drawn on the next frame (several files answer close together). */
+  private onWave = (): void => {
+    if (this.waveFrame) return;
+    this.waveFrame = requestAnimationFrame(() => {
+      this.waveFrame = 0;
+      this.render();
+    });
+  };
+
+  /** Forgets the waveforms of files that left the project (looked at when the files or their info change). */
+  private pruneWaves(p: Project): void {
+    const media = this.store.media;
+    if (this.wavesFor?.assets === p.assets && this.wavesFor.media === media) return;
+    this.wavesFor = { assets: p.assets, media };
+    const keep = new Set<string>();
+    for (const a of p.assets) {
+      const m = media[a.id];
+      if (m?.hasAudio) keep.add(waveKey(a.id, `${a.path}|${m.duration}|${m.url}`));
+    }
+    pruneWaveforms(keep);
   }
 
   /**
-   * Over the sound wave: the gain line (volume keyframes × the clip's audio
-   * fades) and the two fade handles on its top corners (drag to resize).
+   * The sound part of a clip: the wave, and over it the gain line (volume
+   * keyframes × the clip's audio fades × ducking) and the two fade handles on
+   * its top corners (drag to resize). Drawn again only when the sound, the
+   * stretch of the file, the speech it ducks under or the part of a long clip
+   * inside the window changed: moving the clip changes none of them.
    */
-  private duckMemo: { tl: unknown; speech: unknown; plan: Map<string, ClipDuck> } | null = null;
-  /** Automatic ducking curves (the same ones the preview and the export use). */
-  private duckPlan(): Map<string, ClipDuck> {
-    const tl = this.env.timeline();
-    const speech = this.store.snapshot?.speech;
-    if (!tl) return new Map();
-    if (this.duckMemo?.tl !== tl || this.duckMemo.speech !== speech) this.duckMemo = { tl, speech, plan: duckPlan(tl.clips, speech) };
-    return this.duckMemo.plan;
+  private drawSound(r: ClipRec, c: Clip, len: number, m: EditorStore["media"][string] | undefined, asset: Asset | undefined, lo: number, hi: number): boolean {
+    if (!r.hasSound || !m) {
+      if (!r.sound) return false;
+      for (const el of r.soundEls) el.remove();
+      r.soundEls = [];
+      r.sound = null;
+      return true;
+    }
+    const pps = this.pps;
+    const w = Math.max(1, len * pps);
+    const left = c.start * pps;
+    // The part of the clip inside the window (px from its left edge): all of it, unless the clip is longer than the window.
+    const from = Math.max(0, lo - left);
+    const to = Math.min(w, hi - left);
+    const wave = waveData(c.asset, `${asset?.path}|${m.duration}|${m.url}`, this.onWave);
+    const tl = ducking(c) ? this.env.timeline() : null;
+    const duck = tl ? duckPlan(tl.clips, this.store.snapshot?.speech).get(c.id) : undefined;
+    const k = r.sound;
+    if (
+      k && k.audio === c.audio && k.volume === c.keyframes?.volume && k.srcIn === c.in && k.len === len && k.speed === r.speed &&
+      k.duck === duck && (!duck || k.start === c.start) && k.wave === wave && k.from === from && k.to === to
+    )
+      return false;
+    r.sound = { audio: c.audio, volume: c.keyframes?.volume, srcIn: c.in, len, speed: r.speed, duck, start: c.start, wave, from, to };
+    for (const el of r.soundEls) el.remove();
+    const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
+    const part: [number, number] | undefined = from > 0 || to < w ? [from, to] : undefined;
+    // The wave covers the source seconds the clip plays (len × speed), squeezed or stretched to its width.
+    const svg = wave ? waveSvg(wave, c.in, len * r.speed, len * pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, part) : null;
+    r.soundEls = [...(svg ? [svg] : []), ...this.soundOverlay(c, len, waveH, duck, from, to)];
+    for (const el of r.soundEls) r.el.insertBefore(el, r.edgeL);
+    return true;
   }
 
-  private soundOverlay(c: Clip, len: number, waveH: number): HTMLElement[] {
+  /** The gain line, the ducked stretches and the fade handles of a clip, for the part from `from` to `to` px. */
+  private soundOverlay(c: Clip, len: number, waveH: number, duck: ClipDuck | undefined, from: number, to: number): HTMLElement[] {
     const w = Math.max(1, len * this.pps);
     const fin = Math.min(c.audio.fadeIn ?? 0, len);
     const fout = Math.min(c.audio.fadeOut ?? 0, len);
-    const duck = ducking(c) ? this.duckPlan().get(c.id) : undefined;
     // Gain at local time t, drawn so that 100% sits at 30% from the top of the wave and 200% at the top.
     const level = (tt: number) => {
       const v = volumeAt(c, tt) * (duck ? duckGainAt(duck.spans, c.start + tt, duck.settings) : 1);
@@ -751,7 +1283,7 @@ export class TimelineView {
     const y = (g: number) => Math.max(1, Math.min(waveH - 1, waveH * (1 - Math.min(2, g) * 0.35)));
     const pts: string[] = [];
     const steps = Math.min(400, Math.max(8, Math.round(w / 4)));
-    for (let i = 0; i <= steps; i++) {
+    for (let i = Math.max(0, Math.floor((from / w) * steps)); i <= Math.min(steps, Math.ceil((to / w) * steps)); i++) {
       const tt = (i / steps) * len;
       pts.push(`${((tt / len) * w).toFixed(1)},${y(level(tt)).toFixed(1)}`);
     }
@@ -770,12 +1302,12 @@ export class TimelineView {
     // quiet track whose line only moves a few pixels still shows it.
     if (duck) {
       for (const [a, b] of duck.spans) {
-        const from = Math.max(0, a - duck.settings.lead - c.start);
-        const to = Math.min(len, b + duck.settings.release - c.start);
-        if (to <= from) continue;
+        const zFrom = Math.max(0, a - duck.settings.lead - c.start);
+        const zTo = Math.min(len, b + duck.settings.release - c.start);
+        if (zTo <= zFrom || zTo * this.pps < from || zFrom * this.pps > to) continue;
         const z = div("tl-duck-zone");
-        z.style.left = `${from * this.pps}px`;
-        z.style.width = `${(to - from) * this.pps}px`;
+        z.style.left = `${zFrom * this.pps}px`;
+        z.style.width = `${(zTo - zFrom) * this.pps}px`;
         wrap.appendChild(z);
       }
     }
@@ -792,48 +1324,72 @@ export class TimelineView {
     return [wrap, handle("in"), handle("out")];
   }
 
-  /** Boxes for the transitions of a track: across the cut for dissolves, inside the clip for fades. */
-  private transitionBoxes(p: Project, trackId: string): HTMLElement[] {
+  /**
+   * Boxes for the transitions inside the window, by lane: across the cut for
+   * dissolves, inside the clip for fades (`fades`: the window's clips that
+   * have one, with their length).
+   */
+  private fillTransitions(p: Project, fades: [Clip, number][], lo: number, hi: number, stamp: number): Map<string, HTMLElement[]> {
     const tl = this.env.timeline();
     const sel = this.store.selection;
-    const out: HTMLElement[] = [];
-    const box = (clipId: string, side: Side, from: number, to: number, dissolve: boolean, dur: number) => {
-      const b = div(`tl-trans${dissolve ? " cross" : side === "in" ? " fade-in" : " fade-out"}${sel?.kind === "transition" && sel.clipId === clipId && sel.side === side ? " sel" : ""}`);
-      b.dataset.trans = `${clipId}:${side}`;
-      place(b, from, to, this.pps);
-      b.title = t("timeline.transTip", { name: dissolve ? t("timeline.crossDissolve") : side === "in" ? t("timeline.dissolveIn") : t("timeline.dissolveOut"), dur: dur.toFixed(2) });
-      const mark = div("label tl-trans-ico");
-      mark.append(inlineIcon(dissolve ? "dissolve" : side === "in" ? "fadeIn" : "fadeOut", 12));
-      b.append(div("tl-edge l"), mark, div("tl-edge r"));
-      out.push(b);
+    const pps = this.pps;
+    const out = new Map<string, HTMLElement[]>();
+    const box = (track: string, clipId: string, side: Side, from: number, to: number, dissolve: boolean, dur: number) => {
+      if (from * pps > hi || Math.max(to * pps, from * pps + MIN_PX) < lo) return;
+      const id = `${clipId}:${side}`;
+      let r = this.transRecs.get(id);
+      // The same box twice (odd data): the first one stays.
+      if (r?.stamp === stamp) return;
+      const selected = sel?.kind === "transition" && sel.clipId === clipId && sel.side === side;
+      const key = `${track}|${from}|${to}|${dissolve}|${dur}|${selected}`;
+      if (!r) {
+        const el = div("");
+        el.dataset.trans = id;
+        this.transRecs.set(id, (r = { el, stamp, key: "" }));
+      }
+      r.stamp = stamp;
+      if (r.key !== key) {
+        r.key = key;
+        const b = r.el;
+        b.className = `tl-trans${dissolve ? " cross" : side === "in" ? " fade-in" : " fade-out"}${selected ? " sel" : ""}`;
+        place(b, from, to, pps);
+        b.title = t("timeline.transTip", { name: dissolve ? t("timeline.crossDissolve") : side === "in" ? t("timeline.dissolveIn") : t("timeline.dissolveOut"), dur: dur.toFixed(2) });
+        const mark = div("label tl-trans-ico");
+        mark.append(inlineIcon(dissolve ? "dissolve" : side === "in" ? "fadeIn" : "fadeOut", 12));
+        b.replaceChildren(div("tl-edge l"), mark, div("tl-edge r"));
+        this.patched();
+      }
+      let list = out.get(track);
+      if (!list) out.set(track, (list = []));
+      list.push(r.el);
     };
-    const clips = p.clips.filter((c) => c.track === trackId);
-    const ids = new Set(clips.map((c) => c.id));
+    const clips = clipIndex(p.clips);
     const crossFrom = new Set<string>();
     const crossTo = new Set<string>();
     for (const d of tl?.dissolves ?? []) {
-      if (!ids.has(d.to)) continue;
-      const tin = p.clips.find((c) => c.id === d.to)?.transitionIn;
+      const into = clips.get(d.to);
+      if (!into || !this.lanes.has(into.track)) continue;
+      const tin = into.transitionIn;
       const owner = tin && tin.cross !== false ? { id: d.to, side: "in" as Side } : { id: d.from, side: "out" as Side };
-      box(owner.id, owner.side, d.cut - d.before, d.cut + d.after, true, d.before + d.after);
+      box(into.track, owner.id, owner.side, d.cut - d.before, d.cut + d.after, true, d.before + d.after);
       crossFrom.add(d.from);
       crossTo.add(d.to);
     }
-    for (const c of clips) {
-      let len: number;
-      try {
-        len = lengthOf(c, this.store.media, p.assets);
-      } catch {
-        continue;
-      }
+    for (const [c, len] of fades) {
       if (c.transitionIn && !crossTo.has(c.id)) {
         const d = Math.min(c.transitionIn.duration, len);
-        box(c.id, "in", c.start, c.start + d, false, d);
+        box(c.track, c.id, "in", c.start, c.start + d, false, d);
       }
       if (c.transitionOut && !crossFrom.has(c.id)) {
         const d = Math.min(c.transitionOut.duration, len);
-        box(c.id, "out", c.start + len - d, c.start + len, false, d);
+        box(c.track, c.id, "out", c.start + len - d, c.start + len, false, d);
       }
+    }
+    for (const [id, r] of this.transRecs) {
+      if (r.stamp === stamp) continue;
+      r.el.remove();
+      this.transRecs.delete(id);
+      this.patched();
     }
     return out;
   }
@@ -845,6 +1401,22 @@ export class TimelineView {
     return d;
   }
 
+  /** The track names column: made again only when the tracks, the active one or a rename changed. */
+  private drawHeads(p: Project): void {
+    const hidden = !!p.subtitles.hidden;
+    const h = this.headsFor;
+    if (h && h.tracks === p.tracks && h.hidden === hidden && h.active === this.activeTrack && h.renaming === (this.renaming?.id ?? null)) return;
+    this.headsFor = { tracks: p.tracks, hidden, active: this.activeTrack, renaming: this.renaming?.id ?? null };
+    this.heads.replaceChildren(...this.headRows(p));
+    this.patched();
+    if (this.renaming?.focus) {
+      this.renaming.focus = false;
+      const input = this.heads.querySelector<HTMLInputElement>("input.rename");
+      input?.focus();
+      input?.select();
+    }
+  }
+
   private headRows(p: Project): HTMLElement[] {
     const rows: HTMLElement[] = [div("tl-head tl-head-ruler")];
     const subs = div("tl-head");
@@ -853,9 +1425,8 @@ export class TimelineView {
     subs.append(
       subsName,
       iconBtn(p.subtitles.hidden ? "eyeOff" : "eye", p.subtitles.hidden ? t("timeline.showCaptions") : t("timeline.hideCaptions"), () => {
-        const next = structuredClone(this.store.project);
-        next.subtitles.hidden = !next.subtitles.hidden;
-        this.store.apply(next);
+        const now = this.store.project;
+        this.store.apply({ ...now, subtitles: { ...now.subtitles, hidden: !now.subtitles.hidden } });
       }, p.subtitles.hidden),
     );
     subs.onclick = (e) => {
@@ -880,7 +1451,6 @@ export class TimelineView {
         name.className = "name";
         name.title = t("timeline.trackTip");
       }
-      const n = p.clips.filter((c) => c.track === tt.id).length;
       h.append(
         name,
         iconBtn(tt.hidden ? "eyeOff" : "eye", tt.hidden ? t("timeline.showTrack") : t("timeline.hideTrack"), () => this.store.apply(updateTrack(this.store.project, tt.id, { hidden: !tt.hidden })), tt.hidden),
@@ -889,6 +1459,8 @@ export class TimelineView {
         iconBtn("up", t("timeline.up"), () => this.store.apply(moveTrack(this.store.project, tt.id, 1)), false, i === p.tracks.length - 1),
         iconBtn("down", t("timeline.down"), () => this.store.apply(moveTrack(this.store.project, tt.id, -1)), false, i === 0),
         iconBtn("close", t("timeline.deleteTrack"), () => {
+          // Counted when asked: the names column is not made again when clips come and go.
+          const n = this.store.project.clips.filter((c) => c.track === tt.id).length;
           if (n && !confirm(t("timeline.deleteTrackConfirm", { name: tt.name ?? tt.id, clips: tn("timeline.clips", n) }))) return;
           this.store.apply(removeTrack(this.store.project, tt.id));
         }),
@@ -901,16 +1473,18 @@ export class TimelineView {
 
   // ------------------------------------------------------------ interaction
 
+  // Both from the measured sizes and the scroll position, not from the elements: asked on every
+  // pointer move of a drag, right after the move before changed the DOM.
+
   private timeAt(clientX: number): number {
-    const r = this.content.getBoundingClientRect();
-    return Math.max(0, (clientX - r.left) / this.pps);
+    return Math.max(0, (clientX - (this.view().left - this.sl)) / this.pps);
   }
 
   private laneAt(clientY: number): string | null {
-    for (const l of this.content.querySelectorAll<HTMLElement>("[data-lane]")) {
-      const r = l.getBoundingClientRect();
-      if (clientY >= r.top && clientY < r.bottom) return l.dataset.lane!;
-    }
+    // Lanes keep their place and height until the next full rebuild (which forgets these).
+    this.laneBoxes ??= [...this.content.querySelectorAll<HTMLElement>(":scope > [data-lane]")].map((l) => ({ id: l.dataset.lane!, top: l.offsetTop, bottom: l.offsetTop + l.offsetHeight }));
+    const y = clientY - (this.view().top - this.st);
+    for (const l of this.laneBoxes) if (y >= l.top && y < l.bottom) return l.id;
     return null;
   }
 
@@ -944,6 +1518,8 @@ export class TimelineView {
 
   private onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
+    // A press measures again where the lanes are: a drag then works from that.
+    this.viewAt = null;
     const target = e.target as HTMLElement;
     if (this.tool === "select" && !e.altKey && this.doubleClick(e, target)) {
       e.preventDefault();
@@ -1067,10 +1643,13 @@ export class TimelineView {
     // Cursor feedback on edges.
     if (!d) {
       const el = (e.target as HTMLElement).closest<HTMLElement>("[data-clip],[data-sub]");
+      let cursor = "";
       if (el) {
-        const r = el.getBoundingClientRect();
-        this.content.style.cursor = e.clientX - r.left <= EDGE_PX || r.right - e.clientX <= EDGE_PX ? "ew-resize" : "grab";
-      } else this.content.style.cursor = "";
+        // The block's place as it was drawn (its style), not as the browser would measure it now.
+        const x = e.clientX - (this.view().left - this.sl) - parseFloat(el.style.left);
+        cursor = x <= EDGE_PX || parseFloat(el.style.width) - x <= EDGE_PX ? "ew-resize" : "grab";
+      }
+      if (cursor !== this.cursor) this.content.style.cursor = this.cursor = cursor;
       return;
     }
     if (d.kind === "scrub") {
@@ -1099,13 +1678,14 @@ export class TimelineView {
     const tt = this.timeAt(e.clientX);
     const useSnap = this.magnet && !e.altKey;
     const tol = SNAP_PX / this.pps;
-    const pts = useSnap
-      ? snapPoints(d.base, this.store.media, {
-          playhead: this.env.time(),
-          ignoreClip: d.kind === "clip" ? d.id : undefined,
-          ignoreSubtitle: d.kind === "sub" ? d.index : undefined,
-        })
-      : [];
+    let pts: number[] = [];
+    if (useSnap) {
+      // The same points for the whole drag (it edits `d.base` every time), unless the playhead moves meanwhile.
+      const playhead = this.env.time();
+      if (d.snap?.playhead !== playhead)
+        d.snap = { playhead, points: snapPoints(d.base, this.store.media, { playhead, ignoreClip: d.kind === "clip" ? d.id : undefined, ignoreSubtitle: d.kind === "sub" ? d.index : undefined }) };
+      pts = d.snap.points;
+    }
     let guide: number | null = null;
 
     if (d.kind === "clip") {
@@ -1187,13 +1767,22 @@ export class TimelineView {
       const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
       if (dx) {
         e.preventDefault();
+        // The scroll event that follows (one per frame) draws what comes into view.
         this.scroll.scrollLeft += dx;
+        this.sl = this.scroll.scrollLeft;
       }
       return;
     }
     e.preventDefault();
-    const r = this.scroll.getBoundingClientRect();
-    this.zoom(e.deltaY < 0 ? 1.25 : 1 / 1.25, e.clientX - r.left);
+    // A burst of wheel events is one zoom, on the next frame, around where the pointer is now.
+    const waiting = this.wheelZoom;
+    this.wheelZoom = { factor: (waiting?.factor ?? 1) * (e.deltaY < 0 ? 1.25 : 1 / 1.25), anchor: e.clientX - this.view().left };
+    if (waiting) return;
+    requestAnimationFrame(() => {
+      const z = this.wheelZoom;
+      this.wheelZoom = null;
+      if (z) this.zoom(z.factor, z.anchor);
+    });
   }
 
 
@@ -1279,7 +1868,7 @@ export class TimelineView {
       e.preventDefault();
       const { start, end } = this.visibleRange();
       const span = this.barSpan();
-      const W = Math.max(1, this.zbTrack.clientWidth);
+      const W = Math.max(1, this.zbW);
       const handle = (e.target as HTMLElement).dataset.zb as "l" | "r" | undefined;
       let t0 = start;
       let t1 = Math.min(end, span);
@@ -1289,7 +1878,7 @@ export class TimelineView {
         const at = ((e.clientX - this.zbTrack.getBoundingClientRect().left) / W) * span;
         t0 = Math.min(Math.max(0, at - len / 2), Math.max(0, span - len));
         t1 = t0 + len;
-        this.scroll.scrollLeft = t0 * this.pps;
+        this.scrollTo(t0 * this.pps);
       }
       this.barDrag = { mode: handle ?? "move", x0: e.clientX, t0, t1, span };
       this.zbTrack.setPointerCapture(e.pointerId);
@@ -1298,15 +1887,15 @@ export class TimelineView {
     this.zbTrack.addEventListener("pointermove", (e) => {
       const d = this.barDrag;
       if (!d) return;
-      const W = Math.max(1, this.zbTrack.clientWidth);
+      const W = Math.max(1, this.zbW);
       const dt = ((e.clientX - d.x0) / W) * d.span;
-      const cw = Math.max(1, this.scroll.clientWidth);
+      const cw = Math.max(1, this.viewW);
       const minLen = cw / 2000;
       const maxLen = cw / 2;
       if (d.mode === "move") {
         const len = d.t1 - d.t0;
         const t0 = Math.min(Math.max(0, d.t0 + dt), Math.max(0, d.span - len));
-        this.scroll.scrollLeft = t0 * this.pps;
+        this.scrollTo(t0 * this.pps);
       } else if (d.mode === "l") {
         const t0 = Math.min(Math.max(0, d.t0 + dt, d.t1 - maxLen), d.t1 - minLen);
         this.showRange(t0, d.t1);
@@ -1329,24 +1918,29 @@ export class TimelineView {
   /** Seconds the whole zoom bar stands for: the project fitted, or more when scrolled past it. */
   private barSpan(): number {
     if (this.barDrag) return this.barDrag.span;
-    const cw = Math.max(1, this.scroll.clientWidth);
+    const cw = Math.max(1, this.viewW);
     const fitSpan = (this.duration() * cw) / Math.max(1, cw - 24);
     return Math.max(fitSpan, this.visibleRange().end, 0.1);
   }
 
   private updateZoomBar(): void {
     if (!this.pps) return;
-    const W = this.zbTrack.clientWidth;
+    // From the sizes measured at the last resize and the scroll position kept by the scroll events: nothing is read here.
+    const W = this.zbW;
     const span = this.barSpan();
     const { start, end } = this.visibleRange();
     const e = Math.min(end, span);
     const left = (start / span) * W;
     const width = Math.max(28, ((e - start) / span) * W);
+    const key = `${Math.min(left, Math.max(0, W - width))}|${width}|${start.toFixed(3)}|${e.toFixed(3)}`;
+    if (key === this.zbKey) return;
+    this.zbKey = key;
     this.zbThumb.style.left = `${Math.min(left, Math.max(0, W - width))}px`;
     this.zbThumb.style.width = `${width}px`;
     this.zbThumb.dataset.start = start.toFixed(3);
     this.zbThumb.dataset.end = e.toFixed(3);
   }
+  private zbKey = "";
 
   // ------------------------------------------------------------ dissolve drag & drop
 
@@ -1370,6 +1964,7 @@ export class TimelineView {
    */
   beginDissolveDrag(e: PointerEvent): void {
     if (e.button !== 0) return;
+    this.viewAt = null;
     const x0 = e.clientX;
     const y0 = e.clientY;
     let ghost: HTMLElement | null = null;
@@ -1416,14 +2011,15 @@ export class TimelineView {
 
   /** Clip edge under the pointer for a dissolve drop: the left half is the start, the right half the end. */
   private dissolveTargetAt(clientX: number, clientY: number): DissolveTarget | null {
-    const r = this.scroll.getBoundingClientRect();
-    if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null;
+    const r = this.view();
+    if (clientX < r.left || clientX > r.left + this.viewW || clientY < r.top || clientY > r.top + this.viewH) return null;
     const p = this.store.project;
     const lane = this.laneAt(clientY);
     const track = p.tracks.find((tt) => tt.id === lane);
     if (!track || track.locked) return null;
     const tt = this.timeAt(clientX);
-    for (const c of [...p.clips].reverse()) {
+    for (let i = p.clips.length - 1; i >= 0; i--) {
+      const c = p.clips[i]!;
       if (c.track !== track.id || this.store.media[c.asset]?.kind === "audio") continue;
       let len: number;
       try {
@@ -1444,7 +2040,7 @@ export class TimelineView {
       this.dzBox.remove();
       return;
     }
-    const lane = this.content.querySelector<HTMLElement>(`[data-lane="${CSS.escape(tt.track)}"]`);
+    const lane = this.lanes.get(tt.track)?.el;
     if (!lane) return;
     const mid = (tt.start + tt.end) / 2;
     place(this.dzHalf, tt.side === "in" ? tt.start : mid, tt.side === "in" ? mid : tt.end, this.pps);

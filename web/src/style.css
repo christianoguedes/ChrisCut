@@ -413,6 +413,8 @@ body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-selec
 .tl-edge.l { left: 0; }
 .tl-edge.r { right: 0; }
 .tl-clip.sel .tl-edge { background: #ffffff40; }
+/* A block too narrow for grips, name or wave: all of it is an edge. */
+.tl-clip.tl-tiny { cursor: ew-resize; }
 .tl-image { background: var(--image); }
 .tl-hyperframes { background: linear-gradient(135deg, #7a4bd6, #c0478f); }
 .tl-clip.tl-hf-rendering { background: repeating-linear-gradient(135deg, #7a4bd6 0 8px, #5a3aa0 8px 16px); }
@@ -420,7 +422,7 @@ body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-selec
 .tl-audio { background: var(--audio); }
 .tl-sub { background: var(--sub); color: #1b1405; }
 .tl-chroma { background: repeating-linear-gradient(45deg, var(--chroma) 0 6px, #279149 6px 12px); }
-.tl-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff4d4d; pointer-events: none; z-index: 7; }
+.tl-playhead { position: absolute; left: 0; top: 0; bottom: 0; will-change: transform; width: 2px; margin-left: -1px; background: #ff4d4d; pointer-events: none; z-index: 7; }
 /* active (working) track */
 .tl-head.active { box-shadow: inset 3px 0 0 var(--accent); background: #ffffff0a; }
 .tl-head.active .name { color: var(--text); }
