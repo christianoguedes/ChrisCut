@@ -18,7 +18,7 @@
  * Times: `src*` are seconds in the source file, `start`/`end` timeline seconds.
  */
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
-import { clipIndex, idMaker, lengthOf, mapList, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
+import { assetIndex, clipIndex, idMaker, lengthOf, mapList, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
 import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
 
@@ -127,9 +127,70 @@ export interface ScriptOptions {
   pauseMin?: number;
 }
 
-/** Builds the script of the edit. */
+/** First index of sorted `list` whose value is > x. */
+function upperBound(list: number[], x: number): number {
+  let a = 0;
+  let b = list.length;
+  while (a < b) {
+    const c = (a + b) >> 1;
+    if (list[c] <= x) a = c + 1;
+    else b = c;
+  }
+  return a;
+}
+
+/**
+ * Everything the text depends on, kept from the last build: the clips that
+ * speak (in order, with their lengths), each one's transcript and the
+ * person's text edits of its file, and the pause threshold. The store shares
+ * unchanged clips and `transcriptEdits` between projects (src/core/share.ts),
+ * so comparing by identity says "nothing the text shows changed" without
+ * reading a word: a caption style commit, a b-roll edit or a progress event
+ * gives back the same document.
+ */
+interface ScriptMemo {
+  clips: Clip[];
+  /** Each clip's length, start, in and speed as numbers too: code that changed a clip in place (never the editor) still gets a new text. */
+  lens: number[];
+  at: number[];
+  sources: (ScriptSource | undefined)[];
+  edits: unknown[];
+  pauseMin: number;
+  doc: ScriptDoc;
+}
+let memo: ScriptMemo | null = null;
+
+/** Builds the script of the edit. The result is shared (the same object while its inputs are the same): never change it. */
 export function buildScript(p: Project, sources: Sources, scripts: ScriptSources, opts: ScriptOptions = {}): ScriptDoc {
   const pauseMin = Math.max(0.1, opts.pauseMin ?? PAUSE_MIN);
+  const clips = scriptClips(p, sources, scripts);
+  const lens = clips.map((c) => lengthOf(c, sources, p.assets));
+  const assets = assetIndex(p.assets);
+  const srcs = clips.map((c) => scripts.get(c.asset));
+  const eds = clips.map((c) => assets.get(c.asset)?.transcriptEdits);
+  const used = new Set(p.clips.map((c) => c.asset));
+  const untranscribed = p.assets
+    .filter((a) => used.has(a.id) && !scripts.has(a.id) && (a.type === "video" || a.type === "audio") && sourceHasAudio(sources, a.id))
+    .map((a) => a.id);
+  const at = clips.flatMap((c) => [c.start, c.in, clipSpeed(c)]);
+  const m = memo;
+  if (
+    m &&
+    m.pauseMin === pauseMin &&
+    m.clips.length === clips.length &&
+    clips.every((c, i) => c === m.clips[i] && lens[i] === m.lens[i] && srcs[i] === m.sources[i] && eds[i] === m.edits[i]) &&
+    at.every((x, i) => x === m.at[i])
+  ) {
+    const same = m.doc.untranscribed.length === untranscribed.length && untranscribed.every((id, i) => id === m.doc.untranscribed[i]);
+    if (!same) m.doc = { ...m.doc, untranscribed };
+    return m.doc;
+  }
+  const doc = buildScriptDoc(p, clips, lens, scripts, pauseMin, untranscribed);
+  memo = { clips, lens, at, sources: srcs, edits: eds, pauseMin, doc };
+  return doc;
+}
+
+function buildScriptDoc(p: Project, clips: Clip[], lens: number[], scripts: ScriptSources, pauseMin: number, untranscribed: string[]): ScriptDoc {
   const edits = editsOf(p);
   /** What a word shows and its marks: the person's correction, else the analysis' text, else as said. */
   const wordFields = (asset: string, s: ScriptSource, w: { id: number; text: string }): Pick<ScriptToken, "text" | "wordId" | "edited" | "br"> => {
@@ -140,19 +201,64 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     if (e?.breaks.has(w.id)) out.br = true;
     return out;
   };
-  const clips = scriptClips(p, sources, scripts);
   const blocks: ScriptBlock[] = [];
-  const lenOf = new Map(clips.map((c) => [c.id, lengthOf(c, sources, p.assets)]));
-  /** Where each clip's piece of the file ends (source time). */
-  const srcEnd = new Map(clips.map((c) => [c.id, c.in + srcLength(c, sources, p)]));
-  // Source ranges each file plays somewhere: a word played anywhere is not "cut".
-  const played = new Map<string, [number, number][]>();
-  for (const c of clips) {
-    const list = played.get(c.asset) ?? [];
-    list.push([c.in, srcEnd.get(c.id)!]);
-    played.set(c.asset, list);
+  const lenOf = new Map(clips.map((c, i) => [c.id, lens[i]]));
+  /** Where each clip's piece of the file ends (source time): its start plus its timeline length × its speed. */
+  const srcEnd = new Map(clips.map((c, i) => [c.id, c.in + lens[i] * clipSpeed(c)]));
+  const order = new Map(clips.map((c, i) => [c, i]));
+  /**
+   * The pieces of each file, indexed once (a long edit has hundreds of pieces of one file, and
+   * every piece and every cut word asks about the others):
+   * - `ins` / `maxEnd`: the pieces by where they start in the file, with the furthest end so far;
+   * - `ends` / `endOrder`: where they end, with their place in the script;
+   * - `lo` / `hi`: the source ranges the file plays somewhere, merged (a word played anywhere is not "cut").
+   */
+  interface Pieces {
+    clips: Clip[];
+    ins: number[];
+    maxEnd: number[];
+    ends: number[];
+    endOrder: number[];
+    lo: number[];
+    hi: number[];
   }
-  const isPlayed = (asset: string, mid: number) => (played.get(asset) ?? []).some(([a, b]) => mid >= a - EPS && mid < b - EPS);
+  const pieces = new Map<string, Pieces>();
+  for (const c of clips) {
+    let f = pieces.get(c.asset);
+    if (!f) pieces.set(c.asset, (f = { clips: [], ins: [], maxEnd: [], ends: [], endOrder: [], lo: [], hi: [] }));
+    f.clips.push(c);
+  }
+  for (const f of pieces.values()) {
+    const byIn = [...f.clips].sort((a, b) => a.in - b.in);
+    let max = -Infinity;
+    for (const c of byIn) {
+      f.ins.push(c.in);
+      max = Math.max(max, srcEnd.get(c.id)!);
+      f.maxEnd.push(max);
+    }
+    const byEnd = [...f.clips].sort((a, b) => srcEnd.get(a.id)! - srcEnd.get(b.id)!);
+    for (const c of byEnd) {
+      f.ends.push(srcEnd.get(c.id)!);
+      f.endOrder.push(order.get(c)!);
+    }
+    // Half-open ranges [in - EPS, end - EPS): their union is the same set whether merged or not.
+    for (const c of byIn) {
+      const lo = c.in - EPS;
+      const hi = srcEnd.get(c.id)! - EPS;
+      const n = f.lo.length;
+      if (n && lo <= f.hi[n - 1]) f.hi[n - 1] = Math.max(f.hi[n - 1], hi);
+      else {
+        f.lo.push(lo);
+        f.hi.push(hi);
+      }
+    }
+  }
+  const isPlayed = (asset: string, mid: number) => {
+    const f = pieces.get(asset);
+    if (!f) return false;
+    const i = upperBound(f.lo, mid) - 1;
+    return i >= 0 && mid < f.hi[i];
+  };
   // Words by where they fall (their middle), to find a range's words without going through all of them.
   const byMid = new Map<string, { mids: number[]; idx: number[] }>();
   const wordsIn = (asset: string, s: ScriptSource, lo: number, hi: number): ScriptSource["transcript"]["words"] => {
@@ -189,25 +295,19 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     if (c.transcript) fromTranscript.add(c.asset);
   }
   /** The source gap after clip c (from its end to the next piece of the file), if c owns it. */
-  const ofAsset = new Map<string, Clip[]>();
-  for (const c of clips) {
-    const list = ofAsset.get(c.asset) ?? [];
-    list.push(c);
-    ofAsset.set(c.asset, list);
-  }
-  const order = new Map(clips.map((c, i) => [c, i]));
   const gapAfter = (c: Clip): [number, number] | null => {
     const e = srcEnd.get(c.id)!;
-    const same = ofAsset.get(c.asset)!;
-    for (const x of same) {
-      if (x === c) continue;
-      const xe = srcEnd.get(x.id)!;
-      // Another piece plays on past this end, or ends at the same point and comes first.
-      if (x.in <= e + EPS && xe > e + EPS) return null;
-      if (Math.abs(xe - e) <= EPS && order.get(x)! < order.get(c)!) return null;
+    const f = pieces.get(c.asset)!;
+    // Another piece plays on past this end (it starts at or before it and ends after it; c itself ends at e)...
+    const n = upperBound(f.ins, e + EPS);
+    if (n && f.maxEnd[n - 1] > e + EPS) return null;
+    // ...or ends at the same point and comes first (c's own place is not before itself).
+    const mine = order.get(c)!;
+    for (let i = upperBound(f.ends, e - 2 * EPS); i < f.ends.length && f.ends[i] <= e + 2 * EPS; i++) {
+      if (Math.abs(f.ends[i] - e) <= EPS && f.endOrder[i] < mine) return null;
     }
-    const next = same.filter((x) => x.in > e + EPS).sort((a, b) => a.in - b.in)[0];
-    if (next) return [e, next.in];
+    // The next piece of the file: the first one that starts after this end.
+    if (n < f.ins.length) return [e, f.ins[n]];
     return fromTranscript.has(c.asset) ? [e, scripts.get(c.asset)!.transcript.duration || Infinity] : null;
   };
 
@@ -297,10 +397,6 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     // A piece with no words (a bit of silence left by a cut) gets no paragraph of its own.
   });
 
-  const used = new Set(p.clips.map((c) => c.asset));
-  const untranscribed = p.assets
-    .filter((a) => used.has(a.id) && !scripts.has(a.id) && (a.type === "video" || a.type === "audio") && sourceHasAudio(sources, a.id))
-    .map((a) => a.id);
   return { blocks, tokens: blocks.flatMap((b) => b.tokens), untranscribed };
 }
 
@@ -309,33 +405,82 @@ function sourceHasAudio(sources: Sources, id: string): boolean {
   return !s || s.kind === "audio" || (s as { hasAudio?: boolean }).hasAudio !== false;
 }
 
-/** The played token under timeline time t (the playhead), if any. */
+/** The played tokens of a document in reading order, and whether their times only go forward. */
+const playedTokens = new WeakMap<ScriptToken[], { list: ScriptToken[]; ordered: boolean }>();
+
+/** The played token under timeline time t (the playhead), if any: the first one in reading order. */
 export function tokenAt(doc: ScriptDoc, tt: number): ScriptToken | undefined {
-  return doc.tokens.find((k) => !k.cut && tt >= k.start - EPS && tt < k.end - EPS);
+  let ix = playedTokens.get(doc.tokens);
+  if (!ix) {
+    const list = doc.tokens.filter((k) => !k.cut);
+    let ordered = true;
+    for (let i = 1; i < list.length && ordered; i++) ordered = list[i].start >= list[i - 1].start && list[i].end >= list[i - 1].end;
+    playedTokens.set(doc.tokens, (ix = { list, ordered }));
+  }
+  const { list } = ix;
+  // Two tracks speaking at once, or words that overlap in the transcript: in reading order, one by one.
+  if (!ix.ordered) return list.find((k) => tt >= k.start - EPS && tt < k.end - EPS);
+  // Starts and ends both only grow: the tokens that end after t are a tail of the list and the ones
+  // that started by t a head, so the first match is the first that ends after t (if it has started).
+  let a = 0;
+  let b = list.length;
+  while (a < b) {
+    const c = (a + b) >> 1;
+    if (tt < list[c].end - EPS) b = c;
+    else a = c + 1;
+  }
+  const k = list[a];
+  return k && tt >= k.start - EPS ? k : undefined;
 }
 
-const fold = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+/** Folded texts by the text they come from: a script says the same few thousand words over and over. */
+const folds = new Map<string, string>();
+const fold = (s: string) => {
+  let f = folds.get(s);
+  if (f === undefined) {
+    f = s
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+    if (folds.size > 50000) folds.clear();
+    folds.set(s, f);
+  }
+  return f;
+};
 
-/** Every place where the words of `query` are said in a row (accents and punctuation ignored): token keys of each match. */
+/** The words of a document (no pauses) with their folded text, made once per document. */
+const searchWords = new WeakMap<ScriptToken[], { words: ScriptToken[]; folded: string[] }>();
+/** The last search: typing one more letter of a word only looks at the words that matched so far. */
+let lastSearch: { tokens: ScriptToken[]; q: string[]; at: number[]; hits: string[][] } | null = null;
+
+/**
+ * Every place where the words of `query` are said in a row (accents and punctuation ignored): token keys of each match.
+ * The result is shared (asking again for the same document and query gives the same array): never change it.
+ */
 export function searchScript(doc: ScriptDoc, query: string): string[][] {
   const q = fold(query).split(" ").filter(Boolean);
   if (!q.length) return [];
-  const words = doc.tokens.filter((k) => k.kind !== "pause");
-  const folded = words.map((k) => fold(k.text));
-  const hits: string[][] = [];
-  for (let i = 0; i + q.length <= words.length; i++) {
-    const ok =
-      q.length === 1
-        ? folded[i].includes(q[0])
-        : q.every((part, j) => (j === 0 ? folded[i].endsWith(part) : j === q.length - 1 ? folded[i + j].startsWith(part) : folded[i + j] === part));
-    if (ok) hits.push(words.slice(i, i + q.length).map((k) => k.key));
+  let ix = searchWords.get(doc.tokens);
+  if (!ix) {
+    const words = doc.tokens.filter((k) => k.kind !== "pause");
+    searchWords.set(doc.tokens, (ix = { words, folded: words.map((k) => fold(k.text)) }));
   }
+  const { words, folded } = ix;
+  const last = lastSearch?.tokens === doc.tokens ? lastSearch : null;
+  if (last && last.q.length === q.length && q.every((x, i) => x === last.q[i])) return last.hits;
+  const match = (i: number) =>
+    q.length === 1
+      ? folded[i].includes(q[0])
+      : q.every((part, j) => (j === 0 ? folded[i].endsWith(part) : j === q.length - 1 ? folded[i + j].startsWith(part) : folded[i + j] === part));
+  const at: number[] = [];
+  // One word that contains the last one searched: it can only be in the words that had that one.
+  if (last && q.length === 1 && last.q.length === 1 && q[0].includes(last.q[0])) {
+    for (const i of last.at) if (match(i)) at.push(i);
+  } else for (let i = 0; i + q.length <= words.length; i++) if (match(i)) at.push(i);
+  const hits = at.map((i) => (q.length === 1 ? [words[i].key] : words.slice(i, i + q.length).map((k) => k.key)));
+  lastSearch = { tokens: doc.tokens, q, at, hits };
   return hits;
 }
 
