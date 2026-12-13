@@ -11,16 +11,16 @@
  * - Menu: Arquivo (novo, abrir, importar do Google Drive, recentes, pasta do projeto), Exibir, Ajuda.
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOMEBREW_BIN } from "../core/ffmpeg.js";
 import { createProjectFolder, findProjectFile, isProjectFile } from "../core/project-io.js";
-import { startServer, type RunningServer } from "../server/server.js";
+// The servers are imported when first needed (openProject, driveImport, showOnboarding), not here: the
+// editor's server pulls in most of the app's code, and the start screen should not wait for it to load.
+import type { RunningServer } from "../server/server.js";
 import { APP_RELEASES_URL } from "../schema/doc-version.js";
-import { startDriveServer } from "../server/google-drive.js";
-import { startSetupServer } from "../server/setup-server.js";
 import { netFetch } from "../server/net.js";
 import { followLocaleSetting } from "../server/locale.js";
 import { defaultSettingsDir, fileSecretStore, UserSettings, type SecretStore } from "../server/settings.js";
@@ -67,8 +67,18 @@ app.commandLine.appendSwitch("enable-unsafe-swiftshader");
 // this flag; from Chromium 157 it is on by default and the flag is harmless.
 app.commandLine.appendSwitch("enable-blink-features", "CanvasDrawElement");
 
+/** What the start screen shows of a recent project, as read from its file when it had this size and date. */
+interface RecentMeta {
+  name: string;
+  aspect: string;
+  size: number;
+  mtimeMs: number;
+}
+
 interface DesktopState {
   recent: string[];
+  /** Name and format of the recent projects, so the start screen does not read every project file each time. */
+  recentMeta?: Record<string, RecentMeta>;
   /** Folder the last new project went into (the start screen offers it again). */
   projectsDir?: string;
   bounds?: { x: number; y: number; width: number; height: number; maximized?: boolean };
@@ -212,17 +222,28 @@ function createWindow(): BrowserWindow {
   return w;
 }
 
+/**
+ * The editor's server (most of the app's code). Imported when first needed, not with this file, so the
+ * start screen shows without waiting for it; `import()` keeps it, so asking again costs nothing.
+ */
+const loadServer = () => import("../server/server.js");
+
 async function showStart(o: { newProject?: boolean } = {}): Promise<void> {
   currentProject = null;
   buildMenu();
   await win?.loadFile(START_PAGE, o.newProject ? { query: { new: "1" } } : undefined).catch(ignoreAbort);
+  // Once the start screen is up (and has asked for its texts and recent projects), get the server's code
+  // ready in the background: the project the person picks next opens without that wait.
+  if (!server) setTimeout(() => void loadServer().catch(() => {}), 1000);
 }
 
 /** The first-run setup: on the project's server when one is open, otherwise on a small server of its own. */
 async function showOnboarding(): Promise<void> {
   let base: string;
   try {
-    base = server ? server.url : (setupServer ??= await startSetupServer({ settings, desktop: true, openExternal: (url) => void shell.openExternal(url) })).url;
+    base = server
+      ? server.url
+      : (setupServer ??= await (await import("../server/setup-server.js")).startSetupServer({ settings, desktop: true, openExternal: (url) => void shell.openExternal(url) })).url;
   } catch (e) {
     dialog.showErrorBox(t("desktop.setup"), (e as Error).message);
     return showStart();
@@ -241,6 +262,7 @@ async function openProject(file: string): Promise<void> {
   file = path.resolve(file);
   try {
     if (!server) {
+      const { startServer } = await loadServer();
       server = await startServer({
         projectFile: file,
         port: 0,
@@ -295,7 +317,7 @@ async function openProject(file: string): Promise<void> {
 async function driveImport(): Promise<void> {
   if (currentProject && server) return send("drive-import");
   try {
-    driveServer ??= await startDriveServer({ settings, fetch: netFetch, openExternal: (url) => void shell.openExternal(url) });
+    driveServer ??= await (await import("../server/google-drive.js")).startDriveServer({ settings, fetch: netFetch, openExternal: (url) => void shell.openExternal(url) });
   } catch (e) {
     dialog.showErrorBox("Google Drive", (e as Error).message);
     return;
@@ -352,27 +374,43 @@ async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?
   }
 }
 
-/** The recent projects with what the start screen shows (name, format, when it last changed). */
-function recentInfo(): { file: string; name: string; dir: string; aspect: string; mtimeMs: number }[] {
-  return state.recent.flatMap((file) => {
-    try {
-      const st = statSync(file);
-      let name = "";
-      let aspect = "9:16";
+/**
+ * The recent projects with what the start screen shows (name, format, when it last changed).
+ * A project file is only read when it changed since the last time (a long project is hundreds of
+ * KB of JSON, and there are up to ten); otherwise one `stat` each, never blocking the window.
+ */
+async function recentInfo(): Promise<{ file: string; name: string; dir: string; aspect: string; mtimeMs: number }[]> {
+  const known = state.recentMeta ?? {};
+  const next: Record<string, RecentMeta> = {};
+  const list = await Promise.all(
+    state.recent.map(async (file) => {
       try {
-        const p = JSON.parse(readFileSync(file, "utf8")) as { name?: string; format?: { aspect?: string } };
-        name = typeof p.name === "string" ? p.name : "";
-        aspect = typeof p.format?.aspect === "string" ? p.format.aspect : aspect;
+        const st = await stat(file);
+        let meta = known[file];
+        if (typeof meta?.name !== "string" || typeof meta.aspect !== "string" || meta.size !== st.size || meta.mtimeMs !== st.mtimeMs) {
+          let name = "";
+          let aspect = "9:16";
+          try {
+            const p = JSON.parse(await readFile(file, "utf8")) as { name?: string; format?: { aspect?: string } };
+            name = typeof p.name === "string" ? p.name : "";
+            aspect = typeof p.format?.aspect === "string" ? p.format.aspect : aspect;
+          } catch {
+            /* unreadable: still listed, by its file name */
+          }
+          meta = { name, aspect, size: st.size, mtimeMs: st.mtimeMs };
+        }
+        next[file] = meta;
+        const base = path.basename(file);
+        const name = meta.name || (/\.chris$/i.test(base) ? base.slice(0, -6) : path.basename(path.dirname(file)));
+        return [{ file, name, dir: path.dirname(file), aspect: meta.aspect, mtimeMs: st.mtimeMs }];
       } catch {
-        /* unreadable: still listed, by its file name */
+        return [];
       }
-      const base = path.basename(file);
-      if (!name) name = /\.chris$/i.test(base) ? base.slice(0, -6) : path.basename(path.dirname(file));
-      return [{ file, name, dir: path.dirname(file), aspect, mtimeMs: st.mtimeMs }];
-    } catch {
-      return [];
-    }
-  });
+    }),
+  );
+  // Kept in desktop.json (written with the next save of the state, at the latest when the window closes).
+  state.recentMeta = next;
+  return list.flat();
 }
 
 // ------------------------------------------------------------------ menu

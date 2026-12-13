@@ -28,10 +28,10 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Express, NextFunction, Request as HttpRequest, Response as HttpResponse } from "express";
+import { cpuCount, ffmpegThreads, lowerPriority } from "../core/performance.js";
 import type { TranscriptWord } from "../core/transcript.js";
 import { t } from "../i18n/index.js";
 import { netFetch } from "./net.js";
@@ -312,13 +312,26 @@ export interface WhisperRun {
   onProgress?: (f: number) => void;
 }
 
+/**
+ * Threads for whisper-cli: half the logical cores (the editor's "balanced"
+ * rule, see core/performance.ts), at most 8. That leaves the other half to
+ * the preview while a transcription runs, and it is about what whisper.cpp
+ * uses best anyway: the physical cores of a machine with hyper-threading,
+ * the performance cores of an Apple Silicon Mac.
+ */
+export function whisperThreads(cpus = cpuCount()): number {
+  return Math.min(8, ffmpegThreads("balanced", cpus)!);
+}
+
 /** Runs whisper-cli and reads its JSON: the detected language and the words. */
 export async function whisperTranscribe(o: WhisperRun): Promise<{ language: string; words: TranscriptWord[] }> {
-  const threads = Math.max(1, Math.min(8, (os.availableParallelism?.() ?? os.cpus().length) - 1));
+  const threads = whisperThreads();
   const lang = whisperLanguage(o.language) ?? "auto";
   const args = ["-m", o.model, "-f", o.wav, "-l", lang, "-t", String(threads), "--output-json-full", "--max-len", "1", "--split-on-word", "--print-progress", "-of", o.outBase];
   await new Promise<void>((resolve, reject) => {
     const child = spawn(o.bin, args, { windowsHide: true, signal: o.signal });
+    // A transcription takes minutes and the person keeps editing meanwhile: the preview comes first.
+    lowerPriority(child.pid);
     let tail = "";
     let buf = "";
     const onData = (d: Buffer) => {

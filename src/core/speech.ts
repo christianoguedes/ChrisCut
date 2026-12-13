@@ -19,6 +19,7 @@ import { contentKey, hashString } from "./content-key.js";
 import { mergeSpans, wordsToSpeech, type Span } from "./ducking.js";
 import { ffmpegPath } from "./ffmpeg.js";
 import { folderNames } from "./folder-names.js";
+import { lowerPriority } from "./performance.js";
 import { CACHE_DIR } from "./proxy.js";
 
 /** Bump when the detector or its settings change: older results are made again. */
@@ -116,6 +117,8 @@ export async function detectSpeech(file: string, signal?: AbortSignal): Promise<
     const voiced: boolean[] = [];
     await new Promise<void>((resolve, reject) => {
       const p = spawn(ffmpegPath(), ["-hide_banner", "-nostdin", "-loglevel", "error", "-i", file, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", String(RATE), "-f", "s16le", "-"], { windowsHide: true, signal });
+      // A quiet background job: the decode yields to the preview.
+      lowerPriority(p.pid);
       let rest = Buffer.alloc(0);
       let err = "";
       p.stdout.on("data", (d: Buffer) => {

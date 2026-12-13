@@ -1,12 +1,14 @@
 /** Media inspection with ffprobe. */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { compositionAudio, resolveSounds, type CompositionSound } from "./composition-audio.js";
 import { runFfprobe } from "./ffmpeg.js";
-import { compositionEntry, compositionFingerprint, isHyperframesPath, parseComposition } from "./hyperframes.js";
+import { compositionEntry, compositionFingerprint, isHyperframesPath, parseComposition, rememberedFingerprint } from "./hyperframes.js";
 import { declaredVariables, type VariableDecl } from "./hf-variables.js";
 import { isRemotionPath, markerEntry, probeRemotion, readMarker, remotionMarkerFile } from "./remotion.js";
+// proxy.ts only imports this file's types: no import cycle.
+import { CACHE_DIR } from "./proxy.js";
 
 export interface MediaInfo {
   path: string;
@@ -76,13 +78,19 @@ function isVfr(v: FfStream | undefined): boolean {
   return avg > 0 && r > 0 && Math.abs(avg - r) / r > 0.01;
 }
 
+/** How many times ffprobe ran (a project opened again should not need it: see ProbeCache.persist). */
+export const probeStats = { ffprobe: 0 };
+
+/** Length (s) of a sound file inside an animation, or null (see `soundLength`; a ProbeCache remembers them). */
+type SoundLength = (file: string) => Promise<number | null>;
+
 /** A HyperFrames composition, described from its HTML (no ffprobe). */
-async function probeComposition(file: string): Promise<MediaInfo> {
+async function probeComposition(file: string, length: SoundLength): Promise<MediaInfo> {
   const entry = compositionEntry(file);
   const html = await readFile(entry, "utf8");
   const c = parseComposition(html);
   const fp = await compositionFingerprint(entry);
-  const sounds = await compositionSounds(entry, html, c.duration);
+  const sounds = await compositionSounds(entry, html, c.duration, length);
   const decls = declaredVariables(html);
   return {
     path: entry,
@@ -116,6 +124,7 @@ export function soundFile(entry: string, src: string): string | null {
 /** Length (s) of a file's sound, or null when it has none or cannot be read. */
 async function soundLength(file: string): Promise<number | null> {
   try {
+    probeStats.ffprobe++;
     const out = await runFfprobe(["-print_format", "json", "-show_format", "-show_streams", "-select_streams", "a", file]);
     const data = JSON.parse(out) as { streams: FfStream[]; format: { duration?: string } };
     if (!data.streams.length) return null;
@@ -127,7 +136,7 @@ async function soundLength(file: string): Promise<number | null> {
 }
 
 /** The sounds of a composition (nested compositions included), with their files measured. */
-async function compositionSounds(entry: string, html: string, duration: number): Promise<(CompositionSound & { file: string })[]> {
+async function compositionSounds(entry: string, html: string, duration: number, length: SoundLength): Promise<(CompositionSound & { file: string })[]> {
   const refs = compositionAudio(html, {
     loadSub: (src) => {
       const f = soundFile(entry, src);
@@ -142,13 +151,13 @@ async function compositionSounds(entry: string, html: string, duration: number):
   for (const r of refs) {
     if (lengths.has(r.src)) continue;
     const f = soundFile(entry, r.src);
-    lengths.set(r.src, f && existsSync(f) ? await soundLength(f) : null);
+    lengths.set(r.src, f && existsSync(f) ? await length(f) : null);
   }
   return resolveSounds(refs, duration, (src) => lengths.get(src)).map((s) => ({ ...s, file: soundFile(entry, s.src)! }));
 }
 
 /** A Remotion animation: compiled and run in a headless browser once per version (cached in its folder). */
-async function probeRemotionFolder(file: string): Promise<MediaInfo> {
+async function probeRemotionFolder(file: string, soundLength: SoundLength): Promise<MediaInfo> {
   const marker = remotionMarkerFile(file);
   const m = await readMarker(marker);
   const entry = markerEntry(marker, m);
@@ -190,11 +199,12 @@ async function probeRemotionFolder(file: string): Promise<MediaInfo> {
   };
 }
 
-export async function probe(file: string): Promise<MediaInfo> {
-  if (isRemotionPath(file)) return probeRemotionFolder(file);
-  if (isHyperframesPath(file)) return probeComposition(file);
+export async function probe(file: string, o: { soundLength?: SoundLength } = {}): Promise<MediaInfo> {
+  if (isRemotionPath(file)) return probeRemotionFolder(file, o.soundLength ?? soundLength);
+  if (isHyperframesPath(file)) return probeComposition(file, o.soundLength ?? soundLength);
   const abs = path.resolve(file);
   const st = await stat(abs);
+  probeStats.ffprobe++;
   const out = await runFfprobe(["-print_format", "json", "-show_format", "-show_streams", abs]);
   const data = JSON.parse(out) as { streams: FfStream[]; format: { duration?: string } };
 
@@ -234,22 +244,144 @@ export async function probe(file: string): Promise<MediaInfo> {
   };
 }
 
-/** Probes many files with a small cache keyed by path+size+mtime. */
+/** Bump when what `probe` returns for the same file changes (new MediaInfo fields, new rules). */
+const PROBE_STORE_VERSION = 1;
+const PROBE_STORE_FILE = "probes.json";
+
+interface ProbeStore {
+  version: number;
+  /** path|size|mtime → what ffprobe said. */
+  media: Record<string, MediaInfo>;
+  /** path|size|mtime → length (s) of a sound inside an animation. */
+  sounds: Record<string, number>;
+}
+
+export interface ProbeOptions {
+  /**
+   * Animations: trust the folder's fingerprint as last read while its watcher
+   * reported no change (hyperframes.ts `rememberedFingerprint`), instead of
+   * reading the folder again. For checks that run again by themselves.
+   */
+  remembered?: boolean;
+  /** How long a remembered fingerprint is trusted (default FINGERPRINT_MAX_AGE_MS). */
+  maxAgeMs?: number;
+}
+
+/**
+ * Probes many files with a cache keyed by path+size+mtime. With `persist` the
+ * ffprobe results are also kept on disk, in the project's cache folder, so
+ * opening the project again runs no ffprobe for files that did not change.
+ */
 export class ProbeCache {
   private cache = new Map<string, Promise<MediaInfo>>();
+  private file: string | undefined;
+  private stored: ProbeStore = { version: PROBE_STORE_VERSION, media: {}, sounds: {} };
+  /** Keys asked for in this session: only these are written back (files that left the project are forgotten). */
+  private used = { media: new Set<string>(), sounds: new Set<string>() };
+  private dirty = false;
+  private timer: NodeJS.Timeout | undefined;
+  private writing: Promise<void> = Promise.resolve();
 
-  async get(file: string): Promise<MediaInfo> {
+  /**
+   * Keeps the results in `<projectDir>/.chris-cache/probes.json` from now on
+   * (and reads what an earlier session left there). Safe to call again for
+   * another project: what was pending for the previous one is written first.
+   */
+  async persist(projectDir: string): Promise<void> {
+    await this.flush();
+    this.file = path.join(projectDir, CACHE_DIR, PROBE_STORE_FILE);
+    this.stored = { version: PROBE_STORE_VERSION, media: {}, sounds: {} };
+    this.used = { media: new Set(), sounds: new Set() };
+    try {
+      const v = JSON.parse(await readFile(this.file, "utf8")) as Partial<ProbeStore>;
+      if (v.version === PROBE_STORE_VERSION && v.media && typeof v.media === "object") this.stored = { version: PROBE_STORE_VERSION, media: v.media, sounds: v.sounds && typeof v.sounds === "object" ? v.sounds : {} };
+    } catch {
+      /* none yet, or unreadable: everything is probed again */
+    }
+  }
+
+  /** Writes what is pending now. */
+  async flush(): Promise<void> {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (this.dirty && this.file) {
+      this.dirty = false;
+      const file = this.file;
+      const pick = <T>(all: Record<string, T>, keys: Set<string>) => Object.fromEntries([...keys].filter((k) => k in all).map((k) => [k, all[k]]));
+      const data = JSON.stringify({ version: PROBE_STORE_VERSION, media: pick(this.stored.media, this.used.media), sounds: pick(this.stored.sounds, this.used.sounds) });
+      // One write at a time; a cache that cannot be written (read-only folder) only costs the next open.
+      this.writing = this.writing.then(async () => {
+        try {
+          await mkdir(path.dirname(file), { recursive: true });
+          const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+          await writeFile(tmp, data, "utf8");
+          await rename(tmp, file);
+        } catch {
+          /* see above */
+        }
+      });
+    }
+    await this.writing;
+  }
+
+  /** Writes what is pending and stops keeping results on disk (the server closed: its project folder may go away). */
+  async close(): Promise<void> {
+    await this.flush();
+    this.file = undefined;
+  }
+
+  private changed(): void {
+    if (!this.file) return;
+    this.dirty = true;
+    this.timer ??= setTimeout(() => void this.flush(), 300);
+    this.timer.unref?.();
+  }
+
+  private soundLength = async (file: string): Promise<number | null> => {
+    const st = await stat(file).catch(() => null);
+    if (!st) return soundLength(file);
+    const key = `${file}|${st.size}|${st.mtimeMs}`;
+    this.used.sounds.add(key);
+    const known = this.stored.sounds[key];
+    if (typeof known === "number") return known;
+    const length = await soundLength(file);
+    // A file that could not be read is asked again next time (it may have been a passing failure).
+    if (length !== null) {
+      this.stored.sounds[key] = length;
+      this.changed();
+    }
+    return length;
+  };
+
+  async get(file: string, o: ProbeOptions = {}): Promise<MediaInfo> {
     const abs = path.resolve(file);
     // A composition depends on every file in its folder.
-    const key = isRemotionPath(abs) ? `${abs}|${(await compositionFingerprint(remotionMarkerFile(abs))).key}` : isHyperframesPath(abs) ? `${abs}|${(await compositionFingerprint(compositionEntry(abs))).key}` : await (async () => {
+    const fingerprint = async (entry: string) => (o.remembered ? rememberedFingerprint(entry, Date.now(), o.maxAgeMs) : undefined) ?? (await compositionFingerprint(entry));
+    const animation = isRemotionPath(abs) ? remotionMarkerFile(abs) : isHyperframesPath(abs) ? compositionEntry(abs) : null;
+    const key = animation ? `${abs}|${(await fingerprint(animation)).key}` : await (async () => {
       const st = await stat(abs);
       return `${abs}|${st.size}|${st.mtimeMs}`;
     })();
     let p = this.cache.get(key);
     if (!p) {
-      p = probe(abs);
+      const known = animation ? undefined : this.stored.media[key];
+      p = known && known.path === abs ? Promise.resolve(known) : probe(abs, { soundLength: this.soundLength });
       this.cache.set(key, p);
       p.catch(() => this.cache.delete(key));
+    }
+    if (!animation) {
+      this.used.media.add(key);
+      // Animations are not kept on disk: reading their HTML is cheap, and their own caches cover the rest.
+      if (this.stored.media[key]?.path !== abs) {
+        void p.then(
+          (info) => {
+            if (this.stored.media[key]?.path === abs) return;
+            this.stored.media[key] = info;
+            this.changed();
+          },
+          () => {},
+        );
+      }
     }
     return p;
   }

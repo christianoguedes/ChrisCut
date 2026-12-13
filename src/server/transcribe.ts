@@ -57,6 +57,9 @@ export interface TranscriptHost {
   emit(ev: ServerEvent): void;
 }
 
+/** The job lane of transcriptions made on this computer (see jobs.ts: one at a time). */
+export const LOCAL_LANE = "local";
+
 /** An error with the HTTP status the routes answer with. */
 export class TranscriptError extends Error {
   constructor(
@@ -209,7 +212,9 @@ export class Transcripts {
         return { assetId, analysis: true };
       }
       return this.runAnalysis(bundle, undefined, progress, signal);
-    }, { assetId });
+      // whisper.cpp keeps half the cores busy for minutes: one at a time, in a lane of its own, so two
+      // long files neither run on top of each other nor keep every other job (a render, "Improve voice") waiting.
+    }, { assetId, ...(!cached && engine === "local" ? { lane: LOCAL_LANE } : {}) });
     this.running.set(assetId, job);
     return job;
   }
@@ -235,6 +240,7 @@ export class Transcripts {
         signal,
         totalSeconds: info.duration || undefined,
         onProgress: (f) => progress(f * 0.15, t("transcribeSrv.stageAudio")),
+        lowPriority: true,
       });
       progress(0.2, t("transcribeSrv.stageStt"));
       const data = await readFile(audio);
@@ -274,6 +280,7 @@ export class Transcripts {
         signal,
         totalSeconds: info.duration || undefined,
         onProgress: (f) => progress(f * 0.1, t("transcribeSrv.stageAudio")),
+        lowPriority: true,
       });
       progress(0.1, t("transcribeSrv.stageLocal"));
       const r = await whisperTranscribe({ bin, model, wav, outBase: base, language, signal, onProgress: (f) => progress(0.1 + f * 0.5, t("transcribeSrv.stageLocal")) });
