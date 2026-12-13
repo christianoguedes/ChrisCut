@@ -325,6 +325,8 @@ class CaptionsFrame {
   private last = NaN;
   private shown = false;
   private phrases: Phrases | null = null;
+  /** The document the timeline and the phrases belong to. */
+  private doc: Document | null = null;
 
   constructor(
     host: HTMLElement,
@@ -334,6 +336,8 @@ class CaptionsFrame {
     width: number,
     height: number,
     onReady: () => void,
+    /** The page that was drawn is gone (the iframe was moved): `onReady` again once it has loaded anew. */
+    private readonly onLost: () => void,
   ) {
     const f = document.createElement("iframe");
     f.className = "captions-frame";
@@ -353,29 +357,54 @@ class CaptionsFrame {
       colorScheme: "light",
     } as Partial<CSSStyleDeclaration>);
     f.srcdoc = html;
-    f.addEventListener(
-      "load",
-      () => {
-        const doc = f.contentDocument;
-        const fonts = doc?.fonts;
-        // No phrase is in the page yet, so nothing asks for its fonts: load them now,
-        // or the first phrase would be measured and shown with another font.
-        const faces = fonts ? Array.from(fonts as unknown as Iterable<FontFace>, (face) => face.load().catch(() => {})) : [];
-        void Promise.all(faces)
-          .then(() => fonts?.ready)
-          .then(() => {
-            const root = doc?.getElementById("root");
-            this.tl = (f.contentWindow as CaptionsWindow | null)?.__timelines?.[CAPTIONS_COMPOSITION] ?? null;
-            if (!this.tl || !root || !f.isConnected) return;
-            this.phrases = new Phrases(root, "");
-            this.ready = true;
-            onReady();
-          });
-      },
-      { once: true },
-    );
+    // Every load, not only the first: a browser loads an iframe's page again when the
+    // iframe (or something around it) is put elsewhere in the document, as the Text
+    // window does with the whole stage. The page that was drawn is gone then.
+    f.addEventListener("load", () => {
+      this.lose();
+      const doc = f.contentDocument;
+      const fonts = doc?.fonts;
+      // No phrase is in the page yet, so nothing asks for its fonts: load them now,
+      // or the first phrase would be measured and shown with another font.
+      const faces = fonts ? Array.from(fonts as unknown as Iterable<FontFace>, (face) => face.load().catch(() => {})) : [];
+      void Promise.all(faces)
+        .then(() => fonts?.ready)
+        .then(() => {
+          // Moved again while its fonts loaded: the load of the page now in the iframe does this.
+          if (!doc || f.contentDocument !== doc || !f.isConnected) return;
+          const root = doc.getElementById("root");
+          this.tl = (f.contentWindow as CaptionsWindow | null)?.__timelines?.[CAPTIONS_COMPOSITION] ?? null;
+          if (!this.tl || !root) return;
+          this.doc = doc;
+          this.phrases = new Phrases(root, "");
+          this.last = NaN;
+          this.ready = true;
+          onReady();
+        });
+    });
     this.iframe = f;
     host.appendChild(f);
+  }
+
+  /** Forgets a page that is no longer the iframe's. */
+  private lose(): void {
+    if (!this.ready) return;
+    this.ready = false;
+    this.tl = null;
+    this.phrases = null;
+    this.doc = null;
+    this.last = NaN;
+    this.onLost();
+  }
+
+  /**
+   * True while the page drawn is still the one in the iframe. Moving the iframe
+   * in the document replaces its page at once and loads it again later: until
+   * then nothing here may be drawn (the timeline and phrases are the old page's).
+   */
+  alive(): boolean {
+    if (this.ready && this.iframe.contentDocument !== this.doc) this.lose();
+    return this.ready;
   }
 
   seek(t: number): void {
@@ -397,7 +426,7 @@ class CaptionsFrame {
   /** Draws a look from scratch (false: the page cannot, load another). */
   set(look: Look): boolean {
     const w = this.iframe.contentWindow as CaptionsWindow | null;
-    if (!this.ready || !this.phrases || !w?.__chrisRestyle) return false;
+    if (!this.alive() || !this.phrases || !w?.__chrisRestyle) return false;
     this.phrases.model = look.model;
     try {
       w.__chrisRestyle(look.css, look.data, this.phrases);
@@ -411,7 +440,7 @@ class CaptionsFrame {
   /** New data (and CSS, when `relook`) over the phrases on screen (false: the page cannot). */
   swap(look: Look, relook: boolean): boolean {
     const w = this.iframe.contentWindow as CaptionsWindow | null;
-    if (!this.ready || !this.phrases || !w?.__chrisSwap) return false;
+    if (!this.alive() || !this.phrases || !w?.__chrisSwap) return false;
     this.phrases.model = look.model;
     try {
       w.__chrisSwap(relook ? look.css : null, look.data, this.phrases.remap, relook);
@@ -549,7 +578,7 @@ export class SubtitleLayer {
     perfCount("subs.patch");
     if (!this.syncFrame(p, input, false)) {
       const f = this.frame;
-      if (f && f.ready && !f.stale && !f.swap(this.frameLook, relook) && !f.set(this.frameLook)) this.reloadFrame(p);
+      if (f && f.alive() && !f.stale && !f.swap(this.frameLook, relook) && !f.set(this.frameLook)) this.reloadFrame(p);
     }
     this.redraw();
   }
@@ -560,7 +589,7 @@ export class SubtitleLayer {
     if (!g) return;
     this.build(g.look, g.lookKey);
     const f = this.frame;
-    if (f && f.ready && !f.stale && this.frameLook) f.set(this.frameLook);
+    if (f && f.alive() && !f.stale && this.frameLook) f.set(this.frameLook);
     this.redraw();
   }
 
@@ -598,7 +627,7 @@ export class SubtitleLayer {
     const key = `${input.frame}|${input.fonts}|${p.subtitles.style.fontFamily}|${input.code}|${input.duration}`;
     if (key === this.shellKey) {
       const f = this.frame;
-      if (rebuilt && f && f.ready && !f.stale && this.frameLook && !f.set(this.frameLook)) this.reloadFrame(p);
+      if (rebuilt && f && f.alive() && !f.stale && this.frameLook && !f.set(this.frameLook)) this.reloadFrame(p);
       return rebuilt;
     }
     this.shellKey = key;
@@ -606,7 +635,7 @@ export class SubtitleLayer {
     this.waiting = null;
     this.nextFrame?.dispose();
     this.nextFrame = null;
-    if (this.frame?.key === key && this.frameLook && this.frame.set(this.frameLook)) {
+    if (this.frame?.key === key && this.frameLook && this.frame.alive() && this.frame.set(this.frameLook)) {
       // Back to the page shown (an undo while the next one was loading).
       if (this.time >= 0) this.frame.seek(this.time);
       this.frame.show(this.time >= 0);
@@ -644,17 +673,31 @@ export class SubtitleLayer {
         [],
       ).html;
       perfCount("subs.reload");
-      const next = new CaptionsFrame(this.box, key, html, width, height, () => {
-        if (this.nextFrame !== next) return;
-        this.frame?.dispose();
-        this.frame = next;
-        this.nextFrame = null;
-        // The latest look: edits made while the page loaded never loaded another.
-        if (!this.frameLook || !next.set(this.frameLook)) return;
-        if (this.time >= 0) next.seek(this.time);
-        next.show(this.time >= 0);
-        this.box.classList.add("ghost");
-      });
+      const next: CaptionsFrame = new CaptionsFrame(
+        this.box,
+        key,
+        html,
+        width,
+        height,
+        () => {
+          if (this.nextFrame === next) {
+            this.frame?.dispose();
+            this.frame = next;
+            this.nextFrame = null;
+          } else if (this.frame !== next || next.stale) return; // loaded again after a move, but no longer the page shown
+          // The latest look: edits made while the page loaded never loaded another.
+          if (!this.frameLook || !next.set(this.frameLook)) return;
+          if (this.time >= 0) next.seek(this.time);
+          next.show(this.time >= 0);
+          this.box.classList.add("ghost");
+        },
+        () => {
+          // The page shown went away with a move of the iframe: the DOM phrases show until it is back.
+          if (this.frame !== next || next.stale) return;
+          next.show(false);
+          this.box.classList.remove("ghost");
+        },
+      );
       this.nextFrame = next;
     };
     // Loading a page takes a moment on the page's thread: let the edit show first
@@ -703,7 +746,7 @@ export class SubtitleLayer {
         this.ghost.draw(t);
       }
       const f = this.frame;
-      if (f && !f.stale) {
+      if (f && !f.stale && f.alive()) {
         // Negative time: outside the cut (transcription screen), nothing shows.
         f.show(t >= 0);
         if (t >= 0) f.seek(t);

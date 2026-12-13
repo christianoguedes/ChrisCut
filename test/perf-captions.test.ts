@@ -17,6 +17,7 @@ import { makeSample } from "../examples/make-sample.js";
 import { CAPTION_RUNTIME, captionBlocksHtml, captionCss, captionGroups, captionRuntimeData, defaultCaptionStyle } from "../src/core/captions.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
+import { writeCustomCaption } from "../src/core/caption-custom-file.js";
 import { freshDir } from "./helpers.js";
 
 const COUNT = 400;
@@ -33,12 +34,14 @@ type Hook = {
 let browser: Browser;
 let srv: RunningServer;
 let page: Page;
+let projectDir = "";
 const errors: string[] = [];
 
 beforeAll(async () => {
   browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
   const dir = await freshDir("perf-captions");
   const file = await makeSample(path.join(dir, "proj"), { long: false });
+  projectDir = path.dirname(file);
   srv = await startServer({ projectFile: file, port: 0, log: false });
   page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
@@ -354,6 +357,243 @@ describe("captions cost what is on screen", () => {
     const c = await noRebuild();
     expect(c["subs.patch"] ?? 0).toBe(0);
     await page.evaluate(() => (window as unknown as { __obs: MutationObserver }).__obs.disconnect());
+    await sameAsRebuilt();
+    expect(errors).toEqual([]);
+  });
+});
+
+/** The captions of the fixture again (two words each, back to back), with or without ids, on the built-in look. */
+const fixture = (ids: boolean) =>
+  page.evaluate(
+    ({ count, step, ids }) => {
+      const s = window.chrisCut.store;
+      const p = s.project;
+      const items = Array.from({ length: count }, (_, i) => {
+        const start = i * step;
+        return {
+          ...(ids ? { id: `c${i}` } : {}),
+          start,
+          end: start + step,
+          text: `fala${i} agora`,
+          words: [
+            { text: `fala${i}`, start, end: start + step / 2 - 0.01 },
+            { text: "agora", start: start + step / 2, end: start + step - 0.03 },
+          ],
+        };
+      });
+      const { custom: _c, ...style } = p.subtitles.style;
+      s.apply({ ...p, subtitles: { ...p.subtitles, hidden: false, style: { ...style, animation: "palavra", lines: "one", maxWidth: 918, fontSize: 60, uppercase: false, align: "center" }, items } });
+    },
+    { count: COUNT, step: STEP, ids },
+  );
+const frameText = () =>
+  page.evaluate(() => {
+    const d = document.querySelector<HTMLIFrameElement>(".subtitle-layer iframe.captions-frame")?.contentDocument;
+    return d ? [...d.querySelectorAll<HTMLElement>(".grp")].filter((g) => g.style.visibility === "visible").map((g) => g.textContent) : null;
+  });
+
+describe("the Text window moves the preview (the browser loads the composition's page again)", () => {
+  it("the composition shows the phrase again after the window opens and after it closes, and edits still reach it", async () => {
+    await fixture(true);
+    await page.evaluate(() => window.chrisCut.seek(1.1));
+    await expect.poll(frameText).toEqual(["fala2 agora"]);
+    await reset();
+    await page.evaluate(() => (document.querySelector<HTMLIFrameElement>(".subtitle-layer iframe.captions-frame")!.contentWindow as unknown as { __first: boolean }).__first = true);
+    const sameDoc = () => page.evaluate(() => (document.querySelector<HTMLIFrameElement>(".subtitle-layer iframe.captions-frame")?.contentWindow as unknown as { __first?: boolean } | null)?.__first === true);
+    const shown = async (text: string) => {
+      await page.evaluate((t) => window.chrisCut.seek(t), 1.1);
+      await expect.poll(frameText, { timeout: 15000 }).toEqual([text]);
+      await expect.poll(() => page.evaluate(() => document.querySelector(".subtitle-layer")!.classList.contains("ghost"))).toBe(true);
+      expect(await page.evaluate(() => document.querySelector<HTMLIFrameElement>(".subtitle-layer iframe.captions-frame")!.style.visibility)).toBe("visible");
+    };
+    await page.locator("#timeline").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("t");
+    await expect.poll(() => page.locator("#textoWin #stage .subtitle-layer").count()).toBe(1);
+    // The stage was put in the window: the iframe's page is another one now (this is what the layer must survive).
+    expect(await sameDoc()).toBe(false);
+    await shown("fala2 agora");
+    // An edit made while the window is open reaches the page (in place: the same page).
+    await page.evaluate(() => (document.querySelector<HTMLIFrameElement>(".subtitle-layer iframe.captions-frame")!.contentWindow as unknown as { __first: boolean }).__first = true);
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      const p = s.project;
+      s.apply({ ...p, subtitles: { ...p.subtitles, items: p.subtitles.items.map((it) => (it.id === "c2" ? { ...it, text: "falou agora", words: it.words!.map((w, j) => (j ? w : { ...w, text: "falou" })) } : it)) } });
+    });
+    await shown("falou agora");
+    expect(await sameDoc()).toBe(true);
+    await sameAsRebuilt();
+    await page.locator("#textoWinClose").click();
+    await expect.poll(() => page.locator(".center #stage .subtitle-layer").count()).toBe(1);
+    expect(await sameDoc()).toBe(false);
+    await shown("falou agora");
+    // Scrubbing and a change of size draw in the page that came back.
+    await page.evaluate(() => window.chrisCut.seek(2.1));
+    await expect.poll(frameText).toEqual(["fala4 agora"]);
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      const p = s.project;
+      s.apply({ ...p, subtitles: { ...p.subtitles, style: { ...p.subtitles.style, fontSize: 90 } } });
+    });
+    const sized = await sameAsRebuilt();
+    expect(sized.frame[0].font).toBe("90px");
+    // The browser loaded the page again by itself: the layer never asked for one, nor rebuilt its phrases.
+    await noRebuild();
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("captions without ids (SRT imports, older projects)", () => {
+  const apply = (fn: string) =>
+    page.evaluate((fn) => {
+      const s = window.chrisCut.store;
+      const p = s.project;
+      const items = (new Function("items", `return (${fn})(items);`) as (i: unknown) => Project["subtitles"]["items"])(p.subtitles.items);
+      s.apply({ ...p, subtitles: { ...p.subtitles, items } });
+    }, fn);
+
+  it("delete, retime, a word fixed and a list replaced at the same length: in place, the same as rebuilt", async () => {
+    await fixture(false);
+    await page.evaluate(() => window.chrisCut.seek(1.1));
+    expect((await sameAsRebuilt()).frame.map((g) => [g.text, g.index])).toEqual([["fala2 agora", "2"]]);
+    expect(await page.evaluate(() => window.chrisCut.store.project.subtitles.items.some((it) => it.id !== undefined))).toBe(false);
+    await reset();
+    await mark();
+    const name = (await shot()).ghost[0].id;
+    expect(name).toMatch(/^gn\d+-0$/);
+    // Deleted before and far after: the phrase on screen keeps its element and its name; its index follows.
+    await apply("(items) => items.filter((_, i) => i !== 0 && i !== 200)");
+    await noRebuild();
+    expect(await marked()).toEqual([1, 1]);
+    let now = await sameAsRebuilt();
+    expect(now.ghost[0]).toMatchObject({ id: name, index: "1", text: "fala2 agora" });
+    expect(now.frame[0]).toMatchObject({ id: name, index: "1" });
+    // Retimed a little (a new object at the same place of a list of the same length): kept.
+    await mark();
+    await apply("(items) => items.map((it, i) => (i !== 1 ? it : { ...it, start: it.start + 0.01, words: it.words.map((w, j) => (j ? w : { ...w, start: w.start + 0.01 })) }))");
+    await noRebuild();
+    expect(await marked()).toEqual([1, 1]);
+    now = await sameAsRebuilt();
+    expect(now.ghost[0]).toMatchObject({ id: name, index: "1", text: "fala2 agora" });
+    // A ripple of every caption after it: untouched.
+    await mark();
+    await apply("(items) => items.map((it, i) => (i < 2 ? it : { ...it, start: it.start + 0.2, end: it.end + 0.2, words: it.words.map((w) => ({ ...w, start: w.start + 0.2, end: w.end + 0.2 })) }))");
+    await noRebuild();
+    expect(await marked()).toEqual([1, 1]);
+    await sameAsRebuilt();
+    await page.evaluate(() => window.chrisCut.seek(5.3));
+    expect((await sameAsRebuilt()).frame.map((g) => g.text)).toEqual(["fala10 agora"]);
+    await page.evaluate(() => window.chrisCut.seek(1.1));
+    await sameAsRebuilt();
+    await mark();
+    // A word fixed: that phrase is made again.
+    await apply('(items) => items.map((it, i) => (i !== 1 ? it : { ...it, text: "falou agora", words: it.words.map((w, j) => (j ? w : { ...w, text: "falou" })) }))');
+    await noRebuild();
+    expect(await marked()).toEqual([0, 0]);
+    now = await sameAsRebuilt();
+    expect(now.frame.map((g) => g.text)).toEqual(["falou agora"]);
+    await mark();
+    // Every caption a new object, one gone from the start and one added at the end: the list is as
+    // long as before, and another caption sits where the one on screen was. It must not be taken for it.
+    await apply(
+      "(items) => { const c = structuredClone(items.slice(1)); const l = c[c.length - 1]; c.push({ start: l.end, end: l.end + 0.5, text: 'fim agora', words: [{ text: 'fim', start: l.end, end: l.end + 0.2 }, { text: 'agora', start: l.end + 0.25, end: l.end + 0.45 }] }); return c; }",
+    );
+    await noRebuild();
+    now = await sameAsRebuilt();
+    expect(now.frame.map((g) => [g.text, g.index])).toEqual([["falou agora", "0"]]);
+    expect(now.ghostNodes).toBe(1);
+    expect(now.frameNodes).toBe(1);
+    // Same thing where the caption taking the place says the same words: whichever element shows, it is drawn as a new one would be.
+    await apply("(items) => structuredClone(items).map((it, i) => (i > 1 ? it : { ...it, text: 'igual agora', words: it.words.map((w, j) => (j ? w : { ...w, text: 'igual' })) }))");
+    await sameAsRebuilt();
+    await mark();
+    // The first of the two goes (the list as long as before): the element on screen now stands where a caption with
+    // the same words is, which starts later. Kept or not, nothing may show now, and it shows at its own time.
+    await apply("(items) => { const c = structuredClone(items.slice(1)); const l = c[c.length - 1]; c.push({ start: l.end, end: l.end + 0.5, text: 'outro fim' }); return c; }");
+    await noRebuild();
+    now = await sameAsRebuilt();
+    expect(now.frame).toEqual([]);
+    expect(now.ghostNodes + now.frameNodes).toBe(0);
+    await page.evaluate(() => window.chrisCut.seek(1.8));
+    expect((await sameAsRebuilt()).frame.map((g) => [g.text, g.index])).toEqual([["igual agora", "0"]]);
+    await page.evaluate(() => window.chrisCut.seek(2.3));
+    expect((await sameAsRebuilt()).frame.map((g) => g.text)).toEqual(["fala4 agora"]);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("a custom animation (its code runs in the composition's page only)", () => {
+  /** The spoken word goes up and takes the declared color; each phrase is told its place among the phrases. */
+  const CODE = `function draw(w, u) {
+  return w.current ? { y: -40 * w.k, color: w.colors.mark, fontWeight: 300 + 100 * (w.phrase.index % 5) } : { opacity: 0.5 };
+}
+function css(o) { return ".w{top:0}"; }
+`;
+
+  it("a 20-step size drag, a color, a retime and a delete: in place, the same as rebuilt", async () => {
+    await fixture(true);
+    const custom = await writeCustomCaption(projectDir, { name: "Lift", code: CODE, colors: { mark: { label: "Mark", value: "#FF2BD6" } } });
+    await page.evaluate(async (custom) => {
+      const s = window.chrisCut.store as unknown as Hook["store"] & { flush(): Promise<void> };
+      const p = s.project;
+      s.apply({ ...p, subtitles: { ...p.subtitles, style: { ...p.subtitles.style, animation: "custom", custom } } } as Project);
+      await s.flush();
+      // The save's answer carries the code; the engine takes it with the next change of the project.
+      const q = s.project;
+      s.apply({ ...q, clips: q.clips.map((c, i) => (i ? c : { ...c, name: "with code" })) });
+    }, custom);
+    await page.evaluate(() => window.chrisCut.seek(1.1));
+    // The page with the code loads (another page: the code is part of it), and the code draws the spoken word.
+    const spoken = () =>
+      page.evaluate(() => {
+        const d = document.querySelector<HTMLIFrameElement>(".subtitle-layer.ghost iframe.captions-frame")?.contentDocument;
+        const g = d && [...d.querySelectorAll<HTMLElement>(".grp")].find((x) => x.style.visibility === "visible");
+        return g ? [...g.querySelectorAll<HTMLElement>(".w")].map((w) => `${w.textContent}:${w.style.opacity === "1" ? w.style.color : ""}:${w.style.opacity}`) : null;
+      });
+    await expect.poll(spoken, { timeout: 20000 }).toEqual(["fala2:rgb(255, 43, 214):1", "agora::0.5"]);
+    expect((await sameAsRebuilt()).frame[0].words[0]["font-weight"]).toBe("500");
+    await reset();
+    await mark();
+    await page.evaluate(async () => {
+      const s = (window.chrisCut as unknown as Hook).store;
+      const base = s.project;
+      for (let i = 1; i <= 20; i++) {
+        s.transient({ ...base, subtitles: { ...base.subtitles, style: { ...base.subtitles.style, fontSize: 60 + i * 2 } } });
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      s.commit();
+    });
+    await noRebuild();
+    expect(await marked()).toEqual([1, 1]);
+    let now = await sameAsRebuilt();
+    expect(now.frame[0].font).toBe("100px");
+    // Trying the code on the first phrases at each step left nothing behind.
+    expect(now.ghostNodes).toBe(1);
+    expect(now.frameNodes).toBe(1);
+    // One of its colors: the data changes, the code is asked again.
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      const p = s.project;
+      const st = p.subtitles.style;
+      s.apply({ ...p, subtitles: { ...p.subtitles, style: { ...st, custom: { ...st.custom!, colors: { mark: { label: "Mark", value: "#00FF00" } } } } } });
+    });
+    await noRebuild();
+    expect(await spoken()).toEqual(["fala2:rgb(0, 255, 0):1", "agora::0.5"]);
+    await sameAsRebuilt();
+    // Captions deleted before it: the kept element is now another phrase for the code (phrase.index).
+    await mark();
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      const p = s.project;
+      s.apply({ ...p, subtitles: { ...p.subtitles, items: p.subtitles.items.filter((it) => it.id !== "c0") } });
+    });
+    await noRebuild();
+    expect(await marked()).toEqual([1, 1]);
+    now = await sameAsRebuilt();
+    expect(now.frame[0]).toMatchObject({ id: "gic2-0", index: "1" });
+    expect(now.frame[0].words[0]["font-weight"]).toBe("400");
+    // The second word is the spoken one later on.
+    await page.evaluate(() => window.chrisCut.seek(1.3));
+    expect(await spoken()).toEqual(["fala2::0.5", "agora:rgb(0, 255, 0):1"]);
     await sameAsRebuilt();
     expect(errors).toEqual([]);
   });
