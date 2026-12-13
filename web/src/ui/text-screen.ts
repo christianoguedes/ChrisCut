@@ -336,9 +336,11 @@ export class TextScreen {
     if (on) {
       if (this.env.assistantHost) this.env.assistant?.enter(this.env.assistantHost);
       this.restoreMemory ??= this.recall();
+      // A transcript that could not be fetched is asked for again each time the screen opens.
+      this.failed.clear();
       void this.load();
-      // Its nodes were moved into the window: the scroll starts at the top again.
-      this.scrollPos = 0;
+      // Its nodes were moved into the window, which resets the scroll: back to where it was.
+      this.scrollPos = this.restoreMemory?.scroll ?? 0;
       if (this.dirty) this.render();
       this.applyMemory();
       this.settle();
@@ -784,7 +786,8 @@ export class TextScreen {
    * `scroll`: the position to be at (a redraw keeps the one it had).
    */
   private settle(scroll?: number): void {
-    if (!this.visible || this.settling) return;
+    // Nothing to place (no words yet): no layout is asked for.
+    if (!this.visible || this.settling || !this.chunks.length) return;
     this.settling = true;
     try {
       const rect = (c: Chunk) => c.el.getBoundingClientRect();
@@ -793,7 +796,7 @@ export class TextScreen {
       const pinned = this.editing ? this.els.get(this.editing.key) : undefined;
       for (let pass = 0; pass < 6; pass++) {
         const view = this.body.getBoundingClientRect();
-        if (!view.height || !this.chunks.length) break;
+        if (!view.height) break;
         if (hold && hold.c.el.isConnected) {
           const d = rect(hold.c).top - hold.top;
           if (Math.abs(d) >= 1) this.body.scrollTop += d;

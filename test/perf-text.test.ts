@@ -311,6 +311,23 @@ describe("the Text screen on a long talk", () => {
     await expect.poll(() => page.locator(".script-text .w.now").allTextContents()).toEqual(["w2520"]);
     expect(await inView(".script-text .w.now")).toBe(true);
     expect(await drawn()).toBeLessThan(2500);
+    // Playing on from a word on the last visible line: when the talk goes on below, the text follows it.
+    await page.evaluate(() => {
+      const body = document.querySelector(".script-body")!;
+      const r = document.querySelector(".script-text .w.now")!.getBoundingClientRect();
+      body.scrollTop -= body.getBoundingClientRect().bottom - 12 - r.bottom;
+    });
+    await expect.poll(() => inView(".script-text .w.now")).toBe(true);
+    const top = await page.evaluate(() => document.querySelector(".script-body")!.scrollTop);
+    await page.evaluate(() => window.chrisCut.engine.play());
+    await expect.poll(() => page.evaluate(() => window.chrisCut.state().time), { timeout: 20000 }).toBeGreaterThan(wordStart(2560));
+    await page.evaluate(() => window.chrisCut.engine.pause());
+    // Sixty words later (lines below the ones that were on screen): still in view, because the text scrolled.
+    await expect.poll(() => page.locator(".script-text .w.now, .script-text .w.caret").count()).toBeGreaterThan(0);
+    await page.evaluate((tt) => window.chrisCut.seek(tt), wordStart(2562) + 0.02);
+    await expect.poll(() => page.locator(".script-text .w.now").allTextContents()).toEqual(["w2562"]);
+    expect(await inView(".script-text .w.now")).toBe(true);
+    expect(await page.evaluate(() => document.querySelector(".script-body")!.scrollTop)).toBeGreaterThan(top + 30);
     expect(errors).toEqual([]);
   });
 
@@ -349,6 +366,26 @@ describe("the Text screen on a long talk", () => {
     expect(since(before, after, "text.patch")).toBe(0);
     await page.keyboard.press("Control+z");
     await expect.poll(async () => (await project()).subtitles.style.fontSize).toBe(start);
+    expect(errors).toEqual([]);
+  });
+
+  it("closed and opened again, it is where it was (the middle of the text, drawn at once)", async () => {
+    const firstVisible = () =>
+      page.evaluate(() => {
+        const top = document.querySelector(".script-body")!.getBoundingClientRect().top;
+        return [...document.querySelectorAll(".script-text .w")].find((el) => el.getBoundingClientRect().top >= top)?.textContent ?? null;
+      });
+    const was = await firstVisible();
+    expect(Number(was!.slice(1))).toBeGreaterThan(2000);
+    const before = await counters();
+    await page.locator("#textoWinClose").click();
+    await expect.poll(() => page.locator("#textoWin").isVisible()).toBe(false);
+    await page.locator('#leftTabs [data-tab="script"]').click();
+    await expect.poll(() => page.locator("#textoWin .script").isVisible()).toBe(true);
+    expect(await firstVisible()).toBe(was);
+    const after = await counters();
+    expect(since(before, after, "text.render")).toBe(0);
+    expect(since(before, after, "text.words")).toBe(0);
     expect(errors).toEqual([]);
   });
 });
