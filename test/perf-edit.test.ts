@@ -433,9 +433,51 @@ describe("captions follow their clip (syncLinked)", () => {
         const k = r.int(drags.length);
         const want = outcome(() => old.syncLinked(base, drags[k]!(old)));
         const got = outcome(() => edit.syncLinked(base, deepFreeze(drags[k]!(edit))));
-        expect(JSON.stringify(got), `seed ${seed} step ${step} drag ${k}`).toBe(JSON.stringify(want));
+        // Two equal crashes are not an agreement: where the old code ran out of stack (a caption of a clip
+        // at 0 dragged left, see the next test) the new one gives a project.
+        if (want.error && /call stack/.test(want.error)) {
+          expect(got.error, `seed ${seed} step ${step} drag ${k}`).toBeUndefined();
+          expect(outcome(() => parseProject(got.value)).error).toBeUndefined();
+        } else expect(JSON.stringify(got), `seed ${seed} step ${step} drag ${k}`).toBe(JSON.stringify(want));
       }
     }
+  });
+
+  it("a caption of a clip at 0 dragged left: the clip stays at 0, its captions move, nothing loops", () => {
+    const make = (start: number) =>
+      deepFreeze(
+        parseProject({
+          assets: [{ id: "v", type: "video", path: "v.mp4" }],
+          tracks: [{ id: "v1", name: "v1" }],
+          clips: [{ id: "c1", asset: "v", track: "v1", start, in: 0, out: 10 }],
+          subtitles: {
+            items: [
+              { id: "s1", start: start + 2, end: start + 4, text: "one", clip: "c1" },
+              { id: "s2", start: start + 5, end: start + 6, text: "two", clip: "c1", words: [{ text: "two", start: start + 5, end: start + 6 }] },
+              { id: "t1", start: 8, end: 9, text: "loose" },
+            ],
+          },
+        } satisfies ProjectInput),
+      );
+    const times = (q: Project) => q.subtitles.items.map((it) => [it.start, it.end]);
+    const p = make(0);
+    const q = edit.syncLinked(p, deepFreeze(edit.moveSubtitle(p, 0, 1)));
+    expect(q.clips[0]!.start).toBe(0);
+    expect(times(q)).toEqual([[1, 3], [4, 5], [8, 9]]);
+    expect(q.subtitles.items[1]!.words).toEqual([{ text: "two", start: 4, end: 5 }]);
+    expect(q.subtitles.items[2]).toBe(p.subtitles.items[2]);
+    // The same as a clip that stops at 0 on the way (which always worked): the captions keep going with the drag.
+    const near = make(0.5);
+    const stopped = edit.syncLinked(near, deepFreeze(edit.moveSubtitle(near, 0, 1.5)));
+    expect(JSON.stringify(stopped)).toBe(JSON.stringify(old.syncLinked(near, old.moveSubtitle(near, 0, 1.5))));
+    expect(stopped.clips[0]!.start).toBe(0);
+    expect(times(stopped)).toEqual([[1.5, 3.5], [4.5, 5.5], [8, 9]]);
+    // Dragged right, the clip at 0 goes along as ever.
+    const right = edit.syncLinked(p, deepFreeze(edit.moveSubtitle(p, 0, 3)));
+    expect(JSON.stringify(right)).toBe(JSON.stringify(old.syncLinked(p, old.moveSubtitle(p, 0, 3))));
+    expect(right.clips[0]!.start).toBe(1);
+    // The old code never came back from this one.
+    expect(() => old.syncLinked(p, old.moveSubtitle(p, 0, 1))).toThrow(RangeError);
   });
 
   it("does nothing, and gives the same project back, when no clip with captions changed", () => {
@@ -587,6 +629,66 @@ describe("an edit does not cost more on a long project", () => {
     const all = old.snapPoints(p, sources, { playhead: 12.34, ignoreClip: "c500" });
     expect(edit.snapPoints(p, sources, { playhead: 12.34, ignoreClip: "c500" })).toEqual(all);
     expect(edit.snapPoints(p, sources, { ignoreSubtitle: 3 })).toEqual(old.snapPoints(p, sources, { ignoreSubtitle: 3 }));
+  });
+
+  it("snap points kept for a drag are worked out again when anything they depend on changed", () => {
+    const p = deepFreeze(randomProject(rng(5), { lost: true }));
+    const src0 = new Map(sources);
+    const opts = [{}, { playhead: 3.21 }, { ignoreClip: p.clips[2]!.id }, { ignoreSubtitle: 1, playhead: 7 }];
+    const same = (q: Project, s: Map<string, SourceInfo>, name: string) => {
+      for (const o of opts) expect(edit.snapPoints(q, s, o), `${name} ${JSON.stringify(o)}`).toEqual(old.snapPoints(q, s, o));
+    };
+    same(p, src0, "first");
+    // The same clips list with other captions (a caption drag's transient project).
+    const i = p.subtitles.items.findIndex((it) => !it.clip);
+    const moved = edit.moveSubtitle(p, i, p.subtitles.items[i]!.start + 33.3);
+    expect(moved.clips).toBe(p.clips);
+    expect(edit.snapPoints(moved, src0)).not.toEqual(edit.snapPoints(p, src0));
+    same(moved, src0, "other captions");
+    same(p, src0, "back to the first captions");
+    // The same clips with other assets: the video became an image, so its speed no longer counts.
+    const fast = deepFreeze({ ...p, clips: [...p.clips, { ...p.clips[0]!, id: "fast", asset: "w", start: 61.1, in: 0, out: 4, speed: 2 }] });
+    same(fast, src0, "fast clip");
+    const still = { ...fast, assets: fast.assets.map((a) => (a.id === "w" ? { ...a, type: "image" as const } : a)) };
+    expect(still.clips).toBe(fast.clips);
+    expect(edit.snapPoints(still, src0)).not.toEqual(edit.snapPoints(fast, src0));
+    same(still, src0, "other assets");
+    // Media info that arrives later, in the same Map: the clip without out/duration gets an end.
+    expect(edit.snapPoints(p, src0)).not.toContain(57.5);
+    src0.set("lost", { kind: "video", duration: 7.5, width: 100, height: 100, hasAudio: false });
+    expect(edit.snapPoints(p, src0)).toContain(57.5);
+    same(p, src0, "source arrived");
+    src0.set("lost", { kind: "video", duration: 9.25, width: 100, height: 100, hasAudio: false });
+    expect(edit.snapPoints(p, src0)).toContain(59.25);
+    same(p, src0, "source changed");
+    // Another sources object altogether.
+    const other = new Map(src0);
+    other.set("v", { ...src0.get("v")!, duration: 61 });
+    other.delete("lost");
+    expect(edit.snapPoints(p, other)).not.toContain(59.25);
+    same(p, other, "other sources");
+    same(p, src0, "back to the first sources");
+  });
+
+  it("a list that grew after it was indexed is indexed again", () => {
+    const p = randomProject(rng(9));
+    const img = { ...p.clips[0]!, id: "late", asset: "late", speed: 2, in: 0, out: 4, duration: undefined };
+    // Indexed without the asset: no speed, no known kind.
+    expect(edit.speedOf(img, p.assets)).toBe(1);
+    expect(edit.lengthOf(img, sources, p.assets)).toBe(4);
+    p.assets.push({ ...p.assets[0]!, id: "late" });
+    expect(edit.assetIndex(p.assets).get("late")).toBe(p.assets.at(-1));
+    expect(edit.speedOf(img, p.assets)).toBe(2);
+    expect(edit.lengthOf(img, sources, p.assets)).toBe(2);
+    expect(edit.clipIndex(p.clips).has("late")).toBe(false);
+    expect(edit.hasLinkedCaptions(p, "late")).toBe(false);
+    p.clips.push(img);
+    expect(edit.clipIndex(p.clips).get("late")).toBe(img);
+    expect(edit.snapPoints(p, sources, { ignoreClip: "late" })).toEqual(old.snapPoints(p, sources, { ignoreClip: "late" }));
+    expect(edit.snapPoints(p, sources)).toEqual(old.snapPoints(p, sources));
+    p.subtitles.items.push({ id: "late1", start: 1, end: 2, text: "late", clip: "late" });
+    expect(edit.hasLinkedCaptions(p, "late")).toBe(true);
+    expect(edit.linkedClipIds(p.subtitles.items).has("late")).toBe(true);
   });
 });
 

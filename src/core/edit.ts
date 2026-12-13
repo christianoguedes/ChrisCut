@@ -1168,6 +1168,11 @@ function unsettledOf(p: Project, x: SyncContext): Set<number> {
  * is worked out, as before. Captions that do not move stay the same objects.
  */
 export function syncLinked(before: Project, after: Project): Project {
+  return syncLinkedFrom(before, after, null);
+}
+
+/** `stuck`: clips a dragged caption could not move (already at 0), so its drag is not looked at again. */
+function syncLinkedFrom(before: Project, after: Project, stuck: Set<string> | null): Project {
   if (before === after) return after;
   const afterItems = after.subtitles.items;
   if (!indexCaptions(afterItems).anyLinked) return after;
@@ -1188,14 +1193,15 @@ export function syncLinked(before: Project, after: Project): Project {
   if (!(sameItems && bIndex.uniqueIds)) {
     for (const it of afterItems) {
       const old = it.id ? prevItems.get(it.id) : undefined;
-      if (!it.clip || !old || old === it || old.clip !== it.clip) continue;
+      if (!it.clip || !old || old === it || old.clip !== it.clip || stuck?.has(it.clip)) continue;
       const d = it.start - old.start;
       if (Math.abs(d) < eps || Math.abs(it.end - old.end - d) > 1 / fps + eps || it.text !== old.text) continue;
       const bc = beforeClips.get(it.clip);
       const ac = aClips.byId.get(it.clip);
       if (!bc || !ac || Math.abs(ac.start - bc.start) > eps) continue;
       const clips = after.clips.slice();
-      clips[aClips.at.get(it.clip)!] = { ...ac, start: round(Math.max(0, ac.start + d)) };
+      const start = round(Math.max(0, ac.start + d));
+      clips[aClips.at.get(it.clip)!] = { ...ac, start };
       const items = mapList(afterItems, (other) => {
         if (other.clip !== it.clip || other.id === it.id) return other;
         const moved = { ...other, start: round(other.start + d), end: round(other.end + d) };
@@ -1203,7 +1209,10 @@ export function syncLinked(before: Project, after: Project): Project {
         return moved;
       });
       // The clip moved through the caption: the caption itself is already in place.
-      return syncLinked(before, { ...after, clips, subtitles: items === afterItems ? after.subtitles : { ...after.subtitles, items } });
+      // A clip that stays where it was (at 0, dragged left) would be taken for a fresh drag of the same
+      // caption, forever: its captions moved, as they do when the clip stops at 0 on the way, and that is all.
+      const held = Math.abs(start - bc.start) > eps ? stuck : new Set(stuck).add(it.clip);
+      return syncLinkedFrom(before, { ...after, clips, subtitles: items === afterItems ? after.subtitles : { ...after.subtitles, items } }, held);
     }
   }
 
