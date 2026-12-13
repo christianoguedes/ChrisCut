@@ -185,10 +185,13 @@ export class VideoPool {
       if (playing) this.dropHq(slot);
       // The original has no transparency: no HQ for a clip whose background is removed.
       else if (this.hqEnabled && slot.url === this.opts.urlFor(c, "proxy")) {
-        if (now - this.restingSince > HQ_DELAY_MS) this.ensureHq(slot, c, target);
+        const rested = now - this.restingSince > HQ_DELAY_MS;
+        // An original still on screen from the last rest waits for the proxy's frame before it seeks.
+        const settling = slot.seekingTo !== null || el.seeking || el.readyState < 2;
+        if (rested && !(slot.hq?.retired && settling)) this.ensureHq(slot, c, target);
         else {
           this.retireHq(slot);
-          hqSoon = true;
+          if (!rested) hqSoon = true;
         }
       } else this.dropHq(slot);
     }
