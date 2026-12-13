@@ -426,7 +426,17 @@
       // ---- New project: a folder named after it inside the chosen one ----
       const np = $("np");
       let parent = "";
+      // The last format chosen (and its size, if custom) comes back next time.
+      const LAST_FORMAT = "chriscut.lastFormat";
       let aspect = "9:16";
+      try {
+        const last = JSON.parse(localStorage.getItem(LAST_FORMAT) ?? "null");
+        if (last && document.querySelector(`[data-aspect="${last.aspect}"]`)) {
+          aspect = last.aspect;
+          if (last.width) $("np-w").value = String(last.width);
+          if (last.height) $("np-h").value = String(last.height);
+        }
+      } catch {}
       const npName = () => $("np-name").value.trim();
       const sizeOk = (input) => {
         const v = Number(input.value);
@@ -494,6 +504,9 @@
         e.preventDefault();
         $("np-create").disabled = true;
         const size = aspect === "custom" ? { width: Number($("np-w").value), height: Number($("np-h").value) } : {};
+        try {
+          localStorage.setItem(LAST_FORMAT, JSON.stringify({ aspect, ...size }));
+        } catch {}
         const r = await d.newProject({ name: npName(), parent, aspect, ...size });
         if (r && r.error) {
           showError(r.error, r.existing);

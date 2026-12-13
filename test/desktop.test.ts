@@ -142,6 +142,12 @@ describe.skipIf(!canRun)("desktop app", () => {
     expect(await w.textContent("#recent li .name")).toBe("Minha Série");
     const r = await w.evaluate((p) => (window.chrisDesktop as unknown as { newProject(o: object): Promise<{ error?: string; existing?: string }> }).newProject({ name: "Minha Série", parent: p }), parent);
     expect(r).toEqual({ existing: made, error: t("start.npExists", { name: "Minha Série" }) });
+    // The dialog comes back with the last format chosen.
+    await w.click("#new");
+    await w.waitForSelector("dialog#np[open]");
+    expect(await w.getAttribute("[data-aspect='16:9']", "aria-pressed")).toBe("true");
+    expect(await w.getAttribute("[data-aspect='9:16']", "aria-pressed")).toBe("false");
+    await w.click("#np-cancel");
     // A custom resolution: the size asked for, with the layout of the nearest preset.
     type NewProject = { newProject(o: object): Promise<{ error?: string; existing?: string }> };
     expect(await w.evaluate((p) => (window.chrisDesktop as unknown as NewProject).newProject({ name: "Larga", parent: p, aspect: "custom", width: 10, height: 1080 }), parent)).toEqual({ error: t("start.npBadSize") });
