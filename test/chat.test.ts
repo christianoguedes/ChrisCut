@@ -14,7 +14,7 @@ import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ChatItem, ChatSessionInfo, ChatState, MemoryView } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
-import { t } from "../src/i18n/index.js";
+import { t, tn } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const agent = fakeAgent();
@@ -156,6 +156,15 @@ describe("chat in the editor", () => {
     expect(await page.locator(".msg.tool.ok").count()).toBe(2);
     expect(await page.locator(".msg.tool img").count()).toBe(1);
     expect(await page.locator(".msg.assistant").last().innerHTML()).toContain("<code>c1</code>");
+    // Tools in a row fold into the last one; "+1 earlier step" opens the run in order, and closes it.
+    const toggle = page.locator(".tool-run-toggle");
+    expect(await toggle.textContent()).toBe(tn("chat.steps", 1));
+    expect(await page.locator(".msg.tool:visible").count()).toBe(1);
+    await toggle.click();
+    expect(await page.locator(".msg.tool:visible").count()).toBe(2);
+    expect(await page.locator(".tool-run-toggle").textContent()).toBe(t("chat.stepsHide"));
+    await page.locator(".tool-run-toggle").click();
+    expect(await page.locator(".msg.tool:visible").count()).toBe(1);
 
     // Undo from the editor (focus out of the chat box, as after a click on the timeline).
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());

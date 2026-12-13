@@ -323,7 +323,9 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     // Font ▾: a search over recent, this computer's and built-in fonts, each in itself.
     await page.locator('#captionBar [data-act="cap-font"]').click();
     await page.locator(".cap-pop .fp-search").fill("work");
-    expect(await page.locator(".cap-pop .fp-item").allTextContents()).toContain("Work Sans");
+    expect(await page.locator(".cap-pop .fp-item .fp-name").allTextContents()).toContain("Work Sans");
+    // Like Photoshop: the name in the interface's font, a sample in the font itself.
+    await expect.poll(() => page.locator('.cap-pop .fp-item[data-font="Work Sans"] .fp-sample').first().evaluate((s) => (s as HTMLElement).style.fontFamily)).toContain("Work Sans");
     await page.locator('.cap-pop .fp-item[data-font="Work Sans"]').first().click();
     await expect.poll(async () => (await project()).subtitles.style.fontFamily).toBe("Work Sans");
     await page.locator('#captionBar [data-act="cap-font"]').click();

@@ -83,28 +83,45 @@ function rememberFont(family: string): void {
 
 /**
  * A font menu: a search field, then the recent fonts, this computer's and the
- * editor's own, each written in itself. `pick` gets the chosen family.
+ * editor's own. Like Photoshop, each row has its name in the interface's font and a
+ * sample in the font itself, loaded only when the row scrolls into view (hundreds
+ * of fonts at once would stall and draw half-loaded glyphs). `pick` gets the family.
  */
 export function fontPicker(current: string, pick: (family: string) => void, labels: { search: string; recent: string; system: string; bundled: string }): HTMLElement {
   const search = h("input", { type: "search", class: "fp-search", placeholder: labels.search, spellcheck: false, autocomplete: "off" });
   const list = h("div", { class: "fp-list", role: "listbox" });
   let all: string[] = [];
-  const item = (f: string) =>
-    h(
+  const seen = new IntersectionObserver(
+    (entries) => {
+      for (const en of entries) {
+        if (!en.isIntersecting) continue;
+        const s = en.target as HTMLElement;
+        s.style.fontFamily = `"${s.dataset.sample}", sans-serif`;
+        seen.unobserve(s);
+      }
+    },
+    { root: list, rootMargin: "120px 0px" },
+  );
+  const item = (f: string) => {
+    const sample = h("span", { class: "fp-sample", "aria-hidden": "true", "data-sample": f }, "Abc");
+    seen.observe(sample);
+    return h(
       "button",
       {
         type: "button",
         class: `fp-item${f === current ? " on" : ""}`,
         role: "option",
         "data-font": f,
-        style: { fontFamily: `"${f}", sans-serif` },
+        title: f,
         onclick: () => {
           rememberFont(f);
           pick(f);
         },
       },
-      f,
+      h("span", { class: "fp-name" }, f),
+      sample,
     );
+  };
   const draw = () => {
     const q = search.value.trim().toLowerCase();
     const match = (f: string) => !q || f.toLowerCase().includes(q);
@@ -113,6 +130,7 @@ export function fontPicker(current: string, pick: (family: string) => void, labe
     const own = BUNDLED.filter(match);
     const typed = q && !all.some((f) => f.toLowerCase() === q) ? [search.value.trim()] : [];
     const section = (title: string, fonts: string[]) => (fonts.length ? [h("div", { class: "fp-h" }, title), ...fonts.map(item)] : []);
+    seen.disconnect();
     list.replaceChildren(...section(labels.recent, recent), ...section(labels.system, [...typed, ...system]), ...section(labels.bundled, own));
   };
   search.addEventListener("input", draw);

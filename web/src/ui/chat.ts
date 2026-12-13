@@ -52,6 +52,8 @@ export class ChatPanel {
   private uploading = 0;
   private state: ChatState | null = null;
   private els: HTMLElement[] = [];
+  /** Runs of tool steps the user expanded (by the index of their first item). */
+  private openRuns = new Set<number>();
   /** "Sign in" notice when Claude Code is not connected to an account. */
   private loginNote = h("div", { class: "chat-login", hidden: true });
   /** History of conversations (replaces the conversation while open). */
@@ -475,6 +477,7 @@ export class ChatPanel {
     this.list.replaceChildren();
     this.els = [];
     if (!s.items.length) this.list.append(this.empty());
+    this.openRuns.clear();
     s.items.forEach((_, i) => this.renderItem(i));
     this.updateBusy();
   }
@@ -559,7 +562,52 @@ export class ChatPanel {
     if (old) old.replaceWith(el);
     else this.list.append(el);
     this.els[i] = el;
+    this.groupRuns();
     if (stick) this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  /**
+   * Tool steps in a row (with the reasoning between them) fold into their last one;
+   * a "+N steps" line above opens the whole run, in order.
+   */
+  private groupRuns(): void {
+    const items = this.state?.items ?? [];
+    for (const b of this.list.querySelectorAll(":scope > .tool-run-toggle")) b.remove();
+    let i = 0;
+    while (i < items.length) {
+      if (!isStep(items[i]!)) {
+        this.els[i]?.classList.remove("run-hidden");
+        i++;
+        continue;
+      }
+      let end = i;
+      while (end + 1 < items.length && isStep(items[end + 1]!)) end++;
+      const tools = items.slice(i, end + 1).filter((x) => x.kind === "tool").length;
+      const start = i;
+      const fold = tools >= 2;
+      const open = this.openRuns.has(start);
+      for (let k = start; k <= end; k++) this.els[k]?.classList.toggle("run-hidden", fold && !open && k !== end);
+      if (fold && this.els[start]) {
+        const hidden = end - start;
+        const b = h(
+          "button",
+          {
+            type: "button",
+            class: `tool-run-toggle${open ? " open" : ""}`,
+            "aria-expanded": String(open),
+            onclick: () => {
+              if (open) this.openRuns.delete(start);
+              else this.openRuns.add(start);
+              this.groupRuns();
+            },
+          },
+          inlineIcon(open ? "down" : "right", 12),
+          h("span", {}, open ? t("chat.stepsHide") : tn("chat.steps", hidden)),
+        );
+        this.els[start]!.before(b);
+      }
+      i = end + 1;
+    }
   }
 
   private updateBusy(): void {
@@ -814,4 +862,9 @@ export function markdown(src: string): string {
     }
   });
   return out.join("");
+}
+
+/** A step of the assistant's work (a tool call or its reasoning): runs of them fold. */
+function isStep(item: ChatItem): boolean {
+  return item.kind === "tool" || item.kind === "thinking";
 }

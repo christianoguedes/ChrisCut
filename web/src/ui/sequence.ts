@@ -1868,6 +1868,8 @@ export class SequenceEditor {
         ),
       );
     }
+    // The text first: the edit people come for.
+    if (e.text !== undefined || e.variable) out.push(this.textSection(e));
     if (e.codeStyle) {
       // The <Sequence>'s style (CSS translate, scale, rotate, opacity): fixed values, or keyframes of an interpolate().
       const prop = (p: SequenceProp, o: ScrubOptions = {}) =>
@@ -1892,7 +1894,6 @@ export class SequenceEditor {
         });
       out.push(section([t("timeline.dissolve"), t("sequence.dissolveHint")], prow(t("inspector.transIn"), dis("in")), prow(t("inspector.transOut"), dis("out"))));
     }
-    if (e.text !== undefined || e.variable) out.push(this.textSection(e));
     return [...out, ...this.remotionTweens(e)];
   }
 
@@ -2084,6 +2085,8 @@ export class SequenceEditor {
         ),
       );
     }
+    // The text first: the edit people come for.
+    if (e.text !== undefined || e.variable) out.push(this.textSection(e));
     if (e.kind !== "audio") {
       const prop = (p: SequenceProp, o: ScrubOptions = {}) =>
         this.liveScrub(this.valueOf(e, p), (v) => ({ op: "props", element: e.id, time: r3(this.time), values: { [p]: r3(v) } }), PROP_LABEL[p], { tip: PROP_LABEL[p], ...o });
@@ -2127,7 +2130,6 @@ export class SequenceEditor {
         ),
       );
     }
-    if (e.text !== undefined || e.variable) out.push(this.textSection(e));
     const ro = e.tweens.filter((tt) => !tt.editable);
     if (ro.length || e.cssAnimations.length)
       out.push(

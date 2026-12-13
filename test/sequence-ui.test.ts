@@ -422,6 +422,11 @@ describe("sequence editor", () => {
     await page.locator('.seq-el[data-el="cargo"]').click({ position: { x: 20, y: 8 } });
     const ta = page.locator('.seq-insp textarea[data-focus="seqtext"]');
     await expect.poll(() => ta.inputValue()).toBe("Reitora");
+    // The text is the first section, before Motion.
+    const titles = await page.locator(".seq-insp section > h3").allTextContents();
+    const textAt = titles.findIndex((x) => x.startsWith(t("captionStyle.text")));
+    expect(textAt).toBeGreaterThanOrEqual(0);
+    expect(textAt).toBeLessThan(titles.findIndex((x) => x.startsWith(t("inspector.motion"))));
     await ta.fill("$titulo");
     await ta.press("Tab");
     await settled();
