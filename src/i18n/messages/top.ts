@@ -7,6 +7,8 @@ export default {
   "top.square": { en: "Square 1:1 (feed)", pt: "Quadrado 1:1 (feed)", es: "Cuadrado 1:1 (feed)", zh: "方形 1:1（动态）" },
   "top.portrait45": { en: "Portrait 4:5 (Instagram feed)", pt: "Retrato 4:5 (feed do Instagram)", es: "Retrato 4:5 (feed de Instagram)", zh: "竖版 4:5（Instagram 动态）" },
   "top.formatTip": { en: "Format: {name} ({w}×{h} px). Presets or a custom size", pt: "Formato: {name} ({w}×{h} px). Predefinições ou um tamanho personalizado", es: "Formato: {name} ({w}×{h} px). Preajustes o un tamaño personalizado", zh: "画幅：{name}（{w}×{h} 像素）。预设或自定义尺寸" },
+  "top.zoomFit": { en: "Fit", pt: "Ajustar", es: "Ajustar", zh: "适应" },
+  "top.zoomTip": { en: "Preview zoom: {zoom} (Ctrl+wheel over the preview)", pt: "Zoom do preview: {zoom} (Ctrl+roda do mouse sobre o preview)", es: "Zoom de la vista previa: {zoom} (Ctrl+rueda sobre la vista previa)", zh: "预览缩放：{zoom}（在预览上 Ctrl+滚轮）" },
   "top.formatApply": { en: "Apply", pt: "Aplicar", es: "Aplicar", zh: "应用" },
   "top.width": { en: "Width (px)", pt: "Largura (px)", es: "Ancho (px)", zh: "宽度（像素）" },
   "top.height": { en: "Height (px)", pt: "Altura (px)", es: "Alto (px)", zh: "高度（像素）" },

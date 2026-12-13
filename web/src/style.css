@@ -231,7 +231,8 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 /* One column that may shrink to nothing: a narrow window must never let the preview or the
    transport spill over the inspector (container: the transport adapts to the column's width). */
 .center { grid-area: center; display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden; container-type: inline-size; }
-.stage { position: relative; min-height: 0; display: grid; place-items: center; padding: 12px; overflow: hidden; }
+/* "safe": a zoomed-in frame bigger than the area scrolls from its edge instead of being cut. */
+.stage { position: relative; min-height: 0; display: grid; place-items: safe center; padding: 12px; overflow: auto; }
 .viewport { position: relative; line-height: 0; box-shadow: 0 0 0 1px var(--line), 0 10px 40px #0008; }
 .viewport canvas { display: block; background: #000; }
 /* Not clipped: the selection box and its handles show outside the frame (over the stage); the subtitles stay clipped. */
@@ -1684,3 +1685,8 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .cs-line-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .cs-phone { width: 54px; height: 92px; border-radius: 6px; background: linear-gradient(160deg, #56657a, #2b333e); display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 3px 14px; gap: 1px; font-size: 8px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px #000; text-align: center; white-space: nowrap; }
 .cs-phone.big { font-size: 12px; }
+
+/* Preview zoom (transport). */
+.zoom-btn { width: auto; gap: 4px; padding: 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.zoom-pop { min-width: 140px; }
+body.seq-open .zoom-btn { display: none; }

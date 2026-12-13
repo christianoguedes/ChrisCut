@@ -1,5 +1,6 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
 import { applyIcons, icon, inlineIcon, setIcon } from "./ui/icons.js";
+import { PreviewZoom } from "./ui/preview-zoom.js";
 import { FormatMenu } from "./ui/format-menu.js";
 import { h } from "./ui/dom.js";
 import { PROJECT_TOO_NEW, updateButton } from "./ui/update-required.js";
@@ -42,6 +43,7 @@ const store = new EditorStore();
 store.onConflict = () =>
   showMessage(t("main.fileChangedOutside"), "warn");
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));
+const previewZoom = new PreviewZoom($("help"), $("stage"), { get: () => engine.previewZoom, fit: () => engine.fitScale, set: (z) => engine.setZoom(z) });
 watchUserActivity();
 
 const seek = (t: number) => {
@@ -498,6 +500,7 @@ engine.on("timeline", () => !sequence.isOpen && ($("duration").textContent = fmt
 function fit(): void {
   const r = $("stage").getBoundingClientRect();
   engine.setDisplaySize(r.width - 24, r.height - 24);
+  previewZoom.update();
 }
 new ResizeObserver(fit).observe($("stage"));
 

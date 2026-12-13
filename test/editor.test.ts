@@ -10,7 +10,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
-import type { Project } from "../src/schema/project.js";
+import { frameSize, type Project } from "../src/schema/project.js";
 import { freshDir } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
 
@@ -95,6 +95,26 @@ describe("timeline editing", () => {
   it("shows no connection indicator while connected to the server", async () => {
     await expect.poll(() => page.locator("#status").isHidden()).toBe(true);
     expect(await page.locator("#status").textContent()).toBe("");
+  });
+
+  it("preview zoom: the magnifier sets a size (percent of the frame), Ctrl+wheel steps, Fit goes back", async () => {
+    const width = () => page.evaluate(() => document.getElementById("preview")!.getBoundingClientRect().width);
+    const fitted = await width();
+    const frameW = frameSize(await project()).width;
+    expect(await page.getAttribute("#previewZoom", "data-zoom")).toBe("fit");
+    await page.click("#previewZoom");
+    await page.click('.zoom-pop [data-zoom="0.25"]');
+    await expect.poll(width).toBeCloseTo(frameW * 0.25, 0);
+    expect(await page.locator(".zoom-pop").count()).toBe(0);
+    await page.hover("#stage");
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -100);
+    await page.keyboard.up("Control");
+    await expect.poll(width).toBeCloseTo(frameW * 0.5, 0);
+    expect(await page.textContent("#previewZoom .zoom-name")).toBe("50%");
+    await page.click("#previewZoom");
+    await page.click('.zoom-pop [data-zoom="fit"]');
+    await expect.poll(width).toBeCloseTo(fitted, 0);
   });
 
   it("the line above the timeline drags it taller/shorter (the preview gives way) and the project name renames on click", async () => {

@@ -74,6 +74,8 @@ export class PreviewEngine {
   /** Max preview canvas size (longest side, device px). */
   maxPreviewSide = 1280;
   private displaySize = { width: 0, height: 0 };
+  /** Preview zoom: CSS px per frame px, or null to fit the area. */
+  private zoom: number | null = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -197,6 +199,27 @@ export class PreviewEngine {
   setDisplaySize(width: number, height: number): void {
     this.displaySize = { width, height };
     this.relayout();
+  }
+
+  /**
+   * Preview zoom (CSS px per frame px; null fits the area). Only the size on screen changes:
+   * the canvas keeps its `maxPreviewSide` cap, so zooming in costs no more than fitting.
+   */
+  setZoom(zoom: number | null): void {
+    this.zoom = zoom;
+    this.relayout();
+  }
+
+  get previewZoom(): number | null {
+    return this.zoom;
+  }
+
+  /** The scale that fits the frame in the area (what "Fit" shows). */
+  get fitScale(): number {
+    if (!this.project) return 1;
+    const frame = frameSize(this.project);
+    const { width, height } = this.displaySize;
+    return width && height ? Math.min(width / frame.width, height / frame.height) : 1;
   }
 
   /** Resolves when every visible clip shows the exact frame for the current time. */
@@ -325,7 +348,7 @@ export class PreviewEngine {
     const frame = frameSize(this.project);
     const { width: dw, height: dh } = this.displaySize;
     if (!dw || !dh) return;
-    const k = Math.min(dw / frame.width, dh / frame.height);
+    const k = this.zoom ?? Math.min(dw / frame.width, dh / frame.height);
     const cssW = Math.floor(frame.width * k);
     const cssH = Math.floor(frame.height * k);
     const dpr = window.devicePixelRatio || 1;
