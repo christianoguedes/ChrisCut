@@ -316,14 +316,15 @@ describe("subtitles inspector: looks, text toggles, box and the text box", () =>
     expect(inFrame).toContain("#FF0000");
     const data = await page.locator(".subtitle-layer iframe.captions-frame").evaluate((f) => ((f as HTMLIFrameElement).contentWindow as unknown as { __chrisCaptionData: { hl: string } }).__chrisCaptionData.hl);
     expect(data).toBe("#00FF00");
-    // A new size re-splits the phrases: a rebuild.
+    // A new size re-splits the phrases: still in place (only the phrase on screen is made again).
     await page.evaluate(() => {
       const s = window.chrisCut.store;
       const p = structuredClone(s.project);
       p.subtitles.style.fontSize += 20;
       s.apply(p);
     });
-    expect((await stats()).builds).toBe(s0.builds + 1);
+    expect(await stats()).toEqual({ builds: s0.builds, restyles: s1.restyles + 1 });
+    expect(await page.locator(".subtitle-layer iframe.captions-frame").getAttribute("data-mark")).toBe("1");
   });
 
   it("no errors in the page", () => {

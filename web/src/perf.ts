@@ -11,6 +11,7 @@
  *   engine.upload     a video frame uploaded to a texture
  *   subs.rebuild      caption DOM regenerated
  *   subs.reload       caption composition (iframe) reloaded
+ *   subs.patch        captions updated in place (look, timing, one phrase)
  *   inspector.render  full rebuild of the inspector
  *   text.render       full rebuild of the Text screen's document
  *   store.stringify   whole-project serialization
