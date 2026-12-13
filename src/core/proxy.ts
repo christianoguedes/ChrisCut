@@ -137,22 +137,125 @@ export async function ensureProxy(
     onProgress?.(1);
     return out;
   }
+  // One encode per proxy file, whoever asks: the queued background copy and a draft render that
+  // needs the same file share it (two ffmpeg writing the same .part file would ruin it).
+  if (signal?.aborted) throw abortError(signal);
+  let run = encoding.get(out);
+  // An encode everyone gave up on is being stopped: wait until its ffmpeg and .part file are gone, then start over.
+  while (run?.stop.signal.aborted) {
+    await run.done.catch(() => {});
+    if (signal?.aborted) throw abortError(signal);
+    if (existsSync(out)) {
+      onProgress?.(1);
+      return out;
+    }
+    run = encoding.get(out);
+  }
+  if (!run) {
+    const created: SharedEncode = { callers: new Set(), stop: new AbortController(), done: Promise.resolve(out) };
+    created.done = encodeProxy(out, info, created, o).finally(() => encoding.delete(out));
+    encoding.set(out, created);
+    run = created;
+  }
+  return joinEncode(run, { onProgress, onWarning: o.onWarning }, signal);
+}
+
+interface EncodeCaller {
+  onProgress?: (f: number) => void;
+  onWarning?: (message: string) => void;
+}
+
+interface SharedEncode {
+  callers: Set<EncodeCaller>;
+  /** Stops ffmpeg: only when every caller gave up. */
+  stop: AbortController;
+  done: Promise<string>;
+}
+
+/** Proxy encodes running now, by output file. */
+const encoding = new Map<string, SharedEncode>();
+
+/** How many proxy encodes ffmpeg was started for (tests: a second caller must not start one). */
+export const proxyStats = { encodes: 0 };
+
+function abortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : Object.assign(new Error("aborted"), { name: "AbortError" });
+}
+
+/**
+ * Waits for a shared encode as one of its callers. A caller that cancels
+ * stops waiting at once; the encode itself goes on for the others and is
+ * stopped only when the last one cancels.
+ */
+function joinEncode(run: SharedEncode, caller: EncodeCaller, signal?: AbortSignal): Promise<string> {
+  run.callers.add(caller);
+  return new Promise<string>((resolve, reject) => {
+    const leave = () => {
+      run.callers.delete(caller);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      leave();
+      if (!run.callers.size) run.stop.abort();
+      reject(abortError(signal!));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    run.done.then(
+      (file) => {
+        leave();
+        resolve(file);
+      },
+      (e) => {
+        leave();
+        reject(e);
+      },
+    );
+  });
+}
+
+async function encodeProxy(out: string, info: MediaInfo, run: SharedEncode, o: EnsureProxyOptions): Promise<string> {
   await mkdir(path.dirname(out), { recursive: true });
   const tmp = out.replace(/\.mp4$/, `.part-${process.pid}.mp4`);
+  const signal = run.stop.signal;
   try {
-    const r = await withH264Encoder({ acceleration: o.acceleration, signal }, (encoder) =>
-      runFfmpeg(proxyArgs(info.path, tmp, info, proxyShortSide, { encoder, performance: o.performance }), {
-        onProgress,
+    const r = await withH264Encoder({ acceleration: o.acceleration, signal }, (encoder) => {
+      proxyStats.encodes++;
+      return runFfmpeg(proxyArgs(info.path, tmp, info, proxyShortSide, { encoder, performance: o.performance }), {
+        onProgress: (f) => {
+          for (const c of run.callers) c.onProgress?.(f);
+        },
         totalSeconds: info.duration,
         signal,
         lowPriority: o.performance === "balanced",
-      }),
-    );
-    if (r.warning) o.onWarning?.(t("proxy.warning", { name: path.basename(info.path), warning: r.warning }));
+      });
+    });
+    if (r.warning) for (const c of run.callers) c.onWarning?.(t("proxy.warning", { name: path.basename(info.path), warning: r.warning }));
     await rename(tmp, out);
   } catch (e) {
     await rm(tmp, { force: true });
     throw e;
   }
   return out;
+}
+
+/**
+ * The order the preview needs the copies in: the file under the playhead
+ * first (-1), then by where each file is first used on the timeline (its
+ * first clip's start); a file no clip uses comes last (no entry: Infinity).
+ * Asset id → rank; the lowest is made first.
+ */
+export function proxyRanks(
+  project: { clips: { asset: string; start: number; in?: number; out?: number; duration?: number; speed?: number }[]; editor?: { playhead?: number } },
+  sourceDuration: (assetId: string) => number | undefined,
+): Map<string, number> {
+  const playhead = project.editor?.playhead ?? 0;
+  const ranks = new Map<string, number>();
+  for (const c of project.clips) {
+    // The clip's length on the timeline, as near as needed to tell whether the playhead is on it.
+    const speed = c.speed && c.speed > 0 ? c.speed : 1;
+    const length = c.duration ?? (c.out !== undefined ? (c.out - (c.in ?? 0)) / speed : Math.max(0, (sourceDuration(c.asset) ?? 0) - (c.in ?? 0)) / speed);
+    const rank = c.start <= playhead && playhead < c.start + length ? -1 : c.start;
+    if (rank < (ranks.get(c.asset) ?? Infinity)) ranks.set(c.asset, rank);
+  }
+  return ranks;
 }

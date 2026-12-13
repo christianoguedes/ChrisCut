@@ -33,6 +33,7 @@ import type { Readable, Writable } from "node:stream";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "./color.js";
 import { contentKey, hashString } from "./content-key.js";
 import { ffmpegPath, runFfmpeg, runFfprobe } from "./ffmpeg.js";
+import { ffmpegThreads, lowerPriority } from "./performance.js";
 import type { MediaInfo } from "./probe.js";
 import { CACHE_DIR, getProxyShortSide, proxyFps } from "./proxy.js";
 import { unpackedPath } from "./unpacked.js";
@@ -142,12 +143,16 @@ async function session(gpu: boolean): Promise<{ ort: Ort; session: Session }> {
       } catch (e) {
         throw new Error(t("cutout.noRuntime", { message: String((e as Error).message).slice(0, 300) }));
       }
+      // The model runs inside the app's own process, for minutes on a long clip: half the cores (the
+      // "balanced" rule of core/performance.ts) instead of onnxruntime's default of all of them, so the
+      // preview and the server keep the rest. The session is shared, so this bounds every cutout together.
+      const threads = { intraOpNumThreads: ffmpegThreads("balanced")! };
       try {
-        return { ort, session: await ort.InferenceSession.create(model, { executionProviders: providers(gpu) }) };
+        return { ort, session: await ort.InferenceSession.create(model, { executionProviders: providers(gpu), ...threads }) };
       } catch (e) {
         // The graphics card's provider may be missing or fail: the processor always works.
         if (!gpu) throw new Error(t("cutout.noRuntime", { message: String((e as Error).message).slice(0, 300) }));
-        return { ort, session: await ort.InferenceSession.create(model, { executionProviders: ["cpu"] }) };
+        return { ort, session: await ort.InferenceSession.create(model, { executionProviders: ["cpu"], ...threads }) };
       }
     })();
     s.catch(() => sessions.delete(key));
@@ -193,6 +198,8 @@ function write(w: Writable, b: Buffer): Promise<void> {
 
 function ffmpegProcess(args: string[], signal?: AbortSignal) {
   const child = spawn(ffmpegPath(), ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...args], { windowsHide: true, signal, stdio: ["pipe", "pipe", "pipe"] });
+  // Background work (see `session`): the decode and the encode around the model yield to the preview too.
+  lowerPriority(child.pid);
   let stderr = "";
   child.stderr.on("data", (d: Buffer) => {
     stderr = (stderr + d.toString()).slice(-4000);
@@ -280,7 +287,7 @@ export async function makeCutoutFile(projectDir: string, info: MediaInfo, tag: s
         "-crf", "30", "-b:v", "0", "-auto-alt-ref", "0", "-g", String(Math.max(1, Math.round(rate))),
         previewTmp,
       ],
-      { signal: opts.signal, totalSeconds: len, onProgress: (f) => p(0.85 + f * 0.15) },
+      { signal: opts.signal, totalSeconds: len, onProgress: (f) => p(0.85 + f * 0.15), lowPriority: true },
     );
     const stem = `${tag}_${Math.round(range.start * 1000)}_${Math.round(range.end * 1000)}`;
     const matte = path.join(dir, `${stem}.mkv`);

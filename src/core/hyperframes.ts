@@ -72,12 +72,21 @@ export async function readComposition(entry: string): Promise<CompositionInfo> {
   return parseComposition(await readFile(entry, "utf8"));
 }
 
+export interface Fingerprint {
+  key: string;
+  size: number;
+  mtimeMs: number;
+}
+
 /**
  * Fingerprint of the composition's folder (paths, sizes and dates of its
- * files): changes whenever the animation is edited.
+ * files): changes whenever the animation is edited. Always read from disk.
  */
-export async function compositionFingerprint(entry: string): Promise<{ key: string; size: number; mtimeMs: number }> {
+export async function compositionFingerprint(entry: string): Promise<Fingerprint> {
   const root = path.dirname(entry);
+  const w = watched.get(root);
+  const gen = w?.gen;
+  const at = Date.now();
   const h = createHash("sha1").update(`v${RENDER_VERSION}|${path.basename(entry)}`);
   let size = 0;
   let mtimeMs = 0;
@@ -97,7 +106,63 @@ export async function compositionFingerprint(entry: string): Promise<{ key: stri
     }
   };
   await walk(root, 0);
-  return { key: h.digest("hex").slice(0, 16), size, mtimeMs };
+  const fp = { key: h.digest("hex").slice(0, 16), size, mtimeMs };
+  // Kept only if no change was reported while the folder was being read (the read may have missed it).
+  if (w && watched.get(root) === w && w.gen === gen) w.known.set(path.basename(entry), { fp, at });
+  return fp;
+}
+
+/**
+ * Folders someone watches for changes (the server's fs.watch on each
+ * animation of the project). While a folder is watched, the last fingerprint
+ * read from disk is remembered until `fingerprintChanged` says a file changed,
+ * so the per-save and periodic checks do not read the whole folder again.
+ */
+const watched = new Map<string, { refs: number; gen: number; known: Map<string, { fp: Fingerprint; at: number }> }>();
+
+/**
+ * A remembered fingerprint is trusted this long without news from the
+ * watcher: fs.watch can miss changes (a file written into a folder created a
+ * moment before, network drives), so the folder is still read now and then.
+ */
+export const FINGERPRINT_MAX_AGE_MS = 10_000;
+
+/** Starts remembering the fingerprints of a watched folder. Returns the function that stops it (the watcher closed). */
+export function watchingFingerprints(root: string): () => void {
+  const w = watched.get(root) ?? { refs: 0, gen: 0, known: new Map() };
+  w.refs++;
+  // Only reads that start after the watcher exists are remembered: earlier changes were not seen by it.
+  w.gen++;
+  w.known.clear();
+  watched.set(root, w);
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    if (--w.refs <= 0 && watched.get(root) === w) watched.delete(root);
+    w.gen++;
+    w.known.clear();
+  };
+}
+
+/** A file of a watched folder changed: its fingerprint is read from disk the next time. */
+export function fingerprintChanged(root: string): void {
+  const w = watched.get(root);
+  if (!w) return;
+  w.gen++;
+  w.known.clear();
+}
+
+/**
+ * The fingerprint of a watched folder as last read, when nothing changed
+ * since; undefined when it has to be read (not watched, changed, or too old).
+ * The watcher's news can arrive a moment after a file changed: use this where
+ * a check that runs again fixes a late answer (the periodic check, a save),
+ * and `compositionFingerprint` where the answer must be exact now.
+ */
+export function rememberedFingerprint(entry: string, now = Date.now()): Fingerprint | undefined {
+  const k = watched.get(path.dirname(entry))?.known.get(path.basename(entry));
+  return k && now - k.at < FINGERPRINT_MAX_AGE_MS ? k.fp : undefined;
 }
 
 export interface HyperframesRunner {

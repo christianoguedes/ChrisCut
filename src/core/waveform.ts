@@ -9,6 +9,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { clampedFades } from "./composition-audio.js";
 import { runFfmpeg } from "./ffmpeg.js";
+import { limiter } from "./limit.js";
 import type { MediaInfo } from "./probe.js";
 import { CACHE_DIR } from "./proxy.js";
 
@@ -30,14 +31,25 @@ function cachePath(projectDir: string, info: Pick<MediaInfo, "path" | "size" | "
 
 const running = new Map<string, Promise<Waveform>>();
 
+/**
+ * Waveforms are background work: the timeline asks for every file's at once
+ * when a project opens, and each one decodes a whole file. Two at a time, at
+ * a lower OS priority, so they do not compete with the preview.
+ */
+export const WAVEFORM_CONCURRENCY = 2;
+const slot = limiter(WAVEFORM_CONCURRENCY);
+/** Counters for tests: ffmpeg runs started, running now, and the most at once. */
+export const waveformStats = { runs: 0, running: 0, peak: 0 };
+
 /** The waveform of a file's first audio stream (null if it has none). */
 export async function ensureWaveform(projectDir: string, info: MediaInfo): Promise<Waveform | null> {
   if (!info.hasAudio) return null;
   const file = cachePath(projectDir, info);
   if (existsSync(file)) return JSON.parse(await readFile(file, "utf8")) as Waveform;
+  // One run per file, whoever asks (the timeline and the sequence editor may both ask).
   let job = running.get(file);
   if (!job) {
-    job = compute(info, file).finally(() => running.delete(file));
+    job = slot(() => compute(info, file)).finally(() => running.delete(file));
     running.set(file, job);
   }
   return job;
@@ -46,8 +58,10 @@ export async function ensureWaveform(projectDir: string, info: MediaInfo): Promi
 async function compute(info: MediaInfo, file: string): Promise<Waveform> {
   await mkdir(path.dirname(file), { recursive: true });
   const raw = `${file}.${process.pid}.raw`;
+  waveformStats.runs++;
+  waveformStats.peak = Math.max(waveformStats.peak, ++waveformStats.running);
   try {
-    await runFfmpeg(info.hyperframes ? compositionMixArgs(info, raw) : ["-y", "-i", info.path, "-map", "0:a:0", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-c:a", "pcm_s16le", raw]);
+    await runFfmpeg(info.hyperframes ? compositionMixArgs(info, raw) : ["-y", "-i", info.path, "-map", "0:a:0", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-c:a", "pcm_s16le", raw], { lowPriority: true });
     const pcm = await readFile(raw);
     const per = SAMPLE_RATE / WAVEFORM_RATE;
     const n = Math.ceil(pcm.length / 2 / per);
@@ -63,6 +77,7 @@ async function compute(info: MediaInfo, file: string): Promise<Waveform> {
     await writeFile(file, JSON.stringify(w));
     return w;
   } finally {
+    waveformStats.running--;
     await rm(raw, { force: true });
   }
 }

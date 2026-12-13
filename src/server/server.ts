@@ -69,7 +69,7 @@ import { ProbeCache, type MediaInfo } from "../core/probe.js";
 import { contentKey } from "../core/content-key.js";
 import { ensureWaveform } from "../core/waveform.js";
 import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type LoadedProject } from "../core/project-io.js";
-import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, setProxyShortSide } from "../core/proxy.js";
+import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, proxyRanks, setProxyShortSide } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
 import { APP_RELEASES_URL, isDocVersionError } from "../schema/doc-version.js";
 import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
@@ -82,7 +82,8 @@ import type { ScriptSources } from "../core/script.js";
 import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
-import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
+import { compositionFingerprint, fingerprintChanged, isHyperframesPath, setHyperframesRunner, watchingFingerprints } from "../core/hyperframes.js";
+import { limiter } from "../core/limit.js";
 import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
@@ -120,6 +121,13 @@ const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..",
 const FONT_EXT = /\.(ttf|otf)$/i;
 /** Folders inside an animation whose changes do not change it (renders, caches). */
 const HF_IGNORED = new Set(["renders", ".hyperframes", ".chris-cache", "node_modules", ".git", "snapshots"]);
+/**
+ * Whether a folder watcher that says nothing means nothing changed. Windows and macOS watch a whole folder
+ * tree natively. Elsewhere (Linux) Node follows each file by itself and loses a file once it is replaced
+ * (written to a temporary file and renamed over it, as this editor and most code editors save): later
+ * changes to it go unreported. There the animation folders are read at every check, as they always were.
+ */
+const WATCHER_SEES_EVERY_CHANGE = process.platform === "win32" || process.platform === "darwin";
 const MEDIA_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|mxf|png|jpe?g|webp|bmp|gif|tiff?|wav|mp3|m4a|aac|flac|ogg)$/i;
 
 export interface ServerOptions {
@@ -213,7 +221,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     claudeKeyActive: () => settings.value.agentAuth === "apiKey",
     ...opts.agents,
   });
-  await agents.locate("claude");
+  // Finding Claude Code runs the CLI once (`claude --version`, seconds on a slow start): the editor does not
+  // wait for it to show. Only what starts an assistant waits (the gate below, right after `app` is made).
+  let claudeLocated = false;
+  const locatingClaude = agents
+    .locate("claude")
+    .catch(() => null)
+    .then(() => void (claudeLocated = true));
   /** Claude Code: the downloaded or installed one (in development, the SDK's own package as a fallback). */
   const claudeExe = () => agents.claudeExecutable() ?? bundledClaudeExecutable();
   setHyperframesRunner({ command: nodeRuntime().command, args: [hyperframesCli()], env: { ...envFor(), ...nodeRuntime().env } });
@@ -252,6 +266,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
 
   const app = express();
+  // What depends on where Claude Code is waits until it was looked for (see `locatingClaude`), so it answers
+  // as it did when the server only listened after that: the assistants' status and sign-in (every request),
+  // and what starts an assistant, i.e. a message or a transcription with its analysis (not the GETs, which the
+  // editor asks for as it opens and which do not use the executable).
+  app.use(["/api/agent", "/api/agents", "/api/chat", "/api/transcripts", "/mcp"], (req, _res, next) => {
+    if (claudeLocated || (req.method === "GET" && !req.baseUrl.startsWith("/api/agent"))) next();
+    else void locatingClaude.then(() => next());
+  });
   app.use(express.json({ limit: "20mb" }));
 
   const wss = new WebSocketServer({ noServer: true });
@@ -297,30 +319,87 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }),
   });
 
+  /** ffprobe runs at a time when a project opens: enough to be quick, few enough to leave the machine alone. */
+  const probeSlot = limiter(4);
+  /** Animations one at a time, as before: a Remotion probe compiles and opens a headless browser. */
+  const animationSlot = limiter(1);
+  /** The project folder whose probe results are kept on disk (see ProbeCache.persist), and its file being read. */
+  let probesFor: { dir: string; ready: Promise<void> } | undefined;
+  /** Whether some clip asked for "Improve voice" / "Remove background" at the last refresh. */
+  let voiceWanted = false;
+  let cutoutWanted = false;
+
   async function refreshMedia(): Promise<void> {
+    const { project, dir } = lp;
+    // A refresh that overlaps the first one waits for the same read, so it does not probe what the file knows.
+    if (probesFor?.dir !== dir) probesFor = { dir, ready: probes.persist(dir).catch(() => {}) };
+    await probesFor.ready;
+    // A watched animation folder that reported no change is not read again (a save happens many times a
+    // minute); the watcher and the periodic check below pick up a change that arrives a moment late.
+    const found = await Promise.all(
+      project.assets.map((a) =>
+        (isAnimationAsset(a) ? animationSlot : probeSlot)(() =>
+          probes.get(assetPath(dir, a.path), { remembered: true }).then(
+            (info) => ({ info }),
+            (error: Error) => ({ error }),
+          ),
+        ),
+      ),
+    );
     const next = new Map<string, MediaInfo>();
     const errors = new Map<string, string>();
     const code = new Map<string, string>();
-    for (const a of lp.project.assets) {
-      try {
-        next.set(a.id, await probes.get(assetPath(lp.dir, a.path)));
-      } catch (e) {
-        /* missing file: reported in the snapshot */
-        if (a.type !== "remotion") continue;
-        const last = media.get(a.id);
-        if (last && installedKit()) {
-          next.set(a.id, last);
-          code.set(a.id, (e as Error).message);
-        } else errors.set(a.id, (e as Error).message);
+    let animations = false;
+    for (const [i, a] of project.assets.entries()) {
+      const r = found[i];
+      if ("info" in r) {
+        next.set(a.id, r.info);
+        if (r.info.hyperframes) animations = true;
+        continue;
       }
+      /* missing file: reported in the snapshot */
+      if (a.type !== "remotion") continue;
+      const last = media.get(a.id);
+      if (last && installedKit()) {
+        next.set(a.id, last);
+        code.set(a.id, r.error.message);
+        if (last.hyperframes) animations = true;
+      } else errors.set(a.id, r.error.message);
     }
     media = next;
     mediaErrors = errors;
     codeErrors = code;
-    for (const info of media.values()) queueProxy(info);
-    await voices.sync().catch(() => {});
-    await cutouts.sync().catch(() => {});
+    for (const info of media.values()) if (!info.hyperframes) queueProxy(info);
+    // Animations are rendered by the idle worker (idleTick); their folders are watched for changes.
+    if (animations || hfWatchers.size) watchAnimations();
+    // These two resolve the whole timeline to find their clips: skipped while no clip asks for them
+    // (and none did at the last refresh, whose state would otherwise stay behind). The flags are set
+    // before waiting, so a refresh that overlaps this one still sees that a sync is under way.
+    const wantsVoice = project.clips.some((c) => !!c.audio?.voice);
+    const wantsCutout = project.clips.some((c) => !!c.cutout);
+    const syncVoice = wantsVoice || voiceWanted;
+    const syncCutout = wantsCutout || cutoutWanted;
+    voiceWanted = wantsVoice;
+    cutoutWanted = wantsCutout;
+    if (syncVoice) await voices.sync().catch(() => {});
+    if (syncCutout) await cutouts.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
+  }
+
+  /** Asset path → how soon the preview needs its copy (lowest first), for the project and playhead as they are now. */
+  let proxyOrder: { project: Project; media: Map<string, MediaInfo>; playhead: number; byPath: Map<string, number> } | null = null;
+  function proxyRank(file: string): number {
+    const playhead = lp.project.editor?.playhead ?? 0;
+    if (proxyOrder?.project !== lp.project || proxyOrder.media !== media || proxyOrder.playhead !== playhead) {
+      const byAsset = proxyRanks(lp.project, (id) => media.get(id)?.duration);
+      const byPath = new Map<string, number>();
+      for (const [id, rank] of byAsset) {
+        const f = media.get(id)?.path;
+        if (f !== undefined && rank < (byPath.get(f) ?? Infinity)) byPath.set(f, rank);
+      }
+      proxyOrder = { project: lp.project, media, playhead, byPath };
+    }
+    return proxyOrder.byPath.get(file) ?? Infinity;
   }
 
   function queueProxy(info: MediaInfo): void {
@@ -330,24 +409,35 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (info.kind !== "video" || hasProxy(lp.dir, info) || proxyJobs.has(key)) return;
     const dir = lp.dir;
     const label = path.basename(info.path);
-    const job = jobs.add("proxy", label, ({ progress, signal }) =>
-      ensureProxy(dir, info, (f) => progress(f), signal)
-        .finally(() => {
+    // Preview copies are background work: one at a time in their own lane (jobs.ts), on half the cores and at a
+    // lower OS priority ("balanced"), so the person's editing and the jobs they ask for come first; and in the
+    // order the preview needs them (the file under the playhead, then by first use on the timeline).
+    const job = jobs.add(
+      "proxy",
+      label,
+      ({ progress, signal }) =>
+        ensureProxy(dir, info, (f) => progress(f), signal, { performance: "balanced" }).finally(() => {
           proxyJobs.delete(key);
           broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
         }),
+      { rank: () => proxyRank(key) },
     );
     proxyJobs.set(key, job);
   }
 
-  /** HyperFrames animations change when the agent edits their files: look for that. */
-  async function checkHyperframes(): Promise<void> {
+  /**
+   * HyperFrames animations change when the agent edits their files: look for that.
+   * `remembered`: for the checks that repeat by themselves (the timer, the watcher, which first says which
+   * folder changed): a watched folder that reported no change is not read again. A caller that knows files
+   * were just edited (the end of an assistant's turn) reads the folders now.
+   */
+  async function checkHyperframes(remembered = false): Promise<void> {
     const assets = lp.project.assets.filter((a) => isAnimationAsset(a));
     if (!assets.length) return;
     let changed = false;
     for (const a of assets) {
       let failed = false;
-      const info = await probes.get(assetPath(lp.dir, a.path)).catch((e: Error) => {
+      const info = await probes.get(assetPath(lp.dir, a.path), { remembered }).catch((e: Error) => {
         failed = true;
         // A Remotion animation that failed (code error): changed when the message changes.
         if (a.type === "remotion" && (mediaErrors.get(a.id) ?? codeErrors.get(a.id)) !== e.message) changed = true;
@@ -364,11 +454,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       broadcast({ type: "project", reason: "media", snapshot: snapshot() });
     }
   }
+  // The safety net of the folder watchers (watchAnimations): where a folder could not be watched, or the
+  // watcher cannot be trusted (WATCHER_SEES_EVERY_CHANGE), it is read every time, as before; otherwise only
+  // when its remembered fingerprint got old (FINGERPRINT_MAX_AGE_MS), in case the watcher missed a change.
   let hfChecking = false;
   const hfTimer = setInterval(() => {
     if (hfChecking) return;
     hfChecking = true;
-    void checkHyperframes()
+    void checkHyperframes(true)
       .catch(() => {})
       .finally(() => (hfChecking = false));
   }, 2500);
@@ -389,24 +482,40 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const hfFailed = (info: MediaInfo) => !!hfErrors.get(info.path)?.startsWith(info.hyperframes!.key + "|");
 
   /** Animations of the project, in timeline order (what plays first renders first). */
+  let hfMemo: { project: Project; media: Map<string, MediaInfo>; infos: MediaInfo[] } | null = null;
   function hfMedia(): MediaInfo[] {
-    const firstUse = (id: string) => Math.min(Infinity, ...lp.project.clips.filter((c) => c.asset === id).map((c) => c.start));
-    const seen = new Set<string>();
+    // The project, the media and the code errors are replaced, never changed in place: same objects, same answer.
+    if (hfMemo?.project === lp.project && hfMemo.media === media) return hfMemo.infos;
     const out: MediaInfo[] = [];
-    for (const a of [...lp.project.assets].sort((x, y) => firstUse(x.id) - firstUse(y.id))) {
-      const m = media.get(a.id);
-      // A version whose code no longer compiles is not rendered (its files are not that version any more).
-      if (!m?.hyperframes || seen.has(hfRenderKey(m)) || codeErrors.has(a.id)) continue;
-      seen.add(hfRenderKey(m));
-      out.push(m);
+    const animated = lp.project.assets.filter((a) => media.get(a.id)?.hyperframes);
+    if (animated.length) {
+      const firstUse = new Map<string, number>();
+      for (const c of lp.project.clips) if (c.start < (firstUse.get(c.asset) ?? Infinity)) firstUse.set(c.asset, c.start);
+      const use = (id: string) => firstUse.get(id) ?? Infinity;
+      const seen = new Set<string>();
+      // A stable sort: animations no clip uses keep the order of the assets, after the others.
+      for (const a of animated.sort((x, y) => (use(x.id) === use(y.id) ? 0 : use(x.id) - use(y.id)))) {
+        const m = media.get(a.id)!;
+        // A version whose code no longer compiles is not rendered (its files are not that version any more).
+        if (seen.has(hfRenderKey(m)) || codeErrors.has(a.id)) continue;
+        seen.add(hfRenderKey(m));
+        out.push(m);
+      }
     }
+    hfMemo = { project: lp.project, media, infos: out };
     return out;
   }
+
+  /** Every animation was rendered at the last look: nothing to decide until something changes or this time passes. */
+  let idleSettled: { infos: MediaInfo[]; until: number } | null = null;
 
   function idleTick(): void {
     if (opts.renderHyperframes === false) return;
     const infos = hfMedia();
     const now = Date.now();
+    // Four times a second for as long as the editor is open: when there is nothing to render (no animation, or
+    // all of them rendered a moment ago) it stops here, without touching the disk or the job list.
+    if (!idleJob && !missingSince.size && (!infos.length || (idleSettled?.infos === infos && now < idleSettled.until))) return;
     const editingPath = editingAnimation && now - editingAnimation.at < EDITING_TTL_MS ? media.get(editingAnimation.assetId)?.path : undefined;
     const items: IdleRenderItem[] = infos.map((m) => {
       const key = hfRenderKey(m);
@@ -415,7 +524,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return { key, ready, failed: hfFailed(m), editing: m.path === editingPath, since: missingSince.get(key) };
     });
     for (const k of missingSince.keys()) if (!items.some((i) => i.key === k && !i.ready)) missingSince.delete(k);
-    const busy = jobs.list().some((j) => (j.type === "render" || j.type === "export") && (j.status === "running" || j.status === "queued"));
+    // A render deleted from the cache folder meanwhile is noticed at the next look, 2 s later.
+    idleSettled = !idleJob && items.every((i) => i.ready) ? { infos, until: now + 2000 } : null;
+    const busy = jobs.active("render", "export");
     const a = idleRenderDecision({ now, lastActivity, idleMs, maxWaitMs: opts.maxWaitRenderMs, mode: settings.value.animationPreview, running: idleJob?.key ?? null, busy, items });
     if (a.kind === "cancel" && idleJob && !idleJob.canceled) {
       idleJob.canceled = true;
@@ -439,7 +550,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
         }),
       // Its progress shows on the clip; the preview plays the animation live meanwhile.
-      { quiet: true },
+      // A lane of its own (one render at a time anyway): it does not wait behind the queue of preview copies.
+      { quiet: true, lane: "animation" },
     );
     idleJob = { key, job };
     broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
@@ -447,7 +559,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const idleTimer = setInterval(idleTick, 250);
 
   /** One watcher per animation folder used in the project: any change invalidates its render at once. */
-  const hfWatchers = new Map<string, FSWatcher>();
+  const hfWatchers = new Map<string, { w: FSWatcher; stop: () => void }>();
   let hfWatchTimer: NodeJS.Timeout | undefined;
   function watchAnimations(): void {
     const roots = new Set<string>();
@@ -455,26 +567,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const m = media.get(a.id);
       if (m?.hyperframes) roots.add(path.dirname(m.hyperframes.entry));
     }
-    for (const [root, w] of hfWatchers) {
-      if (!roots.has(root)) {
-        w.close();
-        hfWatchers.delete(root);
-      }
-    }
+    const unwatch = (root: string) => {
+      const h = hfWatchers.get(root);
+      if (!h) return;
+      h.w.close();
+      // No watcher, no remembered fingerprint: the folder is read at every check again.
+      h.stop();
+      hfWatchers.delete(root);
+    };
+    for (const root of hfWatchers.keys()) if (!roots.has(root)) unwatch(root);
     for (const root of roots) {
       if (hfWatchers.has(root)) continue;
       try {
         const w = watch(root, { recursive: true }, (_ev, name) => {
           const first = String(name ?? "").split(/[\\/]/)[0];
           if (HF_IGNORED.has(first)) return;
+          // The folder's remembered fingerprint is dropped at once; the check itself waits for the burst to end.
+          fingerprintChanged(root);
           clearTimeout(hfWatchTimer);
-          hfWatchTimer = setTimeout(() => void checkHyperframes().catch(() => {}), 60);
+          hfWatchTimer = setTimeout(() => void checkHyperframes(true).catch(() => {}), 60);
         });
-        w.on("error", () => {
-          w.close();
-          hfWatchers.delete(root);
-        });
-        hfWatchers.set(root, w);
+        w.on("error", () => (hfWatchers.get(root)?.w === w ? unwatch(root) : w.close()));
+        // From here on the folder's fingerprint is remembered between changes (hyperframes.ts), where the
+        // watcher can be trusted to report every one of them.
+        hfWatchers.set(root, { w, stop: WATCHER_SEES_EVERY_CHANGE ? watchingFingerprints(root) : () => {} });
       } catch {
         /* folder gone or no recursive watch here: the poll still notices */
       }
@@ -1744,7 +1860,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sequenceRoutes.close();
       clearInterval(idleTimer);
       clearTimeout(hfWatchTimer);
-      for (const w of hfWatchers.values()) w.close();
+      for (const h of hfWatchers.values()) {
+        h.w.close();
+        h.stop();
+      }
       captionWatch?.w.close();
       driveSvc.auth.cancel();
       agentRoutes.close();
@@ -1753,6 +1872,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       for (const j of jobs.list()) jobs.cancel(j.id);
       for (const c of wss.clients) c.terminate();
       await new Promise<void>((r) => server.close(() => r()));
+      // Last: the probe results still to be written, then nothing more goes to the project's cache folder.
+      await probes.close();
     },
   };
 }
