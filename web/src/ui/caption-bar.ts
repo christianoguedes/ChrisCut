@@ -12,16 +12,16 @@ import type { Project, SubtitleStyle } from "../../../src/schema/project.js";
 import { frameSize } from "../../../src/schema/project.js";
 import { t } from "../../../src/i18n/index.js";
 import type { EditorStore } from "../state/store.js";
-import { fontInput } from "../system-fonts.js";
+import { fontPicker } from "../system-fonts.js";
 import {
   askCaptionAdjustButton,
-  askNewCaptionAnimation,
+  captionAnimationCards,
   captionAnimationChoices,
   captionDefaultButtons,
-  captionLineControls,
+  captionLineSeg,
   captionLookChips,
   captionParamControls,
-  captionTextToggles,
+  captionTextPanel,
   customStateMark,
   isCustomCaption,
 } from "./caption-style.js";
@@ -40,7 +40,10 @@ export class CaptionBar {
   ) {
     root.classList.add("cap-bar");
     store.on((r) => {
-      if (r === "project" || r === "history") this.render();
+      if (r === "project" || r === "history") {
+        this.render();
+        this.refreshPopover();
+      }
     });
   }
 
@@ -88,62 +91,90 @@ export class CaptionBar {
     if (!force && this.root.contains(document.activeElement) && (document.activeElement as HTMLElement).matches("input[type=text], select")) return;
     this.drawn = sig;
     const frame = frameSize(p);
-    const font = fontInput(st.fontFamily, (v) => this.change({ fontFamily: v }), { cls: "cs-font" });
-    font.dataset.tip = t("captionStyle.font");
+    const pop = (e: Event, ...content: HTMLElement[]) => this.popover(e.currentTarget as HTMLElement, content);
+    const livePop = (e: Event, build: () => HTMLElement[]) => this.popover(e.currentTarget as HTMLElement, build(), build);
+    const chip = (label: string | HTMLElement, tip: string, act: string, open: (e: Event) => void) =>
+      h("button", { type: "button", class: "cap-chip", "data-tip": tip, "data-act": act, onclick: open }, label, h("span", { class: "cap-caret" }, "▾"));
+    // Font ▾: search, recent, this computer's, built in; each written in itself.
+    const font = chip(st.fontFamily, t("captionStyle.font"), "cap-font", (e) =>
+      pop(
+        e,
+        fontPicker(st.fontFamily, (f) => (this.close(), this.change({ fontFamily: f })), {
+          search: t("captionBar.fontSearch"),
+          recent: t("captionBar.fontRecent"),
+          system: t("captionBar.fontSystem"),
+          bundled: t("captionBar.fontBundled"),
+        }),
+      ),
+    );
+    font.firstChild?.replaceWith(h("span", { class: "cap-font-name", style: { fontFamily: `"${st.fontFamily}", sans-serif` } }, st.fontFamily));
     const size = this.scrub(st.fontSize, (v) => ({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, tip: t("captionStyle.sizeTip"), cls: "cs-size" });
-    const toggles = captionTextToggles(st, this.change);
-    const looks = iconButton("spark", t("captionStyle.looksTip"), (e) => this.popover(e.currentTarget as HTMLElement, [captionLookChips(st, frame, this.change)]), { cls: "sm flat", data: { act: "cap-looks" } });
+    const spacing = () => this.spacing();
+    // B ▾: the text panel (weight, outline, shadow, spacing, box).
+    const text = chip(h("b", {}, "B"), t("captionBar.textTip"), "cap-text", (e) => livePop(e, () => [captionTextPanel(this.store.project.subtitles.style, this.change, this.spacing())]));
     const color = h("input", { type: "color", value: st.color.toLowerCase(), "data-tip": t("captionStyle.color"), class: "cap-color" });
     color.addEventListener("change", () => this.change({ color: color.value.toUpperCase() }));
-    const spacing = this.scrub(st.letterSpacing ?? -0.5, (v) => ({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, tip: t("captionStyle.letterSpacingTip"), cls: "cs-spacing" });
-    // The project's custom animation (✦) and "+ ask the AI" are in the menu too.
-    const ASK = "__ask";
-    const anim = h(
-      "select",
-      { class: "cap-anim", "data-tip": captionAnimationChoices(st).find((a) => a.id === st.animation)?.hint ?? t("captionStyle.animation") },
-      ...captionAnimationChoices(st).map((a) => h("option", { value: a.id, selected: st.animation === a.id }, a.label)),
-      h("option", { value: ASK }, `＋ ${t("captionCustom.askNew")}…`),
-    );
-    anim.addEventListener("change", () => {
-      if (anim.value === ASK) {
-        anim.value = st.animation;
-        askNewCaptionAnimation();
-        return;
-      }
-      this.change({ animation: anim.value as SubtitleStyle["animation"] });
+    const av = h("span", { class: "cap-av", "data-tip": t("captionStyle.letterSpacingTip") }, "AV", spacing());
+    // Animation ▾: cards that show each one, then its settings and the words per phrase.
+    const current = captionAnimationChoices(st).find((a) => a.id === st.animation);
+    const anim = chip(current?.label ?? t("captionStyle.animation"), current?.hint ?? t("captionStyle.animation"), "cap-anim", (e) => {
+      const s = this.store.project.subtitles.style;
+      const extra = isCustomCaption(s) ? [] : [...captionParamControls(s, this.change)];
+      if (s.lines !== "word" && !isCustomCaption(s)) extra.push(h("div", { class: "f" }, h("span", {}, t("captionStyle.wordsPerLine")), this.scrub(s.wordsPerGroup, (v) => ({ wordsPerGroup: Math.max(1, Math.min(12, Math.round(v))) }), { min: 1, max: 12, step: 1, digits: 0, suffix: "", perPx: 0.05, tip: t("captionStyle.wordsPerLine"), cls: "cs-words" })));
+      pop(e, h("div", { class: "cs-ph" }, t("captionStyle.animation")), captionAnimationCards(s, this.change, () => this.close()), ...(extra.length ? [h("div", { class: "cs-anim-extra" }, ...extra)] : []));
     });
-    const params = captionParamControls(st, this.change);
-    const more = params.length ? iconButton("sliders", t("captionBar.animSettings"), (e) => this.popover(e.currentTarget as HTMLElement, params), { cls: "sm flat cap-anim-settings" }) : null;
+    anim.classList.add("cap-anim-chip");
+    if (isCustomCaption(st)) anim.classList.add("ai");
+    const looks = iconButton("spark", t("captionStyle.looksTip"), (e) => pop(e, captionLookChips(st, frame, this.change)), { cls: "sm flat", data: { act: "cap-looks" } });
+    const mine = captionDefaultButtons(st, frame, this.change, this.message);
     if (isCustomCaption(st)) {
       // Made by the assistant: only the basic adjustments; movement and lines are asked for.
-      this.root.replaceChildren(font, size, color, anim, customStateMark() ?? "", ...(more ? [more] : []), askCaptionAdjustButton(st), looks, captionDefaultButtons(st, frame, this.change, this.message));
+      this.root.replaceChildren(font, size, color, ...captionParamControls(st, this.change), anim, customStateMark() ?? "", askCaptionAdjustButton(st), looks, mine);
       return;
     }
-    this.root.replaceChildren(
-      font,
-      size,
-      toggles,
-      color,
-      h("span", { class: "cap-av", "data-tip": t("captionStyle.letterSpacingTip") }, "AV", spacing),
-      ...(st.animation !== "none" ? captionLineControls(st, this.change) : []),
-      anim,
-      ...(more ? [more] : []),
-      looks,
-      captionDefaultButtons(st, frame, this.change, this.message),
-    );
+    this.root.replaceChildren(font, size, text, color, av, captionLineSeg(st, this.change), anim, looks, mine);
   }
 
-  private popover(anchor: HTMLElement, content: HTMLElement[]): void {
+  /** Letter spacing, dragged in px. */
+  private spacing(): HTMLElement {
+    const st = this.store.project.subtitles.style;
+    return this.scrub(st.letterSpacing ?? -0.5, (v) => ({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, tip: t("captionStyle.letterSpacingTip"), cls: "cs-spacing" });
+  }
+
+  private close(): void {
     document.querySelector(".cap-pop")?.remove();
-    const pop = h("div", { class: "cap-pop cs", role: "dialog" }, ...content);
+  }
+
+  /** The open popover's builder: it is drawn again after each change made in it (not while dragging). */
+  private popBuild: (() => HTMLElement[]) | null = null;
+  private popHeld = false;
+
+  private popover(anchor: HTMLElement, content: HTMLElement[], build?: () => HTMLElement[]): void {
+    document.querySelector(".cap-pop")?.remove();
+    const wide = content.some((c) => c.matches(".cs-anim-cards, .cs-ph"));
+    const pop = h("div", { class: `cap-pop cs${wide ? " wide" : ""}`, role: "dialog" }, ...content);
+    this.popBuild = build ?? null;
+    pop.addEventListener("pointerdown", () => (this.popHeld = true));
+    window.addEventListener("pointerup", () => (this.popHeld = false));
     document.body.append(pop);
     const r = anchor.getBoundingClientRect();
-    Object.assign(pop.style, { left: `${Math.max(8, Math.min(window.innerWidth - 268, r.left - 100))}px`, top: `${r.bottom + 4}px` });
+    const w = pop.offsetWidth;
+    Object.assign(pop.style, { left: `${Math.max(8, Math.min(window.innerWidth - w - 8, r.left))}px`, top: `${r.bottom + 4}px` });
     const off = (e: MouseEvent) => {
       if (pop.contains(e.target as Node) || anchor.contains(e.target as Node)) return;
       pop.remove();
+      this.popBuild = null;
       document.removeEventListener("mousedown", off, true);
     };
     setTimeout(() => document.addEventListener("mousedown", off, true));
+  }
+
+  /** After a change: the open popover shows the new values (kept while a value is being dragged). */
+  private refreshPopover(): void {
+    const pop = document.querySelector<HTMLElement>(".cap-pop");
+    if (!pop) return;
+    const typing = pop.contains(document.activeElement) && (document.activeElement as HTMLElement).matches("input:not([type=color]):not([type=checkbox]):not([type=range])");
+    if (!this.popBuild || this.popHeld || typing) return;
+    pop.replaceChildren(...this.popBuild());
   }
 }

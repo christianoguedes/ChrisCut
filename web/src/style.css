@@ -1638,3 +1638,38 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .wh-none { color: var(--muted); font-size: 11.5px; }
 .wh-actions { display: inline-flex; gap: 2px; }
 .wh-actions .ib[hidden] { display: none; }
+
+/* Caption toolbar over the preview (Text window): chips that open a panel, as in the prototype. */
+.cap-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; max-width: 170px; }
+.cap-chip:hover { border-color: var(--accent-line); }
+.cap-chip .cap-caret { color: var(--muted); font-size: 9px; }
+.cap-chip .cap-font-name { overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.cap-chip.ai { border-style: dashed; border-color: #a78bfa; color: #d8c7ff; }
+.cap-bar .cs-lines-txt button { height: 28px; padding: 0 9px; font-size: 12px; }
+.cap-pop.wide { width: min(560px, 92vw); }
+.cap-pop .cs-ph { font-size: 10px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+.cs-anim-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.cs-anim-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 66px; padding: 8px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-3, #23262c); color: var(--text); cursor: pointer; font: inherit; }
+.cs-anim-card:hover { border-color: var(--accent-line); }
+.cs-anim-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.cs-anim-card.ai, .cs-anim-card.ask { border-style: dashed; border-color: #8b6fd6; }
+.cs-anim-card.ask { color: #c9b5ff; }
+.cs-anim-name { font-size: 10.5px; color: var(--muted); }
+.cs-anim-txt { display: inline-flex; gap: 4px; font-size: 14px; line-height: 1.2; text-shadow: 0 1px 3px #0009; }
+.cs-anim-txt i { font-style: normal; }
+.cs-anim-extra { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.cs-anim-extra .f { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.cs-text-panel { display: flex; flex-direction: column; gap: 8px; }
+.cs-text-panel .seg { align-self: flex-start; }
+.cs-prow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.cs-prow input[type=color] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
+.fp { display: flex; flex-direction: column; gap: 6px; }
+.fp-search { height: 30px; padding: 0 10px; border-radius: 7px; }
+.fp-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
+.fp-h { padding: 8px 6px 2px; font-size: 10px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+.fp-item { text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font-size: 15px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fp-item:hover { background: var(--panel-3, #2a2d33); }
+.fp-item.on { background: var(--accent-bg); color: var(--accent); }
+.cs-anim-extra .f > span:first-child { margin-right: 2px; }
+.cs-anim-extra .cs-words .sc-in { width: 34px; }
+.cs-anim-extra .cs-words { margin-left: 8px; }

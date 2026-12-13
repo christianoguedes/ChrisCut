@@ -416,19 +416,21 @@ describe("in the editor: the assistant's tool, the inspector, export == preview"
 
   it("the Text screen's caption bar: the ✦ entry, only font, size, color and the declared colors, 💬", async () => {
     await page.click('#leftTabs [data-tab="script"]');
-    await page.waitForSelector("#captionBar .cap-anim");
-    expect(await page.locator("#captionBar .cap-anim").inputValue()).toBe("custom");
-    expect(await page.locator('#captionBar .cap-anim option[value="custom"]').textContent()).toBe(t("captionCustom.label", { name: "Pink lift" }));
-    for (const sel of ["[data-toggle]", ".cs-lines", ".cs-spacing"]) expect(await page.locator(`#captionBar ${sel}`).count(), sel).toBe(0);
+    const chip = page.locator('#captionBar [data-act="cap-anim"]');
+    await chip.waitFor();
+    expect(await chip.textContent()).toContain(t("captionCustom.label", { name: "Pink lift" }));
+    for (const sel of ['[data-act="cap-text"]', ".cs-lines", ".cs-spacing"]) expect(await page.locator(`#captionBar ${sel}`).count(), sel).toBe(0);
     expect(await page.locator("#captionBar .cs-size").count()).toBe(1);
     expect(await page.locator("#captionBar .cs-ask-adjust").count()).toBe(1);
-    await page.locator('#captionBar [data-icon="sliders"]').click();
-    expect(await page.locator('.cap-pop [data-custom-color="mark"]').count()).toBe(1);
-    await page.mouse.click(5, 5);
-    // A built-in animation brings the other controls back.
-    await page.locator("#captionBar .cap-anim").selectOption("cor");
-    await expect.poll(() => page.locator("#captionBar [data-toggle]").count()).toBeGreaterThan(0);
-    await page.locator("#captionBar .cap-anim").selectOption("custom");
+    // Its declared colors right in the bar.
+    expect(await page.locator('#captionBar [data-custom-color="mark"]').count()).toBe(1);
+    // A built-in animation brings the other controls back; the ✦ card is among the cards.
+    await chip.click();
+    expect(await page.locator('.cap-pop .cs-anim-card.ai[data-anim="custom"]').count()).toBe(1);
+    await page.locator('.cap-pop .cs-anim-card[data-anim="cor"]').click();
+    await expect.poll(() => page.locator('#captionBar [data-act="cap-text"]').count()).toBe(1);
+    await chip.click();
+    await page.locator('.cap-pop .cs-anim-card[data-anim="custom"]').click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.subtitles.style.animation)).toBe("custom");
   });
 

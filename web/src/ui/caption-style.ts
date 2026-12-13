@@ -330,3 +330,114 @@ export function customStateMark(): HTMLElement | null {
   if (!err) return null;
   return stateBadge("cs-custom-error", "error", t("captionCustom.brokenTip", { error: err }));
 }
+
+/** "a gente edita" written as an animation shows it, with the spoken word in the middle. */
+function animationSample(id: SubtitleStyle["animation"], st: SubtitleStyle): HTMLElement {
+  const words = st.lines === "word" ? [t("captionBar.sampleWord")] : t("captionBar.sample").split(" ");
+  const spans = words.map((w) => h("i", {}, w));
+  const said = spans[Math.min(1, spans.length - 1)];
+  const hl = st.highlightColor ?? "#FC831E";
+  if (id === "palavra" || id === "cor") said.style.color = hl;
+  else if (id === "foco") Object.assign(said.style, { color: hl, fontSize: "1.25em" });
+  else if (id === "karaoke") {
+    spans[0].style.color = hl;
+    said.style.color = hl;
+    for (const s of spans.slice(2)) s.style.opacity = String(st.dimOpacity ?? 0.45);
+  } else if (id === "negrito") {
+    for (const s of spans) s.style.fontWeight = "400";
+    Object.assign(said.style, { fontWeight: "800", color: hl });
+  } else if (id === "caixa") Object.assign(said.style, { background: st.boxColor ?? "#3B82F6", borderRadius: "3px", padding: "0 3px" });
+  else if (id === "subir") {
+    for (const s of spans.slice(2)) s.style.opacity = "0";
+    said.style.display = "inline-block";
+    said.style.transform = "translateY(2px)";
+  } else if (id === "maquina") {
+    for (const s of spans.slice(2)) s.style.opacity = "0";
+    said.textContent = `${said.textContent!.slice(0, 2)}▌`;
+  } else if (id === "custom") {
+    const c = Object.values(st.custom?.colors ?? {})[0]?.value ?? "#B47CFF";
+    Object.assign(said.style, { color: c, textShadow: `0 0 8px ${c}` });
+  }
+  const box = h("span", { class: "cs-anim-txt" }, ...spans);
+  Object.assign(box.style, { fontFamily: `"${st.fontFamily}", sans-serif`, fontWeight: st.bold ? "800" : "500", color: st.color, textTransform: st.uppercase ? "uppercase" : "none" });
+  return box;
+}
+
+/**
+ * The animations as cards, each showing how it moves the spoken word; the
+ * project's ✦ animation made by the AI, and "+ ask the AI" for a new one.
+ */
+export function captionAnimationCards(st: SubtitleStyle, change: Change, done?: () => void): HTMLElement {
+  const card = (a: { id: SubtitleStyle["animation"]; label: string; hint: string }) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: `cs-anim-card${st.animation === a.id ? " on" : ""}${a.id === "custom" ? " ai" : ""}`,
+        "data-anim": a.id,
+        "data-tip": a.hint,
+        onclick: () => {
+          if (st.animation !== a.id) change({ animation: a.id });
+          done?.();
+        },
+      },
+      h("span", { class: "cs-anim-name" }, a.label),
+      animationSample(a.id, st),
+    );
+  const ask = h(
+    "button",
+    {
+      type: "button",
+      class: "cs-anim-card ask",
+      "data-anim": "ask",
+      "data-tip": t("captionCustom.askNew"),
+      onclick: () => {
+        done?.();
+        askNewCaptionAnimation();
+      },
+    },
+    h("span", { class: "cs-anim-name" }, "✦"),
+    h("span", { class: "cs-anim-txt" }, `＋ ${t("captionCustom.askNew")}`),
+  );
+  return h("div", { class: "cs-anim-cards", role: "listbox" }, ...captionAnimationChoices(st).map(card), ask);
+}
+
+/** One line / two lines / only the spoken word, as short labels (the toolbar over the preview). */
+export function captionLineSeg(st: SubtitleStyle, change: Change): HTMLElement {
+  const modes = [
+    { id: "one", label: t("captionBar.oneLine"), tip: t("captionStyle.lineOne") },
+    { id: "two", label: t("captionBar.twoLines"), tip: t("captionStyle.lineTwo") },
+    { id: "word", label: t("captionBar.word"), tip: t("captionStyle.lineWord") },
+  ] as const;
+  return h(
+    "span",
+    { class: "seg cs-lines cs-lines-txt" },
+    ...modes.map((m) => h("button", { type: "button", class: `sm${st.lines === m.id ? " on" : ""}`, "data-lines": m.id, "data-tip": m.tip, onclick: () => change({ lines: m.id }) }, m.label)),
+  );
+}
+
+/** The text panel: weight, italic and capitals, color, outline (color and px), shadow, letter spacing, box. */
+export function captionTextPanel(st: SubtitleStyle, change: Change, spacing: HTMLElement): HTMLElement {
+  const weight = h(
+    "span",
+    { class: "seg cs-weight" },
+    h("button", { type: "button", class: `sm${!st.bold ? " on" : ""}`, "data-weight": "regular", onclick: () => change({ bold: false }) }, t("captionBar.regular")),
+    h("button", { type: "button", class: `sm${st.bold ? " on" : ""}`, "data-weight": "bold", style: { fontWeight: "800" }, onclick: () => change({ bold: true }) }, t("captionBar.extraBold")),
+  );
+  const row = (label: string, ...els: (HTMLElement | null)[]) => h("div", { class: "cs-prow" }, h("span", {}, label), h("span", { class: "cs-row" }, ...els));
+  return h(
+    "div",
+    { class: "cs-text-panel" },
+    h("div", { class: "cs-ph" }, t("captionStyle.text")),
+    weight,
+    (() => {
+      const toggles = captionTextToggles(st, change);
+      toggles.querySelector('[data-toggle="bold"]')?.remove();
+      return toggles;
+    })(),
+    row(t("captionStyle.color"), colorWell(st.color, (v) => change({ color: v }), t("captionStyle.color"))),
+    row(t("captionStyle.outline"), colorWell(st.outlineColor, (v) => change({ outlineColor: v }), t("captionStyle.outline")), outlineScrub(st, change)),
+    row(t("captionBar.spacing"), spacing),
+    row(t("captionBar.box"), captionBoxControls(st, change)),
+  );
+}

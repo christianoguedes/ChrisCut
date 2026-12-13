@@ -64,3 +64,68 @@ export function fontInput(value: string, onChange: (family: string) => void, o: 
   });
   return h("span", { class: "font-input" }, input, list);
 }
+
+const RECENT_KEY = "chrisCut.recentFonts";
+
+/** The fonts picked last (most recent first), kept in this browser. */
+export function recentFonts(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberFont(family: string): void {
+  localStorage.setItem(RECENT_KEY, JSON.stringify([family, ...recentFonts().filter((f) => f !== family)].slice(0, 5)));
+}
+
+/**
+ * A font menu: a search field, then the recent fonts, this computer's and the
+ * editor's own, each written in itself. `pick` gets the chosen family.
+ */
+export function fontPicker(current: string, pick: (family: string) => void, labels: { search: string; recent: string; system: string; bundled: string }): HTMLElement {
+  const search = h("input", { type: "search", class: "fp-search", placeholder: labels.search, spellcheck: false, autocomplete: "off" });
+  const list = h("div", { class: "fp-list", role: "listbox" });
+  let all: string[] = [];
+  const item = (f: string) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: `fp-item${f === current ? " on" : ""}`,
+        role: "option",
+        "data-font": f,
+        style: { fontFamily: `"${f}", sans-serif` },
+        onclick: () => {
+          rememberFont(f);
+          pick(f);
+        },
+      },
+      f,
+    );
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const match = (f: string) => !q || f.toLowerCase().includes(q);
+    const recent = recentFonts().filter(match);
+    const system = all.filter((f) => !BUNDLED.includes(f) && match(f));
+    const own = BUNDLED.filter(match);
+    const typed = q && !all.some((f) => f.toLowerCase() === q) ? [search.value.trim()] : [];
+    const section = (title: string, fonts: string[]) => (fonts.length ? [h("div", { class: "fp-h" }, title), ...fonts.map(item)] : []);
+    list.replaceChildren(...section(labels.recent, recent), ...section(labels.system, [...typed, ...system]), ...section(labels.bundled, own));
+  };
+  search.addEventListener("input", draw);
+  search.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    (list.querySelector<HTMLButtonElement>(".fp-item"))?.click();
+  });
+  const load = () => void systemFonts().then((fonts) => ((all = fonts), draw()));
+  load();
+  // The click that opened the menu lets the browser hand over this computer's fonts.
+  search.addEventListener("pointerdown", load);
+  draw();
+  setTimeout(() => search.focus());
+  return h("div", { class: "fp" }, search, list);
+}

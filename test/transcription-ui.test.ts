@@ -301,13 +301,35 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     const said = linked.flatMap((it) => it.words!.map((w) => w.text));
     expect(said).toContain("sozinho.");
     expect(said).not.toContain("né.");
-    // The look: the animation in the toolbar over the preview.
-    await page.locator("#captionBar .cap-anim").selectOption("karaoke");
+    // The look, as in the prototype: chips over the preview that open a panel.
+    // Animation ▾: a card per animation, each showing how it moves the spoken word.
+    await page.locator('#captionBar [data-act="cap-anim"]').click();
+    expect(await page.locator(".cap-pop .cs-anim-card").count()).toBeGreaterThan(8);
+    expect(await page.locator('.cap-pop .cs-anim-card[data-anim="ask"]').count()).toBe(1);
+    await page.locator('.cap-pop .cs-anim-card[data-anim="karaoke"]').click();
     await expect.poll(async () => (await project()).subtitles.style.animation).toBe("karaoke");
+    expect(await page.locator(".cap-pop").count()).toBe(0);
+    expect(await page.locator("#captionBar [data-act=cap-anim]").textContent()).toContain(t("captions.karaoke"));
+    // Its settings (highlight color…) under the cards, not in the bar.
     expect(await page.locator("#captionBar [data-param=highlightColor]").count()).toBe(0);
-    await page.locator('#captionBar [data-icon="sliders"]').click();
+    await page.locator('#captionBar [data-act="cap-anim"]').click();
     expect(await page.locator('.cap-pop [data-param="highlightColor"]').count()).toBe(1);
     await page.locator(".tw-title").click(); // closes the popover, inside the window
+    // Lines: always in the bar, as short labels.
+    await page.locator('#captionBar .cs-lines-txt [data-lines="two"]').click();
+    await expect.poll(async () => (await project()).subtitles.style.lines).toBe("two");
+    // Font ▾: a search over recent, this computer's and built-in fonts, each in itself.
+    await page.locator('#captionBar [data-act="cap-font"]').click();
+    await page.locator(".cap-pop .fp-search").fill("work");
+    expect(await page.locator(".cap-pop .fp-item").allTextContents()).toContain("Work Sans");
+    await page.locator('.cap-pop .fp-item[data-font="Work Sans"]').first().click();
+    await expect.poll(async () => (await project()).subtitles.style.fontFamily).toBe("Work Sans");
+    await page.locator('#captionBar [data-act="cap-font"]').click();
+    expect(await page.locator(".cap-pop .fp-h").first().textContent()).toBe(t("captionBar.fontRecent"));
+    await page.locator(".tw-title").click();
+    // B ▾: the text panel; the outline's color is there, and it stays open while values change.
+    await page.locator('#captionBar [data-act="cap-text"]').click();
+    expect(await page.locator(".cap-pop .cs-outline-w").count()).toBe(1);
     // Size typed in px; bold toggles.
     const size = page.locator("#captionBar .cs-size .sc-in");
     await size.click();
@@ -315,8 +337,10 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     await size.press("Enter");
     await expect.poll(async () => (await project()).subtitles.style.fontSize).toBe(72);
     const bold = (await project()).subtitles.style.bold;
-    await page.locator('#captionBar [data-toggle="bold"]').click();
+    await page.locator(`.cap-pop [data-weight="${bold ? "regular" : "bold"}"]`).click();
     await expect.poll(async () => (await project()).subtitles.style.bold).toBe(!bold);
+    await expect.poll(() => page.locator(`.cap-pop [data-weight="${bold ? "regular" : "bold"}"].on`).count()).toBe(1);
+    await page.locator(".tw-title").click();
     // The preview shows the export's own composition with that look.
     await page.evaluate(() => window.chrisCut.seek(0.4));
     const frame = page.locator("#overlay .subtitle-layer iframe.captions-frame");
