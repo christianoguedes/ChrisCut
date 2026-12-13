@@ -13,7 +13,7 @@
    If you'd rather not touch the PATH, put `ffmpeg.exe` and `ffprobe.exe` in the repository's `bin\` folder, or set `CHRIS_FFMPEG` and `CHRIS_FFPROBE` to the full path of each.
 3. **The project:**
    ```powershell
-   git clone https://github.com/christianoguedes/chris-editor-2000 ChrisCut
+   git clone https://github.com/christianoguedes/ChrisCut ChrisCut
    cd ChrisCut
    npm install
    npm link   # optional: makes the `chriscut` command available in any folder
@@ -40,7 +40,7 @@ To run from source (development, or to try something before a version). If you o
    - To check: `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg -hide_banner -filters | grep -E " (zscale|ass|chromakey|perspective) "` should list the four filters.
 4. **The project:**
    ```sh
-   git clone https://github.com/christianoguedes/chris-editor-2000 ChrisCut
+   git clone https://github.com/christianoguedes/ChrisCut ChrisCut
    cd ChrisCut
    npm ci
    npm run app        # builds and opens the app

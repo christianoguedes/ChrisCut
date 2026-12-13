@@ -425,7 +425,7 @@ function buildMenu(): void {
       submenu: [
         { label: t("desktop.mShortcuts"), enabled: inProject, click: () => send("shortcuts") },
         { label: t("desktop.setup"), click: () => void showOnboarding() },
-        { label: t("desktop.mDocs"), click: () => void shell.openExternal("https://github.com/christianoguedes/chriscut#readme") },
+        { label: t("desktop.mDocs"), click: () => void shell.openExternal("https://github.com/christianoguedes/ChrisCut#readme") },
         { type: "separator" },
         { label: t("desktop.mAboutDots"), enabled: inProject, click: () => send("about") },
         { label: t("desktop.mVersion", { version: app.getVersion() }), enabled: false },
@@ -449,7 +449,7 @@ function buildMenu(): void {
       applicationName: "ChrisCut",
       applicationVersion: app.getVersion(),
       copyright: "Christiano Guedes",
-      credits: "https://github.com/christianoguedes/chris-editor-2000",
+      credits: "https://github.com/christianoguedes/ChrisCut",
     });
     template.unshift({
       label: app.name,

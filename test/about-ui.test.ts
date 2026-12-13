@@ -42,7 +42,7 @@ describe("about dialog", () => {
     expect(await dlg.locator("h2").textContent()).toBe(t("desktop.mAbout"));
     expect(await dlg.locator(".about-author").textContent()).toBe("Christiano Guedes");
     const repo = dlg.locator("a.about-repo");
-    expect(await repo.getAttribute("href")).toBe("https://github.com/christianoguedes/chris-editor-2000");
+    expect(await repo.getAttribute("href")).toBe("https://github.com/christianoguedes/ChrisCut");
     expect(await repo.getAttribute("target")).toBe("_blank");
     expect(await dlg.locator(".about-version").textContent()).toMatch(/^version \d+\.\d+\.\d+$/);
 

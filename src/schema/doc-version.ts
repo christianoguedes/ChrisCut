@@ -26,7 +26,7 @@ export const DOC_VERSION = "0.0.2";
 /** The oldest version this app opens (directly, or through DOC_MIGRATIONS). */
 export const MIN_DOC_VERSION = "0.0.1";
 /** Where a person gets a newer app. */
-export const APP_RELEASES_URL = "https://github.com/christianoguedes/chris-editor-2000/releases";
+export const APP_RELEASES_URL = "https://github.com/christianoguedes/ChrisCut/releases";
 
 /** A file with no version, or the `1` of files made before versioning, counts as this one. */
 const LEGACY_VERSION = "0.0.1";

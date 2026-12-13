@@ -22,6 +22,6 @@ They live in `%APPDATA%\ChrisCut\settings.json` (on the Mac, `~/Library/Applicat
 
 ## About ChrisCut
 
-The ⓘ button at the top (or **Help → About ChrisCut** on Windows, **ChrisCut → About ChrisCut** on the Mac, or the link at the bottom of Settings) shows the version, the author (Christiano Guedes), the [repository](https://github.com/christianoguedes/chris-editor-2000) and the **open source licenses** of everything that ships with the app: Electron/Chromium, ffmpeg (GPL builds), HyperFrames, GSAP, the Work Sans font and every production npm package, with search. The full license texts can be opened or downloaded (`THIRD-PARTY-NOTICES.txt`).
+The ⓘ button at the top (or **Help → About ChrisCut** on Windows, **ChrisCut → About ChrisCut** on the Mac, or the link at the bottom of Settings) shows the version, the author (Christiano Guedes), the [repository](https://github.com/christianoguedes/ChrisCut) and the **open source licenses** of everything that ships with the app: Electron/Chromium, ffmpeg (GPL builds), HyperFrames, GSAP, the Work Sans font and every production npm package, with search. The full license texts can be opened or downloaded (`THIRD-PARTY-NOTICES.txt`).
 
 The list isn't written by hand: `scripts/licenses.mjs` (run by `npm run build`, or alone with `npm run licenses`) reads `package-lock.json` and `node_modules` and writes `dist/licenses.json` and `dist/THIRD-PARTY-NOTICES.txt`, which go into the installer. Run it after `npm run ffmpeg:win`/`ffmpeg:mac` to include the downloaded ffmpeg's version and license.

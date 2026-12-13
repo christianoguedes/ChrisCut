@@ -37,7 +37,7 @@ describe("about", () => {
       name: "ChrisCut",
       version: pkg.version,
       author: "Christiano Guedes",
-      repository: "https://github.com/christianoguedes/chris-editor-2000",
+      repository: "https://github.com/christianoguedes/ChrisCut",
       licenses: true,
       notices: true,
     });
