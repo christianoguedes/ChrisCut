@@ -183,6 +183,13 @@
     ${Else}
       !insertmacro chrisRemoveAssociation
     ${EndIf}
+    ; The exe keeps its path across installs, so Explorer, the taskbar and the shortcuts
+    ; would go on showing the icon they cached from an older build: rebuild the icon cache.
+    Push $0
+    nsExec::Exec '"$SYSDIR\ie4uinit.exe" -show'
+    Pop $0 ; the exit code (ignored)
+    Pop $0
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   !macroend
 !else
   !macro customUnInstall
