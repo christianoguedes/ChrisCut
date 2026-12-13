@@ -27,6 +27,8 @@ import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 import { secretField } from "./secret-field.js";
 
 const CONSOLE_HELP = "https://console.cloud.google.com/apis/credentials";
+/** The folder the app creates in My Drive (APP_FOLDER in src/server/google-drive.ts). */
+const APP_FOLDER_NAME = "ChrisCut";
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, {
@@ -154,9 +156,15 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
   const acct = h("div", { class: "drive-acct" });
   const actions = h("div", { class: "set-field drive-actions" });
   const source = h("p", { class: "hint" });
+  // What the app can reach: its own folder plus what the person picks (drive.file scope).
+  const folder = h("div", { class: "drive-folder-info", "data-tip": t("drive.folderTip") }, inlineIcon("folder", 14), h("span", {}, `${t("drive.myDrive")} › ${APP_FOLDER_NAME}`));
   const row = (label: string, ...field: HTMLElement[]) => h("label", { class: "drive-srow" }, h("span", {}, label), h("div", { class: "set-field" }, ...field));
 
   const show = (s: DriveStatus) => {
+    // An installer brings its own OAuth client: the client fields are only for running from the code.
+    const builtIn = s.source === "build";
+    for (const el of config) el.hidden = builtIn;
+    folder.hidden = !s.connected;
     if (document.activeElement !== clientId) clientId.value = s.clientId ?? "";
     secret.placeholder = s.clientSecretHint ? t("drive.secretSaved", { hint: s.clientSecretHint }) : t("drive.clientSecret");
     pickerKey.placeholder = s.pickerApiKeyHint ? t("drive.keySaved", { hint: s.pickerApiKeyHint }) : t("drive.pickerKey");
@@ -217,7 +225,7 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
       showStatus((e as Error).message, "error");
     }
   };
-  box.append(
+  const config = [
     h(
       "p",
       { class: "hint" },
@@ -230,9 +238,8 @@ export function driveSettingsSection(showStatus: (text: string, kind?: "ok" | "e
     row(t("drive.pickerKeyLabel"), secretField(pickerKey)),
     row(t("drive.projectNumberLabel"), appId, save),
     source,
-    acct,
-    actions,
-  );
+  ];
+  box.append(...config, acct, folder, actions);
   onDrive(box, refresh);
   refresh();
   return box;

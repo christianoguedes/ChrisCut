@@ -61,6 +61,24 @@ afterAll(async () => {
 });
 
 describe("Google Drive UI", () => {
+  it("with the installer's own OAuth client, Settings shows only the account, its folder and connect/disconnect", async () => {
+    await page.route("**/api/drive/status", (r) =>
+      r.fulfill({ contentType: "application/json", body: JSON.stringify({ configured: true, connected: true, email: "eu@exemplo.com", source: "build", picker: true, pending: false }) }),
+    );
+    try {
+      await page.click("#settings");
+      const dlg = page.locator("dialog.settings");
+      await dlg.locator(".drive-disconnect").waitFor();
+      expect(await dlg.locator(".drive-client-id").isVisible()).toBe(false);
+      expect(await dlg.locator(".drive-srow").first().isVisible()).toBe(false);
+      expect(await dlg.locator(".drive-acct").textContent()).toContain("eu@exemplo.com");
+      expect(await dlg.locator(".drive-folder-info").textContent()).toBe(`${t("drive.myDrive")} › ChrisCut`);
+      await dlg.locator("header .ib[aria-label=Close]").click();
+    } finally {
+      await page.unroute("**/api/drive/status");
+    }
+  });
+
   it("connects from Settings", async () => {
     await page.click("#settings");
     const dlg = page.locator("dialog.settings");
