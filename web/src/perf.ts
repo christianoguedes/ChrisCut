@@ -12,6 +12,8 @@
  *   subs.rebuild      caption DOM regenerated
  *   subs.reload       caption composition (iframe) reloaded
  *   inspector.render  full rebuild of the inspector
+ *   inspector.patch   the inspector's fields updated in place (no element replaced)
+ *   library.render    full rebuild of the media library's list
  *   text.render       full rebuild of the Text screen's document
  *   store.stringify   whole-project serialization
  *   save.full         PUT of the whole project
