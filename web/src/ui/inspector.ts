@@ -6,6 +6,18 @@
  *  - "Legendas" head → style, SRT import/export, list of items
  *
  * Sliders update live (transient) and become one undo step on release.
+ *
+ * Drawing: the panel is built once per selection ("inspector.render"). While
+ * the selected thing changes (a drag on the preview or the timeline, a drag of
+ * one of these very fields, undo, playback over keyframes) the fields are
+ * updated in place ("inspector.patch"): every control that shows a value
+ * registers a `sync` when it is built, which reads the value from the store
+ * and writes it only when it differs. A rebuild happens only when the
+ * selection changes or when something a `sync` does not cover did (see
+ * `shapeOf`), and never during a drag, so the field under the pointer stays
+ * the same element. Because the panel outlives edits, no handler here may
+ * use the project, clip or caption it was built with: they read the store
+ * when they run.
  */
 import { folderName } from "../../../src/core/folder-names.js";
 import {
@@ -23,7 +35,7 @@ import {
   outlineScrub,
 } from "./caption-style.js";
 import {
-  deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipCutout, setClipDuck, lockDuck, unlockDuck, setClipSpeed,
+  assetIndex, clipIndex, deleteClip, keyframeTimes, lengthOf, propValue, setAnimated, setClipVariable, setKeyframeEase, setPropAt, setPropsAt, setTransition, toggleKeyframe, trimEnd, updateClip, updateSubtitle, setAudioFade, setClipVoice, setClipCutout, setClipDuck, lockDuck, unlockDuck, setClipSpeed,
 
 } from "../../../src/core/edit.js";
 import { parseSrt, toSrt } from "../../../src/core/srt.js";
@@ -38,6 +50,8 @@ import { fmtSpeed } from "./timeline.js";
 import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 import { duckKeyframes, duckPlan, duckSettings, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
+import { perfCount } from "../perf.js";
+import { customCaptionState } from "../engine/subtitles.js";
 
 /** Ducking off: also drops the volume keyframes a "Lock as keyframes" made. */
 function unlockAndOff(p: Project, id: string): Project {
@@ -64,7 +78,8 @@ export interface InspectorEnv {
 export interface ScrubOptions {
   step?: number;
   min?: number;
-  max?: number;
+  /** A function when the limit depends on something that changes while the field lives. */
+  max?: number | (() => number);
   /** Shown value = value × scale (e.g. 100 for percent). */
   scale?: number;
   digits?: number;
@@ -73,17 +88,24 @@ export interface ScrubOptions {
   perPx?: number;
 }
 
+/** A control that shows a number: `setValue` shows one that changed elsewhere (unscaled, as the handlers get it). */
+export interface ValueElement extends HTMLElement {
+  setValue(v: number): void;
+}
+
+const maxOf = (o: ScrubOptions): number => (typeof o.max === "function" ? o.max() : (o.max ?? Infinity));
+
 /**
  * A number changed like in Premiere: drag it sideways (Shift = 10×, Alt = fine),
  * click to type, ↑/↓ to step. `drag` runs live while dragging and `dragEnd` on
  * release; typing and the arrows call `set`. Values given to the handlers are
  * unscaled. Also used by the sequence inspector (ui/sequence.ts).
  */
-export function scrubInput(value: number, on: { drag(v: number): void; dragEnd(): void; set(v: number): void }, o: ScrubOptions = {}): HTMLElement {
+export function scrubInput(value: number, on: { drag(v: number): void; dragEnd(): void; set(v: number): void }, o: ScrubOptions = {}): ValueElement {
   const k = o.scale ?? 1;
   const digits = o.digits ?? 0;
   const step = o.step ?? 1;
-  const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
+  const clamp = (v: number) => Math.min(maxOf(o), Math.max(o.min ?? -Infinity, v));
   const fmt = (v: number) => fmtNumber(Math.round(v * 10 ** digits) / 10 ** digits, { maximumFractionDigits: digits, useGrouping: false });
   const parse = (tt: string) => Number(tt.replace(",", ".").replace(/[^\d.+-]/g, ""));
   const input = h("input", { type: "text", inputMode: "decimal", class: "sc-in", value: fmt(value * k), spellcheck: false });
@@ -133,7 +155,15 @@ export function scrubInput(value: number, on: { drag(v: number): void; dragEnd()
     const v = parse(input.value);
     if (input.value.trim() !== "" && Number.isFinite(v)) on.set(clamp(v) / k);
   });
-  return h("span", { class: "sc" }, input, o.suffix ? h("em", {}, o.suffix) : null);
+  const el = h("span", { class: "sc" }, input, o.suffix ? h("em", {}, o.suffix) : null) as ValueElement;
+  el.setValue = (v) => {
+    value = v;
+    // Typing in it: the person's text stays.
+    if (document.activeElement === input) return;
+    const text = fmt(v * k);
+    if (input.value !== text) input.value = text;
+  };
+  return el;
 }
 
 /**
@@ -141,13 +171,18 @@ export function scrubInput(value: number, on: { drag(v: number): void; dragEnd()
  * together, like a slider without the track): Shift = 10×, Alt = fine.
  * `drag` runs live, `dragEnd` on release. Values are unscaled, as in scrubInput.
  */
-export function dragText(label: string, value: number, on: { drag(v: number): void; dragEnd(): void }, o: ScrubOptions = {}): HTMLElement {
+export function dragText(label: string, value: number, on: { drag(v: number): void; dragEnd(): void }, o: ScrubOptions = {}): ValueElement {
   const k = o.scale ?? 1;
   const digits = o.digits ?? 0;
-  const clamp = (v: number) => Math.min(o.max ?? Infinity, Math.max(o.min ?? -Infinity, v));
+  const clamp = (v: number) => Math.min(maxOf(o), Math.max(o.min ?? -Infinity, v));
   const fmt = (v: number) => fmtNumber(Math.round(v * 10 ** digits) / 10 ** digits, { maximumFractionDigits: digits, useGrouping: false });
   const val = h("b", {}, `${fmt(value * k)}${o.suffix ?? ""}`);
-  const el = h("div", { class: "f drag-text", "data-tip": o.tip ?? "" }, h("span", {}, label), val, h("i", { class: "dt-arrows" }, "↔"));
+  const el = h("div", { class: "f drag-text", "data-tip": o.tip ?? "" }, h("span", {}, label), val, h("i", { class: "dt-arrows" }, "↔")) as HTMLElement as ValueElement;
+  el.setValue = (v) => {
+    value = v;
+    const text = `${fmt(v * k)}${o.suffix ?? ""}`;
+    if (val.textContent !== text) val.textContent = text;
+  };
   el.addEventListener("pointerdown", (e: PointerEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -196,66 +231,171 @@ export function stateBadge(cls: string, state: string, text: string, label?: str
   );
 }
 
-export function section(title: string | [string, string], ...children: (HTMLElement | null)[]): HTMLElement {
+export function section(title: string | [string, string], ...children: (Node | null)[]): HTMLElement {
   const head = typeof title === "string" ? h("h3", {}, title) : h("h3", {}, title[0], info(title[1]));
   return h("section", {}, head, ...children);
 }
 
 
+/** Fields of the inspector that hold the panel while the person types in them (checkboxes, color wells and sliders commit at once). */
+const TYPING = "input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), textarea";
+/**
+ * What the caption panels show of the custom animation (its warning mark; its code goes into a saved look).
+ * Read where the panel reads it, so it is exact whichever event brought it (a project or a media one) and
+ * nothing else about the files (a preview copy's progress) rebuilds the panel.
+ */
+const customShape = (): unknown[] => {
+  const s = customCaptionState();
+  return [s?.path, s?.code, s?.error];
+};
+const sameShape = (a: unknown[], b: unknown[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
 export class Inspector {
   private root = h("div", { class: "insp" });
   private lastKey = "";
   private textFocus: string | null = null;
+  /** One per control that shows a value: reads it from the store and writes it when it differs (see the header). */
+  private syncs: (() => void)[] = [];
+  /** What the panel was built from, besides the values the syncs keep current (see `shapeOf`). */
+  private shape: unknown[] | null = null;
+  /** Not on screen (covered by the Text window, or its panel collapsed): nothing is drawn until it shows again. */
+  private hidden = false;
+  private pendingForce = false;
 
   constructor(host: HTMLElement, private readonly store: EditorStore, private readonly env: InspectorEnv) {
     host.appendChild(this.root);
   }
 
-  /** Re-renders unless the user is interacting with the inspector itself. */
+  /**
+   * Brings the panel up to date with the store. It is rebuilt when the
+   * selection changed, when `force` is given, or when something its fields
+   * cannot follow in place changed; otherwise the fields are updated in place.
+   * Never rebuilt while a drag is in progress (the field under the pointer
+   * must stay) or while the person types in one of its fields.
+   */
   render(force = false): void {
+    if (this.hidden) {
+      this.pendingForce ||= force;
+      return;
+    }
     const key = JSON.stringify(this.store.selection);
-    // Only a field being edited holds the panel; a focused button must not keep stale closures.
-    const a = document.activeElement;
-    // Checkboxes, color wells and sliders commit at once: only a text field being typed in holds the panel.
-    const focusedInside =
-      !!a && this.root.contains(a) && a.matches("input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), textarea");
-    if (!force && focusedInside && key === this.lastKey) return;
+    if (!force && key === this.lastKey && this.shape) {
+      const a = document.activeElement;
+      // Only a field being edited holds the panel; a focused button must not keep it.
+      const typing = !!a && this.root.contains(a) && a.matches(TYPING);
+      if (typing || this.store.dragging || sameShape(this.shape, this.shapeOf())) return this.patch();
+    }
+    perfCount("inspector.render");
     this.lastKey = key;
     const sel = this.store.selection;
     const p = this.store.project;
     let body: HTMLElement[];
-    const clipId = sel?.kind === "clip" ? sel.id : sel?.kind === "transition" ? sel.clipId : undefined;
-    this.timeKey = "";
-    if (clipId && p.clips.some((c) => c.id === clipId)) body = this.clipPanel(p, p.clips.find((c) => c.id === clipId)!);
+    const c = this.selectedClip();
+    this.syncs = [];
+    if (c) body = this.clipPanel(p, c);
     else if (sel?.kind === "subtitle" && p.subtitles.items[sel.index]) body = [...this.subtitlePanel(p, sel.index), ...this.stylePanel(p)];
     else if (sel?.kind === "subtitles") body = [...this.stylePanel(p), ...this.subtitleList(p)];
     else body = this.projectPanel(p);
     this.root.replaceChildren(...body);
+    this.shape = this.shapeOf();
+    this.timeKey = this.frameKey();
     if (this.textFocus) {
       this.root.querySelector<HTMLTextAreaElement>(`[data-focus="${this.textFocus}"]`)?.focus();
       this.textFocus = null;
     }
   }
 
+  /** The values changed: every field shows the store's value now. No element is replaced. */
+  private patch(): void {
+    perfCount("inspector.patch");
+    for (const sync of this.syncs) sync();
+    this.timeKey = this.frameKey();
+  }
+
+  /** Hidden, the panel is not drawn; shown again, it catches up once. */
+  setVisible(on: boolean): void {
+    if (on === !this.hidden) return;
+    this.hidden = !on;
+    if (!on) return;
+    const force = this.pendingForce;
+    this.pendingForce = false;
+    this.render(force);
+  }
+
+  /** The clip whose panel shows (a clip, or the clip of a selected transition). */
+  private selectedClip(): Clip | undefined {
+    const sel = this.store.selection;
+    const id = sel?.kind === "clip" ? sel.id : sel?.kind === "transition" ? sel.clipId : undefined;
+    return id ? clipIndex(this.store.project.clips).get(id) : undefined;
+  }
+
+  /**
+   * Everything the built panel depends on that no `sync` keeps current, as a
+   * list compared item by item with `===` (the store keeps the identity of
+   * what did not change, so objects compare exactly). Numbers a `sync` shows
+   * are left out, so dragging them never asks for a rebuild; a part of the
+   * project that is not listed as left out below asks for one when it
+   * changes, which is the safe side.
+   */
+  private shapeOf(): unknown[] {
+    const sel = this.store.selection;
+    const p = this.store.project;
+    const c = this.selectedClip();
+    if (c) {
+      const kf = c.keyframes as Record<string, unknown[] | undefined> | undefined;
+      const snap = this.store.snapshot;
+      const m = this.store.media[c.asset];
+      const duck = c.audio.duck && !c.audio.duck.locked ? this.duckInfo(c) : null;
+      // Left out: the times, the animatable values, the crop, the fades, the chroma sliders, the blur and the transition lengths (all shown by fields with a sync); keyframes count only as "which properties are animated" (their rows follow the playhead by themselves).
+      const rest = {
+        ...c,
+        start: 0,
+        in: 0,
+        out: 0,
+        duration: 0,
+        transform: { fit: c.transform.fit },
+        crop: !!c.crop,
+        backdrop: !!c.backdrop,
+        keyframes: kf ? Object.keys(kf).filter((k) => kf[k]?.length).sort() : [],
+        audio: { ...c.audio, volume: 0, fadeIn: 0, fadeOut: 0, duck: c.audio.duck && { ...c.audio.duck, amount: 0 } },
+        chromaKey: c.chromaKey && { ...c.chromaKey, similarity: 0, blend: 0 },
+        transitionIn: c.transitionIn && { ...c.transitionIn, duration: 0 },
+        transitionOut: c.transitionOut && { ...c.transitionOut, duration: 0 },
+      };
+      return [
+        "clip",
+        p.format,
+        assetIndex(p.assets).get(c.asset),
+        this.voiceChoosing === c.id,
+        // Of the file, only what the panel shows (a preview copy getting ready changes nothing here).
+        JSON.stringify([rest, m && [m.kind, m.width, m.height, m.hasAudio, m.alpha, m.hyperframes?.variables], snap.voice?.[c.id], snap.cutout?.[c.id], duck && [duck.inside, duck.pending]]),
+      ];
+    }
+    if (sel?.kind === "subtitle" && p.subtitles.items[sel.index]) {
+      const it = p.subtitles.items[sel.index];
+      // Left out: its text, times and position (fields with a sync). The style's own fields are rebuilt with the style: its controls are made from a copy of it.
+      const rest = { ...it, start: 0, end: 0, text: "", words: 0, x: it.x !== undefined || it.y !== undefined, y: 0 };
+      return ["subtitle", p.format, p.subtitles.style, ...customShape(), JSON.stringify(rest)];
+    }
+    if (sel?.kind === "subtitles") return ["subtitles", p.format, p.subtitles.style, ...customShape(), p.subtitles.items, p.name];
+    return ["project", p.format, p.name];
+  }
+
   private timeKey = "";
+  private frameKey(): string {
+    return String(Math.round(this.env.time() * this.store.project.format.fps));
+  }
+
   /**
    * The playhead moved: the values of animated properties (and the ◆ state)
-   * depend on it, so refresh when the selected clip has keyframes.
+   * depend on it, so the fields follow it when the selected clip has
+   * keyframes. Once per timeline frame, in place, and not at all while hidden.
    */
   onTime(): void {
-    const sel = this.store.selection;
-    if (sel?.kind !== "clip") return;
-    const c = this.store.project.clips.find((c) => c.id === sel.id);
+    if (this.hidden || !this.shape) return;
+    const c = this.selectedClip();
     if (!c?.keyframes || !Object.values(c.keyframes).some((k) => k?.length)) return;
-    const key = String(Math.round(this.env.time() * this.store.project.format.fps));
-    if (key === this.timeKey) return;
-    // Keep the focus on the same field (e.g. after Enter in "X", then scrubbing).
-    const a = document.activeElement as HTMLElement | null;
-    const prop = a && this.root.contains(a) ? a.closest<HTMLElement>("[data-prop]")?.dataset.prop : undefined;
-    const tag = a?.tagName.toLowerCase();
-    this.render(true);
-    this.timeKey = key;
-    if (prop && tag) this.root.querySelector<HTMLElement>(`[data-prop="${prop}"] ${tag}`)?.focus();
+    if (this.frameKey() !== this.timeKey) this.patch();
   }
 
   /** Focus the text box of a subtitle (double click on the timeline). */
@@ -272,6 +412,19 @@ export class Inspector {
     this.store.apply(next);
   }
 
+  /** The clip as it is now (the panel outlives edits: nothing may keep the clip it was built with). */
+  private clipNow(id: string): () => Clip | undefined {
+    return () => clipIndex(this.store.project.clips).get(id);
+  }
+
+  private lengthNow(c: Clip): number {
+    try {
+      return lengthOf(c, this.store.media, this.store.project.assets);
+    } catch {
+      return 0;
+    }
+  }
+
   /** Number input (commit on change). */
   private num(label: string, value: number | undefined, set: (v: number) => Project, o: { step?: number; min?: number; max?: number; suffix?: string; placeholder?: string } = {}): HTMLElement {
     const input = h("input", { type: "number", value: value === undefined ? "" : fmtSec(value), step: String(o.step ?? 1), placeholder: o.placeholder ?? "" });
@@ -284,24 +437,28 @@ export class Inspector {
     return h("label", { class: "f" }, h("span", {}, label), input, o.suffix ? h("em", {}, o.suffix) : null);
   }
 
-  /** Slider + number box; live preview while dragging, one undo step on release. */
-  private slider(label: string, value: number, set: (v: number) => Project, o: { min: number; max: number; step: number; scale?: number; suffix?: string }): HTMLElement {
+  /** Slider + number box; live preview while dragging, one undo step on release. `read` gives the value now. */
+  private slider(label: string, read: () => number | undefined, set: (v: number) => Project, o: { min: number; max: number; step: number; scale?: number; suffix?: string }): HTMLElement {
     const k = o.scale ?? 1;
+    const value = read() ?? 0;
     const range = h("input", { type: "range", min: String(o.min), max: String(o.max), step: String(o.step), value: String(value * k) });
     const box = h("input", { type: "number", min: String(o.min), max: String(o.max), step: String(o.step), value: String(Math.round(value * k * 100) / 100) });
-    let base: Project | null = null;
     range.addEventListener("input", () => {
-      base ??= this.store.project;
       box.value = range.value;
       this.store.transient(set(Number(range.value) / k));
     });
-    range.addEventListener("change", () => {
-      base = null;
-      this.store.commit();
-    });
+    range.addEventListener("change", () => this.store.commit());
     box.addEventListener("change", () => {
       const v = Number(box.value);
       if (Number.isFinite(v)) this.apply(set(v / k));
+    });
+    this.syncs.push(() => {
+      const v = read();
+      if (v === undefined) return;
+      // The slider rounds what it is given to its step: written only when it shows another step (never under the thumb being dragged).
+      if (Math.abs(Number(range.value) - v * k) > o.step / 2) range.value = String(v * k);
+      const b = String(Math.round(v * k * 100) / 100);
+      if (document.activeElement !== box && box.value !== b) box.value = b;
     });
     return h("label", { class: "f slider" }, h("span", {}, label), range, box, o.suffix ? h("em", {}, o.suffix) : null);
   }
@@ -309,10 +466,11 @@ export class Inspector {
   /**
    * A value you change like in Premiere: drag it sideways (Shift = 10×, Alt = fine),
    * click to type, ↑/↓ to step. Live while dragging, one undo step on release.
+   * `read` gives the value now (undefined: what it shows is gone).
    */
-  private scrub(value: number, set: (v: number) => Project, o: ScrubOptions = {}): HTMLElement {
-    return scrubInput(
-      value,
+  private scrub(read: () => number | undefined, set: (v: number) => Project, o: ScrubOptions = {}): HTMLElement {
+    const el = scrubInput(
+      read() ?? 0,
       {
         drag: (v) => this.store.transient(set(v)),
         dragEnd: () => this.store.commit(),
@@ -320,6 +478,11 @@ export class Inspector {
       },
       o,
     );
+    this.syncs.push(() => {
+      const v = read();
+      if (v !== undefined) el.setValue(v);
+    });
+    return el;
   }
 
   /** A property row: label, values, then (for animatable ones) the keyframe buttons. */
@@ -328,7 +491,7 @@ export class Inspector {
   }
 
   /** A section; a title given as [title, tip] gets a small ⓘ whose tooltip explains it. */
-  private section(title: string | [string, string], ...children: (HTMLElement | null)[]): HTMLElement {
+  private section(title: string | [string, string], ...children: (Node | null)[]): HTMLElement {
     return section(title, ...children);
   }
 
@@ -369,15 +532,17 @@ export class Inspector {
         )
       : null;
     const nameInput = h("input", { type: "text", value: p.name ?? "" });
-    nameInput.addEventListener("change", () => this.apply({ ...structuredClone(p), name: nameInput.value || undefined }));
+    nameInput.addEventListener("change", () => this.apply({ ...this.store.project, name: nameInput.value || undefined }));
+    // The format is part of the panel's shape: `p.format` is the current one whenever these run.
+    const withFormat = (patch: Partial<Project["format"]>): Project => ({ ...this.store.project, format: { ...this.store.project.format, ...patch } });
     return [
       this.section(
         [t("inspector.project"), t("inspector.projectHint")],
         h("label", { class: "f" }, h("span", {}, t("inspector.name")), nameInput),
         h("div", { class: "f" }, h("span", {}, t("inspector.format")), h("div", { class: "seg wrap" }, aspectBtn("9:16"), aspectBtn("4:5"), aspectBtn("1:1"), aspectBtn("16:9"), customBtn)),
         sizeRow,
-        this.num(t("inspector.fps"), p.format.fps, (v) => ({ ...structuredClone(p), format: { ...p.format, fps: Math.max(1, Math.min(120, v)) } }), { step: 1, min: 1, max: 120 }),
-        this.color(t("inspector.background"), p.format.background, (v) => ({ ...structuredClone(p), format: { ...p.format, background: v } })),
+        this.num(t("inspector.fps"), p.format.fps, (v) => withFormat({ fps: Math.max(1, Math.min(120, v)) }), { step: 1, min: 1, max: 120 }),
+        this.color(t("inspector.background"), p.format.background, (v) => withFormat({ background: v })),
       ),
     ];
   }
@@ -389,13 +554,14 @@ export class Inspector {
     const asset = p.assets.find((a) => a.id === c.asset);
     const isImage = (media?.kind ?? asset?.type) === "image";
     const isAudio = (media?.kind ?? asset?.type) === "audio";
-    const len = (() => {
-      try {
-        return lengthOf(c, this.store.media, p.assets);
-      } catch {
-        return 0;
-      }
-    })();
+    const now = this.clipNow(c.id);
+    /** A value of the clip as it is now. */
+    const live =
+      <T>(get: (k: Clip) => T) =>
+      (): T | undefined => {
+        const k = now();
+        return k ? get(k) : undefined;
+      };
     const up = (patch: Partial<Clip>) => updateClip(this.store.project, c.id, patch);
     const tt = c.transform;
     const frame = frameSize(p);
@@ -416,9 +582,9 @@ export class Inspector {
     const timeSec = h(
       "section",
       { class: "tgrid" },
-      tcell(t("inspector.start"), this.scrub(c.start, (v) => up({ start: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: t("inspector.startTip") })),
-      isImage ? null : tcell(t("inspector.in"), this.scrub(c.in, (v) => up({ in: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: t("inspector.inTip") })),
-      tcell(t("inspector.duration"), this.scrub(len, (v) => trimEnd(this.store.project, this.store.media, c.id, c.start + Math.max(0.04, v)), { step: 1 / p.format.fps, min: 0.04, digits: 2, suffix: "s" })),
+      tcell(t("inspector.start"), this.scrub(live((k) => k.start), (v) => up({ start: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: t("inspector.startTip") })),
+      isImage ? null : tcell(t("inspector.in"), this.scrub(live((k) => k.in), (v) => up({ in: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: t("inspector.inTip") })),
+      tcell(t("inspector.duration"), this.scrub(live((k) => this.lengthNow(k)), (v) => trimEnd(this.store.project, this.store.media, c.id, (now() ?? c).start + Math.max(0.04, v)), { step: 1 / p.format.fps, min: 0.04, digits: 2, suffix: "s" })),
     );
 
     const speedSec = speedApplies(asset?.type) ? this.speedSection(c) : null;
@@ -436,10 +602,9 @@ export class Inspector {
       iconButton(icon, tip, () => this.apply(updateClip(up({ transform: tr as never }), c.id, reset ? { keyframes: undefined } : {})), { cls: "sm flat" });
 
     // Animatable properties show their value at the playhead; with the stopwatch on, edits add keyframes.
-    const local = this.env.time() - c.start;
-    const val = (prop: Animatable) => propValue(c, prop, local, frame);
-    // The playhead may have moved since this panel was drawn: use its time when the edit happens.
-    const setAt = (prop: Animatable) => (v: number) => setPropAt(this.store.project, c.id, prop, this.env.time() - c.start, v);
+    const val = (prop: Animatable) => live((k) => propValue(k, prop, this.env.time() - k.start, frame));
+    // The playhead and the clip may have moved since this panel was drawn: use the time when the edit happens.
+    const setAt = (prop: Animatable) => (v: number) => setPropAt(this.store.project, c.id, prop, this.env.time() - (now() ?? c).start, v);
     const transformSec = isAudio
       ? null
       : this.section(
@@ -447,11 +612,11 @@ export class Inspector {
             t("inspector.motion"),
             t("inspector.motionHint"),
           ],
-          this.animated(c, ["x", "y"], local, this.prow(t("inspector.position"), this.scrub(val("x"), setAt("x"), { suffix: "X", tip: t("inspector.xTip") }), this.scrub(val("y"), setAt("y"), { suffix: "Y", tip: t("inspector.yTip") }))),
-          this.animated(c, "scale", local, this.prow(t("inspector.zoom"), this.scrub(val("scale"), (v) => setAt("scale")(v), { scale: 100, min: 1, max: 1000, suffix: "%" }))),
-          this.animated(c, "rotation", local, this.prow(t("inspector.rotation"), this.scrub(val("rotation"), setAt("rotation"), { min: -3600, max: 3600, suffix: "°" }))),
-          this.animated(c, "opacity", local, this.prow(t("inspector.opacity"), this.scrub(val("opacity"), setAt("opacity"), { scale: 100, min: 0, max: 100, suffix: "%" }))),
-          this.easeRow(c, local),
+          this.animated(c, ["x", "y"], this.prow(t("inspector.position"), this.scrub(val("x"), setAt("x"), { suffix: "X", tip: t("inspector.xTip") }), this.scrub(val("y"), setAt("y"), { suffix: "Y", tip: t("inspector.yTip") }))),
+          this.animated(c, "scale", this.prow(t("inspector.zoom"), this.scrub(val("scale"), (v) => setAt("scale")(v), { scale: 100, min: 1, max: 1000, suffix: "%" }))),
+          this.animated(c, "rotation", this.prow(t("inspector.rotation"), this.scrub(val("rotation"), setAt("rotation"), { min: -3600, max: 3600, suffix: "°" }))),
+          this.animated(c, "opacity", this.prow(t("inspector.opacity"), this.scrub(val("opacity"), setAt("opacity"), { scale: 100, min: 0, max: 100, suffix: "%" }))),
+          ...this.easeRow(c),
           h(
             "div",
             { class: "f prow" },
@@ -467,7 +632,7 @@ export class Inspector {
           ),
         );
 
-    const transitionSec = isAudio ? null : this.transitionSection(c, len);
+    const transitionSec = isAudio ? null : this.transitionSection(c);
     const cropSec = isAudio ? null : this.cropSection(c, up);
 
     const chromaSec = isAudio ? null : this.chromaSection(c, up);
@@ -485,7 +650,6 @@ export class Inspector {
             this.animated(
               c,
               "volume",
-              local,
               this.prow(
                 t("inspector.volume"),
                 this.scrub(val("volume"), setAt("volume"), { scale: 100, min: 0, max: 400, suffix: "%" }),
@@ -496,8 +660,8 @@ export class Inspector {
             ),
             this.prow(
               t("inspector.fade"),
-              this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
-              this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
+              this.scrub(live((k) => k.audio.fadeIn ?? 0), (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
+              this.scrub(live((k) => k.audio.fadeOut ?? 0), (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
             ),
             asset && isAnimationAsset(asset) ? null : this.duckRows(c),
             asset && isAnimationAsset(asset) ? null : this.voiceRows(c),
@@ -522,7 +686,7 @@ export class Inspector {
     const quiet = sp < 0.25 || sp > 4;
     return this.section(
       [t("inspector.speed"), t("inspector.speedHint")],
-      this.prow(t("inspector.speed"), this.scrub(sp, (v) => set(Math.min(MAX_SPEED, Math.max(MIN_SPEED, v))), { step: 0.05, min: MIN_SPEED, max: MAX_SPEED, digits: 2, suffix: "×", tip: t("inspector.speedTip") })),
+      this.prow(t("inspector.speed"), this.scrub(() => { const k = this.clipNow(c.id)(); return k && clipSpeed(k); }, (v) => set(Math.min(MAX_SPEED, Math.max(MIN_SPEED, v))), { step: 0.05, min: MIN_SPEED, max: MAX_SPEED, digits: 2, suffix: "×", tip: t("inspector.speedTip") })),
       h("div", { class: "seg wrap speed-presets" }, ...[0.25, 0.5, 1, 2, 4].map(preset)),
       quiet ? h("span", { class: "state-badge error", "data-speed-hint": "", "data-tip": t("inspector.speedQuiet"), "aria-label": t("inspector.speedQuiet") }, inlineIcon("mute", 13)) : null,
     );
@@ -545,24 +709,30 @@ export class Inspector {
       );
       return wrap;
     }
-    const s = duckSettings(d);
+    const now = this.clipNow(c.id);
+    const duckNow = () => {
+      const dk = now()?.audio.duck;
+      return dk && !dk.locked ? dk : undefined;
+    };
     wrap.append(
       this.prow(
         t("ducking.amount"),
-        this.scrub(-s.amount, (v) => setClipDuck(this.store.project, c.id, { ...d, amount: Math.round(Math.max(1, Math.min(40, -v)) * 10) / 10 }), { step: 0.5, min: -40, max: -1, digits: 1, suffix: " dB", tip: t("ducking.amountTip") }),
+        this.scrub(
+          () => {
+            const dk = duckNow();
+            return dk && -duckSettings(dk).amount;
+          },
+          (v) => setClipDuck(this.store.project, c.id, { ...(duckNow() ?? d), amount: Math.round(Math.max(1, Math.min(40, -v)) * 10) / 10 }),
+          { step: 0.5, min: -40, max: -1, digits: 1, suffix: " dB", tip: t("ducking.amountTip") },
+        ),
       ),
     );
-    const tl = this.env.timelineNow?.();
-    const plan = tl ? duckPlan(tl.clips, this.store.snapshot.speech) : new Map<string, ClipDuck>();
-    const spans = plan.get(c.id)?.spans ?? [];
-    const rc = tl?.clips.find((x) => x.clip.id === c.id);
-    const inside = rc ? spans.filter(([a, b]) => b + s.release > rc.start && a - s.lead < rc.end).length : 0;
-    const pending = (this.store.snapshot.speechPending ?? []).length > 0;
+    const { inside, pending } = this.duckInfo(c);
     const state = pending ? t("ducking.finding") : inside ? tn("ducking.found", inside) : t("ducking.none");
     const badge = stateBadge("duck-state", pending ? "working" : inside ? "ready" : "none", state, pending ? undefined : String(inside));
     badge.dataset.state = pending ? "pending" : String(inside);
     wrap.querySelector(".f.prow .vals")?.append(badge);
-    if (rc && inside) {
+    if (inside) {
       wrap.append(
         h(
           "div",
@@ -573,7 +743,11 @@ export class Inspector {
               class: "btn sm",
               "data-act": "duck-lock",
               "data-tip": t("ducking.lockTip"),
-              onclick: () => this.apply(lockDuck(this.store.project, c.id, duckKeyframes(c, c.start, lengthOf(c, this.store.media, this.store.project.assets), spans, s))),
+              // The clip may have moved or been trimmed since the panel was drawn: the curve is worked out when asked for.
+              onclick: () => {
+                const k = now();
+                if (k?.audio.duck) this.apply(lockDuck(this.store.project, c.id, duckKeyframes(k, k.start, this.lengthNow(k), this.duckInfo(k).spans, duckSettings(k.audio.duck))));
+              },
             },
             t("ducking.lock"),
           ),
@@ -581,6 +755,17 @@ export class Inspector {
       );
     }
     return wrap;
+  }
+
+  /** What automatic ducking found for a clip: the speech of the others, how many stretches fall inside it, and whether speech is still being looked for. */
+  private duckInfo(c: Clip): { spans: [number, number][]; inside: number; pending: boolean } {
+    const s = duckSettings(c.audio.duck ?? {});
+    const tl = this.env.timelineNow?.();
+    const plan = tl ? duckPlan(tl.clips, this.store.snapshot.speech) : new Map<string, ClipDuck>();
+    const spans = plan.get(c.id)?.spans ?? [];
+    const rc = tl?.clips.find((x) => x.clip.id === c.id);
+    const inside = rc ? spans.filter(([a, b]) => b + s.release > rc.start && a - s.lead < rc.end).length : 0;
+    return { spans, inside, pending: (this.store.snapshot.speechPending ?? []).length > 0 };
   }
 
   /** Clip whose "Improve voice" choice (local or online) is open. */
@@ -739,71 +924,139 @@ export class Inspector {
     return this.section([t("inspector.vars"), tip], ...rows);
   }
 
-  /** Adds the stopwatch and keyframe buttons to a property row. */
-  private animated(c: Clip, props: Animatable | Animatable[], local: number, row: HTMLElement): HTMLElement {
+  /**
+   * Adds the stopwatch and keyframe buttons to a property row. They depend on
+   * the playhead (◆ on a keyframe, ◀ ▶ when there is one before / after), so
+   * the group is made again when that state changes, and only then; the
+   * buttons act on the clip and the time of the moment they are pressed.
+   */
+  private animated(c: Clip, props: Animatable | Animatable[], row: HTMLElement): HTMLElement {
     const frame = frameSize(this.store.project);
     const list = Array.isArray(props) ? props : [props];
     const prop = list.join("");
-    const times = [...new Set(list.flatMap((pr) => keyframeTimes(c, pr)))].sort((a, b) => a - b);
-    const on = times.length > 0;
     const half = 0.5 / this.store.project.format.fps;
-    const here = times.some((tt) => Math.abs(tt - local) <= half);
-    const prev = [...times].reverse().find((tt) => tt < local - half);
-    const next = times.find((tt) => tt > local + half);
+    const now = this.clipNow(c.id);
+    const state = () => {
+      const k = now() ?? c;
+      const local = this.env.time() - k.start;
+      const times = [...new Set(list.flatMap((pr) => keyframeTimes(k, pr)))].sort((a, b) => a - b);
+      return {
+        k,
+        local,
+        on: times.length > 0,
+        here: times.some((tt) => Math.abs(tt - local) <= half),
+        prev: [...times].reverse().find((tt) => tt < local - half),
+        next: times.find((tt) => tt > local + half),
+      };
+    };
     const btn = (name: string, tip: string, fn: () => void, cls = "", disabled = false, key?: string) =>
       iconButton(name, tip, (e) => (e.preventDefault(), fn()), { cls: `sm kf ${cls}`, disabled, key });
-    row.classList.add("anim");
-    if (on) row.classList.add("animated");
-    row.dataset.prop = prop;
-    row.append(
+    const build = (s: ReturnType<typeof state>) =>
       h(
         "span",
         { class: "kfs" },
-        btn("stopwatch", on ? t("inspector.animOff") : t("inspector.animOn"), () =>
-          this.apply(list.reduce((p, pr) => setAnimated(p, c.id, pr, local, !on, frame), this.store.project)), on ? "on watch" : "watch"),
+        btn("stopwatch", s.on ? t("inspector.animOff") : t("inspector.animOn"), () => {
+          const n = state();
+          this.apply(list.reduce((p, pr) => setAnimated(p, c.id, pr, n.local, !n.on, frame), this.store.project));
+        }, s.on ? "on watch" : "watch"),
         // Always shown (same row layout with or without keyframes); without any, the diamond adds the first one.
-        btn("keyPrev", t("inspector.kfPrev"), () => this.env.seek(c.start + prev!), "flat", prev === undefined, "["),
+        btn("keyPrev", t("inspector.kfPrev"), () => {
+          const n = state();
+          if (n.prev !== undefined) this.env.seek(n.k.start + n.prev);
+        }, "flat", s.prev === undefined, "["),
         btn(
           "keyframe",
-          here ? t("inspector.kfRemove") : t("inspector.kfAdd"),
-          () =>
-            this.apply(
-              list.reduce((p, pr) => (on ? toggleKeyframe(p, c.id, pr, local, frame) : setAnimated(p, c.id, pr, local, true, frame)), this.store.project),
-            ),
-          here ? "on dia" : "flat dia",
+          s.here ? t("inspector.kfRemove") : t("inspector.kfAdd"),
+          () => {
+            const n = state();
+            this.apply(list.reduce((p, pr) => (n.on ? toggleKeyframe(p, c.id, pr, n.local, frame) : setAnimated(p, c.id, pr, n.local, true, frame)), this.store.project));
+          },
+          s.here ? "on dia" : "flat dia",
           false,
           "Alt+K",
         ),
-        btn("keyNext", t("inspector.kfNext"), () => this.env.seek(c.start + next!), "flat", next === undefined, "]"),
-      ),
-    );
+        btn("keyNext", t("inspector.kfNext"), () => {
+          const n = state();
+          if (n.next !== undefined) this.env.seek(n.k.start + n.next);
+        }, "flat", s.next === undefined, "]"),
+      );
+    const keyOf = (s: ReturnType<typeof state>) => `${s.on}|${s.here}|${s.prev === undefined}|${s.next === undefined}`;
+    const first = state();
+    let shown = keyOf(first);
+    let kfs = build(first);
+    row.classList.add("anim");
+    row.classList.toggle("animated", first.on);
+    row.dataset.prop = prop;
+    row.append(kfs);
+    this.syncs.push(() => {
+      const s = state();
+      const key = keyOf(s);
+      if (key === shown) return;
+      shown = key;
+      // The button that had the focus (◀ ▶ pressed with the mouse) keeps it.
+      const focused = [...kfs.children].indexOf(document.activeElement as Element);
+      const next = build(s);
+      kfs.replaceWith(next);
+      kfs = next;
+      row.classList.toggle("animated", s.on);
+      if (focused >= 0) (kfs.children[focused] as HTMLElement | undefined)?.focus();
+    });
     return row;
   }
 
-  /** Interpolation of the keyframes under the playhead (applies to the segment that starts there). */
-  private easeRow(c: Clip, local: number): HTMLElement | null {
+  /**
+   * Interpolation of the keyframes under the playhead (applies to the segment
+   * that starts there): a row that is only there on a keyframe, so it comes
+   * and goes with the playhead (a comment node keeps its place in the section).
+   */
+  private easeRow(c: Clip): Node[] {
     const half = 0.5 / this.store.project.format.fps;
-    const props = (Object.keys(c.keyframes ?? {}) as Animatable[]).filter((pr) => c.keyframes![pr]!.some((k) => Math.abs(k.t - local) <= half));
-    if (!props.length) return null;
-    const current = c.keyframes![props[0]]!.find((k) => Math.abs(k.t - local) <= half)!.ease;
-    const sel = h(
-      "select",
-      {},
-      ...(["linear", "ease", "easeIn", "easeOut", "hold"] as const).map((e) =>
-        h("option", { value: e, selected: e === current }, { linear: t("inspector.easeLinear"), ease: t("inspector.easeEase"), easeIn: t("inspector.easeIn"), easeOut: t("inspector.easeOut"), hold: t("inspector.easeHold") }[e]),
-      ),
-    );
-    sel.addEventListener("change", () => {
-      let next = this.store.project;
-      for (const pr of props) next = setKeyframeEase(next, c.id, pr, local, sel.value as Ease);
-      this.apply(next);
+    const now = this.clipNow(c.id);
+    const state = () => {
+      const k = now() ?? c;
+      const local = this.env.time() - k.start;
+      const props = (Object.keys(k.keyframes ?? {}) as Animatable[]).filter((pr) => k.keyframes![pr]!.some((x) => Math.abs(x.t - local) <= half));
+      const current = props.length ? k.keyframes![props[0]]!.find((x) => Math.abs(x.t - local) <= half)!.ease : undefined;
+      return { local, props, current };
+    };
+    const build = (s: ReturnType<typeof state>): HTMLElement | null => {
+      if (!s.props.length) return null;
+      const sel = h(
+        "select",
+        {},
+        ...(["linear", "ease", "easeIn", "easeOut", "hold"] as const).map((e) =>
+          h("option", { value: e, selected: e === s.current }, { linear: t("inspector.easeLinear"), ease: t("inspector.easeEase"), easeIn: t("inspector.easeIn"), easeOut: t("inspector.easeOut"), hold: t("inspector.easeHold") }[e]),
+        ),
+      );
+      sel.addEventListener("change", () => {
+        const n = state();
+        let next = this.store.project;
+        for (const pr of n.props) next = setKeyframeEase(next, c.id, pr, n.local, sel.value as Ease);
+        this.apply(next);
+      });
+      sel.classList.add("mini");
+      sel.dataset.tip = t("inspector.easeTip");
+      return this.prow(t("inspector.curve"), sel);
+    };
+    const keyOf = (s: ReturnType<typeof state>) => `${s.props.join()}|${s.current ?? ""}`;
+    const anchor = document.createComment("ease");
+    const first = state();
+    let shown = keyOf(first);
+    let row = build(first);
+    this.syncs.push(() => {
+      const s = state();
+      const key = keyOf(s);
+      if (key === shown) return;
+      shown = key;
+      row?.remove();
+      row = build(s);
+      if (row) anchor.after(row);
     });
-    sel.classList.add("mini");
-    sel.dataset.tip = t("inspector.easeTip");
-    return this.prow(t("inspector.curve"), sel);
+    return row ? [anchor, row] : [anchor];
   }
 
-  private transitionSection(c: Clip, len: number): HTMLElement {
+  private transitionSection(c: Clip): HTMLElement {
+    const now = this.clipNow(c.id);
     const row = (side: "in" | "out") => {
       const tr = side === "in" ? c.transitionIn : c.transitionOut;
       const label = side === "in" ? t("inspector.transIn") : t("inspector.transOut");
@@ -819,7 +1072,15 @@ export class Inspector {
       return this.prow(
         label,
         kind,
-        this.scrub(tr.duration, (v) => setTransition(this.store.project, c.id, side, v), { step: 0.05, digits: 2, min: 0.04, max: Math.max(0.04, len), suffix: "s" }),
+        this.scrub(
+          () => {
+            const k = now();
+            return (side === "in" ? k?.transitionIn : k?.transitionOut)?.duration;
+          },
+          (v) => setTransition(this.store.project, c.id, side, v),
+          // The clip can be trimmed while this field lives.
+          { step: 0.05, digits: 2, min: 0.04, max: () => Math.max(0.04, this.lengthNow(now() ?? c)), suffix: "s" },
+        ),
         iconButton("close", t("inspector.removeTrans"), () => this.apply(setTransition(this.store.project, c.id, side, undefined)), { cls: "sm flat" }),
       );
     };
@@ -839,28 +1100,46 @@ export class Inspector {
 
   private cropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {
     const frame = frameSize(this.store.project);
-    const local = this.env.time() - c.start;
+    const now = this.clipNow(c.id);
     const opposite = { cropLeft: "cropRight", cropRight: "cropLeft", cropTop: "cropBottom", cropBottom: "cropTop" } as const;
     // One stopwatch for the whole crop: once animated, a change keys every edge at the playhead.
     const keyed = CROP_PROPS.some((pr) => c.keyframes?.[pr]?.length);
     const setEdge = (prop: keyof typeof opposite, v: number): Project => {
-      const tt = this.env.time() - c.start;
-      const max = 0.99 - propValue(c, opposite[prop], tt, frame);
+      const k = now() ?? c;
+      const tt = this.env.time() - k.start;
+      const max = 0.99 - propValue(k, opposite[prop], tt, frame);
       const value = Math.max(0, Math.min(max, v));
       if (!keyed) return setPropAt(this.store.project, c.id, prop, tt, value);
-      return CROP_PROPS.reduce((p, pr) => setPropAt(p, c.id, pr, tt, pr === prop ? value : propValue(c, pr, tt, frame)), this.store.project);
+      // One edit for the four edges (the same result as setting them one after the other).
+      return setPropsAt(this.store.project, c.id, Object.fromEntries(CROP_PROPS.map((pr) => [pr, pr === prop ? value : propValue(k, pr, tt, frame)])), tt);
     };
     const edge = (prop: keyof typeof opposite, tip: string) =>
-      this.scrub(propValue(c, prop, local, frame), (v) => setEdge(prop, v), { min: 0, max: 99, step: 1, scale: 100, suffix: "%", tip });
-    const feather = c.crop?.feather ?? 0;
-    const setFeather = (v: number) => up({ crop: { left: 0, top: 0, right: 0, bottom: 0, ...c.crop, feather: Math.max(0, Math.min(500, v)) } });
+      this.scrub(
+        () => {
+          const k = now();
+          return k && propValue(k, prop, this.env.time() - k.start, frame);
+        },
+        (v) => setEdge(prop, v),
+        { min: 0, max: 99, step: 1, scale: 100, suffix: "%", tip },
+      );
+    const setFeather = (v: number) => up({ crop: { left: 0, top: 0, right: 0, bottom: 0, ...now()?.crop, feather: Math.max(0, Math.min(500, v)) } });
+    const feather = dragText(
+      t("inspector.feather"),
+      c.crop?.feather ?? 0,
+      { drag: (v) => this.store.transient(setFeather(v)), dragEnd: () => this.store.commit() },
+      { min: 0, max: 500, step: 1, suffix: " px", tip: t("inspector.featherDrag") },
+    );
+    this.syncs.push(() => {
+      const k = now();
+      if (k) feather.setValue(k.crop?.feather ?? 0);
+    });
     const reset =
       c.crop || keyed
         ? iconButton(
             "refresh",
             t("inspector.reset"),
             () => {
-              const kf = { ...c.keyframes };
+              const kf = { ...now()?.keyframes };
               for (const pr of CROP_PROPS) delete kf[pr];
               this.apply(up({ crop: undefined, keyframes: Object.keys(kf).length ? kf : undefined }));
             },
@@ -873,14 +1152,9 @@ export class Inspector {
     const sec = this.section(
       [t("inspector.crop"), t("inspector.cropHint")],
       onPreview,
-      this.animated(c, [...CROP_PROPS], local, this.prow(t("inspector.cropTB"), edge("cropTop", t("inspector.cropTop")), edge("cropBottom", t("inspector.cropBottom")))),
+      this.animated(c, [...CROP_PROPS], this.prow(t("inspector.cropTB"), edge("cropTop", t("inspector.cropTop")), edge("cropBottom", t("inspector.cropBottom")))),
       this.prow(t("inspector.cropLR"), edge("cropLeft", t("inspector.left")), edge("cropRight", t("inspector.right"))),
-      dragText(
-        t("inspector.feather"),
-        feather,
-        { drag: (v) => this.store.transient(setFeather(v)), dragEnd: () => this.store.commit() },
-        { min: 0, max: 500, step: 1, suffix: " px", tip: t("inspector.featherDrag") },
-      ),
+      feather,
       reset,
     );
     sec.classList.add("crop-sec");
@@ -934,7 +1208,7 @@ export class Inspector {
     return this.section(
       [t("inspector.backdrop"), t("inspector.backdropHint")],
       h("label", { class: "f check" }, toggle, h("span", {}, t("inspector.backdropOn"))),
-      bd ? this.slider(t("inspector.blur"), bd.blur, (v) => up({ backdrop: { blur: Math.max(0, Math.min(1, v)) } }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
+      bd ? this.slider(t("inspector.blur"), () => this.clipNow(c.id)()?.backdrop?.blur, (v) => up({ backdrop: { blur: Math.max(0, Math.min(1, v)) } }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
     );
   }
 
@@ -942,8 +1216,12 @@ export class Inspector {
     const key = c.chromaKey;
     const enabled = !!key?.enabled;
     const color = resolveKeyColor(key?.color ?? "green");
-    const set = (patch: Partial<NonNullable<Clip["chromaKey"]>>) =>
-      up({ chromaKey: { enabled: true, color: key?.color ?? "green", similarity: key?.similarity ?? 0.15, blend: key?.blend ?? 0.08, ...patch } as never });
+    const now = this.clipNow(c.id);
+    // The sliders change the key while this panel lives: the rest of it is read when the change is made.
+    const set = (patch: Partial<NonNullable<Clip["chromaKey"]>>) => {
+      const k = now()?.chromaKey ?? key;
+      return up({ chromaKey: { enabled: true, color: k?.color ?? "green", similarity: k?.similarity ?? 0.15, blend: k?.blend ?? 0.08, ...patch } as never });
+    };
 
     const toggle = h("input", { type: "checkbox", checked: enabled });
     toggle.addEventListener("change", () => {
@@ -983,8 +1261,8 @@ export class Inspector {
             "div",
             {},
             h("div", { class: "presets" }, ...presetButtons, customSwatch, dropper, custom ? hex : null),
-            this.slider(t("inspector.tolerance"), key!.similarity, (v) => set({ similarity: Math.max(0.01, Math.min(1, v)) }), { min: 1, max: 100, step: 1, scale: 100, suffix: "%" }),
-            this.slider(t("inspector.softness"), key!.blend, (v) => set({ blend: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }),
+            this.slider(t("inspector.tolerance"), () => now()?.chromaKey?.similarity, (v) => set({ similarity: Math.max(0.01, Math.min(1, v)) }), { min: 1, max: 100, step: 1, scale: 100, suffix: "%" }),
+            this.slider(t("inspector.softness"), () => now()?.chromaKey?.blend, (v) => set({ blend: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }),
           )
         : null,
     );
@@ -994,6 +1272,7 @@ export class Inspector {
 
   private subtitlePanel(p: Project, index: number): HTMLElement[] {
     const it = p.subtitles.items[index];
+    const item = () => this.store.project.subtitles.items[index];
     const ta = h("textarea", { rows: 2, class: "sub-text", "data-focus": "subtext", spellcheck: true }) as HTMLTextAreaElement;
     ta.value = it.text;
     let base: Project | null = null;
@@ -1014,7 +1293,7 @@ export class Inspector {
         ta.blur();
       } else if (e.key === "Escape" && base) {
         e.preventDefault();
-        ta.value = it.text;
+        ta.value = base.subtitles.items[index]?.text ?? "";
         this.store.cancel();
         base = null;
         ta.blur();
@@ -1026,6 +1305,13 @@ export class Inspector {
     };
     ta.addEventListener("input", grow);
     requestAnimationFrame(grow);
+    // Edited elsewhere (on the preview, undo): the box follows, unless the person is typing in it.
+    this.syncs.push(() => {
+      const text = item()?.text;
+      if (text === undefined || document.activeElement === ta || ta.value === text) return;
+      ta.value = text;
+      grow();
+    });
     const own = it.x !== undefined || it.y !== undefined;
     const st = p.subtitles.style;
     const frame = frameSize(p);
@@ -1045,16 +1331,16 @@ export class Inspector {
         h(
           "div",
           { class: "tgrid" },
-          h("div", { class: "tcell" }, h("label", {}, t("inspector.start")), this.scrub(it.start, (v) => updateSubtitle(this.store.project, index, { start: Math.max(0, v) }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
-          h("div", { class: "tcell" }, h("label", {}, t("inspector.end")), this.scrub(it.end, (v) => updateSubtitle(this.store.project, index, { end: v }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
-          h("div", { class: "tcell go" }, iconButton("toStart", t("inspector.goTo"), () => this.env.seek(it.start + 0.001), { cls: "sm flat" })),
+          h("div", { class: "tcell" }, h("label", {}, t("inspector.start")), this.scrub(() => item()?.start, (v) => updateSubtitle(this.store.project, index, { start: Math.max(0, v) }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
+          h("div", { class: "tcell" }, h("label", {}, t("inspector.end")), this.scrub(() => item()?.end, (v) => updateSubtitle(this.store.project, index, { end: v }), { step: 1 / p.format.fps, digits: 2, min: 0, suffix: "s" })),
+          h("div", { class: "tcell go" }, iconButton("toStart", t("inspector.goTo"), () => this.env.seek((item() ?? it).start + 0.001), { cls: "sm flat" })),
         ),
         h("label", { class: "f check" }, ownToggle, h("span", {}, t("inspector.ownPosition"))),
         own
           ? this.prow(
               t("inspector.position"),
-              this.scrub(it.x ?? frame.width / 2, (v) => updateSubtitle(this.store.project, index, { x: v }), { suffix: "X" }),
-              this.scrub(it.y ?? frame.height * 0.8, (v) => updateSubtitle(this.store.project, index, { y: v }), { suffix: "Y", tip: t("inspector.baseline") }),
+              this.scrub(() => item() && (item().x ?? frame.width / 2), (v) => updateSubtitle(this.store.project, index, { x: v }), { suffix: "X" }),
+              this.scrub(() => item() && (item().y ?? frame.height * 0.8), (v) => updateSubtitle(this.store.project, index, { y: v }), { suffix: "Y", tip: t("inspector.baseline") }),
             )
           : null,
       ),
@@ -1064,13 +1350,16 @@ export class Inspector {
   private stylePanel(p: Project): HTMLElement[] {
     const st = p.subtitles.style;
     const frame = frameSize(p);
-    const setStyle = (patch: Partial<typeof st>) => {
-      const next = structuredClone(this.store.project);
+    const styleNow = () => this.store.project.subtitles.style;
+    // Copies only the path that changes (this runs on every step of a drag of these fields).
+    const setStyle = (patch: Partial<typeof st>): Project => {
+      const now = this.store.project;
+      const style = { ...now.subtitles.style } as Record<string, unknown>;
       for (const [k, v] of Object.entries(patch)) {
-        if (v === undefined) delete (next.subtitles.style as Record<string, unknown>)[k];
-        else (next.subtitles.style as Record<string, unknown>)[k] = v;
+        if (v === undefined) delete style[k];
+        else style[k] = v;
       }
-      return next;
+      return { ...now, subtitles: { ...now.subtitles, style: style as typeof st } };
     };
     const font = fontInput(st.fontFamily, (v) => this.apply(setStyle({ fontFamily: v })));
     const alignSel = h("select", {}, ...(["left", "center", "right"] as const).map((a) => h("option", { value: a, selected: st.align === a }, { left: t("inspector.left"), center: t("inspector.centerAlign"), right: t("inspector.right") }[a])));
@@ -1102,8 +1391,8 @@ export class Inspector {
       h("div", { class: "f" }, h("span", {}, t("captionStyle.animation")), custom ? h("span", { class: "cs-custom-row" }, animSel, customStateMark(), askCaptionAdjustButton(st)) : animSel),
       ...params,
       ...(st.animation !== "none" && !custom
-        ? captionLineControls(st, change, (v) =>
-            this.scrub(v, (n) => setStyle({ wordsPerGroup: Math.min(12, Math.max(1, Math.round(n))) }), { min: 1, max: 12, perPx: 0.1, tip: t("captionStyle.wordsPerLine") }),
+        ? captionLineControls(st, change, () =>
+            this.scrub(() => styleNow().wordsPerGroup, (n) => setStyle({ wordsPerGroup: Math.min(12, Math.max(1, Math.round(n))) }), { min: 1, max: 12, perPx: 0.1, tip: t("captionStyle.wordsPerLine") }),
           )
         : []),
     );
@@ -1115,7 +1404,7 @@ export class Inspector {
       ? this.section(
           t("captionStyle.text"),
           h("label", { class: "f" }, h("span", {}, t("captionStyle.font")), font),
-          h("div", { "data-prop": "caption-size" }, this.prow(t("captionStyle.size"), this.scrub(st.fontSize, (v) => setStyle({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, suffix: "px", tip: t("captionStyle.sizeTip") }))),
+          h("div", { "data-prop": "caption-size" }, this.prow(t("captionStyle.size"), this.scrub(() => styleNow().fontSize, (v) => setStyle({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, suffix: "px", tip: t("captionStyle.sizeTip") }))),
           this.color(t("captionStyle.color"), st.color, (v) => setStyle({ color: v })),
         )
       : null;
@@ -1130,8 +1419,8 @@ export class Inspector {
           { "data-prop": "caption-size" },
           this.prow(
             t("captionStyle.size"),
-            this.scrub(st.fontSize, (v) => setStyle({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, suffix: "px", tip: t("captionStyle.sizeTip") }),
-            this.scrub(st.letterSpacing ?? -0.5, (v) => setStyle({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, suffix: "AV", tip: t("captionStyle.letterSpacingTip") }),
+            this.scrub(() => styleNow().fontSize, (v) => setStyle({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, suffix: "px", tip: t("captionStyle.sizeTip") }),
+            this.scrub(() => styleNow().letterSpacing ?? -0.5, (v) => setStyle({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, suffix: "AV", tip: t("captionStyle.letterSpacingTip") }),
           ),
         ),
         h("div", { class: "f", "data-prop": "caption-toggles" }, h("span", {}, t("captionStyle.textStyle")), captionTextToggles(st, change)),
@@ -1148,14 +1437,14 @@ export class Inspector {
           { "data-prop": "caption-position" },
           this.prow(
             t("inspector.position"),
-            this.scrub(st.x ?? frame.width / 2, (v) => setStyle({ x: Math.round(v) }), { suffix: "X" }),
-            this.scrub(st.y ?? Math.round(frame.height * 0.8), (v) => setStyle({ y: Math.round(v) }), { suffix: "Y", tip: t("inspector.baseline") }),
+            this.scrub(() => styleNow().x ?? frame.width / 2, (v) => setStyle({ x: Math.round(v) }), { suffix: "X" }),
+            this.scrub(() => styleNow().y ?? Math.round(frame.height * 0.8), (v) => setStyle({ y: Math.round(v) }), { suffix: "Y", tip: t("inspector.baseline") }),
           ),
         ),
         h(
           "div",
           { "data-prop": "caption-width" },
-          this.prow(t("inspector.maxWidth"), this.scrub(st.maxWidth ?? Math.round(frame.width * 0.85), (v) => setStyle({ maxWidth: Math.max(50, Math.round(v)) }), { suffix: "px", min: 50 })),
+          this.prow(t("inspector.maxWidth"), this.scrub(() => styleNow().maxWidth ?? Math.round(frame.width * 0.85), (v) => setStyle({ maxWidth: Math.max(50, Math.round(v)) }), { suffix: "px", min: 50 })),
         ),
       ),
     ];
@@ -1175,10 +1464,8 @@ export class Inspector {
         const items = parseSrt(await f.text());
         if (!items.length) throw new Error(t("inspector.srtEmpty"));
         if (p.subtitles.items.length && !confirm(t("inspector.srtReplace", { current: p.subtitles.items.length, incoming: items.length }))) return;
-        const next = structuredClone(this.store.project);
-        next.subtitles.items = items;
-        next.subtitles.source = f.name;
-        this.apply(next);
+        const now = this.store.project;
+        this.apply({ ...now, subtitles: { ...now.subtitles, items, source: f.name } });
       } catch (e) {
         alert(t("inspector.srtError", { message: (e as Error).message }));
       }

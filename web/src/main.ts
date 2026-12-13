@@ -189,6 +189,12 @@ const textWin = {
     this.homes.push({ node, parent: node.parentNode!, next: node.nextSibling });
     into.append(node);
   },
+  /**
+   * Only writes to the DOM (moves and classes), no measuring: together with
+   * what the screens do right after (showTab), opening or closing is one
+   * layout. The preview is fitted to its new place by the stage's
+   * ResizeObserver, in that same layout pass.
+   */
   show(on: boolean): void {
     if (on === this.open) return;
     if (on) {
@@ -206,9 +212,10 @@ const textWin = {
       $("script").hidden = true;
     }
     document.body.classList.toggle("texto", on);
-    fit();
   },
 };
+/** The Text window is over the editor: what it covers is not drawn (see "store → views"). */
+let covered = false;
 $("textoWinClose").onclick = () => showTab(tabBeforeText);
 // A click on the dimmed editor around the window closes it too.
 textWin.el.addEventListener("mousedown", (e) => {
@@ -222,9 +229,12 @@ function showTab(tab: string): void {
     for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
     for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
   }
+  const wasText = textWin.open;
   textWin.show(isText);
-  text.show(isText);
+  // The caption bar before the document: the document measures itself when it shows, after every other change is in.
   captionBar.show(isText);
+  text.show(isText);
+  if (wasText !== isText) editorCovered(isText);
   if (store.project) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas" | "script") });
   if (tab === "recursos") void recursos.load();
   if (tab === "musicas") music.show();
@@ -250,7 +260,6 @@ function setChatOpen(open: boolean): void {
   document.body.classList.toggle("chat-open", open);
   localStorage.setItem("chrisCut.chatOpen", open ? "1" : "0");
   if (store.project) store.setView({ chatOpen: open });
-  fit();
 }
 {
   const saved = localStorage.getItem("chrisCut.chatOpen");
@@ -270,7 +279,7 @@ function setPanelCollapsed(side: "left" | "right", collapsed: boolean): void {
   b.dataset.tip = collapsed ? t("main.showPanel") : t("main.collapsePanel");
   b.setAttribute("aria-label", b.dataset.tip);
   b.setAttribute("aria-expanded", String(!collapsed));
-  fit();
+  if (side === "right") inspectorShown();
 }
 for (const side of ["left", "right"] as const) {
   setPanelCollapsed(side, localStorage.getItem(`chrisCut.${side}Collapsed`) === "1");
@@ -284,16 +293,16 @@ function clampTimelineHeight(px: number): number {
   const bar = document.querySelector<HTMLElement>("header.bar")?.offsetHeight ?? 40;
   return Math.round(Math.max(TL_MIN, Math.min(px, window.innerHeight - bar - 160)));
 }
-function setTimelineHeight(px: number | undefined): void {
+/** `remember` false while the line is being dragged: the height is stored once, on release. */
+function setTimelineHeight(px: number | undefined, remember = true): void {
   if (px === undefined) {
     document.body.style.removeProperty("--tl-h");
     localStorage.removeItem("chrisCut.timelineHeight");
   } else {
-    const h = clampTimelineHeight(px);
-    document.body.style.setProperty("--tl-h", `${h}px`);
-    localStorage.setItem("chrisCut.timelineHeight", String(h));
+    const h = `${clampTimelineHeight(px)}px`;
+    if (document.body.style.getPropertyValue("--tl-h") !== h) document.body.style.setProperty("--tl-h", h);
+    if (remember) localStorage.setItem("chrisCut.timelineHeight", String(parseFloat(h)));
   }
-  fit();
 }
 {
   const saved = Number(localStorage.getItem("chrisCut.timelineHeight"));
@@ -307,9 +316,21 @@ function setTimelineHeight(px: number | undefined): void {
     const startY = e.clientY;
     const startH = $("timeline").getBoundingClientRect().height;
     document.body.classList.add("tl-resizing");
-    const move = (ev: PointerEvent) => setTimelineHeight(startH + (startY - ev.clientY));
+    // One height per frame, however many moves arrive in it; the release applies the last one.
+    let wanted: number | null = null;
+    let frame = 0;
+    const set = (remember: boolean) => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      if (wanted !== null) setTimelineHeight(wanted, remember);
+    };
+    const move = (ev: PointerEvent) => {
+      wanted = startH + (startY - ev.clientY);
+      frame ||= requestAnimationFrame(() => set(false));
+    };
     const up = () => {
       grip.removeEventListener("pointermove", move);
+      set(true);
       document.body.classList.remove("tl-resizing");
     };
     grip.addEventListener("pointermove", move);
@@ -349,38 +370,135 @@ $("projectName").addEventListener("click", () => {
 
 // ---------- store → views ----------
 
+/**
+ * A store event reaches only the views that show what changed:
+ *
+ * - "project" (an edit, the end of a drag, undo/redo, a project from the
+ *   server): the preview always (it compares for itself); the timeline, the
+ *   inspector and the library only when the part of the project they draw is
+ *   another object than at the last event (the store keeps the objects of
+ *   what did not change); the header. All at once: the views are current
+ *   when the edit returns.
+ * - "transient" (a step of a drag): the preview at once, it is what the
+ *   person is looking at; the timeline, the inspector (which only writes the
+ *   fields whose value changed) and the header's checks on the next animation
+ *   frame, once however many steps arrive in it. The end of the drag is a
+ *   "project" event, which draws whatever is still waiting. Never the library.
+ * - "selection": the timeline and the inspector, at once.
+ * - "media" (the files or the work on them): the preview at once; the
+ *   library, the timeline and the inspector on the next frame.
+ * - "save" only the save mark, "history" only the header, "view" (another
+ *   program changed project.editor) what follows the editor state.
+ *
+ * While the Text window covers the editor (`covered`), the timeline and the
+ * library are not drawn at all, and the inspector holds its own drawing
+ * (Inspector.setVisible): they catch up once when the window closes.
+ */
+type View = "timeline" | "inspector" | "library" | "header";
+const VIEWS: View[] = ["timeline", "inspector", "library", "header"];
+/** Views waiting for the next animation frame. */
+const waiting = new Set<View>();
+let waitingFrame = 0;
+/** Views that changed while covered, drawn when the window closes. */
+const behind = new Set<View>();
+let playheadBehind = false;
+
+function drawNow(views: Iterable<View>): void {
+  const list = new Set(views);
+  // Always in the same order: the timeline first, as the inspector and the header read what the preview resolved.
+  for (const v of VIEWS) {
+    if (!list.has(v)) continue;
+    waiting.delete(v);
+    if (covered && (v === "timeline" || v === "library")) behind.add(v);
+    else if (v === "timeline") timeline.render();
+    else if (v === "inspector") inspector.render();
+    else if (v === "library") library.render();
+    else updateHeader();
+  }
+}
+/** Everything waiting for the next frame is drawn now (with `more`). */
+function drawWaiting(more: View[] = []): void {
+  cancelAnimationFrame(waitingFrame);
+  waitingFrame = 0;
+  drawNow([...waiting, ...more]);
+}
+function drawSoon(views: View[]): void {
+  for (const v of views) waiting.add(v);
+  waitingFrame ||= requestAnimationFrame(() => drawWaiting());
+}
+
+/** The Text window opened or closed over the editor. */
+function editorCovered(on: boolean): void {
+  covered = on;
+  inspectorShown();
+  if (on) return;
+  const views = [...behind];
+  behind.clear();
+  drawNow(views);
+  if (playheadBehind) timeline.setTime(engine.time, false);
+  playheadBehind = false;
+}
+/** The inspector draws only while it is on screen (not under the Text window, not collapsed). */
+function inspectorShown(): void {
+  inspector.setVisible(!covered && !document.body.classList.contains("right-collapsed"));
+}
+
+/** The project and the files' state the views were last told about (the project's parts are compared by identity, as the store's contract allows). */
+let told: { project: typeof store.project; state: typeof store.snapshot } | null = null;
+/** The views that draw something that is not the same object as at the last event. */
+function changedViews(): View[] {
+  const p = store.project as Record<string, unknown>;
+  const was = told;
+  // `state`: what the server knows about the files; the store replaces the object only when it takes a new one (a project from another program can bring one).
+  told = { project: store.project, state: store.snapshot };
+  if (!was || was.state !== told.state) return VIEWS;
+  const old = was.project as Record<string, unknown>;
+  const differs = new Set<string>();
+  for (const k of new Set([...Object.keys(old), ...Object.keys(p)])) if (old[k] !== p[k]) differs.add(k);
+  // The editor state has its own events ("view", "selection"); the name is not drawn on the timeline.
+  // Everything else counts as content, so a part of the project added later redraws by default.
+  differs.delete("editor");
+  const name = differs.delete("name");
+  const content = differs.size > 0;
+  const views: View[] = [];
+  if (content) views.push("timeline");
+  // The inspector also shows the project's name; it compares the rest for itself and writes only the fields that changed.
+  if (content || name) views.push("inspector");
+  // The library lists the files and marks the ones in use.
+  if (differs.has("assets") || differs.has("clips")) views.push("library");
+  return views;
+}
+
 let fontsLoaded = "";
 store.on((reason) => {
   switch (reason) {
     case "project":
-    case "transient":
       // The snapshot may carry media info for assets added outside the UI (agent, chat, recursos).
       engine.setSnapshot({ ...store.snapshot, project: store.project });
-      timeline.render();
-      inspector.render();
-      if (reason === "project") library.render();
-      updateHeader();
+      // The inspector and the header also show what is not the project (the selection an edit fixed, undo/redo, the file's problems).
+      drawWaiting([...changedViews(), "inspector", "header"]);
+      break;
+    case "transient":
+      engine.setSnapshot({ ...store.snapshot, project: store.project });
+      drawSoon([...changedViews().filter((v) => v !== "library"), "header"]);
       break;
     case "selection":
-      timeline.render();
-      inspector.render(true);
+      drawWaiting(["timeline", "inspector"]);
       break;
     case "media":
       engine.setSnapshot({ ...store.snapshot, project: store.project });
-      library.render();
-      timeline.render();
-      // "Improve voice" shows its state there.
-      inspector.render();
+      // "Improve voice", "Remove background" and the caption animation show their state in the inspector (it compares what it shows of them).
+      drawSoon(["library", "timeline", "inspector"]);
       break;
     case "save":
       updateSaveState();
-      break;
+      return;
     case "view":
       applyView();
-      break;
+      return;
     case "history":
       updateHeader();
-      break;
+      return;
   }
   const fonts = store.snapshot?.fonts ?? [];
   if (fonts.join() !== fontsLoaded) {
@@ -393,7 +511,8 @@ store.on((reason) => {
 function applyView(): void {
   const v = store.view;
   timeline.applyView();
-  inspector.render(true);
+  // The selection may be another one: the inspector compares it for itself.
+  inspector.render();
   if (v.playhead !== undefined && Math.abs(v.playhead - engine.time) > 0.5 / engine.fps && !engine.playing) {
     stopShuttle();
     engine.seek(v.playhead);
@@ -418,15 +537,34 @@ let fileError = "";
 /** Its code: "project_too_new" adds the update button to the message. */
 let fileErrorCode = "";
 
+/** Writes a text only when it is another one. */
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/** What the header shows now: each part is written only when it changes. */
+const header = { name: null as string | null, format: null as unknown };
 function updateHeader(): void {
   const p = store.project;
   const nameEl = $("projectName");
-  if (!nameEl.querySelector("input")) nameEl.replaceChildren(inlineIcon("video", 13), h("span", { class: "project-name-text" }, p.name ?? store.snapshot.file));
-  document.title = `${p.name ?? t("main.untitled")} — ChrisCut`;
-  formatMenu.update();
-  if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
-  $<HTMLButtonElement>("undo").disabled = !store.canUndo;
-  $<HTMLButtonElement>("redo").disabled = !store.canRedo;
+  const name = p.name ?? store.snapshot.file;
+  // Being renamed: the field is there instead (it calls this again when it is done, with nothing drawn).
+  if (nameEl.querySelector("input")) header.name = null;
+  else if (name !== header.name || !nameEl.firstChild) {
+    header.name = name;
+    nameEl.replaceChildren(inlineIcon("video", 13), h("span", { class: "project-name-text" }, name));
+  }
+  const title = `${p.name ?? t("main.untitled")} — ChrisCut`;
+  if (document.title !== title) document.title = title;
+  if (header.format !== p.format) {
+    header.format = p.format;
+    formatMenu.update();
+  }
+  if (!sequence.isOpen) setText($("duration"), fmtTime(engine.duration, engine.fps));
+  const undo = $<HTMLButtonElement>("undo");
+  const redo = $<HTMLButtonElement>("redo");
+  if (undo.disabled === store.canUndo) undo.disabled = !store.canUndo;
+  if (redo.disabled === store.canRedo) redo.disabled = !store.canRedo;
   const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.map((id) => (store.snapshot.mediaErrors?.[id] ? `${id} (${store.snapshot.mediaErrors[id]})` : id)).join(", ") }) : ""].filter(Boolean);
   if (problems.length) showMessage(problems.join("\n"), "error", fileError && fileErrorCode === PROJECT_TOO_NEW ? updateButton() : undefined);
   // An empty project is not a problem in the editor (the media panel already says what to do).
@@ -436,13 +574,19 @@ function updateHeader(): void {
   else hideMessage("auto");
 }
 
+/** The save mark as it shows now: the store says "save" far more often than the mark changes (every view change arms a save). */
+let saveShown = "";
 function updateSaveState(): void {
-  const el = $("save");
   const s = store.saveState;
+  const key = s === "error" ? `error\n${store.saveError}` : s;
+  // A failure is always told, the same one again too (the store says it again on purpose): the person may have closed the message of the last one.
+  if (s === "error") showMessage(store.saveError, "error");
+  if (key === saveShown) return;
+  saveShown = key;
+  const el = $("save");
   el.className = `save ${s}`;
   el.textContent = { saved: t("main.saved"), pending: t("main.changed"), saving: t("main.saving"), error: t("main.saveError") }[s];
   el.title = s === "error" ? store.saveError : t("main.autosaveTip");
-  if (s === "error") showMessage(store.saveError, "error");
 }
 
 let messageOwner = "";
@@ -454,6 +598,12 @@ let messageTimer = 0;
 function showMessage(text: string, kind: "error" | "warn" | "info" = "error", action?: HTMLElement): void {
   const m = $("message");
   clearTimeout(messageTimer);
+  // The same message is already up (the header says its warnings again on every edit): only its time starts over.
+  if (text && !action && !m.hidden && m.className === `message ${kind}` && !m.querySelector(".message-action") && m.firstElementChild?.textContent === text) {
+    messageOwner = kind === "error" ? "user" : "auto";
+    if (kind !== "error") armMessageTimer(kind === "info" ? 5000 : 10000);
+    return;
+  }
   m.hidden = !text;
   m.replaceChildren(h("span", { class: "message-text" }, text), h("span", { class: "message-x", "aria-label": t("common.close") }, inlineIcon("close", 12)));
   if (action) m.append(h("div", { class: "message-action" }, action));
@@ -482,8 +632,10 @@ $("message").onclick = (e) => {
 
 engine.on("error", (msg) => showMessage(msg, "error"));
 engine.on("time", (t) => {
-  if (!sequence.isOpen) $("time").textContent = fmtTime(t, engine.fps);
-  timeline.setTime(t, engine.playing || shuttleRate !== 0);
+  if (!sequence.isOpen) setText($("time"), fmtTime(t, engine.fps));
+  // Under the Text window the playhead of the timeline is set once, when the window closes; the inspector follows the time only while it shows (Inspector.setVisible).
+  if (covered) playheadBehind = true;
+  else timeline.setTime(t, engine.playing || shuttleRate !== 0);
   inspector.onTime();
   text.onTime();
   savePlayhead();
@@ -492,15 +644,38 @@ engine.on("state", ({ playing }) => {
   if (!sequence.isOpen) setIcon($("play"), playing ? "pause" : "play");
   savePlayhead();
 });
-engine.on("timeline", () => !sequence.isOpen && ($("duration").textContent = fmtTime(engine.duration, engine.fps)));
+engine.on("timeline", () => !sequence.isOpen && setText($("duration"), fmtTime(engine.duration, engine.fps)));
 
 // ---------- layout ----------
 
+/**
+ * The preview fills its stage. The stage's ResizeObserver is the only caller:
+ * it hands over the size the browser just laid out (nothing is measured here,
+ * so no layout is forced) once per frame, whatever resized it (the window,
+ * a panel, the chat column, the timeline's height, the Text window).
+ * While the size keeps changing (a line or the window's edge being dragged)
+ * the canvas is not reallocated on every frame: the first change applies at
+ * once, the following ones at most every FIT_EVERY ms, and the last one always.
+ */
+const FIT_EVERY = 50;
+let fitSize: { width: number; height: number } | null = null;
+let fitAt = -Infinity;
+let fitTimer = 0;
 function fit(): void {
-  const r = $("stage").getBoundingClientRect();
-  engine.setDisplaySize(r.width - 24, r.height - 24);
+  clearTimeout(fitTimer);
+  fitTimer = 0;
+  fitAt = performance.now();
+  // A stage that is not on screen (its size is 0) keeps the last size.
+  if (fitSize && fitSize.width > 0 && fitSize.height > 0) engine.setDisplaySize(fitSize.width, fitSize.height);
 }
-new ResizeObserver(fit).observe($("stage"));
+new ResizeObserver((entries) => {
+  const box = entries[entries.length - 1].contentRect;
+  // The stage's padding (12px a side) is outside the content box: the same numbers as its border box less 24.
+  fitSize = { width: box.width, height: box.height };
+  const wait = fitAt + FIT_EVERY - performance.now();
+  if (wait <= 0) fit();
+  else fitTimer ||= window.setTimeout(fit, wait);
+}).observe($("stage"));
 
 // ---------- controls ----------
 
