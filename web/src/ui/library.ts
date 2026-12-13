@@ -22,6 +22,7 @@ import { pickFiles } from "./filebrowser.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
+import { perfCount } from "../perf.js";
 
 export interface LibraryEnv {
   time(): number;
@@ -92,11 +93,36 @@ export class Library {
   /** Updates the "📝" badges. */
   setTranscribed(ids: Iterable<string>): void {
     this.transcribed = new Set(ids);
+    this.stale = true;
     if (this.store.project) this.render();
   }
 
+  /** Something the list shows that is not in the store changed (the transcript marks, a folder opened or closed). */
+  private stale = false;
+
+  /** What the list was last built from (see `render`). */
+  private drawn: { assets: Project["assets"]; clips: Project["clips"]; used: string; state: unknown; rest: string } | null = null;
+
+  /**
+   * Builds the list again only when something it shows changed: the files,
+   * which of them are in use, what the server knows about them, the
+   * transcript marks or the open folders. Edits of the clips themselves (every
+   * step of work on the timeline) cost one comparison here.
+   */
   render(): void {
     const p = this.store.project;
+    const was = this.drawn;
+    // Unchanged parts of the project and of the server's state keep their objects (the store's contract), so identity is enough to skip the lists below.
+    const usedKey = was?.clips === p.clips ? was.used : [...new Set(p.clips.map((c) => c.asset))].sort().join("\n");
+    const state = this.store.snapshot;
+    const rest = was?.state === state && was.assets === p.assets ? was.rest : JSON.stringify([p.assets.map((a) => this.store.media[a.id] ?? null), state.mediaErrors ?? null]);
+    const now = { assets: p.assets, clips: p.clips, used: usedKey, state, rest };
+    // An open folder lists files the server reads on request: listed again whenever the server said something new.
+    const same = !!was && !this.stale && was.assets === now.assets && was.used === now.used && was.rest === now.rest && !(this.open.size && was.state !== state);
+    this.drawn = now;
+    if (same) return;
+    this.stale = false;
+    perfCount("library.render");
     const used = new Set(p.clips.map((c) => c.asset));
     // The empty list already says how to add files: no second hint below it.
     this.root.classList.toggle("empty", !p.assets.length);
@@ -125,6 +151,7 @@ export class Library {
               const toggle = iconButton(this.open.has(a.id) ? "up" : "down", t("library.animFilesTip"), () => {
                 if (this.open.has(a.id)) this.open.delete(a.id);
                 else this.open.add(a.id);
+                this.stale = true;
                 this.render();
               }, { cls: "sm flat", data: { act: "files" } });
               item.querySelector(".acts")!.prepend(toggle);

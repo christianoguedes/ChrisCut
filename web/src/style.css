@@ -566,9 +566,10 @@ body.chat-open .panel.chatcol { display: block; }
 .chat-head .spacer { flex: 1; }
 .chat-title { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; }
 .chat-title .ii { color: var(--accent); }
-/* Docked in another screen (the Text screen): the same panel; its column next to the timeline stays empty, so it closes. */
-body.assistant-docked { --chat-w: 0px; }
-body.assistant-docked .panel.chatcol { display: none; }
+/* Docked in another screen: the same panel; its column next to the timeline stays empty, so it closes. Not under the Text window
+   (body.texto), which covers the editor: there the column keeps its place, so opening and closing the window resizes nothing behind it. */
+body.assistant-docked:not(.texto) { --chat-w: 0px; }
+body.assistant-docked:not(.texto) .panel.chatcol { display: none; }
 .chat.docked { border-left: 1px solid var(--line); background: var(--panel); }
 .chat-screen-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--muted); background: #ffffff0d; border: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .chat-screen-chip[hidden] { display: none; }
