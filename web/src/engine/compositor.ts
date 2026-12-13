@@ -9,15 +9,20 @@
 import { CHROMA_GLSL, keyColorUV } from "../../../src/core/chroma.js";
 import type { ClipPlacement } from "../../../src/core/layout.js";
 import { t } from "../../../src/i18n/index.js";
+import { perfCount } from "../perf.js";
 
 export type Drawable = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageBitmap;
 
 export interface DrawItem {
-  /** Texture cache key (clip id for videos, asset id for images). */
+  /** What the item is (clip id for videos, asset id for images): for debugging; the texture belongs to the source. */
   key: string;
   source: Drawable;
-  /** True when the source changes every frame (video). */
-  dynamic: boolean;
+  /**
+   * The picture the source holds: a different number each time it has a new
+   * one (a video frame, a live capture). The texture is uploaded again only
+   * then; a still image keeps the same number.
+   */
+  version: number;
   placement: ClipPlacement;
   /** Full-resolution size of the ORIGINAL media (for chroma neighbourhood spacing). */
   sourceSize: { width: number; height: number };
@@ -89,7 +94,10 @@ interface TexEntry {
   tex: WebGLTexture;
   w: number;
   h: number;
-  source: Drawable | null;
+  /** Version of the picture in the texture (NaN: nothing uploaded yet). */
+  version: number;
+  /** Draw in which the texture was last uploaded. */
+  uploadedIn: number;
   used: boolean;
 }
 
@@ -97,9 +105,14 @@ export class Compositor {
   readonly gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
   private loc: Record<string, WebGLUniformLocation | null> = {};
-  private textures = new Map<string, TexEntry>();
+  /**
+   * One texture per source, so a video drawn twice in a frame (the clip and
+   * its blurred backdrop, the crop ghost) is uploaded once.
+   */
+  private textures = new Map<Drawable, TexEntry>();
   private frame = { width: 1080, height: 1920 };
   private background: [number, number, number] = [0, 0, 0];
+  private draws = 0;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, alpha: false, preserveDrawingBuffer: true, antialias: true });
@@ -122,7 +135,10 @@ export class Compositor {
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
   }
 
-  /** Output frame size and canvas pixel size (preview resolution). */
+  /**
+   * Output frame size and canvas pixel size (preview resolution). Changing the
+   * pixel size empties the canvas: the caller draws right after.
+   */
   configure(frame: { width: number; height: number }, canvasW: number, canvasH: number, background: string): void {
     this.frame = frame;
     if (this.canvas.width !== canvasW || this.canvas.height !== canvasH) {
@@ -132,8 +148,14 @@ export class Compositor {
     this.background = [1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16) / 255) as [number, number, number];
   }
 
-  draw(items: DrawItem[]): void {
+  /**
+   * `fresh`: upload every video again whatever its version (right after a
+   * seek, when the decoder may hand the frame over a moment after it says so).
+   */
+  draw(items: DrawItem[], fresh = false): void {
     const gl = this.gl;
+    perfCount("engine.draw");
+    this.draws++;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(...this.background, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -142,7 +164,7 @@ export class Compositor {
     for (const t of this.textures.values()) t.used = false;
 
     for (const it of items) {
-      const tex = this.upload(it);
+      const tex = this.upload(it, fresh);
       if (!tex) continue;
       const p = it.placement;
       gl.uniform2f(this.loc.u_center, p.cx, p.cy);
@@ -175,31 +197,38 @@ export class Compositor {
     }
   }
 
-  private upload(it: DrawItem): TexEntry | null {
+  private upload(it: DrawItem, fresh: boolean): TexEntry | null {
     const gl = this.gl;
     const src = it.source;
-    const w = src instanceof HTMLVideoElement ? src.videoWidth : src instanceof HTMLImageElement ? src.naturalWidth : src.width;
-    const h = src instanceof HTMLVideoElement ? src.videoHeight : src instanceof HTMLImageElement ? src.naturalHeight : src.height;
+    const video = src instanceof HTMLVideoElement;
+    const w = video ? src.videoWidth : src instanceof HTMLImageElement ? src.naturalWidth : src.width;
+    const h = video ? src.videoHeight : src instanceof HTMLImageElement ? src.naturalHeight : src.height;
     if (!w || !h) return null;
-    let t = this.textures.get(it.key);
+    // A video in the middle of a seek has no frame to give: its texture keeps the last one.
+    const has = !video || src.readyState >= 2;
+    let t = this.textures.get(src);
     if (!t) {
+      if (!has) return null;
       const tex = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      t = { tex, w: 0, h: 0, source: null, used: true };
-      this.textures.set(it.key, t);
+      t = { tex, w: 0, h: 0, version: NaN, uploadedIn: 0, used: true };
+      this.textures.set(src, t);
     }
     t.used = true;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    if (it.dynamic || t.source !== src || t.w !== w || t.h !== h) {
+    const stale = t.version !== it.version || t.w !== w || t.h !== h || (fresh && video);
+    if (has && stale && t.uploadedIn !== this.draws) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      perfCount("engine.upload");
       t.w = w;
       t.h = h;
-      t.source = src;
+      t.version = it.version;
+      t.uploadedIn = this.draws;
     }
     return t;
   }

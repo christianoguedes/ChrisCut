@@ -10,11 +10,18 @@
  *  - crop mode (double click a clip, or Crop in the inspector), as in Canva: the
  *    whole picture shows faintly, the edge and corner handles crop, dragging
  *    the picture moves it under the crop; Enter or a click outside ends, Esc cancels
+ *
+ * Nothing here runs by itself. The boxes are redrawn when the engine composes
+ * a frame (the project, the time or the display size changed), when the
+ * selection changes and, while a subtitle is selected, when its node changes.
+ * A drag makes one edit per animation frame, from the newest pointer position
+ * (the release always applies the exact last one), and each edit copies only
+ * what it changes (src/core/edit.ts), never the project.
  */
 import { cropAt, transformAt } from "../../../src/core/animation.js";
 import { cropOf, uncroppedPlacement, type ClipPlacement, type CropRect } from "../../../src/core/layout.js";
-import { setPropAt, updateSubtitle } from "../../../src/core/edit.js";
-import type { Animatable, Project } from "../../../src/schema/project.js";
+import { clipIndex, setPropAt, setPropsAt, updateSubtitle } from "../../../src/core/edit.js";
+import type { Project } from "../../../src/schema/project.js";
 import type { PreviewEngine } from "../engine/engine.js";
 import type { EditorStore } from "../state/store.js";
 
@@ -32,6 +39,19 @@ type Drag =
 
 const NO_CROP: CropRect = { left: 0, top: 0, right: 0, bottom: 0 };
 
+/** What a drag step reads from its pointer event. */
+interface Pointer {
+  x: number;
+  y: number;
+  shift: boolean;
+  alt: boolean;
+}
+
+/** The project with other values in the look of the captions; everything else is shared. */
+function withStyle(p: Project, patch: Partial<Project["subtitles"]["style"]>): Project {
+  return { ...p, subtitles: { ...p.subtitles, style: { ...p.subtitles.style, ...patch } } };
+}
+
 export class PreviewHandles {
   private layer = document.createElement("div");
   private box = document.createElement("div");
@@ -45,6 +65,18 @@ export class PreviewHandles {
   private cropBox = document.createElement("div");
   private cropFull = document.createElement("div");
   private cropping: { id: string; entry: Project } | null = null;
+  /** A redraw of the boxes is asked for the next animation frame. */
+  private raf = 0;
+  /** The newest pointer position of the drag not applied yet, and the frame that will apply it. */
+  private pending: Pointer | null = null;
+  private moveRaf = 0;
+  /** Where the overlay is on screen, read once when a drag starts (reading it per move would force a layout each time). */
+  private dragRect: DOMRect | null = null;
+  /** While a subtitle is selected: tells when its node on screen changes (the composition loads, another phrase shows). */
+  private watcher: MutationObserver;
+  private watching = false;
+  /** The nodes of the selected subtitle, kept while the watcher sees no node come or go. */
+  private subNodes: { index: number; nodes: HTMLElement[] } | null = null;
 
   constructor(
     private readonly overlay: HTMLElement,
@@ -88,11 +120,36 @@ export class PreviewHandles {
       },
       true,
     );
-    const loop = () => {
+    this.watcher = new MutationObserver((list) => {
+      if (this.foreign(list)) this.refresh();
+    });
+    // The engine composed a frame: the project, the time or the size changed.
+    engine.on("frame", () => this.draw());
+    store.on((reason) => {
+      if (reason === "selection" || reason === "view") this.refresh();
+    });
+    document.fonts?.addEventListener?.("loadingdone", () => this.refresh());
+    this.refresh();
+  }
+
+  /** Redraws the boxes on the next animation frame. */
+  private refresh(): void {
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
       this.draw();
-      requestAnimationFrame(loop);
-    };
-    requestAnimationFrame(loop);
+    });
+  }
+
+  /** True when the changes seen are not this layer's own boxes; forgets the subtitle's nodes when nodes came or went. */
+  private foreign(list: MutationRecord[]): boolean {
+    let any = false;
+    for (const m of list) {
+      if (this.layer.contains(m.target)) continue;
+      any = true;
+      if (m.type === "childList" || m.attributeName === "data-index") this.subNodes = null;
+    }
+    return any;
   }
 
   /** Eyedropper: the next click on the preview reports the color under it (selected clip's source). */
@@ -121,6 +178,7 @@ export class PreviewHandles {
     this.cropping = { id, entry: this.store.project };
     this.engine.cropGhost = id;
     this.layer.classList.add("cropping");
+    this.refresh();
   }
 
   /** Leaves crop mode, keeping the changes or (Esc) going back to how the clip was. */
@@ -131,6 +189,7 @@ export class PreviewHandles {
     this.engine.cropGhost = null;
     this.layer.classList.remove("cropping");
     if (!keep && this.store.project !== c.entry) this.store.apply(c.entry);
+    this.refresh();
   }
 
   /** The crop at the playhead and the whole picture's placement, for the clip being cropped. */
@@ -152,20 +211,26 @@ export class PreviewHandles {
     return { u: (dx * Math.cos(a) - dy * Math.sin(a)) / p.width + 0.5, v: (dx * Math.sin(a) + dy * Math.cos(a)) / p.height + 0.5 };
   }
 
+  /** One edit for the whole step: the four edges and, when the picture moved under the crop, its position. */
   private setCrop(base: Project, id: string, cr: CropRect, pos?: { x: number; y: number }): Project {
-    let p = base;
-    if (pos) p = this.setAt(this.setAt(p, id, "x", Math.round(pos.x * 10) / 10), id, "y", Math.round(pos.y * 10) / 10);
     const r = (v: number) => Math.round(v * 10000) / 10000;
-    p = this.setAt(p, id, "cropLeft", r(cr.left));
-    p = this.setAt(p, id, "cropTop", r(cr.top));
-    p = this.setAt(p, id, "cropRight", r(cr.right));
-    return this.setAt(p, id, "cropBottom", r(cr.bottom));
+    return setPropsAt(
+      base,
+      id,
+      {
+        ...(pos ? { x: Math.round(pos.x * 10) / 10, y: Math.round(pos.y * 10) / 10 } : {}),
+        cropLeft: r(cr.left),
+        cropTop: r(cr.top),
+        cropRight: r(cr.right),
+        cropBottom: r(cr.bottom),
+      },
+      this.localTime(base, id),
+    );
   }
 
   // ------------------------------------------------------------ geometry
 
-  private toFrame(clientX: number, clientY: number): { x: number; y: number } {
-    const r = this.overlay.getBoundingClientRect();
+  private toFrame(clientX: number, clientY: number, r: DOMRect = this.overlay.getBoundingClientRect()): { x: number; y: number } {
     const k = this.engine.displayScale;
     return { x: (clientX - r.left) / k, y: (clientY - r.top) / k };
   }
@@ -195,7 +260,12 @@ export class PreviewHandles {
 
   /** The node of a subtitle on screen (an animated subtitle has one per phrase: the one showing). */
   private subtitleNode(index: number): HTMLElement | null {
-    const all = [...this.overlay.querySelectorAll<HTMLElement>(`.subtitle[data-index="${index}"]`)];
+    let all = this.subNodes?.index === index ? this.subNodes.nodes : null;
+    if (!all) {
+      all = [...this.overlay.querySelectorAll<HTMLElement>(`.subtitle[data-index="${index}"]`)];
+      // Only kept while the watcher would say that nodes came or went.
+      this.subNodes = this.watching ? { index, nodes: all } : null;
+    }
     return all.find((n) => n.style.visibility !== "hidden") ?? all[0] ?? null;
   }
 
@@ -217,7 +287,10 @@ export class PreviewHandles {
 
   private down(e: PointerEvent): void {
     if (e.button !== 0 || this.editor) return;
-    const f = this.toFrame(e.clientX, e.clientY);
+    // Whatever this press starts (a drag, crop mode ending) shows on the next frame.
+    this.refresh();
+    this.dragRect = this.overlay.getBoundingClientRect();
+    const f = this.toFrame(e.clientX, e.clientY, this.dragRect);
     const sel = this.store.selection;
     const p = this.store.project;
 
@@ -306,12 +379,32 @@ export class PreviewHandles {
   }
 
   private move(e: PointerEvent): void {
-    const d = this.drag;
-    if (!d) {
+    if (!this.drag) {
       this.layer.style.cursor = this.picking ? "crosshair" : "";
       return;
     }
-    const f = this.toFrame(e.clientX, e.clientY);
+    this.pending = { x: e.clientX, y: e.clientY, shift: e.shiftKey, alt: e.altKey };
+    // One edit per animation frame: the first move of a frame is applied at once,
+    // the ones after it wait for the next frame, where only the newest counts.
+    if (this.moveRaf) return;
+    this.step();
+    this.moveRaf = requestAnimationFrame(this.pump);
+  }
+
+  private pump = (): void => {
+    this.moveRaf = 0;
+    if (!this.pending || !this.drag) return;
+    this.step();
+    this.moveRaf = requestAnimationFrame(this.pump);
+  };
+
+  /** Applies the newest pointer position of the drag as one live edit. */
+  private step(): void {
+    const e = this.pending;
+    const d = this.drag;
+    this.pending = null;
+    if (!e || !d) return;
+    const f = this.toFrame(e.x, e.y, this.dragRect ?? undefined);
     const snap = SNAP_SCREEN_PX / this.engine.displayScale;
     const W = this.frameW();
     const H = this.frameH();
@@ -347,60 +440,65 @@ export class PreviewHandles {
       return;
     }
 
-    if (d.kind === "subSize" || d.kind === "subWidth") {
-      const next = structuredClone(d.base);
-      if (d.kind === "subSize") next.subtitles.style.fontSize = Math.max(8, Math.min(600, Math.round(d.s0 * (Math.hypot(f.x - d.cx, f.y - d.cy) / d.d0))));
-      else next.subtitles.style.maxWidth = Math.max(80, Math.min(W * 2, Math.round(Math.abs(f.x - d.cx) * 2)));
-      this.store.transient(next);
-      const st = next.subtitles.style;
-      this.subSize.textContent = d.kind === "subSize" ? `${st.fontSize} px` : `↔ ${st.maxWidth} px`;
+    if (d.kind === "subSize") {
+      const fontSize = Math.max(8, Math.min(600, Math.round(d.s0 * (Math.hypot(f.x - d.cx, f.y - d.cy) / d.d0))));
+      this.store.transient(withStyle(d.base, { fontSize }));
+      this.subSize.textContent = `${fontSize} px`;
+      return;
+    }
+    if (d.kind === "subWidth") {
+      const maxWidth = Math.max(80, Math.min(W * 2, Math.round(Math.abs(f.x - d.cx) * 2)));
+      this.store.transient(withStyle(d.base, { maxWidth }));
+      this.subSize.textContent = `↔ ${maxWidth} px`;
       return;
     }
     if (d.kind === "move" || d.kind === "sub") {
       let dx = f.x - d.px0;
       let dy = f.y - d.py0;
-      if (e.shiftKey) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0);
+      if (e.shift) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0);
       let x = d.x0 + dx;
       let y = d.y0 + dy;
-      if (!e.altKey && Math.abs(x - W / 2) < snap) (x = W / 2), (gv = true);
-      if (d.kind === "move" && !e.altKey && Math.abs(y - H / 2) < snap) (y = H / 2), (gh = true);
+      if (!e.alt && Math.abs(x - W / 2) < snap) (x = W / 2), (gv = true);
+      if (d.kind === "move" && !e.alt && Math.abs(y - H / 2) < snap) (y = H / 2), (gh = true);
       x = Math.round(x);
       y = Math.round(y);
       if (d.kind === "move") {
-        this.store.transient(this.setAt(this.setAt(d.base, d.id, "x", x), d.id, "y", y));
+        this.store.transient(setPropsAt(d.base, d.id, { x, y }, this.localTime(d.base, d.id)));
       } else if (d.own) {
         this.store.transient(updateSubtitle(d.base, d.index, { x, y }));
       } else {
-        const next = structuredClone(d.base);
-        next.subtitles.style.x = x;
-        next.subtitles.style.y = y;
-        this.store.transient(next);
+        this.store.transient(withStyle(d.base, { x, y }));
       }
     } else if (d.kind === "scale") {
       const dist = Math.hypot(f.x - d.cx, f.y - d.cy);
       const scale = Math.max(0.02, Math.round(d.s0 * (dist / Math.max(1, d.d0)) * 1000) / 1000);
-      this.store.transient(this.setAt(d.base, d.id, "scale", scale));
+      this.store.transient(setPropAt(d.base, d.id, "scale", this.localTime(d.base, d.id), scale));
     } else {
       let rot = d.r0 + ((Math.atan2(f.y - d.cy, f.x - d.cx) - d.a0) * 180) / Math.PI;
       rot = ((rot + 540) % 360) - 180;
-      rot = e.shiftKey ? Math.round(rot / 15) * 15 : Math.round(rot * 10) / 10;
-      this.store.transient(this.setAt(d.base, d.id, "rotation", rot));
+      rot = e.shift ? Math.round(rot / 15) * 15 : Math.round(rot * 10) / 10;
+      this.store.transient(setPropAt(d.base, d.id, "rotation", this.localTime(d.base, d.id), rot));
     }
     this.guideV.style.display = gv ? "block" : "none";
     this.guideH.style.display = gh ? "block" : "none";
   }
 
-  /** Sets a property at the playhead: a keyframe when the property is animated, else the static value. */
-  private setAt(p: Project, id: string, prop: Parameters<typeof setPropAt>[2], v: number): Project {
-    const c = p.clips.find((c) => c.id === id)!;
-    return setPropAt(p, id, prop, this.engine.time - c.start, v);
+  /** The playhead in the clip's own time: where a drag writes (a keyframe when the property is animated, else the static value). */
+  private localTime(p: Project, id: string): number {
+    return this.engine.time - clipIndex(p.clips).get(id)!.start;
   }
 
   private up(): void {
     if (!this.drag) return;
+    // The release applies the exact last position, whatever frame it came in.
+    if (this.pending) this.step();
+    cancelAnimationFrame(this.moveRaf);
+    this.moveRaf = 0;
     this.drag = null;
+    this.dragRect = null;
     this.guideV.style.display = this.guideH.style.display = "none";
     this.store.commit();
+    this.refresh();
   }
 
   private frameW(): number {
@@ -414,6 +512,14 @@ export class PreviewHandles {
 
   private draw(): void {
     const sel = this.store.selection;
+    // Only a selected subtitle needs watching: a clip's box follows the project and the time alone.
+    const watch = sel?.kind === "subtitle";
+    if (watch !== this.watching) {
+      this.watching = watch;
+      this.subNodes = null;
+      if (watch) this.watcher.observe(this.overlay, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "data-index"] });
+      else this.watcher.disconnect();
+    } else if (watch) this.foreign(this.watcher.takeRecords());
     const k = this.engine.displayScale;
     const hit = sel?.kind === "clip" ? this.engine.clipsAtNow().find((c) => c.clip.clip.id === sel.id) : undefined;
     // Crop mode ends when its clip is no longer selected or on screen.
@@ -484,6 +590,7 @@ export class PreviewHandles {
     grow();
     ta.addEventListener("input", grow);
     this.editor = ta;
+    this.refresh();
     ta.focus();
     ta.select();
     let done = false;
@@ -491,6 +598,7 @@ export class PreviewHandles {
       if (done) return;
       done = true;
       this.editor = null;
+      this.refresh();
       ta.remove();
       const text = ta.value.replace(/\s+$/g, "");
       if (save && text && text !== it.text) this.store.apply(updateSubtitle(this.store.project, index, { text }));
