@@ -16,6 +16,7 @@
  *   inspector.patch   the inspector's fields updated in place (no element replaced)
  *   library.render    full rebuild of the media library's list
  *   text.render       full rebuild of the Text screen's document
+ *   text.patch        partial update of the Text screen (the pieces whose words changed, or its headers); text.words: word elements made
  *   store.stringify   whole-project serialization
  *   save.full         PUT of the whole project
  *   save.view         save of the editor state only

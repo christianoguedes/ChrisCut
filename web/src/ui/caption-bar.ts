@@ -53,26 +53,63 @@ export class CaptionBar {
     if (on) this.render(true);
   }
 
+  /**
+   * The project with the caption style changed: a new project that shares everything but
+   * `subtitles.style` with `base` (never a copy of the project: this runs on every step of a
+   * drag, and the views compare what they draw by identity).
+   */
   private styled(patch: Partial<SubtitleStyle>, base: Project = this.store.project): Project {
-    const next = structuredClone(base);
+    const style = { ...base.subtitles.style } as Record<string, unknown>;
     for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined) delete (next.subtitles.style as Record<string, unknown>)[k];
-      else (next.subtitles.style as Record<string, unknown>)[k] = v;
+      if (v === undefined) delete style[k];
+      else style[k] = v;
     }
-    return next;
+    return { ...base, subtitles: { ...base.subtitles, style: style as unknown as SubtitleStyle } };
   }
 
   private change = (patch: Partial<SubtitleStyle>): void => {
     this.store.apply(this.styled(patch));
   };
 
-  /** A value dragged in px: the preview follows live, one undo step on release; a click types it. */
+  /**
+   * A value dragged in px: the preview follows live, one undo step on release; a click types it.
+   * At most one edit per frame while dragging (the first step at once, then the latest value of
+   * each frame), none when the value did not change (words per phrase moves once every 20 px),
+   * and the exact last value on release.
+   */
   private scrub(value: number, patch: (v: number) => Partial<SubtitleStyle>, o: ScrubOptions & { cls: string }): HTMLElement {
+    let waiting: Partial<SubtitleStyle> | null = null;
+    let frame = 0;
+    let sent = "";
+    const send = () => {
+      if (!waiting) return;
+      const next = waiting;
+      waiting = null;
+      this.store.transient(this.styled(next));
+    };
     const el = scrubInput(
       value,
       {
-        drag: (v) => this.store.transient(this.styled(patch(v))),
-        dragEnd: () => this.store.commit(),
+        drag: (v) => {
+          const next = patch(v);
+          const sig = JSON.stringify(next);
+          if (sig === sent) return;
+          sent = sig;
+          waiting = next;
+          if (frame) return;
+          send();
+          frame = requestAnimationFrame(() => {
+            frame = 0;
+            send();
+          });
+        },
+        dragEnd: () => {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          send();
+          sent = "";
+          this.store.commit();
+        },
         set: (v) => this.change(patch(v)),
       },
       { suffix: "px", ...o },
