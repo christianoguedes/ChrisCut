@@ -523,6 +523,8 @@ body.dz-dragging, body.dz-dragging * { cursor: grabbing !important; user-select:
   position: absolute; bottom: 2px; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg);
   background: #ffd34d; box-shadow: 0 0 0 1px #000a; cursor: pointer; z-index: 1;
 }
+/* Easier to grab than the 8 px diamond. */
+.tl-kf::after { content: ""; position: absolute; inset: -5px; }
 .tl-marks { position: absolute; top: 0; bottom: 0; background: #c8622e33; border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); pointer-events: none; }
 .timeline.razor .tl-clip, .razor .tl-clip { cursor: crosshair; }
 .insp .kfs { display: inline-flex; gap: 1px; margin-left: 4px; }

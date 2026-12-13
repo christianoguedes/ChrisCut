@@ -504,6 +504,28 @@ export function setKeyframeEase(p: Project, id: string, prop: Animatable, tt: nu
   return next;
 }
 
+/**
+ * Moves every property's keyframe at `from` to `to` (local seconds, snapped to a frame,
+ * kept inside 0..len): the timeline's diamond, which stands for all of them. Nothing moves
+ * when a property already has another keyframe at the new time.
+ */
+export function moveKeyframesAt(p: Project, id: string, from: number, to: number, len: number): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const half = 0.5 / next.format.fps;
+  const tt = Math.min(Math.max(0, snapFrame(to, next.format.fps)), len);
+  const moving = Object.values(c.keyframes ?? {}).flatMap((list) => {
+    const k = list?.find((k) => Math.abs(k.t - from) <= half);
+    return list && k ? [{ list, k }] : [];
+  });
+  if (!moving.length || moving.some(({ list, k }) => list.some((o) => o !== k && Math.abs(o.t - tt) <= half))) return p;
+  for (const { list, k } of moving) {
+    k.t = tt;
+    list.sort((a, b) => a.t - b.t);
+  }
+  return next;
+}
+
 /** Moves a keyframe in time (local seconds), keeping the list sorted. */
 export function moveKeyframe(p: Project, id: string, prop: Animatable, from: number, to: number): Project {
   const next = clone(p);

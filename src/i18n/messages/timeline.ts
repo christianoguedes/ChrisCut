@@ -38,7 +38,7 @@ export default {
   "timeline.linkedNote": { en: "\nCaption linked to this video (right click › Unlink caption)", pt: "\nLegenda ligada a este vídeo (botão direito › Desvincular legenda)", es: "\nSubtítulo vinculado a este video (clic derecho › Desvincular subtítulo)", zh: "\n字幕已关联到此视频（右键 › 取消关联字幕）" },
   "timeline.unmuteClip": { en: "Turn the clip's sound on", pt: "Ativar o som do clipe", es: "Activar el sonido del clip", zh: "打开片段声音" },
   "timeline.muteClip": { en: "Mute the clip", pt: "Silenciar o clipe", es: "Silenciar el clip", zh: "将片段静音" },
-  "timeline.kfTip": { en: "Keyframe at {time} (click to go there)", pt: "Keyframe em {time} (clique para ir)", es: "Fotograma clave en {time} (clic para ir)", zh: "关键帧位于 {time}（点击跳转）" },
+  "timeline.kfTip": { en: "Keyframe at {time} (click to go there, drag to move it)", pt: "Keyframe em {time} (clique para ir, arraste para mover)", es: "Fotograma clave en {time} (clic para ir, arrastra para moverlo)", zh: "关键帧位于 {time}（点击跳转，拖动移动）" },
   "timeline.fadeIn": { en: "Fade in", pt: "Fade in", es: "Fundido de entrada", zh: "淡入" },
   "timeline.fadeOut": { en: "Fade out", pt: "Fade out", es: "Fundido de salida", zh: "淡出" },
   "timeline.transTip": { en: "{name} · {dur}s\nDrag the edges to change the length · Delete removes", pt: "{name} · {dur}s\nArraste as bordas para mudar a duração · Delete remove", es: "{name} · {dur}s\nArrastra los bordes para cambiar la duración · Delete la quita", zh: "{name} · {dur} 秒\n拖动边缘调整时长 · Delete 删除" },

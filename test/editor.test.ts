@@ -426,6 +426,20 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(2, 3);
     await page.keyboard.press("BracketLeft");
     expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(1, 3);
+    // Dragging a ◆ on the timeline moves every property keyed there (one undo step).
+    const a = (await page.locator(".tl-kf").nth(0).boundingBox())!;
+    const b = (await page.locator(".tl-kf").nth(1).boundingBox())!;
+    const second = b.x - a.x; // 1 s in pixels
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + second / 4, b.y + b.height / 2, { steps: 4 });
+    await page.mouse.move(b.x + b.width / 2 + second / 2, b.y + b.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => (await clip("c3")).keyframes!.x!.map((k) => k.t)).toEqual([0, 1.5]);
+    expect((await clip("c3")).keyframes!.y!.map((k) => k.t)).toEqual([0, 1.5]);
+    expect((await clip("c3")).keyframes!.x![1].v).toBe(700);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await clip("c3")).keyframes!.x!.map((k) => k.t)).toEqual([0, 1]);
   });
 
   it("shortcuts: ↓ next edit point, I/O marks, razor tool, Alt+drag duplicates, ? opens the list", async () => {

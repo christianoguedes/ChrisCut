@@ -21,7 +21,7 @@
 import { htmlInCanvasForm } from "../engine/live-layer.js";
 import { waveformElement } from "./waveform.js";
 import {
-  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip,
+  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
   trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
 } from "../../../src/core/edit.js";
@@ -68,6 +68,7 @@ type Drag =
   | { kind: "trans"; clipId: string; side: Side; base: Project; anchor: number; dissolve: boolean }
   | { kind: "fade"; clipId: string; side: Side; base: Project; anchor: number }
   | { kind: "group"; base: Project; x0: number; t0: number }
+  | { kind: "kf"; clipId: string; from: number; start: number; len: number; base: Project; x0: number }
   | { kind: "scrub" };
 
 /** Zoom bar drag: move the thumb, or one of its ends (zoom keeping the other end). */
@@ -711,6 +712,7 @@ export class TimelineView {
             const d = div("tl-kf");
             d.style.left = `${kt * this.pps}px`;
             d.dataset.kf = String(c.start + kt);
+            d.dataset.kfClip = c.id;
             d.title = t("timeline.kfTip", { time: fmtRuler(c.start + kt, 0.1) });
             b.appendChild(d);
           }
@@ -951,7 +953,15 @@ export class TimelineView {
     }
     const kfEl = target.closest<HTMLElement>("[data-kf]");
     if (kfEl) {
-      this.env.seek(Number(kfEl.dataset.kf));
+      // A click goes to the keyframe; dragging moves it (every property keyed at that time).
+      const at = Number(kfEl.dataset.kf);
+      this.env.seek(at);
+      const c = this.store.project.clips.find((x) => x.id === kfEl.dataset.kfClip);
+      if (c) {
+        const p0 = this.store.project;
+        this.drag = { kind: "kf", clipId: c.id, from: at - c.start, start: c.start, len: lengthOf(c, this.store.media, p0.assets), base: p0, x0: e.clientX };
+        this.content.setPointerCapture(e.pointerId);
+      }
       e.preventDefault();
       return;
     }
@@ -1066,8 +1076,9 @@ export class TimelineView {
     const d = this.drag;
     // Cursor feedback on edges.
     if (!d) {
-      const el = (e.target as HTMLElement).closest<HTMLElement>("[data-clip],[data-sub]");
-      if (el) {
+      const el = (e.target as HTMLElement).closest<HTMLElement>("[data-kf],[data-clip],[data-sub]");
+      if (el?.dataset.kf) this.content.style.cursor = "ew-resize";
+      else if (el) {
         const r = el.getBoundingClientRect();
         this.content.style.cursor = e.clientX - r.left <= EDGE_PX || r.right - e.clientX <= EDGE_PX ? "ew-resize" : "grab";
       } else this.content.style.cursor = "";
@@ -1075,6 +1086,15 @@ export class TimelineView {
     }
     if (d.kind === "scrub") {
       this.env.seek(this.timeAt(e.clientX));
+      return;
+    }
+    if (d.kind === "kf") {
+      if (Math.abs(e.clientX - d.x0) < 3) return;
+      const fps = d.base.format.fps;
+      const at = Math.min(Math.max(d.start, Math.round(this.timeAt(e.clientX) * fps) / fps), d.start + d.len);
+      this.store.transient(moveKeyframesAt(d.base, d.clipId, d.from, at - d.start, d.len));
+      this.env.seek(at);
+      this.showGuide(at);
       return;
     }
     if (d.kind === "fade") {
