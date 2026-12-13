@@ -13,7 +13,7 @@
  *   (test/sync.test.ts has the rest of those rules).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { WebSocket } from "ws";
@@ -297,6 +297,58 @@ describe("an edit is one save of the project", () => {
     expect((await onDisk()).clips.find((c) => c.id === "c2")?.name).toBe("Kept");
   });
 
+  it("another window's playhead arriving while an edit is being saved does not turn the save into a conflict", async () => {
+    await reset();
+    const { json: s } = await api("GET", "/api/project");
+    const statuses: number[] = [];
+    const onResponse = (r: { url(): string; status(): number; request(): { method(): string } }) => {
+      if (r.request().method() === "PUT" && new URL(r.url()).pathname === "/api/project") statuses.push(r.status());
+    };
+    page.on("response", onResponse);
+    // The page's save is held on its way out until the other window's playhead (saved first, for the version the page edited from) has reached the page.
+    let held = false;
+    await page.route("**/api/project", async (route) => {
+      if (route.request().method() !== "PUT" || held) return route.continue();
+      held = true;
+      const r = await api("PUT", "/api/editor", { editor: { ...s.project.editor, playhead: 0.75 } }, { "x-chris-base": s.key!, "x-chris-client": "other-window" });
+      expect(r.status).toBe(200);
+      await expect.poll(() => page.evaluate(() => (window as unknown as W).chrisCut.state().time)).toBeCloseTo(0.75, 2);
+      await route.continue();
+    });
+    try {
+      await page.evaluate(() => {
+        const store = (window as unknown as W).chrisCut.store;
+        const p = store.project;
+        store.apply({ ...p, clips: p.clips.map((c) => (c.id === "c1" ? { ...c, name: "While saving" } : c)) });
+      });
+      await expect.poll(() => held, { timeout: 10000 }).toBe(true);
+      await expect.poll(async () => (await onDisk()).clips.find((c) => c.id === "c1")?.name, { timeout: 10000 }).toBe("While saving");
+      await saved();
+      // Whatever the page still had to send has gone (a second save of the project would have left by now).
+      await new Promise((r) => setTimeout(r, 1500));
+      await saved();
+      // One save of the project, taken; the page's playhead (the other window's) follows as a view save.
+      expect(statuses).toEqual([200]);
+      expect((await work()).full).toBe(1);
+      // Only the other window's editor state was taken from the server: no project was read back.
+      expect(await received()).toBe(1);
+      expect((await onDisk()).editor?.playhead).toBe(0.75);
+      // The page knows the version the server has: the next edit is taken too, and nothing of it is replaced.
+      await page.evaluate(() => {
+        const store = (window as unknown as W).chrisCut.store;
+        const p = store.project;
+        store.apply({ ...p, clips: p.clips.map((c) => (c.id === "c1" ? { ...c, name: "After saving" } : c)) });
+      });
+      await expect.poll(async () => (await onDisk()).clips.find((c) => c.id === "c1")?.name, { timeout: 10000 }).toBe("After saving");
+      await saved();
+      expect(statuses).toEqual([200, 200]);
+      expect(await page.evaluate(() => (window as unknown as W).chrisCut.store.project.clips.find((c) => c.id === "c1")?.name)).toBe("After saving");
+    } finally {
+      page.off("response", onResponse);
+      await page.unroute("**/api/project");
+    }
+  });
+
   it("unchanged parts of the project stay the same objects (edit, drag, undo, redo, a project from the server)", async () => {
     await reset();
     const same = await page.evaluate(() => {
@@ -496,6 +548,35 @@ describe("the server reads the file again only when someone else wrote it", () =
     await expect.poll(() => events.some((e) => e.type === "media" && e.reason === "caption-animation"), { timeout: 10000 }).toBe(true);
     expect(events.filter((e) => e.type === "project")).toEqual([]);
     expect(await received()).toBe(0);
+  });
+
+  it("a save asks again for a preview copy that is missing (one that failed or was cancelled), whatever it saves", async () => {
+    await saved();
+    const proxies = path.join(dir, ".chris-cache", "proxies");
+    const made = (await readdir(proxies)).filter((f) => f.endsWith(".mp4")).sort();
+    expect(made.length).toBeGreaterThan(0);
+    const lose = async () => {
+      // No preview copy is being made: the ones there are whole.
+      await expect.poll(async () => (await api<{ type: string; status: string }[]>("GET", "/api/jobs")).json.some((j) => j.type === "proxy" && (j.status === "running" || j.status === "queued")), { timeout: 60000 }).toBe(false);
+      for (const f of made) await rm(path.join(proxies, f));
+    };
+    const back = () => expect.poll(async () => (await readdir(proxies)).filter((f) => f.endsWith(".mp4")).sort(), { timeout: 60000 }).toEqual(made);
+    // A save of the editor state alone…
+    await lose();
+    const { json: s } = await api("GET", "/api/project");
+    expect((await api("PUT", "/api/editor", { editor: { ...s.project.editor, playhead: 0.3 } }, { "x-chris-base": s.key! })).status).toBe(200);
+    await back();
+    // …and an edit that leaves the files alone.
+    await lose();
+    const { json: s2 } = await api("GET", "/api/project");
+    expect((await api("PUT", "/api/project", { ...s2.project, name: "Nome E" })).status).toBe(200);
+    await back();
+    await lose();
+    const { json: s3 } = await api("GET", "/api/project");
+    expect((await api("PUT", "/api/project", { ...s3.project, editor: { ...s3.project.editor, playhead: 0.4 } })).status).toBe(200);
+    await back();
+    await expect.poll(async () => (await api<{ type: string; status: string }[]>("GET", "/api/jobs")).json.some((j) => j.type === "proxy" && (j.status === "running" || j.status === "queued")), { timeout: 60000 }).toBe(false);
+    await expect.poll(() => page.evaluate(() => (window as unknown as W).chrisCut.store.project.name), { timeout: 15000 }).toBe("Nome E");
   });
 
   it("no errors in the page", () => {

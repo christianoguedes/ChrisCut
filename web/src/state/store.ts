@@ -483,21 +483,39 @@ export class EditorStore {
   private async saveWhole(body: Project, gen: number): Promise<void> {
     perfCount("save.full");
     perfCount("store.stringify");
-    const r = await api.saveProject(body, this.base);
-    // A newer project arrived over the WebSocket meanwhile: it already counts.
-    if (gen !== this.received) return;
+    const base = this.base;
+    const r = await api.saveProject(body, base);
+    // Something arrived over the WebSocket meanwhile.
+    const overtaken = gen !== this.received;
     if ("project" in r) {
       if (r.key) rememberContentKey(r.project, r.key);
       // The server kept a newer project file (an agent) and took only our editor state.
-      if (!sameContent(share(body, r.project), body)) return this.receive({ ...r, fonts: r.fonts ?? this.snapshot.fonts });
+      if (!sameContent(share(body, r.project), body)) {
+        // What arrived meanwhile already counts.
+        if (!overtaken) this.receive({ ...r, fonts: r.fonts ?? this.snapshot.fonts });
+        return;
+      }
     }
     // Stored as sent: the server's key of it is the key of what we sent.
     const key = r.key ?? keyOf("project" in r ? r.project : body);
     rememberContentKey(body, key);
-    this.known = body;
-    this.base = key;
     this.sent.push(this.fullKey(body));
     if (this.sent.length > 20) this.sent.shift();
+    if (overtaken) {
+      // The server took this save with `base`, and it handles one save at a
+      // time: whatever arrived for that same version (another window's
+      // playhead) was there before ours, which replaced it whole. Without
+      // this the next save would go out with the old base and be refused as
+      // a conflict that never was. A different version that arrived is newer
+      // than our save (ours would have been refused otherwise): it stays.
+      if (this.base === base) {
+        this.known = body;
+        this.base = key;
+      }
+      return;
+    }
+    this.known = body;
+    this.base = key;
     if (this.setState(r, body)) this.emit("media");
   }
 

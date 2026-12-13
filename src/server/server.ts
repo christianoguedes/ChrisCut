@@ -705,11 +705,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
    */
   async function refreshFor(before: Project): Promise<void> {
     const now = lp.project;
-    if (sameExcept(before, now, "editor") || contentKeyOf(before) === contentKeyOf(now)) return;
+    if (sameExcept(before, now, "editor") || contentKeyOf(before) === contentKeyOf(now)) return retryProxies();
     if (JSON.stringify(before.assets) !== JSON.stringify(now.assets) || (await filesChanged())) return refreshMedia();
+    retryProxies();
     await voices.sync().catch(() => {});
     await cutouts.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
+  }
+
+  /**
+   * Every save asks again for the preview copies that are missing (one that
+   * failed or was cancelled): a check per video already probed, no probe.
+   * Animations are left to their own watchers.
+   */
+  function retryProxies(): void {
+    for (const info of media.values()) if (!info.hyperframes) queueProxy(info);
   }
 
   /** A file of the project is not known yet, or is no longer the one that was read (its size or date changed). */
@@ -1008,6 +1018,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         broadcast({ type: "editor", editor: editor ?? null, key }, req.get("x-chris-client") || undefined);
       }
     }
+    retryProxies();
     res.json({ key } satisfies EditorSaved);
   }
 
