@@ -124,7 +124,13 @@ async function main() {
     const puts: number[] = [];
     const putSizes: number[] = [];
     const reqT = new Map<any, number>();
-    page.on("request", (r: any) => { if (r.method() === "PUT" && r.url().includes("/api/project")) { reqT.set(r, Date.now()); putSizes.push((r.postData() ?? "").length); } });
+    // Whole-project saves (PUT /api/project) and the light editor-state saves (PUT /api/editor) are counted apart.
+    let viewPuts = 0;
+    page.on("request", (r: any) => {
+      if (r.method() !== "PUT") return;
+      if (r.url().includes("/api/project")) { reqT.set(r, Date.now()); putSizes.push((r.postData() ?? "").length); }
+      else if (r.url().includes("/api/editor")) viewPuts++;
+    });
     page.on("requestfinished", (r: any) => { const t = reqT.get(r); if (t) puts.push(Date.now() - t); });
 
     const tGo = Date.now();
@@ -164,6 +170,7 @@ async function main() {
       await page.evaluate(() => { const w = window as any; w.__frames.length = 0; w.__lt.length = 0; w.__tex = 0; w.__mut = 0; w.chrisCut.perf?.reset(); });
       await cdp.send("Profiler.start");
       const putsBefore = puts.length;
+      const viewPutsBefore = viewPuts;
       const t = Date.now();
       let extra: any;
       try { extra = await fn(); } catch (e) { extra = { error: String(e).slice(0, 200) }; }
@@ -183,9 +190,9 @@ async function main() {
       });
       const top = [...self.entries()].filter(([k]) => !k.startsWith("(idle)") && !k.startsWith("(program)")).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${v.toFixed(0)}ms ${k}`);
       const idle = [...self.entries()].filter(([k]) => k.startsWith("(idle)")).reduce((s, [, v]) => s + v, 0);
-      R[name] = { wallMs: wall, frames: stats(frames.slice(1)), longTasks: { n: lt.length, totalMs: Math.round(lt.reduce((a: number, b: number) => a + b, 0)), max: Math.round(Math.max(0, ...lt)) }, texUploads: tex, tlNodesAdded: mut, puts: puts.length - putsBefore, counters, extra, top };
+      R[name] = { wallMs: wall, frames: stats(frames.slice(1)), longTasks: { n: lt.length, totalMs: Math.round(lt.reduce((a: number, b: number) => a + b, 0)), max: Math.round(Math.max(0, ...lt)) }, texUploads: tex, tlNodesAdded: mut, puts: puts.length - putsBefore, viewPuts: viewPuts - viewPutsBefore, counters, extra, top };
       const r = R[name];
-      console.log(`${size} ${name.padEnd(19)} frame p50 ${String(r.frames.p50 ?? "-").padStart(6)} p95 ${String(r.frames.p95 ?? "-").padStart(6)} max ${String(r.frames.max ?? "-").padStart(6)} | long tasks ${String(r.longTasks.n).padStart(3)} (${r.longTasks.totalMs} ms) | uploads ${tex} tl-nodes ${mut} puts ${r.puts} | ${JSON.stringify(counters)} ${extra ? JSON.stringify(extra) : ""}`);
+      console.log(`${size} ${name.padEnd(19)} frame p50 ${String(r.frames.p50 ?? "-").padStart(6)} p95 ${String(r.frames.p95 ?? "-").padStart(6)} max ${String(r.frames.max ?? "-").padStart(6)} | long tasks ${String(r.longTasks.n).padStart(3)} (${r.longTasks.totalMs} ms) | uploads ${tex} tl-nodes ${mut} puts ${r.puts} view-puts ${r.viewPuts} | ${JSON.stringify(counters)} ${extra ? JSON.stringify(extra) : ""}`);
     };
 
     const dur: number = await page.evaluate(() => (window as any).chrisCut.state().duration);
