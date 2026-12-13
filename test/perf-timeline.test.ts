@@ -503,7 +503,108 @@ describe("scrolling", () => {
   });
 });
 
+describe("blocks a little wider than the smallest one drawn", () => {
+  it("are all drawn: a 3 px and a 7 px clip (or caption) starting in the same 4 px are two blocks", async () => {
+    await fresh();
+    await w((win) => {
+      const st = win.chrisCut.store;
+      const now = st.project;
+      const clip = (c: Record<string, unknown>) => c as unknown as Project["clips"][number];
+      const items = [
+        ...now.subtitles.items,
+        { start: 250.402, end: 250.432, text: "thin" },
+        { start: 250.435, end: 250.49, text: "wide" },
+      ].sort((a, b) => a.start - b.start);
+      st.apply({
+        ...now,
+        // Not in time order, as after edits: the 3 px one is later in the list, so it is the one on top.
+        clips: [
+          ...now.clips,
+          clip({ id: "wide", asset: "bruto", track: "v4", start: 200.035, in: 0, out: 0.075 }),
+          clip({ id: "thin", asset: "bruto", track: "v4", start: 200.002, in: 0, out: 0.03 }),
+        ],
+        subtitles: { ...now.subtitles, items },
+      });
+    });
+    await scrollTo(19500);
+    const at = (sel: string) => page.locator(`#timeline ${sel}`).evaluate((e) => [parseFloat((e as HTMLElement).style.left), parseFloat((e as HTMLElement).style.width)]);
+    expect((await at('[data-clip="thin"]'))[0]).toBeCloseTo(20000.2, 3);
+    const wide = await at('[data-clip="wide"]');
+    expect(wide[0]).toBeCloseTo(20003.5, 3);
+    expect(wide[1]).toBeCloseTo(7.5, 3);
+    // The part of the wider clip that shows beside the other one is that clip under the mouse.
+    const hit = await page.evaluate(() => {
+      const r = document.querySelector('#timeline [data-clip="wide"]')!.getBoundingClientRect();
+      return document.elementFromPoint(r.right - 1.5, r.top + r.height / 2)?.closest<HTMLElement>("[data-clip]")?.dataset.clip;
+    });
+    expect(hit).toBe("wide");
+    await scrollTo(24500);
+    const subs = (await project()).subtitles.items;
+    const drawn = (await dom()).subs;
+    expect(drawn).toContain(subs.findIndex((s) => s.text === "thin"));
+    expect(drawn).toContain(subs.findIndex((s) => s.text === "wide"));
+    await w((win) => win.chrisCut.store.undo());
+    await frames();
+    expect((await project()).clips.length).toBe(516);
+    await scrollTo(0);
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("playing", () => {
+  it("a track that leaves or comes back with an undo while the lanes follow the playhead: one lane per track", async () => {
+    await fresh();
+    const lanes = () =>
+      page.evaluate(() => ({
+        lanes: [...document.querySelectorAll<HTMLElement>("#timeline .tl-content .tl-lane[data-lane]")].map((e) => e.dataset.lane!).filter((id) => /^v\d+$/.test(id)).sort(),
+        clips: [...document.querySelectorAll<HTMLElement>("#timeline .tl-content [data-clip]")].map((e) => e.dataset.clip!),
+      }));
+    const tracks = async () => (await project()).tracks.map((tr) => tr.id).sort();
+    // A new track with a clip far after the end, in one step (as dropping a file on the new-track lane).
+    await w((win) => {
+      const st = win.chrisCut.store;
+      const now = st.project;
+      st.apply({
+        ...now,
+        tracks: [...now.tracks, { id: "v9", name: "New" } as Project["tracks"][number]],
+        clips: [...now.clips, { id: "far", asset: "bruto", track: "v9", start: 330, in: 0, out: 10 } as unknown as Project["clips"][number]],
+      });
+    });
+    await w((win) => win.chrisCut.seek(332));
+    await w((win) => win.chrisCut.engine.play());
+    await expect.poll(async () => (await view()).scrollLeft, { timeout: 15000 }).toBeGreaterThan(300 * PPS);
+    expect((await lanes()).clips).toContain("far");
+    // Undone while playing: the playhead is taken back to the new end and the lanes follow it before the timeline is drawn.
+    await w((win) => win.chrisCut.store.undo());
+    await frames();
+    expect((await view()).scrollLeft).toBeLessThan(300 * PPS);
+    expect((await lanes()).lanes).toEqual(await tracks());
+    expect((await lanes()).lanes).not.toContain("v9");
+    await w((win) => win.chrisCut.engine.pause());
+    // And back, playing from inside the clip again.
+    await w((win) => win.chrisCut.store.redo());
+    await frames();
+    expect((await lanes()).lanes).toEqual(await tracks());
+    await w((win) => win.chrisCut.seek(332));
+    await w((win) => win.chrisCut.engine.play());
+    await expect.poll(async () => (await view()).scrollLeft, { timeout: 15000 }).toBeGreaterThan(300 * PPS);
+    await w((win) => win.chrisCut.store.undo());
+    await w((win) => win.chrisCut.store.redo());
+    await frames();
+    await w((win) => win.chrisCut.engine.pause());
+    expect((await lanes()).lanes).toContain("v9");
+    expect((await lanes()).lanes).toEqual(await tracks());
+    await scrollTo(330 * PPS - 200);
+    expect((await lanes()).clips).toContain("far");
+    await w((win) => win.chrisCut.store.undo());
+    await frames();
+    expect((await project()).clips.length).toBe(516);
+    expect((await lanes()).lanes).toEqual(await tracks());
+    await w((win) => win.chrisCut.seek(0));
+    await scrollTo(0);
+    expect(errors).toEqual([]);
+  });
+
   it("moves the playhead and touches nothing else; near the edge the lanes follow and are filled in", async () => {
     await scrollTo(0);
     await w((win) => win.chrisCut.seek(2));

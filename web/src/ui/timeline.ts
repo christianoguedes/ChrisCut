@@ -82,7 +82,7 @@ const TAIL_S = 10; // empty space after the end, so clips can be dragged further
 const LANE_HEIGHTS = [34, 56, 88];
 /** A block narrower than this (px) is drawn bare: its two edge grips alone would cover it, and no name or wave fits. */
 const TINY_PX = 8;
-/** No block is drawn narrower than this (px): bare blocks of a lane that start on the same stretch of it are one block. */
+/** No block is drawn narrower than this (px): bare blocks of a lane no wider than it that start on the same stretch of it are one block. */
 const MIN_PX = 4;
 /** The drawn window moves in steps of this many px and keeps at least one step of margin on each side of the view. */
 const WIN_STEP = 256;
@@ -336,6 +336,12 @@ export class TimelineView {
     // Where the lanes will be: the window is drawn for that place, then they are scrolled to it.
     if (scrollTo !== undefined) this.sl = Math.min(Math.max(0, scrollTo), Math.max(0, contentW - this.viewW));
     if (full) this.rebuild(p, trackIds);
+    else if (d.tracks !== p.tracks) {
+      // Only here, and both together: a draw of the window between two renders (scrolling, following
+      // the playhead) must not make the lanes look up to date with tracks they were not built for.
+      d.tracks = p.tracks;
+      d.trackIds = trackIds;
+    }
     this.quiet = full;
     this.fill(p, duration);
     this.quiet = false;
@@ -849,7 +855,6 @@ export class TimelineView {
     const [lo, hi] = this.windowPx();
     d.lo = lo;
     d.hi = hi;
-    d.tracks = p.tracks;
     for (const track of p.tracks) {
       const lane = this.lanes.get(track.id);
       const cls = this.laneClass(track);
@@ -921,11 +926,14 @@ export class TimelineView {
   }
 
   /**
-   * True when a bare block starting at `left` px would sit on one already
-   * drawn in its lane (blocks are visited from the top one down, so the one
-   * kept is the one that shows).
+   * True when a bare block starting at `left` px, `w` px wide, would sit on
+   * one already drawn in its lane (blocks are visited from the top one down,
+   * so the one kept is the one that shows). Only blocks drawn at the smallest
+   * width share a place: a wider one shows beside whatever starts in its slot,
+   * so it is always drawn (and takes no slot: it does not hide a narrow one).
    */
-  private covered(taken: Map<string, Set<number>>, lane: string, left: number): boolean {
+  private covered(taken: Map<string, Set<number>>, lane: string, left: number, w: number): boolean {
+    if (w > MIN_PX) return false;
     let set = taken.get(lane);
     if (!set) taken.set(lane, (set = new Set()));
     const slot = Math.floor(left / MIN_PX);
@@ -953,7 +961,7 @@ export class TimelineView {
       const selLinked = !!s.clip && selClip === s.clip;
       // The selected one keeps its grips; anything highlighted is always drawn.
       const tiny = w < TINY_PX && selIndex !== i;
-      if (tiny && !isSel && !selLinked && this.covered(taken, "subs", left)) continue;
+      if (tiny && !isSel && !selLinked && this.covered(taken, "subs", left, w)) continue;
       let r = this.subRecs.get(i);
       let dirty = false;
       if (!r) {
@@ -1024,7 +1032,7 @@ export class TimelineView {
       const selLinked = selSubClip !== undefined && selSubClip === c.id;
       // The selected one keeps its grips; anything highlighted is always drawn.
       const tiny = w < TINY_PX && selClip !== c.id;
-      if (tiny && !isSel && !selLinked && this.covered(taken, c.track, left)) continue;
+      if (tiny && !isSel && !selLinked && this.covered(taken, c.track, left, w)) continue;
       if (known && (c.transitionIn || c.transitionOut)) fades.push([c, len]);
       // Two clips with one id (a project written by hand): the second gets a key of its own.
       let key = c.id;
