@@ -129,7 +129,7 @@ export function agentsPanel(o: AgentsPanelOptions): AgentsPanel {
           "span",
           { class: "ag-progress-wrap" },
           h("span", {}, total ? t("agents.downloadingOf", { received: mb(received), total: mb(total) }) : t("agents.downloading", { received: mb(received) })),
-          h("span", { class: "ag-progress" }, h("span", { style: `width:${pct}%` })),
+          h("span", { class: "ag-progress" }, h("span", { style: { width: `${pct}%` } })),
         ),
       );
     } else if (a.install) {
