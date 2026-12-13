@@ -435,7 +435,8 @@ describe("chat in the editor", () => {
     await row.waitFor();
     expect(await page.locator(".chat-history-project", { hasText: "Outro" }).count()).toBe(1);
     await row.click();
-    await expect.poll(() => page.locator(".msg.user").count()).toBe(1);
+    // The conversation that was open also had one message from the person: wait for the other project's.
+    await page.locator(".msg.user", { hasText: "legenda amarela no outro projeto" }).waitFor();
     agent.script.push([{ text: "ok" }]);
     await post("/api/chat", { text: "aqui também" });
     await idle();

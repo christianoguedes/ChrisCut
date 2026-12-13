@@ -111,6 +111,8 @@ export class SeqCrop {
     this.state = { e, c0, crop: { ...c0 }, node: null, mask: "", at: null };
     this.layer.classList.add("on");
     this.host.changed(true);
+    // Placed at once: a press right after the mode turns on must find the box where it is shown.
+    this.draw();
     this.loop();
     return true;
   }

@@ -574,7 +574,8 @@ export class ChatPanel {
     const goesOn = kept > 0 && kept === this.els.length;
     // A kept element reads its item (copy, more text): it keeps the object it was drawn from.
     for (let i = 0; i < kept; i++) items[i] = before[i]!;
-    for (const el of this.els.splice(kept)) el.remove();
+    // An item appended and not drawn yet (its draw waits for the next frame) has no element.
+    for (const el of this.els.splice(kept)) el?.remove();
     this.drawn.length = kept;
     this.list.querySelector(".chat-empty")?.remove();
     if (!items.length) this.list.append(this.empty());

@@ -1072,20 +1072,33 @@ export class SequenceEditor {
     const step: ExternalStep = {
       external: true,
       label: t("sequence.undoLabel", { label: label }),
-      undo: async () => {
-        const h2 = await put(before, ha);
-        if (h2 === null) return false;
-        hb = h2;
-        return true;
-      },
-      redo: async () => {
-        const h2 = await put(after, hb);
-        if (h2 === null) return false;
-        ha = h2;
-        return true;
-      },
+      // Busy until the answer is adopted: the file is written before the answer arrives, and an edit
+      // sent in between would carry the old hash and be refused as "changed by another program".
+      undo: () =>
+        this.whileBusy(async () => {
+          const h2 = await put(before, ha);
+          if (h2 === null) return false;
+          hb = h2;
+          return true;
+        }),
+      redo: () =>
+        this.whileBusy(async () => {
+          const h2 = await put(after, hb);
+          if (h2 === null) return false;
+          ha = h2;
+          return true;
+        }),
     };
     this.store.pushExternal(step);
+  }
+
+  private async whileBusy<T>(fn: () => Promise<T>): Promise<T> {
+    this.busy++;
+    try {
+      return await fn();
+    } finally {
+      this.busy--;
+    }
   }
 
   /** Takes a version of the file as the current one and redraws (the live page follows). */
