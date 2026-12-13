@@ -16,6 +16,7 @@
  *   store.stringify   whole-project serialization
  *   save.full         PUT of the whole project
  *   save.view         save of the editor state only
+ *   chat.render       a chat message drawn or extended (one per frame while an answer streams)
  */
 const counts: Record<string, number> = {};
 

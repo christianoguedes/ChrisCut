@@ -18,6 +18,8 @@ import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen
 import { api } from "../api.js";
 import { h } from "./dom.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
+import { markdownBlocks } from "./markdown.js";
+import { perfCount } from "../perf.js";
 
 export interface ChatEnv {
   context(): ChatContext;
@@ -52,6 +54,15 @@ export class ChatPanel {
   private uploading = 0;
   private state: ChatState | null = null;
   private els: HTMLElement[] = [];
+  /** Per item: how far its text is drawn, so an answer being written only redraws its end. */
+  private drawn: (Drawn | undefined)[] = [];
+  /** Items with text received and not drawn yet (drawn once per frame, however many pieces came). */
+  private dirty = new Set<number>();
+  private frame = 0;
+  private frameTimer = 0;
+  /** The list follows the end of the conversation, until the person scrolls up. */
+  private pinned = true;
+  private wantBottom = false;
   /** "Sign in" notice when Claude Code is not connected to an account. */
   private loginNote = h("div", { class: "chat-login", hidden: true });
   /** History of conversations (replaces the conversation while open). */
@@ -141,6 +152,10 @@ export class ChatPanel {
       void this.attach(list);
     });
     this.composer = composer;
+    // Where the person left the list, noted when it moves or changes size (layout is
+    // clean then), so drawing a streamed answer never has to measure it.
+    this.list.addEventListener("scroll", () => this.notePinned(), { passive: true });
+    new ResizeObserver(() => this.notePinned()).observe(this.list);
     this.root.append(head, this.loginNote, this.list, this.history, composer);
     openSettingsHook = () => this.openSettings();
     host.appendChild(this.root);
@@ -404,16 +419,80 @@ export class ChatPanel {
     if (ev.op === "state") return this.setState(ev.state);
     if (!this.state) return;
     if (ev.op === "busy") {
+      this.flush();
       this.state.busy = ev.busy;
       this.updateBusy();
     } else if (ev.op === "set") {
+      this.dirty.delete(ev.index);
       this.state.items[ev.index] = ev.item;
       this.renderItem(ev.index);
+      this.later(true);
     } else if (ev.op === "append") {
       const it = this.state.items[ev.index] as { text?: string } | undefined;
       if (it && typeof it.text === "string") it.text += ev.text;
-      this.renderItem(ev.index);
+      this.dirty.add(ev.index);
+      this.later();
     }
+  }
+
+  /** Draws what streamed in at the next frame (a timer covers a window that gets no frames). */
+  private later(bottom = false): void {
+    if (bottom) this.wantBottom = true;
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => this.flush());
+    this.frameTimer = window.setTimeout(() => this.flush(), 250);
+  }
+
+  /** Draws the pending text now: once per frame while an answer streams, and before anything else changes the list. */
+  private flush(): void {
+    cancelAnimationFrame(this.frame);
+    clearTimeout(this.frameTimer);
+    this.frame = 0;
+    if (!this.state) return void this.dirty.clear();
+    const any = this.dirty.size > 0 || this.wantBottom;
+    for (const i of this.dirty) this.growItem(i);
+    this.dirty.clear();
+    this.wantBottom = false;
+    if (any && this.pinned) this.toBottom();
+  }
+
+  private notePinned(): void {
+    this.pinned = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
+  }
+
+  private toBottom(): void {
+    this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  /**
+   * More text arrived for item `i`: only its end is drawn. An assistant message keeps
+   * the elements of its finished blocks (a selection in them survives) and re-parses
+   * from its last block on, which gives the same HTML as parsing the whole message
+   * (see `markdownBlocks`); thinking gets the new characters appended.
+   */
+  private growItem(i: number): void {
+    const item = this.state!.items[i];
+    const el = this.els[i];
+    const d = this.drawn[i];
+    if (!item || !el || !d || d.kind !== item.kind || (item.kind !== "assistant" && item.kind !== "thinking")) return this.renderItem(i);
+    if (item.text.length === d.len) return;
+    perfCount("chat.render");
+    if (item.kind === "thinking") {
+      el.lastElementChild!.append(item.text.slice(d.len));
+      d.len = item.text.length;
+      return;
+    }
+    const acts = el.lastElementChild!;
+    while (el.children.length - 1 > d.kept) acts.previousElementSibling!.remove();
+    const blocks = markdownBlocks(item.text.slice(d.resume));
+    const tpl = document.createElement("template");
+    tpl.innerHTML = blocks.map((b) => b.html).join("");
+    el.insertBefore(tpl.content, acts);
+    if (blocks.length) {
+      d.kept += blocks.length - 1;
+      d.resume += blocks[blocks.length - 1]!.start;
+    }
+    d.len = item.text.length;
   }
 
   private openSettings(): void {
@@ -465,6 +544,9 @@ export class ChatPanel {
   }
 
   private setState(s: ChatState): void {
+    // What streamed in is drawn first: the elements then match the items they are compared with.
+    this.flush();
+    const old = this.state;
     this.state = s;
     this.renderAgents();
     this.model.replaceChildren(...s.models.map((m) => h("option", { value: m.id, selected: m.id === s.model, title: m.note }, m.label)));
@@ -472,11 +554,33 @@ export class ChatPanel {
     this.effort.replaceChildren(...s.efforts.map((e) => h("option", { value: e.id, selected: e.id === s.effort }, e.label)));
     this.effort.hidden = !s.efforts.length;
     this.model.title = s.models.find((m) => m.id === s.model)?.note ?? "";
-    this.list.replaceChildren();
-    this.els = [];
-    if (!s.items.length) this.list.append(this.empty());
-    s.items.forEach((_, i) => this.renderItem(i));
+    // Before the items: the "working" line is part of what the list scrolls to.
     this.updateBusy();
+    this.renderItems(old?.items ?? [], s.items);
+  }
+
+  /**
+   * The whole conversation arrived (opened, or the server's copy at the end of a turn).
+   * A message whose content is what is already drawn keeps its element, so a long
+   * conversation is not rebuilt (and a selection, an open "thinking" or a half-typed
+   * answer stay) every time a turn ends. Summaries are always redrawn: they show the
+   * assistants' names, which are not in the item.
+   */
+  private renderItems(before: ChatItem[], items: ChatItem[]): void {
+    const same = (i: number): boolean => !!this.els[i] && items[i]!.kind !== "summary" && JSON.stringify(before[i]) === JSON.stringify(items[i]);
+    let kept = 0;
+    while (kept < items.length && kept < this.els.length && same(kept)) kept++;
+    // The same conversation going on: the list stays where the person has it.
+    const goesOn = kept > 0 && kept === this.els.length;
+    // A kept element reads its item (copy, more text): it keeps the object it was drawn from.
+    for (let i = 0; i < kept; i++) items[i] = before[i]!;
+    for (const el of this.els.splice(kept)) el.remove();
+    this.drawn.length = kept;
+    this.list.querySelector(".chat-empty")?.remove();
+    if (!items.length) this.list.append(this.empty());
+    for (let i = kept; i < items.length; i++) this.renderItem(i);
+    if (!goesOn) this.pinned = true;
+    if (this.pinned) this.toBottom();
   }
 
   private empty(): HTMLElement {
@@ -551,15 +655,16 @@ export class ChatPanel {
     const item = this.state!.items[i];
     if (!item) return;
     if (i === 0) this.list.querySelector(".chat-empty")?.remove();
-    const el = itemEl(item);
+    perfCount("chat.render");
+    const d: Drawn = { kind: item.kind, len: 0, resume: 0, kept: 0 };
+    const el = itemEl(item, d);
     const old = this.els[i];
     // Keep a <details> open/closed as the user left it.
     if (old?.tagName === "DETAILS" && el.tagName === "DETAILS") (el as HTMLDetailsElement).open = (old as HTMLDetailsElement).open;
-    const stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
     if (old) old.replaceWith(el);
     else this.list.append(el);
     this.els[i] = el;
-    if (stick) this.list.scrollTop = this.list.scrollHeight;
+    this.drawn[i] = d;
   }
 
   private updateBusy(): void {
@@ -700,9 +805,9 @@ export function askAssistant(text: string): void {
 }
 
 /** Small actions on a message, shown on hover: copy it, and for the person's own, write it again. */
-function msgActions(text: string, mine: boolean): HTMLElement {
+function msgActions(text: () => string, mine: boolean): HTMLElement {
   const copy = iconButton("copy", t("chat.copyMsg"), () => {
-    void navigator.clipboard.writeText(text).then(() => {
+    void navigator.clipboard.writeText(text()).then(() => {
       setIcon(copy, "check");
       setTimeout(() => setIcon(copy, "copy"), 1200);
     });
@@ -711,7 +816,7 @@ function msgActions(text: string, mine: boolean): HTMLElement {
     "span",
     { class: "msg-acts" },
     copy,
-    mine ? iconButton("redo", t("chat.reuseMsg"), () => reuseHook?.(text), { cls: "flat", data: { act: "reuse" } }) : null,
+    mine ? iconButton("redo", t("chat.reuseMsg"), () => reuseHook?.(text()), { cls: "flat", data: { act: "reuse" } }) : null,
   );
 }
 
@@ -721,7 +826,17 @@ let agentNameOf = (id: string): string => id;
 /** How an error item opens Settings (set by the panel). */
 let openSettingsHook: (() => void) | null = null;
 
-function itemEl(item: ChatItem): HTMLElement {
+/** What is drawn of an item whose text can still grow (see `ChatPanel.growItem`). */
+interface Drawn {
+  kind: ChatItem["kind"];
+  /** Characters of the text already drawn. */
+  len: number;
+  /** Assistant: offset in the text where its last block starts, and how many blocks before it are final. */
+  resume: number;
+  kept: number;
+}
+
+function itemEl(item: ChatItem, drawn?: Drawn): HTMLElement {
   switch (item.kind) {
     case "user":
       return h(
@@ -729,17 +844,25 @@ function itemEl(item: ChatItem): HTMLElement {
         { class: "msg user" },
         item.text,
         item.files?.length ? h("div", { class: "msg-files" }, ...item.files.map((f) => h("span", { class: "chat-file" }, inlineIcon("attach", 12), f.split("/").pop()!))) : null,
-        msgActions(item.text, true),
+        msgActions(() => item.text, true),
       );
     case "assistant": {
       const d = h("div", { class: "msg assistant" });
-      d.innerHTML = markdown(item.text);
-      d.append(msgActions(item.text, false));
+      const blocks = markdownBlocks(item.text);
+      d.innerHTML = blocks.map((b) => b.html).join("");
+      // The item's text grows in place while it streams: copy takes what is there when clicked.
+      d.append(msgActions(() => item.text, false));
+      if (drawn && blocks.length) {
+        drawn.kept = blocks.length - 1;
+        drawn.resume = blocks[blocks.length - 1]!.start;
+      }
+      if (drawn) drawn.len = item.text.length;
       return d;
     }
     case "thinking": {
       const d = h("details", { class: "msg thinking" }, h("summary", {}, t("chat.thinking")));
       d.append(h("div", {}, item.text));
+      if (drawn) drawn.len = item.text.length;
       return d;
     }
     case "tool":
@@ -786,32 +909,4 @@ function itemEl(item: ChatItem): HTMLElement {
         /⚙|Settings|Configurações|Configuración|设置/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, t("chat.openSettings"))) : null,
       );
   }
-}
-
-/** Minimal, safe markdown: escapes HTML, then **bold**, `code`, code blocks, lists, paragraphs. */
-export function markdown(src: string): string {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  const inline = (s: string) =>
-    esc(s)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>");
-  const out: string[] = [];
-  const blocks = src.split(/```/);
-  blocks.forEach((b, i) => {
-    if (i % 2) {
-      out.push(`<pre>${esc(b.replace(/^[a-z]*\n/, ""))}</pre>`);
-      return;
-    }
-    for (const para of b.split(/\n{2,}/)) {
-      const lines = para.split("\n").filter((l) => l.trim());
-      if (!lines.length) continue;
-      if (lines.every((l) => /^\s*([-*]|\d+\.)\s/.test(l))) {
-        const tag = /^\s*\d+\./.test(lines[0]) ? "ol" : "ul";
-        out.push(`<${tag}>${lines.map((l) => `<li>${inline(l.replace(/^\s*([-*]|\d+\.)\s/, ""))}</li>`).join("")}</${tag}>`);
-      } else if (/^#{1,4}\s/.test(lines[0]) && lines.length === 1) out.push(`<h4>${inline(lines[0].replace(/^#+\s/, ""))}</h4>`);
-      else out.push(`<p>${lines.map(inline).join("<br>")}</p>`);
-    }
-  });
-  return out.join("");
 }
