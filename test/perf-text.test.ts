@@ -52,7 +52,8 @@ let page: Page;
 const errors: string[] = [];
 
 type Counters = Record<string, number>;
-const counters = () => page.evaluate(() => window.chrisCut.perf.counters()) as Promise<Counters>;
+// `perf` is not in test/browser-globals.d.ts.
+const counters = () => page.evaluate(() => (window.chrisCut as unknown as { perf: { counters(): Record<string, number> } }).perf.counters());
 const since = (a: Counters, b: Counters, name: string) => (b[name] ?? 0) - (a[name] ?? 0);
 const project = () => page.evaluate(() => window.chrisCut.store.project);
 const word = (i: number) => page.locator(".script-text .w", { hasText: new RegExp(`^w${i}$`) }).first();
@@ -319,7 +320,9 @@ describe("the Text screen on a long talk", () => {
     const start = (await project()).subtitles.style.fontSize;
     // What the store receives during the drag: every step shares the clips, the assets and the caption items with the project.
     await page.evaluate(() => {
-      const s = window.chrisCut.store;
+      type P = typeof window.chrisCut.store.project;
+      // `transient` is not in test/browser-globals.d.ts.
+      const s = window.chrisCut.store as typeof window.chrisCut.store & { transient(next: P): void };
       const w = window as unknown as { dragLog: { shared: boolean; size: number }[] };
       w.dragLog = [];
       const real = s.transient.bind(s);
