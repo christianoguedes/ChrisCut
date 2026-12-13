@@ -74,11 +74,8 @@ interface Slot extends Follower {
 export interface PoolOptions {
   container: HTMLElement;
   urlFor: (clip: ResolvedClip, variant: "proxy" | "original") => string;
-  /**
-   * An element has something new to show or needs `sync` again. `landed`: a
-   * seek or a load finished (the frame itself may reach the element a moment later).
-   */
-  onChange?: (landed: boolean) => void;
+  /** An element has something new to show, or `sync` is wanted again. */
+  onChange?: () => void;
 }
 
 export class VideoPool {
@@ -111,9 +108,20 @@ export class VideoPool {
   }
   private clocks = new WeakMap<HTMLVideoElement, number>();
 
+  /**
+   * Elements whose seek or load just finished, and the composed frames in
+   * which they still count as new: the decoder may hand the frame over a
+   * moment after it says it is there, so it is uploaded on two frames in a row.
+   */
+  private landing = new Map<HTMLVideoElement, number>();
+  private gone = new WeakSet<HTMLVideoElement>();
+
   private bump(el: HTMLVideoElement, landed: boolean): void {
+    // An element being let go still says "emptied": nothing to draw from it.
+    if (this.gone.has(el)) return;
     this.versions.set(el, (this.versions.get(el) ?? 0) + 1);
-    this.opts.onChange?.(landed);
+    if (landed) this.landing.set(el, 2);
+    this.opts.onChange?.();
   }
 
   /** Keeps the elements in step with the clock. Call once per animation frame. */
@@ -123,6 +131,13 @@ export class VideoPool {
     if (playing || Math.abs(t - this.lastTime) > 1e-6) this.restingSince = now;
     this.lastTime = t;
     let hqSoon = false;
+    for (const [el, left] of this.landing) {
+      this.versions.set(el, (this.versions.get(el) ?? 0) + 1);
+      if (left > 1) {
+        this.landing.set(el, left - 1);
+        this.opts.onChange?.();
+      } else this.landing.delete(el);
+    }
 
     for (const c of clips) {
       if (c.source.kind === "image") continue;
@@ -179,7 +194,7 @@ export class VideoPool {
     }
     // The original loads once the playhead has rested: nothing else calls `sync` by then.
     clearTimeout(this.hqTimer);
-    this.hqTimer = hqSoon ? setTimeout(() => this.opts.onChange?.(false), HQ_DELAY_MS - (now - this.restingSince) + 5) : undefined;
+    this.hqTimer = hqSoon ? setTimeout(() => this.opts.onChange?.(), HQ_DELAY_MS - (now - this.restingSince) + 5) : undefined;
 
     for (const [id, slot] of this.slots) {
       if (!wanted.has(id)) this.release(id, slot);
@@ -343,7 +358,7 @@ export class VideoPool {
         // Just landed somewhere the scrub already left: that frame is shown first (this
         // `sync` is followed by a composed frame), and the next `sync` asks the newest.
         s.fresh = false;
-        this.opts.onChange?.(false);
+        this.opts.onChange?.();
         return;
       }
     }
@@ -406,6 +421,8 @@ export class VideoPool {
     const cb = this.frameCallbacks.get(el);
     if (cb !== undefined) (el as FrameVideo).cancelVideoFrameCallback?.(cb);
     this.frameCallbacks.delete(el);
+    this.landing.delete(el);
+    this.gone.add(el);
     el.pause();
     el.removeAttribute("src");
     el.load();

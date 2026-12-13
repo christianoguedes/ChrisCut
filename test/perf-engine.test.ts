@@ -264,6 +264,61 @@ describe("the preview draws only when something changed", () => {
     await page.evaluate(() => (window as unknown as W).chrisCut.store.select(null));
   });
 
+  it("dragging the captions on the preview changes their look alone: clips and captions keep their objects, nothing is copied", async () => {
+    await rest(0.5);
+    const sub = (await page.locator("#overlay .subtitle").first().boundingBox())!;
+    const k = await page.evaluate(() => (window as unknown as W).chrisCut.engine.displayScale);
+    const x0 = sub.x + sub.width / 2;
+    const y0 = sub.y + sub.height / 2;
+    const before = await page.evaluate(() => {
+      const w = window as unknown as W & { kept: { clips: unknown; items: unknown; same: boolean } };
+      const p = w.chrisCut.store.project;
+      w.kept = { clips: p.clips, items: p.subtitles.items, same: true };
+      w.chrisCut.store.on((reason) => {
+        const q = w.chrisCut.store.project;
+        if (reason === "transient" && (q.clips !== w.kept.clips || q.subtitles.items !== w.kept.items)) w.kept.same = false;
+      });
+      return p.subtitles.style;
+    });
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    await page.waitForTimeout(100);
+    await page.evaluate(() => {
+      const w = window as unknown as W;
+      w.clones = 0;
+      w.transients = 0;
+    });
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(x0 + i * 2, y0 - i * 4);
+      await page.waitForTimeout(20);
+    }
+    const during = await page.evaluate(() => {
+      const w = window as unknown as W & { kept: { same: boolean } };
+      return { clones: w.clones, transients: w.transients, same: w.kept.same };
+    });
+    await page.mouse.up();
+    expect(during.clones).toBe(0);
+    expect(during.transients).toBeGreaterThan(0);
+    expect(during.transients).toBeLessThanOrEqual(10);
+    expect(during.same).toBe(true);
+    const after = await page.evaluate(() => (window as unknown as W).chrisCut.store.project.subtitles.style);
+    expect(after.x).toBe(Math.round((before.x ?? 540) + 20 / k));
+    expect(after.y).toBe(Math.round((before.y ?? 1920 * 0.8) - 40 / k));
+    expect({ ...after, x: undefined, y: undefined }).toEqual({ ...before, x: undefined, y: undefined });
+    // The caption's box follows it (the handles redraw when its node moves, with no loop running).
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const node = [...document.querySelectorAll<HTMLElement>("#overlay .subtitle")].find((n) => n.style.visibility !== "hidden")!;
+          const s = (node.querySelector(".line") ?? node).getBoundingClientRect();
+          const b = document.querySelector("#overlay > .handles > .sub-box")!.getBoundingClientRect();
+          return b.width > 0 && Math.abs(b.x + b.width / 2 - (s.x + s.width / 2)) < 3 && Math.abs(b.y + b.height / 2 - (s.y + s.height / 2)) < 3;
+        }),
+      )
+      .toBe(true);
+    await page.evaluate(() => (window as unknown as W).chrisCut.store.select(null));
+  });
+
   it("playing: about one draw per frame, a video uploaded only when it has a new frame", async () => {
     await rest(0);
     const before = await picture();

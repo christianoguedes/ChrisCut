@@ -20,7 +20,7 @@ export class ClipWindow {
 
   constructor(private readonly clips: ResolvedClip[]) {
     let end = 0;
-    for (const c of clips) end = Math.max(end, c.end);
+    for (const c of clips) if (Number.isFinite(c.end)) end = Math.max(end, c.end);
     this.slice = Math.max(MIN_SLICE, end / MAX_SLICES);
     for (let i = 0; i < clips.length; i++) {
       const c = clips[i]!;
@@ -30,8 +30,9 @@ export class ClipWindow {
     }
   }
 
+  /** The slice of a time; everything past the last slice counts as the last one. */
   private at(t: number): number {
-    return Math.max(0, Math.floor(t / this.slice));
+    return Math.min(MAX_SLICES, Math.max(0, Math.floor(t / this.slice)));
   }
 
   /**

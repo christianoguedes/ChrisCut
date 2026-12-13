@@ -85,7 +85,7 @@ export class PreviewEngine {
   }
   /** Something the picture is made from changed since the last composed frame. */
   private dirty = false;
-  /** Composed frames still to upload every video again (a seek just landed, see Compositor.draw). */
+  /** Composed frames still to upload every video again (`ready()` asks for it, see Compositor.draw). */
   private fresh = 0;
   private images = new Map<string, HTMLImageElement>();
   /** Photos with their background removed (by URL of the cut-out PNG). */
@@ -138,10 +138,7 @@ export class PreviewEngine {
     this.pool = new VideoPool({
       container: mediaHost,
       urlFor: (c, variant) => this.mediaUrl(c.asset.id, variant),
-      onChange: (landed) => {
-        if (landed) this.fresh = 2;
-        this.invalidate();
-      },
+      onChange: this.invalidate,
     });
     this.sounds = new SoundPool(mediaHost);
     this.sounds.onChange = () => this.invalidate();
@@ -490,7 +487,6 @@ export class PreviewEngine {
       this.wake();
     } else if (!this.dirty) return;
     this.dirty = false;
-    // Kept for two composed frames after a seek lands.
     const fresh = this.fresh > 0;
     if (fresh && --this.fresh > 0) this.invalidate();
     if (this.canvasWant) {
