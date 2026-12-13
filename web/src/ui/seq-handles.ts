@@ -254,7 +254,8 @@ export class SeqHandles {
     d.node.style.translate = `${v.x}px ${v.y}px`;
     d.node.style.scale = String(v.scale);
     d.node.style.rotate = `${v.rotation}deg`;
-    this.draw();
+    // The box follows once per frame: measuring the node (and its children) on every move would force a layout each time.
+    this.refresh();
   }
 
   private async up(): Promise<void> {

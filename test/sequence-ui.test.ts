@@ -345,7 +345,8 @@ describe("sequence editor", () => {
     // Again, Enter keeps: only the right edge, about 25 %.
     await page.locator(".seq-insp .seq-crop .crop-on-preview").click();
     await page.locator(boxSel).waitFor();
-    expect(await mask()).toBe("none");
+    // Lifted with the mode's first frame (nothing else makes the page draw one sooner).
+    await poll(mask).toBe("none");
     const r2 = await page.locator(`${boxSel} .ch.r`).boundingBox();
     await drag({ x: r2!.x + r2!.width / 2, y }, { x: r2!.x + r2!.width / 2 - b.width * 0.25, y });
     await page.keyboard.press("Enter");
