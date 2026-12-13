@@ -9,6 +9,7 @@ import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
 import { watchUserActivity } from "./activity.js";
 import { loadProjectFonts } from "./fonts.js";
+import { early } from "./boot-early.js";
 import { setCaptionDefaults } from "./caption-defaults.js";
 import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
@@ -1092,14 +1093,32 @@ connectEvents(
   },
 );
 
-const booted = api.project().then(async (s) => {
-  if (s.fonts?.length) {
-    fontsLoaded = s.fonts.join();
-    await loadProjectFonts(s.fonts);
-  }
+/**
+ * The page's first frame: laid out, the views' resize observers called once (each
+ * redraws its view), painted. The project is drawn after it, so the observers' first
+ * call finds empty views instead of drawing a long project a second time. A window
+ * that gets no frames (hidden, not shown yet) does not wait.
+ */
+const firstFrame = document.hidden
+  ? Promise.resolve()
+  : new Promise<void>((done) => {
+      requestAnimationFrame(() => setTimeout(done, 0));
+      setTimeout(done, 250);
+    });
+
+const booted = (early.project ?? api.project()).then(async (s) => {
+  await firstFrame;
+  const fonts = s.fonts?.length ? loadProjectFonts(s.fonts) : null;
+  if (fonts) fontsLoaded = s.fonts.join();
+  // Only captions are drawn by this page with the project's fonts (animations load
+  // their own): with captions the first frame waits for the fonts, so it never shows
+  // them in another font; without, nothing on screen needs the fonts and it paints now.
+  if (fonts && s.project.subtitles.items.length) await fonts;
   engine.setSnapshot(s);
   store.receive(s);
   fit();
+  // Loaded after the first frame: a caption written from now on is laid out with them.
+  if (fonts) await fonts.then(() => engine.setProject(store.project));
 });
 booted.catch((e: Error) => showMessage(t("main.loadError", { message: e.message }), "error"));
 window.addEventListener("beforeunload", (e) => {

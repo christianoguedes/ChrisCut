@@ -80,7 +80,7 @@ import { placeRecurso } from "../core/place-recurso.js";
 import { addClip, addTrack } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
 import { ChatSession, type AgentQuery } from "./chat.js";
-import type { ScriptSources } from "../core/script.js";
+import type { ScriptSource, ScriptSources } from "../core/script.js";
 import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
 import { memoryFiles, readMemory, writeMemory } from "./memory.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
@@ -721,6 +721,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
    * so an edit of the file shows at once.
    */
   let captionWatch: { dir: string; w: FSWatcher } | null = null;
+  /**
+   * The code last read, for as long as nothing can have changed it: the same version of
+   * the project (every edit, the assistant's included, makes a new one, and a new
+   * animation comes with an edit), no event from the folder's watcher since, and no
+   * write through this server. Snapshots in between (job progress, media, the editor's
+   * state) then do not touch the disk. Only a good read is kept: a missing or refused
+   * file is looked at again every time.
+   */
+  let captionRead: { project: Project; out: { code?: string; error?: string } } | null = null;
   function captionAnimationSnapshot(): Pick<ProjectSnapshot, "captionAnimation"> {
     const st = lp.project.subtitles.style;
     const file = st.custom ? customCaptionFile(lp.dir, st.custom.path) : null;
@@ -728,16 +737,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (captionWatch && captionWatch.dir !== dir) {
       captionWatch.w.close();
       captionWatch = null;
+      captionRead = null;
     }
     if (dir && !captionWatch && existsSync(dir)) {
       try {
         let timer: NodeJS.Timeout | undefined;
         const w = watch(dir, () => {
+          captionRead = null;
           clearTimeout(timer);
           timer = setTimeout(() => broadcast({ type: "project", reason: "caption-animation", snapshot: snapshot() }), 80);
         });
         w.on("error", () => {
           w.close();
+          captionRead = null;
           if (captionWatch?.w === w) captionWatch = null;
         });
         captionWatch = { dir, w };
@@ -746,8 +758,37 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
     }
     if (st.animation !== "custom") return {};
-    const r = readCustomCaption(lp.dir, st.custom);
+    let r = captionWatch && captionRead?.project === lp.project ? captionRead.out : null;
+    if (!r) {
+      r = readCustomCaption(lp.dir, st.custom);
+      captionRead = captionWatch && r.code !== undefined ? { project: lp.project, out: r } : null;
+    }
     return { captionAnimation: { ...(st.custom ? { path: st.custom.path } : {}), ...r } };
+  }
+
+  /**
+   * A file's transcript for the assistant's script tools, read once per version of the
+   * files it comes from: what `transcripts.read` answers depends only on the bundle
+   * file and on the media file's size and time (the bundle is refused when the media
+   * changed), so the same signature gives the same answer, "no transcript" included,
+   * without reading and parsing the bundle (about 1 MB per hour of speech) at every
+   * tool call.
+   */
+  const scriptBundles = new Map<string, { sig: string; out: ScriptSource | null }>();
+  async function scriptBundle(assetId: string): Promise<ScriptSource | null> {
+    const asset = lp.project.assets.find((a) => a.id === assetId);
+    if (!asset) return null;
+    const sign = async (file: string) => {
+      const st = await stat(file).catch(() => null);
+      return st ? `${file}|${st.size}|${st.mtimeMs}` : `${file}|`;
+    };
+    const sig = `${await sign(transcripts.file(assetId))}\n${await sign(assetPath(lp.dir, asset.path))}`;
+    const hit = scriptBundles.get(assetId);
+    if (hit?.sig === sig) return hit.out;
+    const b = await transcripts.read(assetId).catch(() => null);
+    const out: ScriptSource | null = b ? { transcript: b.transcript, analysis: b.analysis } : null;
+    scriptBundles.set(assetId, { sig, out });
+    return out;
   }
 
   /** The project file on disk failed to load (the UI keeps the last valid version). */
@@ -1162,6 +1203,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           { name: String(b.name ?? ""), code: typeof b.code === "string" ? b.code : undefined, colors: b.colors as never, letters: b.letters === true },
           lp.project.subtitles.style.custom,
         );
+        // Written here: the next snapshot reads the file again, whether or not the watcher has said so yet.
+        captionRead = null;
         res.json({ custom });
       } catch (e) {
         if (e instanceof CustomCaptionError) throw new HttpError(400, e.message);
@@ -1774,8 +1817,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       script: async () => {
         const scripts: ScriptSources = new Map();
         for (const id of new Set(lp.project.clips.map((c) => c.asset))) {
-          const b = await transcripts.read(id).catch(() => null);
-          if (b) scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
+          const b = await scriptBundle(id);
+          if (b) scripts.set(id, b);
         }
         return { sources: media, scripts };
       },
