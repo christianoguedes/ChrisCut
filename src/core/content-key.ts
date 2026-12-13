@@ -26,6 +26,38 @@ export function contentKey(p: object): string {
   return hashString(contentJson(p));
 }
 
+/** Keys already known, per project object. Projects are never changed in place, so a key stays true for its object. */
+const known = new WeakMap<object, string>();
+
+/**
+ * `contentKey(p)`, worked out at most once per object. Only for values that
+ * are never mutated in place (the editor's and the server's project: every
+ * edit makes a new object). `onCompute` runs when the key had to be computed
+ * (one sorted serialization of the whole project), so callers can count it.
+ */
+export function contentKeyOf(p: object, onCompute?: () => void): string {
+  let k = known.get(p);
+  if (k === undefined) {
+    onCompute?.();
+    k = contentKey(p);
+    known.set(p, k);
+  }
+  return k;
+}
+
+/** Records the content key of `p` when someone else already worked it out (the server sends it with the project). */
+export function rememberContentKey(p: object, key: string): void {
+  known.set(p, key);
+}
+
+/** `p` with another editor state. The content is the same, so a key known for `p` is known for the result. */
+export function withEditor<P extends { editor?: unknown }>(p: P, editor: P["editor"]): P {
+  const out = { ...p, editor };
+  const k = known.get(p);
+  if (k !== undefined) known.set(out, k);
+  return out;
+}
+
 /** 53-bit hash (cyrb53) of a string, as hex (e.g. a clip's animation values in the render cache). */
 export function hashString(s: string): string {
   let h1 = 0xdeadbeef;
