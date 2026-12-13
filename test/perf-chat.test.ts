@@ -6,13 +6,26 @@
  * ("chat.render"), never timed.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
-import type { ChatItem, ChatState } from "../src/server/types.js";
+import type { Project } from "../src/schema/project.js";
+import type { ChatEvent, ChatItem, ChatState } from "../src/server/types.js";
 import { markdown, markdownBlocks } from "../web/src/ui/markdown.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
+
+/** The page's window as this file uses it (the automation hook of web/src/main.ts). */
+interface W {
+  chrisCut: {
+    booted: Promise<void>;
+    state(): { clips: number };
+    perf: { counters(): Record<string, number>; reset(): void };
+    chat: { onEvent(ev: ChatEvent): void };
+  };
+}
 
 /** The markdown of the panel before it was split in blocks, kept as the oracle. */
 function markdownReference(src: string): string {
@@ -151,11 +164,11 @@ describe("the panel while an answer streams", () => {
     const state = await base();
     const r = await page.evaluate(
       async ({ state, text, STEPS, FRAMES }) => {
-        const { chat, perf } = window.chrisCut;
+        const { chat, perf } = (window as unknown as W).chrisCut;
         const frame = () => new Promise((ok) => requestAnimationFrame(() => ok(null)));
         const list = document.querySelector<HTMLElement>("#chat .chat-list")!;
         const fromBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight;
-        chat.onEvent({ op: "state", state: { ...state, items: [{ kind: "user", text: "hello" }], busy: true } });
+        chat.onEvent({ op: "state", state: { ...state, items: [{ kind: "user", text: "hello", at: 0 }], busy: true } });
         chat.onEvent({ op: "set", index: 1, item: { kind: "assistant", text: "" } });
         const el = document.querySelector<HTMLElement>("#chat .msg.assistant")!;
         const user = document.querySelector<HTMLElement>("#chat .msg.user")!;
@@ -247,12 +260,12 @@ describe("the panel while an answer streams", () => {
     const state = await base();
     const r = await page.evaluate(
       async ({ state, text }) => {
-        const { chat } = window.chrisCut;
+        const { chat } = (window as unknown as W).chrisCut;
         const frame = () => new Promise((ok) => requestAnimationFrame(() => ok(null)));
         const list = document.querySelector<HTMLElement>("#chat .chat-list")!;
         const fromBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight;
         const half = Math.floor(text.length / 2);
-        chat.onEvent({ op: "state", state: { ...state, items: [{ kind: "user", text: "again" }, { kind: "assistant", text: text.slice(0, half) }], busy: true } });
+        chat.onEvent({ op: "state", state: { ...state, items: [{ kind: "user", text: "again", at: 0 }, { kind: "assistant", text: text.slice(0, half) }], busy: true } });
         await frame();
         const start = fromBottom();
         list.scrollTop = 120;
@@ -295,7 +308,7 @@ describe("the panel while an answer streams", () => {
     const state = await base();
     const r = await page.evaluate(
       async ({ state }) => {
-        const { chat, perf } = window.chrisCut;
+        const { chat, perf } = (window as unknown as W).chrisCut;
         const frame = () => new Promise((ok) => requestAnimationFrame(() => ok(null)));
         const items: unknown[] = [];
         for (let i = 0; i < 100; i++) items.push(i % 2 ? { kind: "assistant", text: `answer **${i}**\n\n- a\n- b` } : { kind: "user", text: `question ${i}` });
@@ -306,8 +319,8 @@ describe("the panel while an answer streams", () => {
         const first = [...document.querySelectorAll("#chat .chat-list > .msg")];
         const built = perf.counters()["chat.render"] ?? 0;
         perf.reset();
-        chat.onEvent({ op: "set", index: 100, item: { kind: "user", text: "one more" } });
-        items.push({ kind: "user", text: "one more" });
+        chat.onEvent({ op: "set", index: 100, item: { kind: "user", text: "one more", at: 0 } });
+        items.push({ kind: "user", text: "one more", at: 0 });
         await frame();
         const afterSet = perf.counters()["chat.render"] ?? 0;
         perf.reset();
@@ -329,7 +342,7 @@ describe("the panel while an answer streams", () => {
         const afterChange = perf.counters()["chat.render"] ?? 0;
         const then = [...document.querySelectorAll("#chat .chat-list > .msg")];
         // Another conversation: everything is new.
-        chat.onEvent({ op: "state", state: { ...state, items: [{ kind: "user", text: "other" }], busy: false } });
+        chat.onEvent({ op: "state", state: { ...state, items: [{ kind: "user", text: "other", at: 0 }], busy: false } });
         const other = document.querySelectorAll("#chat .chat-list > .msg").length;
         chat.onEvent({ op: "state", state: { ...state, items: [], busy: false } });
         return {
@@ -387,5 +400,92 @@ describe("the panel while an answer streams", () => {
     expect(html).toBe(expected);
     expect(await page.locator("#chat .msg.thinking > div").textContent()).toBe("pensando no pedido");
     expect(errors).toEqual([]);
+  });
+});
+
+describe("startup", () => {
+  const ROOT = path.resolve(import.meta.dirname, "..");
+  let browser: Browser;
+  const servers: RunningServer[] = [];
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
+  });
+  afterAll(async () => {
+    await browser?.close();
+    for (const s of servers) await s.close();
+  });
+
+  /** A sample project with a font in its fonts folder, with or without captions. */
+  async function open(name: string, captions: boolean) {
+    const dir = await freshDir(name);
+    const file = await makeSample(dir, { long: false });
+    await mkdir(path.join(dir, "fonts"), { recursive: true });
+    await copyFile(path.join(ROOT, "assets", "fonts", "WorkSans-Medium.ttf"), path.join(dir, "fonts", "WorkSans-Medium.ttf"));
+    if (!captions) {
+      const project = JSON.parse(await readFile(file, "utf8")) as Project;
+      project.subtitles.items = [];
+      await writeFile(file, JSON.stringify(project, null, 2));
+    }
+    const srv = await startServer({ projectFile: file, port: 0, log: false });
+    servers.push(srv);
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const requests: string[] = [];
+    page.on("request", (r) => requests.push(`${r.method()} ${new URL(r.url()).pathname}`));
+    // The project's font is held back until the test lets it through.
+    let release = () => {};
+    const held = new Promise<void>((ok) => (release = ok));
+    let fontAsked = () => {};
+    const asked = new Promise<void>((ok) => (fontAsked = ok));
+    await page.route("**/fonts/WorkSans-Medium.ttf", async (route) => {
+      if (new URL(route.request().url()).pathname.startsWith("/assets/")) return route.continue();
+      fontAsked();
+      await held;
+      await route.continue();
+    });
+    await page.goto(srv.url);
+    const clips = () => page.evaluate(() => (window as unknown as W).chrisCut?.state().clips ?? 0);
+    /** The project's font is in the page (the editor's own Work Sans faces are added by URL, with a weight). */
+    const hasFont = () => page.evaluate(() => [...document.fonts].some((f) => f.status === "loaded" && /Work Sans Medium/.test(f.family)));
+    return { page, requests, release, asked, clips, hasFont };
+  }
+
+  it("the project is asked for once, before the editor's code has loaded", async () => {
+    const o = await open("perf-chat-boot", true);
+    o.release();
+    await o.page.waitForFunction(() => (window as unknown as W).chrisCut?.state().clips > 0);
+    const project = o.requests.indexOf("GET /api/project");
+    // Two chunks are called main-*.js: the page's entry (the boot), then the editor's code it imports.
+    const chunks = o.requests.flatMap((r, i) => (/^GET \/assets\/main-.*\.js$/.test(r) ? [i] : []));
+    expect(chunks).toHaveLength(2);
+    expect(project).toBeGreaterThan(chunks[0]!);
+    expect(project).toBeLessThan(chunks[1]!);
+    expect(o.requests.filter((r) => r === "GET /api/project")).toHaveLength(1);
+    await o.page.close();
+  });
+
+  it("without captions the editor shows before the project's fonts arrive; they are loaded when it is ready", async () => {
+    const o = await open("perf-chat-boot-plain", false);
+    await o.asked;
+    // The font is still on its way and the clips are on screen.
+    await o.page.waitForFunction(() => (window as unknown as W).chrisCut?.state().clips > 0);
+    expect(await o.hasFont()).toBe(false);
+    o.release();
+    await o.page.evaluate(() => (window as unknown as W).chrisCut.booted);
+    expect(await o.hasFont()).toBe(true);
+    await o.page.close();
+  });
+
+  it("with captions the first frame waits for the fonts (never a caption in another font)", async () => {
+    const o = await open("perf-chat-boot-captions", true);
+    await o.asked;
+    await o.page.waitForFunction(() => !!(window as unknown as W).chrisCut);
+    await o.page.waitForTimeout(300);
+    expect(await o.clips()).toBe(0);
+    o.release();
+    await o.page.waitForFunction(() => (window as unknown as W).chrisCut.state().clips > 0);
+    expect(await o.hasFont()).toBe(true);
+    await o.page.evaluate(() => (window as unknown as W).chrisCut.booted);
+    await o.page.close();
   });
 });
