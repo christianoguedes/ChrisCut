@@ -490,7 +490,8 @@ export class AgentManager {
 
   /** Removes the app's own copy (a system install is left alone). */
   async uninstall(id: AgentId): Promise<void> {
-    await rm(this.appDir(id), { recursive: true, force: true });
+    // Retried: on Windows a process that was just closed keeps its .exe locked for a moment.
+    await rm(this.appDir(id), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
     this.changed();
   }
 }

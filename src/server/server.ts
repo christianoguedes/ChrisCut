@@ -1587,6 +1587,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     openExternal: opts.openExternal,
     claudeStatus: opts.agentAuthStatus,
     onClaudeStatus: (status) => broadcast({ type: "agent", status }),
+    releaseAgent: (id) => chat.releaseAgent(id),
   });
   agents.onChange(() => broadcast({ type: "agents" }));
 

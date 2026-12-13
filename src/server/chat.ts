@@ -1407,6 +1407,13 @@ export class ChatSession {
     return this.state();
   }
 
+  /** Closes the assistant's process if it is `id` (it is being removed); the next message starts it again. */
+  releaseAgent(id: AgentId): void {
+    if (this.acp?.agent !== id) return;
+    if (this.abort) this.stop();
+    this.closeAcp();
+  }
+
   private closeAcp(): void {
     this.acp?.conn.close();
     this.acp = null;

@@ -360,6 +360,18 @@ describe("chat with an ACP agent", () => {
     expect(st.models.some((m) => m.id.startsWith("claude-"))).toBe(true);
     expect(st.agents.map((a) => a.id)).toEqual(["claude", "codex", "gemini", "opencode"]);
   });
+
+  it("removing the default assistant closes its process and makes another one the default", async () => {
+    await post("/api/chat/config", { agent: "gemini" });
+    await post("/api/chat/prepare");
+    expect((await get<{ default: string }>("/api/agents")).default).toBe("gemini");
+    const r = await fetch(srv.url + "/api/agents/gemini", { method: "DELETE" });
+    expect(r.status).toBe(200);
+    expect(existsSync(path.join(agentsDir(), "gemini"))).toBe(false);
+    const after = await get<{ default: string; agents: { id: string; install: unknown }[] }>("/api/agents");
+    expect(after.agents.find((a) => a.id === "gemini")!.install).toBeNull();
+    expect(after.default).not.toBe("gemini");
+  });
 });
 
 describe("first-run setup (onboarding)", () => {

@@ -42,6 +42,8 @@ export interface AgentRoutesOptions {
   claudeStatus?: () => Promise<{ loggedIn: boolean; authMethod?: string; email?: string; error?: string }>;
   /** Claude Code's sign-in changed (the editor broadcasts it). */
   onClaudeStatus?: (s: AgentStatus) => void;
+  /** Before an assistant is removed: close whatever runs it (on Windows a running .exe cannot be deleted). */
+  releaseAgent?: (id: AgentId) => void;
 }
 
 export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { claudeStatus(): Promise<AgentStatus>; close(): void } {
@@ -84,7 +86,16 @@ export function registerAgentRoutes(app: Express, o: AgentRoutesOptions): { clau
     "/api/agents/:id",
     wrap(async (req, res) => {
       const id = agentId(req);
+      loginConns.get(id)?.close();
+      loginConns.delete(id);
+      o.releaseAgent?.(id);
       await agents.uninstall(id);
+      // The default never stays on the one removed: the first other one that is ready (Claude
+      // first), else Claude (the default of a new install).
+      if (settings.value.agent === id) {
+        const next = (await agents.list()).find((a) => a.id !== id && a.ready)?.id ?? (id === "claude" ? null : "claude");
+        if (next) await settings.update({ agent: next });
+      }
       res.json(await agents.summary(id));
     }),
   );
