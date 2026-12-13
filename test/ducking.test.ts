@@ -11,7 +11,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { valueAt } from "../src/core/animation.js";
 import { duckExpr, duckGainAt, duckKeyframes, duckPlan, duckSettings, mergeSpans, speechOnTimeline, wordsToSpeech, type Span } from "../src/core/ducking.js";
-import { lockDuck, setClipDuck, unlockDuck } from "../src/core/edit.js";
+import { lockDuck, moveClip, setClipDuck, unlockDuck } from "../src/core/edit.js";
 import { ffmpegPath, runFfmpeg } from "../src/core/ffmpeg.js";
 import { placeRecurso } from "../src/core/place-recurso.js";
 import { folderName } from "../src/core/folder-names.js";
@@ -103,6 +103,118 @@ describe("the ducking curve", () => {
     ]);
     // Locked: the rule waits.
     expect(duckPlan(resolveTimeline(lockDuck(p, "m", [{ t: 0, v: 1, ease: "linear" }]), sources).clips, speech).size).toBe(0);
+  });
+
+  it("looking up the curve by bisection gives exactly the numbers of the scan from the start", () => {
+    // The curve and the speech of a clip as they were worked out before (every span looked at, from the first).
+    const depthByScan = (spans: Span[], t: number, s: typeof S): number => {
+      let e = 0;
+      for (const [a, b] of spans) {
+        if (t < a - s.lead) break;
+        const rise = s.lead > 0 ? (t - (a - s.lead)) / s.lead : t >= a ? 1 : 0;
+        const fall = s.release > 0 ? (b + s.release - t) / s.release : t <= b ? 1 : 0;
+        e = Math.max(e, Math.max(0, Math.min(1, rise, fall)));
+        if (e >= 1) return 1;
+      }
+      return e;
+    };
+    const speechByScan = (clips: ReturnType<typeof resolveTimeline>["clips"], speech: (id: string) => Span[] | undefined): Span[] => {
+      const out: Span[] = [];
+      for (const c of clips) {
+        if (!c.audible || c.clip.audio.muted || c.clip.audio.duck || !c.source.hasAudio || c.source.sounds || (c.source.kind !== "video" && c.source.kind !== "audio")) continue;
+        const sp = speech(c.asset.id);
+        if (!sp?.length) continue;
+        const from = c.srcIn;
+        const to = c.srcIn + c.duration * c.speed;
+        for (const [a, b] of sp) {
+          const x = Math.max(a, from);
+          const y = Math.min(b, to);
+          if (y > x) out.push([c.start + (x - from) / c.speed, c.start + (y - from) / c.speed]);
+        }
+      }
+      return mergeSpans(out);
+    };
+    let seed = 12345;
+    const rnd = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+      return (seed >>> 0) / 4294967296;
+    };
+    for (let round = 0; round < 300; round++) {
+      // Speech as it comes (merged, in order) and, now and then, a list in no order at all: the scan is kept for those.
+      const raw: Span[] = [];
+      let at = rnd() * 3;
+      const n = Math.floor(rnd() * 40);
+      for (let i = 0; i < n; i++) {
+        const len = rnd() < 0.1 ? 0.001 : rnd() * 4;
+        raw.push([at, at + len]);
+        at += len + (rnd() < 0.3 ? rnd() * 0.2 : rnd() * 5);
+      }
+      const messy = round % 7 === 6;
+      const spans = messy ? raw.map((x) => x).sort(() => rnd() - 0.5) : mergeSpans(raw, rnd() < 0.5 ? 0 : rnd() * 2);
+      const s = { amount: 1 + rnd() * 30, lead: rnd() < 0.2 ? 0 : rnd() * 3, release: rnd() < 0.2 ? 0 : rnd() * 5, gap: 1 };
+      const times = [-1, 0, at + 10, NaN, ...spans.flatMap(([a, b]) => [a, b, a - s.lead, b + s.release, (a + b) / 2]), ...Array.from({ length: 200 }, () => rnd() * (at + 6) - 3)];
+      for (const t of times) {
+        const want = depthByScan(spans, t, s);
+        expect(Object.is(duckGainAt(spans, t, s), 1 - (1 - Math.pow(10, -s.amount / 20)) * want), `round ${round} t ${t}`).toBe(true);
+      }
+      // The same list asked again (its order is remembered): still the same.
+      for (const t of times.slice(0, 20)) expect(Object.is(duckGainAt(spans, t, s), 1 - (1 - Math.pow(10, -s.amount / 20)) * depthByScan(spans, t, s))).toBe(true);
+
+      // Speech of the files → speech on the timeline, for clips playing parts of them at any speed.
+      const clips = Array.from({ length: 1 + Math.floor(rnd() * 12) }, (_, i) => {
+        const inn = rnd() * at;
+        const speed = rnd() < 0.6 ? 1 : 0.5 + rnd() * 2;
+        return { id: `c${i}`, asset: rnd() < 0.8 ? "fala" : "outra", track: "v1", start: Math.round(rnd() * 200) / 10, in: inn, out: inn + 0.2 + rnd() * 20, ...(speed === 1 ? {} : { speed }), ...(rnd() < 0.1 ? { audio: { muted: true } } : {}) };
+      });
+      const p = parseProject({
+        assets: [
+          { id: "fala", type: "video", path: "fala.mp4" },
+          { id: "outra", type: "audio", path: "o.mp3" },
+          { id: "musica", type: "audio", path: "m.mp3" },
+        ],
+        tracks: [{ id: "a1" }, { id: "v1" }],
+        clips: [{ id: "m", asset: "musica", track: "a1", start: 0, in: 0, out: 20, audio: { duck: { gap: 0.5 } } }, ...clips],
+      });
+      const info: SourceInfo = { kind: "video", duration: at + 40, width: 100, height: 100, hasAudio: true };
+      const tl = resolveTimeline(p, new Map([["fala", info], ["outra", { ...info, kind: "audio" }], ["musica", { ...info, kind: "audio" }]]));
+      const speech: Record<string, Span[]> = { fala: spans, outra: mergeSpans(raw.map(([a, b]) => [a / 2, b / 2] as Span)) };
+      const want = speechByScan(tl.clips, (id) => speech[id]);
+      expect(speechOnTimeline(tl.clips, (id) => speech[id]), `round ${round}`).toEqual(want);
+      expect(duckPlan(tl.clips, speech).get("m")!.spans, `round ${round}`).toEqual(mergeSpans(want, 0.5));
+    }
+  });
+
+  it("one plan while nothing it depends on changes: a new timeline with the speaking clips where they were gives the same plan", () => {
+    const info: SourceInfo = { kind: "video", duration: 20, width: 100, height: 100, hasAudio: true };
+    const sources = new Map<string, SourceInfo>([["fala", info], ["musica", { ...info, kind: "audio" }], ["logo", { ...info, kind: "image", hasAudio: false }]]);
+    const p = parseProject({
+      assets: [
+        { id: "fala", type: "video", path: "fala.mp4" },
+        { id: "musica", type: "audio", path: "m.mp3" },
+        { id: "logo", type: "image", path: "logo.png" },
+      ],
+      tracks: [{ id: "a1" }, { id: "v1" }, { id: "v2" }],
+      clips: [
+        { id: "m", asset: "musica", track: "a1", start: 0, in: 0, out: 20, audio: { duck: {} } },
+        { id: "A", asset: "fala", track: "v1", start: 2, in: 1, out: 4 },
+        { id: "L", asset: "logo", track: "v2", start: 0, duration: 5 },
+      ],
+    });
+    const speech = { fala: [[0.5, 1.5], [2.8, 3.5]] as Span[] };
+    const plan = duckPlan(resolveTimeline(p, sources).clips, speech);
+    expect(plan.get("m")!.spans).toEqual([[2, 2.5], [3.8, 4.5]]);
+    // The logo dragged, the music moved (it does not speak): the very same plan, not worked out again.
+    expect(duckPlan(resolveTimeline(moveClip(p, "L", 3), sources).clips, speech)).toBe(plan);
+    expect(duckPlan(resolveTimeline(moveClip(p, "m", 1), sources).clips, speech)).toBe(plan);
+    // The speaking clip moved, the rule changed, other speech: a new plan with the new curve.
+    const moved = duckPlan(resolveTimeline(moveClip(p, "A", 5), sources).clips, speech);
+    expect(moved).not.toBe(plan);
+    expect(moved.get("m")!.spans).toEqual([[5, 5.5], [6.8, 7.5]]);
+    const ruled = duckPlan(resolveTimeline(setClipDuck(p, "m", { gap: 2 }), sources).clips, speech);
+    expect(ruled.get("m")!.spans).toEqual([[2, 4.5]]);
+    expect(duckPlan(resolveTimeline(p, sources).clips, { fala: [[0.5, 1.5]] as Span[] }).get("m")!.spans).toEqual([[2, 2.5]]);
+    // And back: the first curve again.
+    expect(duckPlan(resolveTimeline(p, sources).clips, speech).get("m")!.spans).toEqual(plan.get("m")!.spans);
   });
 
   it("lock as keyframes draws the same curve (times the clip's volume); restore brings the rule back without them", () => {

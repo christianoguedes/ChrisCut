@@ -18,7 +18,7 @@
  * Times: `src*` are seconds in the source file, `start`/`end` timeline seconds.
  */
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
-import { lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
+import { clipIndex, idMaker, lengthOf, mapList, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
 import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
 
@@ -387,8 +387,9 @@ function cutEnd(c: Clip, list: ScriptToken[], j: number, len: number): number {
 function selectionRuns(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>): Run[] {
   const want = new Set(keys);
   const runs: Run[] = [];
+  const clips = clipIndex(p.clips);
   for (const [clipId, list] of playedByClip(doc)) {
-    const c = p.clips.find((x) => x.id === clipId);
+    const c = clips.get(clipId);
     if (!c) continue;
     const len = srcLength(c, sources, p);
     for (let i = 0; i < list.length; i++) {
@@ -407,22 +408,26 @@ function selectionRuns(p: Project, sources: Sources, doc: ScriptDoc, keys: Itera
 
 // ---------------------------------------------------------------- ripple helpers
 
-/** Pulls everything that starts at or after `at` left by `d` (clips on every track, captions not linked to a clip). */
-function rippleClose(p: Project, at: number, d: number): void {
+/**
+ * `p` with everything that starts at or after `at` pulled left by `d` (clips on every track, captions not
+ * linked to a clip). Copy-on-write, like the edits of edit.ts: what does not move is shared with `p`.
+ */
+function rippleClose(p: Project, at: number, d: number): Project {
   const fps = p.format.fps;
-  for (const c of p.clips) {
-    if (c.start >= at - EPS) c.start = round(snapFrame(c.start - d, fps));
-    else if (c.start > at - d + EPS) c.start = round(snapFrame(at - d, fps));
-  }
-  for (const s of p.subtitles.items) {
-    if (s.clip) continue;
-    if (s.start >= at - EPS) {
-      s.start = round(s.start - d);
-      s.end = round(s.end - d);
-      if (s.words) for (const w of s.words) ((w.start = round(w.start - d)), (w.end = round(w.end - d)));
-    }
-  }
-  if (p.duration !== undefined) p.duration = round(Math.max(0, p.duration - d));
+  const clips = mapList(p.clips, (c) => {
+    const start = c.start >= at - EPS ? round(snapFrame(c.start - d, fps)) : c.start > at - d + EPS ? round(snapFrame(at - d, fps)) : c.start;
+    return start === c.start ? c : { ...c, start };
+  });
+  const items = mapList(p.subtitles.items, (s) => {
+    if (s.clip || !(s.start >= at - EPS)) return s;
+    const moved = { ...s, start: round(s.start - d), end: round(s.end - d) };
+    if (s.words) moved.words = s.words.map((w) => ({ ...w, start: round(w.start - d), end: round(w.end - d) }));
+    return moved;
+  });
+  const next: Project = { ...p, clips };
+  if (items !== p.subtitles.items) next.subtitles = { ...p.subtitles, items };
+  if (p.duration !== undefined) next.duration = round(Math.max(0, p.duration - d));
+  return next;
 }
 
 /** Opens a gap of `d` at `at` (everything starting there moves later), except clip `keep`. */
@@ -440,7 +445,7 @@ function rippleOpen(p: Project, at: number, d: number, keep?: string): void {
 /** Cuts source range [from, to) out of a clip and closes the gap. */
 export function cutSource(p: Project, sources: Sources, clipId: string, from: number, to: number): Project {
   const fps = p.format.fps;
-  const c = p.clips.find((x) => x.id === clipId);
+  const c = clipIndex(p.clips).get(clipId);
   if (!c) return p;
   const len = lengthOf(c, sources, p.assets);
   const start = c.start;
@@ -462,16 +467,15 @@ export function cutSource(p: Project, sources: Sources, clipId: string, from: nu
     next = r.project;
     middle = r.newId;
   }
-  // splitClip already gave a copy of its own.
-  if (next === p) next = structuredClone(next);
-  next.clips = next.clips.filter((x) => x.id !== middle);
+  // Copy-on-write from here on too (never a copy of the whole project: "cut all pauses" cuts hundreds of runs).
+  let clips = next.clips.filter((x) => x.id !== middle);
+  let items = next.subtitles.items;
   // A cut head: what is left keeps the clip's id (and its linked captions).
   if (middle === clipId && tail) {
-    for (const x of next.clips) if (x.id === tail) x.id = clipId;
-    for (const s of next.subtitles.items) if (s.clip === tail) s.clip = clipId;
+    clips = clips.map((x) => (x.id === tail ? { ...x, id: clipId } : x));
+    items = mapList(items, (s) => (s.clip === tail ? { ...s, clip: clipId } : s));
   }
-  rippleClose(next, b, b - a);
-  return next;
+  return rippleClose({ ...next, clips, subtitles: items === next.subtitles.items ? next.subtitles : { ...next.subtitles, items } }, b, b - a);
 }
 
 /** Deletes the played words (and pauses) among `keys`: cuts them out of the video, closing the gaps. */
@@ -1078,26 +1082,28 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
     byClip.set(k.clipId, list);
   }
   if (!byClip.size) return p;
-  const next = structuredClone(p);
-  const fps = next.format.fps;
+  // Only the captions list is new: the clips are read, and the captions that stay are kept as they are.
+  const clips = clipIndex(p.clips);
+  const fps = p.format.fps;
   // Spans of these clips on the timeline: loose captions (not linked to any clip) whose middle
   // falls inside one are replaced too, so old captions never pile up under the new ones.
   const spans = [...byClip.keys()].flatMap((id) => {
-    const c = next.clips.find((x) => x.id === id);
-    return c ? [[c.start, c.start + lengthOf(c, sources, next.assets)] as const] : [];
+    const c = clips.get(id);
+    return c ? [[c.start, c.start + lengthOf(c, sources, p.assets)] as const] : [];
   });
   const loose = (it: { start: number; end: number; clip?: string }) => {
-    if (it.clip && next.clips.some((c) => c.id === it.clip)) return false;
+    if (it.clip && clips.has(it.clip)) return false;
     const mid = (it.start + it.end) / 2;
     return spans.some(([a, b]) => mid >= a && mid < b);
   };
-  next.subtitles.items = next.subtitles.items.filter((it) => !(it.clip && byClip.has(it.clip)) && !loose(it));
-  const ids = next.subtitles.items.map((it) => it.id ?? "");
-  const maxChars = captionMaxChars(next);
+  const items = p.subtitles.items.filter((it) => !(it.clip && byClip.has(it.clip)) && !loose(it));
+  // One id per caption made, as `nextId` would give them one after the other.
+  const newId = idMaker("s", items.map((it) => it.id ?? ""));
+  const maxChars = captionMaxChars(p);
   for (const [clipId, list] of byClip) {
-    const c = next.clips.find((x) => x.id === clipId);
+    const c = clips.get(clipId);
     if (!c) continue;
-    const clipEnd = c.start + lengthOf(c, sources, next.assets);
+    const clipEnd = c.start + lengthOf(c, sources, p.assets);
     // Phrases never cross a break the person made.
     const chunks: CaptionWord[][] = [[]];
     for (const k of list) {
@@ -1113,15 +1119,13 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
       }
       words.push({ text, start, end: round(Math.max(k.end, start + 1 / fps, start + 0.01)) });
     }
-    const groups = chunks.flatMap((ch) => (ch.length ? groupWords(ch, next.subtitles.style.wordsPerGroup, maxChars) : []));
+    const groups = chunks.flatMap((ch) => (ch.length ? groupWords(ch, p.subtitles.style.wordsPerGroup, maxChars) : []));
     groups.forEach((g, i) => {
       const lastEnd = g[g.length - 1].end;
       const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : clipEnd;
       const end = Math.min(clipEnd, Math.max(lastEnd, Math.min(lastEnd + CAPTION_HOLD, nextStart)));
-      const id = nextId("s", ids);
-      ids.push(id);
-      next.subtitles.items.push({
-        id,
+      items.push({
+        id: newId(),
         start: g[0].start,
         end: round(Math.max(end, g[0].start + 1 / fps)),
         text: g.map((x) => x.text).join(" "),
@@ -1130,8 +1134,9 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
       });
     });
   }
-  next.subtitles.items.sort((a, b) => a.start - b.start);
-  return next;
+  items.sort((a, b) => a.start - b.start);
+  // `subtitles` and its style are the caller's own copies: the Text screen sets the look of the new captions on them.
+  return { ...p, subtitles: { ...p.subtitles, style: { ...p.subtitles.style }, items } };
 }
 
 /** The analysis' suggested cuts still in the edit: the played words of each one (accept them to cut). */
