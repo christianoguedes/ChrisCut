@@ -354,6 +354,14 @@ describe("work per gesture", () => {
     });
     expect(await work()).toEqual({ render: 0, patch: 1 });
     expect(await page.locator('#timeline [data-clip="c2"] .label').textContent()).toBe("Renamed");
+    // A change the timeline does not show (where the clip is in the picture): nothing to do.
+    await reset();
+    await w((win) => {
+      const now = win.chrisCut.store.project;
+      win.chrisCut.store.apply({ ...now, clips: now.clips.map((c) => (c.id === "c2" ? { ...c, transform: { ...c.transform, scale: 1.2 } } : c)) });
+    });
+    expect(await work()).toEqual({ render: 0, patch: 0 });
+    await w((win) => win.chrisCut.store.undo());
     // A clip that is not drawn: nothing to do.
     await reset();
     await w((win) => {

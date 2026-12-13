@@ -951,8 +951,9 @@ export class TimelineView {
       if (left > hi || left + Math.max(MIN_PX, w) < lo) continue;
       const isSel = selIndex === i || this.groupSubs.has(i);
       const selLinked = !!s.clip && selClip === s.clip;
-      const tiny = w < TINY_PX && !isSel && !selLinked;
-      if (tiny && this.covered(taken, "subs", left)) continue;
+      // The selected one keeps its grips; anything highlighted is always drawn.
+      const tiny = w < TINY_PX && selIndex !== i;
+      if (tiny && !isSel && !selLinked && this.covered(taken, "subs", left)) continue;
       let r = this.subRecs.get(i);
       let dirty = false;
       if (!r) {
@@ -1021,8 +1022,9 @@ export class TimelineView {
       if (left > hi || left + Math.max(MIN_PX, w) < lo) continue;
       const isSel = selClip === c.id || this.groupClips.has(c.id);
       const selLinked = selSubClip !== undefined && selSubClip === c.id;
-      const tiny = w < TINY_PX && !isSel && !selLinked;
-      if (tiny && this.covered(taken, c.track, left)) continue;
+      // The selected one keeps its grips; anything highlighted is always drawn.
+      const tiny = w < TINY_PX && selClip !== c.id;
+      if (tiny && !isSel && !selLinked && this.covered(taken, c.track, left)) continue;
       if (known && (c.transitionIn || c.transitionOut)) fades.push([c, len]);
       // Two clips with one id (a project written by hand): the second gets a key of its own.
       let key = c.id;
@@ -1098,8 +1100,14 @@ export class TimelineView {
       const kind = isAnimationAsset(asset) ? "hyperframes" : (m?.kind ?? asset?.type ?? "video");
       const left = c.start * pps;
       const width = Math.max(MIN_PX, len * pps);
-      if (left !== r.left) b.style.left = `${(r.left = left)}px`;
-      if (width !== r.width) b.style.width = `${(r.width = width)}px`;
+      if (left !== r.left) {
+        b.style.left = `${(r.left = left)}px`;
+        dirty = true;
+      }
+      if (width !== r.width) {
+        b.style.width = `${(r.width = width)}px`;
+        dirty = true;
+      }
       // With the live engine an animation shows at once: its render (when idle) is only for the export.
       const live = !!hf && hf.status !== "error" && liveSupported();
       const hfNote = live
@@ -1120,7 +1128,10 @@ export class TimelineView {
       if (hf?.codeError) title += `\n⚠ ${t("timeline.codeError")}\n${hf.codeError}`;
       if (sp !== 1) title += `\n${t("timeline.speedNote", { speed: fmtSpeed(sp) })}`;
       if (linked) title += t("timeline.linkedNote");
-      if (title !== r.title) b.title = r.title = title;
+      if (title !== r.title) {
+        b.title = r.title = title;
+        dirty = true;
+      }
       r.cls =
         `tl-clip tl-${kind}${c.chromaKey?.enabled ? " tl-chroma" : ""}${!m ? " missing" : ""}` +
         `${hf && hf.status !== "ready" && !live ? ` tl-hf-${hf.status === "pending" ? "rendering" : hf.status}` : ""}` +
@@ -1147,6 +1158,7 @@ export class TimelineView {
         if (r.label) r.label.replaceWith(label);
         else b.insertBefore(label, r.edgeR);
         r.label = label;
+        dirty = true;
       }
       r.hasSound = sound;
       r.speed = sp;
@@ -1155,7 +1167,6 @@ export class TimelineView {
       r.media = mk;
       r.linked = linked;
       r.len = len;
-      dirty = true;
     }
     const cls = `${r.cls}${isSel ? " sel" : ""}${selLinked ? " sel-linked" : ""}${tiny ? " tl-tiny" : ""}`;
     if (cls !== b.className) {
@@ -1791,7 +1802,7 @@ export class TimelineView {
   /** The selected clip's track becomes the active one when the selection changes. */
   private updateActiveTrack(p: Project): void {
     const s = this.store.selection;
-    const c = s?.kind === "clip" ? p.clips.find((c) => c.id === s.id) : undefined;
+    const c = s?.kind === "clip" ? clipIndex(p.clips).get(s.id) : undefined;
     const key = c ? `${c.id}@${c.track}` : "";
     if (c && key !== this.lastSelClip) this.activeTrack = c.track;
     this.lastSelClip = key;
