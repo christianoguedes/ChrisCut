@@ -340,7 +340,11 @@ export class LiveLayer {
         try {
           ctx.drawElementImage(inst.iframe, 0, 0, width, height);
           inst.sized = true;
-        } catch {
+        } catch (e) {
+          // Only a browser that does not take a size gives that up. Anything else (the page has
+          // no picture yet, right after a reload) is passing: this frame is skipped and asked
+          // again; drawing it unscaled would put it at the display scaling's size (80%, up-left).
+          if (!(e instanceof TypeError)) throw e;
           inst.sized = false;
         }
       }

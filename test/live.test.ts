@@ -230,6 +230,38 @@ describe("live animations in the preview", () => {
     await expect.poll(() => page.locator(".live-capture iframe").count()).toBe(0);
   });
 
+  it("a passing capture failure (no picture yet) is tried again, never drawn unscaled (wrong size and place)", async () => {
+    const p2 = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+    await p2.addInitScript(() => {
+      localStorage.setItem("chrisCut.chatOpen", "0");
+      // The first sized capture fails the way a page without a picture yet does.
+      const proto = CanvasRenderingContext2D.prototype as unknown as { drawElementImage: (...a: unknown[]) => unknown };
+      const real = proto.drawElementImage;
+      let failed = false;
+      const w = window as unknown as { sizedAfterFailure: number };
+      w.sizedAfterFailure = 0;
+      proto.drawElementImage = function (this: unknown, ...a: unknown[]) {
+        if (a.length >= 5) {
+          if (!failed) {
+            failed = true;
+            throw new DOMException("No cached paint record", "InvalidStateError");
+          }
+          w.sizedAfterFailure++;
+        }
+        return real.apply(this, a);
+      };
+    });
+    await p2.goto(srv.url);
+    await p2.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await p2.evaluate(() => window.chrisCut.seek(2.0));
+    await p2.evaluate(() => window.chrisCut.engine.ready());
+    await expect.poll(async () => near(await previewPixel(p2, 250, 450), MAGENTA, 12), { timeout: 10_000 }).toBe(true);
+    expect(near(await previewPixel(p2, 700, 450), MAGENTA, 60)).toBe(false);
+    // Still captured at the composition's size (without it, display scaling draws it at 80%, up and left).
+    expect(await p2.evaluate(() => (window as unknown as { sizedAfterFailure: number }).sizedAfterFailure)).toBeGreaterThan(0);
+    await p2.close();
+  });
+
   it("a browser without HTML-in-Canvas falls back to the rendered video, as before", async () => {
     const p2 = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     await p2.addInitScript(() => {
