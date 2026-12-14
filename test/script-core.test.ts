@@ -538,7 +538,7 @@ describe("suggestedCuts with every cut", () => {
   });
 });
 
-describe("a clip with no transcription insert id (added from the library, or a whole file kept by Sources)", () => {
+describe("a clip with no transcription insert id (a whole file added from the library, or kept by Sources)", () => {
   const plain = (): Project => {
     const p = base();
     delete p.clips[0].transcript;
@@ -574,10 +574,22 @@ describe("a clip with no transcription insert id (added from the library, or a w
     expect(words(buildScript(back, sources, scripts))).toEqual(TEXTS);
   });
 
-  it("a trim at the start shows the words it leaves out", () => {
-    const p = plain();
-    p.clips[0].in = 1.4;
-    expect(cut(buildScript(p, sources, scripts))).toEqual(["Olá", "pessoal"]);
+  it("the clip is marked once, and a clip that only uses part of a file does not list the rest", () => {
+    const p0 = plain();
+    const d = buildScript(p0, sources, scripts);
+    // Words in the middle: nothing to mark (the gap between the pieces shows anyway).
+    expect(deleteTokens(p0, sources, d, keysOf(d, "hoje")).clips.some((c) => c.transcript)).toBe(false);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "Olá"));
+    expect(p.clips.filter((c) => c.transcript)).toHaveLength(1);
+    const d2 = buildScript(p, sources, scripts);
+    expect(deleteTokens(p, sources, d2, keysOf(d2, "pessoal")).clips.filter((c) => c.transcript)).toHaveLength(1);
+    // A part of a file placed from the library: only what it plays.
+    const part = plain();
+    part.clips[0].in = 1.4;
+    part.clips[0].out = 3;
+    const dp = buildScript(part, sources, scripts);
+    expect(words(dp)).toEqual(["hoje", "vamos", "falar"]);
+    expect(cut(dp)).toEqual([]);
   });
 });
 

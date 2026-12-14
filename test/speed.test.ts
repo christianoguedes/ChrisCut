@@ -102,12 +102,15 @@ describe("clip speed: timeline and render plan", () => {
   it("the render retimes picture (setpts) and sound (atempo), reading the right piece", () => {
     const p = project([{ id: "a", asset: "v", track: "v1", start: 0, in: 2, out: 6, speed: 0.5 }]);
     const plan = buildRenderPlan(p, resolveTimeline(p, sources), { inputFor: () => "v.mp4", output: "o.mp4" });
-    expect(plan.filterGraph).toContain("setpts=(PTS-STARTPTS)/0.5");
-    expect(plan.filterGraph).toContain("atempo=0.5");
-    expect(plan.args.join(" ")).toMatch(/-ss 2 -t 4 -i v\.mp4/);
-    // A partial render 2–4 s on the timeline reads 1 s of file from 3 s.
+    // The file is opened 0.5 s early (the frame under `in` begins before it); the picture puts `in` at 0
+    // and is slowed (÷ 0.5); the sound skips the lead and is slowed too.
+    expect(plan.filterGraph).toContain("setpts=(PTS-0.5001/TB)/0.5,fps=30:start_time=0:round=up,trim=end_frame=240,");
+    expect(plan.filterGraph).toMatch(/\[0:a\]atrim=start=0\.5,asetpts=PTS-STARTPTS,[^\n]*atempo=0\.5/);
+    expect(plan.args.join(" ")).toMatch(/-ss 1\.5 -t 4\.5 -i v\.mp4/);
+    // A partial render 2–4 s on the timeline reads 1 s of file from 3 s (and the lead before it).
     const part = buildRenderPlan(p, resolveTimeline(p, sources), { inputFor: () => "v.mp4", output: "o.mp4", range: { start: 2, end: 4 } });
-    expect(part.args.join(" ")).toMatch(/-ss 3 -t 1 -i v\.mp4/);
+    expect(part.args.join(" ")).toMatch(/-ss 2\.5 -t 1\.5 -i v\.mp4/);
+    expect(part.filterGraph).toContain("setpts=(PTS-0.5001/TB)/0.5,fps=30:start_time=0:round=up,trim=end_frame=60,");
   });
 });
 

@@ -9,7 +9,8 @@
  *   token for every silence of PAUSE_MIN or more inside a clip.
  * - Words the edit does not play show struck through ("cut") where they
  *   were: between two clips of the same file whose source skips them, and
- *   before the first / after the last clip of the file. Edits
+ *   before the first / after the last clip of a transcription insert (or of a
+ *   file whose first or last words were deleted here). Edits
  *   made on the timeline (trims, cuts, deletes) show up here the same way.
  * - Deleting words cuts that part of the clip and pulls everything after it
  *   left (ripple, on every track); restoring puts it back; moving, copying
@@ -193,13 +194,16 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
   // The parts of a file not played anywhere are shown once, in source order, whatever the
   // timeline order (after a move the pieces are out of order): each gap goes after the clip
   // that plays up to its start; the opening before the clip that starts the file.
-  // Every speech clip shows its file's cut opening and tail, whether it came from a
-  // transcription insert or from the library: deleting the first or last sentence must
-  // leave it struck (to restore), not make it vanish from the text.
+  // The file's opening and tail show when one of its clips is marked with a transcription
+  // insert id (`clip.transcript`): an insert, or a clip whose first or last words were
+  // deleted by text (deleteTokens marks it). A clip that only uses part of a file, as placed
+  // from the library, does not list the whole rest of the file.
   const firstOf = new Map<string, Clip>();
+  const fromTranscript = new Set<string>();
   for (const c of clips) {
     const f = firstOf.get(c.asset);
     if (!f || c.in < f.in - EPS) firstOf.set(c.asset, c);
+    if (c.transcript) fromTranscript.add(c.asset);
   }
   /** The source gap after clip c (from its end to the next piece of the file), if c owns it. */
   const ofAsset = new Map<string, Clip[]>();
@@ -221,7 +225,7 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     }
     const next = same.filter((x) => x.in > e + EPS).sort((a, b) => a.in - b.in)[0];
     if (next) return [e, next.in];
-    return [e, scripts.get(c.asset)!.transcript.duration || Infinity];
+    return fromTranscript.has(c.asset) ? [e, scripts.get(c.asset)!.transcript.duration || Infinity] : null;
   };
 
   const cutTokens = (s: ScriptSource, anchor: Clip, side: "after" | "before", lo: number, hi: number): ScriptToken[] => {
@@ -258,8 +262,8 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     const out = srcEnd.get(c.id)!;
     const tokens: ScriptToken[] = [];
     const words = wordsIn(c.asset, s, c.in, out);
-    // The file's opening, cut (by a transcription insert, a trim or a deleted first sentence).
-    if (firstOf.get(c.asset) === c && c.in > EPS) tokens.push(...cutTokens(s, c, "before", 0, c.in));
+    // The file's opening, cut (by a transcription insert, or its first words deleted by text).
+    if (firstOf.get(c.asset) === c && fromTranscript.has(c.asset) && c.in > EPS) tokens.push(...cutTokens(s, c, "before", 0, c.in));
     const clamp = (x: number) => Math.min(c.start + len, Math.max(c.start, x));
     const pause = (id: string, from: number, to: number) => {
       // How long the silence lasts on the timeline (at the clip's speed).
@@ -490,10 +494,29 @@ export function cutSource(p: Project, sources: Sources, clipId: string, from: nu
 /** Deletes the played words (and pauses) among `keys`: cuts them out of the video, closing the gaps. */
 export function deleteTokens(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>): Project {
   const runs = selectionRuns(p, sources, doc, keys);
+  // Words deleted at the very start or end of a file's played part must stay in the text,
+  // struck, so they can be restored: the file's opening and tail show once one of its clips
+  // carries a transcription insert id, so a clip without one gets it (spec E1.3, section 7).
+  const edges = new Set<string>();
+  for (const r of runs) {
+    const same = p.clips.filter((x) => x.asset === r.clip.asset);
+    if (same.some((x) => x.transcript)) continue;
+    const lo = Math.min(...same.map((x) => x.in));
+    const hi = Math.max(...same.map((x) => x.in + srcLength(x, sources, p)));
+    if (r.from <= lo + EPS || r.to >= hi - EPS) edges.add(r.clip.asset);
+  }
   let next = p;
   // Last first: earlier positions do not move.
   for (const r of runs.reverse()) next = cutSource(next, sources, r.clip.id, r.from, r.to);
-  return next === p ? p : syncLinked(p, next);
+  if (next === p) return p;
+  if (edges.size) {
+    if (next.clips === p.clips) next = structuredClone(next);
+    for (const asset of edges) {
+      const keep = next.clips.find((c) => c.asset === asset);
+      if (keep) keep.transcript = nextId("tr", next.clips.map((c) => c.transcript ?? ""));
+    }
+  }
+  return syncLinked(p, next);
 }
 
 // ---------------------------------------------------------------- insert pieces
