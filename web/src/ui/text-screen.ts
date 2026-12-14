@@ -1174,7 +1174,7 @@ export class TextScreen {
     if (next === p) return;
     this.selected.clear();
     this.anchor = null;
-    this.store.apply(next);
+    if (!this.store.apply(next)) this.env.message(t("script.editFailed"), "error");
   }
 
   private deleteSel(): void {

@@ -455,3 +455,65 @@ describe("script panel", () => {
     expect(errors).toEqual([]);
   });
 });
+
+describe("deleting the first words of a clip with captions", () => {
+  it("selecting the first sentence and pressing Delete cuts it: struck through, the video shorter, the clip still at 0", async () => {
+    await page.locator('[data-act="text-captions"]').click();
+    await expect.poll(async () => (await project()).subtitles.items.filter((it) => it.clip === "c1").length).toBeGreaterThan(0);
+    // The end of the speech track (the music under it keeps the project's length).
+    const speechEnd = async () => Math.max(...(await project()).clips.filter((c) => c.track === "v1").map((c) => c.start + (c.out! - c.in)));
+    const end = await speechEnd();
+    const first = ["Olá", "pessoal", "hoje", "vamos", "falar"];
+    await select("Olá", "falar");
+    expect(await page.locator(".script-text .w.sel").allTextContents()).toEqual(first);
+    await page.keyboard.press("Delete");
+    await expect.poll(struck).toEqual(first);
+    expect(await played()).toEqual([...TEXTS.slice(5), "um", "dois", "três"]);
+    await expect.poll(speechEnd).toBeLessThan(end - 1);
+    const p = await project();
+    expect(p.clips.find((c) => c.id === "c1")!.start).toBe(0);
+    const ids = new Set(p.clips.map((c) => c.id));
+    expect(p.subtitles.items.length).toBeGreaterThan(0);
+    for (const it of p.subtitles.items) expect(ids.has(it.clip!)).toBe(true);
+    expect(p.subtitles.items.flatMap((it) => it.words ?? []).map((w) => w.text)).not.toContain("Olá");
+    // One undo brings the words back; another takes the captions away.
+    await page.keyboard.press("Control+z");
+    await expect.poll(struck).toEqual([]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await project()).subtitles.items.length).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it("an edit that cannot be applied changes nothing and says so (the store returns false, never throws)", async () => {
+    const before = await project();
+    // The store catches an exception of its own checks and returns false.
+    const applied = await page.evaluate(() => {
+      const st = window.chrisCut.store;
+      const p = structuredClone(st.project);
+      Object.defineProperty(p.subtitles, "items", { get: () => { throw new Error("broken"); } });
+      return st.apply(p);
+    });
+    expect(applied).toBe(false);
+    expect(await project()).toEqual(before);
+    // The Text screen tells the person when the store refuses an edit.
+    await page.evaluate(() => {
+      const st = window.chrisCut.store as unknown as { apply: (p: unknown) => boolean; realApply?: unknown };
+      st.realApply = st.apply;
+      st.apply = () => false;
+    });
+    await select("hoje", "vamos");
+    await page.keyboard.press("Delete");
+    await expect.poll(() => page.locator("#message .message-text").textContent()).toBe(t("script.editFailed"));
+    expect(await page.locator("#message").getAttribute("class")).toContain("error");
+    await page.evaluate(() => {
+      const st = window.chrisCut.store as unknown as { apply: unknown; realApply?: unknown };
+      st.apply = st.realApply;
+      delete st.realApply;
+    });
+    // The content is the same (the playhead moved to the words, that is all).
+    const after = await project();
+    expect({ ...after, editor: null }).toEqual({ ...before, editor: null });
+    expect(await struck()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+});

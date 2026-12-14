@@ -24,6 +24,7 @@ export default {
   "script.transcribe": { en: "Transcribe", pt: "Transcrever", es: "Transcribir", zh: "转写" },
   "script.howCut": { en: "cuts the selection out of the video.", pt: "corta a seleção do vídeo.", es: "corta la selección del video.", zh: "把选中部分从视频中剪掉。" },
   "script.dragBlock": { en: "{name}: drag to move this paragraph (and what plays over it)", pt: "{name}: arraste para mover este parágrafo (e o que toca sobre ele)", es: "{name}: arrastra para mover este párrafo (y lo que suena encima)", zh: "{name}：拖动以移动此段（及其上方播放的内容）" },
+  "script.editFailed": { en: "That edit could not be applied. Nothing was changed.", pt: "Não foi possível aplicar essa edição. Nada foi alterado.", es: "No se pudo aplicar esa edición. No se cambió nada.", zh: "无法应用此编辑。未做任何更改。" },
   "script.cantMove": { en: "Drop it outside the selection.", pt: "Solte fora da seleção.", es: "Suéltalo fuera de la selección.", zh: "请放到选区之外。" },
   "shortcuts.scriptDelete": { en: "Cut the selected words from the video (struck words: put them back)", pt: "Cortar do vídeo as palavras selecionadas (riscadas: devolver)", es: "Cortar del video las palabras seleccionadas (tachadas: devolverlas)", zh: "从视频中剪掉选中的词（划线的词：放回）" },
   "shortcuts.scriptClipboard": { en: "Copy / cut / paste words (pieces of the video)", pt: "Copiar / recortar / colar palavras (trechos do vídeo)", es: "Copiar / cortar / pegar palabras (trozos del video)", zh: "复制 / 剪切 / 粘贴词语（视频片段）" },

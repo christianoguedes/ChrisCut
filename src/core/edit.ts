@@ -805,9 +805,15 @@ export function syncLinked(before: Project, after: Project): Project {
     const bc = beforeClips.get(it.clip);
     const ac = after.clips.find((c) => c.id === it.clip);
     if (!bc || !ac || Math.abs(ac.start - bc.start) > eps) continue;
+    // Only a drag when the clip plays the same stretch: a head cut changes its `in`
+    // and moves its captions earlier, which is not a drag of the caption.
+    if (ac.in !== bc.in || ac.out !== bc.out || speedOf(ac, after.assets) !== speedOf(bc, before.assets)) continue;
+    const start = round(Math.max(0, ac.start + d));
+    // The clip cannot move (already at 0): nothing to follow, and no endless recursion.
+    if (start === ac.start) continue;
     const p = work();
     const clip = p.clips.find((c) => c.id === it.clip)!;
-    clip.start = round(Math.max(0, clip.start + d));
+    clip.start = start;
     for (const other of p.subtitles.items) {
       if (other.clip !== it.clip || other.id === it.id) continue;
       other.start = round(other.start + d);

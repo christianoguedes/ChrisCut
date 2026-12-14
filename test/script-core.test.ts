@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
+import { syncLinked } from "../src/core/edit.js";
 import {
   buildScript, captionsFromScript, copyTokens, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
   type ScriptDoc, type ScriptSources,
@@ -445,5 +446,33 @@ describe("the text, apart from the cut", () => {
     expect(s.map((x) => [x.cut.id, x.keys.length])).toEqual([["c1", 2]]);
     const p = deleteTokens(p0, sources, d, s[0].keys);
     expect(suggestedCuts(buildScript(p, sources, withAnalysis), withAnalysis)).toEqual([]);
+  });
+});
+
+describe("deleting the first words of a clip with linked captions", () => {
+  it("a clip at 0: the store's second syncLinked does not throw nor move the clip; the captions stay with it", () => {
+    const p0 = base();
+    p0.subtitles.style.fontSize = 40;
+    const before = captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+    expect(before.subtitles.items.length).toBeGreaterThan(0);
+    const d = buildScript(before, sources, scripts);
+    const result = deleteTokens(before, sources, d, keysOf(d, "Olá", "pessoal"));
+    // What EditorStore.apply does with the result.
+    let stored!: Project;
+    expect(() => (stored = syncLinked(before, result))).not.toThrow();
+    expect(stored).toEqual(result);
+    const c1 = stored.clips.find((c) => c.id === "c1")!;
+    expect(c1.start).toBe(0);
+    expect(c1.in).toBeGreaterThan(0.9);
+    expect(words(buildScript(stored, sources, scripts))).toEqual(TEXTS.slice(2));
+    // The first remaining caption starts with "hoje", at the clip's start plus its offset in the clip.
+    const first = stored.subtitles.items[0];
+    expect(first.words![0].text).toBe("hoje");
+    expect(first.words![0].start).toBeCloseTo(c1.start + (1.5 - c1.in), 6);
+    expect(first.start).toBeGreaterThanOrEqual(c1.start);
+    expect(first.start).toBeLessThanOrEqual(first.words![0].start);
+    const ids = new Set(stored.clips.map((c) => c.id));
+    for (const it of stored.subtitles.items) expect(ids.has(it.clip!)).toBe(true);
+    expect(() => parseProject(stored)).not.toThrow();
   });
 });

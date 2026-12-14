@@ -173,9 +173,16 @@ export class EditorStore {
 
   /** Commits a finished edit. Returns false (and keeps the old project) if it is invalid. */
   apply(next: Project): boolean {
-    // Captions linked to a clip follow it (move, trim, split, delete).
-    next = syncLinked(this.transientBase ?? this.project, next);
-    const valid = this.validate(next);
+    let valid: Project | null;
+    try {
+      // Captions linked to a clip follow it (move, trim, split, delete).
+      next = syncLinked(this.transientBase ?? this.project, next);
+      valid = this.validate(next);
+    } catch (e) {
+      // Never fail in silence: the caller tells the person; nothing was changed.
+      console.error("edit not applied:", e);
+      return false;
+    }
     if (!valid) return false;
     this.past.push(this.transientBase ?? this.project);
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
