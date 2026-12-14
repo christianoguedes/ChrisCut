@@ -60,7 +60,12 @@ body.texto {
 }
 body.texto > .panel.left, body.texto > .collapse, body.texto > .center, body.texto > .panel.right,
 body.texto > .panel.chatcol, body.texto > .chat-resize, body.texto > .tl-resize, body.texto > .timeline { display: none !important; }
-body.texto .jobs { right: 12px; }
+/* The Timeline's job cards: the screens show their own work where it happens (patterns 2 and 5), so the
+   background ones stay out of sight (a failure still shows, except a transcription's: its screen says it);
+   a render or export card goes to the bottom left, clear of the assistant column. */
+body.texto .jobs { top: auto; right: auto; left: 12px; bottom: 12px; }
+body.texto .jobs > .job[data-type="transcribe"],
+body.texto .jobs > .job:is([data-type="proxy"], [data-type="voice"], [data-type="speech"], [data-type="cutout"]):not(.error) { display: none; }
 
 /* The top bar in Text mode: no format, original-when-paused, Drive, export, settings, about or Render. */
 body.texto .bar > #aspect, body.texto .bar > .ib-toggle, body.texto .bar > .ib-sep, body.texto .bar > #driveImport,
@@ -150,6 +155,11 @@ body.tm-assist-off .tm-assist { display: none; }
 .tm-chat { flex: 1; min-height: 0; display: flex; margin: 0 -12px; }
 .tm-chat > .chat { flex: 1; min-width: 0; border-left: 0; border-top: 1px solid var(--line); }
 .tm-chat .chat-collapse { display: none !important; }
+/* 3.5: the column's own header and chips are the only ones; the chat keeps its history and new-chat
+   icons, and an empty conversation is empty (no lead text, credits note or example prompts). */
+.tm-chat .chat-head { padding-top: 4px; padding-bottom: 4px; border-bottom: 0; }
+.tm-chat .chat-head .chat-title, .tm-chat .chat-head .chat-screen-chip { display: none; }
+.tm-chat .chat-empty { display: none; }
 
 /* ---------- step bar (journey) or the editor's toolbars ---------- */
 .tm-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 24px; border-bottom: 1px solid var(--line); background: var(--bg); }

@@ -187,6 +187,15 @@ describe("Text mode: the shell", () => {
     expect(await page.locator(".tm-preview .tm-col-title").textContent()).toBe(t("textShell.preview"));
     expect(await visible(".tm-assist .tm-chat > .chat.docked")).toBe(true);
     expect(await page.locator(".tm-assist .tm-assist-title").textContent()).toBe(t("textShell.assistant"));
+    // 3.4: no caption bar over the preview; it moves with the stage (3.3) but stays hidden.
+    expect(await page.locator(".tm-preview #captionBar").count()).toBe(1);
+    expect(await visible("#captionBar")).toBe(false);
+    // 3.5: the column's header and chips are the only ones; the docked chat's empty conversation shows
+    // no second "Claude · Text" title, lead text, credits note or example prompts; the field stays.
+    await expect.poll(() => page.locator(".tm-chat .chat-empty").count()).toBe(1);
+    for (const sel of [".tm-chat .chat-empty", ".tm-chat .chat-title", ".tm-chat .chat-screen-chip", ".tm-chat .chat-cost"]) expect(await visible(sel), sel).toBe(false);
+    expect(await page.locator(".tm-chat .chat-example").filter({ visible: true }).count()).toBe(0);
+    expect(await visible(".tm-chat textarea")).toBe(true);
     // Only the play button of the transport, and the time as m:ss.
     for (const sel of ["#toStart", "#prevFrame", "#nextFrame", "#toEnd", "#help"]) expect(await visible(sel), sel).toBe(false);
     expect(await page.locator(".tm-time").textContent()).toBe("00:01");
@@ -529,6 +538,115 @@ describe("Text mode: the shell", () => {
     await closeTextMode(page);
   });
 
+  it("the keyboard works the screens: Enter and Space press the focused button (Space plays from the page), arrows move between a radio group's radios", async () => {
+    await page.evaluate(() => {
+      const w = window as unknown as Record<string, number>;
+      w.kBack = 0;
+      w.kNext = 0;
+      window.__tm().register({
+        id: "sources",
+        mount(host, ctx) {
+          host.append(Object.assign(document.createElement("h1"), { textContent: "Keys", className: "fake-keys" }));
+          ctx.setStep(1);
+          ctx.setFooter({ back: { label: "Back", onClick: () => w.kBack++ }, next: { step: "Cuts", what: "keys", onClick: () => w.kNext++ } });
+          return () => {};
+        },
+      });
+    });
+    const counts = () => page.evaluate(() => [(window as unknown as Record<string, number>).kBack, (window as unknown as Record<string, number>).kNext]);
+    const playing = () => page.evaluate(() => window.chrisCut.state().playing);
+    const pause = () => page.evaluate(() => window.chrisCut.engine.pause());
+    await openTextMode(page);
+    await page.evaluate(() => window.__tm().go("sources"));
+    await page.locator(".fake-keys").waitFor();
+    await page.evaluate(() => window.chrisCut.seek(1));
+    // Enter on the focused next button presses it (and nothing plays).
+    await page.locator("[data-act=journey-next]").focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(counts).toEqual([0, 1]);
+    expect(await playing()).toBe(false);
+    // Space on a button reached with Tab presses it, and does not play.
+    await page.locator("[data-act=journey-back]").focus();
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.act)).toBe("journey-next");
+    await page.keyboard.press(" ");
+    await expect.poll(counts).toEqual([0, 2]);
+    expect(await playing()).toBe(false);
+    // Space with the focus on the page plays and pauses.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press(" ");
+    await expect.poll(playing).toBe(true);
+    await page.keyboard.press(" ");
+    await expect.poll(playing).toBe(false);
+    // A button that only kept the focus after a mouse click: Space plays, it does not press it again.
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(counts).toEqual([1, 2]);
+    await page.keyboard.press(" ");
+    await expect.poll(playing).toBe(true);
+    await pause();
+    expect(await counts()).toEqual([1, 2]);
+
+    // S3's "what" radios: the arrows move the choice and the focus, and never step the video.
+    await page.evaluate(() => window.chrisCut.seek(1));
+    const at = await page.evaluate(() => window.chrisCut.state().time);
+    await page.evaluate(() => window.__tm().go("captions"));
+    const what = page.locator("[data-act=cap-what]");
+    await what.first().waitFor();
+    const checked = () => page.locator('[data-act=cap-what][aria-checked="true"]').getAttribute("data-what");
+    const focused = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.what ?? null);
+    expect(await checked()).toBe("all");
+    await page.locator('[data-act=cap-what][data-what="all"]').focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(checked).toBe("none");
+    expect(await focused()).toBe("none");
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(checked).toBe("all");
+    expect(await focused()).toBe("all");
+    expect(await page.evaluate(() => window.chrisCut.state().time)).toBe(at);
+    // S3 shows one font control: the panel's (no caption bar over the preview).
+    expect(await visible("#captionBar")).toBe(false);
+    expect(await page.locator("[data-act=cap-font]").filter({ visible: true }).count()).toBe(1);
+
+    // The editor's toolbar: Enter on "More actions" opens it (the text does not take the key).
+    await page.locator("[data-act=journey-skip]").click();
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    const more = page.locator("[data-act=text-more]");
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => more.getAttribute("aria-expanded")).toBe("true");
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => more.getAttribute("aria-expanded")).toBe("false");
+    await closeTextMode(page);
+    expect(errors).toEqual([]);
+  });
+
+  it("the Timeline's job cards: a transcription's stays out of Text mode (its screen shows it); a render's shows clear of the assistant column", async () => {
+    await openTextMode(page);
+    await page.evaluate(() => {
+      (window.chrisCut as unknown as { showJob(job: unknown): void }).showJob({ id: "kj-tr", type: "transcribe", label: "fala", status: "running", progress: 0.6, stage: "Analyzing", createdAt: Date.now() });
+      (window.chrisCut as unknown as { showJob(job: unknown): void }).showJob({ id: "kj-rd", type: "render", label: "render", status: "running", progress: 0.3, createdAt: Date.now() });
+    });
+    const tr = page.locator('#jobs .job[data-type="transcribe"]');
+    const rd = page.locator('#jobs .job[data-type="render"]');
+    expect(await tr.count()).toBe(1);
+    expect(await tr.isVisible()).toBe(false);
+    expect(await rd.isVisible()).toBe(true);
+    const card = (await rd.boundingBox())!;
+    const assist = await box(".tm-assist");
+    expect(card.x + card.width).toBeLessThanOrEqual(assist.x);
+    // Back in Timeline mode the transcription's card shows again.
+    await closeTextMode(page);
+    expect(await tr.isVisible()).toBe(true);
+    await page.mouse.move(5, 890);
+    await page.evaluate(() => {
+      (window.chrisCut as unknown as { showJob(job: unknown): void }).showJob({ id: "kj-tr", type: "transcribe", label: "fala", status: "canceled", progress: 0.6, createdAt: Date.now() });
+      (window.chrisCut as unknown as { showJob(job: unknown): void }).showJob({ id: "kj-rd", type: "render", label: "render", status: "canceled", progress: 0.3, createdAt: Date.now() });
+    });
+    await expect.poll(() => page.locator("#jobs .job").count(), { timeout: 10_000 }).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   it("E4: leaving shows what the journey added in this visit, over the preview", async () => {
     await openTextMode(page);
     await page.evaluate(() => Object.assign(window.__tm().journey.added, { cuts: 52, captions: 41, jumpZoom: true }));
@@ -588,6 +706,8 @@ describe("Text mode: the preview's own project and saves", () => {
     await expect.poll(() => page.locator("#overlay .subtitle").count(), { timeout: 15_000 }).toBeGreaterThan(0);
     await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(true);
     expect(await page.locator(".sub-box").getAttribute("data-tip")).toBe(t("textShell.captionHandlesTip"));
+    // No caption bar over the preview here either: the S3 panel styles the captions.
+    expect(await visible("#captionBar")).toBe(false);
     // …but the project has none, and none is saved.
     await saved();
     expect((await project()).subtitles.items).toEqual([]);
