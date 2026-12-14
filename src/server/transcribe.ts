@@ -180,9 +180,10 @@ export class Transcripts {
     return out;
   }
 
+  /** The job's label: the file name alone; the job list adds "Transcription:" (as for every other job type). */
   private label(assetId: string): string {
     const a = this.asset(assetId);
-    return t("main.jobTranscribe", { label: a.name ?? path.basename(a.path) });
+    return a.name ?? path.basename(a.path);
   }
 
   private checkMedia(assetId: string): MediaInfo {

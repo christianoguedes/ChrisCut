@@ -196,7 +196,9 @@ describe("transcription", () => {
     agent.script.push([{ text: "", structured: ANSWER }]);
     const r = await api<JobSummary>("POST", "/api/transcripts/bruto", {});
     expect(r.status).toBe(202);
-    expect(r.json).toMatchObject({ type: "transcribe", label: t("main.jobTranscribe", { label: "bruto.mp4" }), assetId: "bruto" });
+    // The bare file name: the job list adds the "Transcription:" prefix once.
+    expect(r.json).toMatchObject({ type: "transcribe", label: "bruto.mp4", assetId: "bruto" });
+    expect(r.json.label).not.toContain(t("main.jobTranscribe", { label: "" }).trim());
     expect((await api<JobSummary[]>("GET", "/api/jobs")).json.find((j) => j.id === r.json.id)?.assetId).toBe("bruto");
     const job = await waitJob(r.json.id);
     expect(job.status).toBe("done");
