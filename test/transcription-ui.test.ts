@@ -248,7 +248,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
   it("shows the words in place, with the analysis' suggested cuts underlined: accept all cuts them live", async () => {
     await closeTextMode(page);
     await page.locator('#leftTabs [data-tab="library"]').click();
-    expect(await libItem("bruto").locator(".meta").textContent()).toContain("transcrito");
+    expect(await libItem("bruto").locator(".meta").textContent()).toContain(t("library.transcribed"));
     await libItem("bruto").hover();
     await libItem("bruto").locator('[data-act="transcribe"]').click();
     await page.locator('.script-text .w[data-k^="c1:"]').first().waitFor();
