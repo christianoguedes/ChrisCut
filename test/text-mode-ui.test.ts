@@ -216,11 +216,11 @@ describe("Text mode: the shell", () => {
       expect(Math.round(preview.y)).toBe(Math.round(content.y));
       expect(Math.round(assist.y)).toBe(Math.round(content.y));
       expect(content.width).toBeGreaterThanOrEqual(520);
-      // The columns run down to the bottom rows (here only the compact timeline, empty until it is built).
+      // The columns run down to the bottom rows (here only the compact timeline).
       const tl = await box(".tm-tl");
       expect(Math.round(content.y + content.height)).toBe(Math.round(tl.y));
       expect(Math.round(tl.y + tl.height)).toBe(800);
-      expect(Math.round(tl.height)).toBe(0);
+      expect(tl.height).toBeGreaterThan(0);
       // The top bar fits: the Finish button is inside the window.
       const finish = await box("[data-act=text-finish]");
       expect(finish.x + finish.width).toBeLessThanOrEqual(width);
