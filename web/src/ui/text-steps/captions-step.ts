@@ -1,14 +1,169 @@
 /**
  * S3 Captions: what and how (docs/TEXT-JOURNEY.md, section 5). Package P10.
  *
- * Scaffold: shows nothing and is not registered yet. To make it live, build `mount`
- * and add `registerTextScreen(captionsScreen);` here (main.ts already imports this module).
+ * The caption style panel of S3.1 to S3.4 (`captionStylePanel`, wired to the store by
+ * `captionStyleView`) under the title and the Everything / Key words only (AI) / No
+ * captions control, with the journey footer. The look starts from the last one used
+ * (D2) when the project has no captions yet. Next creates the captions for every
+ * speech clip in one undo step (key words: after the AI chose them, row by row).
  */
-import type { TextScreenModule } from "../text-mode.js";
+import type { JourneyState } from "../../../../src/core/text-journey.js";
+import { t } from "../../../../src/i18n/index.js";
+import { applyKeywordCaptions, captionStyleView, fmtCaptionTime, fullCaptions, mediaSources, runKeywords, startCaptionLook, type KeywordRun } from "../caption-lines.js";
+import { h } from "../dom.js";
+import { registerTextScreen, type FooterSpec, type TextCtx, type TextScreenModule } from "../text-mode.js";
 
-export const captionsScreen: TextScreenModule = {
-  id: "captions",
-  mount() {
-    return () => {};
-  },
-};
+/** What the captions show (S3 header). */
+export type CaptionWhat = "all" | "keywords" | "none";
+
+/** The choice of this journey (in memory, like the rest of the journey: not in the project). */
+const whatOf = new WeakMap<JourneyState, CaptionWhat>();
+/** The starting look (D2) was applied in this journey. */
+const lookStarted = new WeakSet<JourneyState>();
+
+const WHATS: { id: CaptionWhat; label: () => string; tip: () => string }[] = [
+  { id: "all", label: () => t("textCaptions.all"), tip: () => t("textCaptions.allTip") },
+  { id: "keywords", label: () => t("textCaptions.keywords"), tip: () => t("textCaptions.keywordsTip") },
+  { id: "none", label: () => t("textCaptions.none"), tip: () => t("textCaptions.noneTip") },
+];
+
+/** Captions added by the journey in this visit (the E4 toast). */
+function countNew(before: { id?: string }[], after: { id?: string }[]): number {
+  const had = new Set(before.map((x) => x.id).filter(Boolean));
+  return after.filter((x) => !x.id || !had.has(x.id)).length;
+}
+
+function mount(host: HTMLElement, ctx: TextCtx): () => void {
+  const store = ctx.store;
+  const journey = ctx.journey;
+  let what: CaptionWhat = whatOf.get(journey) ?? "all";
+  let run: KeywordRun | null = null;
+
+  // D2: the look starts from the last one used, else the default style (once per journey, only without captions).
+  if (!lookStarted.has(journey)) {
+    lookStarted.add(journey);
+    startCaptionLook(store, (m) => ctx.message(m, "error"));
+  }
+
+  ctx.setStep(3);
+  ctx.setChips(
+    [
+      { title: t("textCaptions.chipReels"), prompt: t("textCaptions.chipReelsPrompt") },
+      { title: t("textCaptions.chipAnimation"), prompt: t("textCaptions.chipAnimationPrompt") },
+      { title: t("textCaptions.chipNumbers"), prompt: t("textCaptions.chipNumbersPrompt") },
+    ],
+    "captions",
+  );
+  ctx.timeline.setRows(["words", "speech", "captions"]);
+
+  const seg = h("div", { class: "s3-what", role: "radiogroup", "aria-label": t("textCaptions.what") });
+  const head = h("div", { class: "s3-head" }, h("h1", { class: "s3-title" }, t("textCaptions.title")), seg);
+  const busy = h("div", { class: "s3-busy", hidden: true });
+  const rowsHost = h("div", { class: "s3-rows", role: "list", hidden: true });
+  const style = captionStyleView(store, ctx);
+  const body = h("div", { class: "s3-body" }, style.el);
+  host.append(h("div", { class: "s3" }, head, busy, rowsHost, body));
+
+  const paint = () => {
+    seg.replaceChildren(
+      ...WHATS.map((w) => {
+        const on = w.id === what;
+        const b = h("button", { type: "button", role: "radio", class: `s3-what-btn${on ? " on" : ""}`, "aria-checked": String(on), "data-act": "cap-what", "data-what": w.id, "data-tip": w.tip(), disabled: !!run }, w.label());
+        b.onclick = () => {
+          if (run || what === w.id) return;
+          what = w.id;
+          whatOf.set(journey, what);
+          paint();
+        };
+        return b;
+      }),
+    );
+    // "No captions": the rest of the screen is dimmed.
+    body.classList.toggle("dim", what === "none");
+    body.inert = what === "none" || !!run;
+    footer();
+  };
+
+  const footer = () => {
+    const f: FooterSpec = {
+      back: {
+        label: t("textShell.back"),
+        onClick: () => {
+          run?.cancel();
+          ctx.go(journey.level !== "manual" ? "review" : "cuts");
+        },
+      },
+      secondary: { label: t("textCaptions.createAndFinish"), icon: "check", onClick: () => create(() => ctx.finish()) },
+      next: { step: t("textCaptions.editor"), what: what === "none" ? t("textCaptions.noCaptions") : t("textCaptions.creates"), busy: !!run, onClick: () => create(() => ctx.go("editor")) },
+    };
+    ctx.setFooter(f);
+  };
+
+  /** Next (or "Create captions and go to the timeline"): the captions in one undo step, then `then`. */
+  const create = (then: () => void) => {
+    if (run) return;
+    if (what === "none") return then();
+    const p = store.project;
+    const sources = mediaSources(store);
+    if (what === "all") {
+      const next = fullCaptions(p, sources, ctx.doc());
+      if (next !== p && store.apply(next)) journey.added.captions += countNew(p.subtitles.items, store.project.subtitles.items);
+      return then();
+    }
+    // Key words: the phrases full captions would make, each with a spinner until the AI read it.
+    const preview = fullCaptions(p, sources, ctx.doc());
+    const rows = (preview === p ? [] : preview.subtitles.items).map((it) =>
+      h("div", { class: "s3-row", role: "listitem" }, h("span", { class: "s3-row-time" }, fmtCaptionTime(it.start)), h("span", { class: "s3-row-text" }, it.text)),
+    );
+    rowsHost.replaceChildren(...rows);
+    const stop = () => {
+      run = null;
+      rowsHost.hidden = true;
+      rowsHost.replaceChildren();
+      body.hidden = false;
+      ctx.setStep(3);
+      paint();
+    };
+    rowsHost.hidden = false;
+    body.hidden = true;
+    run = runKeywords({
+      ctx,
+      rows,
+      header: busy,
+      onProgress: (f) => ctx.setStep(3, `${Math.round(f * 100)}%`),
+      onWords: (words) => {
+        const before = store.project;
+        const ok = applyKeywordCaptions(store, ctx.doc(), words);
+        stop();
+        if (ok) journey.added.captions += countNew(before.subtitles.items, store.project.subtitles.items);
+        then();
+      },
+      onCancel: stop,
+      // Failed: the reason with Try again and the way forward stays above the panel.
+      onFail: stop,
+      onRetry: () => create(then),
+      // Without the AI: back to "Everything" on this screen.
+      forward: {
+        label: t("textCaptions.backToFull"),
+        icon: "caption",
+        act: "capl-full",
+        onClick: () => {
+          what = "all";
+          whatOf.set(journey, what);
+          paint();
+        },
+      },
+    });
+    paint();
+  };
+
+  paint();
+  return () => {
+    run?.cancel();
+    style.destroy();
+  };
+}
+
+export const captionsScreen: TextScreenModule = { id: "captions", mount };
+
+registerTextScreen(captionsScreen);
