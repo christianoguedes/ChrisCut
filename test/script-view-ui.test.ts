@@ -283,7 +283,29 @@ describe("ScriptView", () => {
     await page.evaluate(() => window.view.setPlayhead("c1:3"));
     expect(await page.locator(".sv-w.now").count()).toBe(1);
     expect(await w(key("c1", 3)).evaluate((e) => e.classList.contains("now"))).toBe(true);
-    expect(await w(key("c1", 3)).evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(200, 98, 46)"); // --accent
+    // W16 (spec 9.2): the editor's blue, the very colour of the editor's played word (it was --accent before the designer's answer).
+    expect(await w(key("c1", 3)).evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(59, 111, 224)");
+    const editor = await page.evaluate(() => {
+      const box = document.createElement("div");
+      box.className = "script-text";
+      box.innerHTML = '<span class="w now">x</span>';
+      document.body.append(box);
+      const c = getComputedStyle(box.firstElementChild!);
+      const out = { bg: c.backgroundColor, fg: c.color };
+      box.remove();
+      return out;
+    });
+    expect(await w(key("c1", 3)).evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, fg: getComputedStyle(e).color }))).toEqual(editor);
+    // --accent stays for the cursor and the playhead: not the played word.
+    const accent = await page.evaluate(() => {
+      const el = document.createElement("i");
+      el.style.background = "var(--accent)";
+      document.body.append(el);
+      const c = getComputedStyle(el).backgroundColor;
+      el.remove();
+      return c;
+    });
+    expect(editor.bg).not.toBe(accent);
     await page.evaluate(() => window.view.setPlayhead("c2:0"));
     expect(await page.locator(".sv-w.now").count()).toBe(1);
     expect(await w(key("c2", 0)).evaluate((e) => e.classList.contains("now"))).toBe(true);

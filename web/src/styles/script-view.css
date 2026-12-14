@@ -1,6 +1,7 @@
 /* Text mode: ScriptView, the read-only text of a script doc (6.5). Package P7. */
 
-.sv { display: flex; flex-direction: column; gap: 22px; color: var(--text); }
+/* The played word: the editor's blue (`.script-text .w.now` in style.css; W16). --accent is for the cursor and the playhead. */
+.sv { --sv-now: #3b6fe0; display: flex; flex-direction: column; gap: 22px; color: var(--text); }
 .sv-para { display: flex; flex-direction: column; gap: 10px; }
 .sv-file { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
 .sv-file .ii { display: inline-flex; flex: none; }
@@ -23,12 +24,12 @@
 }
 .sv-w.sv-pause .ii { display: inline-flex; }
 .sv-w.sv-pause.cut { text-decoration: line-through; }
-.sv-w.now, .sv-w.now:hover { background: var(--accent); color: var(--text); }
+.sv-w.now, .sv-w.now:hover { background: var(--sv-now); color: #fff; }
 .sv-w.sel, .sv-w.sel:hover { background: color-mix(in srgb, var(--video) 55%, transparent); color: var(--text); }
 
 /* marks: one element per marked stretch, in the colour --mk (the kind's colour, 3.8) */
 .sv-mark { --mk: var(--accent); border-radius: 3px; padding: 1px 3px; }
-.sv-mark .sv-w:hover { background: transparent; }
+.sv-mark .sv-w:not(.now):hover { background: transparent; }
 .sv-mark[data-mark] { cursor: pointer; }
 .sv-mark.cur { outline: 2px solid var(--text); outline-offset: 1px; }
 
