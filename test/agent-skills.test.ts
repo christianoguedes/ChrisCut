@@ -13,6 +13,7 @@ import { REMOTION_VERSION } from "../src/core/remotion-kit-lock.js";
 import { AgentSkills, BUILTIN_SKILLS, frontMatter, hyperframesSkillsDir, installSkills, RAW_GITHUB, SkillError } from "../src/server/agent-skills.js";
 import { RemotionKit } from "../src/server/remotion-kit.js";
 import { engineBlocks } from "../src/server/chat.js";
+import { JUMP_ZOOM, PAUSE_CUT_DEFAULT } from "../src/core/text-journey.js";
 import { t } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
 
@@ -82,6 +83,25 @@ describe("Agent Skills", () => {
     const sk = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: false, remotion: false }) });
     expect((await sk.list()).map((s) => s.name)).toContain("chriscut-subtitles");
     expect((await sk.read("chriscut-subtitles", "references/style.md")).text).toContain("highlightColor");
+  });
+
+  it("the subtitles skill teaches the Text workspace: the five cut levels, summarising to a length, key words, saved styles, the shadow colour and jump zoom", async () => {
+    const md = await readFile(path.join(BUILTIN_SKILLS, "chriscut-subtitles", "SKILL.md"), "utf8");
+    // The five levels and the reasons each adds (docs/TEXT-JOURNEY.md, 3.8).
+    for (const s of ["## Cut levels", "| Manual |", "| Light |", "| Standard |", "| Tight |", "| Summary |", "`pausa`, `hesitacao`, `som`", "+ `repeticao`, `erro`", "+ `fora`"]) expect(md).toContain(s);
+    // The pause cut is the editor's default (PAUSE_CUT_DEFAULT) unless the person asks for another.
+    expect(md).toContain(`${PAUSE_CUT_DEFAULT} s`);
+    expect(md).toContain("PAUSE_CUT_DEFAULT");
+    // "Summarise to a target length": wanted length → get_script → choose → show the plan → cut_script_ranges.
+    const summary = md.slice(md.indexOf("## Summarise to a target length"));
+    expect(md.indexOf("## Summarise to a target length")).toBeGreaterThan(0);
+    const order = ["Wanted length", "`get_script`", "Choose what to remove", "Show the plan", "`cut_script_ranges`"].map((s) => summary.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(md).toContain("## Ask before you cut");
+    for (const s of ["### Key-word captions", '`subtitles.style.lines = "word"`', "0.6 s", "Saved styles", "last look", "`shadowColor`", "## Hide the jumps", "autoZoom", String(JUMP_ZOOM), "<name>.<lang>.srt"]) expect(md).toContain(s);
+    // Nothing about the old floating window.
+    expect(md).not.toMatch(/floating|window/i);
   });
 
   it("HyperFrames: the official skills come inside the CLI package (its version), ChrisCut's adapts them, and links between them work", async () => {
