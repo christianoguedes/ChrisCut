@@ -19,7 +19,7 @@
  */
 import { isAnimationAsset, type Clip, type Project, type SubtitleItem, type SubtitleStyle } from "../schema/project.js";
 import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
-import { nextId, snapFrame } from "./edit.js";
+import { idMaker, nextId, snapFrame } from "./edit.js";
 import { t } from "../i18n/index.js";
 
 /** One token of the verbatim transcript. */
@@ -410,7 +410,7 @@ export function insertTranscribed(
       words.push(cw);
     }
     next.subtitles.items = next.subtitles.items.filter((it) => !(it.start < spanEnd - 1e-6 && it.end > at + 1e-6));
-    const ids = next.subtitles.items.map((it) => it.id ?? "");
+    const freshId = idMaker("s", next.subtitles.items.map((it) => it.id ?? ""));
     const items: SubtitleItem[] = [];
     perPiece.forEach((words, pi) => {
       const pc = pieces[pi];
@@ -425,8 +425,7 @@ export function insertTranscribed(
         const lastEnd = g[g.length - 1].end;
         const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : pieceEnd;
         const end = Math.min(pieceEnd, Math.max(lastEnd, Math.min(lastEnd + CAPTION_HOLD, nextStart)));
-        const id = nextId("s", ids);
-        ids.push(id);
+        const id = freshId();
         items.push({
           id,
           start: g[0].start,

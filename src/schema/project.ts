@@ -324,7 +324,11 @@ export const ClipSchema = z
     role: z.enum(["tarja"]).optional(),
     /**
      * Id of the transcription insert this clip came from (every piece of one
-     * cut video shares it): "Edit transcript" replaces them all.
+     * cut video shares it): "Edit transcript" replaces them all. The Text
+     * screen shows a marked file's opening and tail (the words no clip plays)
+     * struck. Deleting by text the first or last words of a file whose clips
+     * played all of its words also sets it (deleteTokens), so they stay struck;
+     * a clip playing only part of its file is not marked.
      */
     transcript: id.optional(),
     /**

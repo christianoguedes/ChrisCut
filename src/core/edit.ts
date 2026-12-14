@@ -46,6 +46,23 @@ export function nextId(prefix: string, taken: Iterable<string>): string {
   for (let i = 1; ; i++) if (!set.has(`${prefix}${i}`)) return `${prefix}${i}`;
 }
 
+/**
+ * Hands out the same ids as calling nextId again and again (the lowest free
+ * `<prefix>N`, in order), each counted as taken, without building the set each
+ * time: for loops that make many (one caption per phrase of a long video).
+ */
+export function idMaker(prefix: string, taken: Iterable<string>): () => string {
+  const set = new Set(taken);
+  let i = 0;
+  return () => {
+    do i++;
+    while (set.has(`${prefix}${i}`));
+    const id = `${prefix}${i}`;
+    set.add(id);
+    return id;
+  };
+}
+
 /** Effective playback speed of a clip: its own for video/audio, 1 for images and animations. */
 export function speedOf(c: Clip, assets: Asset[]): number {
   return speedApplies(assets.find((a) => a.id === c.asset)?.type) ? clipSpeed(c) : 1;
