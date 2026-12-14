@@ -10,6 +10,7 @@ Every field applies to all captions (items may override only `x`/`y`). Edit with
 | `bold`, `italic` | boolean | true, false | |
 | `uppercase` | boolean | false | Capitals on screen; the text itself stays as typed. |
 | `shadow` | boolean, optional | unset (animated: on, static: off) | Drop shadow under the text (not drawn with a box). |
+| `shadowColor` | `#RRGGBB`, optional | unset (black, `#000000`) | Colour of the shadow, in the render and the preview. Only drawn when the shadow is. |
 | `color` | `#RRGGBB` | `#FFFFFF` | Text color. |
 | `outlineColor` | `#RRGGBB` | `#000000` (new projects `#0D2428`) | |
 | `outlineWidth` | px ≥ 0 | 4 | 0 = no outline. |
