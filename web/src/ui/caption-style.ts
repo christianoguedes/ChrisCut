@@ -389,12 +389,7 @@ function animationSample(id: SubtitleStyle["animation"], st: SubtitleStyle): HTM
  * The animations as cards, each showing how it moves the spoken word; the
  * project's ✦ animation made by the AI, and "+ ask the AI" for a new one.
  */
-export function captionAnimationCards(
-  st: SubtitleStyle,
-  change: Change,
-  done?: () => void,
-  o: { hover?: (id: SubtitleStyle["animation"] | null) => void; plusAsk?: boolean } = {},
-): HTMLElement {
+export function captionAnimationCards(st: SubtitleStyle, change: Change, o: { hover?: (id: SubtitleStyle["animation"] | null) => void } = {}): HTMLElement {
   const card = (a: { id: SubtitleStyle["animation"]; label: string; hint: string }) =>
     h(
       "button",
@@ -409,7 +404,6 @@ export function captionAnimationCards(
         onmouseleave: o.hover ? () => o.hover?.(null) : undefined,
         onclick: () => {
           if (st.animation !== a.id) change({ animation: a.id });
-          done?.();
         },
       },
       h("span", { class: "cs-anim-name" }, a.label),
@@ -422,26 +416,21 @@ export function captionAnimationCards(
       class: "cs-anim-card ask",
       "data-anim": "ask",
       "data-tip": t("captionCustom.askNew"),
-      onclick: () => {
-        done?.();
-        askNewCaptionAnimation();
-      },
+      onclick: () => askNewCaptionAnimation(),
     },
-    ...(o.plusAsk
-      ? [inlineIcon("plus", 16), h("span", { class: "cs-anim-name" }, t("captionCustom.askNew"))]
-      : [h("span", { class: "cs-anim-name" }, "✦"), h("span", { class: "cs-anim-txt" }, `＋ ${t("captionCustom.askNew")}`)]),
+    inlineIcon("plus", 16),
+    h("span", { class: "cs-anim-name" }, t("captionCustom.askNew")),
   );
   return h("div", { class: "cs-anim-cards", role: "listbox" }, ...captionAnimationChoices(st).map(card), ask);
 }
 
 /** One line / two lines / only the spoken word, as cards with a small vertical screen showing each. */
-export function captionLineCards(st: SubtitleStyle, change: Change, o: { panel?: boolean } = {}): HTMLElement {
+export function captionLineCards(st: SubtitleStyle, change: Change): HTMLElement {
   const words = t("captionBar.sample").split(" ");
   const modes = [
     { id: "one", label: t("captionBar.oneLine"), tip: t("captionStyle.lineOne"), lines: [words.join(" ")] },
     { id: "two", label: t("captionBar.twoLines"), tip: t("captionStyle.lineTwo"), lines: [words.slice(0, 2).join(" "), words.slice(2).join(" ") || words.join(" ")] },
-    // The style panel (S3.2) names it "Word by word".
-    { id: "word", label: o.panel ? t("captionStyle.wordByWord") : t("captionBar.word"), tip: t("captionStyle.lineWord"), lines: [words[Math.min(1, words.length - 1)]] },
+    { id: "word", label: t("captionStyle.wordByWord"), tip: t("captionStyle.lineWord"), lines: [words[Math.min(1, words.length - 1)]] },
   ] as const;
   return h(
     "div",
@@ -451,36 +440,28 @@ export function captionLineCards(st: SubtitleStyle, change: Change, o: { panel?:
         "button",
         { type: "button", class: `cs-line-card${st.lines === m.id ? " on" : ""}`, "data-lines": m.id, "data-tip": m.tip, "aria-pressed": st.lines === m.id ? "true" : "false", onclick: () => change({ lines: m.id }) },
         h("span", { class: `cs-phone${m.id === "word" ? " big" : ""}` }, ...m.lines.map((l) => h("span", {}, l))),
-        h("span", { class: "cs-anim-name" }, m.label, o.panel && st.lines === m.id ? inlineIcon("check", 14) : null),
+        h("span", { class: "cs-anim-name" }, m.label, st.lines === m.id ? inlineIcon("check", 14) : null),
       ),
     ),
   );
 }
 
-/** The text panel: weight, italic and capitals, color, outline (color and px), shadow, letter spacing, box. */
-export function captionTextPanel(st: SubtitleStyle, change: Change, spacing: HTMLElement): HTMLElement {
-  const weight = h(
-    "span",
-    { class: "seg cs-weight" },
-    h("button", { type: "button", class: `sm${!st.bold ? " on" : ""}`, "data-weight": "regular", onclick: () => change({ bold: false }) }, t("captionBar.regular")),
-    h("button", { type: "button", class: `sm${st.bold ? " on" : ""}`, "data-weight": "bold", style: { fontWeight: "800" }, onclick: () => change({ bold: true }) }, t("captionBar.extraBold")),
-  );
-  const row = (label: string, ...els: (HTMLElement | null)[]) => h("div", { class: "cs-prow" }, h("span", {}, label), h("span", { class: "cs-row" }, ...els));
-  return h(
-    "div",
-    { class: "cs-text-panel" },
-    h("div", { class: "cs-ph" }, t("captionStyle.text")),
-    weight,
-    (() => {
-      const toggles = captionTextToggles(st, change);
-      toggles.querySelector('[data-toggle="bold"]')?.remove();
-      return toggles;
-    })(),
-    row(t("captionStyle.color"), colorWell(st.color, (v) => change({ color: v }), t("captionStyle.color"))),
-    row(t("captionStyle.outline"), colorWell(st.outlineColor, (v) => change({ outlineColor: v }), t("captionStyle.outline")), outlineScrub(st, change)),
-    row(t("captionBar.spacing"), spacing),
-    row(t("captionBar.box"), captionBoxControls(st, change)),
-  );
+/** The weight: Regular or Extra bold (`bold`), a segmented control. */
+function captionWeightControl(st: SubtitleStyle, change: Change): HTMLElement {
+  const btn = (bold: boolean) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: `sm${st.bold === bold ? " on" : ""}`,
+        "data-weight": bold ? "bold" : "regular",
+        "aria-pressed": st.bold === bold ? "true" : "false",
+        style: bold ? { fontWeight: "800" } : undefined,
+        onclick: () => st.bold === bold || change({ bold }),
+      },
+      bold ? t("captionBar.extraBold") : t("captionBar.regular"),
+    );
+  return h("span", { class: "seg cs-weight", role: "group", "data-act": "cap-weight", "aria-label": t("captionStyle.weight") }, btn(false), btn(true));
 }
 
 // ---------------------------------------------------------------------------
@@ -785,7 +766,7 @@ function linesSection(st: SubtitleStyle, change: Change): HTMLElement {
             }),
           ),
         );
-  return h("section", { class: "csp-sec", "data-sec": "lines" }, head(t("captionStyle.linesHead"), words), captionLineCards(st, change, { panel: true }));
+  return h("section", { class: "csp-sec", "data-sec": "lines" }, head(t("captionStyle.linesHead"), words), captionLineCards(st, change));
 }
 
 /** S3.3 ANIMATION: one card per animation (hover plays it), the project's AI one, and "Ask the AI". */
@@ -796,12 +777,12 @@ function animationSection(st: SubtitleStyle, change: Change, o: CaptionPanelOpti
     "section",
     { class: "csp-sec", "data-sec": "animation" },
     head(t("captionStyle.animation"), ...(custom ? [customStateMark(), askCaptionAdjustButton(st)] : [])),
-    captionAnimationCards(st, change, undefined, { hover: o.previewAnimation, plusAsk: true }),
+    captionAnimationCards(st, change, { hover: o.previewAnimation }),
     extra.length ? h("div", { class: "cs-params csp-params" }, ...extra) : null,
   );
 }
 
-/** S3.4 TEXT: the font menu on the left; size, spacing, colors and the four switches on the right. */
+/** S3.4 TEXT: the font menu and the weight on the left; size, spacing, colors and the four switches on the right. */
 function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions): HTMLElement {
   const { width, height } = o.frame;
   const field = (label: string, el: HTMLElement, cls = "") => h("div", { class: `csp-field${cls ? ` ${cls}` : ""}` }, h("span", { class: "csp-flabel" }, label), el);
@@ -815,7 +796,9 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
     h("span", { class: "csp-font-name", style: { fontFamily: `"${st.fontFamily}", sans-serif` } }, st.fontFamily),
     inlineIcon("chevronDown", 14),
   );
-  const fontCol = h("div", { class: "csp-fontcol" }, field(t("captionStyle.font"), fontBtn));
+  // The menu opens right under the font field (over the weight under it).
+  const fontAt = h("div", { style: { position: "relative" } }, field(t("captionStyle.font"), fontBtn));
+  const fontCol = h("div", { class: "csp-fontcol" }, fontAt, field(t("captionStyle.weight"), captionWeightControl(st, change)));
   let menu: HTMLElement | null = null;
   const closeFont = () => {
     menu?.remove();
@@ -851,7 +834,7 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
         { sample: o.sample?.() || t("captionBar.sample"), preview: o.previewFont },
       ),
     );
-    fontCol.append(menu);
+    fontAt.append(menu);
     fontBtn.setAttribute("aria-expanded", "true");
     fontBtn.classList.add("open");
     document.addEventListener("mousedown", away, true);

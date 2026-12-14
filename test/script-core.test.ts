@@ -450,6 +450,40 @@ describe("the text, apart from the cut", () => {
   });
 });
 
+describe("captions from the text on a long video", () => {
+  it("makes thousands of captions quickly, with the lowest free ids in order", () => {
+    const n = 40000;
+    const texts = Array.from({ length: n }, (_, i) => `w${i}`);
+    const long: Transcript = {
+      assetId: "fala",
+      language: "pt",
+      duration: n * 0.5 + 1,
+      model: "test",
+      createdAt: "2026-01-01",
+      words: texts.map((text, i) => ({ id: i, text, start: 0.5 + i * 0.5, end: 0.9 + i * 0.5, type: "word" as const })),
+    };
+    const sc: ScriptSources = new Map([["fala", { transcript: long, analysis: null }]]);
+    const src = new Map(sources);
+    src.set("fala", { kind: "video", duration: long.duration, width: 1080, height: 1920, hasAudio: true });
+    const p0 = base();
+    p0.clips[0].out = long.duration;
+    p0.clips = p0.clips.filter((c) => c.id === "c1");
+    p0.subtitles.style.fontSize = 40;
+    // An id already taken past the clip's end stays, and is skipped.
+    p0.subtitles.items.push({ id: "s2", start: long.duration + 10, end: long.duration + 11, text: "depois" });
+    const d = buildScript(p0, src, sc);
+    const t0 = performance.now();
+    const items = captionsFromScript(p0, src, d).subtitles.items;
+    expect(performance.now() - t0).toBeLessThan(4000);
+    const made = items.filter((it) => it.clip === "c1");
+    expect(made.length).toBeGreaterThan(n / 6);
+    expect(made.flatMap((it) => it.words!.map((w) => w.text))).toEqual(texts);
+    const want = Array.from({ length: made.length + 1 }, (_, i) => `s${i + 1}`).filter((id) => id !== "s2");
+    expect(made.map((it) => it.id)).toEqual(want);
+    expect(new Set(items.map((it) => it.id)).size).toBe(items.length);
+  });
+});
+
 describe("deleting the first words of a clip with linked captions", () => {
   it("a clip at 0: the store's second syncLinked does not throw nor move the clip; the captions stay with it", () => {
     const p0 = base();
@@ -590,6 +624,48 @@ describe("a clip with no transcription insert id (a whole file added from the li
     const dp = buildScript(part, sources, scripts);
     expect(words(dp)).toEqual(["hoje", "vamos", "falar"]);
     expect(cut(dp)).toEqual([]);
+  });
+
+  it("deleting the first or last word of a clip that plays part of a file does not list the rest of the file as cut", () => {
+    const part = plain();
+    part.clips[0].in = 1.4;
+    part.clips[0].out = 3;
+    const d = buildScript(part, sources, scripts);
+    for (const [gone, left] of [["hoje", ["vamos", "falar"]], ["falar", ["hoje", "vamos"]]] as const) {
+      const p = deleteTokens(part, sources, d, keysOf(d, gone));
+      expect(lengthOf(p.clips[0], sources, p.assets)).toBeLessThan(lengthOf(part.clips[0], sources, part.assets) - 0.3);
+      // Not marked: the words the clip never played stay out of the text.
+      expect(p.clips.some((c) => c.transcript)).toBe(false);
+      const d2 = buildScript(p, sources, scripts);
+      expect(words(d2)).toEqual(left);
+      expect(cut(d2)).toEqual([]);
+    }
+    // A whole file with its leading silence trimmed still plays every word: marked, only the deleted word struck.
+    const trimmed = plain();
+    trimmed.clips[0].in = 0.3;
+    const dt = buildScript(trimmed, sources, scripts);
+    const p = deleteTokens(trimmed, sources, dt, keysOf(dt, "Olá"));
+    expect(p.clips.filter((c) => c.transcript)).toHaveLength(1);
+    expect(cut(buildScript(p, sources, scripts))).toEqual(["Olá"]);
+  });
+
+  it("deleting the first sentence of a whole file placed after another clip: struck, the clip stays in its place", () => {
+    const p0 = plain();
+    p0.clips.push({ ...structuredClone(p0.clips[0]), id: "c2", asset: "outra", start: 10, in: 0, out: 10 });
+    p0.clips.find((c) => c.id === "m")!.out = 20;
+    p0.subtitles.style.fontSize = 40;
+    const before = captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+    const d = buildScript(before, sources, scripts);
+    const result = deleteTokens(before, sources, d, keysOf(d, "um", "dois"));
+    const stored = syncLinked(before, result);
+    expect(stored).toEqual(result);
+    expect(stored.clips.find((c) => c.id === "c2")!.start).toBe(10);
+    expect(stored.clips.find((c) => c.id === "c2")!.transcript).toBeTruthy();
+    const d2 = buildScript(stored, sources, scripts);
+    expect(cut(d2)).toEqual(["um", "dois"]);
+    expect(words(d2)).toEqual([...TEXTS, "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez"]);
+    const back = restoreTokens(stored, sources, d2, d2.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+    expect(words(buildScript(back, sources, scripts))).toEqual(words(d));
   });
 });
 

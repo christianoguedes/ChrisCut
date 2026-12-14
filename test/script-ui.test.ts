@@ -122,10 +122,10 @@ describe("script panel", () => {
     // The music has no transcript: offered to transcribe, in its place in the text.
     expect(await page.locator("section.pending .script-file").textContent()).toBe("musica.wav");
     expect(await page.locator('[data-act="script-transcribe"]').getAttribute("data-asset")).toBe("musica");
-    // Text mode, full screen: the text, the preview with its caption look and transport, the assistant.
+    // Text mode, full screen: the text, the preview (no caption bar over it, 3.4) and transport, the assistant.
     expect(await page.locator("#textMode").isVisible()).toBe(true);
     expect(await page.locator("#textMode #script").isVisible()).toBe(true);
-    expect(await page.locator("#textMode #captionBar").isVisible()).toBe(true);
+    expect(await page.locator("#textMode #captionBar").isVisible()).toBe(false);
     expect(await page.locator("#textMode #stage #preview").isVisible()).toBe(true);
     expect(await page.locator("#textMode #play").isVisible()).toBe(true);
     expect(await page.evaluate(() => document.getElementById("script")!.getBoundingClientRect().width)).toBeGreaterThan(380);
@@ -545,6 +545,69 @@ describe("deleting the first words of a clip with captions", () => {
     const after = await project();
     expect({ ...after, editor: null }).toEqual({ ...before, editor: null });
     expect(await struck()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  /** The end of the speech track (the music under it keeps the project's length). */
+  const speechEnd = async () => Math.max(...(await project()).clips.filter((c) => c.track === "v1").map((c) => c.start + (c.out! - c.in)));
+  /** Drags over the struck words (selects them). */
+  const selectStruck = async () => {
+    const cut = page.locator(".script-text .w.cut:not(.pause)");
+    const a = (await cut.first().boundingBox())!;
+    const b = (await cut.last().boundingBox())!;
+    await page.mouse.move(a.x + 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width - 2, b.y + b.height / 2, { steps: 5 });
+    await page.mouse.up();
+  };
+
+  it("the first sentence of a clip with no transcription insert id (a whole file): struck, the video shorter, Restore brings it back", async () => {
+    const before = await project();
+    await page.evaluate(() => {
+      const st = window.chrisCut.store;
+      const p = structuredClone(st.project);
+      delete p.clips.find((c) => c.id === "c1")!.transcript;
+      st.apply(p);
+    });
+    await expect.poll(async () => (await project()).clips.find((c) => c.id === "c1")!.transcript).toBeUndefined();
+    const end = await speechEnd();
+    await select("Olá", "pessoal");
+    expect(await page.locator(".script-text .w.sel").allTextContents()).toEqual(["Olá", "pessoal"]);
+    await page.keyboard.press("Delete");
+    await expect.poll(struck).toEqual(["Olá", "pessoal"]);
+    expect(await played()).toEqual([...TEXTS.slice(2), "um", "dois", "três"]);
+    await expect.poll(speechEnd).toBeLessThan(end - 0.8);
+    expect((await project()).clips.find((c) => c.id === "c1")!.start).toBe(0);
+    // Selected and Restore: the words play again, the video as long as before.
+    await selectStruck();
+    await page.locator('[data-act="script-restore"]').click();
+    await expect.poll(struck).toEqual([]);
+    expect(await played()).toEqual([...TEXTS, "um", "dois", "três"]);
+    expect(await speechEnd()).toBeCloseTo(end, 1);
+    // Restore, delete and the first change: three undo steps back to the start.
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Control+z");
+    await expect.poll(async () => ({ ...(await project()), editor: null })).toEqual({ ...before, editor: null });
+    expect(errors).toEqual([]);
+  });
+
+  it("the first words of a clip that plays only part of its file: cut, and the rest of the file never shows as struck", async () => {
+    // c2 plays “um dois três” of outra.mp4, which goes on with “quatro cinco”.
+    const before = await project();
+    const end = await speechEnd();
+    await select("um", "dois");
+    expect(await page.locator(".script-text .w.sel").allTextContents()).toEqual(["um", "dois"]);
+    await page.keyboard.press("Delete");
+    await expect.poll(played).toEqual([...TEXTS, "três"]);
+    await expect.poll(speechEnd).toBeLessThan(end - 0.8);
+    // Nothing of the file listed as cut: not the deleted words, not the words the clip never played.
+    expect(await struck()).toEqual([]);
+    expect(await page.locator(".script-text .w.cut").count()).toBe(0);
+    const p = await project();
+    expect(p.clips.filter((c) => c.asset === "outra").every((c) => !c.transcript)).toBe(true);
+    expect(p.clips.find((c) => c.id === "c2")!.start).toBe(10);
+    await page.keyboard.press("Control+z");
+    await expect.poll(played).toEqual([...TEXTS, "um", "dois", "três"]);
+    expect({ ...(await project()), editor: null }).toEqual({ ...before, editor: null });
     expect(errors).toEqual([]);
   });
 });

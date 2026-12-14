@@ -17,7 +17,6 @@ import { Library } from "./ui/library.js";
 import { ChatPanel, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
-import { CaptionBar } from "./ui/caption-bar.js";
 import { TextMode, type PreviewMap } from "./ui/text-mode.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
@@ -187,7 +186,6 @@ const text = new TextScreen($("script"), store, {
   message: showMessage,
   openSettings: (closed) => void openSettings(showMessage, undefined, { section: "transcricao", onClose: closed }),
 });
-const captionBar = new CaptionBar($("captionBar"), store, (m) => showMessage(m, "info"));
 
 /** Opens Text mode on the editor, at a clip's words or at the word said at a timeline time. */
 function openText(at?: { clipId?: string; time?: number }): void {
@@ -251,7 +249,6 @@ const assistant: AssistantDock = {
 const textMode = new TextMode({
   store,
   editor: text,
-  captionBar,
   assistant,
   playback: {
     time: () => engine.time,

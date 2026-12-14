@@ -19,7 +19,7 @@
  * Times: `src*` are seconds in the source file, `start`/`end` timeline seconds.
  */
 import { clipSpeed, type Clip, type Project, type SubtitleItem } from "../schema/project.js";
-import { lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
+import { idMaker, lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
 import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
 
@@ -82,6 +82,11 @@ export interface ScriptDoc {
   tokens: ScriptToken[];
   /** Assets on the timeline that have no transcript yet (to offer transcribing them). */
   untranscribed: string[];
+  /**
+   * Each transcribed file in the edit: the middles of its first and last words
+   * (source seconds). Tells whether a file's pieces play all of its speech.
+   */
+  spoken?: Record<string, [number, number]>;
 }
 
 /** A piece of a file, to insert somewhere (move, copy/paste). */
@@ -195,9 +200,9 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
   // timeline order (after a move the pieces are out of order): each gap goes after the clip
   // that plays up to its start; the opening before the clip that starts the file.
   // The file's opening and tail show when one of its clips is marked with a transcription
-  // insert id (`clip.transcript`): an insert, or a clip whose first or last words were
-  // deleted by text (deleteTokens marks it). A clip that only uses part of a file, as placed
-  // from the library, does not list the whole rest of the file.
+  // insert id (`clip.transcript`): an insert, or a clip that played every word of its file
+  // until its first or last words were deleted by text (deleteTokens marks it). A clip that
+  // only uses part of a file, as placed from the library, does not list the rest of the file.
   const firstOf = new Map<string, Clip>();
   const fromTranscript = new Set<string>();
   for (const c of clips) {
@@ -318,7 +323,20 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
   const untranscribed = p.assets
     .filter((a) => used.has(a.id) && !scripts.has(a.id) && (a.type === "video" || a.type === "audio") && sourceHasAudio(sources, a.id))
     .map((a) => a.id);
-  return { blocks, tokens: blocks.flatMap((b) => b.tokens), untranscribed };
+  const spoken: Record<string, [number, number]> = {};
+  for (const c of clips) {
+    if (spoken[c.asset]) continue;
+    const ws = scripts.get(c.asset)!.transcript.words;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const w of ws) {
+      const mid = (w.start + w.end) / 2;
+      if (mid < lo) lo = mid;
+      if (mid > hi) hi = mid;
+    }
+    if (ws.length) spoken[c.asset] = [lo, hi];
+  }
+  return { blocks, tokens: blocks.flatMap((b) => b.tokens), untranscribed, spoken };
 }
 
 function sourceHasAudio(sources: Sources, id: string): boolean {
@@ -497,13 +515,20 @@ export function deleteTokens(p: Project, sources: Sources, doc: ScriptDoc, keys:
   // Words deleted at the very start or end of a file's played part must stay in the text,
   // struck, so they can be restored: the file's opening and tail show once one of its clips
   // carries a transcription insert id, so a clip without one gets it (spec E1.3, section 7).
+  // Only when its pieces played every word of the file: then the opening and tail hold just
+  // what this edit removed. A clip that plays part of a file (placed from the library) is not
+  // marked, or the whole rest of its file would show as cut words it never played; its
+  // deleted edge words leave the text, as a trim on the timeline would (Undo brings them back).
   const edges = new Set<string>();
   for (const r of runs) {
+    const span = doc.spoken?.[r.clip.asset];
+    if (!span) continue;
     const same = p.clips.filter((x) => x.asset === r.clip.asset);
     if (same.some((x) => x.transcript)) continue;
     const lo = Math.min(...same.map((x) => x.in));
     const hi = Math.max(...same.map((x) => x.in + srcLength(x, sources, p)));
-    if (r.from <= lo + EPS || r.to >= hi - EPS) edges.add(r.clip.asset);
+    const whole = span[0] >= lo - EPS && span[1] < hi - EPS;
+    if (whole && (r.from <= lo + EPS || r.to >= hi - EPS)) edges.add(r.clip.asset);
   }
   let next = p;
   // Last first: earlier positions do not move.
@@ -571,13 +596,12 @@ function placeCaptions(p: Project, seg: ScriptSegment, piece: Clip, end: number)
   if (!seg.captions?.length) return;
   const fps = p.format.fps;
   const map = (src: number) => round(Math.min(end, Math.max(piece.start, toTimeline(piece, src))));
-  const ids = p.subtitles.items.map((it) => it.id ?? "");
+  const freshId = idMaker("s", p.subtitles.items.map((it) => it.id ?? ""));
   for (const cap of seg.captions) {
     const it: SubtitleItem = { ...structuredClone(cap), start: map(cap.start), end: map(cap.end), clip: piece.id };
     if (it.words) it.words = it.words.map((w) => ({ ...w, start: map(w.start), end: map(w.end) }));
     if (it.end - it.start < 1 / fps - EPS) continue;
-    it.id = nextId("s", ids);
-    ids.push(it.id);
+    it.id = freshId();
     p.subtitles.items.push(it);
   }
 }
@@ -1205,7 +1229,8 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
     return spans.some(([a, b]) => mid >= a && mid < b);
   };
   next.subtitles.items = next.subtitles.items.filter((it) => !(it.clip && byClip.has(it.clip)) && !loose(it));
-  const ids = next.subtitles.items.map((it) => it.id ?? "");
+  // One set of the ids in use, built once (a set per caption made long videos slow).
+  const freshId = idMaker("s", next.subtitles.items.map((it) => it.id ?? ""));
   const maxChars = captionMaxChars(next);
   for (const [clipId, list] of byClip) {
     const c = next.clips.find((x) => x.id === clipId);
@@ -1236,8 +1261,7 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
       const lastEnd = g[g.length - 1].end;
       const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : clipEnd;
       const end = Math.min(clipEnd, Math.max(lastEnd, Math.min(lastEnd + CAPTION_HOLD, nextStart)));
-      const id = nextId("s", ids);
-      ids.push(id);
+      const id = freshId();
       next.subtitles.items.push({
         id,
         start: g[0].start,

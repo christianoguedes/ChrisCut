@@ -312,6 +312,9 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** How much phrases move up while a tarja is on screen (UFCAT: from above y 1248 to above the bar at y 1010, in 1920). */
 export const TARJA_RAISE = 0.135;
 
+/** "Words per line: Automatic": as many as fit the width (`wordsPerGroup` at its maximum; `groupWords` still keeps to `captionMaxChars`). */
+export const WORDS_AUTO = 12;
+
 /** The default look ("Destaque") for a frame size (Work Sans, white with cinza noite outline, orange highlight, above y 1248 of 1920). */
 export function defaultCaptionStyle(width: number, height: number): Partial<SubtitleStyle> {
   return {
@@ -329,7 +332,8 @@ export function defaultCaptionStyle(width: number, height: number): Partial<Subt
     align: "center",
     animation: "palavra",
     highlightColor: "#FC831E",
-    wordsPerGroup: 5,
+    // Words per line: Automatic (S3.2), as many as fit the width.
+    wordsPerGroup: WORDS_AUTO,
   };
 }
 
@@ -367,8 +371,6 @@ const PRESET_KEYS = [
 ] as const satisfies readonly (keyof SubtitleStyle)[];
 const PRESET_PX = ["fontSize", "outlineWidth", "letterSpacing"] as const;
 
-/** "Words per line: Automatic": as many as fit the width (`wordsPerGroup` at its maximum; `groupWords` still keeps to `captionMaxChars`). */
-export const WORDS_AUTO = 12;
 
 /**
  * The preset of a style, for a frame size. A custom animation goes with its
@@ -471,8 +473,9 @@ export const MAX_CAPTION_STYLES = 24;
 
 /**
  * The styles the app ships with, named in the app's language: "My style"
- * (the app's default look, or the old single "my default" when there is one,
- * and the caption font of the settings), "Reels yellow", "Minimal" and "Black box".
+ * (the app's default look with Words per line on Automatic, or the old single
+ * "my default" when there is one, and the caption font of the settings),
+ * "Reels yellow", "Minimal" and "Black box".
  */
 export function builtinCaptionStyles(o: { myStyle?: CaptionPreset; captionFont?: string } = {}): SavedCaptionStyle[] {
   const W = 1080;
