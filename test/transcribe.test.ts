@@ -7,7 +7,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { readFile, utimes } from "node:fs/promises";
+import { mkdir, readFile, utimes, writeFile } from "node:fs/promises";
+import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import path from "node:path";
 import { WebSocket } from "ws";
 import { makeSample } from "../examples/make-sample.js";
@@ -17,7 +18,8 @@ import { parseProject } from "../src/schema/project.js";
 import { withKeyFailover, ElevenLabsError, SCRIBE_MODEL } from "../src/server/elevenlabs.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
-import { analyzeTranscript, chunksOf } from "../src/server/transcript-analysis.js";
+import type { AgentQuery } from "../src/server/chat.js";
+import { analyzeTranscript, chunksOf, SYSTEM_PROMPT, type AnalysisPartial } from "../src/server/transcript-analysis.js";
 import type { JobSummary, ServerEvent, SettingsView } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
@@ -358,6 +360,188 @@ describe("transcription", () => {
   });
 });
 
+describe("analysis v2: suggestions per step, the other files' suggestions, partial results and cancel", () => {
+  /** A server of its own; each test sets the agent the analysis talks to. */
+  let srv2: RunningServer;
+  let proj2: string;
+  let ws2: WebSocket;
+  const ev2: ServerEvent[] = [];
+  let current: AgentQuery = fakeAgent().query;
+
+  const call = async <T,>(method: string, url: string, body?: unknown): Promise<{ status: number; json: T }> => {
+    const r = await fetch(srv2.url + url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await r.text();
+    return { status: r.status, json: (text ? JSON.parse(text) : undefined) as T };
+  };
+  const waitFor = async (id: string): Promise<JobSummary> => {
+    for (let i = 0; i < 600; i++) {
+      const j = (await call<JobSummary>("GET", `/api/jobs/${id}`)).json;
+      if (j.status === "done" || j.status === "error" || j.status === "canceled") return j;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("job did not finish");
+  };
+  const cacheFile = (assetId: string) => path.join(proj2, ".chris-cache", "transcripts", `${assetId}.json`);
+  const sug = (step: string, title: string) => ({ step, title, prompt: `Please: ${title}` });
+
+  beforeAll(async () => {
+    const d = path.join(dir, "v2");
+    proj2 = path.join(d, "proj");
+    const file = await makeSample(proj2, { long: false });
+    const s2 = await new UserSettings(path.join(d, "user", "settings.json")).load();
+    await s2.addElevenLabsKey(GOOD);
+    srv2 = await startServer({ projectFile: file, port: 0, log: false, settings: s2, agentQuery: (p, h) => current(p, h), elevenLabsFetch: fakeEleven as never });
+    ws2 = new WebSocket(srv2.url.replace("http", "ws") + "/api/events");
+    ws2.on("message", (m) => ev2.push(JSON.parse(String(m)) as ServerEvent));
+    await new Promise((r) => ws2.once("open", r));
+  });
+
+  afterAll(async () => {
+    ws2?.close();
+    await srv2?.close();
+  });
+
+  it("a bundle cached before suggestions existed still loads", async () => {
+    const old = {
+      transcript: { assetId: "broll", language: "por", duration: 4, model: SCRIBE_MODEL, createdAt: "2026-12-01T00:00:00.000Z", words: [{ id: 0, text: "oi", start: 0.1, end: 0.4, type: "word" }] },
+      analysis: { display: { 0: "Oi." }, cuts: [], summary: "antigo", createdAt: "2026-12-01T00:00:00.000Z" },
+    };
+    await mkdir(path.dirname(cacheFile("broll")), { recursive: true });
+    await writeFile(cacheFile("broll"), JSON.stringify(old), "utf8");
+    const r = await call<TranscriptBundle>("GET", "/api/transcripts/broll");
+    expect(r.status).toBe(200);
+    expect(r.json.analysis?.summary).toBe("antigo");
+    expect(r.json.analysis?.suggestions).toBeUndefined();
+    expect((await call<{ assetId: string; hasAnalysis: boolean }[]>("GET", "/api/transcripts")).json).toEqual([{ assetId: "broll", hasAnalysis: true, createdAt: old.transcript.createdAt }]);
+  });
+
+  it("the answer's suggestions are stored in the bundle: more than 8 trimmed, repeated titles dropped, ids g1…", async () => {
+    const fa = fakeAgent();
+    current = fa.query;
+    const suggestions = [
+      sug("text", "Fix 'Cris Cut' to 'ChrisCut' (4 times)"),
+      sug("cuts", "9 long pauses: Light already fixes it"),
+      sug("text", "fix 'cris cut' to 'chriscut' (4 TIMES)"),
+      sug("captions", "Fast speech: 3 words per line reads better"),
+      sug("sources", "The opening is repeated at the end"),
+      sug("text", "Spell the university's name"),
+      sug("cuts", "A cough at 0:02"),
+      sug("captions", "A black box reads better"),
+      sug("sources", "The last sentence is cut short"),
+      sug("cuts", "One too many"),
+    ];
+    fa.script.push([{ structured: { ...ANSWER, suggestions } }]);
+    const r = await call<JobSummary>("POST", "/api/transcripts/bruto", {});
+    expect(r.status).toBe(202);
+    expect((await waitFor(r.json.id)).status).toBe("done");
+    const b = (await call<TranscriptBundle>("GET", "/api/transcripts/bruto")).json;
+    expect(b.analysis?.suggestions).toHaveLength(8);
+    expect(b.analysis?.suggestions?.map((s) => s.id)).toEqual(["g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8"]);
+    expect(b.analysis?.suggestions?.map((s) => s.title)).toEqual(suggestions.filter((_, i) => i !== 2 && i !== 9).map((s) => s.title));
+    expect(b.analysis?.suggestions?.[0]).toEqual({ id: "g1", step: "text", title: "Fix 'Cris Cut' to 'ChrisCut' (4 times)", prompt: "Please: Fix 'Cris Cut' to 'ChrisCut' (4 times)" });
+    expect(b.analysis?.cuts).toHaveLength(2);
+    // The other file's old bundle has no suggestions: nothing to send.
+    expect(fa.calls).toHaveLength(1);
+    expect(fa.calls[0].prompt).not.toContain("Suggestions already made");
+    expect(fa.calls[0].prompt).toContain("Interface language (for the notes, the summary and the suggestions' title and prompt): English.");
+    expect(String(fa.calls[0].options.systemPrompt)).toContain("4. SUGGESTIONS");
+    const schema = fa.calls[0].options.outputFormat as unknown as { schema: { required: string[] } };
+    expect(schema.schema.required).toContain("suggestions");
+  });
+
+  it("transcribing a second file sends the first file's step · title lines and asks not to repeat; repeats are dropped", async () => {
+    const fa = fakeAgent();
+    current = fa.query;
+    fa.script.push([{ structured: { ...ANSWER, suggestions: [sug("cuts", "9 LONG PAUSES: Light already fixes it"), sug("captions", "Key words only for this clip")] } }]);
+    const r = await call<JobSummary>("POST", "/api/transcripts/broll", { force: true });
+    expect((await waitFor(r.json.id)).status).toBe("done");
+    expect(fa.calls).toHaveLength(1);
+    const prompt = fa.calls[0].prompt;
+    expect(prompt).toContain("Suggestions already made for the other files of this project (do not repeat, only add):");
+    expect(prompt).toContain("text · Fix 'Cris Cut' to 'ChrisCut' (4 times)\ncuts · 9 long pauses: Light already fixes it\ncaptions · Fast speech: 3 words per line reads better");
+    expect(prompt).toContain("sources · The last sentence is cut short");
+    expect(prompt).not.toContain("One too many");
+    expect(prompt.indexOf("Suggestions already made")).toBeLessThan(prompt.indexOf("<transcript>"));
+    expect(String(fa.calls[0].options.systemPrompt)).toContain("Never suggest something already in that list");
+    const b = (await call<TranscriptBundle>("GET", "/api/transcripts/broll")).json;
+    expect(b.analysis?.suggestions).toEqual([{ id: "g1", step: "captions", title: "Key words only for this clip", prompt: "Please: Key words only for this clip" }]);
+  });
+
+  it("a two-chunk transcript emits one partial event after the first chunk with the cuts so far", async () => {
+    const n = 1600;
+    const long: TranscriptBundle = {
+      transcript: {
+        assetId: "bruto",
+        language: "por",
+        duration: n * 0.5,
+        model: SCRIBE_MODEL,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        words: Array.from({ length: n }, (_, id) => ({ id, text: `p${id}`, start: id * 0.5, end: id * 0.5 + 0.4, type: "word" as const })),
+      },
+      analysis: null,
+    };
+    await writeFile(cacheFile("bruto"), JSON.stringify(long), "utf8");
+    const fa = fakeAgent();
+    current = fa.query;
+    fa.script.push([{ structured: { display: [], cuts: [{ from: 10, to: 12, reason: "hesitacao", note: "é…", confident: true }], summary: "", suggestions: [] } }]);
+    fa.script.push([{ structured: { display: [], cuts: [{ from: 1500, to: 1501, reason: "erro", note: "", confident: false }], summary: "", suggestions: [] } }]);
+    ev2.length = 0;
+    const r = await call<JobSummary>("POST", "/api/transcripts/bruto/analyze", {});
+    expect((await waitFor(r.json.id)).status).toBe("done");
+    expect(fa.calls).toHaveLength(2);
+    const mine = () => ev2.filter((e): e is Extract<ServerEvent, { type: "transcript" }> => e.type === "transcript" && e.assetId === "bruto");
+    for (let i = 0; i < 100 && !mine().some((e) => !e.partial); i++) await new Promise((res) => setTimeout(res, 20));
+    const partials = mine().filter((e) => e.partial);
+    expect(partials).toHaveLength(1);
+    expect(partials[0].partial).toEqual({
+      assetId: "bruto",
+      chunksDone: 1,
+      chunksTotal: 2,
+      cuts: [{ id: "c1", reason: "hesitacao", from: 10, to: 12, start: 5, end: 6.4, note: "é…", enabled: true }],
+    });
+    // Then the stored result, as before.
+    expect(mine().indexOf(partials[0])).toBeLessThan(mine().findIndex((e) => !e.partial));
+    const b = (await call<TranscriptBundle>("GET", "/api/transcripts/bruto")).json;
+    expect(b.analysis?.cuts.map((c) => [c.from, c.to])).toEqual([
+      [10, 12],
+      [1500, 1501],
+    ]);
+  });
+
+  it("DELETE /api/transcripts/:assetId/job stops the analysis: the transcript stays, analysis null, no analysisError", async () => {
+    let started = 0;
+    let aborted = false;
+    current = (params) => {
+      started++;
+      const signal = (params.options as Options).abortController!.signal;
+      return (async function* () {
+        yield { type: "system", subtype: "init", session_id: "s" } as never;
+        await new Promise<void>((res) => (signal.aborted ? res() : signal.addEventListener("abort", () => res(), { once: true })));
+        aborted = true;
+        throw new Error("aborted by the test");
+      })();
+    };
+    const r = await call<JobSummary>("POST", "/api/transcripts/broll", { force: true });
+    expect(r.status).toBe(202);
+    for (let i = 0; i < 400 && !started; i++) await new Promise((res) => setTimeout(res, 25));
+    expect(started).toBe(1);
+    const del = await call<{ canceled: boolean }>("DELETE", "/api/transcripts/broll/job");
+    expect(del.status).toBe(200);
+    expect(del.json).toEqual({ canceled: true });
+    expect((await waitFor(r.json.id)).status).toBe("canceled");
+    expect(aborted).toBe(true);
+    const b = await call<TranscriptBundle>("GET", "/api/transcripts/broll");
+    expect(b.status).toBe(200);
+    expect(b.json.transcript.words).toHaveLength(6);
+    expect(b.json.analysis).toBeNull();
+    expect(b.json.analysisError).toBeUndefined();
+    expect(started).toBe(1);
+    // Nothing runs any more; an unknown file is a 404.
+    expect((await call<{ canceled: boolean }>("DELETE", "/api/transcripts/broll/job")).json).toEqual({ canceled: false });
+    expect((await call("DELETE", "/api/transcripts/nope/job")).status).toBe(404);
+  });
+});
+
 describe("key failover", () => {
   const fakeSettings = async (keys: string[]) => {
     const s = await new UserSettings(path.join(dir, "failover", `${keys.join("-")}.json`)).load();
@@ -450,6 +634,80 @@ describe("analysis of long transcripts", () => {
     expect(a.summary).toBe("um dois três");
     expect(a.model).toBe("m");
     expect(progress.at(-1)).toBe(1);
+  });
+
+  it("suggestions of several chunks: joined in order, repeated titles dropped (case and accents ignored), at most 8, ids g1…; earlier ones are sent and not repeated", async () => {
+    const n = 3200;
+    const tt: Transcript = {
+      assetId: "x",
+      language: "por",
+      duration: n * 0.5,
+      model: SCRIBE_MODEL,
+      createdAt: "",
+      words: Array.from({ length: n }, (_, id) => ({ id, text: `p${id}`, start: id * 0.5, end: id * 0.5 + 0.4, type: "word" as const })),
+    };
+    const sug = (step: string, title: string) => ({ step, title, prompt: `Faça: ${title}` });
+    const fa = fakeAgent();
+    fa.script.push([{ structured: { display: [], cuts: [{ from: 10, to: 12, reason: "hesitacao", note: "é…", confident: true }], summary: "", suggestions: [sug("text", "Corrigir 'Cris Cut' para 'ChrisCut' (4 vezes)"), sug("cuts", "9 pausas longas: o Leve já resolve"), sug("sources", "Já sugerido antes")] } }]);
+    fa.script.push([{ structured: { display: [], cuts: [{ from: 1500, to: 1501, reason: "erro", note: "", confident: true }], summary: "", suggestions: [sug("text", "corrigir 'cris cut' para 'chriscut' (4 VEZES)"), sug("captions", "Fala rápida: 3 palavras por linha"), sug("cuts", "Tosse no minuto 12"), sug("sources", "  ")] } }]);
+    fa.script.push([{ structured: { display: [], cuts: [], summary: "", suggestions: [sug("captions", "FALA RÁPIDA: 3 palavras por linha"), sug("text", "Nome da UFCAT"), sug("text", "Número escrito errado"), sug("cuts", "Repetição no fim"), sug("sources", "Começo fraco"), sug("captions", "Caixa preta lê melhor"), sug("cuts", "Uma a mais que não cabe")] } }]);
+    const partials: AnalysisPartial[] = [];
+    const earlier = [{ step: "sources" as const, title: "Ja sugerido antes" }];
+    const a = await analyzeTranscript(tt, { query: fa.query, model: "m", effort: "low", cwd: dir }, { earlier, onPartial: (p) => partials.push(p) });
+    expect(fa.calls).toHaveLength(3);
+    for (const c of fa.calls) {
+      expect(c.prompt).toContain("Suggestions already made for the other files of this project (do not repeat, only add):\nsources · Ja sugerido antes\n");
+      expect(c.prompt).toContain("Interface language (for the notes, the summary and the suggestions' title and prompt): English.");
+    }
+    expect(a.suggestions?.map((s) => [s.id, s.step, s.title])).toEqual([
+      ["g1", "text", "Corrigir 'Cris Cut' para 'ChrisCut' (4 vezes)"],
+      ["g2", "cuts", "9 pausas longas: o Leve já resolve"],
+      ["g3", "captions", "Fala rápida: 3 palavras por linha"],
+      ["g4", "cuts", "Tosse no minuto 12"],
+      ["g5", "text", "Nome da UFCAT"],
+      ["g6", "text", "Número escrito errado"],
+      ["g7", "cuts", "Repetição no fim"],
+      ["g8", "sources", "Começo fraco"],
+    ]);
+    expect(a.suggestions?.[0].prompt).toBe("Faça: Corrigir 'Cris Cut' para 'ChrisCut' (4 vezes)");
+    // The cuts found so far, after each chunk but the last.
+    expect(partials.map((p) => [p.chunksDone, p.chunksTotal, p.cuts.map((c) => [c.from, c.to, c.reason])])).toEqual([
+      [1, 3, [[10, 12, "hesitacao"]]],
+      [2, 3, [[10, 12, "hesitacao"], [1500, 1501, "erro"]]],
+    ]);
+  });
+
+  it("a long title is shortened to 60 characters; an answer without suggestions gives an empty list; one chunk sends no partial", async () => {
+    const tt2: Transcript = { assetId: "x", language: "", duration: 1, model: "", createdAt: "", words: [{ id: 0, text: "oi", start: 0, end: 0.5, type: "word" }] };
+    const fa = fakeAgent();
+    fa.script.push([{ structured: { display: [], cuts: [], summary: "", suggestions: [{ step: "text", title: "x".repeat(80), prompt: "p" }] } }]);
+    fa.script.push([{ structured: { display: [], cuts: [], summary: "" } }]);
+    const partials: AnalysisPartial[] = [];
+    const a = await analyzeTranscript(tt2, { query: fa.query, model: "m", effort: "low", cwd: dir }, { onPartial: (p) => partials.push(p) });
+    expect(a.suggestions?.[0].title).toBe("x".repeat(59) + "…");
+    expect(Array.from(a.suggestions![0].title)).toHaveLength(60);
+    expect(partials).toEqual([]);
+    expect(fa.calls[0].prompt).not.toContain("Suggestions already made");
+    const b = await analyzeTranscript(tt2, { query: fa.query, model: "m", effort: "low", cwd: dir });
+    expect(b.suggestions).toEqual([]);
+  });
+
+  it("an aborted signal stops before asking", async () => {
+    const tt2: Transcript = { assetId: "x", language: "", duration: 1, model: "", createdAt: "", words: [{ id: 0, text: "oi", start: 0, end: 0.5, type: "word" }] };
+    const fa = fakeAgent();
+    const ac = new AbortController();
+    ac.abort();
+    await expect(analyzeTranscript(tt2, { query: fa.query, model: "m", effort: "low", cwd: dir }, { signal: ac.signal })).rejects.toThrow();
+    expect(fa.calls).toHaveLength(0);
+  });
+
+  it("the prompt asks for the suggestions per step in English, with title and prompt in the interface language", () => {
+    expect(SYSTEM_PROMPT).toContain("4. SUGGESTIONS for the steps of the editor's guided journey");
+    expect(SYSTEM_PROMPT).toContain('"sources"');
+    expect(SYSTEM_PROMPT).toContain("title: at most 60 characters, in the interface language");
+    expect(SYSTEM_PROMPT).toContain("prompt: the full request the assistant will receive");
+    expect(SYSTEM_PROMPT).toContain("Never suggest something already in that list");
+    expect(SYSTEM_PROMPT).toContain("note: a short sentence, in the interface language");
   });
 
   it("not signed in: a clear message", async () => {

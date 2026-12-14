@@ -6,12 +6,16 @@
  *     upload) → ElevenLabs Scribe with key failover (elevenlabs.ts);
  *   - "local": ffmpeg → 16 kHz mono WAV → whisper.cpp on this computer
  *     (whisper.ts; the model is downloaded in Settings), offline;
- * then Claude's analysis (transcript-analysis.ts). The result is stored per asset in
+ * then Claude's analysis (transcript-analysis.ts: readable text, cut candidates and
+ * the suggestions for each step of the Text workspace, given the suggestions
+ * already cached for the project's other files). The result is stored per asset in
  * <project>/.chris-cache/transcricoes/<assetId>.json as a TranscriptBundle;
  * the media file's content key (path, size, mtime) is saved with it, so a
  * changed file is transcribed again. The engine is stored too
  * (`transcript.engine`): asking for the other engine transcribes again. Every store emits
- * ServerEvent {type: "transcript", assetId}.
+ * ServerEvent {type: "transcript", assetId}; while the analysis runs, after each chunk
+ * but the last, {type: "transcript", assetId, partial} carries the cuts found so far
+ * (nothing is stored for those).
  *
  * HTTP API (registered by registerTranscriptRoutes):
  *   GET  /api/transcripts                       [{assetId, hasAnalysis, createdAt}]
@@ -19,6 +23,8 @@
  *   POST /api/transcripts/:assetId {force?, language?, engine?}   → JobSummary
  *   GET  /api/transcribe/engines                TranscribeEngines (what can transcribe now)
  *   POST /api/transcripts/:assetId/analyze {instructions?} → JobSummary
+ *   DELETE /api/transcripts/:assetId/job        {canceled} (stops the file's transcription or analysis;
+ *                                               a transcript already stored stays)
  */
 import { localizedPath } from "./localized-paths.js";
 import type { Express, NextFunction, Request, Response } from "express";
@@ -36,7 +42,7 @@ import type { AgentQuery } from "./chat.js";
 import { noKeysMessage, scribe, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
 import type { Job, JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
-import { analyzeTranscript } from "./transcript-analysis.js";
+import { analyzeTranscript, titleKey, type EarlierSuggestion } from "./transcript-analysis.js";
 import type { JobSummary, ServerEvent, TranscribeEngine, TranscribeEngines } from "./types.js";
 import { whisperModelId, whisperPath, whisperTranscribe, type WhisperModel } from "./whisper.js";
 import { t } from "../i18n/index.js";
@@ -141,6 +147,37 @@ export class Transcripts {
   job(assetId: string): Job | undefined {
     const j = this.running.get(assetId);
     return j && (j.status === "queued" || j.status === "running") ? j : undefined;
+  }
+
+  /**
+   * Stops the asset's running transcribe job (transcription or analysis). A transcript
+   * already stored stays; an analysis that was running leaves nothing behind. False: nothing ran.
+   */
+  cancel(assetId: string): boolean {
+    this.asset(assetId);
+    const j = this.job(assetId);
+    return j ? this.host.jobs.cancel(j.id) : false;
+  }
+
+  /**
+   * The suggestions already cached for the project's other files, in the project's
+   * file order, without repeated titles: sent with the analysis so it only adds.
+   */
+  async earlierSuggestions(assetId: string): Promise<EarlierSuggestion[]> {
+    const out: EarlierSuggestion[] = [];
+    const seen = new Set<string>();
+    for (const a of this.host.project().assets) {
+      if (a.id === assetId || (a.type !== "video" && a.type !== "audio")) continue;
+      const b = await this.read(a.id).catch(() => null);
+      for (const s of b?.analysis?.suggestions ?? []) {
+        if (typeof s?.title !== "string" || typeof s.step !== "string") continue;
+        const key = titleKey(s.title);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push({ step: s.step, title: s.title });
+      }
+    }
+    return out;
   }
 
   private label(assetId: string): string {
@@ -296,19 +333,29 @@ export class Transcripts {
   private async runAnalysis(bundle: TranscriptBundle, instructions: string | undefined, progress: (f: number, stage?: string) => void, signal: AbortSignal) {
     progress(0.6, t("transcribeSrv.stageAnalysis"));
     const s = this.host.settings.value;
+    const assetId = bundle.transcript.assetId;
     const next: TranscriptBundle = { transcript: bundle.transcript, analysis: bundle.analysis };
     try {
+      const earlier = await this.earlierSuggestions(assetId);
       next.analysis = await analyzeTranscript(
         bundle.transcript,
         { ...this.host.agent, model: s.model, effort: s.effort, cwd: this.host.dir() },
-        { instructions, signal, onProgress: (f) => progress(0.6 + f * 0.4, t("transcribeSrv.stageAnalysis")) },
+        {
+          instructions,
+          signal,
+          earlier,
+          onProgress: (f) => progress(0.6 + f * 0.4, t("transcribeSrv.stageAnalysis")),
+          onPartial: (p) => {
+            if (!signal.aborted) this.host.emit({ type: "transcript", assetId, partial: { assetId, ...p } });
+          },
+        },
       );
     } catch (e) {
       if (signal.aborted) throw e;
       next.analysisError = (e as Error).message;
     }
     await this.write(next);
-    return { assetId: bundle.transcript.assetId, analysis: !!next.analysis && !next.analysisError, analysisError: next.analysisError };
+    return { assetId, analysis: !!next.analysis && !next.analysisError, analysisError: next.analysisError };
   }
 }
 
@@ -342,6 +389,12 @@ export function registerTranscriptRoutes(app: Express, tt: Transcripts): void {
     wrap(async (req, res) => {
       const engine = req.body?.engine === "local" || req.body?.engine === "elevenlabs" ? (req.body.engine as TranscribeEngine) : undefined;
       res.status(202).json(await tt.start(String(req.params.assetId), { force: req.body?.force === true, language: lang(req.body?.language), engine }));
+    }),
+  );
+  app.delete(
+    "/api/transcripts/:assetId/job",
+    wrap(async (req, res) => {
+      res.json({ canceled: tt.cancel(String(req.params.assetId)) });
     }),
   );
   app.post(
