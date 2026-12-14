@@ -1,1 +1,109 @@
 /* Text mode: the loading patterns of the AI steps (section 4). Package P7. */
+
+/* shared */
+.ab-spin {
+  display: inline-block; flex: none; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--text) 19%, transparent); border-top-color: var(--accent);
+  animation: spin .9s linear infinite;
+}
+.btn.ab-act { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--text); }
+.btn.ab-act .ii { display: inline-flex; }
+.btn.ab-act[hidden], .ab-bbtn .ii[hidden] { display: none; }
+.ab-x.ib { width: 28px; height: 28px; color: var(--text); }
+.ab-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.ab-fill { flex: 1; }
+.ab-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ab-bar { height: 6px; border-radius: 3px; background: var(--panel-3); overflow: hidden; }
+.ab-bar-fill { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s; }
+.ab-bar.indeterminate .ab-bar-fill { width: 30%; animation: ab-slide 1.4s ease-in-out infinite; }
+@keyframes ab-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+@keyframes ab-pulse { 0%, 100% { opacity: .35; } 50% { opacity: .85; } }
+.ab-slow { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.ab-slow .ii { display: inline-flex; color: var(--accent); }
+.ab-failed { display: flex; flex-direction: column; gap: 8px; }
+.ab-failed-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: color-mix(in srgb, var(--danger) 30%, var(--text)); }
+.ab-failed-head .ii { display: inline-flex; flex: none; }
+
+/* 1. busy button */
+.ab-bbtn {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 36px; padding: 0 4px 0 10px; box-sizing: border-box;
+  border-radius: 7px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+}
+.ab-bbtn .ii { display: inline-flex; }
+.ab-bbtn-text { font-variant-numeric: tabular-nums; }
+.ab-bbtn.busy { border-color: var(--accent); }
+.ab-bbtn.slow .ab-slow-mark { color: var(--accent); }
+.ab-bbtn.done { border-color: color-mix(in srgb, var(--audio) 75%, var(--panel)); background: color-mix(in srgb, var(--audio) 25%, var(--panel)); color: color-mix(in srgb, var(--audio) 45%, var(--text)); }
+.ab-bbtn.done .btn.ab-act { min-height: 30px; }
+.ab-bbtn.failed { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, var(--panel)); color: color-mix(in srgb, var(--danger) 30%, var(--text)); white-space: normal; padding: 3px 4px 3px 10px; }
+.ab-bbtn.failed .btn.ab-act { min-height: 30px; }
+
+/* 2. busy card with stages */
+.ab-card { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
+.ab-card-head { display: flex; align-items: center; gap: 10px; }
+.ab-card-title { font-size: 16px; font-weight: 700; }
+.ab-stages { display: flex; flex-direction: column; }
+.ab-stage { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--text); }
+.ab-stage-mark { display: inline-flex; width: 16px; justify-content: center; flex: none; }
+.ab-stage-mark .ii { display: inline-flex; }
+.ab-stage-label { flex: 1; min-width: 0; font-weight: 500; }
+.ab-stage-detail { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ab-stage.done .ab-stage-mark { color: color-mix(in srgb, var(--audio) 55%, var(--text)); }
+.ab-stage.running .ab-stage-label { font-weight: 700; }
+.ab-stage.waiting { color: var(--muted); }
+.ab-stage.failed .ab-stage-mark { color: var(--danger); }
+.ab-circle { display: inline-block; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid currentColor; }
+.ab-card.failed { background: color-mix(in srgb, var(--danger) 15%, var(--panel)); border-color: var(--danger); padding: 12px; border-radius: 10px; }
+
+/* 3. skeleton cards; 4. header of a row-by-row list */
+.ab-skel, .ab-rows { display: flex; flex-direction: column; gap: 12px; }
+.ab-line { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.ab-line-text { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.ab-line-mark { display: inline-flex; }
+.ab-line-mark .ii { display: inline-flex; color: color-mix(in srgb, var(--audio) 55%, var(--text)); }
+.ab-skel-cards { display: flex; gap: 8px; }
+.ab-skel-card { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.ab-bone { display: block; width: 100%; height: 12px; border-radius: 4px; background: color-mix(in srgb, var(--text) 12%, transparent); animation: ab-pulse 1.5s ease-in-out infinite; }
+.ab-bone.tall { height: 14px; }
+.ab-bone.block { height: 26px; }
+.ab-bone.w70 { width: 70%; }
+.ab-bone.w85 { width: 85%; }
+.ab-bone.w40 { width: 40%; }
+.ab-skel.failed { padding: 12px; border-radius: 10px; background: color-mix(in srgb, var(--danger) 15%, var(--panel)); border: 1px solid var(--danger); }
+.ab-row-spin { margin-right: 8px; vertical-align: -2px; }
+.ab-row-busy { color: var(--muted); }
+.ab-row-busy > :not(.ab-row-spin) { animation: ab-pulse 1.5s ease-in-out infinite; }
+.ab-row-failed .ab-row-spin { color: var(--danger); display: inline-flex; }
+
+/* 5. top chip */
+.ab-jobs { position: relative; display: inline-flex; }
+.ab-chip {
+  display: inline-flex; align-items: center; gap: 2px; min-height: 32px; padding: 0 2px 0 4px; box-sizing: border-box;
+  border-radius: 18px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--accent); background: var(--panel-2); color: var(--text);
+}
+.ab-chip.done { border-color: color-mix(in srgb, var(--audio) 75%, var(--panel)); color: color-mix(in srgb, var(--audio) 45%, var(--text)); }
+.ab-chip.failed { border-color: var(--danger); color: color-mix(in srgb, var(--danger) 30%, var(--text)); }
+.ab-chip-main, .ab-job-main {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; border: 0; border-radius: 16px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer; white-space: nowrap;
+}
+.ab-chip.many .ab-chip-main { padding-right: 10px; }
+.ab-chip-main:hover, .ab-job-main:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.ab-chip-main:focus-visible, .ab-job-main:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
+.ab-chip-main .ii, .ab-job-main .ii, .ab-chip-main .ico { display: inline-flex; flex: none; }
+.ab-job-text { font-variant-numeric: tabular-nums; }
+.ab-jobs-list {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; min-width: 260px;
+  display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 10px;
+  background: var(--panel-2); border: 1px solid color-mix(in srgb, var(--text) 13%, transparent); box-shadow: 0 10px 28px rgba(0, 0, 0, .5);
+}
+.ab-job { display: flex; align-items: center; gap: 4px; min-height: 40px; font-size: 13px; }
+.ab-job-main { flex: 1; min-width: 0; justify-content: flex-start; border-radius: 6px; font-weight: 500; }
+.ab-job.done { color: color-mix(in srgb, var(--audio) 45%, var(--text)); }
+.ab-job.failed { color: color-mix(in srgb, var(--danger) 30%, var(--text)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ab-spin, .ab-bone, .ab-row-busy > *, .ab-bar.indeterminate .ab-bar-fill { animation: none; }
+}
