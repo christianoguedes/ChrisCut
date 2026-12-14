@@ -37,6 +37,19 @@ Weight (estimates, to be measured in the first test): SigLIP 2 base ~200–400 M
 
 Extra ideas: "find similar" from a frame (right click); grouping takes of the same scene; duplicate import warning; index the Recursos folder once for every project; hybrid ranking (image + speech + sound); Claude vision re-checks the top hits only.
 
+### 3.1 Visual log (text summary of what is seen)
+
+Not the transcript: a list of scenes with times and what is on screen, plus a short summary, which the assistant reads like a transcript (`read_visual_log(asset)`), and which feeds the ruler marks and the text part of the search.
+
+1. **Scenes**: shot changes (ffmpeg `scene`) + jumps between consecutive SigLIP embeddings; one to three keyframes per scene.
+2. **Tags** (always, local, free): SigLIP zero-shot against a fixed vocabulary (shot size, indoor/outdoor, place, person speaking, text on screen, logo, drone…).
+3. **Description** of each scene, two engines (like transcription):
+   - **Claude** (default when signed in): keyframes in contact sheets (a grid of ~9 frames with the time burned in) → few images per hour; best quality, any language, and it can use the transcript as context. Frames leave the machine: explicit, like ElevenLabs.
+   - **Local** (offline): a small captioner (Florence-2, MIT; SmolVLM2, Apache 2.0); English output, slower, simpler sentences.
+4. **Summary**: Claude joins scenes + tags + transcript into chapters and key moments.
+
+Cached per file (`.chris-cache`, keyed by content): `scenes[] {start, end, tags, caption, keyframe}` + the summary.
+
 ## 4. Indexing policy
 
 Recommendation: **automatic by default once the model is downloaded**, as a low-priority background job, with a setting to turn it off.
