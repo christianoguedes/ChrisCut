@@ -535,7 +535,7 @@ One rule to understand the whole screen: **what is struck through leaves the vid
 - Title **Review the cuts / Revise os cortes**, muted line **Struck through leaves the video. Click a struck passage to listen or keep it. / Riscado sai do vídeo. Clique num trecho riscado para ouvir ou manter.** On the right: `10:52 → 7:45` (current length → length after the cuts, the second in green and larger). It updates on every change.
 - **Six switches**, in a 3 × 2 grid, one per kind (3.8), each in a rounded box with the border in the kind's colour when on (`data-act="rev-kind"`, `data-kind`):
   - the switch, a dot in the kind's colour, the name, and on the right `23 · −0:41` (how many, how much time). When off: `3 · stays / 3 · fica`, grey border.
-  - **Pauses** also has a small field (`data-act="rev-pause"`) `> N s`: the shortest pause that is cut. Changing it re-marks the pauses at once. This is the pause cut the app already has, no AI.
+  - **Pauses** also has a small field (`data-act="rev-pause"`) `> N s`: the shortest pause that is cut. Changing it re-marks the pauses at once. This is the pause cut the app already has, no AI. It opens with the last value the person chose (D1, section 9.1); `PAUSE_CUT_DEFAULT` only the first time.
   - On = every confident cut of that kind is struck. Off = none is.
   - Which are on when the screen opens: the kinds the chosen level includes (3.8). A kind with no cut found is shown off and disabled.
 - A row: on the left the file name of the paragraph in view; on the right `cut 7 of 52` / `corte 7 de 52` and two icon buttons ◀ ▶ (`data-act="rev-prev"`, `rev-next`): jump to the previous / next cut, scrolling it into view and moving the playhead. Keys: `Shift+Tab` / `Tab`, or `←` / `→` when no field is focused.
@@ -575,7 +575,7 @@ Header: title **How to caption? / Como legendar?** and, on the right, a segmente
 
 Then four sections, each with a small upper-case heading.
 
-**S3.1 MY STYLES / MEUS ESTILOS.** A row of style cards (`data-act="cap-preset"`). Each card: a mini preview of a caption in that style on a dark tile, the name in bold, a muted line with what it holds (`2 lines · Highlight`). The applied one has the `--accent` border; the default one has a small badge **default / padrão** (star icon).
+**S3.1 MY STYLES / MEUS ESTILOS.** A row of style cards (`data-act="cap-preset"`). Each card: a mini preview of a caption in that style on a dark tile, the name in bold, a muted line with what it holds (`2 lines · Highlight`). The applied one has the `--accent` border; the default one has a small badge **default / padrão** (star icon). When the look in use matches no saved style (the person changed something without saving), a **Custom / Personalizado** card comes first, shows that look, and is the applied one (D2, section 9.1).
 
 - **A style holds everything**: text (font, size, spacing, colours, outline, shadow, box, upper case), lines, words per line, animation (also a custom one, with its code), position and width.
 - Clicking a card applies it to the project's captions (`subtitles.style`), one undo.
@@ -637,7 +637,7 @@ This is `TextScreen` (`web/src/ui/text-screen.ts`), reorganised. Every later vis
 | `tab-cut` / `tab-captions` | segmented: scissors + **Cut / Cortar**, captions icon + **Captions / Legendas** | The two jobs of the editor. Cut = this screen. Captions = E2. |
 | `view-clean` / `view-spoken` | segmented: **Clean / Limpa**, **As spoken / Como foi falado** | Only changes what the text shows. Clean: the tidied text (`analysis.display`), no fillers, no sounds, pauses of 1 s or more as pills. As spoken: every word as said, fillers and sounds (`(cough)`) included, every pause of 0.3 s or more as a pill. **It cuts nothing.** Remembered. |
 | `text-find` | magnifier + **Find / Localizar** | The existing find bar (`Ctrl+F`), with replace (text only) and "remove every match from the video". |
-| `text-pauses` | pause icon + **Cut pauses > N s / Cortar pausas > N s** | The existing pause cut. Click: a small popover with the threshold field and the button **Cut N pauses / Cortar N pausas**. One undo. |
+| `text-pauses` | pause icon + **Cut pauses > N s / Cortar pausas > N s** | The existing pause cut. Click: a small popover with the threshold field and the button **Cut N pauses / Cortar N pausas**. One undo. The field opens with the last value the person chose (D1). |
 | `text-suggestions` | **bulb** icon + **Suggestions · N / Sugestões · N** | Opens the Suggestions tab of the right column (E1.5). Hidden when N = 0. Not the assistant: bulb, never spark. |
 | `text-more` | chevron-down + **More actions / Mais ações** | Opens the More actions panel (E3). |
 | — (right aligned) | `length 7:45` / `duração 7:45` | The edit's current length. |
@@ -862,13 +862,14 @@ Nothing in this pass changes the project. Suggestions are only chips; cuts are o
 ```ts
 captionStyles?: { id: string; name: string; style: CaptionPreset }[]; // max 24
 captionStyleDefault?: string; // id
+captionStyleLast?: CaptionPreset; // the last look the person used, saved or not (D2)
 ```
 
 - `CaptionPreset` (`src/core/captions.ts`) already holds the look and the custom animation with its code; add `shadowColor` to it.
 - Migration on read: when `captionStyles` is missing, build it: the old single `captionStyle` (if any) becomes "My style" and the default; then the three built-in ones. The old `captionStyle` / `captionFont` keys keep being read and written for the style that is the default, so an older app still works.
 - Built-in looks: **My style** = the app's current default look; **Reels yellow** = upper case, `lines: "word"`, yellow text, animation `subir`; **Minimal** = `lines: "one"`, animation `none`, thin outline; **Black box** = `lines: "two"`, animation `caixa`, background box black at 100%.
 
-**Browser-only preferences** (`localStorage`, one key `chrisCut.textPrefs`, JSON): assistant column open, view (clean / spoken), jump zoom on, pause cut threshold, engine and language (already remembered by `rememberEngine`), summary target. The existing key `chrisCut.textPause` is read once and migrated.
+**Browser-only preferences** (`localStorage`, one key `chrisCut.textPrefs`, JSON): assistant column open, view (clean / spoken), jump zoom on, pause cut threshold (the last value chosen anywhere: review field, editor popover; D1), engine and language (already remembered by `rememberEngine`), summary target. The existing key `chrisCut.textPause` is read once and migrated.
 
 **Journey state** (in memory, per project, lost on reload on purpose): current screen, mode (`auto` / `steps`), the Sources draft, the chosen level, instructions, the review's enabled cuts.
 
@@ -1016,3 +1017,10 @@ These were decided by the designer where the owner's answer was not explicit. Th
 | A3 | Automatic uses level Standard; Step by step always opens on Manual. | S0, S2 |
 | A4 | Shadow gets a colour only (no strength slider). | S3.4, 6.3 |
 | A5 | `Esc` no longer leaves Text mode (it is a full screen now); `T` and the switch do. | 3.1 |
+
+### 9.1 Owner decisions after the design (binding; they win over anything above)
+
+| # | Decision | What it means for the code |
+|---|---|---|
+| D1 | **Always keep the last value the person chose.** The pause cut starts at 10 s (`PAUSE_CUT_DEFAULT`) only until the person changes it; from then on every pause field (S2c `rev-pause`, E1 `text-pauses`, E1.5) opens with the last value chosen anywhere. | `textPrefs().pauseCut` is written on every change of any pause field and read as the initial value; `PAUSE_CUT_DEFAULT` is only the fallback. The assistant's tools keep `PAUSE_CUT_DEFAULT` unless told otherwise. |
+| D2 | **Caption style and animation: keep the last look the person used, even without saving a style.** If the person changed anything (font, colours, lines, animation, position…), that look is kept as **Custom / Personalizado** and is the starting point next time. | User setting `captionStyleLast` (a `CaptionPreset`, custom animation code included) is written (debounced) whenever `subtitles.style` changes in the project. The starting look of a new project, of Automatic's captions and of S3 is `captionStyleLast` when it exists, else the default style. S3.1 shows the Custom card first when the look in use matches no saved style; clicking a saved card applies it (and it becomes the last look). "Save as style" turns the Custom look into a named style. |
