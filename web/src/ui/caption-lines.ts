@@ -65,9 +65,32 @@ export function fullCaptions(p: Project, sources: Sources, doc: ScriptDoc): Proj
  * look and, while it has no captions, the captions Next would create in that look.
  */
 export function captionDraft(real: Project, look: Partial<SubtitleStyle>, sources: Sources, doc: ScriptDoc): Project {
-  const styled = Object.keys(look).length ? styledProject(real, look) : real;
-  if (real.subtitles.items.length) return styled;
-  return fullCaptions(styled, sources, doc);
+  const lookKey = stableJson(look);
+  const hit = drafts.find((d) => d.real === real && d.doc === doc && d.look === lookKey && sameSources(d.sources, sources));
+  if (hit) return hit.out;
+  // Always a project of its own (a copy when the look adds nothing), so the preview treats the
+  // caption on screen as S3's: it has the dashed frame and corner handles without a click (S3.4).
+  const styled = Object.keys(look).length ? styledProject(real, look) : { ...real };
+  const out = real.subtitles.items.length ? styled : fullCaptions(styled, sources, doc);
+  drafts.unshift({ real, doc, look: lookKey, sources, out });
+  drafts.length = Math.min(drafts.length, DRAFTS_KEPT);
+  return out;
+}
+
+/**
+ * The last drafts made (S3 asks for one on every preview refresh, and the look
+ * may go back and forth): the same project, script and look give the same draft,
+ * so a long transcript's captions are not made again.
+ */
+const drafts: { real: Project; doc: ScriptDoc; look: string; sources: Sources; out: Project }[] = [];
+const DRAFTS_KEPT = 4;
+
+/** The same media (a new map of the same entries, as `mediaSources` makes). */
+function sameSources(a: Sources, b: Sources): boolean {
+  if (a === b) return true;
+  const ea = a instanceof Map ? [...a] : Object.entries(a);
+  const mb = b instanceof Map ? b : new Map(Object.entries(b));
+  return ea.length === mb.size && ea.every(([k, v]) => mb.get(k) === v);
 }
 
 /**
@@ -119,7 +142,15 @@ export function keywordCaptions(p: Project, sources: Sources, doc: ScriptDoc, wo
     return spans.some(([a, b]) => mid >= a && mid < b);
   };
   next.subtitles.items = next.subtitles.items.filter((it) => !(it.clip && clipIds.has(it.clip)) && !loose(it));
-  const taken = next.subtitles.items.map((it) => it.id ?? "");
+  // Ids as `nextId` gives them (the lowest free `sN`), in one pass: a long text has many key words.
+  const taken = new Set(next.subtitles.items.map((it) => it.id ?? ""));
+  let seq = 0;
+  const freshId = () => {
+    do seq++;
+    while (taken.has(`s${seq}`));
+    taken.add(`s${seq}`);
+    return `s${seq}`;
+  };
   toks.forEach((k, i) => {
     const c = next.clips.find((x) => x.id === k.clipId);
     if (!c) return;
@@ -130,8 +161,7 @@ export function keywordCaptions(p: Project, sources: Sources, doc: ScriptDoc, wo
     end = Math.min(end, Math.max(k.end, nextStart), clipEnd);
     end = round(Math.max(end, start + 1 / fps));
     const text = keywordText(k.text);
-    const id = nextId("s", taken);
-    taken.push(id);
+    const id = freshId();
     next.subtitles.items.push({ id, start, end, text, words: [{ text, start, end: round(Math.min(Math.max(k.end, start + 0.01), end)) }], clip: k.clipId });
   });
   next.subtitles.items.sort((a, b) => a.start - b.start);
@@ -671,6 +701,7 @@ export class CaptionLines {
 
     this.offStore = store.on((r) => {
       if ((r === "project" || r === "history") && this.visible) this.render();
+      else if (r === "selection" && this.visible) this.followSelection();
     });
   }
 
@@ -850,7 +881,22 @@ export class CaptionLines {
     for (const r of this.list.querySelectorAll<HTMLElement>(".capl-row.on")) if (r.dataset.index !== String(index)) r.classList.remove("on");
     this.rowEl(index)?.classList.add("on");
     this.splitBtn.disabled = this.joinBtn.disabled = false;
+    // The caption of the row is the selected one: the preview frames it, with its handles (E2).
+    const sel = this.store.selection;
+    if (sel?.kind !== "subtitle" || sel.index !== index) this.store.select({ kind: "subtitle", index });
     if (o.seek && changed) this.env.playback.seek(it.start + Math.min(0.05, (it.end - it.start) / 2));
+  }
+
+  /** A caption picked on the preview or the timeline: its row is the selected one (in view; the focus stays where it is). */
+  private followSelection(): void {
+    const sel = this.store.selection;
+    if (sel?.kind !== "subtitle" || sel.index === this.sel || !this.project.subtitles.items[sel.index]) return;
+    this.sel = sel.index;
+    for (const r of this.list.querySelectorAll<HTMLElement>(".capl-row.on")) r.classList.remove("on");
+    const row = this.rowEl(sel.index);
+    row?.classList.add("on");
+    row?.scrollIntoView({ block: "nearest" });
+    this.splitBtn.disabled = this.joinBtn.disabled = false;
   }
 
   /** Focuses a row's text with the cursor at its start, its end, or a character offset. */

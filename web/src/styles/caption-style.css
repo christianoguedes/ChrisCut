@@ -18,10 +18,11 @@
 .csp-style.naming, .csp-style.custom:not(.on) { border-style: dashed; }
 .csp-tile { display: flex; align-items: center; justify-content: center; height: 44px; border-radius: 8px; background: linear-gradient(#39424e, #262c35); overflow: hidden; }
 .csp-tile .cs-anim-txt { font-size: 11px; line-height: 1.25; gap: 3px; }
-.csp-sname { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; font-weight: 700; white-space: nowrap; }
-.csp-sname-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.csp-badge { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; background: var(--accent); color: #fff; }
-.csp-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* No label is cut in any language (4.3): the name wraps, the default badge goes under it when both do not fit, the meta line wraps. */
+.csp-sname { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.25; }
+.csp-sname-t { flex: 0 1 auto; min-width: 0; overflow-wrap: break-word; }
+.csp-badge { margin-left: auto; flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; background: var(--accent); color: #fff; }
+.csp-meta { font-size: 11px; line-height: 1.3; color: var(--muted); overflow-wrap: break-word; }
 .csp-name-in { flex: 1; min-width: 0; min-height: 26px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--accent); background: var(--bg); color: var(--text); font: inherit; font-size: 12px; }
 
 /* S3.2 Lines: words per line as a segmented control; the cards as wide tiles. */
@@ -35,7 +36,7 @@
 .csp .cs-line-card.on { border-color: var(--accent); box-shadow: none; }
 .csp .cs-line-card .cs-phone { width: auto; height: 56px; border-radius: 8px; background: linear-gradient(#39424e, #262c35); justify-content: center; padding: 0 6px; font-size: 11px; }
 .csp .cs-line-card .cs-phone.big { font-size: 16px; }
-.csp .cs-line-card .cs-anim-name { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text); }
+.csp .cs-line-card .cs-anim-name { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; line-height: 1.25; color: var(--text); overflow-wrap: break-word; }
 .csp .cs-line-card .cs-anim-name .ii { margin-left: auto; color: var(--accent); }
 
 /* S3.3 Animation: one row of cards, the last one dashed ("Ask the AI"). */
@@ -44,7 +45,8 @@
 .csp .cs-anim-card:hover { background: var(--panel-3); border-color: var(--muted); }
 .csp .cs-anim-card.on { border-color: var(--accent); box-shadow: none; }
 .csp .cs-anim-card .cs-anim-txt { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; height: 48px; border-radius: 8px; background: linear-gradient(#39424e, #262c35); font-size: 11px; font-weight: 800; line-height: 1.25; gap: 3px; padding: 0 4px; overflow: hidden; }
-.csp .cs-anim-card .cs-anim-name { font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Names wrap on two lines rather than being cut (as the prototype). */
+.csp .cs-anim-card .cs-anim-name { font-size: 12px; font-weight: 700; line-height: 1.25; color: var(--text); white-space: normal; overflow-wrap: break-word; }
 .csp .cs-anim-card.ask { flex-direction: column; align-items: center; justify-content: center; border-style: dashed; border-color: var(--line); color: var(--text); }
 .csp .cs-anim-card.ai { border-style: solid; }
 .csp .cs-anim-card.ai.on { border-color: var(--accent); }
