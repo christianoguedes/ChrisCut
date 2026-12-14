@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { lengthOf, syncLinked } from "../src/core/edit.js";
+import { lengthOf, setAnimated, setPropAt, syncLinked, toggleKeyframe, updateClip } from "../src/core/edit.js";
 import { buildScript, captionsFromScript, deleteTokens, type ScriptDoc, type ScriptSources } from "../src/core/script.js";
 import {
   applyJumpZoom, applyReview, applySources, assetDoc, JUMP_ZOOM, LEVEL_KINDS, levelSavings, recommendLevel, removeJumpZoom, reviewCuts, reviewSavings, sourceRows, stepSuggestions,
@@ -559,6 +559,38 @@ describe("hide the jumps", () => {
     // Two different files touching: no jump.
     const files = two();
     expect(applyJumpZoom(files, sources)).toBe(files);
+  });
+
+  it("a zoom set by hand on a jump-zoomed clip is the person's: the marker goes and taking the jumps away keeps it", () => {
+    const frame = { width: 1080, height: 1920 };
+    const z = applyJumpZoom(cut3(), sources);
+    const id = pieces(z)[1].id;
+    const scaleOf = (p: Project) => p.clips.find((c) => c.id === id)!;
+    // Every way the zoom is set by hand: the inspector / handles (setPropAt), a quick reset (updateClip), keyframes.
+    const edits: [string, (p: Project) => Project][] = [
+      ["setPropAt", (p) => setPropAt(p, id, "scale", 0, 1)],
+      ["updateClip", (p) => updateClip(p, id, { transform: { scale: 1 } as never })],
+      ["setAnimated", (p) => setAnimated(p, id, "scale", 0, true, frame)],
+      ["toggleKeyframe", (p) => toggleKeyframe(p, id, "scale", 0, frame)],
+    ];
+    for (const [name, edit] of edits) {
+      const p = edit(z);
+      expect(scaleOf(p).autoZoom, name).toBeUndefined();
+      const before = scaleOf(p).transform.scale;
+      // "Hide the jumps" off, or worked out again after more cuts: the person's zoom stays.
+      expect(scaleOf(removeJumpZoom(p)).transform.scale, name).toBe(before);
+      expect(scaleOf(applyJumpZoom(p, sources)).transform.scale, name).not.toBeLessThan(before);
+    }
+    // Setting the zoom back to 1 by hand: no borders (0.925926) when the jumps' zoom is taken away.
+    expect(scaleOf(removeJumpZoom(setPropAt(z, id, "scale", 0, 1))).transform.scale).toBe(1);
+    // Other edits keep the marker.
+    expect(scaleOf(setPropAt(z, id, "x", 0, 10)).autoZoom).toBe(JUMP_ZOOM);
+    expect(scaleOf(updateClip(z, id, { transform: { fit: "cover" } as never })).autoZoom).toBe(JUMP_ZOOM);
+    // Zoom keyframes added on a zoomed clip some other way: taking the jumps away leaves the scale alone.
+    const kf = structuredClone(z);
+    scaleOf(kf).keyframes = { scale: [{ t: 0, v: 1.5, ease: "linear" }] };
+    expect(scaleOf(removeJumpZoom(kf))).toMatchObject({ transform: { scale: JUMP_ZOOM } });
+    expect(scaleOf(removeJumpZoom(kf)).autoZoom).toBeUndefined();
   });
 });
 

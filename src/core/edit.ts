@@ -413,9 +413,18 @@ const fallbackValue = (c: Clip, prop: Animatable, frameW: number, frameH: number
 
 /** Sets the static (not animated) value of a property. */
 function setStatic(c: Clip, prop: Animatable, value: number): void {
+  scaleEdited(c, prop);
   if (prop === "volume") c.audio.volume = value;
   else if (isCrop(prop)) c.crop = { left: 0, top: 0, right: 0, bottom: 0, feather: 0, ...c.crop, [CROP_FIELD[prop]]: Math.max(0, Math.min(1, value)) };
   else c.transform[prop] = value;
+}
+
+/**
+ * The person set the zoom by hand: "Hide the jumps" no longer owns a factor of it, so its
+ * marker goes (taking the jumps' zoom away later would otherwise divide the person's value).
+ */
+function scaleEdited(c: Clip, prop: string): void {
+  if (prop === "scale") delete c.autoZoom;
 }
 
 /** Current value of a property at local time t (keyframes or static). */
@@ -437,6 +446,7 @@ export function setPropAt(p: Project, id: string, prop: Animatable, time: number
     setStatic(c, prop, value);
     return next;
   }
+  scaleEdited(c, prop);
   const tt = snapFrame(time, next.format.fps);
   const half = 0.5 / next.format.fps;
   const hit = list.find((k) => Math.abs(k.t - tt) <= half);
@@ -462,6 +472,7 @@ export function setAnimated(p: Project, id: string, prop: Animatable, tt: number
   const next = clone(p);
   const c = findClip(next, id);
   const value = propValue(c, prop, tt, frame);
+  scaleEdited(c, prop);
   if (on) {
     c.keyframes = { ...c.keyframes, [prop]: [{ t: snapFrame(tt, next.format.fps), v: value, ease: "linear" }] };
   } else {
@@ -487,6 +498,7 @@ export function toggleKeyframe(p: Project, id: string, prop: Animatable, tt: num
   const nl = nc.keyframes![prop]!;
   if (nl.length === 1) return setAnimated(p, id, prop, tt, false, frame);
   nl.splice(i, 1);
+  scaleEdited(nc, prop);
   return next;
 }
 
@@ -544,6 +556,10 @@ export function moveKeyframe(p: Project, id: string, prop: Animatable, from: num
 export function updateClip(p: Project, id: string, patch: Partial<Clip>): Project {
   const next = clone(p);
   const c = findClip(next, id);
+  // A new zoom (or zoom keyframes) set by hand: the jumps' zoom marker goes, unless the patch sets it.
+  const touchesScale =
+    (patch.transform && "scale" in patch.transform) || ("keyframes" in patch && JSON.stringify(patch.keyframes?.scale) !== JSON.stringify(c.keyframes?.scale));
+  if (touchesScale && !("autoZoom" in patch)) delete c.autoZoom;
   for (const [k, v] of Object.entries(patch) as [keyof Clip, unknown][]) {
     if (v === undefined) delete (c as Record<string, unknown>)[k];
     else if ((k === "transform" || k === "chromaKey" || k === "audio") && v && typeof v === "object") {

@@ -164,7 +164,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 - Without `out` or `duration`, a video runs to the end of the file.
 - Several clips can use the same asset, e.g. several cuts of the same raw video.
 - Asking for more time than the file has gives a warning, and the clip is shortened.
-- `autoZoom`: set by "Hide the jumps" on the Text screen. The zoom factor (greater than 1) it already multiplied into `transform.scale`, so it can be taken out again (divide `scale` by it and delete the field). Only a marker: the render and the preview ignore it and draw `transform.scale` as it is.
+- `autoZoom`: set by "Hide the jumps" on the Text screen. The zoom factor (greater than 1) it already multiplied into `transform.scale`, so it can be taken out again (divide `scale` by it and delete the field). Only a marker: the render and the preview ignore it and draw `transform.scale` as it is. Setting the clip's zoom by hand (a new `transform.scale`, or scale keyframes) removes it: that zoom is the person's and stays when the jumps' zoom is taken away.
 - `transcript`: marks the pieces of one transcribed insert (every piece of the same cut video has the same id). "Edit transcript" (right click on a clip) opens the Text screen at the clip's words; edits there are live cuts on the timeline.
 - `variables`: only on animation clips. The values, by id, of the variables the animation declares (see "Animation variables" above<!-- engine:remotion -->; in Remotion, the composition's props<!-- /engine:remotion -->); string, number or true/false. A missing id uses the animation's default. This is how two clips of the same lower third show different names.
 

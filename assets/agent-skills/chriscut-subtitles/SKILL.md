@@ -114,7 +114,7 @@ The Captions tab's language menu ("Also export in English") only chooses languag
 
 ## Hide the jumps (alternating zoom)
 
-After cuts, "Hide the jumps" (the Cuts step's checkbox, or "More actions" in the editor) alternates a slight zoom at each cut between two neighbouring clips of the same file, so a jump cut reads as a camera change: in each run of jumps the 2nd, 4th… clip gets `transform.scale` multiplied by 1.08 and the marker `clips[].autoZoom: 1.08` (the factor already in the scale). A new file or a gap starts the run again unzoomed; clips with scale keyframes are left alone. `autoZoom` is only a marker (render and preview ignore it): to undo the zoom of a clip, divide `transform.scale` by `autoZoom` and remove the field; do not set `autoZoom` on clips yourself. Cutting more later and running it again keeps it in step.
+After cuts, "Hide the jumps" (the Cuts step's checkbox, or "More actions" in the editor) alternates a slight zoom at each cut between two neighbouring clips of the same file, so a jump cut reads as a camera change: in each run of jumps the 2nd, 4th… clip gets `transform.scale` multiplied by 1.08 and the marker `clips[].autoZoom: 1.08` (the factor already in the scale). A new file or a gap starts the run again unzoomed; clips with scale keyframes are left alone. `autoZoom` is only a marker (render and preview ignore it): to undo the zoom of a clip, divide `transform.scale` by `autoZoom` and remove the field; do not set `autoZoom` on clips yourself. A zoom set by hand on such a clip (a new `transform.scale` or scale keyframes) is the person's: remove `autoZoom` from it at the same time, as the editor does. Cutting more later and running it again keeps it in step.
 
 ## The script model (how the editor computes it)
 
