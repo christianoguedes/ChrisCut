@@ -1484,20 +1484,7 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 /* Speed badge on a clip (slow motion in blue, faster in amber). */
 .tl-speed { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 14px; background: #f2c14e33; color: #f6d27a; vertical-align: 1px; }
 .tl-speed.slow { background: #5aa8ff33; color: #9ccaff; }
-/* ---------- Text mode: the caption look bar over the preview, and the editor of the text ---------- */
-.cap-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.cap-bar[hidden] { display: none; }
-.cap-bar .font-input input { width: 130px; }
-.cap-bar .sc-in { width: 44px; }
-.cap-bar .cap-av { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
-.cap-bar .f { display: contents; }
-.cap-bar .f > span:first-child { display: none; }
-.cap-bar .cs-row { display: inline-flex; align-items: center; gap: 4px; }
-.cap-bar .cs-words .sc-in { width: 30px; }
-.cap-bar .cap-anim { max-width: 150px; }
-.cap-bar .ib.on { color: var(--accent); background: var(--accent-bg); }
-.cap-bar .cs-mine { display: inline-flex; margin-left: auto; }
-.cap-pop { position: fixed; z-index: 40; width: 260px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 12px 32px #0008; display: flex; flex-direction: column; gap: 6px; }
+/* ---------- Text mode: the editor of the text ---------- */
 .script { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; outline: none; }
 .script-findbar { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
 .script-findbar[hidden], .script-replace[hidden] { display: none; }
@@ -1626,14 +1613,7 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .wh-actions { display: inline-flex; gap: 2px; }
 .wh-actions .ib[hidden] { display: none; }
 
-/* Caption toolbar over the preview (Text mode): chips that open a panel, as in the prototype. */
-.cap-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; max-width: 170px; }
-.cap-chip:hover { border-color: var(--accent-line); }
-.cap-chip .cap-caret { color: var(--muted); font-size: 9px; }
-.cap-chip .cap-font-name { overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
-.cap-chip.ai { border-style: dashed; border-color: #a78bfa; color: #d8c7ff; }
-.cap-pop.wide { width: min(560px, 92vw); }
-.cap-pop .cs-ph { font-size: 10px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+/* Caption style pieces: animation and line cards, the font menu. */
 .cs-anim-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .cs-anim-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 66px; padding: 8px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-3, #23262c); color: var(--text); cursor: pointer; font: inherit; }
 .cs-anim-card:hover { border-color: var(--accent-line); }
@@ -1643,12 +1623,6 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .cs-anim-name { font-size: 10.5px; color: var(--muted); }
 .cs-anim-txt { display: inline-flex; gap: 4px; font-size: 14px; line-height: 1.2; text-shadow: 0 1px 3px #0009; }
 .cs-anim-txt i { font-style: normal; }
-.cs-anim-extra { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
-.cs-anim-extra .f { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
-.cs-text-panel { display: flex; flex-direction: column; gap: 8px; }
-.cs-text-panel .seg { align-self: flex-start; }
-.cs-prow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
-.cs-prow input[type=color] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
 .fp { display: flex; flex-direction: column; gap: 6px; }
 .fp-search { height: 30px; padding: 0 10px; border-radius: 7px; }
 .fp-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
@@ -1659,13 +1633,6 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .fp-sample { flex-shrink: 0; width: 56px; font-size: 20px; line-height: 1; text-align: right; white-space: nowrap; overflow: hidden; color: #e6e8ec; }
 .fp-item:hover { background: var(--panel-3, #2a2d33); }
 .fp-item.on { background: var(--accent-bg); color: var(--accent); }
-.cs-anim-extra .f > span:first-child { margin-right: 2px; }
-.cs-anim-extra .cs-words .sc-in { width: 34px; }
-.cs-anim-extra .cs-words { margin-left: 8px; }
-.cap-kv { display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
-.cap-kv small { font-size: 8.5px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
-.cap-kv .cap-v { font-size: 12px; }
-.cap-chip:has(.cap-kv) { height: 32px; }
 .cs-line-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .cs-line-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-3, #23262c); color: var(--text); cursor: pointer; font: inherit; }
 .cs-line-card:hover { border-color: var(--accent-line); }

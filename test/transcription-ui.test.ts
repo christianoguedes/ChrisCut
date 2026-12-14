@@ -331,6 +331,11 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     expect(await panel.locator('.cs-anim-card[data-anim="ask"]').count()).toBe(1);
     await panel.locator('.cs-anim-card[data-anim="karaoke"]').click();
     await expect.poll(async () => (await project()).subtitles.style.animation).toBe("karaoke");
+    // The animation's highlight color (highlightColor) is in the panel.
+    const hl = panel.locator('[data-act="cap-highlight"] input[type="color"]');
+    expect(await hl.count()).toBe(1);
+    await hl.fill("#12ab34");
+    await expect.poll(async () => (await project()).subtitles.style.highlightColor).toBe("#12AB34");
     // Lines: cards with a small screen showing one line, two lines or only the spoken word.
     expect(await panel.locator(".cs-line-card .cs-phone").count()).toBe(3);
     await panel.locator('.cs-line-card[data-lines="two"]').click();
@@ -353,6 +358,20 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     await size.fill("72");
     await size.press("Enter");
     await expect.poll(async () => (await project()).subtitles.style.fontSize).toBe(72);
+    // Weight: Regular or Extra bold, the one in use marked.
+    const bold = (await project()).subtitles.style.bold;
+    const other = bold ? "regular" : "bold";
+    await panel.locator(`[data-act="cap-weight"] [data-weight="${other}"]`).click();
+    await expect.poll(async () => (await project()).subtitles.style.bold).toBe(!bold);
+    await expect.poll(() => panel.locator(`[data-weight="${other}"].on`).count()).toBe(1);
+    expect(await panel.locator(`[data-weight="${bold ? "bold" : "regular"}"].on`).count()).toBe(0);
+    // Outline: its row has the color and the width in px.
+    const outlineW = panel.locator('[data-switch="cap-outline"].on .cs-outline-w .sc-in');
+    expect(await outlineW.count()).toBe(1);
+    await outlineW.click();
+    await outlineW.fill("6");
+    await outlineW.press("Enter");
+    await expect.poll(async () => (await project()).subtitles.style.outlineWidth).toBe(6);
     // Back to the captions: the editor's Captions tab again.
     await page.locator('[data-act="journey-back"]').click();
     await expect.poll(() => textScreenOn()).toBe("editor");

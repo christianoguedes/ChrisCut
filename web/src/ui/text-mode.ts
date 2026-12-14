@@ -157,8 +157,6 @@ export interface TextModeEnv {
     show(on: boolean): void;
     goTo(o: { clipId?: string; time?: number }): void;
   };
-  /** The caption look bar over the preview: moved into the preview column but kept hidden in Text mode. */
-  captionBar: { show(on: boolean): void };
   /** The editor's assistant panel, docked in the assistant column while Text mode is open. */
   assistant: AssistantDock;
   playback: Omit<TextPlayback, "onTime">;
@@ -393,6 +391,8 @@ export class TextMode {
     document.querySelector(".tm-toast")?.remove();
     clearTimeout(this.toastTimer);
     this.move($("stage"), this.stageHost);
+    // The empty #captionBar placeholder of index.html moves with the stage (3.3) and stays hidden:
+    // no caption bar over the preview (3.4); the captions' look is edited in the S3 panel (S3, E2).
     this.move($("captionBar"), this.stageHost, $("stage"));
     this.move(document.querySelector<HTMLElement>(".center > .transport")!, this.playRow);
     this.playRow.append(this.time);
@@ -402,9 +402,6 @@ export class TextMode {
     // In Text mode the column collapses, not the docked chat.
     localStorage.setItem(OLD_COLLAPSED_KEY, "0");
     this.env.assistant.enter(this.chatHost);
-    // Moved with the stage (3.3) but never shown here: the preview column is the title, the preview
-    // and play + time (3.4); the captions' look is edited in the S3 panel (S3, E2 "Style and animation").
-    this.env.captionBar.show(false);
     this.onTime(this.env.playback.time());
     this.paintModeSwitch();
     void this.cache.load();
@@ -419,7 +416,6 @@ export class TextMode {
     this.unmount();
     this.showFullTimeline(false);
     this.env.assistant.leave();
-    this.env.captionBar.show(false);
     this.time.remove();
     for (const m of this.homes.reverse()) m.parent.insertBefore(m.node, m.next);
     this.homes = [];
