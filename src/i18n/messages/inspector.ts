@@ -141,4 +141,6 @@ export default {
   "inspector.unlinked": { en: "free", pt: "solta", es: "suelto", zh: "独立" },
   "inspector.captionPlace": { en: "Placement", pt: "Posicionamento", es: "Posición", zh: "位置" },
   "inspector.captionPlaceHint": { en: "Where the whole caption sits in the frame: X is its center (or its edge, by the alignment) and Y the baseline of the last line. Drag a value to change it.", pt: "Onde a legenda inteira fica no quadro: X é o centro (ou a borda, conforme o alinhamento) e Y a linha de base da última linha. Arraste um valor para mudar.", es: "Dónde queda el subtítulo completo en el cuadro: X es el centro (o el borde, según la alineación) e Y la línea base de la última línea. Arrastra un valor para cambiarlo.", zh: "整条字幕在画面中的位置：X 为中心（或按对齐方式为边缘），Y 为最后一行的基线。拖动数值即可更改。" },
+  "inspector.openInText": { en: "Open in Text", pt: "Abrir no Texto", es: "Abrir en Texto", zh: "在文字中打开" },
+  "inspector.openInTextTip": { en: "Opens Text mode on the captions, at this one: fix its words or break its lines there", pt: "Abre o modo Texto nas legendas, nesta aqui: corrija as palavras ou quebre as linhas lá", es: "Abre el modo Texto en los subtítulos, en este: corrige sus palabras o divide sus líneas allí", zh: "在文字模式的字幕中打开这一条：可在那里修改文字或拆分行" },
 } satisfies Msgs;
