@@ -4,12 +4,28 @@
  * The caption style panel of S3.1 to S3.4 (`captionStylePanel`, wired to the store by
  * `captionStyleView`) under the title and the Everything / Key words only (AI) / No
  * captions control, with the journey footer. The look starts from the last one used
- * (D2) when the project has no captions yet. Next creates the captions for every
- * speech clip in one undo step (key words: after the AI chose them, row by row).
+ * (D2) when the project has no captions yet: pending (shown by the panel, never in
+ * the project) until a change or Next applies it. Next creates the captions for every
+ * speech clip in one undo step, together with the pending look (key words: after the
+ * AI chose them, row by row).
  */
+import type { SubtitleStyle } from "../../../../src/schema/project.js";
 import type { JourneyState } from "../../../../src/core/text-journey.js";
 import { t } from "../../../../src/i18n/index.js";
-import { applyKeywordCaptions, captionStyleView, fmtCaptionTime, fullCaptions, mediaSources, runKeywords, startCaptionLook, type KeywordRun } from "../caption-lines.js";
+import {
+  applyKeywordCaptions,
+  captionDraft,
+  captionStartLook,
+  captionStyleView,
+  fmtCaptionTime,
+  fullCaptions,
+  mediaSources,
+  runKeywords,
+  styledProject,
+  type CaptionPreviewHook,
+  type KeywordRun,
+  type PendingLook,
+} from "../caption-lines.js";
 import { h } from "../dom.js";
 import { registerTextScreen, type FooterSpec, type TextCtx, type TextScreenModule } from "../text-mode.js";
 
@@ -18,8 +34,8 @@ export type CaptionWhat = "all" | "keywords" | "none";
 
 /** The choice of this journey (in memory, like the rest of the journey: not in the project). */
 const whatOf = new WeakMap<JourneyState, CaptionWhat>();
-/** The starting look (D2) was applied in this journey. */
-const lookStarted = new WeakSet<JourneyState>();
+/** The starting look (D2) of this journey, not applied yet (`{}` once applied, or when there is none). */
+const lookOf = new WeakMap<JourneyState, Partial<SubtitleStyle>>();
 
 const WHATS: { id: CaptionWhat; label: () => string; tip: () => string }[] = [
   { id: "all", label: () => t("textCaptions.all"), tip: () => t("textCaptions.allTip") },
@@ -38,11 +54,28 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   const journey = ctx.journey;
   let what: CaptionWhat = whatOf.get(journey) ?? "all";
   let run: KeywordRun | null = null;
+  let alive = true;
 
-  // D2: the look starts from the last one used, else the default style (once per journey, only without captions).
-  if (!lookStarted.has(journey)) {
-    lookStarted.add(journey);
-    startCaptionLook(store, (m) => ctx.message(m, "error"));
+  // D2: the look starts from the last one used, else the default style (once per journey, only
+  // without captions). It stays pending: the panel shows it, the project gets it with the first
+  // change or with Next, and "No captions" or Back leave the project as it was.
+  const pending: PendingLook = {
+    get: () => (store.project.subtitles.items.length ? {} : (lookOf.get(journey) ?? {})),
+    clear: () => lookOf.set(journey, {}),
+  };
+  if (!lookOf.has(journey)) {
+    const waiting: Partial<SubtitleStyle> = {};
+    lookOf.set(journey, waiting);
+    captionStartLook(store).then(
+      (look) => {
+        // Not when a change was applied meanwhile (it cleared the look).
+        if (lookOf.get(journey) === waiting) lookOf.set(journey, look);
+        if (!alive) return;
+        style.refresh();
+        preview();
+      },
+      (e: Error) => ctx.message(e.message, "error"),
+    );
   }
 
   ctx.setStep(3);
@@ -60,9 +93,19 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   const head = h("div", { class: "s3-head" }, h("h1", { class: "s3-title" }, t("textCaptions.title")), seg);
   const busy = h("div", { class: "s3-busy", hidden: true });
   const rowsHost = h("div", { class: "s3-rows", role: "list", hidden: true });
-  const style = captionStyleView(store, ctx);
+  const style = captionStyleView(store, ctx, { pending });
   const body = h("div", { class: "s3-body" }, style.el);
   host.append(h("div", { class: "s3" }, head, busy, rowsHost, body));
+
+  // The preview shows the captions Next would create, in the look of the panel, while there are
+  // none yet (S3.4: dragged and resized there). The shell gives the hook (see the hand-off).
+  const hook = (ctx as TextCtx & CaptionPreviewHook).previewProject?.bind(ctx);
+  const preview = () => {
+    if (!hook) return;
+    if (!alive || what === "none") return hook(null);
+    const sources = mediaSources(store);
+    hook((real) => captionDraft(real, pending.get(), sources, ctx.doc()));
+  };
 
   const paint = () => {
     seg.replaceChildren(
@@ -81,6 +124,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     // "No captions": the rest of the screen is dimmed.
     body.classList.toggle("dim", what === "none");
     body.inert = what === "none" || !!run;
+    preview();
     footer();
   };
 
@@ -106,13 +150,18 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     const p = store.project;
     const sources = mediaSources(store);
     if (what === "all") {
-      const next = fullCaptions(p, sources, ctx.doc());
-      if (next !== p && store.apply(next)) journey.added.captions += countNew(p.subtitles.items, store.project.subtitles.items);
+      // The captions and the pending look: one undo step.
+      const look = pending.get();
+      const next = fullCaptions(styledProject(p, look), sources, ctx.doc());
+      if (next !== p && store.apply(next)) {
+        if (Object.keys(look).length) pending.clear();
+        journey.added.captions += countNew(p.subtitles.items, store.project.subtitles.items);
+      }
       return then();
     }
     // Key words: the phrases full captions would make, each with a spinner until the AI read it.
-    const preview = fullCaptions(p, sources, ctx.doc());
-    const rows = (preview === p ? [] : preview.subtitles.items).map((it) =>
+    const phrases = fullCaptions(p, sources, ctx.doc());
+    const rows = (phrases === p ? [] : phrases.subtitles.items).map((it) =>
       h("div", { class: "s3-row", role: "listitem" }, h("span", { class: "s3-row-time" }, fmtCaptionTime(it.start)), h("span", { class: "s3-row-text" }, it.text)),
     );
     rowsHost.replaceChildren(...rows);
@@ -128,14 +177,19 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     body.hidden = true;
     run = runKeywords({
       ctx,
+      store,
       rows,
       header: busy,
       onProgress: (f) => ctx.setStep(3, `${Math.round(f * 100)}%`),
       onWords: (words) => {
         const before = store.project;
-        const ok = applyKeywordCaptions(store, ctx.doc(), words);
+        const look = pending.get();
+        const ok = applyKeywordCaptions(store, ctx.doc(), words, look);
         stop();
-        if (ok) journey.added.captions += countNew(before.subtitles.items, store.project.subtitles.items);
+        if (ok) {
+          if (Object.keys(look).length) pending.clear();
+          journey.added.captions += countNew(before.subtitles.items, store.project.subtitles.items);
+        }
         then();
       },
       onCancel: stop,
@@ -161,6 +215,8 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   return () => {
     run?.cancel();
     style.destroy();
+    alive = false;
+    hook?.(null);
   };
 }
 

@@ -60,6 +60,27 @@ export function fullCaptions(p: Project, sources: Sources, doc: ScriptDoc): Proj
   return next;
 }
 
+/**
+ * What S3's preview shows (never applied, never saved): the project with the pending
+ * look and, while it has no captions, the captions Next would create in that look.
+ */
+export function captionDraft(real: Project, look: Partial<SubtitleStyle>, sources: Sources, doc: ScriptDoc): Project {
+  const styled = Object.keys(look).length ? styledProject(real, look) : real;
+  if (real.subtitles.items.length) return styled;
+  return fullCaptions(styled, sources, doc);
+}
+
+/**
+ * Asked of the shell (TextCtx, beyond 6.6; see docs/text-journey/handoff/P10.md): the
+ * preview column (engine and handles) shows `map(store.project)` instead of the project
+ * while set; saves and the undo history never see it. A drag or a corner of a caption
+ * that exists only there changes `subtitles.style` of the real project (one undo).
+ * `null` gives the preview back. S3 calls it when the shell offers it.
+ */
+export interface CaptionPreviewHook {
+  previewProject?(map: ((p: Project) => Project) | null): void;
+}
+
 /** Spans (timeline) of the clips whose words are in the script. */
 function scriptSpans(p: Project, sources: Sources, doc: ScriptDoc): { ids: Set<string>; spans: [number, number][] } {
   const ids = new Set(doc.tokens.filter((k) => !k.cut && k.kind !== "pause").map((k) => k.clipId));
@@ -122,9 +143,12 @@ export function keywordCaptions(p: Project, sources: Sources, doc: ScriptDoc, wo
 /** The lines of the look before key-word captions (for "Back to full captions"), by project file. */
 const linesBefore = new Map<string, SubtitleStyle["lines"]>();
 
-/** Applies key-word captions (one undo step), remembering the lines of the look before them. */
-export function applyKeywordCaptions(store: EditorStore, doc: ScriptDoc, words: number[]): boolean {
-  const p = store.project;
+/**
+ * Applies key-word captions (one undo step, with `look`: a pending look such as
+ * S3's starting one), remembering the lines of the look before them.
+ */
+export function applyKeywordCaptions(store: EditorStore, doc: ScriptDoc, words: number[], look: Partial<SubtitleStyle> = {}): boolean {
+  const p = styledProject(store.project, look);
   const ok = store.apply(keywordCaptions(p, mediaSources(store), doc, words));
   if (ok) linesBefore.set(store.snapshot?.file ?? "", p.subtitles.style.lines);
   return ok;
@@ -148,12 +172,25 @@ export function isKeywordCaptions(p: Project, doc: ScriptDoc): boolean {
   return linked.length < said;
 }
 
-/** Indices (in `subtitles.items`) of the captions longer than the style allows (`captionMaxChars`). */
-export function longCaptions(p: Project): number[] {
+/**
+ * The most characters a caption can hold before it is "long" for the style:
+ * `captionMaxChars` per line (one line), twice that with two lines; word by word
+ * shows one word at a time, so there it is the limit of one word.
+ */
+export function captionLongLimit(p: Project): { chars: number; perWord: boolean } {
   const max = captionMaxChars(p);
+  const lines = p.subtitles.style.lines;
+  return { chars: lines === "two" ? max * 2 : max, perWord: lines === "word" };
+}
+
+/** Indices (in `subtitles.items`) of the captions longer than the style allows (`captionLongLimit`). */
+export function longCaptions(p: Project): number[] {
+  const { chars, perWord } = captionLongLimit(p);
   const out: number[] = [];
   p.subtitles.items.forEach((it, i) => {
-    if (it.text.replace(/\s+/g, " ").trim().length > max) out.push(i);
+    const text = it.text.replace(/\s+/g, " ").trim();
+    const len = perWord ? Math.max(0, ...text.split(" ").map((w) => w.length)) : text.length;
+    if (len > chars) out.push(i);
   });
   return out;
 }
@@ -252,15 +289,42 @@ export function fmtCaptionTime(s: number): string {
 // ------------------------------------------------------------------ the style panel, wired to the store
 
 /**
+ * A look shown by the panel but not in the project yet (S3's starting look, D2):
+ * the first change applies it together with that change, in one undo step; Next
+ * applies it with the captions. Empty when there is none.
+ */
+export interface PendingLook {
+  get(): Partial<SubtitleStyle>;
+  /** The look reached the project (a change applied it). */
+  clear(): void;
+}
+
+/** What `captionStyleView` returns. */
+export interface CaptionStyleView {
+  el: HTMLElement;
+  /** Draws the panel again (e.g. once a pending look is known). */
+  refresh(): void;
+  destroy(): void;
+}
+
+/**
  * The caption style panel (S3.1 to S3.4, `captionStylePanel`) over the project's
  * style: every change is one `store.apply`; hovering an animation card or a font
  * previews it with `store.transient` and `store.cancel()` (nothing reaches the
  * project); sizes dragged update live. Drawn again when the style changes.
+ * With `pending`, the panel shows the project's style with that look over it, and
+ * the first change applies the look with the change (one undo step).
  */
-export function captionStyleView(store: EditorStore, ctx: Pick<TextCtx, "message" | "playback" | "doc">): { el: HTMLElement; destroy(): void } {
+export function captionStyleView(store: EditorStore, ctx: Pick<TextCtx, "message" | "playback" | "doc">, opts: { pending?: PendingLook } = {}): CaptionStyleView {
   const el = h("div", { class: "capl-style-panel" });
   let drawn = "";
   let hovering = false;
+  const pending = (): Partial<SubtitleStyle> => opts.pending?.get() ?? {};
+  /** The look the panel shows: the project's style with the pending look over it. */
+  const shown = (): Project => {
+    const pd = pending();
+    return Object.keys(pd).length ? styledProject(store.project, pd) : store.project;
+  };
   const unhover = () => {
     if (!hovering) return;
     hovering = false;
@@ -268,12 +332,13 @@ export function captionStyleView(store: EditorStore, ctx: Pick<TextCtx, "message
   };
   const change: Change = (patch) => {
     unhover();
-    store.apply(styledProject(store.project, patch));
+    const pd = pending();
+    if (store.apply(styledProject(store.project, { ...pd, ...patch })) && Object.keys(pd).length) opts.pending?.clear();
   };
   const hover = (patch: Partial<SubtitleStyle>) => {
     unhover();
     hovering = true;
-    store.transient(styledProject(store.project, patch));
+    store.transient(styledProject(store.project, { ...pending(), ...patch }));
   };
   const sample = (): string => {
     const p = store.project;
@@ -288,11 +353,15 @@ export function captionStyleView(store: EditorStore, ctx: Pick<TextCtx, "message
       .map((k) => k.text.trim())
       .join(" ");
   };
+  const key = () => {
+    const p = shown();
+    return JSON.stringify([p.subtitles.style, frameSize(p)]);
+  };
   const draw = () => {
-    const p = store.project;
-    if (!p) return;
+    if (!store.project) return;
+    const p = shown();
     const frame = frameSize(p);
-    drawn = JSON.stringify([p.subtitles.style, frame]);
+    drawn = key();
     // Keep the scroll of the column while the panel is drawn again.
     const scroller = el.closest<HTMLElement>(".tm-content");
     const top = scroller?.scrollTop ?? 0;
@@ -304,10 +373,10 @@ export function captionStyleView(store: EditorStore, ctx: Pick<TextCtx, "message
         previewFont: (f) => (f === null ? unhover() : hover({ fontFamily: f })),
         live: (patch) => {
           unhover();
-          store.transient(styledProject(store.project, patch));
+          store.transient(styledProject(store.project, { ...pending(), ...patch }));
         },
         sample,
-        style: () => store.project.subtitles.style,
+        style: () => shown().subtitles.style,
       }),
     );
     if (scroller) scroller.scrollTop = top;
@@ -315,12 +384,14 @@ export function captionStyleView(store: EditorStore, ctx: Pick<TextCtx, "message
   const off = store.on((r) => {
     if (r !== "project" && r !== "history") return;
     if (hovering || store.dragging || !el.isConnected) return;
-    const p = store.project;
-    if (JSON.stringify([p.subtitles.style, frameSize(p)]) !== drawn) draw();
+    if (key() !== drawn) draw();
   });
   draw();
   return {
     el,
+    refresh() {
+      if (!hovering && !store.dragging && key() !== drawn) draw();
+    },
     destroy() {
       off();
       unhover();
@@ -330,17 +401,20 @@ export function captionStyleView(store: EditorStore, ctx: Pick<TextCtx, "message
 
 /**
  * D2 (spec 9.1): the look the captions start from when the project has none yet:
- * the last look used, else the default style. One undo step, only when it differs.
+ * the last look used, else the default style, as the fields that differ from the
+ * project's style (empty when the look is already in use or there are captions).
+ * Nothing is applied: the caller keeps it pending (S3) or applies it with the
+ * captions (one undo step). A custom animation's file is written first.
  */
-export function startCaptionLook(store: EditorStore, message: (m: string) => void): void {
+export async function captionStartLook(store: EditorStore): Promise<Partial<SubtitleStyle>> {
   const p = store.project;
-  if (!p || p.subtitles.items.length) return;
+  if (!p || p.subtitles.items.length) return {};
   const { width, height } = frameSize(p);
-  void applyLastOrDefaultCaptionStyle(width, height, (patch) => {
-    const next = styledProject(store.project, patch);
-    if (stableJson(next.subtitles.style) === stableJson(store.project.subtitles.style)) return;
-    store.apply(next);
-  }).catch((e: Error) => message(e.message));
+  let look: Partial<SubtitleStyle> = {};
+  await applyLastOrDefaultCaptionStyle(width, height, (patch) => (look = patch));
+  const now = store.project.subtitles.style;
+  if (stableJson(styledProject(store.project, look).subtitles.style) === stableJson(now)) return {};
+  return look;
 }
 
 // ------------------------------------------------------------------ the key-word job (loading pattern 4)
@@ -349,12 +423,14 @@ export interface KeywordRun {
   cancel(): void;
 }
 export interface KeywordRunOptions {
-  ctx: Pick<TextCtx, "onEvent">;
+  ctx: Pick<TextCtx, "onEvent" | "doc">;
+  /** Its edits are saved before the AI reads the script, so the server reads the same text. */
+  store: Pick<EditorStore, "flush">;
   /** The rows to mark busy (one spinner each until its part is read). */
   rows: HTMLElement[];
   /** Where the header line ("Choosing the key words… 12 of 41", Cancel) or the failure goes. */
   header: HTMLElement;
-  /** The answer: indices into the script doc (`ctx.doc()`, default options). */
+  /** The answer: indices into the script doc (`ctx.doc()`, default options), about the text as it is now. */
   onWords(words: number[]): void;
   /** 0..1 while the AI reads. */
   onProgress?(fraction: number): void;
@@ -368,7 +444,16 @@ export interface KeywordRunOptions {
   forward: BusyAction;
 }
 
-/** Runs `POST /api/text-ai/keywords` with the row-by-row loading; Cancel aborts it on the server. */
+/** What the script indices point at (an answer about another text is refused). */
+function docKey(doc: ScriptDoc): string {
+  return JSON.stringify(doc.tokens.map((k) => [k.key, k.cut ? 1 : 0, k.text]));
+}
+
+/**
+ * Runs `POST /api/text-ai/keywords` with the row-by-row loading; Cancel aborts it on
+ * the server. The pending edits are saved first and the request carries the script's
+ * `revision` (6.4); an answer about another text than the one on screen is refused.
+ */
 export function runKeywords(o: KeywordRunOptions): KeywordRun {
   let job = "";
   let over = false;
@@ -403,12 +488,23 @@ export function runKeywords(o: KeywordRunOptions): KeywordRun {
       for (; done < n; done++) busy[done]?.done();
       head?.update(done);
     });
-    api.textAiKeywords({ job: mine }).then(
+    let read = "";
+    let revision = "";
+    const ask = async () => {
+      await o.store.flush();
+      read = docKey(o.ctx.doc());
+      revision = (await api.textAiRevision()).revision;
+      if (over || job !== mine) return null;
+      return api.textAiKeywords({ job: mine, revision });
+    };
+    ask().then(
       (a) => {
-        if (over || job !== mine) return;
+        if (!a || over || job !== mine) return;
         over = true;
         head?.update(total);
         clear();
+        // The text changed while the AI read it (an edit not saved yet, or one made meanwhile).
+        if ((a.revision && a.revision !== revision) || docKey(o.ctx.doc()) !== read) return fail(t("textAi.stale"));
         if (!a.words.length) return fail(t("textCaptions.kwNone"));
         o.header.hidden = true;
         o.header.replaceChildren();
@@ -659,7 +755,7 @@ export class CaptionLines {
     const doc = this.env.doc();
     const keys = captionWordKeys(p, doc);
     const byKey = new Map(doc.tokens.map((k) => [k.key, k]));
-    const max = captionMaxChars(p);
+    const max = captionLongLimit(p).chars;
     const long = new Set(longCaptions(p));
     const order = p.subtitles.items.map((_, i) => i).sort((a, b) => p.subtitles.items[a].start - p.subtitles.items[b].start || a - b);
     const next = new Map<string, HTMLElement>();
@@ -984,6 +1080,7 @@ export class CaptionLines {
     this.kwBtn.disabled = true;
     this.kw = runKeywords({
       ctx: this.env,
+      store: this.store,
       rows,
       header: this.busy,
       onWords: (words) => {

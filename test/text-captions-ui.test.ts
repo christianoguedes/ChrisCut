@@ -144,12 +144,53 @@ afterAll(async () => {
   await srv?.close();
 });
 
+/** Steps in the undo history. */
+const history = () => page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
+
+/** The size of the last look used (D2), as the settings keep it. */
+const lastSize = () =>
+  page.evaluate(async () => ((await (await fetch("/api/settings")).json()) as { captionStyleLast?: { style: { fontSize?: number } } }).captionStyleLast?.style.fontSize);
+
+/** The last look used (D2) is the default style again, as on a first run (the Captions tab's tests start from it). */
+async function lastLookIsTheDefault(): Promise<void> {
+  await page.evaluate(async () => {
+    const v = (await (await fetch("/api/settings")).json()) as { captionStyles?: { id: string; style: unknown }[]; captionStyleDefault?: string };
+    const def = v.captionStyles?.find((x) => x.id === v.captionStyleDefault) ?? v.captionStyles?.[0];
+    if (def) await fetch("/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ captionStyleLast: def.style }) });
+  });
+}
+
+/**
+ * Makes the last look used (D2) differ from the project's and starts a new journey:
+ * the person used a bigger size (remembered), then the project went back to its own
+ * look under another name (a change of project is not remembered). Returns that size.
+ */
+async function lastLookDiffers(more: number): Promise<number> {
+  const p = await project();
+  const size = p.subtitles.style.fontSize + more;
+  await applyProject({ ...p, subtitles: { ...p.subtitles, style: { ...p.subtitles.style, fontSize: size } } });
+  await expect.poll(lastSize, { timeout: 10_000 }).toBe(size);
+  await applyProject({ ...p, name: `${p.name ?? ""}+` });
+  await page.evaluate(() => (window.__tmc() as unknown as { journeys: Map<string, unknown> }).journeys.clear());
+  return size;
+}
+
 async function openCaptions(): Promise<void> {
   await page.evaluate(() => window.__tmc().go("captions"));
   await page.locator(".tm-screen-captions .s3 .csp").waitFor();
 }
 
 describe("S3 Captions: what and how", () => {
+  beforeAll(async () => {
+    // Stand-ins for the Cuts and Review screens (another package's), so Back can be followed.
+    await page.evaluate(() => {
+      for (const id of ["cuts", "review"]) window.__tmc().register({ id, mount: () => () => {} });
+    });
+  });
+  afterAll(async () => {
+    await lastLookIsTheDefault();
+  });
+
   it("the style panel under 'How to caption?' with Everything chosen; the look starts from the default style (D2); the footer names the editor", async () => {
     await openCaptions();
     expect(await page.locator(".s3-title").textContent()).toBe(t("textCaptions.title"));
@@ -207,21 +248,69 @@ describe("S3 Captions: what and how", () => {
     await expect.poll(async () => JSON.stringify(await project())).toBe(JSON.stringify(before));
   });
 
-  it("'No captions' creates none: the project is identical after Next", async () => {
+  it("opening Captions applies nothing: the starting look (D2) waits in the panel; Back and 'No captions' leave the project and its undo history as they were", async () => {
+    const size = await lastLookDiffers(7);
+    const before = JSON.stringify(await project());
+    const steps = await history();
+    await openCaptions();
+    // The panel shows the last look used; the project does not have it.
+    await expect.poll(() => page.locator(".s3 .cs-size .sc-in").first().inputValue()).toBe(String(size));
+    expect(JSON.stringify(await project())).toBe(before);
+    expect(await history()).toBe(steps);
+    // Back: nothing reaches the project.
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(screen).toBe("cuts");
+    expect(JSON.stringify(await project())).toBe(before);
+    // "No captions" then Next: the same project, no new undo step.
     await openCaptions();
     await page.locator("[data-act=cap-what][data-what=none]").click();
-    const before = JSON.stringify(await project());
     await page.locator("[data-act=journey-next]").click();
     await expect.poll(screen).toBe("editor");
     expect(JSON.stringify(await project())).toBe(before);
+    expect(await history()).toBe(steps);
   });
 
-  it("Back goes to Cuts when no level was used", async () => {
+  it("Next applies the starting look (D2) together with the captions: one undo step returns the project from before the step", async () => {
+    const size = await lastLookDiffers(9);
+    const before = JSON.stringify(await project());
+    const steps = await history();
+    await openCaptions();
+    await expect.poll(() => page.locator(".s3 .cs-size .sc-in").first().inputValue()).toBe(String(size));
+    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(screen).toBe("editor");
+    const after = await project();
+    expect(after.subtitles.style.fontSize).toBe(size);
+    expect(after.subtitles.items.length).toBeGreaterThan(2);
+    expect(await history()).toBe(steps + 1);
+    await undo();
+    await expect.poll(async () => JSON.stringify(await project())).toBe(before);
+  });
+
+  it("a style change in Captions brings the starting look with it, in one undo step", async () => {
+    const size = await lastLookDiffers(11);
+    const before = await project();
+    await openCaptions();
+    await expect.poll(() => page.locator(".s3 .cs-size .sc-in").first().inputValue()).toBe(String(size));
+    await page.locator(".s3 [data-act=cap-upper]").click();
+    await expect.poll(async () => (await project()).subtitles.style.uppercase).toBe(!before.subtitles.style.uppercase);
+    expect((await project()).subtitles.style.fontSize).toBe(size);
+    expect((await project()).subtitles.items).toEqual([]);
+    await undo();
+    await expect.poll(async () => JSON.stringify(await project())).toBe(JSON.stringify(before));
+    // The look was used: the panel now shows the project's own look.
+    await expect.poll(() => page.locator(".s3 .cs-size .sc-in").first().inputValue()).toBe(String(before.subtitles.style.fontSize));
+  });
+
+  it("Back goes to Cuts when no level was used, and to the review of the cuts when one was", async () => {
     await openCaptions();
     expect(await page.evaluate(() => window.__tmc().journey.level)).toBe("manual");
     await page.locator("[data-act=journey-back]").click();
-    await expect.poll(screen).not.toBe("captions");
-    expect(await page.evaluate(() => window.__tmc().journey.level)).toBe("manual");
+    await expect.poll(screen).toBe("cuts");
+    await page.evaluate(() => (window.__tmc().journey.level = "standard"));
+    await openCaptions();
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(screen).toBe("review");
+    await page.evaluate(() => (window.__tmc().journey.level = "manual"));
   });
 
   it("Key words only (AI): the phrases show row by row with Cancel (the job is aborted); then one caption per key word, one undo", async () => {
@@ -230,10 +319,17 @@ describe("S3 Captions: what and how", () => {
     await page.locator("[data-act=cap-what][data-what=keywords]").click();
     const before = await project();
     const ws = await words();
+    // The request carries the revision of the script (6.4), read after the edits were saved.
+    const bodies: { revision?: string }[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().endsWith("/api/text-ai/keywords")) bodies.push(r.postDataJSON() as { revision?: string });
+    });
     // 1) Cancel while the AI reads.
     aborted = 0;
     await page.locator("[data-act=journey-next]").click();
     await page.locator(".s3-rows .s3-row.ab-row-busy").first().waitFor();
+    await expect.poll(() => bodies.length).toBe(1);
+    expect(bodies[0].revision).toBe(await page.evaluate(async () => ((await (await fetch("/api/text-ai/revision")).json()) as { revision: string }).revision));
     if (shotDir) await page.screenshot({ path: path.join(shotDir, "s3-keywords.png") });
     const rows = await page.locator(".s3-rows .s3-row").count();
     expect(rows).toBeGreaterThan(2);
@@ -270,6 +366,29 @@ describe("S3 Captions: what and how", () => {
     await expect.poll(async () => JSON.stringify(await project())).toBe(JSON.stringify(before));
     expect(errors).toEqual([]);
   });
+
+  it("Key words: an answer about a text that changed while the AI read it is refused (the reason and Try again); nothing is applied", async () => {
+    await openCaptions();
+    await page.locator("[data-act=cap-what][data-what=keywords]").click();
+    const before = await project();
+    const ws = await words();
+    kwWords = [ws[1].i, ws[4].i];
+    await page.locator("[data-act=journey-next]").click();
+    await page.locator(".s3-rows .s3-row.ab-row-busy").first().waitFor();
+    await expect.poll(() => release !== null).toBe(true);
+    // An edit while it reads: the last word of the second file goes.
+    await applyProject({ ...before, clips: before.clips.map((c) => (c.id === "c2" ? { ...c, out: 3 } : c)) });
+    release!();
+    await expect.poll(() => page.locator(".s3-busy").textContent()).toContain(t("textAi.stale"));
+    expect(await page.locator(".s3-busy [data-act=busy-retry]").count()).toBe(1);
+    expect(await screen()).toBe("captions");
+    expect((await project()).subtitles.items).toEqual([]);
+    // The way forward without the AI: Everything.
+    await page.locator(".s3-busy [data-act=capl-full]").click();
+    expect(await page.locator("[data-act=cap-what][data-what=all]").getAttribute("aria-checked")).toBe("true");
+    await undo();
+    await expect.poll(async () => JSON.stringify(await project())).toBe(JSON.stringify(before));
+  });
 });
 
 describe("E2 the Captions tab (CaptionLines)", () => {
@@ -284,7 +403,8 @@ describe("E2 the Captions tab (CaptionLines)", () => {
       stdin: {
         contents: `import { CaptionLines, fullCaptions, mediaSources, longCaptions } from "./web/src/ui/caption-lines.ts";
 import { setCaptionDefaults } from "./web/src/caption-defaults.ts";
-window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCaptionDefaults };`,
+import { captionMaxChars } from "./src/core/captions.ts";
+window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCaptionDefaults, captionMaxChars };`,
         resolveDir: ROOT,
         loader: "ts",
       },
@@ -399,6 +519,22 @@ window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCap
     expect(joined.subtitles.items[i].text).toBe(before.subtitles.items[i].text);
     expect(joined.assets.find((a) => a.id === asset)!.transcriptEdits).toBeUndefined();
     expect(joined.clips).toEqual(before.clips);
+  });
+
+  it("a long line is longer than the style allows: one line holds captionMaxChars, two lines twice that, word by word one word", async () => {
+    const long = await page.evaluate(() => {
+      type P = typeof window.chrisCut.store.project;
+      const c = (window as unknown as { __capl: { longCaptions(p: P): number[]; captionMaxChars(p: P): number } }).__capl;
+      const p = window.chrisCut.store.project;
+      const max = c.captionMaxChars(p);
+      const x = (n: number) => "x".repeat(n);
+      // fits one line · one line and a bit · two lines and a bit · one word longer than a line
+      const texts = [x(max), `${x(max)} xx`, `${x(max)} ${x(max)} xx`, x(max + 1)];
+      const as = (lines: "one" | "two" | "word") =>
+        c.longCaptions({ ...p, subtitles: { ...p.subtitles, style: { ...p.subtitles.style, lines }, items: texts.map((text, i) => ({ start: i, end: i + 1, text })) } });
+      return { one: as("one"), two: as("two"), word: as("word") };
+    });
+    expect(long).toEqual({ one: [1, 2, 3], two: [2], word: [3] });
   });
 
   it("'Next long line · N' finds exactly the captions over the style's limit; hidden when there are none", async () => {
