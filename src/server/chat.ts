@@ -51,6 +51,7 @@ import type { SkillInfo } from "./agent-skills.js";
 import { createHash, randomBytes } from "node:crypto";
 import { buildScript, captionOf, correctCaptions, deleteTokens, noteWordTexts, restoreTokens, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
 import { lengthOf, type Sources } from "../core/edit.js";
+import { LEVEL_KINDS, PAUSE_CUT_DEFAULT, type TextScreenId } from "../core/text-journey.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { animationLibs, installAnimationLibs } from "./animation-libs.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -460,12 +461,12 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
               ? `Still transcribing (${Math.round(job.progress * 100)}%${job.stage ? `, ${job.stage}` : ""}). Try again in a moment.`
               : `O asset "${i.asset}" has not been transcribed yet: use transcribe_video.`,
           );
-        return text(transcriptForModel(bundle, (i.pauseMin as number | undefined) ?? 5) + (job ? `\n\n(A new analysis is running: ${Math.round(job.progress * 100)}%.)` : ""));
+        return text(transcriptForModel(bundle, (i.pauseMin as number | undefined) ?? PAUSE_CUT_DEFAULT) + (job ? `\n\n(A new analysis is running: ${Math.round(job.progress * 100)}%.)` : ""));
       },
     },
     apply_transcript_cuts: {
       description:
-        "Puts the transcribed video on the timeline ALREADY CUT (one clip per kept range, butted together, on a free or new track) and, with captions=true, creates the subtitles with the clean text and each word's timing (replacing the subtitles in that range). By default it uses the suggested cuts that are on; enable/disable change cuts by id (\"c3\", or \"p12\" for a pause). pauseMin: cuts pauses longer than this (s; null turns it off; default 5). pad: silence kept around each cut (default 0.12 s). at: where to insert on the timeline (s; default: the playhead). ONLY use it after the user approves the cuts.",
+        "Puts the transcribed video on the timeline ALREADY CUT (one clip per kept range, butted together, on a free or new track) and, with captions=true, creates the subtitles with the clean text and each word's timing (replacing the subtitles in that range). By default it uses the suggested cuts that are on; enable/disable change cuts by id (\"c3\", or \"p12\" for a pause). pauseMin: cuts pauses longer than this (s; null turns it off; default " + PAUSE_CUT_DEFAULT + ", the editor's pause cut: keep it unless the user asks for another). pad: silence kept around each cut (default 0.12 s). at: where to insert on the timeline (s; default: the playhead). ONLY use it after the user approves the cuts.",
       shape: {
         asset: z.string().min(1),
         enable: z.array(z.string()).optional(),
@@ -478,7 +479,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       run: async (i) => {
         const { bundle } = await h.transcript(i.asset as string);
         if (!bundle) throw new Error(`O asset "${i.asset}" has not been transcribed yet: use transcribe_video.`);
-        const options = { pauseMin: i.pauseMin === undefined ? 5 : (i.pauseMin as number | null), pad: i.pad as number | undefined };
+        const options = { pauseMin: i.pauseMin === undefined ? PAUSE_CUT_DEFAULT : (i.pauseMin as number | null), pad: i.pad as number | undefined };
         const enable = new Set((i.enable as string[] | undefined) ?? []);
         const disable = new Set((i.disable as string[] | undefined) ?? []);
         // Every pause between words (any length) has an id "p<word>": those can be turned on or off too.
@@ -705,7 +706,7 @@ async function scriptEdit(h: ChatHost, i: Record<string, unknown>, mode: "cut" |
 }
 
 /** Transcript + analysis as compact text for the model. */
-export function transcriptForModel(b: TranscriptBundle, pauseMin = 5): string {
+export function transcriptForModel(b: TranscriptBundle, pauseMin = PAUSE_CUT_DEFAULT): string {
   const t = b.transcript;
   const a = b.analysis;
   const cuts = a?.cuts ?? [];
@@ -795,7 +796,8 @@ For spoken videos (interviews, testimonials, lessons), you can transcribe and su
 The edit has a script: the words spoken in the clips of transcribed files, in timeline order. The person sees it, with the captions, in the Text screen (the <editor> block says "screen: Text" while they talk to you from there). Read the \`chriscut-subtitles\` skill (read_skill) before working on the script or the captions: it explains the subtitle and script models and which tool fits each request.
 - Two different things, never mix them up: fixing the TEXT (a misheard word, the spelling of a name, punctuation) changes only what the captions say: mcp__${EDITOR_SERVER}__correct_script_words, no timing or cut moves. CUTTING (remove words, filler, repetitions, a sentence; summarize to a target length) re-cuts the clips with ripple and moves everything after: mcp__${EDITOR_SERVER}__cut_script_ranges (restore with mcp__${EDITOR_SERVER}__restore_script_ranges).
 - Always start from mcp__${EDITOR_SERVER}__get_script (word indices, times, cut words, pauses, revision) and read it again after each change: indices move.
-- Summarizing to ~N seconds means choosing whole sentences to cut until the edit reaches the target, keeping the story natural; never cut mid-word or mid-sentence. Every cut is live and undoable (Ctrl+Z): afterwards say what you cut (which sentences, how many seconds) and the new duration.
+- Summarizing to ~N seconds means choosing whole sentences to cut until the edit reaches the target, keeping the story natural; never cut mid-word or mid-sentence. Show the plan first (which sentences go, how many seconds, the new length) and cut after the person agrees. Every cut is live and undoable (Ctrl+Z): afterwards say what you cut and the new duration.
+- The Text screen offers five cut levels; the person may name one. Manual: no automatic cuts. Light: pauses longer than ${PAUSE_CUT_DEFAULT} s, fillers and sounds (reasons ${LEVEL_KINDS.light.join(", ")}). Standard: Light plus repetitions (the best take stays) and mistakes (${LEVEL_KINDS.standard.filter((k) => !LEVEL_KINDS.light.includes(k)).join(", ")}). Tight: Standard plus off-topic passages and digressions (${LEVEL_KINDS.tight.filter((k) => !LEVEL_KINDS.standard.includes(k)).join(", ")}, and "outro"). Summary: what stays fits a target length. The pause cut is ${PAUSE_CUT_DEFAULT} s unless the person asks for another value. A level only proposes: list what would go and cut it only after the person agrees.
 - Caption look (font, size, colors, animation, one/two lines, letter spacing) is in subtitles.style (patch_project); change the style fields for that, not the text.
 - A subtitle animation none of the built-in ones gives ("neon purple, the spoken word glowing", "words falling in"): create it with mcp__${EDITOR_SERVER}__set_caption_animation (a small draw(w, u) function, contract in the chriscut-subtitles skill › references/custom-animation.md). It becomes the "✦ <name> · AI" card, applies to the whole project and the person adjusts only font, size, text color and the colors you declare; movement and lines are changed by asking you again (call it again with the same name).
 
@@ -923,12 +925,30 @@ export function sequenceLines(s: ChatContext["sequence"]): string[] {
   return out;
 }
 
+/** What each screen of the Text workspace is (docs/TEXT-JOURNEY.md), for the `<editor>` block. */
+const TEXT_SCREENS: Record<TextScreenId, string> = {
+  start: "Start: choosing between Automatic and Step by step",
+  auto: "Automatic: the editor transcribes, finds the cuts at level Standard and prepares the captions; the person reviews before anything is cut",
+  sources: "step 1, Sources: which files go into the text and in which order (nothing changes before the next button)",
+  passages: "step 1, Passages of one file: picking the parts of a file to use",
+  transcribing: "step 1, Transcribing: the files are being transcribed",
+  cuts: "step 2, Cuts: choosing how much may be cut (Manual, Light, Standard, Tight or Summary); nothing is cut before the review",
+  finding: "step 2, Finding cuts: the AI is reading the transcript for cuts",
+  review: "step 2, Review of the cuts: struck-through passages leave the video only when the person presses the next button; they keep or cut each one",
+  captions: "step 3, Captions: what to caption (everything, key words or nothing) and the caption style",
+  editor: "Editor: the text of the edit (cut, move, restore and fix words) and its captions tab",
+};
+
 /** The screen the person is talking from: on the Text screen, "this text", "here" and "the captions" refer to the script and its captions. */
 export function screenLines(c: ChatContext | undefined): string[] {
   if (c?.screen !== "text") return [];
-  return [
+  const out = [
     'screen: Text (the person is in the text screen: the transcript/script of the edit and its captions, with you beside them; "the text", "this sentence" and "the captions" refer to it). Read the script with get_script; follow the chriscut-subtitles skill',
   ];
+  const step = c.textScreen && Object.hasOwn(TEXT_SCREENS, c.textScreen) ? TEXT_SCREENS[c.textScreen] : null;
+  if (step) out.push(`text screen: ${step}`);
+  out.push("on the Text screen nothing is applied without asking: propose what you would change (what goes, how many seconds, the new length) and change the video only after the person agrees; a request that names exactly what to change is that agreement");
+  return out;
 }
 
 function contextBlock(h: ChatHost, c: ChatContext | undefined): string {

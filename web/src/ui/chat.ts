@@ -11,7 +11,8 @@
  * moves this very DOM there and back (same input, history and state). Docked,
  * it tells the server which screen it is in (each screen keeps its last
  * conversation; the first visit to the Text screen starts an empty one)
- * and sends that screen with every message.
+ * and sends that screen with every message, with the Text workspace's screen
+ * (`textScreen`, from the env's context) so the model knows the step.
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
@@ -197,10 +198,10 @@ export class ChatPanel {
     if (!on && remember) this.input.focus();
   }
 
-  /** The editor context of a message, plus the screen when docked. */
+  /** The editor context of a message, plus the screen when docked (and which Text screen; only there). */
   private context(): ChatContext {
-    const c = this.env.context();
-    return this.screen === "timeline" ? c : { ...c, screen: this.screen };
+    const { textScreen, ...c } = this.env.context();
+    return this.screen === "timeline" ? c : { ...c, screen: this.screen, ...(this.screen === "text" && textScreen ? { textScreen } : {}) };
   }
 
   // ------------------------------------------------------------ history

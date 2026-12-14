@@ -17,11 +17,12 @@ import { buildScript, correctCaptions } from "../src/core/script.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { t, tn } from "../src/i18n/index.js";
 import { ProjectSchema, type Project } from "../src/schema/project.js";
-import { screenLines } from "../src/server/chat.js";
+import { screenLines, transcriptForModel } from "../src/server/chat.js";
+import { PAUSE_CUT_DEFAULT } from "../src/core/text-journey.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ChatState } from "../src/server/types.js";
 import { fakeAgent, type FakeAgent } from "./fake-agent.js";
-import { freshDir } from "./helpers.js";
+import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
 
 const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
 /** Word i at 0.5 + 0.5 i s (2 s later from the 6th word on: a pause of 2.1 s after "falar"). */
@@ -142,6 +143,32 @@ describe("core: caption text fixes", () => {
     expect(screenLines(undefined)).toEqual([]);
     expect(screenLines({ screen: "timeline" })).toEqual([]);
     expect(screenLines({ screen: "text" })[0]).toMatch(/^screen: Text/);
+  });
+
+  it("on the Text screen the model hears which screen of the workspace the person is on, and that nothing is applied without asking", () => {
+    const review = screenLines({ screen: "text", textScreen: "review" });
+    expect(review[0]).toMatch(/^screen: Text/);
+    expect(review).toContainEqual(expect.stringMatching(/^text screen: step 2, Review of the cuts/));
+    expect(review.at(-1)).toMatch(/nothing is applied without asking/);
+    expect(screenLines({ screen: "text", textScreen: "cuts" })).toContainEqual(expect.stringMatching(/^text screen: step 2, Cuts: .*Manual, Light, Standard, Tight or Summary/));
+    expect(screenLines({ screen: "text", textScreen: "editor" })).toContainEqual(expect.stringMatching(/^text screen: Editor/));
+    // Without a known screen: no step line, the rule still holds; off the Text screen nothing at all.
+    const plain = screenLines({ screen: "text" });
+    expect(plain.some((l) => l.startsWith("text screen:"))).toBe(false);
+    expect(plain.at(-1)).toMatch(/nothing is applied without asking/);
+    expect(screenLines({ screen: "text", textScreen: "toString" as never }).some((l) => l.startsWith("text screen:"))).toBe(false);
+    expect(screenLines({ screen: "timeline", textScreen: "review" })).toEqual([]);
+  });
+
+  it("the transcript the model reads lists the pauses of the editor's pause cut (PAUSE_CUT_DEFAULT), unless told otherwise", () => {
+    expect(PAUSE_CUT_DEFAULT).toBe(10);
+    // 4 words, then 7.3 s of silence, then 2 words: over 5 s (the old default), under 10 s.
+    const words = [0.5, 0.9, 1.3, 1.7, 9.4, 9.8].map((start, id) => ({ id, text: `w${id}`, start, end: start + 0.3, type: "word" as const }));
+    const bundle = { transcript: { assetId: "x", language: "pt", duration: 10.5, model: "test", createdAt: "2026-01-01", words }, analysis: null };
+    const def = transcriptForModel(bundle);
+    expect(def).toContain(`Pauses longer than ${PAUSE_CUT_DEFAULT} s (0): none.`);
+    const five = transcriptForModel(bundle, 5);
+    expect(five).toMatch(/Pauses longer than 5 s \(1\): p3 /);
   });
 });
 
@@ -289,6 +316,64 @@ describe("the assistant docked on the Text screen", () => {
     expect(await page.evaluate(() => localStorage.getItem("chrisCut.textAssistantCollapsed"))).toBe("0");
     await page.evaluate(() => window.chrisCut.assistant.leave());
     await page.waitForSelector("#chat > .chat");
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("the assistant in Text mode", () => {
+  it("each message from Text mode carries the screen of the workspace; the prompt knows the five cut levels and the pause cut", async () => {
+    await openTextMode(page);
+    await page.waitForSelector("#textMode .chat.docked");
+    const screen = await page.evaluate(() => (window.chrisCut as unknown as { textMode: { screen: string | null } }).textMode.screen);
+    expect(screen).toBe("editor");
+    agent.script.push([{ text: "Certo." }]);
+    await page.fill("#textMode .chat textarea", "Qual nível você recomenda?");
+    await page.press("#textMode .chat textarea", "Enter");
+    await page.waitForSelector("#textMode .msg.assistant", { timeout: 20000 });
+    await idle();
+    const call = agent.calls.at(-1)!;
+    expect(call.prompt).toContain("screen: Text");
+    expect(call.prompt).toContain("text screen: Editor");
+    expect(call.prompt).toContain("nothing is applied without asking");
+    const prompt = (call.options.systemPrompt as { append: string }).append;
+    expect(prompt).toContain("five cut levels");
+    for (const level of ["Manual:", "Light:", "Standard:", "Tight:", "Summary:"]) expect(prompt).toContain(level);
+    expect(prompt).toContain(`Light: pauses longer than ${PAUSE_CUT_DEFAULT} s, fillers and sounds (reasons pausa, hesitacao, som)`);
+    expect(prompt).toContain(`The pause cut is ${PAUSE_CUT_DEFAULT} s unless the person asks for another value`);
+    expect(prompt).toContain("Show the plan first");
+    await closeTextMode(page);
+    await page.waitForSelector("#chat > .chat:not(.docked)");
+  });
+
+  it("the transcript tools cut pauses from PAUSE_CUT_DEFAULT unless the person asks for another value", async () => {
+    // "outra": 4 words, 7.3 s of silence, 2 words (over the old default of 5 s, under 10 s).
+    const words = [0.5, 0.9, 1.3, 1.7, 9.4, 9.8].map((start, id) => ({ id, text: `p${id}`, start, end: start + 0.3, type: "word" as const }));
+    await writeFile(
+      path.join(dir, CACHE_DIR, folderName("transcripts"), "outra.json"),
+      JSON.stringify({ transcript: { assetId: "outra", language: "pt", duration: 10, model: "test", createdAt: "2026-01-01T00:00:00Z", words }, analysis: null }),
+    );
+    const before = await project();
+    agent.script.push([
+      { tools: [{ name: "read_transcript", input: { asset: "outra" } }] },
+      { tools: [{ name: "apply_transcript_cuts", input: { asset: "outra", captions: false } }] },
+      { tools: [{ name: "apply_transcript_cuts", input: { asset: "outra", captions: false, pauseMin: 5 } }] },
+      { text: "Pronto." },
+    ]);
+    await page.fill("#chat textarea", "Insira a outra");
+    await page.press("#chat textarea", "Enter");
+    await idle();
+    const res = agent.results.at(-1)!;
+    expect((res[0].result as { content: { text: string }[] }).content[0].text).toContain(`Pauses longer than ${PAUSE_CUT_DEFAULT} s (0): none.`);
+    const byDefault = JSON.parse((res[1].result as { content: { text: string }[] }).content[0].text) as { removedSeconds: number };
+    const withFive = JSON.parse((res[2].result as { content: { text: string }[] }).content[0].text) as { removedSeconds: number };
+    // The 7.3 s silence stays by default and goes with pauseMin 5.
+    expect(withFive.removedSeconds - byDefault.removedSeconds).toBeGreaterThan(6.5);
+    expect(byDefault.removedSeconds).toBeLessThan(2);
+    // One clip by default (the silence stays), two with pauseMin 5; both inserts are undone: the project is as it was.
+    await expect.poll(async () => (await project()).clips.length).toBe(before.clips.length + 3);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => (await project()).clips.map((c) => c.id)).toEqual(before.clips.map((c) => c.id));
     expect(errors).toEqual([]);
   });
 });
