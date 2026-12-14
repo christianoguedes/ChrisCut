@@ -898,6 +898,7 @@ function showJob(job: JobSummary): void {
   const stage =
     job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" ? "" : "render";
   el.className = `job ${job.status}`;
+  el.dataset.type = job.type;
   const title =
     job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
   let body = "";
@@ -1031,6 +1032,8 @@ declare global {
       textMode: TextMode;
       chat: ChatPanel;
       assistant: AssistantDock;
+      /** A job event as the events socket delivers it (the job cards). */
+      showJob: (job: JobSummary) => void;
       seek: (t: number) => Promise<void>;
       state: () => { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
     };
@@ -1045,6 +1048,7 @@ window.chrisCut = {
   textMode,
   chat,
   assistant,
+  showJob,
   seek: async (t) => {
     await booted;
     engine.pause();

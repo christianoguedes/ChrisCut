@@ -187,6 +187,15 @@ describe("Text mode: the shell", () => {
     expect(await page.locator(".tm-preview .tm-col-title").textContent()).toBe(t("textShell.preview"));
     expect(await visible(".tm-assist .tm-chat > .chat.docked")).toBe(true);
     expect(await page.locator(".tm-assist .tm-assist-title").textContent()).toBe(t("textShell.assistant"));
+    // 3.4: no caption bar over the preview; it moves with the stage (3.3) but stays hidden.
+    expect(await page.locator(".tm-preview #captionBar").count()).toBe(1);
+    expect(await visible("#captionBar")).toBe(false);
+    // 3.5: the column's header and chips are the only ones; the docked chat's empty conversation shows
+    // no second "Claude · Text" title, lead text, credits note or example prompts; the field stays.
+    await expect.poll(() => page.locator(".tm-chat .chat-empty").count()).toBe(1);
+    for (const sel of [".tm-chat .chat-empty", ".tm-chat .chat-title", ".tm-chat .chat-screen-chip", ".tm-chat .chat-cost"]) expect(await visible(sel), sel).toBe(false);
+    expect(await page.locator(".tm-chat .chat-example").filter({ visible: true }).count()).toBe(0);
+    expect(await visible(".tm-chat textarea")).toBe(true);
     // Only the play button of the transport, and the time as m:ss.
     for (const sel of ["#toStart", "#prevFrame", "#nextFrame", "#toEnd", "#help"]) expect(await visible(sel), sel).toBe(false);
     expect(await page.locator(".tm-time").textContent()).toBe("00:01");
@@ -529,6 +538,32 @@ describe("Text mode: the shell", () => {
     await closeTextMode(page);
   });
 
+  it("the Timeline's job cards: a transcription's stays out of Text mode (its screen shows it); a render's shows clear of the assistant column", async () => {
+    await openTextMode(page);
+    await page.evaluate(() => {
+      (window.chrisCut as unknown as { showJob(job: unknown): void }).showJob({ id: "kj-tr", type: "transcribe", label: "fala", status: "running", progress: 0.6, stage: "Analyzing", createdAt: Date.now() });
+      (window.chrisCut as unknown as { showJob(job: unknown): void }).showJob({ id: "kj-rd", type: "render", label: "render", status: "running", progress: 0.3, createdAt: Date.now() });
+    });
+    const tr = page.locator('#jobs .job[data-type="transcribe"]');
+    const rd = page.locator('#jobs .job[data-type="render"]');
+    expect(await tr.count()).toBe(1);
+    expect(await tr.isVisible()).toBe(false);
+    expect(await rd.isVisible()).toBe(true);
+    const card = (await rd.boundingBox())!;
+    const assist = await box(".tm-assist");
+    expect(card.x + card.width).toBeLessThanOrEqual(assist.x);
+    // Back in Timeline mode the transcription's card shows again.
+    await closeTextMode(page);
+    expect(await tr.isVisible()).toBe(true);
+    await page.mouse.move(5, 890);
+    await page.evaluate(() => {
+      (window.chrisCut as unknown as { showJob(job: unknown): void }).showJob({ id: "kj-tr", type: "transcribe", label: "fala", status: "canceled", progress: 0.6, createdAt: Date.now() });
+      (window.chrisCut as unknown as { showJob(job: unknown): void }).showJob({ id: "kj-rd", type: "render", label: "render", status: "canceled", progress: 0.3, createdAt: Date.now() });
+    });
+    await expect.poll(() => page.locator("#jobs .job").count(), { timeout: 10_000 }).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
   it("E4: leaving shows what the journey added in this visit, over the preview", async () => {
     await openTextMode(page);
     await page.evaluate(() => Object.assign(window.__tm().journey.added, { cuts: 52, captions: 41, jumpZoom: true }));
@@ -588,6 +623,8 @@ describe("Text mode: the preview's own project and saves", () => {
     await expect.poll(() => page.locator("#overlay .subtitle").count(), { timeout: 15_000 }).toBeGreaterThan(0);
     await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(true);
     expect(await page.locator(".sub-box").getAttribute("data-tip")).toBe(t("textShell.captionHandlesTip"));
+    // No caption bar over the preview here either: the S3 panel styles the captions.
+    expect(await visible("#captionBar")).toBe(false);
     // …but the project has none, and none is saved.
     await saved();
     expect((await project()).subtitles.items).toEqual([]);
