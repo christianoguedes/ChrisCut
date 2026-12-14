@@ -1,6 +1,6 @@
 /**
  * Libraries that come with the app for HyperFrames animations (three.js,
- * Matter.js, cannon-es, D3): the catalog and the copy into an animation's
+ * Matter.js, cannon-es, D3, and the toy3d kit): the catalog and the copy into an animation's
  * folder, the way an assistant reaches them (the editor's MCP tools and the
  * chriscut-hyperframes skill) and that an animation built with them really
  * works in the preview (live page) and in the final render, frame by frame.
@@ -22,7 +22,7 @@ import { t } from "../src/i18n/index.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
 
-const GLOBALS: Record<string, string> = { three: "THREE", matter: "Matter", cannon: "CANNON", d3: "d3" };
+const GLOBALS: Record<string, string> = { three: "THREE", matter: "Matter", cannon: "CANNON", d3: "d3", toy3d: "TOY" };
 
 describe("animation libraries: the catalog and the copy into an animation", () => {
   let dir: string;
@@ -34,9 +34,10 @@ describe("animation libraries: the catalog and the copy into an animation", () =
   });
   afterAll(() => browser?.close());
 
-  it("lists the four libraries with their global, file and version (the installed package's)", () => {
+  it("lists the five libraries with their global, file and version (the installed package's, or toy3d's own)", () => {
     const libs = animationLibs();
-    expect(libs.map((l) => l.id)).toEqual(["three", "matter", "cannon", "d3"]);
+    expect(libs.map((l) => l.id)).toEqual(["three", "matter", "cannon", "d3", "toy3d"]);
+    expect(libs.find((l) => l.id === "toy3d")!.needs).toEqual(["three"]);
     for (const l of libs) {
       expect(l.global).toBe(GLOBALS[l.id]);
       expect(l.file).toMatch(/\.min\.js$/);
@@ -48,11 +49,17 @@ describe("animation libraries: the catalog and the copy into an animation", () =
   it("the shipped scripts are what package.json pins (npm run libs:build)", async () => {
     const root = path.resolve(import.meta.dirname, "..");
     const script = path.join(root, "scripts", "animation-libs.mjs");
-    const { buildLibs, LIBS } = (await import(script)) as { buildLibs(): Promise<Map<string, Buffer>>; LIBS: { id: string; pkg: string; file: string }[] };
+    const { buildLibs, LIBS } = (await import(script)) as { buildLibs(): Promise<Map<string, Buffer>>; LIBS: { id: string; pkg: string | null; src?: string; file: string }[] };
     const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
     const built = await buildLibs();
     for (const [file, body] of built) expect((await readFile(path.join(root, "assets", "animation-libs", file))).equals(body), file).toBe(true);
     for (const l of LIBS) {
+      if (!l.pkg) {
+        // Our own library: built from assets/animation-libs-src, versioned by its header.
+        const head = await readFile(path.join(root, "assets", "animation-libs-src", l.src!), "utf8");
+        expect(head.startsWith(`/*!\n * ${l.src} ${animationLibs().find((x) => x.id === l.id)!.version} `), l.id).toBe(true);
+        continue;
+      }
       // Exact pins, and none of them in the installer (dependencies).
       expect(pkg.devDependencies[l.pkg], l.pkg).toMatch(/^\d+\.\d+\.\d+$/);
       expect(pkg.dependencies[l.pkg], l.pkg).toBeUndefined();
@@ -77,6 +84,16 @@ describe("animation libraries: the catalog and the copy into an animation", () =
     expect((await readFile(path.join(dir, "animacoes", "x", "lib", "d3.min.js"), "utf8")).startsWith("// https://d3js.org")).toBe(true);
   });
 
+  it("toy3d brings three.js with it, loaded first", async () => {
+    await mkdir(path.join(dir, "animacoes", "toy"), { recursive: true });
+    const r = await installAnimationLibs(dir, "animacoes/toy", ["toy3d"]);
+    expect(r.libs.map((l) => [l.id, l.src])).toEqual([
+      ["three", "lib/three.min.js"],
+      ["toy3d", "lib/toy3d.min.js"],
+    ]);
+    expect((await readFile(path.join(dir, "animacoes", "toy", "lib", "toy3d.min.js"), "utf8")).includes("MIT License")).toBe(true);
+  });
+
   it("refuses what is not an existing folder inside the project, an unknown library and an empty list", async () => {
     await expect(installAnimationLibs(dir, "..", ["d3"])).rejects.toThrow(/inside the project folder/);
     await expect(installAnimationLibs(dir, path.resolve(dir, "..", "outside"), ["d3"])).rejects.toThrow(/inside the project folder/);
@@ -96,16 +113,75 @@ describe("animation libraries: the catalog and the copy into an animation", () =
       const w = window as unknown as Record<string, any>;
       return {
         scene: typeof w.THREE.Scene,
-        addons: ["GLTFLoader", "RoundedBoxGeometry", "EffectComposer", "RenderPass", "UnrealBloomPass", "ShaderPass", "OutputPass"].map((n) => typeof w.THREE[n]),
+        addons: ["GLTFLoader", "RoundedBoxGeometry", "EffectComposer", "RenderPass", "UnrealBloomPass", "ShaderPass", "OutputPass", "RoomEnvironment", "GTAOPass", "BokehPass", "SMAAPass", "FXAAPass", "SimplexNoise"].map((n) => typeof w.THREE[n]),
+        utils: [typeof w.THREE.BufferGeometryUtils.mergeGeometries, typeof w.THREE.SkeletonUtils.clone],
         matter: typeof w.Matter.Engine.update,
         cannon: typeof w.CANNON.World,
         d3: typeof w.d3.scaleLinear,
+        toy: [typeof w.TOY.film, typeof w.TOY.character, typeof w.TOY.sets.pharmacy, typeof w.TOY.shot],
       };
     });
     expect(errs).toEqual([]);
-    expect(probe).toEqual({ scene: "function", addons: Array(7).fill("function"), matter: "function", cannon: "function", d3: "function" });
+    expect(probe).toEqual({
+      scene: "function",
+      addons: Array(13).fill("function"),
+      utils: ["function", "function"],
+      matter: "function",
+      cannon: "function",
+      d3: "function",
+      toy: Array(4).fill("function"),
+    });
     await page.close();
   });
+
+  it("TOY.film builds a scene from a beat sheet and draws it by time (sets, cast, props, labels, camera)", async () => {
+    const page = await browser.newPage({ viewport: { width: 270, height: 480 } });
+    const errs: string[] = [];
+    page.on("pageerror", (e) => errs.push(e.message));
+    await page.setContent('<!doctype html><html><body style="margin:0"><div id="root" data-composition-id="main" data-width="270" data-height="480" data-duration="4"><canvas id="gl"></canvas></div></body></html>');
+    for (const id of ["three", "toy3d"] as const) await page.addScriptTag({ content: (await libScript(id)).toString("utf8") });
+    const spec = {
+      quality: "draft",
+      cast: { a: { shirt: 0xf2c933 }, b: { coat: true, hair: "bald" }, h: { shirt: 0xe23b3b } },
+      sets: { shop: { type: "pharmacy" }, crowd: { type: "crowd", count: 19 } },
+      props: { box: { type: "medBox", label: "X" } },
+      words: [[0.1, "um"], [0.5, "dois"]],
+      beats: [
+        { id: "b1", start: 0, end: 1, set: "shop", cast: { a: { at: "counterLeft", action: "talk", talk: true }, b: { at: "counterRight" } }, props: { box: { at: "counterTop" } }, camera: { size: "wide", on: "counter" } },
+        { id: "b2", start: 1, end: 2, set: "shop", cast: { a: { at: "counterLeft", action: "tug" }, b: { at: "counterRight", action: "tug" } }, props: { box: { held: ["a", "b"] } }, labels: [{ text: "OI", at: "a" }], camera: { size: "close", on: "b" } },
+        { id: "b3", start: 2, end: 3, set: "shop", cast: { a: { at: "counterLeft", action: "fall" }, b: { at: "counterRight", action: "shock" } }, props: { box: { fly: { from: ["a", "b"] } } }, camera: { size: "wide", on: "counter", angle: "high" } },
+        { id: "b4", start: 3, end: 4, set: "crowd", cast: { h: { at: "hero", action: "cheer" } }, camera: { size: "wide", on: "hero", move: "pullOut" } },
+      ],
+    };
+    const r = await page.evaluate(async (spec) => {
+      const w = window as unknown as Record<string, any>;
+      const film = await w.TOY.film(spec);
+      const pixels = (t: number) => {
+        film.renderAt(t);
+        const gl = film.stage.renderer.getContext();
+        const px = new Uint8Array(270 * 480 * 4);
+        gl.readPixels(0, 0, 270, 480, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        let h = 0;
+        for (let i = 0; i < px.length; i += 97) h = (h * 31 + px[i]) >>> 0;
+        return h;
+      };
+      const frames = [0.5, 1.5, 2.6, 3.5].map(pixels);
+      const again = pixels(1.5);
+      return { quality: film.quality, frames, again, ready: w.__hf.buildReady.toy3d instanceof Promise };
+    }, spec);
+    expect(errs).toEqual([]);
+    expect(r.quality).toBe("draft");
+    expect(r.ready).toBe(true);
+    expect(new Set(r.frames).size).toBe(4);
+    expect(r.again).toBe(r.frames[1]); // the same time draws the same frame
+    // An unknown name stops with the beat's id.
+    const bad = await page.evaluate(async (spec) => {
+      const w = window as unknown as Record<string, any>;
+      return w.TOY.film({ ...spec, beats: [{ ...spec.beats[0], set: "moon" }] }).then(() => "", (e: Error) => e.message);
+    }, spec);
+    expect(bad).toMatch(/beat "b1".*"moon"/);
+    await page.close();
+  }, 60_000);
 });
 
 /**
@@ -251,7 +327,7 @@ describe("an assistant builds an animation with the libraries (fake agent, real 
 
     // The catalog.
     const catalog = JSON.parse(txt(libs)) as { libs: { id: string; global: string; version: string; file: string }[]; install: string };
-    expect(catalog.libs.map((l) => [l.id, l.global])).toEqual([["three", "THREE"], ["matter", "Matter"], ["cannon", "CANNON"], ["d3", "d3"]]);
+    expect(catalog.libs.map((l) => [l.id, l.global])).toEqual([["three", "THREE"], ["matter", "Matter"], ["cannon", "CANNON"], ["d3", "d3"], ["toy3d", "TOY"]]);
     expect(catalog.install).toBe("add_animation_libs");
 
     // The install: files in the folder and the tags to paste.

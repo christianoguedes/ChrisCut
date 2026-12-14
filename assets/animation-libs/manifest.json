@@ -3,7 +3,7 @@
     "version": "0.187.0",
     "global": "THREE",
     "file": "three.min.js",
-    "sha256": "8450ae5160e634e67b15a32eb96da5d00a3fc51cdf92de55268fb7fb940da84a"
+    "sha256": "8fa11c1c6a33e279e1bac1d8884f2499ce87c4c07d47a96d6ff5848f6e8b8f0c"
   },
   "matter": {
     "version": "0.20.0",
@@ -22,5 +22,11 @@
     "global": "d3",
     "file": "d3.min.js",
     "sha256": "912111098ea99503a6f4967361d2bbdc9dbf58cf9c678c8e27e5b02d1a07f0c1"
+  },
+  "toy3d": {
+    "version": "0.1.0",
+    "global": "TOY",
+    "file": "toy3d.min.js",
+    "sha256": "9915de135c50a011ed6f3cc34b99e4c6d25dfc6996261c62ab6fa030009fe334"
   }
 }

@@ -111,6 +111,7 @@
       "!dist/**/*.map",
       "electron/**/*",
       "assets/**/*",
+      "!assets/animation-libs-src/**/*",
       "docs/PROJECT-FORMAT.md",
       "build/icon.png",
       "build/icon.ico",

@@ -104,6 +104,20 @@ describe("Agent Skills", () => {
     expect(md).not.toMatch(/floating|window/i);
   });
 
+  it("the 3D skill ships with the app: beat sheet for approval first, the toy3d kit, its references", async () => {
+    const md = await readFile(path.join(BUILTIN_SKILLS, "chriscut-3d", "SKILL.md"), "utf8");
+    const fm = frontMatter(md);
+    expect(fm.name).toBe("chriscut-3d");
+    expect(fm.description.length).toBeLessThanOrEqual(1024);
+    for (const s of ["get_script", "beat sheet", "approval", "build directly", "add_animation_libs", '["toy3d"]', "TOY.film", "beats.json", "window.__timelines", "lib/three.min.js", "lib/toy3d.min.js", "hyperframes snapshot", "add_hyperframes", "references/beats.md", "references/kit.md", "references/review.md"]) expect(md).toContain(s);
+    const sk = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: true, remotion: false }) });
+    expect((await sk.list()).map((s) => s.name)).toContain("chriscut-3d");
+    expect((await sk.read("chriscut-3d", "references/beats.md")).text).toContain("counterLeft");
+    // Every set, action and expression the references name exists in the kit.
+    const kit = await readFile(path.join(BUILTIN_SKILLS, "..", "animation-libs-src", "toy3d.js"), "utf8");
+    for (const n of ["pharmacy(", "room(", "studio(", "crowd(", "tug:", "fall:", "cheer:", "talk:", "hold:", "grit:", "shout:", "pushIn", "orbitLeft", "craneUp"]) expect(kit).toContain(n);
+  });
+
   it("HyperFrames: the official skills come inside the CLI package (its version), ChrisCut's adapts them, and links between them work", async () => {
     const dir = hyperframesSkillsDir()!;
     expect(dir).toBeTruthy();
@@ -115,7 +129,10 @@ describe("Agent Skills", () => {
 
     const sk = new AgentSkills({ official: () => [{ dir, source: "hyperframes" }], engines: () => ({ hyperframes: true, remotion: false }) });
     const list = await sk.list();
-    expect(list[0]).toMatchObject({ name: "chriscut-hyperframes", source: "chriscut" });
+    expect(list.slice(0, 2)).toMatchObject([
+      { name: "chriscut-3d", source: "chriscut" },
+      { name: "chriscut-hyperframes", source: "chriscut" },
+    ]);
     for (const n of ["hyperframes", "hyperframes-cli", "media-use"]) expect(list).toContainEqual(expect.objectContaining({ name: n, source: "hyperframes" }));
     expect(list.some((s) => s.name.includes("remotion"))).toBe(false);
     expect((await sk.read("hyperframes")).text).toContain("window.__timelines");
@@ -137,6 +154,7 @@ describe("Agent Skills", () => {
 
     const sk = new AgentSkills({ official: () => [{ dir: dest, source: "remotion" }], engines: () => ({ hyperframes: true, remotion: true }) });
     expect(await sk.list()).toEqual([
+      { name: "chriscut-3d", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-hyperframes", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-remotion", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-subtitles", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
@@ -157,7 +175,7 @@ describe("Agent Skills", () => {
     await expect(sk.read("remotion-markup", "nope.md")).rejects.toThrow(t("skills.noFile", { name: "remotion-markup", file: "nope.md" }));
     // Without Remotion: nothing of it, not even ChrisCut's Remotion skill (an assistant never hears of an engine that is off).
     const off = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: true, remotion: false }) });
-    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut-hyperframes", "chriscut-subtitles"]);
+    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut-3d", "chriscut-hyperframes", "chriscut-subtitles"]);
     await expect(off.read("chriscut-remotion")).rejects.toThrow(t("skills.notFound", { name: "chriscut-remotion" }));
   });
 
