@@ -1502,7 +1502,6 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .script-top { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .script-top .spacer { flex: 1; }
 .script-top .ib:disabled { opacity: .35; }
-.script-follow.on { color: var(--accent); }
 .script-sug-btn { display: inline-flex; align-items: center; gap: 5px; background: #4a2f1f; color: #ffb98a; border-color: #6b3f22; }
 .script-sug-btn[hidden] { display: none; }
 .script-sug-btn .ii { display: inline-flex; color: #ffb070; }

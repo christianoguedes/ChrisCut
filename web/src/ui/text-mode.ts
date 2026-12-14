@@ -557,9 +557,9 @@ export class TextMode {
       },
       setToolbar: (el) => live() && this.setToolbar(el),
       setSidePanel: (p) => live() && this.setSidePanel(p),
-      previewProject: (map) => {
-        if (live() || !map) this.setPreview(map);
-      },
+      // Only the live screen changes the preview: a stale screen's null (an async run that ends
+      // after it unmounted) must not clear the next screen's map; unmount already cleared its own.
+      previewProject: (map) => live() && this.setPreview(map),
     };
   }
 

@@ -799,10 +799,11 @@ window.addEventListener("keydown", (e) => {
 $("help").onclick = () => toggleShortcutsHelp();
 $("settings").onclick = () => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()));
 $("about").onclick = () => void openAbout(showMessage);
-// Desktop app menu (File › Settings, Help › Shortcuts, Help › About). Render and Export project
-// belong to the Timeline mode (spec 3.2): from Text mode they switch to the Timeline first.
+// Desktop app menu (File › Settings, Help › Shortcuts, Help › About). Render, Export project and
+// Drive import belong to the Timeline mode (spec 3.2): from Text mode they switch to the Timeline first.
+// Settings, About and Shortcuts are dialogs and open over either mode.
 desktop?.onMenu((cmd) => {
-  if ((cmd === "render" || cmd === "export-project") && textMode.isOpen) textMode.close();
+  if ((cmd === "render" || cmd === "export-project" || cmd === "drive-import") && textMode.isOpen) textMode.close();
   if (cmd === "settings") $("settings").click();
   else if (cmd === "about") $("about").click();
   else if (cmd === "export-project") void exportDialog.open();

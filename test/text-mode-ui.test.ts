@@ -633,7 +633,8 @@ describe("Text mode: the preview's own project and saves", () => {
     // Leaving the screen gives the preview back: no caption on it any more.
     await page.locator("[data-act=journey-skip]").click();
     await expect.poll(() => page.locator("#overlay .subtitle").count()).toBe(0);
-    expect(await page.locator(".sub-box").isVisible()).toBe(false);
+    // PreviewHandles hides the frame on its next animation frame: poll, do not read once.
+    await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(false);
     await closeTextMode(page);
     expect(errors).toEqual([]);
   });
