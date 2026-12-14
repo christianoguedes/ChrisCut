@@ -73,3 +73,22 @@ Recommendation: **automatic by default once the model is downloaded**, as a low-
 2. Benchmark on a Mac M-series and a Windows laptop: ms per frame (CPU, Core ML, DirectML), RAM, time to index 1 h of proxy.
 3. Quality on real footage (UFCAT videos): 20–30 queries in Portuguese and English, precision of the top 5; compare with PE-Core B16 and CLIP B/32.
 4. Decide the score threshold for "not found" and the sampling rate.
+
+### 6.1 Results so far (December 2026, Linux container, 4 x86 cores; Mac and Windows still to measure)
+
+Model built from Google's own checkpoint (`storage.googleapis.com/big_vision/siglip2/siglip2_b16_256.npz` + `gemma_tokenizer.model`) with transformers' SigLIP converter, exported to ONNX (vision and text towers, L2-normalised outputs). 375 M params: vision 93 M, text 282 M (the 256k Gemma vocabulary). Text preprocessing: lowercase, SentencePiece, EOS (id 1), pad with 0 to 64. Image: resize to 256×256 (squash, bilinear), scale to [-1, 1].
+
+Test footage: a 2:01 1080p skate video (fast cuts, no speech), proxy made like ChrisCut's (720p, keyframe every 10 frames). 11 queries with a hand-made ground truth, each in Portuguese and English, plus 2 that are not in the video.
+
+| | Size (vision + text) | ms/frame | hit@1 PT / EN | hit@3 PT / EN |
+|---|---|---|---|---|
+| fp32 | 372 + 1130 MB | 110–140 (Python and onnxruntime-node 1.31.1) | 73% / 82% | 91% / 82% |
+| **fp16** | **186 + 565 MB** | 128–153 (no native fp16 on this CPU) | **same as fp32** | **same** |
+| int8 dynamic (any setting) | 99–102 MB vision | 38–45 | 55–64% / 64–73% | 73% / 73% |
+
+- **Quantization:** fp16 is lossless; int8 hurts the ViT badly (cosine to fp32 0.77–0.95). Ship fp16 (~750 MB download, like the whisper model); int8 text alone also hurts Portuguese.
+- **Sampling:** keyframes of the proxy decode in 3.8 s for 2 min (~3.2 frames/s). 1 frame/s gives the same hits as 3.2; 0.4 frames/s loses a little. → sample ~1 frame/s (plus one per shot).
+- **Portuguese works** without translation (a little below English).
+- **Weak spots:** global colour/style ("red tinted picture") and small objects ("blue car") fail; "not found" cannot be told by a fixed threshold (absent queries score 0.07–0.08, some true hits 0.08–0.09). → show ranked results, let the assistant verify the top ones with vision.
+- **Shots:** embedding jumps find "topic" changes but miss cuts between similar shots (18 vs ffmpeg's 32 at `scene>0.3`); use ffmpeg for cuts, embeddings for grouping. Zero-shot tags per shot are coarse but right (logo, close, sunset, people sitting).
+- **Visual log by Claude:** 2 contact sheets (36 frames each, time burned in, ~1.9k tokens each) were enough to write an accurate scene list with key moments for the 2-minute video.
