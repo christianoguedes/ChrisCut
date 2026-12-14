@@ -48,7 +48,7 @@ const HISTORY_LIMIT = 200;
 
 /** What of a snapshot, besides the project, the views draw. */
 function mediaKey(s: ProjectSnapshot): string {
-  return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout]);
+  return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout, s.reframe]);
 }
 
 /** Drops undefined keys so equal states compare equal. */

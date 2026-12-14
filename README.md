@@ -75,6 +75,7 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 - Keyframes with easing, Premiere-style cross dissolves, fades, audio keyframes and waveforms.
 - Crop of each clip's edges with a soft feather, Premiere style, animated with keyframes, or right on the preview with handles, Canva style; and of the elements inside HyperFrames and Remotion animations, written in their code.
 - Chroma key (green, blue, magenta or any color, with eyedropper, tolerance and softness), and **remove the background without a green screen**: a small AI model on your computer cuts the person out, offline.
+- **Auto reframe**: a horizontal video in a vertical edit follows the person you click on, as ordinary keyframes you can adjust (smoothness, tight/medium/wide framing, a camera jump exactly at each shot cut); a small AI model finds the people on your computer, offline.
 - Animated subtitles, word by word, in 7 styles; subtitles linked to the clip they came from.
 - **Resources** (transitions, logos, intros and outros, music) shared between projects, with one-click placement.
 - **Background music** from public catalogs (Kevin MacLeod, Openverse): search, listen, download only what you pick, credits handled.
@@ -110,7 +111,7 @@ The assistants follow this table, and they only offer engines you have installed
 | **Windows** | Download `ChrisCut-<version>-setup.exe` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and run it (if Windows shows "Windows protected your PC": **More info → Run anyway**). |
 | **Mac (Apple Silicon)** | Download `ChrisCut-<version>-mac-arm64.dmg` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and drag ChrisCut to Applications. The first time: right-click the app → **Open**. |
 
-ffmpeg and DeepFilterNet (offline voice cleaning) come inside the app; nothing else to install. On the first run, a guided setup downloads the AI assistant you choose and sets up transcription, the graphics card and your folders. Details, Mac tips and updating: [installing ChrisCut](docs/guide/install.md).
+ffmpeg and DeepFilterNet (offline voice cleaning) come inside the app; nothing else to install. On the first run, a guided setup downloads the AI assistant you choose and sets up transcription, the graphics card and your folders (and downloads the small auto-reframe model, about 36 MB). Details, Mac tips and updating: [installing ChrisCut](docs/guide/install.md).
 
 ## How it works
 

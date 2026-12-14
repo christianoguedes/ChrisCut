@@ -1,0 +1,523 @@
+/**
+ * "Enquadramento automático" (auto reframe): the dialog where the person
+ * picks who the camera follows (opened from the clip's context menu in the
+ * timeline, and again from the inspector's section).
+ *
+ * Left: the clip's source frame (at the playhead when it is inside the clip,
+ * else the clip's middle; the target's own frame when reopened) with a white
+ * numbered box around every person the detector finds, pulsing until one is
+ * picked; the picked one turns orange ("Seguindo") and the dashed window shows
+ * what the project's frame will keep. Previous/next frame and a scrubber find
+ * a frame where the person shows (detected again, debounced). Right: a mini
+ * preview of the crop in the project's aspect, then Seguir / Suavidade /
+ * Enquadrar. Footer: Cancelar, Enquadrar (off until someone is picked) →
+ * POST /api/reframe/:clipId, and the dialog closes (the job and the clip's
+ * progress follow in the editor).
+ *
+ * Without the detector model the frame shows the download offer (size,
+ * progress, pause) through /api/settings/reframe-model, then detects.
+ */
+import { DEFAULT_FRAMING, DEFAULT_SMOOTHNESS, iou, reframeGeometry, reframeRange, type ReframeFraming, type ReframeSettings } from "../../../src/core/reframe.js";
+import { fmtNumber, t } from "../../../src/i18n/index.js";
+import { clipSpeed, frameSize, isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
+import type { MediaSummary, ModelDownloadStatus } from "../../../src/server/types.js";
+import type { EditorStore } from "../state/store.js";
+import { h } from "./dom.js";
+import { iconButton, inlineIcon } from "./icons.js";
+
+export interface ReframeDialogEnv {
+  store: EditorStore;
+  /** The playhead (timeline seconds): the first frame shown when it is inside the clip. */
+  time(): number;
+  message(text: string, kind?: "error" | "info"): void;
+}
+
+/** One person found in the frame: box in fractions (0..1) of the source picture. */
+interface Person {
+  box: [number, number, number, number];
+  score: number;
+}
+
+interface Detected {
+  t: number;
+  width: number;
+  height: number;
+  people: Person[];
+}
+
+/** An HTTP error with the server's `code` (e.g. "model-missing"). */
+class CallError extends Error {
+  constructor(message: string, public status: number, public code?: string) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method,
+    headers: body !== undefined ? { "content-type": "application/json" } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = (await r.json().catch(() => ({}))) as { error?: string; code?: string };
+  if (!r.ok) throw new CallError(data.error || `HTTP ${r.status}`, r.status, data.code);
+  return data as T;
+}
+
+/** True when a clip can be reframed: a plain video (not a photo, audio, HyperFrames or Remotion animation). */
+export function canReframeClip(project: Project, media: Record<string, MediaSummary>, clip: Clip | undefined): boolean {
+  if (!clip) return false;
+  const asset = project.assets.find((a) => a.id === clip.asset);
+  const m = media[clip.asset];
+  return !!asset && asset.type === "video" && !isAnimationAsset(asset) && !!m && m.kind === "video" && !m.hyperframes && m.width > 0 && m.height > 0;
+}
+
+/** "16:9", "9:16", "4:3"…; else the plain size. */
+export function aspectLabel(w: number, h: number): string {
+  const known = [[16, 9], [9, 16], [4, 3], [3, 4], [1, 1], [4, 5], [5, 4], [21, 9], [2, 1], [3, 2], [2, 3]];
+  for (const [a, b] of known) if (Math.abs(w / h - a / b) < 0.01) return `${a}:${b}`;
+  return `${Math.round(w)}×${Math.round(h)}`;
+}
+
+const MB = (bytes: number) => `${fmtNumber(bytes / 1e6, { maximumFractionDigits: 0 })} MB`;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+/** Where the head sits in a person's box (as the camera path in src/core/reframe.ts). */
+const HEAD_FRACTION = 0.1;
+const FRAMINGS: ReframeFraming[] = ["tight", "medium", "wide"];
+
+/** "mm:ss:ff", as the transport shows the time. */
+function timecode(tt: number, fps: number): string {
+  const m = Math.floor(tt / 60);
+  const s = Math.floor(tt % 60);
+  const f = Math.floor((tt - Math.floor(tt)) * fps + 1e-6);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}:${String(f).padStart(2, "0")}`;
+}
+
+/**
+ * The person of `people` most likely the one in `box` (from another frame,
+ * or the clip's saved target): the best overlap, else the one clearly nearest
+ * with a similar height; -1 when none fits.
+ */
+export function samePerson(people: readonly { box: readonly number[] }[], box: readonly number[]): number {
+  let best = -1;
+  let bestIou = 0.3;
+  people.forEach((p, i) => {
+    const o = iou(p.box, box);
+    if (o > bestIou) {
+      bestIou = o;
+      best = i;
+    }
+  });
+  if (best >= 0) return best;
+  const cx = (box[0] + box[2]) / 2;
+  const cy = (box[1] + box[3]) / 2;
+  const bh = box[3] - box[1];
+  const near = people
+    .map((p, i) => ({ i, d: Math.hypot((p.box[0] + p.box[2]) / 2 - cx, (p.box[1] + p.box[3]) / 2 - cy), r: (p.box[3] - p.box[1]) / Math.max(1e-6, bh) }))
+    .filter((c) => c.r > 0.67 && c.r < 1.5 && c.d < Math.max(box[2] - box[0], bh * 0.5))
+    .sort((a, b) => a.d - b.d);
+  if (!near.length) return -1;
+  // Another candidate about as near: too ambiguous to pick for the person.
+  if (near[1] && near[1].d < near[0].d * 1.5) return -1;
+  return near[0].i;
+}
+
+let current: { close(): void } | null = null;
+
+/** Closes the dialog if it is open. */
+export function closeReframeDialog(): void {
+  current?.close();
+}
+
+/**
+ * Opens the dialog for a clip. `initial` (from the clip's `reframe`, when the
+ * inspector reopens it) preselects the smoothness, the framing and the target:
+ * the dialog shows the target's frame and picks the person found there that
+ * overlaps it best.
+ */
+export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial: Partial<ReframeSettings> = {}): void {
+  closeReframeDialog();
+  const store = env.store;
+  const clipNow = () => store.project.clips.find((c) => c.id === clipId);
+  const clip = clipNow();
+  const media = clip ? store.media[clip.asset] : undefined;
+  if (!clip || !media || !canReframeClip(store.project, store.media, clip)) {
+    env.message(t("reframe.notVideo"), "error");
+    return;
+  }
+  const asset = store.project.assets.find((a) => a.id === clip.asset);
+  const source = { width: media.width, height: media.height };
+  const frame = frameSize(store.project);
+  const range = reframeRange(clip, media.duration);
+  const fps = media.fps > 0 ? media.fps : 30;
+  const speed = clipSpeed(clip);
+  const step = 1 / fps;
+
+  // The first frame: the target's, else the playhead's (inside the clip), else the middle.
+  const playhead = env.time();
+  const fromPlayhead = clip.in + (playhead - clip.start) * speed;
+  let time =
+    initial.target && initial.target.t >= range.start - 1e-3 && initial.target.t <= range.end + 1e-3
+      ? initial.target.t
+      : fromPlayhead > range.start + 1e-3 && fromPlayhead < range.end - 1e-3
+        ? fromPlayhead
+        : (range.start + range.end) / 2;
+  time = clamp(time, range.start, Math.max(range.start, range.end - step / 2));
+
+  let smoothness = clamp(initial.smoothness ?? DEFAULT_SMOOTHNESS, 0, 1);
+  let framing: ReframeFraming = initial.framing && FRAMINGS.includes(initial.framing) ? initial.framing : DEFAULT_FRAMING;
+  let people: Person[] = [];
+  /** What the people boxes belong to (the detection's time). */
+  let peopleT = time;
+  let picked: { t: number; box: [number, number, number, number]; n: number } | null = null;
+  /** The target to pick again once detected (reopen; or a pick carried over to a nearby frame). */
+  let wanted: { box: readonly number[] } | null = initial.target ? { box: initial.target.box } : null;
+  let detectSeq = 0;
+  let detectTimer: number | undefined;
+  let imgTimer: number | undefined;
+  let modelTimer: number | undefined;
+  let closed = false;
+  let starting = false;
+
+  // ---------------------------------------------------------------- the frame
+  const fitStage = () => {
+    const maxW = Math.max(320, Math.min(768, window.innerWidth * 0.94 - 360));
+    const maxH = Math.max(200, Math.min(432, window.innerHeight * 0.92 - 240));
+    const k = Math.min(maxW / source.width, maxH / source.height);
+    return { w: Math.round(source.width * k), h: Math.round(source.height * k) };
+  };
+  const size = fitStage();
+  const img = h("img", { class: "rf-img", alt: "", draggable: false });
+  const win = h("div", { class: "rf-win", hidden: true });
+  const boxes = h("div", { class: "rf-boxes" });
+  const busy = h("div", { class: "rf-busy", hidden: true, role: "status", "aria-label": t("reframe.detecting"), "data-tip": t("reframe.detecting") }, inlineIcon("refresh", 14));
+  const empty = h("div", { class: "rf-empty", hidden: true }, t("reframe.nobody"));
+  const modelBox = h("div", { class: "rf-model", hidden: true });
+  const stage = h("div", { class: "rf-stage", style: { width: `${size.w}px`, height: `${size.h}px` } }, img, win, boxes, busy, empty, modelBox);
+
+  const scrub = h("input", { type: "range", class: "rf-scrub", min: String(range.start), max: String(Math.max(range.start + step, range.end - step / 2)), step: "any", value: String(time), "aria-label": t("reframe.position") });
+  const tc = h("span", { class: "rf-tc" });
+  const prev = iconButton("prevFrame", t("reframe.prevFrame"), (e) => go(e.shiftKey ? -1 : -step), { cls: "sm", key: "←" });
+  const next = iconButton("nextFrame", t("reframe.nextFrame"), (e) => go(e.shiftKey ? 1 : step), { cls: "sm", key: "→" });
+  const left = h(
+    "div",
+    { class: "rf-left" },
+    h("div", { class: "rf-ask" }, t("reframe.pick")),
+    stage,
+    h("div", { class: "rf-nav", style: { width: `${size.w}px` } }, prev, scrub, next, tc),
+  );
+
+  // ---------------------------------------------------------------- right column
+  const mw = frame.width >= frame.height ? 240 : Math.round((320 * frame.width) / frame.height);
+  const mh = frame.width >= frame.height ? Math.round((240 * frame.height) / frame.width) : 320;
+  const miniImg = h("img", { class: "rf-mini-img", alt: "", draggable: false, hidden: true });
+  const miniLabel = h("span", { class: "rf-mini-label" }, aspectLabel(frame.width, frame.height));
+  const mini = h("div", { class: "rf-mini", style: { width: `${mw}px`, height: `${mh}px` } }, miniLabel, miniImg);
+
+  const chip = h("span", { class: "rf-chip" }, "—");
+  const smoothIn = h("input", { type: "range", min: "0", max: "100", step: "1", value: String(Math.round(smoothness * 100)), class: "rf-smooth", "aria-label": t("reframe.smoothness"), "data-tip": t("reframe.smoothTip") });
+  const smoothVal = h("em", { class: "rf-val" }, `${Math.round(smoothness * 100)}%`);
+  smoothIn.oninput = () => {
+    smoothness = Number(smoothIn.value) / 100;
+    smoothVal.textContent = `${smoothIn.value}%`;
+  };
+  const tips: Record<ReframeFraming, [string, string]> = {
+    tight: [t("reframe.tight"), t("reframe.tightTip")],
+    medium: [t("reframe.medium"), t("reframe.mediumTip")],
+    wide: [t("reframe.wide"), t("reframe.wideTip")],
+  };
+  const seg = h(
+    "div",
+    { class: "seg rf-framing", role: "radiogroup", "aria-label": t("reframe.framing") },
+    ...FRAMINGS.map((f) =>
+      h("button", { type: "button", "data-framing": f, "data-tip": tips[f][1], role: "radio", onclick: () => setFraming(f) }, tips[f][0]),
+    ),
+  );
+  const controls = h(
+    "div",
+    { class: "rf-controls" },
+    h("span", { class: "rf-k" }, t("reframe.follow")),
+    chip,
+    h("span", { class: "rf-k" }, t("reframe.smoothness")),
+    h("div", { class: "rf-slider" }, smoothIn, smoothVal),
+    h("span", { class: "rf-k" }, t("reframe.framing")),
+    seg,
+  );
+  const right = h("div", { class: "rf-right" }, mini, controls);
+
+  // ---------------------------------------------------------------- dialog
+  const cancel = h("button", { type: "button", class: "btn rf-cancel", onclick: () => close() }, t("common.cancel"));
+  const goBtn = h("button", { type: "button", class: "btn primary rf-go", disabled: true, onclick: () => void start() }, inlineIcon("target", 15), h("span", {}, t("reframe.go")));
+  const name = clip.name ?? asset?.name ?? asset?.path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? clip.asset;
+  const dlg = h(
+    "dialog",
+    { class: "reframe-dlg", "aria-label": t("reframe.title") },
+    h(
+      "header",
+      {},
+      h("span", { class: "rf-head-ico" }, inlineIcon("target", 16)),
+      h("h2", {}, t("reframe.title")),
+      h("span", { class: "rf-sub" }, `${name} · ${aspectLabel(source.width, source.height)} → ${aspectLabel(frame.width, frame.height)}`),
+      h("span", { class: "spacer" }),
+      iconButton("close", t("common.close"), () => close(), { cls: "flat", key: "Esc" }),
+    ),
+    h("div", { class: "body" }, left, right),
+    h("footer", {}, h("span", { class: "spacer" }), cancel, goBtn),
+  );
+  dlg.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    close();
+  });
+  dlg.addEventListener("close", () => close());
+  dlg.addEventListener("keydown", (e) => {
+    const tag = (e.target as HTMLElement).tagName;
+    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && tag !== "INPUT") {
+      e.preventDefault();
+      go((e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : step));
+    }
+  });
+  scrub.oninput = () => setTime(Number(scrub.value));
+
+  function close(): void {
+    if (closed) return;
+    closed = true;
+    clearTimeout(detectTimer);
+    clearTimeout(imgTimer);
+    clearTimeout(modelTimer);
+    if (dlg.open) dlg.close();
+    dlg.remove();
+    if (current === handle) current = null;
+  }
+  const handle = { close };
+  current = handle;
+
+  // ---------------------------------------------------------------- behaviour
+  function go(delta: number): void {
+    setTime(time + delta);
+  }
+
+  function setTime(v: number): void {
+    const nv = clamp(v, range.start, Math.max(range.start, range.end - step / 2));
+    if (Math.abs(nv - time) < 1e-6 && people.length) return;
+    time = nv;
+    scrub.value = String(time);
+    drawTime();
+    // The boxes belong to the old frame: a pick there is looked for again in the new one.
+    if (picked) wanted = { box: picked.box };
+    people = [];
+    picked = null;
+    drawPeople();
+    clearTimeout(imgTimer);
+    imgTimer = window.setTimeout(loadImage, 60);
+    clearTimeout(detectTimer);
+    detectTimer = window.setTimeout(() => void detect(), 320);
+  }
+
+  function drawTime(): void {
+    // The clip's own time (what the timeline shows): seconds from its start.
+    tc.textContent = timecode(Math.max(0, (time - clip!.in) / speed + clip!.start), fps);
+  }
+
+  function loadImage(): void {
+    const url = `/api/reframe/${encodeURIComponent(clipId)}/frame?t=${time.toFixed(4)}`;
+    img.src = url;
+    miniImg.src = url;
+  }
+
+  function setFraming(f: ReframeFraming): void {
+    framing = f;
+    for (const b of seg.querySelectorAll<HTMLButtonElement>("button")) {
+      const on = b.dataset.framing === f;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    }
+    drawWindow();
+  }
+
+  function pick(i: number): void {
+    const p = people[i];
+    if (!p) return;
+    picked = { t: peopleT, box: p.box, n: i + 1 };
+    wanted = null;
+    drawPeople();
+  }
+
+  /** The window the project's frame keeps, in fractions of the source (as the camera path aims). */
+  function windowOf(box: readonly number[]): { x: number; y: number; w: number; h: number } {
+    const g = reframeGeometry(source, frame, framing, clipNow()?.crop ?? clip!.crop);
+    const u = clamp((box[0] + box[2]) / 2, g.u[0], g.u[1]);
+    const v = clamp(box[1] + HEAD_FRACTION * (box[3] - box[1]) + g.halfV / 3, g.v[0], g.v[1]);
+    return { x: u - g.halfU, y: v - g.halfV, w: 2 * g.halfU, h: 2 * g.halfV };
+  }
+
+  function drawWindow(): void {
+    if (!picked) {
+      win.hidden = true;
+      miniImg.hidden = true;
+      miniLabel.hidden = false;
+      return;
+    }
+    const r = windowOf(picked.box);
+    win.hidden = false;
+    Object.assign(win.style, { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+    miniImg.hidden = false;
+    miniLabel.hidden = true;
+    const iw = mw / r.w;
+    const ih = mh / r.h;
+    Object.assign(miniImg.style, { width: `${iw}px`, height: `${ih}px`, left: `${-r.x * iw}px`, top: `${-r.y * ih}px` });
+  }
+
+  function drawPeople(): void {
+    boxes.replaceChildren(
+      ...people.map((p, i) => {
+        const sel = !!picked && picked.n === i + 1;
+        const [x1, y1, x2, y2] = p.box;
+        return h(
+          "button",
+          {
+            type: "button",
+            class: `rf-box${sel ? " sel" : ""}${picked ? "" : " pulse"}${y1 < 0.06 ? " low-tag" : ""}`,
+            "data-person": String(i + 1),
+            "data-tip": t("reframe.followThis"),
+            "aria-label": t("reframe.person", { n: i + 1 }),
+            "aria-pressed": String(sel),
+            style: { left: `${x1 * 100}%`, top: `${y1 * 100}%`, width: `${(x2 - x1) * 100}%`, height: `${(y2 - y1) * 100}%` },
+            onclick: () => pick(i),
+          },
+          h("span", { class: "rf-tag" }, sel ? t("reframe.following") : String(i + 1)),
+        );
+      }),
+    );
+    chip.textContent = picked ? t("reframe.person", { n: picked.n }) : "—";
+    chip.classList.toggle("on", !!picked);
+    goBtn.disabled = !picked || starting;
+    drawWindow();
+  }
+
+  async function detect(): Promise<void> {
+    if (closed) return;
+    const seq = ++detectSeq;
+    const at = time;
+    busy.hidden = false;
+    empty.hidden = true;
+    try {
+      const d = await call<Detected>("POST", `/api/reframe/${encodeURIComponent(clipId)}/detect`, { t: at });
+      if (closed || seq !== detectSeq) return;
+      people = d.people;
+      peopleT = d.t;
+      modelBox.hidden = true;
+      empty.hidden = people.length > 0;
+      // Pick again the person chosen before (the reopened target, or the pick on the previous frame).
+      if (wanted) {
+        const best = samePerson(people, wanted.box);
+        wanted = null;
+        if (best >= 0) picked = { t: peopleT, box: people[best].box, n: best + 1 };
+      }
+      drawPeople();
+    } catch (e) {
+      if (closed || seq !== detectSeq) return;
+      if (e instanceof CallError && e.code === "model-missing") void showModel();
+      else env.message((e as Error).message, "error");
+    } finally {
+      if (seq === detectSeq) busy.hidden = true;
+    }
+  }
+
+  // ---------------------------------------------------------------- the model
+  async function modelStatus(): Promise<ModelDownloadStatus | null> {
+    try {
+      return await call<ModelDownloadStatus>("GET", "/api/settings/reframe-model");
+    } catch (e) {
+      env.message((e as Error).message, "error");
+      return null;
+    }
+  }
+
+  async function showModel(st?: ModelDownloadStatus | null): Promise<void> {
+    st ??= await modelStatus();
+    if (closed || !st) return;
+    if (st.installed) {
+      modelBox.hidden = true;
+      void detect();
+      return;
+    }
+    drawModel(st);
+    if (st.downloading) {
+      clearTimeout(modelTimer);
+      modelTimer = window.setTimeout(() => void showModel(), 400);
+    }
+  }
+
+  function drawModel(st: ModelDownloadStatus): void {
+    modelBox.hidden = false;
+    empty.hidden = true;
+    busy.hidden = true;
+    const dl = st.downloading;
+    const pct = dl ? Math.floor((dl.received / Math.max(1, dl.total)) * 100) : st.partial ? Math.floor((st.partial / Math.max(1, st.size)) * 100) : 0;
+    const action = async (method: string, url: string) => {
+      try {
+        await showModel(await call<ModelDownloadStatus>(method, url));
+      } catch (e) {
+        env.message((e as Error).message, "error");
+      }
+    };
+    const row = dl
+      ? h(
+          "div",
+          { class: "rf-model-row" },
+          h("div", { class: "rf-model-bar", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: { width: `${pct}%` } })),
+          h("small", { class: "rf-model-pct" }, `${pct}%`),
+          iconButton("pause", t("reframe.modelPause"), () => void action("DELETE", "/api/settings/reframe-model/download"), { cls: "sm flat", data: { act: "reframe-model-cancel" } }),
+        )
+      : h(
+          "button",
+          { type: "button", class: "btn primary rf-model-get", "data-act": "reframe-model-download", onclick: () => void action("POST", "/api/settings/reframe-model/download") },
+          inlineIcon("download", 14),
+          h("span", {}, st.partial ? t("reframe.modelResume", { pct }) : t("reframe.modelDownload", { size: MB(st.size) })),
+        );
+    modelBox.replaceChildren(
+      h(
+        "div",
+        { class: "rf-model-card" },
+        inlineIcon("download", 22),
+        h("p", {}, t("reframe.modelNeeded", { size: MB(st.size) })),
+        row,
+        dl ? h("small", { class: "rf-model-size" }, t("reframe.modelProgress", { received: MB(dl.received), total: MB(dl.total) })) : null,
+        st.error && !dl ? h("p", { class: "rf-model-err" }, inlineIcon("warning", 13), st.error) : null,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------- start
+  async function start(): Promise<void> {
+    if (!picked || starting) return;
+    starting = true;
+    goBtn.disabled = true;
+    try {
+      await call("POST", `/api/reframe/${encodeURIComponent(clipId)}`, {
+        target: { t: picked.t, box: picked.box.map((v) => clamp(v, 0, 1)) },
+        smoothness: Math.round(smoothness * 100) / 100,
+        framing,
+      });
+      close();
+    } catch (e) {
+      starting = false;
+      goBtn.disabled = !picked;
+      if (e instanceof CallError && e.code === "model-missing") void showModel();
+      else env.message((e as Error).message, "error");
+    }
+  }
+
+  // ---------------------------------------------------------------- open
+  document.body.appendChild(dlg);
+  dlg.showModal();
+  setFraming(framing);
+  drawTime();
+  drawPeople();
+  loadImage();
+  void (async () => {
+    const st = await modelStatus();
+    if (closed) return;
+    if (st && !st.installed) void showModel(st);
+    else void detect();
+  })();
+}

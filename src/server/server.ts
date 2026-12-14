@@ -95,6 +95,8 @@ import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transc
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
+import { Reframes, registerReframeRoutes } from "./reframe.js";
+import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
@@ -163,6 +165,8 @@ export interface ServerOptions {
   whisper?: Partial<WhisperModelOptions>;
   /** Auto reframe detector model: overrides for tests (fake model server, small fake model; never the real one). */
   reframeModel?: Partial<ReframeModelOptions>;
+  /** Auto reframe: a fake detector instead of YOLOX (tests; the model file must still be there). */
+  reframeDetector?: (modelPath: string) => ReframeDetector;
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -291,6 +295,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "cutout", snapshot: snapshot() }),
   });
   registerCutoutRoutes(app, cutouts, () => lp.dir);
+  // Auto reframe: the analysis of a clip, then its keyframes (reframe.ts). The model is created with the settings below.
+  const reframes = new Reframes({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    modelPath: () => reframeModel.file(),
+    detector: opts.reframeDetector,
+    updateProject: (fn, reason) => updateProject(fn, reason),
+    changed: () => broadcast({ type: "project", reason: "reframe", snapshot: snapshot() }),
+  });
+  registerReframeRoutes(app, reframes, () => lp.dir);
   // Automatic ducking: speech of the files that speak (speech.ts).
   const speechIndex = new SpeechIndex({
     dir: () => lp.dir,
@@ -323,6 +339,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const info of media.values()) queueProxy(info);
     await voices.sync().catch(() => {});
     await cutouts.sync().catch(() => {});
+    await reframes.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
   }
 
@@ -552,6 +569,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const errs = Object.fromEntries([...mediaErrors].filter(([id]) => missing.includes(id)));
     const voice = voices.snapshot();
     const cutout = cutouts.snapshot();
+    const reframe = reframes.snapshot();
     return {
       file: lp.file,
       project: lp.project,
@@ -562,6 +580,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       error,
       ...(Object.keys(voice).length ? { voice } : {}),
       ...(Object.keys(cutout).length ? { cutout } : {}),
+      ...(Object.keys(reframe).length ? { reframe } : {}),
       ...speechIndex.snapshot(),
       ...captionAnimationSnapshot(),
       fonts: fontUrls(),

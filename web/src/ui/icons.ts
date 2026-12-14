@@ -146,6 +146,8 @@ const PATHS: Record<string, string> = {
   gpu: `<rect x="2.5" y="6" width="19" height="10.5" rx="1.8"/><circle cx="9" cy="11.25" r="2.7"/><circle cx="16" cy="11.25" r="2.7"/><path d="M5.5 16.5v2.7M8.5 16.5v2.7M11.5 16.5v2.7"/>`,
   gauge: `<path d="M4.6 17.5a8.5 8.5 0 1 1 14.8 0"/><path d="M12 14.2l3.6-4.4"/><circle cx="12" cy="14.5" r="1.3"/>`,
   balance: `<path d="M12 4.5v14.5M8 19h8M5.5 7.5h13"/><path d="M5.5 7.5 3 13h5ZM18.5 7.5 16 13h5Z"/>`,
+  // ----- auto reframe: a crosshair (the camera follows a person)
+  target: `<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5V6M12 18v3.5M2.5 12H6M18 12h3.5"/>`,
 };
 
 export const ICON_NAMES = Object.keys(PATHS);

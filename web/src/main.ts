@@ -30,6 +30,8 @@ import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { SequenceEditor } from "./ui/sequence.js";
+import { openReframeDialog } from "./ui/reframe-dialog.js";
+import type { ReframeSettings } from "../../src/core/reframe.js";
 import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { KEYFRAME_PROPS as ANIMATABLE, type Aspect } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
@@ -63,6 +65,7 @@ const timeline = new TimelineView($("timeline"), store, {
   editTranscript: (clipId, time) => openText({ clipId, time }),
   openSequence: (clipId) => void openSequence(clipId),
   message: (text) => showMessage(text, "info"),
+  reframe: (clipId) => reframeDialog(clipId),
 });
 const handles = new PreviewHandles($("overlay"), engine, store);
 function applySettings(v: SettingsView): void {
@@ -853,10 +856,10 @@ function showJob(job: JobSummary): void {
   }
   const pct = Math.round(job.progress * 100);
   const stage =
-    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" ? "" : "render";
+    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" ? "" : "render";
   el.className = `job ${job.status}`;
   const title =
-    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
+    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "reframe" ? t("reframe.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
   let body = "";
   if (job.status === "done" && job.type === "render") {
     const out = (job.result as { output?: string })?.output ?? "";
@@ -888,7 +891,7 @@ function scheduleDismiss(job: JobSummary, el: HTMLDivElement): void {
   clearTimeout(dismissTimers.get(job.id));
   dismissTimers.delete(job.id);
   if (job.status === "running" || job.status === "queued") return;
-  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout";
+  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe";
   // A background job canceled because a newer one replaced it is not news.
   const ms = job.status === "done" ? (background ? 1500 : 15000) : job.status === "canceled" ? (background ? 800 : 4000) : 12000;
   const remove = () => {
@@ -974,6 +977,11 @@ window.addEventListener("beforeunload", (e) => {
   }
 });
 
+/** Auto reframe: the person-choice dialog of a clip (timeline menu; `initial` when reopened with the clip's settings). */
+function reframeDialog(clipId: string, initial?: Partial<ReframeSettings>): void {
+  openReframeDialog({ store, time: () => engine.time, message: (text, kind) => showMessage(text, kind ?? "error") }, clipId, initial);
+}
+
 // Automation hook for agents and tests (Playwright): window.chrisCut.
 declare global {
   interface Window {
@@ -987,6 +995,7 @@ declare global {
       assistant: AssistantDock;
       seek: (t: number) => Promise<void>;
       state: () => { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
+      reframe: (clipId: string, initial?: Partial<ReframeSettings>) => void;
     };
   }
 }
@@ -1012,4 +1021,5 @@ window.chrisCut = {
     saveState: store.saveState,
     selection: store.selection,
   }),
+  reframe: reframeDialog,
 };

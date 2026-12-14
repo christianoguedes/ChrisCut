@@ -173,6 +173,16 @@ export function components(root = ROOT, packages = npmPackages(root)) {
     note: "Ships with the app (assets/models/modnet): the AI model of \"Remove background\", the official pre-trained weights in ONNX, run on this computer by ONNX Runtime.",
     texts: [readText(path.join(root, "assets", "models", "modnet", "LICENSE"))].filter(Boolean),
   });
+  list.push({
+    name: "YOLOX-s (person detection model)",
+    version: "yolox_s.onnx (release 0.1.1rc0)",
+    license: "Apache-2.0",
+    url: "https://github.com/Megvii-BaseDetection/YOLOX",
+    note:
+      "Not in the app: the AI model of \"Auto reframe\" (finds the people the camera follows), the official pre-trained weights in ONNX from Megvii, " +
+      "downloaded on demand (first-run setup or Settings) from the project's GitHub release and run on this computer by ONNX Runtime.",
+    texts: [readText(path.join(root, "assets", "models", "yolox", "LICENSE"))].filter(Boolean),
+  });
   for (const name of ["hyperframes", "gsap"]) {
     const p = pkg(name);
     if (!p) continue;

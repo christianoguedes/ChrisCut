@@ -26,6 +26,7 @@ import {
   trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
 } from "../../../src/core/edit.js";
 import { openMenu } from "./menu.js";
+import { canReframeClip } from "./reframe-dialog.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import { duckGainAt, ducking, duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
@@ -52,6 +53,8 @@ export interface TimelineEnv {
   openSequence(clipId: string): void;
   /** A short notice (Ctrl+D with nowhere to put a dissolve). */
   message(text: string): void;
+  /** "Enquadramento automático…": the person-choice dialog of a video clip. */
+  reframe?(clipId: string): void;
 }
 
 export type Tool = "select" | "razor";
@@ -275,6 +278,7 @@ export class TimelineView {
     openMenu(e.clientX, e.clientY, [
       isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
       kind === "video" || kind === "audio" ? { label: t("timeline.editTranscript"), icon: "transcript", key: "T", run: () => this.env.editTranscript(id, tt > c.start && tt < c.start + len ? tt : undefined) } : "-",
+      ...(this.env.reframe && canReframeClip(p, this.store.media, c) ? [{ label: t("reframe.menu"), icon: "target", run: () => this.env.reframe?.(id) }] : []),
       linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
       kind !== "image"
@@ -705,6 +709,16 @@ export class TimelineView {
             this.store.apply(updateClip(this.store.project, c.id, { audio: { ...c.audio, muted: !c.audio.muted } })),
           { cls: `tl-mute${c.audio.muted ? " on" : ""}`, data: { mute: c.id } });
           b.appendChild(mute);
+        }
+        const rf = this.store.snapshot?.reframe?.[c.id];
+        if (rf?.state === "working") {
+          // Auto reframe being analysed: a thin bar along the bottom of the clip.
+          const pct = Math.round(Math.min(1, Math.max(0, rf.progress)) * 100);
+          const bar = div("tl-reframe-bar");
+          bar.style.width = `${pct}%`;
+          bar.dataset.reframe = String(pct);
+          b.appendChild(bar);
+          b.title += `\n${t("reframe.job", { label: `${pct}%` })}`;
         }
         if (sel?.kind === "clip" && sel.id === c.id) {
           for (const kt of keyframeTimes(c)) {

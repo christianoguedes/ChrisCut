@@ -63,6 +63,8 @@ export interface ProjectSnapshot {
   speechPending?: string[];
   /** "Remove background": state of each clip with `cutout` (clip id → state). */
   cutout?: Record<string, CutoutStatus>;
+  /** Auto reframe: state of each clip being analysed, analysed (with `reframe`) or whose analysis failed (clip id → state). */
+  reframe?: Record<string, ReframeStatus>;
   /**
    * The custom caption animation in use (subtitles.style.animation "custom"):
    * its code, checked by the server (the preview runs it only inside the
@@ -76,6 +78,15 @@ export interface ProjectSnapshot {
  * mask as alpha, starting at `start` seconds of the source) instead of the
  * proxy; while `working` or after an `error` the clip shows its whole picture.
  */
+/**
+ * A clip's auto reframe: `working` while its analysis runs; `ready` when the
+ * clip has `reframe` and its analysed track is cached (`track`: the URL of the
+ * `ReframeTrack` JSON, from which the interface works the keyframes out again
+ * when the smoothness or framing change); `error` until it is retried or
+ * cleared.
+ */
+export type ReframeStatus = { state: "ready"; track: string } | { state: "working"; progress: number } | { state: "error"; error: string };
+
 export type CutoutStatus = { state: "ready"; url: string; start: number } | { state: "working"; progress: number } | { state: "error"; error: string };
 
 /**
@@ -90,7 +101,7 @@ export type VoiceStatus =
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;

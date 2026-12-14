@@ -39,6 +39,8 @@ interface Window {
     assistant: { enter(host: HTMLElement): void; leave(): void };
     seek(t: number): Promise<void>;
     state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
+    /** Auto reframe: opens the person-choice dialog of a clip. */
+    reframe(clipId: string, initial?: Partial<import("../src/core/reframe.js").ReframeSettings>): void;
   };
 }
 
