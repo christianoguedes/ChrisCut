@@ -12,6 +12,14 @@
 .mode-btn.on { background: var(--accent); color: #fff; }
 .mode-btn:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -2px; }
 
+/* A narrow window (Timeline mode, the fullest bar): the project name gives way first (it shrinks to a short chip
+   with an ellipsis), then the switch drops its names (icons, with the name as tooltip and aria-label). */
+.bar > .project-name { flex: 0 1000 auto; min-width: 64px; }
+@media (max-width: 1199px) {
+  body:not(.texto) .mode-btn { padding: 0 10px; }
+  body:not(.texto) .mode-btn .mode-label { display: none; }
+}
+
 /* Only in Text mode: the undo label, the Assistant name, the green Finish button. */
 .ib .ib-label, .claude-btn .chat-toggle-text, .tm-finish { display: none; }
 .top-jobs { display: inline-flex; align-items: center; gap: 6px; }
@@ -31,7 +39,6 @@ body.texto .jobs { right: 12px; }
 body.texto .bar > #aspect, body.texto .bar > .ib-toggle, body.texto .bar > .ib-sep, body.texto .bar > #driveImport,
 body.texto .bar > #exportProject, body.texto .bar > #settings, body.texto .bar > #about, body.texto .bar > #render { display: none; }
 body.texto .bar { gap: 12px; }
-body.texto .project-name { min-width: 0; flex: 0 1 auto; }
 body.texto #undo { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 10px; color: var(--text); font-size: 12px; font-weight: 600; }
 body.texto #undo .ib-label { display: inline; }
 body.texto #undo > span:first-child { display: inline-flex; }

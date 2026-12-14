@@ -1,7 +1,8 @@
 /**
  * Text mode's shell in the real interface (docs/TEXT-JOURNEY.md, 3.1 to 3.7 and E4):
  * the Timeline | Text switch, T, the green Finish button, the full-screen layout with
- * the preview and the assistant as side columns (1360 and 1100 px wide), the
+ * the preview and the assistant as side columns (1360 and 1100 px wide), a top bar
+ * that fits at 1100 px in Timeline mode too, the
  * Timeline layout restored exactly on leaving, Render only in Timeline mode, the
  * shared undo history, the assistant column's collapse (remembered), Esc that does
  * not leave, the screen registry (an unregistered screen falls back to the editor),
@@ -37,7 +38,7 @@ function transcript(assetId: string, texts: string[]): Transcript {
 interface FakeCtx {
   setStep(step: 1 | 2 | 3 | null, note?: string): void;
   setFooter(f: unknown): void;
-  setChips(fixed: { title: string; prompt: string }[], step?: string): void;
+  setChips(fixed: { title: string; prompt: string }[], step?: string, opts?: { selection?: boolean }): void;
   go(screen: string): void;
 }
 interface TextModeHook {
@@ -230,6 +231,72 @@ describe("Text mode: the shell", () => {
     await page.setViewportSize({ width: 1360, height: 900 });
   });
 
+  it("Timeline mode at 1100 px wide: the top bar does not overflow; Render and the assistant button stay on screen", async () => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    const fits = async () => {
+      const bar = await box("header.bar");
+      for (const sel of ["#render", "#chatToggle", "[data-act=mode-timeline]", "[data-act=mode-text]", "#settings", "#undo"]) {
+        const b = await box(sel);
+        expect(b.x, sel).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width, sel).toBeLessThanOrEqual(bar.x + bar.width);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1100);
+    };
+    await fits();
+    // The project name gave way (a short chip); the switch shows icons, its names as aria-label and tooltip.
+    expect((await box("#projectName")).width).toBeLessThan(260);
+    expect(await visible("[data-act=mode-text] .mode-label")).toBe(false);
+    expect(await page.locator("[data-act=mode-text]").getAttribute("aria-label")).toBe(t("script.tab"));
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-label")).toBe(t("textShell.timeline"));
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("data-tip")).toBe(t("textShell.keyToggle"));
+    // While the "preparing" mark shows too.
+    await page.evaluate(() => {
+      const p = document.getElementById("prep")!;
+      p.hidden = false;
+      p.innerHTML = `<span class="ii" style="display:inline-block;width:13px"></span><span class="prep-n">2 · 34%</span>`;
+    });
+    await fits();
+    await page.evaluate(() => {
+      const p = document.getElementById("prep")!;
+      p.hidden = true;
+      p.textContent = "";
+    });
+    await page.setViewportSize({ width: 1360, height: 900 });
+  });
+
+  it("the switch's Timeline button leaves too; Finish is green; the Assistant button is filled while the column shows, outline while collapsed", async () => {
+    await page.mouse.move(700, 450);
+    const before = await layout();
+    // (polled: the button eases its colour)
+    const bg = (sel: string) => page.evaluate((s) => getComputedStyle(document.querySelector(s)!).backgroundColor, sel);
+    const color = (v: string) =>
+      page.evaluate((x) => {
+        const d = document.body.appendChild(Object.assign(document.createElement("div"), { style: `background: ${x}` }));
+        const c = getComputedStyle(d).backgroundColor;
+        d.remove();
+        return c;
+      }, v);
+    await openTextMode(page);
+    await expect.poll(() => bg("[data-act=text-finish]")).toBe(await color("var(--audio)"));
+    const toggle = "[data-act=assistant-toggle]";
+    expect(await page.locator(toggle).getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => bg(toggle)).toBe(await color("var(--accent)"));
+    await page.locator("[data-act=assistant-collapse]").click();
+    expect(await page.locator(toggle).getAttribute("aria-pressed")).toBe("false");
+    await expect.poll(() => bg(toggle)).toBe(await color("transparent"));
+    await page.locator(toggle).click();
+    await expect.poll(() => bg(toggle)).toBe(await color("var(--accent)"));
+    // Leaving through the switch: Text mode is gone, the layout is back, and the button is the plain chat toggle again.
+    await page.locator("[data-act=mode-timeline]").click();
+    await page.locator("#textMode").waitFor({ state: "hidden" });
+    expect(await page.evaluate(() => document.body.classList.contains("texto"))).toBe(false);
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-pressed")).toBe("true");
+    expect(await page.locator("[data-act=mode-text]").getAttribute("aria-pressed")).toBe("false");
+    expect(await page.locator(toggle).getAttribute("aria-pressed")).toBeNull();
+    await page.mouse.move(700, 450);
+    await expect.poll(layout).toEqual(before);
+  });
+
   it("T toggles the mode (not while typing); Esc does not leave", async () => {
     await page.locator("#timeline").click({ position: { x: 5, y: 5 } });
     await page.keyboard.press("t");
@@ -311,6 +378,7 @@ describe("Text mode: the shell", () => {
         id: "sources",
         mount(host, ctx) {
           host.append(Object.assign(document.createElement("h1"), { textContent: "S1", className: "fake-s1" }));
+          (window as unknown as { __s1: FakeCtx }).__s1 = ctx;
           ctx.setStep(1, "62%");
           ctx.setChips([{ title: "Which files have speech?", prompt: "Which files of this project have speech?" }], "sources");
           ctx.setFooter({ back: { label: "Back", onClick: () => (w.back = (w.back ?? 0) + 1) }, next: { step: "Transcription", what: "transcribes 2 files · 1:00", onClick: () => ctx.go("cuts") } });
@@ -345,6 +413,11 @@ describe("Text mode: the shell", () => {
     // Chips: the step's line and the fixed chip (no AI chips yet); a click puts its prompt in the assistant.
     expect(await page.locator(".tm-chips-line").textContent()).toBe(t("textShell.chipsStep"));
     expect(await page.locator("[data-act=assistant-chip]").allTextContents()).toEqual(["Which files have speech?"]);
+    // A screen with words selected asks for the selection's line.
+    await page.evaluate(() => (window as unknown as { __s1: FakeCtx }).__s1.setChips([{ title: "Which files have speech?", prompt: "Which files of this project have speech?" }], "sources", { selection: true }));
+    expect(await page.locator(".tm-chips-line").textContent()).toBe(t("textShell.chipsSelection"));
+    await page.evaluate(() => (window as unknown as { __s1: FakeCtx }).__s1.setChips([{ title: "Which files have speech?", prompt: "Which files of this project have speech?" }], "sources"));
+    expect(await page.locator(".tm-chips-line").textContent()).toBe(t("textShell.chipsStep"));
     await page.locator("[data-act=assistant-chip]").click();
     expect(await page.inputValue(".tm-chat textarea")).toBe("Which files of this project have speech?");
     await page.locator(".tm-chat textarea").fill("");

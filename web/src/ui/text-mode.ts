@@ -57,7 +57,7 @@ export interface TextCtx {
   message(text: string, kind?: "error" | "warn" | "info"): void;
   setStep(step: 1 | 2 | 3 | null, note?: string): void; // step bar; null hides it
   setFooter(f: FooterSpec | null): void;
-  setChips(fixed: { title: string; prompt: string }[], step?: StepSuggestion["step"]): void; // AI ones are added by the shell
+  setChips(fixed: { title: string; prompt: string }[], step?: StepSuggestion["step"], opts?: ChipOpts): void; // AI ones are added by the shell
   timeline: { setRows(rows: TextTimelineRow[]): void; setScan(fraction: number | null): void; setSelection(a: number, b: number): void; clearSelection(): void };
   onEvent(fn: (e: ServerEvent) => void): () => void; // server events while mounted
   // ---- beyond the 6.6 contract (needed by the screens; see docs/text-journey/handoff/P1.md)
@@ -67,6 +67,10 @@ export interface TextCtx {
   setToolbar(el: HTMLElement | null): void;
   /** The assistant column's second tab (E1, E2); null removes it. */
   setSidePanel(p: SidePanel | null): void;
+}
+/** setChips' third argument (beyond 6.6): `selection` heads the chips "Suggestions for the selection" (E1 with words selected). */
+export interface ChipOpts {
+  selection?: boolean;
 }
 export interface TextScreenModule {
   id: TextScreenId;
@@ -250,7 +254,7 @@ export class TextMode {
   /** The screen on show and how to take it down. */
   private current: { id: TextScreenId; unmount: () => void; ctx: TextCtx; drop: (() => void)[] } | null = null;
   private entering = 0;
-  private chipState: { fixed: { title: string; prompt: string }[]; step?: StepSuggestion["step"] } = { fixed: [] };
+  private chipState: { fixed: { title: string; prompt: string }[]; step?: StepSuggestion["step"]; selection?: boolean } = { fixed: [] };
   private stepState: { step: 1 | 2 | 3 | null; note?: string } = { step: null };
   private toolbarEl: HTMLElement | null = null;
   private side: { panel: SidePanel; drop: (() => void) | null } | null = null;
@@ -402,6 +406,7 @@ export class TextMode {
     document.body.classList.remove("texto");
     this.open_ = false;
     this.paintModeSwitch();
+    this.applyAssistant();
     this.env.changed?.(false);
     this.env.fit();
     this.toast();
@@ -504,9 +509,9 @@ export class TextMode {
       message: (text, kind) => env.message(text, kind),
       setStep: (step, note) => live() && this.setStep(step, note),
       setFooter: (f) => live() && this.setFooter(f),
-      setChips: (fixed, step) => {
+      setChips: (fixed, step, opts) => {
         if (!live()) return;
-        this.chipState = { fixed, step };
+        this.chipState = { fixed, step, selection: opts?.selection };
         this.renderChips();
       },
       timeline: {
@@ -651,14 +656,16 @@ export class TextMode {
     return this.assistantOpen;
   }
 
+  /** The column's state on the top-bar button: pressed while open, in Text mode only (in Timeline mode it is the plain chat toggle, as before). */
   private applyAssistant(): void {
     document.body.classList.toggle("tm-assist-off", !this.assistantOpen);
     const b = document.querySelector<HTMLElement>("[data-act=assistant-toggle]");
-    b?.setAttribute("aria-pressed", String(this.open_ ? this.assistantOpen : document.body.classList.contains("chat-open")));
+    if (this.open_) b?.setAttribute("aria-pressed", String(this.assistantOpen));
+    else b?.removeAttribute("aria-pressed");
   }
 
   private renderChips(): void {
-    const { fixed, step } = this.chipState;
+    const { fixed, step, selection } = this.chipState;
     let ai: StepSuggestion[] = [];
     if (step) {
       try {
@@ -676,13 +683,15 @@ export class TextMode {
       }),
     );
     const id = this.current?.id;
-    this.chipsLine.textContent = ai.length
-      ? t("textShell.chipsAi")
-      : id && id !== "editor"
-        ? t("textShell.chipsStep")
-        : step === "captions"
-          ? t("textShell.chipsCaptions")
-          : t("textShell.chips");
+    this.chipsLine.textContent = selection
+      ? t("textShell.chipsSelection")
+      : ai.length
+        ? t("textShell.chipsAi")
+        : id && id !== "editor"
+          ? t("textShell.chipsStep")
+          : step === "captions"
+            ? t("textShell.chipsCaptions")
+            : t("textShell.chips");
     this.chipsLine.hidden = !list.length;
   }
 
