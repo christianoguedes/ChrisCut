@@ -126,6 +126,9 @@ beforeAll(async () => {
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
+  const isSettingsWrite = (r: { method(): string; url(): string }) => r.method() === "PUT" && new URL(r.url()).pathname === "/api/settings";
+  page.on("request", (r) => void (isSettingsWrite(r) && settingsWrites++));
+  for (const ev of ["requestfinished", "requestfailed"] as const) page.on(ev, (r) => void (isSettingsWrite(r) && settingsWrites--));
   page.on("dialog", (d) => void d.accept());
   await page.addInitScript(() => {
     localStorage.setItem("chrisCut.chatOpen", "0");
@@ -151,8 +154,35 @@ const history = () => page.evaluate(() => (window.chrisCut.store as unknown as {
 const lastSize = () =>
   page.evaluate(async () => ((await (await fetch("/api/settings")).json()) as { captionStyleLast?: { style: { fontSize?: number } } }).captionStyleLast?.style.fontSize);
 
+/** Settings writes (PUT /api/settings) the page has sent and not seen answered yet. */
+let settingsWrites = 0;
+
+/**
+ * Waits until the app has written the last look of the latest style change (D2:
+ * `rememberCaptionStyle` writes it 800 ms after the change, debounced): a write
+ * still waiting would land after a reset made now and put an earlier test's look
+ * back (e.g. a 64 px font on this 180 px frame: one word per caption).
+ */
+async function lastLookSettled(): Promise<void> {
+  await page.waitForTimeout(1_200);
+  // (Called from hooks too, where expect.poll is not allowed.)
+  for (const until = Date.now() + 10_000; settingsWrites > 0; ) {
+    if (Date.now() > until) throw new Error("a settings write never finished");
+    await page.waitForTimeout(50);
+  }
+}
+
+/** The default saved style's look, as the settings keep it. */
+const defaultLook = () =>
+  page.evaluate(async () => {
+    const v = (await (await fetch("/api/settings")).json()) as { captionStyles?: { id: string; style: unknown }[]; captionStyleDefault?: string };
+    return (v.captionStyles?.find((x) => x.id === v.captionStyleDefault) ?? v.captionStyles?.[0])?.style ?? null;
+  });
+const lastLook = () => page.evaluate(async () => ((await (await fetch("/api/settings")).json()) as { captionStyleLast?: unknown }).captionStyleLast ?? null);
+
 /** The last look used (D2) is the default style again, as on a first run (the Captions tab's tests start from it). */
 async function lastLookIsTheDefault(): Promise<void> {
+  await lastLookSettled();
   await page.evaluate(async () => {
     const v = (await (await fetch("/api/settings")).json()) as { captionStyles?: { id: string; style: unknown }[]; captionStyleDefault?: string };
     const def = v.captionStyles?.find((x) => x.id === v.captionStyleDefault) ?? v.captionStyles?.[0];
@@ -417,6 +447,9 @@ window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCap
       logLevel: "silent",
     });
     for (const f of out.outputFiles) if (!f.path.endsWith(".css")) await page.addScriptTag({ content: f.text });
+    // The tab starts from the default style as the last look (D2): no write of an earlier test's look is still on its way.
+    await lastLookSettled();
+    expect(await lastLook()).toEqual(await defaultLook());
     await page.evaluate(async () => {
       const w = window as unknown as Record<string, unknown> & { __capl: Record<string, (...a: unknown[]) => unknown> & { CaptionLines: new (...a: unknown[]) => { toolbar(): HTMLElement; show(at?: unknown): void; hide(): void } } };
       w.__capl.setCaptionDefaults(await (await fetch("/api/settings")).json());
