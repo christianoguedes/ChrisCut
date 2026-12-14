@@ -9,6 +9,7 @@ import {
   buildScript, captionsFromScript, copyTokens, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
   type ScriptDoc, type ScriptSources,
 } from "../src/core/script.js";
+import { moveStretch } from "../src/core/script.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
@@ -474,5 +475,65 @@ describe("deleting the first words of a clip with linked captions", () => {
     const ids = new Set(stored.clips.map((c) => c.id));
     for (const it of stored.subtitles.items) expect(ids.has(it.clip!)).toBe(true);
     expect(() => parseProject(stored)).not.toThrow();
+  });
+});
+
+describe("moving a stretch of the timeline (moveStretch, what moveBlock does)", () => {
+  // fala 0–4 s with a logo over it, outra 4–8 s, music across everything.
+  const p0 = (): Project =>
+    parseProject({
+      format: { fps: 30 },
+      assets: [
+        { id: "fala", type: "video", path: "fala.mp4" },
+        { id: "outra", type: "video", path: "outra.mp4" },
+        { id: "musica", type: "audio", path: "m.mp3" },
+      ],
+      tracks: [{ id: "g" }, { id: "v1" }, { id: "a1" }],
+      clips: [
+        { id: "f1", asset: "fala", track: "v1", start: 0, in: 0, out: 4 },
+        { id: "o1", asset: "outra", track: "v1", start: 4, in: 0, out: 4 },
+        { id: "logo", asset: "musica", track: "g", start: 1, in: 0, out: 1 },
+        { id: "m", asset: "musica", track: "a1", start: 0, in: 0, out: 12 },
+      ],
+      subtitles: { items: [{ id: "free", start: 2, end: 2.5, text: "solta" }] },
+    });
+  const at = (p: Project, id: string) => p.clips.find((c) => c.id === id)!;
+
+  it("moves the stretch with what lies inside it, the same as moving its paragraph", () => {
+    const p = moveStretch(p0(), sources, 0, 4, 8, ["f1"]);
+    expect([at(p, "o1").start, at(p, "f1").start, at(p, "logo").start, at(p, "m").start]).toEqual([0, 4, 5, 0]);
+    expect(p.subtitles.items[0].start).toBeCloseTo(6);
+    const viaBlock = moveBlock(p0(), sources, buildScript(p0(), sources, scripts), 0, 2);
+    expect(viaBlock).toEqual(p);
+  });
+
+  it("without own clips it carries only what lies entirely inside; a target inside the stretch does nothing", () => {
+    const q = p0();
+    expect(moveStretch(q, sources, 0, 4, 2)).toBe(q);
+    expect(moveStretch(q, sources, 0, 4, 4)).toBe(q);
+    expect(moveStretch(q, sources, 4, 4, 0)).toBe(q);
+    const p = moveStretch(q, sources, 4, 8, 0);
+    expect([at(p, "o1").start, at(p, "f1").start, at(p, "logo").start]).toEqual([0, 4, 5]);
+  });
+});
+
+describe("suggestedCuts with every cut", () => {
+  it("also lists the cuts the analysis left off when asked", () => {
+    const sc: ScriptSources = new Map(scripts);
+    sc.set("fala", {
+      transcript: transcript("fala"),
+      analysis: {
+        display: {},
+        createdAt: "",
+        cuts: [
+          { id: "c1", reason: "repeticao", from: 2, to: 3, start: 1.5, end: 2.4, enabled: true },
+          { id: "c2", reason: "hesitacao", from: 8, to: 8, start: 4.5, end: 4.9, enabled: false },
+          { id: "p4", reason: "pausa", from: 4, to: 5, start: 3, end: 4.9, enabled: true },
+        ],
+      },
+    });
+    const d = buildScript(base(), sources, sc);
+    expect(suggestedCuts(d, sc).map((x) => x.cut.id)).toEqual(["c1"]);
+    expect(suggestedCuts(d, sc, { all: true }).map((x) => x.cut.id)).toEqual(["c1", "c2"]);
   });
 });

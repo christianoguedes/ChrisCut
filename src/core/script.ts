@@ -49,6 +49,12 @@ export interface ScriptToken {
   wordId?: number;
   /** Its text was corrected by the person (`asset.transcriptEdits.text`). */
   edited?: boolean;
+  /**
+   * The word exactly as transcribed (`transcript.words[id].text`), set only when it
+   * differs from `text` (the tidy-up rewrote or blanked it, or the person corrected it).
+   * "As spoken" draws it; "Clean" draws `text`.
+   */
+  said?: string;
   /** A caption phrase starts at this word (`asset.transcriptEdits.breaks`). */
   br?: boolean;
   srcStart: number;
@@ -132,11 +138,12 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
   const pauseMin = Math.max(0.1, opts.pauseMin ?? PAUSE_MIN);
   const edits = editsOf(p);
   /** What a word shows and its marks: the person's correction, else the analysis' text, else as said. */
-  const wordFields = (asset: string, s: ScriptSource, w: { id: number; text: string }): Pick<ScriptToken, "text" | "wordId" | "edited" | "br"> => {
+  const wordFields = (asset: string, s: ScriptSource, w: { id: number; text: string }): Pick<ScriptToken, "text" | "wordId" | "edited" | "br" | "said"> => {
     const e = edits.get(asset);
     const own = e?.text[String(w.id)];
-    const out: Pick<ScriptToken, "text" | "wordId" | "edited" | "br"> = { text: own ?? baseWordText(s, w.id) ?? w.text, wordId: w.id };
+    const out: Pick<ScriptToken, "text" | "wordId" | "edited" | "br" | "said"> = { text: own ?? baseWordText(s, w.id) ?? w.text, wordId: w.id };
     if (own !== undefined) out.edited = true;
+    if (out.text !== w.text) out.said = w.text;
     if (e?.breaks.has(w.id)) out.br = true;
     return out;
   };
@@ -612,24 +619,40 @@ export function moveBlock(p: Project, sources: Sources, doc: ScriptDoc, from: nu
   const blocks = doc.blocks;
   const src = blocks[from];
   if (!src || to < 0 || to > blocks.length || to === from || to === from + 1) return p;
-  const fps = p.format.fps;
-  const lenOf = (q: Project, c: Clip) => lengthOf(c, sources, q.assets);
-  const ids = (b: ScriptBlock) => new Set(b.clipIds);
+  const lenOf = (c: Clip) => lengthOf(c, sources, p.assets);
   const clipsOf = (b: ScriptBlock) => {
-    const set = ids(b);
+    const set = new Set(b.clipIds);
     return p.clips.filter((c) => set.has(c.id));
   };
   const mine = clipsOf(src);
   if (!mine.length) return p;
   const a = Math.min(...mine.map((c) => c.start));
-  const b = Math.max(...mine.map((c) => c.start + lenOf(p, c)));
+  const b = Math.max(...mine.map((c) => c.start + lenOf(c)));
   const target = blocks[to] ? clipsOf(blocks[to]) : clipsOf(blocks[blocks.length - 1]);
   if (!target.length) return p;
-  const T = blocks[to] ? Math.min(...target.map((c) => c.start)) : Math.max(...target.map((c) => c.start + lenOf(p, c)));
-  if (T > a - EPS && T < b + EPS) return p;
+  const T = blocks[to] ? Math.min(...target.map((c) => c.start)) : Math.max(...target.map((c) => c.start + lenOf(c)));
+  return moveStretch(p, sources, a, b, T, src.clipIds);
+}
+
+/**
+ * Moves the stretch `[a, b)` of the timeline to time `T` (a time of the timeline as
+ * it is now, outside the stretch), the way `moveBlock` moves a paragraph:
+ * - the clips `ownIds` go, with every clip of any track that lies entirely inside the
+ *   stretch and the captions there; what comes after closes up, and what comes after
+ *   the target opens up for it;
+ * - clips that cross the stretch's edges (a music bed) are neither cut nor moved; on a
+ *   track that receives a clip, one playing across the target point is split there;
+ * - each clip keeps its settings, keyframes and dissolves.
+ * Returns `p` itself when `T` falls inside the stretch (or on its edges).
+ */
+export function moveStretch(p: Project, sources: Sources, a: number, b: number, T: number, ownIds?: Iterable<string>): Project {
+  if (!(b - a > EPS) || (T > a - EPS && T < b + EPS)) return p;
+  const fps = p.format.fps;
+  const lenOf = (q: Project, c: Clip) => lengthOf(c, sources, q.assets);
   const d = b - a;
-  const own = ids(src);
+  const own = new Set(ownIds ?? []);
   const carried = new Set(p.clips.filter((c) => own.has(c.id) || (c.start >= a - EPS && c.start + lenOf(p, c) <= b + EPS)).map((c) => c.id));
+  if (!carried.size) return p;
   // Partly inside the stretch (a music bed across it): neither cut nor moved.
   const stays = new Set(
     p.clips.filter((c) => !carried.has(c.id) && c.start < b - EPS && c.start + lenOf(p, c) > a + EPS).map((c) => c.id),
@@ -1134,8 +1157,11 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
   return next;
 }
 
-/** The analysis' suggested cuts still in the edit: the played words of each one (accept them to cut). */
-export function suggestedCuts(doc: ScriptDoc, scripts: ScriptSources): { cut: CutSuggestion; keys: string[] }[] {
+/**
+ * The analysis' suggested cuts still in the edit: the played words of each one (accept them to cut).
+ * Only the cuts the analysis turned on, unless `o.all` (the review also lists the ones it was not sure of).
+ */
+export function suggestedCuts(doc: ScriptDoc, scripts: ScriptSources, o: { all?: boolean } = {}): { cut: CutSuggestion; keys: string[] }[] {
   const out = new Map<string, { cut: CutSuggestion; keys: string[] }>();
   const owner = new Map<string, Map<number, CutSuggestion>>();
   for (const k of doc.tokens) {
@@ -1144,7 +1170,7 @@ export function suggestedCuts(doc: ScriptDoc, scripts: ScriptSources): { cut: Cu
     if (!m) {
       m = new Map();
       for (const c of scripts.get(k.assetId)?.analysis?.cuts ?? []) {
-        if (!c.enabled || c.reason === "pausa") continue;
+        if ((!c.enabled && !o.all) || c.reason === "pausa") continue;
         for (let i = c.from; i <= c.to; i++) m.set(i, c);
       }
       owner.set(k.assetId, m);
