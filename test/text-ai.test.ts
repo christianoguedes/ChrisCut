@@ -23,7 +23,7 @@ import { scriptRevision } from "../src/server/chat.js";
 import { JobQueue } from "../src/server/jobs.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
-import { registerTextAiRoutes, TRANSLATE_CHUNK } from "../src/server/text-ai.js";
+import { MAX_WORDS, registerTextAiRoutes, TRANSLATE_CHUNK } from "../src/server/text-ai.js";
 import type { ServerEvent } from "../src/server/types.js";
 import { t } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
@@ -454,10 +454,118 @@ describe("POST /api/text-ai/translate", () => {
   it("can be canceled", () => expectCancel("/api/text-ai/translate", { language: "en" }));
 });
 
+// ------------------------------------------------------------------ designer answers (spec 9.2)
+
+describe("summary target discounted by the other cuts (W4)", () => {
+  /** fala with confident fillers on words 50–69 (about 10 s), one unsure repeat and one off-topic cut. */
+  const withCuts = (): ScriptSources =>
+    new Map([
+      [
+        "fala",
+        {
+          transcript: transcript("fala"),
+          analysis: {
+            display: {},
+            createdAt: "2026-01-01",
+            cuts: [
+              { id: "c1", reason: "hesitacao", from: 50, to: 69, start: 27.5, end: 37.4, enabled: true },
+              { id: "c2", reason: "repeticao", from: 80, to: 89, start: 42.5, end: 47.4, enabled: false },
+              { id: "c3", reason: "fora", from: 100, to: 109, start: 52.5, end: 57.4, enabled: true },
+            ],
+          },
+        },
+      ],
+    ]);
+  const aimOf = (prompt: string) => Number(/Target length: about (\d+) s/.exec(prompt)![1]);
+
+  it("asks the model for a longer stretch, so that with the other cuts about the target stays", async () => {
+    const keep = new Map(scripts);
+    try {
+      scripts.clear();
+      for (const [k, v] of withCuts()) scripts.set(k, v);
+      model = answering(() => ({ structured: { cuts: [] } }));
+      const r = await api("POST", "/api/text-ai/summary", { targetSeconds: 30 });
+      expect(r.status).toBe(200);
+      const aim = aimOf(calls[0].prompt);
+      // The fillers remove about 10 s of about 63 s: aim ≈ 30 ÷ (1 − 10/63) ≈ 36 s. The unsure and off-topic cuts do not count.
+      expect(aim).toBeGreaterThanOrEqual(34);
+      expect(aim).toBeLessThanOrEqual(38);
+      expect(calls[0].prompt).toContain("The person wants about 30 s in the end");
+      // The person's own pause threshold (D1) counts too: a 1 s threshold adds the 2 s pause.
+      calls = [];
+      await api("POST", "/api/text-ai/summary", { targetSeconds: 30, pauseMin: 1 });
+      expect(aimOf(calls[0].prompt)).toBeGreaterThanOrEqual(aim);
+      // When the other cuts alone bring the edit to the target, nothing is asked.
+      calls = [];
+      const none = await api<{ cuts: unknown[] }>("POST", "/api/text-ai/summary", { targetSeconds: 55 });
+      expect(none.status).toBe(200);
+      expect(none.json.cuts).toEqual([]);
+      expect(calls).toHaveLength(0);
+    } finally {
+      scripts.clear();
+      for (const [k, v] of keep) scripts.set(k, v);
+    }
+  });
+
+  it("with no other cut the target is sent as the person gave it", async () => {
+    model = answering(() => ({ structured: { cuts: [] } }));
+    await api("POST", "/api/text-ai/summary", { targetSeconds: 30 });
+    expect(aimOf(calls[0].prompt)).toBe(30);
+    expect(calls[0].prompt).not.toContain("The person wants about");
+  });
+});
+
+describe("a text too long for one request (W11)", () => {
+  /** MAX_WORDS + 1 short words inside the first 41 s of the file (all on the timeline). */
+  const huge = (): Transcript => ({
+    ...transcript("fala", 0),
+    words: Array.from({ length: MAX_WORDS + 1 }, (_, i) => ({ id: i, text: "pa", start: i * 0.001, end: i * 0.001 + 0.0008, type: "word" as const })),
+  });
+
+  it("passages, summary and highlights answer a clear localised error and never ask the model", async () => {
+    const keep = new Map(scripts);
+    try {
+      scripts.set("fala", { transcript: huge(), analysis: null });
+      const tooLong = t("textAi.tooLong", { words: (MAX_WORDS + 1).toLocaleString("en-US"), max: MAX_WORDS.toLocaleString("en-US") });
+      for (const [route, body] of [
+        ["passages", { assetId: "fala" }],
+        ["summary", { targetSeconds: 5 }],
+        ["highlights", { count: 3 }],
+      ] as const) {
+        const r = await api<{ error: string; code: string; job: string }>("POST", `/api/text-ai/${route}`, body);
+        expect(r.status, route).toBe(413);
+        expect(r.json).toMatchObject({ code: "too_long", error: tooLong });
+        expect(jobEvents(r.json.job).at(-1)).toMatchObject({ state: "error", error: tooLong });
+      }
+      expect(calls).toHaveLength(0);
+      expect(tooLong).toContain("40,001");
+    } finally {
+      scripts.clear();
+      for (const [k, v] of keep) scripts.set(k, v);
+    }
+  });
+
+  it("at the limit it still asks", async () => {
+    const keep = new Map(scripts);
+    try {
+      const tr = huge();
+      tr.words.pop();
+      scripts.set("fala", { transcript: tr, analysis: null });
+      model = answering(() => ({ structured: { ranges: [] } }));
+      const r = await api("POST", "/api/text-ai/passages", { assetId: "fala" });
+      expect(r.status).toBe(200);
+      expect(calls).toHaveLength(1);
+    } finally {
+      scripts.clear();
+      for (const [k, v] of keep) scripts.set(k, v);
+    }
+  });
+});
+
 // ------------------------------------------------------------------ jobs
 
 describe("text-ai jobs", () => {
-  it("DELETE with a kind cancels every running job of that kind; unknown ids are 404; a running id cannot be reused", async () => {
+  it("DELETE with a kind cancels every running job of that kind; unknown ids answer without error (W9); a running id cannot be reused", async () => {
     model = hanging;
     const p1 = api<{ code: string }>("POST", "/api/text-ai/keywords", { job: "k-1" });
     await until(() => calls.length === 1);
@@ -468,9 +576,40 @@ describe("text-ai jobs", () => {
     expect((await api<{ canceled: number }>("DELETE", "/api/text-ai/keywords")).json).toEqual({ canceled: 1 });
     expect((await p1).json.code).toBe("canceled");
     expect((await api<{ canceled: number }>("DELETE", "/api/text-ai/highlights")).json).toEqual({ canceled: 0 });
-    const u = await api<{ error: string }>("DELETE", "/api/text-ai/no-such-job");
-    expect(u.status).toBe(404);
-    expect(u.json.error).toBe(t("textAi.unknownJob"));
+    // W9 (spec 9.2): DELETE of an unknown id answers without error (it was 404 before the designer's answer).
+    const u = await api<{ canceled: number }>("DELETE", "/api/text-ai/no-such-job");
+    expect(u.status).toBe(200);
+    expect(u.json).toEqual({ canceled: 0 });
+  });
+
+  it("W9: the browser's job id is checked (format and length); an id in use is refused, also for another kind", async () => {
+    for (const job of ["", "a".repeat(65), "a b", "a/b", "../x", "é", 12, null, "summary", "keywords", "revision"]) {
+      const r = await api<{ error: string }>("POST", "/api/text-ai/keywords", { job });
+      expect(r.status, JSON.stringify(job)).toBe(400);
+      expect(r.json.error).toBe(t("textAi.badJob"));
+    }
+    expect(calls).toHaveLength(0);
+    // 64 characters is the longest id.
+    model = answering(() => ({ structured: { words: [0] } }));
+    const long = "x".repeat(63) + "1";
+    const ok = await api<{ job: string }>("POST", "/api/text-ai/keywords", { job: long });
+    expect(ok.status).toBe(200);
+    expect(ok.json.job).toBe(long);
+    // An id still running is refused whatever the kind; the running job is not disturbed.
+    model = hanging;
+    calls = [];
+    const p1 = api<{ code: string }>("POST", "/api/text-ai/highlights", { job: "in-use" });
+    await until(() => calls.length === 1);
+    const dup = await api<{ code: string; error: string }>("POST", "/api/text-ai/summary", { targetSeconds: 10, job: "in-use" });
+    expect(dup.status).toBe(409);
+    expect(dup.json).toMatchObject({ code: "running", error: t("textAi.jobRunning") });
+    expect((await api("GET", "/api/text-ai/in-use")).json).toMatchObject({ kind: "highlights", state: "running" });
+    expect((await api<{ canceled: number }>("DELETE", "/api/text-ai/in-use")).json).toEqual({ canceled: 1 });
+    expect((await p1).json.code).toBe("canceled");
+    // Cancelling it again, once it is over, is not an error either.
+    const again = await api<{ canceled: number }>("DELETE", "/api/text-ai/in-use");
+    expect(again.status).toBe(200);
+    expect(again.json).toEqual({ canceled: 0 });
   });
 
   it("GET /api/text-ai/revision gives the revision of the script as it is now", async () => {

@@ -14,18 +14,26 @@
  *
  * HTTP API:
  *   POST   /api/text-ai/passages   {assetId, instructions?, job?}            → {job, ranges: [{from, to, why}]}  (word ids of the file's transcript)
- *   POST   /api/text-ai/summary    {targetSeconds, instructions?, revision?, job?} → {job, revision, cuts: [{from, to, note}]}  (script indices to remove)
+ *   POST   /api/text-ai/summary    {targetSeconds, instructions?, revision?, pauseMin?, job?} → {job, revision, cuts: [{from, to, note}]}  (script indices to remove)
  *   POST   /api/text-ai/keywords   {revision?, job?}                         → {job, revision, words: number[]}  (script indices)
  *   POST   /api/text-ai/highlights {revision?, count?, job?}                 → {job, revision, items: [{title, from, to, quote}]}
  *   POST   /api/text-ai/translate  {language, job?}                          → {job, language, srt}  (the project's captions, same timings)
  *   GET    /api/text-ai/revision                                             → {revision}  (of the script as it is now)
  *   GET    /api/text-ai/:job                                                 → {job, kind, state, progress, error?, result?}
- *   DELETE /api/text-ai/:job                                                 → {canceled: n}  (`:job` is a job id, or a kind: every running job of it)
+ *   DELETE /api/text-ai/:job                                                 → {canceled: n}  (`:job` is a job id, or a kind: every running job of it; an unknown id is {canceled: 0})
  *
- * The POST answers when the job ends. `job` (optional, letters, digits, - and _)
- * is the id the browser picks so it can cancel before the answer comes. Errors
- * answer `{error, code?}`: 400 bad request, 404 nothing to read, 409 `stale`
- * (the script changed) or `canceled`, 502 the AI failed or answered badly.
+ * The POST answers when the job ends. `job` (optional, 1 to 64 letters, digits,
+ * - and _; not a kind name nor "revision") is the id the browser picks so it can
+ * cancel before the answer comes; an id that is still running is refused (409
+ * `running`). Errors answer `{error, code?}`: 400 bad request, 404 nothing to
+ * read, 409 `stale` (the script changed) or `canceled`, 413 `too_long` (more than
+ * `MAX_WORDS` words for passages, summary or highlights, which read the whole
+ * text in one request), 502 the AI failed or answered badly.
+ *
+ * Summary (W4, spec 9.2): `targetSeconds` is the length the person wants in the
+ * end. The other cuts the review proposes by default (pauses from `pauseMin`,
+ * default `PAUSE_CUT_DEFAULT`; fillers, sounds, repeats, mistakes) also shorten
+ * what stays, so the model is asked for a longer stretch, discounted by them.
  */
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Express, Request, Response } from "express";
@@ -34,6 +42,7 @@ import { z } from "zod";
 import type { Sources } from "../core/edit.js";
 import { buildScript, type ScriptDoc, type ScriptSources } from "../core/script.js";
 import { toSrt } from "../core/srt.js";
+import { PAUSE_CUT_DEFAULT, reviewCuts, reviewSavings } from "../core/text-journey.js";
 import type { Transcript, TranscriptBundle } from "../core/transcript.js";
 import type { Project } from "../schema/project.js";
 import { friendlyError, scriptForModel, scriptRevision, type AgentQuery } from "./chat.js";
@@ -66,6 +75,12 @@ export const TRANSLATE_CHUNK = 150;
 /** Length of a highlight (s). */
 export const HIGHLIGHT_MIN = 15;
 export const HIGHLIGHT_MAX = 60;
+/**
+ * Most words passages, summary and highlights send in their one request (W11):
+ * above it they answer `textAi.tooLong` instead of sending a text the model would
+ * read only in part.
+ */
+export const MAX_WORDS = 40_000;
 /** Finished jobs kept for GET /api/text-ai/:job. */
 const KEEP_FINISHED = 20;
 
@@ -83,6 +98,10 @@ export class TextAiError extends Error {
 }
 
 const canceled = () => new TextAiError(409, t("textAi.canceled"), "canceled");
+/** W11: refuses a text longer than one request can carry whole. */
+function guardLength(words: number): void {
+  if (words > MAX_WORDS) throw new TextAiError(413, t("textAi.tooLong", { words: words.toLocaleString("en-US"), max: MAX_WORDS.toLocaleString("en-US") }), "too_long");
+}
 const stale = () => new TextAiError(409, t("textAi.stale"), "stale");
 
 // ------------------------------------------------------------------ one request to the model
@@ -297,6 +316,7 @@ async function passages(host: TextAiHost, rt: Runtime, body: Record<string, unkn
   const tt: Transcript = bundle.transcript;
   if (!tt.words.length) return { ranges: [] as { from: number; to: number; why: string }[] };
   const n = tt.words.length;
+  guardLength(n);
   const schema = z.object({
     ranges: z.array(
       z.object({ from: intIn(0, n - 1), to: intIn(0, n - 1), why: z.string().default("") }).refine((r) => r.from <= r.to, "from must be less than or equal to to"),
@@ -335,6 +355,9 @@ async function scriptFor(host: TextAiHost, revision: unknown): Promise<Script> {
 async function stillSame(host: TextAiHost, s: Script): Promise<void> {
   if ((await readScript(host)).revision !== s.revision) throw stale();
 }
+
+/** Words of the script (played or already cut: both are sent), pauses left out. */
+const scriptWords = (doc: ScriptDoc) => doc.tokens.reduce((n, k) => n + (k.kind === "pause" ? 0 : 1), 0);
 
 const isPlayedWord = (doc: ScriptDoc, i: number) => {
   const k = doc.tokens[i];
@@ -399,20 +422,44 @@ const SUMMARY_SCHEMA = {
 async function summary(host: TextAiHost, rt: Runtime, body: Record<string, unknown>, signal: AbortSignal) {
   const target = Number(body.targetSeconds);
   if (!Number.isFinite(target) || target <= 0 || target > 24 * 3600) throw new TextAiError(400, t("textAi.badTarget"));
+  // The review's shortest pause cut (D1: the person's last choice); optional, else the default.
+  const pm = Number(body.pauseMin);
+  const pauseMin = body.pauseMin !== undefined && Number.isFinite(pm) && pm > 0 ? pm : PAUSE_CUT_DEFAULT;
   const s = await scriptFor(host, body.revision);
   const n = s.doc.tokens.length;
+  guardLength(scriptWords(s.doc));
   const length = scriptSeconds(s.doc);
-  // Already as short as wanted: nothing to remove, no need to ask.
-  if (length <= target) return { revision: s.revision, cuts: [] as { from: number; to: number; note: string }[] };
+  const { aim, other } = summaryAim(s, target, length, pauseMin);
+  // Already as short as wanted (with the other cuts): nothing to remove, no need to ask.
+  if (length <= aim) return { revision: s.revision, cuts: [] as { from: number; to: number; note: string }[] };
   const schema = z.object({
     cuts: z.array(
       z.object({ from: intIn(0, n - 1), to: intIn(0, n - 1), note: z.string().default("") }).refine((r) => r.from <= r.to, "from must be less than or equal to to"),
     ),
   });
-  const prompt = `Target length: about ${Math.round(target)} s (the edit's words now span ${length.toFixed(1)} s). ${interfaceLanguage()}${instructionsLine(str(body.instructions))}\n<script>\n${scriptForModel(host.project(), s)}\n</script>`;
+  const discount =
+    other > 0
+      ? ` The person wants about ${Math.round(target)} s in the end; the other cuts already proposed (pauses, fillers, sounds, repeats, mistakes) will remove about ${other.toFixed(1)} s more, spread over the video, so what stays after your cuts should be about ${Math.round(aim)} s.`
+      : "";
+  const prompt = `Target length: about ${Math.round(aim)} s (the edit's words now span ${length.toFixed(1)} s).${discount} ${interfaceLanguage()}${instructionsLine(str(body.instructions))}\n<script>\n${scriptForModel(host.project(), s)}\n</script>`;
   const a = await askValid(rt, SUMMARY_SYSTEM, SUMMARY_SCHEMA, schema, prompt, signal);
   await stillSame(host, s);
   return { revision: s.revision, cuts: joinRanges(a.cuts, "note").map((c) => ({ from: c.from, to: c.to, note: c.note })) };
+}
+
+/**
+ * W4: the length to ask the model for so that, once the review's other cuts are
+ * applied too, about `target` seconds stay. The other cuts are the ones the summary
+ * level proposes on by default except the off-topic ones (which the summary
+ * replaces); they are taken as spread evenly, so the part the summary keeps loses
+ * the same share of its length: aim = target × length ÷ (length − other).
+ */
+function summaryAim(s: Script, target: number, length: number, pauseMin: number): { aim: number; other: number } {
+  const others = reviewCuts(s.doc, s.scripts, { level: "summary", pauseMin }).filter((c) => c.enabled && c.kind !== "fora");
+  const other = Math.min(reviewSavings(s.doc, others), length);
+  if (!(other > 0.05) || !(length > 0)) return { aim: target, other: 0 };
+  const share = Math.min(0.9, other / length);
+  return { aim: target / (1 - share), other };
 }
 
 // ---------- key words
@@ -497,6 +544,7 @@ async function highlights(host: TextAiHost, rt: Runtime, body: Record<string, un
   const count = Math.max(1, Math.min(5, Math.round(Number(body.count ?? 3)) || 3));
   const s = await scriptFor(host, body.revision);
   const n = s.doc.tokens.length;
+  guardLength(scriptWords(s.doc));
   type Item = { title: string; from: number; to: number; quote: string };
   // Too short for even one highlight: nothing to ask.
   if (scriptSeconds(s.doc) < HIGHLIGHT_MIN) return { revision: s.revision, items: [] as Item[] };
@@ -711,10 +759,7 @@ export function registerTextAiRoutes(app: Express, host: TextAiHost): { close():
     const key = String(req.params.job);
     const hit = (KINDS as readonly string[]).includes(key) ? [...jobs.values()].filter((j) => j.kind === key) : [jobs.get(key)].filter((j): j is TextAiJob => !!j);
     const running = hit.filter((j) => j.state === "running");
-    if (!hit.length && !(KINDS as readonly string[]).includes(key)) {
-      res.status(404).json({ error: t("textAi.unknownJob") });
-      return;
-    }
+    // An unknown id (already forgotten, or a Cancel that crossed the POST) is not an error (W9): nothing to stop.
     for (const j of running) j.ctl.abort();
     res.json({ canceled: running.length });
   });

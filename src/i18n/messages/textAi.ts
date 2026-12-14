@@ -59,4 +59,10 @@ export default {
     zh: "具有此 ID 的任务已在运行。",
   },
   "textAi.unknownJob": { en: "No such job.", pt: "Tarefa não encontrada.", es: "No se encontró la tarea.", zh: "找不到该任务。" },
+  "textAi.tooLong": {
+    en: "The text is too long for the AI to read in one go ({words} words; the limit is {max}). Shorten the edit first, or ask for one part at a time.",
+    pt: "O texto é longo demais para a IA ler de uma vez ({words} palavras; o limite é {max}). Encurte a edição antes, ou peça uma parte de cada vez.",
+    es: "El texto es demasiado largo para que la IA lo lea de una vez ({words} palabras; el límite es {max}). Acorta la edición primero o pide una parte cada vez.",
+    zh: "文本太长，AI 无法一次读完（{words} 个词；上限为 {max}）。请先缩短剪辑，或一次只处理一部分。",
+  },
 } satisfies Msgs;
