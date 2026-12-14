@@ -30,4 +30,8 @@ export default {
   "textShell.zoomOn": { en: "alternating zoom on the cuts", pt: "zoom alternado nos cortes", es: "zoom alternado en los cortes", zh: "剪切处交替缩放" },
   "textShell.keyToggle": { en: "Switch between Timeline and Text", pt: "Alternar entre Timeline e Texto", es: "Cambiar entre Línea de tiempo y Texto", zh: "在时间线和文字之间切换" },
   "textShell.keyEsc": { en: "Close a menu or popover (stays in Text)", pt: "Fechar um menu ou balão (continua no Texto)", es: "Cerrar un menú o globo (sigue en Texto)", zh: "关闭菜单或弹出框（仍留在文字模式）" },
+  "textShell.captionHandlesTip": { en: "Drag to move · pull a corner to resize", pt: "Arraste para mover · puxe um canto para mudar o tamanho", es: "Arrastra para mover · tira de una esquina para cambiar el tamaño", zh: "拖动以移动 · 拉动一角以调整大小" },
+  "textShell.keyReviewNav": { en: "Review of the cuts: next / previous cut", pt: "Revisão dos cortes: próximo / anterior corte", es: "Revisión de los cortes: corte siguiente / anterior", zh: "剪切审阅：下一个 / 上一个剪切" },
+  "textShell.keyReviewToggle": { en: "Review of the cuts, popover open: keep or cut the current cut", pt: "Revisão dos cortes, balão aberto: manter ou cortar o corte atual", es: "Revisión de los cortes, globo abierto: mantener o cortar el corte actual", zh: "剪切审阅，弹出框打开时：保留或剪掉当前剪切" },
+  "textShell.keyReviewListen": { en: "Review of the cuts, popover open: listen", pt: "Revisão dos cortes, balão aberto: ouvir", es: "Revisión de los cortes, globo abierto: escuchar", zh: "剪切审阅，弹出框打开时：试听" },
 } satisfies Msgs;

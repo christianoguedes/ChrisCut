@@ -108,11 +108,15 @@ export const SHORTCUTS: ShortcutGroup[] = [
   },
   {
     // Dispatched by TextScreen.handleKey (ui/text-screen.ts), called first from main.ts; T and Esc are in main.ts
-    // (Text mode: Esc only closes menus and popovers, it does not leave the mode).
+    // (Text mode: Esc only closes menus and popovers, it does not leave the mode). The review's keys (S2c)
+    // are the review screen's own keydown (ui/text-steps/review.ts).
     title: t("script.tab"),
     items: [
       ["T", t("textShell.keyToggle")],
       ["Esc", t("textShell.keyEsc")],
+      ["← / →", t("shortcuts.textWordMove")],
+      [t("shortcuts.keyTextDblClick"), t("shortcuts.textSelectWord")],
+      [t("shortcuts.keyTextTripleClick"), t("shortcuts.textSelectPara")],
       [t("shortcuts.keyDragShift"), t("shortcuts.words")],
       ["Shift + ← / → / ↑ / ↓", t("shortcuts.textSelectKeys")],
       ["Ctrl + A", t("shortcuts.textSelectAll")],
@@ -124,6 +128,10 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["Enter", t("shortcuts.textBreak")],
       ["Ctrl + F", t("shortcuts.scriptFind")],
       ["Ctrl + H", t("shortcuts.textReplace")],
+      ["Tab / Shift + Tab", t("textShell.keyReviewNav")],
+      ["← / →", t("textShell.keyReviewNav")],
+      [t("shortcuts.keySpace"), t("textShell.keyReviewToggle")],
+      ["Enter", t("textShell.keyReviewListen")],
     ],
   },
 ];
