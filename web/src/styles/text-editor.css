@@ -42,6 +42,7 @@
 .script.texto { min-height: 0; height: 100%; }
 .script.texto .script-body { cursor: text; padding: 8px 32px 72px; }
 .script.texto .script-head { gap: 6px; }
+.script.texto .script-passages { color: var(--accent); font-size: 11.5px; white-space: nowrap; }
 .script.texto .script-redo { opacity: 0; transition: opacity .12s; }
 .script.texto .script-block:hover .script-redo, .script.texto .script-redo:focus-visible { opacity: 1; }
 .script-para { display: flex; gap: 12px; align-items: flex-start; }
@@ -140,7 +141,7 @@
 .te-sug-acts .ii { display: inline-flex; }
 
 /* The popover of a pending suggestion. */
-.te-sugpop { --k: var(--muted); position: fixed; z-index: 40; display: flex; flex-direction: column; gap: 8px; max-width: 360px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 12px 32px #0008; }
+.te-sugpop { --k: var(--muted); position: fixed; z-index: 40; display: flex; flex-direction: column; gap: 8px; max-width: 360px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 85%, transparent); }
 .te-sugpop.k-pausa { --k: var(--k-pausa); }
 .te-sugpop.k-hesitacao { --k: var(--k-hesitacao); }
 .te-sugpop.k-som { --k: var(--k-som); }
@@ -160,7 +161,7 @@
 /* The four groups: a card dropped from the toolbar. */
 .tmo-groups {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 12px 20px 0; padding: 16px 20px;
-  border-radius: 12px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 12px 32px #0006;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 70%, transparent);
 }
 .tmo-group { --k: var(--muted); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tmo-group:has(.k-pausa) { --k: var(--k-pausa); }

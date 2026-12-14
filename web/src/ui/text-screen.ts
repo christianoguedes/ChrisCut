@@ -669,6 +669,9 @@ export class TextScreen {
       if (b.speaker) head.push(h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")));
       if (!headed.has(b.assetId)) {
         headed.add(b.assetId);
+        // "· 3 passages" when only some passages of the file were chosen (S1b).
+        const picks = this.ctx?.journey.sources?.find((r) => r.assetId === b.assetId && r.checked)?.picks?.length ?? 0;
+        if (picks) head.push(h("span", { class: "script-passages" }, tn("script.filePassages", picks)));
         const redo = iconButton("refresh", t("script.retranscribeFile"), (e) => this.retranscribe(b.assetId, e.currentTarget as HTMLElement), { cls: "sm flat script-redo", data: { act: "text-retranscribe" } });
         redo.addEventListener("mousedown", (e) => e.stopPropagation());
         head.push(redo);
@@ -1673,19 +1676,30 @@ export class TextScreen {
    * (the cuts it did not apply), else only the local pause cut (pauses at or over the
    * threshold, no AI). The editor never proposes AI cuts by itself (spec rule 2, section 8)
    * and never writes `journey.review`; only what still plays and was not dismissed.
+   * The pauses are always the ones at or over the current threshold (D1: the Pauses field
+   * re-marks them at once, also over a review; a pause the review already had keeps its cut).
    */
   private computeSugs(): void {
     const review = this.ctx?.journey.review;
+    let built: ReviewCut[] = [];
+    try {
+      // No transcripts given: only the pauses of the doc, never the analysis' cuts.
+      built = reviewCuts(this.doc, new Map(), { level: "light", pauseMin: this.pauseCut() }).filter((c) => c.kind === "pausa");
+    } catch {
+      built = [];
+    }
     let list: ReviewCut[];
-    if (review) list = review;
-    else {
-      let built: ReviewCut[] = [];
-      try {
-        // No transcripts given: only the pauses of the doc, never the analysis' cuts.
-        built = reviewCuts(this.doc, new Map(), { level: "light", pauseMin: this.pauseCut() }).filter((c) => c.kind === "pausa");
-      } catch {
-        built = [];
-      }
+    if (review) {
+      const had = new Map(review.filter((c) => c.kind === "pausa").map((c) => [c.id, c]));
+      // A pause the review did not have follows the review's pauses (on unless they were all off).
+      const on = had.size ? [...had.values()].some((c) => c.enabled) : true;
+      const own = built.filter((c) => !had.has(c.id));
+      for (const c of own) c.enabled = this.enabledBy.get(c.id) ?? on;
+      this.ownReview = own;
+      const pauses = built.map((c) => had.get(c.id) ?? c);
+      const at = (c: ReviewCut) => this.index.get(c.keys[0]) ?? Number.MAX_SAFE_INTEGER;
+      list = [...review.filter((c) => c.kind !== "pausa"), ...pauses].sort((a, b) => at(a) - at(b));
+    } else {
       for (const c of built) c.enabled = this.enabledBy.get(c.id) ?? true;
       this.ownReview = built;
       list = built;
