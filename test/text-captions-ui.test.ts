@@ -629,3 +629,63 @@ window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCap
     expect(errors).toEqual([]);
   });
 });
+
+describe("The editor's Captions tab opened from elsewhere, and S3 alone (P13c)", () => {
+  const capRow = (i: number) => page.locator(`.te-captions .capl-row[data-index="${i}"]`);
+  const content = async () => JSON.stringify({ ...(await project()), editor: undefined });
+
+  it("go('editor', { tab: 'captions', caption: 2 }) shows the Captions tab on the third caption", async () => {
+    expect((await project()).subtitles.items.length).toBeGreaterThan(2);
+    await page.evaluate(() => window.__tmc().go("editor", { tab: "captions", caption: 2 }));
+    await expect.poll(screen).toBe("editor");
+    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => page.locator(".te-captions").isVisible()).toBe(true);
+    await expect.poll(() => capRow(2).evaluate((e) => e.classList.contains("on"))).toBe(true);
+    expect(await page.locator(".te-captions .capl-row.on").count()).toBe(1);
+  });
+
+  it("keys typed in a caption go to the caption, never to the hidden text (no clip changes)", async () => {
+    const clips = JSON.stringify((await project()).clips);
+    await capRow(1).locator(".capl-w").first().click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Shift+ArrowLeft");
+    await page.keyboard.press("Delete");
+    await page.keyboard.press("Control+z");
+    expect(JSON.stringify((await project()).clips)).toBe(clips);
+    expect(await page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    await page.keyboard.press("Escape");
+  });
+
+  it("'Style' opens S3 alone: no step bar, nothing to choose, 'Back to the captions' returns to the tab; nothing changes", async () => {
+    await page.evaluate(() => window.__tmc().go("editor", { tab: "captions" }));
+    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    const before = await content();
+    const depth = await history();
+    await page.locator('[data-act="cap-style"]').click();
+    await expect.poll(screen).toBe("captions");
+    await page.locator(".tm-screen-captions .s3 .csp").waitFor();
+    expect(await page.locator(".tm-steps").count()).toBe(0);
+    expect(await page.locator("[data-act=cap-what]").first().isVisible()).toBe(false);
+    expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-back]").textContent()).toBe(t("textCaptions.backToCaptions"));
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textCaptions.editor"));
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(screen).toBe("editor");
+    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    expect(await content()).toBe(before);
+    expect(await history()).toBe(depth);
+  });
+
+  it("opened alone from More actions, S3's Back reads 'Back to the text' and leads to the editor", async () => {
+    await page.evaluate(() => window.__tmc().go("captions", { alone: true }));
+    await expect.poll(screen).toBe("captions");
+    await page.locator(".tm-screen-captions .s3 .csp").waitFor();
+    expect(await page.locator(".tm-steps").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-back]").textContent()).toBe(t("textMore.back"));
+    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(screen).toBe("editor");
+    await expect.poll(() => page.locator('[data-act="tab-cut"]').getAttribute("aria-pressed")).toBe("true");
+    expect(errors).toEqual([]);
+  });
+});

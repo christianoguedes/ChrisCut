@@ -33,6 +33,18 @@ function steps(ctx: TextCtx, screen: TextScreenId): void {
   ctx.go(screen);
 }
 
+/**
+ * The files Automatic works on (S0b): the speech clips already on the timeline, as Sources
+ * would start them checked; an untranscribed audio-only file (a music bed) is not one (W1).
+ */
+export function autoFiles(ctx: TextCtx): string[] {
+  const p = ctx.store.project;
+  if (!p) return [];
+  return sourceRows(p, ctx.store.media ?? {}, transcribedSet(ctx))
+    .filter((r) => r.checked && r.onTimeline && r.hasAudio)
+    .map((r) => r.assetId);
+}
+
 /** Files with audio on the timeline (on tracks that are not muted) and how long their speech lasts. */
 export function timelineSpeech(ctx: TextCtx): { files: number; seconds: number } {
   const p = ctx.store.project;
@@ -56,7 +68,8 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   let autoOn = false;
   const paint = () => {
     const sp = timelineSpeech(ctx);
-    autoOn = sp.files > 0;
+    // Automatic only when S0b would have a file to work on (a music bed alone is not one: W1).
+    autoOn = autoFiles(ctx).length > 0;
     const card = (act: string, on: boolean, disabled: boolean, picture: HTMLElement, title: string, desc: string, tip?: string) => {
       const b = h(
         "button",

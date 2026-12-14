@@ -950,3 +950,111 @@ describe("Clean and As spoken on a take with a filler, a sound and a short pause
     expect(errors).toEqual([]);
   });
 });
+
+describe("P13c: the Pauses drag, the cursor in Clean, a stale highlights answer, S1b alone", () => {
+  type Hook = { textMode: { screen: string | null; go(s: string, params?: Record<string, unknown>): void; journey: { review: unknown[] | null } } };
+  const tm = () => page.evaluate(() => (window.chrisCut as unknown as Hook).textMode.screen);
+  const setView = async (v: "clean" | "spoken") => {
+    await page.locator(`[data-act="view-${v}"]`).click();
+    await expect.poll(() => page.locator(".script.texto").getAttribute("class")).toContain(`view-${v}`);
+  };
+  const pauseCut = () => page.evaluate(() => (JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}") as { pauseCut?: number }).pauseCut);
+  const setPauseCut = (v: number) =>
+    page.evaluate((x) => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: x })), v);
+
+  it("the Suggestions' Pauses field saves a drag too, when it ends (E1.5, D1)", async () => {
+    await setPauseCut(1);
+    await setView("spoken");
+    await page.evaluate(() => {
+      (window.chrisCut as unknown as Hook).textMode.journey.review = [{ id: "take:c1", kind: "som", keys: ["t1:3"], seconds: 0.4, confident: true, enabled: true }];
+    });
+    await setView("clean");
+    await setView("spoken");
+    const btn = page.locator('[data-act="text-suggestions"]');
+    await expect.poll(() => btn.isVisible()).toBe(true);
+    await btn.click();
+    await page.locator(".te-sugs").waitFor({ state: "visible" });
+    const field = page.locator('[data-act="sug-pause"] .sc-in');
+    const box = (await field.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    // 0.02 steps of 0.1 s a pixel: 100 px to the right is 0.2 s more.
+    await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(pauseCut).toBe(1.2);
+    await setPauseCut(1);
+    await page.evaluate(() => ((window.chrisCut as unknown as Hook).textMode.journey.review = null));
+    await setView("clean");
+    expect(errors).toEqual([]);
+  });
+
+  it("in Clean the cursor never sits on what the view hides: from the sound it moves to the next word drawn", async () => {
+    await setView("spoken");
+    await word("\\(tosse\\)").click();
+    await expect.poll(() => page.locator(".script-text .w.caret").textContent()).toBe("(tosse)");
+    await setView("clean");
+    await expect.poll(() => page.locator(".script-text .w.caret").textContent()).toBe("hoje");
+    expect(errors).toEqual([]);
+  });
+
+  it("Highlights refuse an answer about another revision of the script (6.4)", async () => {
+    let asked: { revision?: string } | null = null;
+    await page.route("**/api/text-ai/highlights", async (route) => {
+      asked = route.request().postDataJSON() as { revision?: string };
+      await route.fulfill({ json: { job: "x", revision: "another-revision", items: [{ title: "Abertura", from: 0, to: 2, quote: "Olá né pessoal" }] } });
+    });
+    if ((await page.locator('[data-act="text-more"]').getAttribute("aria-expanded")) !== "true") await page.locator('[data-act="text-more"]').click();
+    await page.locator(".tmo-groups").waitFor({ state: "visible" });
+    await page.locator('.tmo-item[data-act="more-highlights"]').click();
+    await page.locator(".tmo-hl .ab-skel.failed").waitFor({ state: "visible" });
+    expect(asked).not.toBeNull();
+    expect(asked!.revision).toBeTruthy();
+    expect(asked!.revision).not.toBe("another-revision");
+    expect(await page.locator(".tmo-hl .ab-skel.failed").textContent()).toContain(t("textAi.stale"));
+    expect(await page.locator(".tmo-card").count()).toBe(0);
+    await page.locator('.tmo-hl [data-act="more-back-fail"]').click();
+    await page.unroute("**/api/text-ai/highlights");
+    await expect.poll(() => page.locator(".script-body").isVisible()).toBe(true);
+  });
+
+  it("S1b opened alone on a file: no step bar, “Back to the text”, and its next applies the marks in one undo, then the editor", async () => {
+    /** The project without the view state (undo does not cover it). */
+    const content = async () => JSON.stringify({ ...(await project()), editor: undefined });
+    const before = await content();
+    const depth = await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
+    await page.evaluate(() => (window.chrisCut as unknown as Hook).textMode.go("passages", { alone: true, assetId: "take" }));
+    await expect.poll(tm).toBe("passages");
+    expect(await page.locator(".tm-steps").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-back]").textContent()).toBe(t("textMore.back"));
+    expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textStart.nextEditor"));
+    const words = page.locator(".tsa-pas-text .sv-w:not(.sv-pause)");
+    await expect.poll(() => words.count()).toBeGreaterThan(4);
+    // Mark "hoje vamos editar." (from 2.0 s).
+    const texts = await words.allTextContents();
+    const a = (await words.nth(texts.findIndex((x) => x.trim() === "hoje")).boundingBox())!;
+    const b = (await words.nth(texts.findIndex((x) => x.trim() === "editar.")).boundingBox())!;
+    await page.mouse.move(a.x + 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => page.locator(".tsa-pas-count").isVisible()).toBe(true);
+    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(tm).toBe("editor");
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length)).toBe(depth + 1);
+    const clips = (await project()).clips.filter((c) => c.asset === "take");
+    expect(clips.length).toBe(1);
+    expect(clips[0].in).toBeGreaterThan(1.4);
+    expect(clips[0].start).toBe(0);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(content).toBe(before);
+    // Back to the text: nothing applied.
+    await page.evaluate(() => (window.chrisCut as unknown as Hook).textMode.go("passages", { alone: true, assetId: "take" }));
+    await expect.poll(tm).toBe("passages");
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(tm).toBe("editor");
+    expect(await content()).toBe(before);
+    await page.evaluate(() => window.chrisCut.store.flush());
+    expect(errors).toEqual([]);
+  });
+});

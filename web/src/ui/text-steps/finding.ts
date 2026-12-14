@@ -19,6 +19,7 @@ import { busyCard, topJobs, type BusyStage } from "../ai-busy.js";
 import { h } from "../dom.js";
 import { ScriptView, type ScriptMark } from "../script-view.js";
 import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
+import { aloneBack, aloneOf, aloneParams, toEditor, type Alone } from "./alone.js";
 import {
   analysedScripts,
   assetLabel,
@@ -78,6 +79,8 @@ export class FindJob {
   error = "";
   /** Its screen shows it (else it is a top chip). */
   mounted = false;
+  /** Its screen was opened alone (from More actions): the chip brings it back alone. */
+  alone: Alone | null = null;
   private listeners = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
@@ -368,26 +371,35 @@ const chips = () => [t("textCuts.chip.looking"), t("textCuts.chip.tellMe"), t("t
 
 export const findingScreen: TextScreenModule = {
   id: "finding",
-  mount(host, ctx) {
+  mount(host, ctx, params) {
     const j = ctx.journey;
+    const alone = aloneOf(params);
+    const stay = alone ? aloneParams(alone) : undefined;
     const job = findJob(ctx);
     if (!job) {
-      setTimeout(() => ctx.go("cuts"));
+      setTimeout(() => ctx.go("cuts", stay));
       return () => {};
     }
     job.mounted = true;
+    job.alone = alone;
     topJobs.remove(job.id);
     const offs: (() => void)[] = [];
     const level = job.level;
     const pauseMin = pauseCut();
 
-    ctx.setStep(2);
+    ctx.setStep(alone ? null : 2);
     ctx.setChips(chips(), "cuts");
     ctx.timeline.setRows(["suggestions", "words", "speech", "captions"]);
 
     const cancel = () => {
       job.cancel();
-      ctx.go("cuts");
+      ctx.go("cuts", stay);
+    };
+    /** The job goes on as a top chip (pattern 5) while the person is elsewhere. */
+    const toChip = () => {
+      job.mounted = false;
+      if (job.state !== "running") return;
+      topJobs.add({ id: job.id, label: t("textShell.step2"), progress: job.progress(), startedAt: job.startedAt, onOpen: () => job.ctx.go("finding", job.alone ? aloneParams(job.alone) : undefined), onCancel: () => job.cancel() });
     };
     const card = busyCard({
       title: t("textCuts.findCard"),
@@ -397,16 +409,20 @@ export const findingScreen: TextScreenModule = {
       stages: [],
       actions: [
         { label: t("aiBusy.cancel"), icon: "close", act: "find-cancel", onClick: cancel },
-        {
-          label: t("textCuts.skip"),
-          icon: "arrowRight",
-          act: "find-skip",
-          onClick: () => {
-            job.mounted = false;
-            topJobs.add({ id: job.id, label: t("textShell.step2"), progress: job.progress(), startedAt: job.startedAt, onOpen: () => job.ctx.go("finding"), onCancel: () => job.cancel() });
-            ctx.go("captions");
-          },
-        },
+        // Alone, "Back to the text" does the same (the captions are not next).
+        ...(alone
+          ? []
+          : [
+              {
+                label: t("textCuts.skip"),
+                icon: "arrowRight",
+                act: "find-skip",
+                onClick: () => {
+                  toChip();
+                  ctx.go("captions");
+                },
+              },
+            ]),
       ],
       onCancel: cancel,
     });
@@ -439,13 +455,14 @@ export const findingScreen: TextScreenModule = {
     offs.push(ctx.playback.onTime((tt) => view.setPlayhead(tokenAt(doc, tt)?.key ?? null)));
 
     ctx.setFooter({
-      back: { label: t("textShell.back"), onClick: cancel },
+      // Alone: back to the text while the AI goes on reading (a top chip); its cuts wait in the editor's Suggestions.
+      back: alone ? aloneBack(ctx, alone, toChip) : { label: t("textShell.back"), onClick: cancel },
       next: { step: t("textCuts.reviewCuts"), busy: true, onClick: () => {} },
     });
 
     const paint = () => {
       if (job.state === "done") {
-        ctx.go("review");
+        ctx.go("review", stay);
         return;
       }
       if (job.state === "canceled") return;
@@ -484,12 +501,12 @@ export const findingScreen: TextScreenModule = {
       });
       const progress = job.progress();
       card.update({ stages, progress, usual: usualSeconds(doc) });
-      ctx.setStep(2, `${Math.round(progress * 100)}%`);
+      if (!alone) ctx.setStep(2, `${Math.round(progress * 100)}%`);
       if (job.state === "failed") {
         card.fail({
           reason: t("textCuts.failed", { reason: job.error }),
           retry: () => job.retry(),
-          forward: { label: t("textCuts.byHand"), icon: "arrowRight", act: "find-by-hand", onClick: () => ctx.go("captions") },
+          forward: { label: t("textCuts.byHand"), icon: "arrowRight", act: "find-by-hand", onClick: () => (alone ? toEditor(ctx, alone) : ctx.go("captions")) },
         });
       }
     };
@@ -514,7 +531,7 @@ export const findingScreen: TextScreenModule = {
     );
     if (job.state === "done") {
       // The job ended while the screen was away: the review opens.
-      setTimeout(() => ctx.go("review"));
+      setTimeout(() => ctx.go("review", stay));
     } else {
       if (job.state === "failed") failedShown = true;
       if (job.state === "running") job.publish();

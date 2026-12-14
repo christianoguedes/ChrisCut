@@ -33,6 +33,7 @@ import { h } from "../dom.js";
 import { inlineIcon } from "../icons.js";
 import { fmtClock } from "../script-view.js";
 import { registerTextScreen, setTextPrefs, textPrefs, type TextCtx, type TextScreenModule } from "../text-mode.js";
+import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 
 // ------------------------------------------------------------------ shared by S2, S2b, S2c
 
@@ -355,16 +356,18 @@ const chips = () => [t("textCuts.chip.recommend"), t("textCuts.chip.howMuch"), t
 
 export const cutsScreen: TextScreenModule = {
   id: "cuts",
-  mount(host, ctx) {
+  mount(host, ctx, params) {
     const j = ctx.journey;
-    // The step always opens on Manual: the level is not remembered between visits.
-    j.level = "manual";
+    // Opened alone (More actions): no step bar, "Back to the text", and the steps after it stay alone.
+    const alone = aloneOf(params);
+    // The step always opens on Manual: the level is not remembered between visits ("Fit a length" opens on Summary).
+    j.level = LEVELS.find((lv) => lv === alone?.level) ?? "manual";
     j.pauseMin = pauseCut();
     const store = ctx.store;
     const offs: (() => void)[] = [];
     const running = new RunningJobs(() => paint());
 
-    ctx.setStep(2);
+    ctx.setStep(alone ? null : 2);
     ctx.setChips(chips(), "cuts");
     // W8: cuts found earlier in this session stay on the suggestions row.
     ctx.timeline.setRows(["suggestions", "words", "speech", "captions"]);
@@ -397,7 +400,8 @@ export const cutsScreen: TextScreenModule = {
           ? h("div", { class: "tc-pic manual", "aria-hidden": "true" }, inlineIcon("razor", 26))
           : h("div", { class: "tc-pic", "aria-hidden": "true" }, ...PICTURES[lv].map((w, i) => h("span", { class: i % 2 ? "cut" : "kept", style: `flex: ${w}` })));
       const check = h("span", { class: "tc-check" }, inlineIcon("check", 16));
-      const badge = h("span", { class: "tc-badge", hidden: true }, inlineIcon("spark", 10), h("span", {}, t("textCuts.suggested")));
+      // The star, not the spark: the spark is only for the assistant (rule 9, 9.3 X6).
+      const badge = h("span", { class: "tc-badge", hidden: true }, inlineIcon("star", 10), h("span", {}, t("textCuts.suggested")));
       const desc = h("div", { class: "tc-desc" }, levelDesc(lv));
       const el = h(
         "div",
@@ -477,9 +481,11 @@ export const cutsScreen: TextScreenModule = {
       zoom.disabled = manual;
       instr.disabled = manual;
       ctx.setFooter({
-        back: { label: t("textShell.back"), onClick: () => ctx.go(running.byAsset.size ? "transcribing" : "sources") },
+        back: alone ? aloneBack(ctx, alone) : { label: t("textShell.back"), onClick: () => ctx.go(running.byAsset.size ? "transcribing" : "sources") },
         next: manual
-          ? { step: t("textShell.step3"), what: t("textCuts.noAuto"), onClick: () => ctx.go("captions") }
+          ? alone
+            ? { step: t("textCuts.editor"), what: t("textCuts.noAuto"), onClick: () => toEditor(ctx, alone) }
+            : { step: t("textShell.step3"), what: t("textCuts.noAuto"), onClick: () => ctx.go("captions") }
           : { step: t("textCuts.reviewCuts"), what: t("textCuts.aiLooks"), onClick: next },
       });
     }
@@ -490,8 +496,8 @@ export const cutsScreen: TextScreenModule = {
       // Ready and nothing to ask: the review opens straight away, no loading screen.
       if (lv !== "summary" && !j.instructions.trim() && passReady(ctx, running)) {
         startReview(ctx, lv);
-        ctx.go("review");
-      } else ctx.go("finding");
+        ctx.go("review", alone ? aloneParams(alone) : undefined);
+      } else ctx.go("finding", alone ? aloneParams(alone) : undefined);
     }
 
     offs.push(store.on((reason) => (reason === "project" || reason === "media") && paint()));

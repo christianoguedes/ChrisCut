@@ -54,6 +54,7 @@ import { scrubInput } from "./inspector.js";
 import { chooseEngine } from "./transcribe-engine.js";
 import { askAssistant, type AssistantDock } from "./chat.js";
 import { CaptionLines } from "./caption-lines.js";
+import { filePassages } from "./text-steps/sources.js";
 import { foundHighlights, onHighlights, playStretch, TextMore } from "./text-more.js";
 import { registerTextScreen, setTextPrefs, textPrefs, textScreen, type SidePanel, type TextCtx } from "./text-mode.js";
 
@@ -669,8 +670,8 @@ export class TextScreen {
       if (b.speaker) head.push(h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")));
       if (!headed.has(b.assetId)) {
         headed.add(b.assetId);
-        // "· 3 passages" when only some passages of the file were chosen (S1b).
-        const picks = this.ctx?.journey.sources?.find((r) => r.assetId === b.assetId && r.checked)?.picks?.length ?? 0;
+        // "· 3 passages" when only some passages of the file were chosen (S1b): the draft's, or the ones S1 applied (X15).
+        const picks = this.ctx ? filePassages(this.ctx.journey, b.assetId) : 0;
         if (picks) head.push(h("span", { class: "script-passages" }, tn("script.filePassages", picks)));
         const redo = iconButton("refresh", t("script.retranscribeFile"), (e) => this.retranscribe(b.assetId, e.currentTarget as HTMLElement), { cls: "sm flat script-redo", data: { act: "text-retranscribe" } });
         redo.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -805,6 +806,8 @@ export class TextScreen {
   }
 
   private paintSelection(): void {
+    // The cursor never sits on what the view does not draw (Clean hides sound events and blanked words).
+    if (this.caret) this.caret = this.drawnKey(this.caret);
     for (const [k, el] of this.els) {
       el.classList.toggle("sel", this.selected.has(k));
       el.classList.toggle("caret", this.caret === k && !this.selected.size);
@@ -1475,6 +1478,16 @@ export class TextScreen {
     return best?.key ?? null;
   }
 
+  /** `key`, or the nearest token after it the view draws (else before it): where the cursor may sit. */
+  private drawnKey(key: string): string {
+    const i = this.index.get(key);
+    const tokens = this.doc.tokens;
+    if (i === undefined || this.drawn(tokens[i])) return key;
+    for (let j = i + 1; j < tokens.length; j++) if (this.drawn(tokens[j])) return tokens[j].key;
+    for (let j = i - 1; j >= 0; j--) if (this.drawn(tokens[j])) return tokens[j].key;
+    return key;
+  }
+
   /** Whether the current view draws this token (Clean hides sound events and blanked words with CSS). */
   private drawn(k: ScriptToken): boolean {
     if (this.view === "spoken" || k.kind === "pause") return true;
@@ -1781,16 +1794,22 @@ export class TextScreen {
         h("span", { class: "te-sug-count" }, count),
       );
       if (kind === "pausa") {
+        // D1: every change is kept, typed or dragged (the drag is saved when it ends).
+        const keep = (v: number) => {
+          setTextPrefs({ pauseCut: Math.max(0.3, Math.min(60, Math.round(v * 10) / 10)) });
+          this.render();
+          this.paintTop();
+        };
+        let dragged: number | null = null;
         const field = scrubInput(
           this.pauseCut(),
           {
-            drag: () => {},
-            dragEnd: () => {},
-            set: (v) => {
-              setTextPrefs({ pauseCut: Math.max(0.3, Math.min(60, Math.round(v * 10) / 10)) });
-              this.render();
-              this.paintTop();
+            drag: (v) => (dragged = v),
+            dragEnd: () => {
+              if (dragged !== null) keep(dragged);
+              dragged = null;
             },
+            set: keep,
           },
           { min: 0.3, max: 60, step: 0.1, digits: 1, suffix: "s", perPx: 0.02, tip: t("script.pauseCutTip") },
         );
@@ -1969,6 +1988,8 @@ export class TextScreen {
   handleKey(e: KeyboardEvent): boolean {
     if (!this.visible || !this.root.contains(document.activeElement)) return false;
     if ((document.activeElement as HTMLElement).closest("input, textarea")) return false;
+    // A caption being typed in (the Captions tab's list): its keys are its own, never the hidden text's.
+    if ((document.activeElement as HTMLElement).closest(".capl, [contenteditable]")) return false;
     // The Captions tab handles its own keys.
     if (this.tab === "captions" && !this.more?.isOpen) return false;
     const mod = e.ctrlKey || e.metaKey;
