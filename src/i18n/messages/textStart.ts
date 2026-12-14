@@ -149,6 +149,13 @@ export default {
   "textStart.queue": { en: "in the queue", pt: "na fila", es: "en cola", zh: "排队中" },
   "textStart.tidying": { en: "tidying the text", pt: "arrumando o texto", es: "ordenando el texto", zh: "正在整理文字" },
   "textStart.retry": { en: "Try again", pt: "Tentar de novo", es: "Intentar de nuevo", zh: "重试" },
+  "textStart.passFailed": { en: "ready, not tidied: {reason}", pt: "pronto, sem arrumar: {reason}", es: "listo, sin ordenar: {reason}", zh: "已完成，未整理：{reason}" },
+  "textStart.passFailedTip": {
+    en: "The text is ready, but the AI could not tidy it or look for the cuts. Try again, or go on and cut by hand",
+    pt: "O texto está pronto, mas a IA não conseguiu arrumá-lo nem procurar os cortes. Tente de novo ou siga e corte à mão",
+    es: "El texto está listo, pero la IA no pudo ordenarlo ni buscar los cortes. Inténtalo de nuevo o sigue y corta a mano",
+    zh: "文字已就绪，但 AI 无法整理文字或查找剪切。请重试，或继续并手动剪辑",
+  },
   "textStart.trnCanceled": { en: "canceled", pt: "cancelado", es: "cancelado", zh: "已取消" },
   "textStart.trnCanceledTip": {
     en: "This file stays without a transcript: its text is left out until it is transcribed",
