@@ -28,7 +28,11 @@ export type FileState =
   | { kind: "tidying" }
   | { kind: "running"; fraction: number; left: number | null }
   | { kind: "queue" }
-  | { kind: "failed"; reason: string };
+  | { kind: "failed"; reason: string }
+  /** Its job was cancelled (and it has no transcript). */
+  | { kind: "canceled" }
+  /** No job and no transcript: nothing was asked for this file yet. */
+  | { kind: "none" };
 
 /** Where the transcription of one file is, for the rows of S1c (and S0b, S1b). */
 export function fileState(assetId: string, transcribed: Set<string>): FileState {
@@ -43,7 +47,8 @@ export function fileState(assetId: string, transcribed: Set<string>): FileState 
   }
   if (error && !have) return { kind: "failed", reason: error };
   if (have) return { kind: "ready" };
-  return { kind: "queue" };
+  if (job?.status === "canceled") return { kind: "canceled" };
+  return { kind: "none" };
 }
 
 /** How far the transcription of these files got (0..1): a file being tidied counts as transcribed. */
@@ -120,7 +125,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
       ...ids.map((id) => {
         const s = fileState(id, have);
         const mark =
-          s.kind === "ready" ? inlineIcon("check", 16) : s.kind === "running" || s.kind === "tidying" ? spinner(16) : s.kind === "failed" ? inlineIcon("warning", 16) : h("span", { class: "tsa-circle-sm", "aria-hidden": "true" });
+          s.kind === "ready" ? inlineIcon("check", 16) : s.kind === "running" || s.kind === "tidying" ? spinner(16) : s.kind === "failed" ? inlineIcon("warning", 16) : s.kind === "canceled" ? inlineIcon("close", 16) : h("span", { class: "tsa-circle-sm", "aria-hidden": "true" });
         const fill = s.kind === "ready" || s.kind === "tidying" ? 1 : s.kind === "running" ? s.fraction : 0;
         const text =
           s.kind === "ready"
@@ -131,18 +136,22 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
                 ? s.left !== null
                   ? t("textStart.left", { pct: Math.round(s.fraction * 100), time: mss(s.left) })
                   : `${Math.round(s.fraction * 100)}%`
-                : s.kind === "queue"
-                  ? t("textStart.queue")
-                  : s.reason;
+                : s.kind === "failed"
+                  ? s.reason
+                  : s.kind === "canceled"
+                    ? t("textStart.trnCanceled")
+                    : t("textStart.queue");
+        // A cancelled file keeps its row (it stays untranscribed): Try again starts it once more.
+        const stopped = s.kind === "failed" || s.kind === "canceled";
         const row = h(
           "div",
-          { class: `tsa-trn-row ${s.kind}`, "data-asset": id, "data-state": s.kind },
+          { class: `tsa-trn-row ${s.kind}`, "data-asset": id, "data-state": s.kind, "data-tip": s.kind === "canceled" ? t("textStart.trnCanceledTip") : undefined },
           h("span", { class: "tsa-trn-mark" }, mark),
           h("span", { class: "tsa-trn-name" }, assetName(ctx, id)),
-          s.kind === "failed" ? null : h("span", { class: "tsa-bar" }, h("span", { class: "tsa-bar-fill", style: { width: `${Math.round(fill * 100)}%` } })),
+          stopped ? null : h("span", { class: "tsa-bar" }, h("span", { class: "tsa-bar-fill", style: { width: `${Math.round(fill * 100)}%` } })),
           h("span", { class: "tsa-trn-state", role: s.kind === "failed" ? "alert" : undefined }, text),
         );
-        if (s.kind === "failed") {
+        if (stopped) {
           const retry = h("button", { type: "button", class: "tsa-btn", "data-act": "trn-retry" }, inlineIcon("refresh", 15), h("span", {}, t("textStart.retry")));
           retry.onclick = () => void retryFile(id);
           row.append(retry);
@@ -155,13 +164,14 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
       }),
     );
     // Step 1 shows the overall percentage while it transcribes; the compact timeline dims what is not read yet.
-    const frac = transcribedFraction(ids, have);
+    // A cancelled file is not waited for.
+    const frac = transcribedFraction(ids.filter((id) => fileState(id, have).kind !== "canceled"), have);
     const busy = frac < 1;
     ctx.setStep(alone ? null : 1, busy && !alone ? `${Math.round(frac * 100)}%` : undefined);
     ctx.timeline.setScan(busy ? frac : null);
     const working = ids.some((id) => {
       const k = fileState(id, have).kind;
-      return k !== "ready" && k !== "failed";
+      return k !== "ready" && k !== "failed" && k !== "canceled";
     });
     ctx.setFooter(
       alone
@@ -185,8 +195,6 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   }
   async function cancelFile(id: string): Promise<void> {
     await cancelTranscription(id);
-    ids = ids.filter((x) => x !== id);
-    if (ctx.journey.params && Array.isArray(ctx.journey.params.assetIds)) ctx.journey.params = { ...ctx.journey.params, assetIds: ids };
     paintRows();
   }
 

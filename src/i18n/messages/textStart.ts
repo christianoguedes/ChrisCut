@@ -149,6 +149,13 @@ export default {
   "textStart.queue": { en: "in the queue", pt: "na fila", es: "en cola", zh: "排队中" },
   "textStart.tidying": { en: "tidying the text", pt: "arrumando o texto", es: "ordenando el texto", zh: "正在整理文字" },
   "textStart.retry": { en: "Try again", pt: "Tentar de novo", es: "Intentar de nuevo", zh: "重试" },
+  "textStart.trnCanceled": { en: "canceled", pt: "cancelado", es: "cancelado", zh: "已取消" },
+  "textStart.trnCanceledTip": {
+    en: "This file stays without a transcript: its text is left out until it is transcribed",
+    pt: "Este arquivo fica sem transcrição: o texto dele fica de fora até ser transcrito",
+    es: "Este archivo queda sin transcripción: su texto queda fuera hasta que se transcriba",
+    zh: "此文件仍没有转写：在转写之前，它的文字不会出现",
+  },
   "textStart.goOn": { en: "you can go on while it transcribes", pt: "pode avançar enquanto transcreve", es: "puedes seguir mientras transcribe", zh: "转写时也可以继续" },
   "textStart.chipSoFar": { en: "Summarise what was said so far", pt: "Resuma o que foi dito até aqui", es: "Resume lo que se dijo hasta ahora", zh: "总结到目前为止说了什么" },
   "textStart.chipNames": { en: "Fix the proper names", pt: "Corrija os nomes próprios", es: "Corrige los nombres propios", zh: "修正专有名词" },

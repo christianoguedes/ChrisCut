@@ -181,7 +181,8 @@ export const reviewScreen: TextScreenModule = {
     const of = h("span", { class: "rev-of" }, "");
     const prev = iconButton("arrowLeft", t("textCuts.prev"), () => step(-1), { cls: "rev-arrow", data: { act: "rev-prev" } });
     const nextB = iconButton("arrowRight", t("textCuts.next"), () => step(1), { cls: "rev-arrow", data: { act: "rev-next" } });
-    const nav = h("div", { class: "rev-nav" }, h("span", { class: "rev-file" }, inlineIcon("film", 13), fileName), h("span", { class: "spacer" }), of, prev, nextB);
+    const fileEl = h("span", { class: "rev-file" }, inlineIcon("film", 13), fileName);
+    const nav = h("div", { class: "rev-nav" }, fileEl, h("span", { class: "spacer" }), of, prev, nextB);
 
     const textHost = h("div", { class: "rev-text" });
     const wrap = h("div", { class: "tc-screen tc-review" }, head, grid, nav, textHost);
@@ -252,22 +253,32 @@ export const reviewScreen: TextScreenModule = {
       paintFile();
     }
 
-    /** The file name of the paragraph in view. */
+    /**
+     * The file name of the paragraph in view. Not repeated while that paragraph's own file header
+     * shows right below (the first paragraph of a file, its header not scrolled away).
+     */
     function paintFile(): void {
       const scroller = wrap.closest<HTMLElement>(".tm-content");
       let assetId = doc.blocks[0]?.assetId;
+      let headerShows = !!textHost.querySelector(".sv-para .sv-file");
       if (scroller) {
-        const top = Math.max(scroller.getBoundingClientRect().top, textHost.getBoundingClientRect().top) + 12;
+        const edge = Math.max(scroller.getBoundingClientRect().top, textHost.getBoundingClientRect().top);
+        const top = edge + 12;
+        headerShows = false;
         for (const el of textHost.querySelectorAll<HTMLElement>(".sv-para")) {
           const r = el.getBoundingClientRect();
           if (r.bottom < top) continue;
           const w = el.querySelector<HTMLElement>(".sv-w[data-k]");
           const k = w && doc.tokens.find((x) => x.key === w.dataset.k);
           if (k) assetId = k.assetId;
+          const head = el.querySelector<HTMLElement>(".sv-file");
+          headerShows = !!head && head.getBoundingClientRect().top >= edge - 1;
           break;
         }
       }
       fileName.textContent = assetId ? (assetLabel(store.project, assetId)?.name ?? assetId) : "";
+      // Hidden, not removed: the counter and the arrows keep their place.
+      fileEl.style.visibility = headerShows ? "hidden" : "";
     }
     const scroller = wrap.closest<HTMLElement>(".tm-content");
     if (scroller) {

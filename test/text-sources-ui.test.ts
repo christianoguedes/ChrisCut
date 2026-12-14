@@ -59,6 +59,10 @@ const errors: string[] = [];
 /** POST /api/transcripts/:id (started transcriptions) and DELETE …/job (canceled ones). */
 const posts: { assetId: string; body: Record<string, unknown> }[] = [];
 const deletes: string[] = [];
+/** GET /api/transcribe/engines (asked before a transcription starts). */
+let engineGets = 0;
+/** POST /api/text-ai/passages, held until the test answers (S1b's Suggest). */
+const passageReqs: Route[] = [];
 /** The id of the last job the mock started, by file. */
 const lastJob = new Map<string, string>();
 let jobSeq = 0;
@@ -123,7 +127,19 @@ beforeAll(async () => {
     localStorage.setItem("chrisCut.chatOpen", "0");
     window.__ts = () => (window.chrisCut as unknown as { textMode: SourcesHook }).textMode;
   });
-  await page.route("**/api/transcribe/engines", (route) => json(route, { elevenlabs: true, local: false, default: "elevenlabs", localModel: false, localBinary: false }));
+  await page.route("**/api/transcribe/engines", (route) => {
+    engineGets++;
+    return json(route, { elevenlabs: true, local: false, default: "elevenlabs", localModel: false, localBinary: false });
+  });
+  await page.route("**/api/text-ai/**", (route) => {
+    const req = route.request();
+    if (req.method() === "POST" && req.url().endsWith("/api/text-ai/passages")) {
+      passageReqs.push(route);
+      return;
+    }
+    if (req.method() === "DELETE") return json(route, { canceled: 1 });
+    return route.fallback();
+  });
   await page.route("**/api/transcripts/**", async (route) => {
     const req = route.request();
     const parts = new URL(req.url()).pathname.split("/").slice(3); // after /api/transcripts
@@ -256,8 +272,8 @@ describe("Text mode: Start, Sources, Passages, Transcribing, Automatic", () => {
     await page.mouse.down();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 });
     await page.mouse.up();
-    // "1 passage marked · how long of how long".
-    await expect.poll(() => page.locator(".tsa-pas-count").textContent()).toMatch(new RegExp(`^${tn("textStart.marked", 1)} · \\d:\\d\\d`));
+    // "1 passage marked": the count only, no total length (9.3 X4).
+    await expect.poll(() => page.locator(".tsa-pas-count").textContent()).toBe(tn("textStart.marked", 1));
     expect(await nextWhat()).toBe(`${t("textShell.nextStep")} · ${tn("textStart.usesOnly", 1)}`);
     // The draft row holds the passage (padded around its words), shown back in Sources.
     const picks = await page.evaluate(() => window.__ts().journey.sources?.find((r) => r.assetId === "extra")?.picks);
@@ -321,10 +337,14 @@ describe("Text mode: Start, Sources, Passages, Transcribing, Automatic", () => {
     await expect.poll(() => posts.length).toBe(3);
     expect(posts[2]).toEqual({ assetId: "fala", body: { engine: "elevenlabs" } });
     await expect.poll(() => trnRow("fala").getAttribute("data-state")).not.toBe("failed");
-    // × on fala: a DELETE, and its row goes.
+    // × on fala: a DELETE; its row stays, cancelled, with Try again (it stays untranscribed: the tooltip says so).
     await trnRow("fala").locator("[data-act=trn-cancel]").click();
     await expect.poll(() => deletes).toEqual(["fala"]);
-    await expect.poll(() => trnRow("fala").count()).toBe(0);
+    await expect.poll(() => trnRow("fala").getAttribute("data-state")).toBe("canceled");
+    expect(await trnRow("fala").locator(".tsa-trn-state").textContent()).toBe(t("textStart.trnCanceled"));
+    expect(await trnRow("fala").getAttribute("data-tip")).toBe(t("textStart.trnCanceledTip"));
+    expect(await trnRow("fala").locator("[data-act=trn-retry]").count()).toBe(1);
+    expect(await trnRow("fala").locator("[data-act=trn-cancel]").count()).toBe(0);
     expect(await trnRow("outra").count()).toBe(1);
     expect(errors).toEqual([]);
   });
@@ -475,6 +495,133 @@ describe("Automatic's files, Try again's engine, a steady list and the steps ope
     await page.locator("[data-act=journey-next]").click();
     await expect.poll(screen).toBe("editor");
     expect(await project()).toBe(original);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("A new file in Passages, the busy Suggest button, Automatic's speech and a bed transcribed meanwhile (final review)", () => {
+  let original = "";
+  const cache = () => path.join(dir, CACHE_DIR, folderName("transcripts"));
+  const waitMedia = (id: string) =>
+    page.waitForFunction((id) => ((window.chrisCut.store as unknown as { media?: Record<string, { duration?: number }> }).media?.[id]?.duration ?? 0) > 0, id, { timeout: 30_000 });
+  /** The timeline: `clips`, with the music bed in the library. */
+  const withBed = (clips: { id: string; asset: string; start: number; out: number }[]) =>
+    page.evaluate((clips) => {
+      const s = window.chrisCut.store;
+      const p = structuredClone(s.project);
+      if (!p.assets.some((a) => a.id === "musica")) p.assets.push({ id: "musica", type: "audio", path: "media/musica.wav" } as (typeof p.assets)[number]);
+      p.clips = clips.map((c) => ({ ...c, track: "v1", in: 0 }) as (typeof p.clips)[number]);
+      s.apply(p);
+    }, clips);
+
+  beforeAll(async () => {
+    original = await project();
+    await go("sources");
+    await page.waitForFunction(() => window.__ts().screen === "sources");
+  });
+
+  it("S1b on a file with no transcript and no job transcribes it right there: engines, one POST, the busy card, then its text", async () => {
+    await runFfmpeg([
+      "-f", "lavfi", "-i", "color=c=0x445566:s=180x320:r=30:d=5",
+      "-f", "lavfi", "-i", "sine=f=440:d=5:sample_rate=48000",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+      path.join(dir, "media", "nova.mp4"),
+    ]);
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      const p = structuredClone(s.project);
+      p.assets.push({ id: "nova", type: "video", path: "media/nova.mp4" } as (typeof p.assets)[number]);
+      s.apply(p);
+    });
+    await waitMedia("nova");
+    const gets = engineGets;
+    await go("passages", { assetId: "nova" });
+    await expect.poll(screen).toBe("passages");
+    // Not a job of the file running: it is transcribed now, with the engine.
+    await expect.poll(() => posts.filter((p) => p.assetId === "nova").length).toBe(1);
+    expect(engineGets).toBeGreaterThan(gets);
+    expect(posts.find((p) => p.assetId === "nova")!.body.engine).toBe("elevenlabs");
+    const card = page.locator(".tsa-pas-text .ab-card");
+    await expect.poll(() => card.locator(".ab-card-title").textContent()).toBe(t("textStart.transcribingFile", { name: "nova.mp4" }));
+    await jobEvent("nova", { progress: 0.3 });
+    // The transcript arrives: the text takes the card's place.
+    await writeFile(path.join(cache(), "nova.json"), JSON.stringify({ transcript: transcript("nova", WORDS), analysis: null }));
+    await jobEvent("nova", { status: "done", progress: 1 });
+    await event({ type: "transcript", assetId: "nova" });
+    await expect.poll(() => page.locator(".tsa-pas-text .sv-w:not(.sv-pause)").count(), { timeout: 10_000 }).toBe(WORDS.length);
+    expect(await card.count()).toBe(0);
+    expect(posts.filter((p) => p.assetId === "nova").length).toBe(1);
+    await go("sources");
+    await expect.poll(screen).toBe("sources");
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(project).toBe(original);
+    expect(errors).toEqual([]);
+  });
+
+  it("S1b: the find field opens with its button; while Suggest works the button is its busy pill alone", async () => {
+    await go("passages", { assetId: "extra" });
+    await expect.poll(screen).toBe("passages");
+    await expect.poll(() => page.locator(".tsa-pas-text .sv-w:not(.sv-pause)").count()).toBe(WORDS.length);
+    expect(await page.locator(".tsa-find-row").isVisible()).toBe(false);
+    await page.locator("[data-act=pas-find]").click();
+    expect(await page.locator(".tsa-find-row").isVisible()).toBe(true);
+    await page.locator("[data-act=pas-suggest]").click();
+    await expect.poll(() => passageReqs.length).toBe(1);
+    // Pattern 1: the button itself became the pill (nothing left to click a second time).
+    expect(await page.locator("[data-act=pas-suggest]").isVisible()).toBe(false);
+    expect(await page.locator(".tsa-pas .ab-bbtn.busy").isVisible()).toBe(true);
+    const body = passageReqs[0].request().postDataJSON() as { job: string };
+    await json(passageReqs[0], { job: body.job, ranges: [{ from: 3, to: 5, why: "best" }] });
+    await expect.poll(() => page.locator(".tsa-pas-count").textContent()).toBe(tn("textStart.marked", 1));
+    await page.locator("[data-act=pas-clear]").click();
+    await go("sources");
+    await expect.poll(screen).toBe("sources");
+    expect(await project()).toBe(original);
+    expect(errors).toEqual([]);
+  });
+
+  it("S0b: Automatic's speech counts its own files only, not an untranscribed music bed (W1)", async () => {
+    await withBed([
+      { id: "c1", asset: "fala", start: 0, out: 6 },
+      { id: "m1", asset: "musica", start: 6, out: 4 },
+    ]);
+    await waitMedia("musica");
+    await go("start");
+    await expect.poll(screen).toBe("start");
+    await page.locator("[data-act=start-auto]").click();
+    await expect.poll(screen).toBe("auto");
+    expect(await page.locator('.tsa-stage[data-stage="1"] .tsa-stage-detail').textContent()).toBe(tn("textStart.files", 1, { speech: "0:06" }));
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(screen).toBe("start");
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(project).toBe(original);
+    expect(errors).toEqual([]);
+  });
+
+  it("S1: a music bed transcribed while the draft is kept is still never removed: next changes nothing (W1)", async () => {
+    await withBed([
+      { id: "e1", asset: "extra", start: 0, out: 5 },
+      { id: "m1", asset: "musica", start: 5, out: 4 },
+    ]);
+    await waitMedia("musica");
+    const withIt = await project();
+    const depth = await undoDepth();
+    await page.evaluate(() => (window.__ts().journey.sources = null));
+    await go("sources");
+    await expect.poll(screen).toBe("sources");
+    await expect.poll(checkedOrder).toEqual(["extra"]);
+    expect(await row("musica").locator("[data-act=src-check]").isChecked()).toBe(false);
+    // Transcribed elsewhere (Timeline mode, the assistant) while the draft is kept.
+    await writeFile(path.join(cache(), "musica.json"), JSON.stringify({ transcript: transcript("musica", WORDS), analysis: null }));
+    await event({ type: "transcript", assetId: "musica" });
+    await expect.poll(() => row("musica").locator(".tsa-state").textContent(), { timeout: 10_000 }).toBe(t("textStart.stOnTranscribed"));
+    expect(await checkedOrder()).toEqual(["extra"]);
+    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(screen).toBe("cuts");
+    expect(await project()).toBe(withIt);
+    expect(await undoDepth()).toBe(depth);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(project).toBe(original);
     expect(errors).toEqual([]);
   });
 });

@@ -108,6 +108,17 @@ export function pauseCut(): number {
   return typeof v === "number" && v > 0 ? v : PAUSE_CUT_DEFAULT;
 }
 
+/**
+ * A failed AI pass's reason in plain words (pattern 6): a lost connection reads "no connection
+ * to the AI", a code in front of a message ("ECONNREFUSED: …") is dropped.
+ */
+export function plainAiReason(message: string | undefined): string {
+  const m = (message ?? "").trim();
+  if (!m) return t("textAi.aiError");
+  if (/\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b|fetch failed|socket hang up/i.test(m)) return t("textCuts.noConnection");
+  return m.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/, "") || t("textAi.aiError");
+}
+
 /** −0:52 */
 export const minus = (s: number): string => `−${fmtClock(Math.max(0, s))}`;
 
