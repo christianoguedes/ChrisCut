@@ -9,6 +9,8 @@
  *   GET  /api/project                     { file, project, timeline, media }
  *   PUT  /api/project                     replace the whole project (validated, saved)
  *   POST /api/project/open   {file}       open another project (.chris, legacy project.json, or its folder)
+ *   POST /api/project/derive {name, project}   write a new project file next to this one ("<name>.chris", " 2"… when taken),
+ *                                         validated, not opened → {file} (see project-derive.ts)
  *   POST /api/caption-animation {name, code?, colors?, letters?}   write a custom caption animation's file → {custom} (the editor sets the style)
  *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
  *   POST /api/upload?name=   raw bytes    copy an uploaded file to <project>/media and import it
@@ -22,6 +24,8 @@
  *   GET  /fonts/:file                     fonts from <project>/fonts (used by the preview)
  *   GET  /api/jobs | /api/jobs/:id
  *   GET  /api/jobs/:id/output             the rendered file of a finished render job
+ *   POST /api/jobs/:id/srt {language, srt}   write "<video>.<language>.srt" next to a finished render (not a draft) → {file}
+ *                                         (translated captions of the export; see render-srt.ts)
  *   POST /api/jobs/:id/cancel
  *   POST /api/render         {output?, draft?, range?: {start, end}, performance?: "max"|"balanced"}
  *   GET  /api/render/defaults             default output files {final, draft, sep}
@@ -99,6 +103,8 @@ import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
 import { registerTextAiRoutes } from "./text-ai.js";
+import { registerDeriveRoute } from "./project-derive.js";
+import { registerRenderSrtRoute } from "./render-srt.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
@@ -893,6 +899,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
+  registerDeriveRoute(app, { dir: () => lp.dir });
+
   /** Adds files (already on disk) as assets. Returns their ids. */
   async function importFiles(files: string[]): Promise<string[]> {
     const infos: MediaInfo[] = [];
@@ -1184,10 +1192,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.post("/api/jobs/:id/cancel", (req, res) => {
     res.json({ canceled: jobs.cancel(req.params.id) });
   });
+  /** Ids of the draft renders: translated captions go only next to a final render (9.3 X19). */
+  const draftRenders = new Set<string>();
+  registerRenderSrtRoute(app, { jobs, isDraft: (id) => draftRenders.has(id) });
 
   function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode; advanced?: RenderAdvanced }): JobSummary {
     const snap = lp;
-    return jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
+    const job = jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
         voiceFile: (c, info, signal) => voices.ensure(c, info, signal),
         cutoutFile: (c, info, signal) => cutouts.ensure(c, info, signal),
@@ -1202,6 +1213,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         onProgress: (f, stage) => progress(f, stage),
       }),
     );
+    if (o.draft) draftRenders.add(job.id);
+    return job;
   }
 
   app.post("/api/render", (req, res) => {

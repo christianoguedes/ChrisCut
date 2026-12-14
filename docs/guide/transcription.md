@@ -102,14 +102,14 @@ Every transcribed clip in timeline order, a paragraph at a time, with its time i
 - **Clean / As spoken** only changes what the text shows: the tidied text, or every word as said with fillers, sounds and short pauses. It cuts nothing.
 - **Find** (Ctrl+F) ignores case and accents; replace changes only the text of the captions. **Cut pauses > N s** cuts every pause longer than N seconds at once (one undo; N starts at 10 s and then keeps your last value).
 - **Suggestions · N** (bulb) opens the pending cut suggestions in the right column: the same six switches as the review, ◀ ▶, **Remove N from the video** and **Dismiss all**. In the text they show with a wavy underline in their colour.
-- **More actions** reopens one step on its own, with **Back to the text**: Sources and order, Passages of a file, Suggest cuts, Fit a length, **Hide the jumps** (on or off for the cuts as they are now), Style and animation, Key words only, Other languages, **Highlights for shorts** (the AI finds up to three 15–60 s stretches; **New project** makes a project file with only that stretch) and Export captions (.srt).
+- **More actions** reopens one step on its own, with **Back to the text**: Sources and order, Passages of a file, Suggest cuts, Fit a length, **Hide the jumps** (on or off for the cuts as they are now), Style and animation, Key words only, Other languages, **Highlights for shorts** (the AI finds up to three 15–60 s stretches; **New project** writes a project file next to this one with only that stretch, its cuts and its captions, named after the highlight; it then offers to open it) and Export captions (.srt).
 - The timeline and the text are the same edit: a trim or a split on the timeline shows in the text right away. The text shows the transcribed clips of every track that is not muted (mute a track or a clip's audio to leave it out).
 
 ### Captions
 
 The captions **as they will appear**, one row each, with its time. Click a row to select it (the playhead goes there) and type to fix its text: the video is never cut here. **Split the line here** (**Enter**) and **Join with the previous** (**Backspace** at the start of a line) change where a caption breaks; **Next long line** finds captions longer than the style allows. **Key words only (AI)** turns the captions into key words (and back to full captions). **Style and animation** opens the caption look of step 3.
 
-**Also export in English** (a menu of languages) chooses languages for the export: when you render the video (not a draft), the captions are also written translated, one `.srt` per language named after the video (`final.en.srt`), with the same timings. Your captions in the project never change.
+**Also export in English** (a menu of languages) chooses languages for the export: when you render the video (not a draft), the captions are also written translated, one `.srt` per language **in the same folder as the video** and named after it (`final.en.srt`), with the same timings. The render window shows each language with its progress and a **Cancel**; a language that fails says why and the others go on. Your captions in the project never change.
 
 The corrections are saved in the project (`transcriptEdits` on the file), so they come back whenever the captions are made again.
 

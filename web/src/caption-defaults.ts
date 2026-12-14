@@ -13,7 +13,7 @@
  * Every look is a `CaptionPreset` (src/core/captions.ts): a custom animation
  * travels with its code and is written into the project when applied.
  */
-import { api } from "./api.js";
+import { api, type SettingsPatch as ApiSettingsPatch } from "./api.js";
 import {
   applyCaptionPreset,
   captionPreset,
@@ -29,7 +29,7 @@ import { customCaptionState } from "./engine/subtitles.js";
 type StyleFields = Partial<Record<keyof SubtitleStyle, unknown>>;
 type Change = (patch: Partial<SubtitleStyle>) => void;
 type CaptionSettings = Pick<SettingsView, "captionFont" | "captionStyle" | "captionStyles" | "captionStyleDefault" | "captionStyleLast">;
-type SettingsPatch = Partial<CaptionSettings>;
+type SettingsPatch = Pick<ApiSettingsPatch, "captionFont" | "captionStyle" | "captionStyles" | "captionStyleDefault" | "captionStyleLast">;
 
 let font: string | undefined;
 let preset: CaptionPreset | undefined;
@@ -156,13 +156,13 @@ export function currentCaptionPreset(st: SubtitleStyle, width: number, height: n
  */
 export async function saveMyCaptionStyle(style: SubtitleStyle, width: number, height: number, code?: string): Promise<void> {
   const p = captionPreset(style, width, height, code);
-  await save({ captionStyle: p as SettingsView["captionStyle"], captionFont: style.fontFamily });
+  await save({ captionStyle: p, captionFont: style.fontFamily });
 }
 
 /** Saves the list of styles (and the default). */
 export function saveCaptionStyles(list: SavedCaptionStyle[], def?: string): Promise<void> {
   return save({
-    captionStyles: list.map((s) => ({ id: s.id, name: s.name, style: s.style as NonNullable<SettingsView["captionStyle"]> })),
+    captionStyles: list.map((s) => ({ id: s.id, name: s.name, style: s.style })),
     ...(def ? { captionStyleDefault: def } : {}),
   });
 }
@@ -217,7 +217,7 @@ async function writeLast(): Promise<void> {
   if (last && JSON.stringify(last) === JSON.stringify(p)) return;
   last = p;
   try {
-    await api.saveSettings({ captionStyleLast: p as SettingsView["captionStyleLast"] });
+    await api.saveSettings({ captionStyleLast: p });
   } catch {
     /* not saved now: the next change tries again */
   }

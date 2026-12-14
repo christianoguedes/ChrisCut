@@ -49,7 +49,7 @@ import { friendlyError, scriptForModel, scriptRevision, type AgentQuery } from "
 import type { JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
 import type { ServerEvent, TextAiKind, TextAiState } from "./types.js";
-import { localeEnglishName, t } from "../i18n/index.js";
+import { fmtNumber, localeEnglishName, t } from "../i18n/index.js";
 
 /** What the Text AI jobs get from the server. */
 export interface TextAiHost {
@@ -100,7 +100,7 @@ export class TextAiError extends Error {
 const canceled = () => new TextAiError(409, t("textAi.canceled"), "canceled");
 /** W11: refuses a text longer than one request can carry whole. */
 function guardLength(words: number): void {
-  if (words > MAX_WORDS) throw new TextAiError(413, t("textAi.tooLong", { words: words.toLocaleString("en-US"), max: MAX_WORDS.toLocaleString("en-US") }), "too_long");
+  if (words > MAX_WORDS) throw new TextAiError(413, t("textAi.tooLong", { words: fmtNumber(words), max: fmtNumber(MAX_WORDS) }), "too_long");
 }
 const stale = () => new TextAiError(409, t("textAi.stale"), "stale");
 

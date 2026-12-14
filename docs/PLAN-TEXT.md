@@ -1,3 +1,5 @@
+Superseded by [TEXT-JOURNEY.md](TEXT-JOURNEY.md).
+
 # Text workspace: transcription, cutting by text and captions (journey redesign)
 
 > **Superseded.** This plan is kept as history of the design rounds. The current, single source of truth is [`TEXT-JOURNEY.md`](TEXT-JOURNEY.md) (the journey, screen by screen) and [`TEXT-JOURNEY-AGENTS.md`](TEXT-JOURNEY-AGENTS.md) (work packages and review). Where this file disagrees with them, they win.
