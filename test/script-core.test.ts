@@ -537,3 +537,132 @@ describe("suggestedCuts with every cut", () => {
     expect(suggestedCuts(d, sc, { all: true }).map((x) => x.cut.id)).toEqual(["c1", "c2"]);
   });
 });
+
+describe("a clip with no transcription insert id (a whole file added from the library, or kept by Sources)", () => {
+  const plain = (): Project => {
+    const p = base();
+    delete p.clips[0].transcript;
+    return p;
+  };
+
+  it("deleting the first sentence shows it struck before the clip, and Restore brings it back", () => {
+    const p0 = plain();
+    const d = buildScript(p0, sources, scripts);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "Olá", "pessoal"));
+    expect(total(p)).toBeLessThan(total(p0) - 0.8);
+    const d2 = buildScript(p, sources, scripts);
+    expect(words(d2)).toEqual(TEXTS.slice(2));
+    expect(cut(d2)).toEqual(["Olá", "pessoal"]);
+    // In its place: before the first played word.
+    const texts = d2.tokens.filter((k) => k.kind !== "pause").map((k) => (k.cut ? `[${k.text}]` : k.text));
+    expect(texts.slice(0, 3)).toEqual(["[Olá]", "[pessoal]", "hoje"]);
+    const back = restoreTokens(p, sources, d2, d2.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+    expect(words(buildScript(back, sources, scripts))).toEqual(TEXTS);
+    expect(total(back)).toBeCloseTo(total(p0), 1);
+  });
+
+  it("deleting the last sentence shows it struck after the clip, and Restore brings it back", () => {
+    const p0 = plain();
+    // The clip ends with the last word (no silence after it): the cut takes the clip's tail.
+    p0.clips[0].out = 7.5;
+    const d = buildScript(p0, sources, scripts);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "é", "muito", "fácil"));
+    const d2 = buildScript(p, sources, scripts);
+    expect(words(d2)).toEqual(TEXTS.slice(0, 7));
+    expect(cut(d2)).toEqual(["é", "muito", "fácil"]);
+    const back = restoreTokens(p, sources, d2, d2.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+    expect(words(buildScript(back, sources, scripts))).toEqual(TEXTS);
+  });
+
+  it("the clip is marked once, and a clip that only uses part of a file does not list the rest", () => {
+    const p0 = plain();
+    const d = buildScript(p0, sources, scripts);
+    // Words in the middle: nothing to mark (the gap between the pieces shows anyway).
+    expect(deleteTokens(p0, sources, d, keysOf(d, "hoje")).clips.some((c) => c.transcript)).toBe(false);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "Olá"));
+    expect(p.clips.filter((c) => c.transcript)).toHaveLength(1);
+    const d2 = buildScript(p, sources, scripts);
+    expect(deleteTokens(p, sources, d2, keysOf(d2, "pessoal")).clips.filter((c) => c.transcript)).toHaveLength(1);
+    // A part of a file placed from the library: only what it plays.
+    const part = plain();
+    part.clips[0].in = 1.4;
+    part.clips[0].out = 3;
+    const dp = buildScript(part, sources, scripts);
+    expect(words(dp)).toEqual(["hoje", "vamos", "falar"]);
+    expect(cut(dp)).toEqual([]);
+  });
+});
+
+describe("captions are speech only", () => {
+  it("sounds kept in the edit are not captioned; a break on one starts the phrase at the next word", () => {
+    const tr = transcript("fala");
+    tr.words[2] = { ...tr.words[2], text: "[Música]", type: "event" };
+    const sc: ScriptSources = new Map([["fala", { transcript: tr, analysis: null }]]);
+    const p0 = base();
+    p0.subtitles.style.fontSize = 40;
+    p0.assets[0].transcriptEdits = { breaks: [2] };
+    const d = buildScript(p0, sources, sc);
+    // The sound is in the text (As spoken shows it), played…
+    expect(d.tokens.find((k) => k.text === "[Música]")).toMatchObject({ kind: "event", cut: false });
+    // …but never in a caption.
+    const items = captionsFromScript(p0, sources, d).subtitles.items;
+    const all = items.flatMap((it) => it.words!.map((w) => w.text));
+    expect(all).not.toContain("[Música]");
+    expect(items.map((it) => it.text).join(" ")).not.toContain("Música");
+    expect(all).toEqual(TEXTS.filter((_, i) => i !== 2));
+    expect(items[0].text).toBe("Olá pessoal");
+    expect(items[1].words![0].text).toBe("vamos");
+  });
+});
+
+describe("cut to move, then paste: the captions go with the words", () => {
+  const withCaptions = () => {
+    const p0 = base();
+    p0.subtitles.style.fontSize = 40;
+    return captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+  };
+  const captionWords = (p: Project) =>
+    p.subtitles.items
+      .slice()
+      .sort((a, b) => a.start - b.start)
+      .flatMap((it) => it.words!.map((w) => w.text));
+
+  it("the pasted piece gets its captions back, linked to it, at the words' new times", () => {
+    const p0 = withCaptions();
+    const d0 = buildScript(p0, sources, scripts);
+    const keys = keysOf(d0, "hoje", "vamos");
+    const segs = copyTokens(p0, sources, d0, keys);
+    const p1 = deleteTokens(p0, sources, d0, keys);
+    expect(captionWords(p1)).not.toContain("hoje");
+    const d1 = buildScript(p1, sources, scripts);
+    const p2 = pasteSegments(p1, sources, d1, segs, keysOf(d1, "Olá")[0], true);
+    const d2 = buildScript(p2, sources, scripts);
+    expect(words(d2)).toEqual(["hoje", "vamos", "Olá", "pessoal", ...TEXTS.slice(4)]);
+    expect(captionWords(p2)).toEqual(words(d2));
+    // Linked to the pasted clip, each word at the time it is now played.
+    const piece = p2.clips.find((c) => !p1.clips.some((x) => x.id === c.id))!;
+    const moved = p2.subtitles.items.filter((it) => it.clip === piece.id);
+    expect(moved.flatMap((it) => it.words!.map((w) => w.text))).toEqual(["hoje", "vamos"]);
+    const hoje = d2.tokens.find((k) => k.text === "hoje")!;
+    expect(moved[0].words![0].start).toBeCloseTo(hoje.start, 3);
+    // And they follow the next edit like any linked caption.
+    const d3 = buildScript(p2, sources, scripts);
+    const p3 = deleteTokens(p2, sources, d3, keysOf(d3, "Olá"));
+    expect(captionWords(p3)).toEqual(["hoje", "vamos", "pessoal", ...TEXTS.slice(4)]);
+  });
+
+  it("copy and paste: the words play twice and are captioned twice", () => {
+    const p0 = withCaptions();
+    const d0 = buildScript(p0, sources, scripts);
+    const segs = copyTokens(p0, sources, d0, keysOf(d0, "muito", "fácil"));
+    const p = pasteSegments(p0, sources, d0, segs, keysOf(d0, "Olá")[0], true);
+    expect(captionWords(p)).toEqual(["muito", "fácil", ...TEXTS]);
+  });
+
+  it("moving words by drag still carries their own captions once", () => {
+    const p0 = withCaptions();
+    const d = buildScript(p0, sources, scripts);
+    const p = moveTokens(p0, sources, d, keysOf(d, "Olá", "pessoal"), keysOf(d, "fácil")[0], false);
+    expect(captionWords(p)).toEqual([...TEXTS.slice(2), "Olá", "pessoal"]);
+  });
+});

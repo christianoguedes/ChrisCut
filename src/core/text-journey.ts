@@ -296,7 +296,8 @@ export function removeJumpZoom(p: Project): Project {
   const next = structuredClone(p);
   for (const c of next.clips) {
     if (c.autoZoom === undefined) continue;
-    c.transform.scale = round(c.transform.scale / c.autoZoom);
+    // Zoom keyframes came later (applyJumpZoom never zooms such a clip): they hold the person's zoom.
+    if (!c.keyframes?.scale?.length) c.transform.scale = round(c.transform.scale / c.autoZoom);
     delete c.autoZoom;
   }
   return next;

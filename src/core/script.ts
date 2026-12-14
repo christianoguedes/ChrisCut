@@ -9,7 +9,8 @@
  *   token for every silence of PAUSE_MIN or more inside a clip.
  * - Words the edit does not play show struck through ("cut") where they
  *   were: between two clips of the same file whose source skips them, and
- *   before the first / after the last clip of a transcription insert. Edits
+ *   before the first / after the last clip of a transcription insert (or of a
+ *   file whose first or last words were deleted here). Edits
  *   made on the timeline (trims, cuts, deletes) show up here the same way.
  * - Deleting words cuts that part of the clip and pulls everything after it
  *   left (ripple, on every track); restoring puts it back; moving, copying
@@ -17,7 +18,7 @@
  *
  * Times: `src*` are seconds in the source file, `start`/`end` timeline seconds.
  */
-import { clipSpeed, type Clip, type Project } from "../schema/project.js";
+import { clipSpeed, type Clip, type Project, type SubtitleItem } from "../schema/project.js";
 import { lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
 import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
@@ -89,6 +90,11 @@ export interface ScriptSegment {
   template: Clip;
   from: number;
   to: number;
+  /**
+   * The captions linked to the piece when it was copied (`copyTokens`), their times (and
+   * their words') in source seconds: pasting the piece brings them back, linked to it.
+   */
+  captions?: SubtitleItem[];
 }
 
 const round = (x: number) => Math.round(x * 1e6) / 1e6;
@@ -188,6 +194,10 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
   // The parts of a file not played anywhere are shown once, in source order, whatever the
   // timeline order (after a move the pieces are out of order): each gap goes after the clip
   // that plays up to its start; the opening before the clip that starts the file.
+  // The file's opening and tail show when one of its clips is marked with a transcription
+  // insert id (`clip.transcript`): an insert, or a clip whose first or last words were
+  // deleted by text (deleteTokens marks it). A clip that only uses part of a file, as placed
+  // from the library, does not list the whole rest of the file.
   const firstOf = new Map<string, Clip>();
   const fromTranscript = new Set<string>();
   for (const c of clips) {
@@ -252,7 +262,7 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
     const out = srcEnd.get(c.id)!;
     const tokens: ScriptToken[] = [];
     const words = wordsIn(c.asset, s, c.in, out);
-    // The file's opening, cut by a transcription insert.
+    // The file's opening, cut (by a transcription insert, or its first words deleted by text).
     if (firstOf.get(c.asset) === c && fromTranscript.has(c.asset) && c.in > EPS) tokens.push(...cutTokens(s, c, "before", 0, c.in));
     const clamp = (x: number) => Math.min(c.start + len, Math.max(c.start, x));
     const pause = (id: string, from: number, to: number) => {
@@ -484,10 +494,29 @@ export function cutSource(p: Project, sources: Sources, clipId: string, from: nu
 /** Deletes the played words (and pauses) among `keys`: cuts them out of the video, closing the gaps. */
 export function deleteTokens(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>): Project {
   const runs = selectionRuns(p, sources, doc, keys);
+  // Words deleted at the very start or end of a file's played part must stay in the text,
+  // struck, so they can be restored: the file's opening and tail show once one of its clips
+  // carries a transcription insert id, so a clip without one gets it (spec E1.3, section 7).
+  const edges = new Set<string>();
+  for (const r of runs) {
+    const same = p.clips.filter((x) => x.asset === r.clip.asset);
+    if (same.some((x) => x.transcript)) continue;
+    const lo = Math.min(...same.map((x) => x.in));
+    const hi = Math.max(...same.map((x) => x.in + srcLength(x, sources, p)));
+    if (r.from <= lo + EPS || r.to >= hi - EPS) edges.add(r.clip.asset);
+  }
   let next = p;
   // Last first: earlier positions do not move.
   for (const r of runs.reverse()) next = cutSource(next, sources, r.clip.id, r.from, r.to);
-  return next === p ? p : syncLinked(p, next);
+  if (next === p) return p;
+  if (edges.size) {
+    if (next.clips === p.clips) next = structuredClone(next);
+    for (const asset of edges) {
+      const keep = next.clips.find((c) => c.asset === asset);
+      if (keep) keep.transcript = nextId("tr", next.clips.map((c) => c.transcript ?? ""));
+    }
+  }
+  return syncLinked(p, next);
 }
 
 // ---------------------------------------------------------------- insert pieces
@@ -530,14 +559,73 @@ export function insertSegments(p: Project, sources: Sources, segments: ScriptSeg
     const piece = pieceOf(next, { ...s, to: s.from + lens[i] * clipSpeed(s.template) }, tt);
     piece.track = trackId;
     next.clips.push(piece);
+    placeCaptions(next, s, piece, tt + lens[i]);
     tt += lens[i];
   });
+  if (segs.some((s) => s.captions?.length)) next.subtitles.items.sort((a, b) => a.start - b.start);
   return next;
+}
+
+/** The captions a copied piece carried (source seconds), linked to the clip `piece` that now plays it (until `end`). */
+function placeCaptions(p: Project, seg: ScriptSegment, piece: Clip, end: number): void {
+  if (!seg.captions?.length) return;
+  const fps = p.format.fps;
+  const map = (src: number) => round(Math.min(end, Math.max(piece.start, toTimeline(piece, src))));
+  const ids = p.subtitles.items.map((it) => it.id ?? "");
+  for (const cap of seg.captions) {
+    const it: SubtitleItem = { ...structuredClone(cap), start: map(cap.start), end: map(cap.end), clip: piece.id };
+    if (it.words) it.words = it.words.map((w) => ({ ...w, start: map(w.start), end: map(w.end) }));
+    if (it.end - it.start < 1 / fps - EPS) continue;
+    it.id = nextId("s", ids);
+    ids.push(it.id);
+    p.subtitles.items.push(it);
+  }
+}
+
+/**
+ * The captions linked to clip `c` over its source range [from, to), in source seconds:
+ * only the words inside the range (a caption across the edge keeps its inner words).
+ */
+function captionsOver(p: Project, c: Clip, from: number, to: number): SubtitleItem[] {
+  const sp = clipSpeed(c);
+  const src = (tt: number) => c.in + (tt - c.start) * sp;
+  const inside = (a: number, b: number) => {
+    const mid = (src(a) + src(b)) / 2;
+    return mid >= from - EPS && mid < to - EPS;
+  };
+  const out: SubtitleItem[] = [];
+  for (const it of p.subtitles.items) {
+    if (it.clip !== c.id) continue;
+    const words = it.words?.length ? it.words.filter((w) => inside(w.start, w.end)) : null;
+    if (words ? !words.length : !inside(it.start, it.end)) continue;
+    const cap: SubtitleItem = structuredClone(it);
+    delete cap.id;
+    const clampSrc = (tt: number) => round(Math.min(to, Math.max(from, src(tt))));
+    if (words) {
+      cap.words = words.map((w) => ({ ...structuredClone(w), start: clampSrc(w.start), end: clampSrc(w.end) }));
+      const whole = words.length === it.words!.length;
+      if (!whole) cap.text = words.map((w) => w.text).join(" ");
+      // Part of a caption across the edge: it spans its inner words only.
+      cap.start = whole ? Math.min(clampSrc(it.start), cap.words[0].start) : cap.words[0].start;
+      cap.end = whole ? Math.max(clampSrc(it.end), cap.words[cap.words.length - 1].end) : cap.words[cap.words.length - 1].end;
+    } else {
+      cap.start = clampSrc(it.start);
+      cap.end = clampSrc(it.end);
+    }
+    out.push(cap);
+  }
+  return out;
 }
 
 /** Copies the played words among `keys`: the pieces of the files they are in. */
 export function copyTokens(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>): ScriptSegment[] {
-  return selectionRuns(p, sources, doc, keys).map((r) => ({ template: structuredClone(r.clip), from: r.from, to: r.to }));
+  return selectionRuns(p, sources, doc, keys).map((r) => {
+    const seg: ScriptSegment = { template: structuredClone(r.clip), from: r.from, to: r.to };
+    // Its captions go with it: a paste (after a copy, or a cut to move) shows them again.
+    const captions = captionsOver(p, r.clip, r.from, r.to);
+    if (captions.length) seg.captions = captions;
+    return seg;
+  });
 }
 
 /** Where a token boundary is now: a clip and a source time (or null). */
@@ -590,7 +678,8 @@ export function pasteSegments(p: Project, sources: Sources, doc: ScriptDoc, segm
 export function moveTokens(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>, targetKey: string, before: boolean): Project {
   const sel = new Set(keys);
   if (sel.has(targetKey)) return p;
-  const segs = copyTokens(p, sources, doc, sel);
+  // The moved words' own captions follow their clip (syncLinked): no copies of them.
+  const segs = copyTokens(p, sources, doc, sel).map(({ captions: _c, ...s }) => s);
   const at = placeOf(p, sources, doc, targetKey, before);
   if (!segs.length || !at) return p;
   // The target must not fall inside what moves.
@@ -1088,6 +1177,7 @@ export function setCaptionBreak(p: Project, doc: ScriptDoc, key: string, on: boo
  * Captions made from the text, for the clips whose words are in the script
  * (all of them, or only `clipIds`): one phrase at a time with each word's
  * timing, linked to its clip, with the person's corrections and phrase breaks.
+ * Only spoken words: sounds (`event` tokens) are left out.
  * Captions already linked to those clips, and loose captions (linked to no clip) over
  * them, are replaced.
  */
@@ -1123,10 +1213,15 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
     const clipEnd = c.start + lengthOf(c, sources, next.assets);
     // Phrases never cross a break the person made.
     const chunks: CaptionWord[][] = [[]];
+    // A break on a word left out (a sound, a blanked filler) starts the phrase at the next word.
+    let br = false;
     for (const k of list) {
       const text = k.text.trim();
-      if (!text) continue;
-      if (k.br && chunks[chunks.length - 1].length) chunks.push([]);
+      br ||= !!k.br;
+      // Sounds ("(cough)", "[Música]") are not speech: never captioned, like the Clean text.
+      if (!text || k.kind === "event") continue;
+      if (br && chunks[chunks.length - 1].length) chunks.push([]);
+      br = false;
       const words = chunks[chunks.length - 1];
       const prev = words[words.length - 1] ?? chunks[chunks.length - 2]?.[chunks[chunks.length - 2].length - 1];
       let start = round(k.start);
