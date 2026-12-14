@@ -29,7 +29,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChatEffort, ElevenLabsKeySummary } from "./types.js";
-import { t } from "../i18n/index.js";
+import { LOCALES, t, tIn, type MessageKey } from "../i18n/index.js";
 import { builtinCaptionStyles, MAX_CAPTION_STYLES, type CaptionPreset, type SavedCaptionStyle } from "../core/captions.js";
 
 /** "free": the user declared Remotion's free license (individual, company of up to 3 people, non-profit); "company": their Company License key. */
@@ -415,16 +415,37 @@ export async function checkApiKey(key: string, model: string): Promise<void> {
   }
 }
 
+/** The message of each built-in style's name (`builtinCaptionStyles` ids). */
+const BUILTIN_NAMES = {
+  mine: "captionStyle.builtin_mine",
+  reels: "captionStyle.builtin_reels",
+  minimal: "captionStyle.builtin_minimal",
+  box: "captionStyle.builtin_box",
+} as const satisfies Record<string, MessageKey>;
+
+/**
+ * The name a saved style shows (W6, spec 9.2): a built-in style whose name is still
+ * its shipped name, in any of the app's languages, follows the app's language; once
+ * the person renames it, their name stays.
+ */
+export function captionStyleName(id: string, name: string): string {
+  const key = (BUILTIN_NAMES as Record<string, MessageKey>)[id];
+  if (!key) return name;
+  const n = name.trim();
+  return LOCALES.some((l) => tIn(l.id, key) === n) ? t(key) : name;
+}
+
 /**
  * The saved caption styles and the default one. When the settings have none
  * yet (older settings), they are built: the old single "my default"
  * (`captionStyle`, with `captionFont`) becomes "My style" and the default,
- * then the other built-in styles; names in the app's language. Nothing is
+ * then the other built-in styles. Names in the app's language: a built-in
+ * style the person never renamed follows it (`captionStyleName`). Nothing is
  * written: the list is stored the first time the person changes it.
  */
 export function captionStylesOf(s: Pick<Settings, "captionStyles" | "captionStyleDefault" | "captionStyle" | "captionFont">): { styles: SavedCaptionStyle[]; defaultId: string } {
   const styles: SavedCaptionStyle[] = s.captionStyles?.length
-    ? (s.captionStyles as SavedCaptionStyle[])
+    ? (s.captionStyles as SavedCaptionStyle[]).map((x) => ({ ...x, name: captionStyleName(x.id, x.name) }))
     : builtinCaptionStyles({ myStyle: s.captionStyle as CaptionPreset | undefined, captionFont: s.captionFont }).map((x) => ({ id: x.id, name: x.name, style: x.style }));
   const defaultId = styles.some((x) => x.id === s.captionStyleDefault) ? s.captionStyleDefault! : styles[0].id;
   return { styles, defaultId };

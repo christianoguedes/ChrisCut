@@ -13,12 +13,12 @@ import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { getProxyShortSide } from "../src/core/proxy.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
-import { captionStylesOf, newProjectCaptionStyle, UserSettings, type Settings } from "../src/server/settings.js";
+import { captionStyleName, captionStylesOf, newProjectCaptionStyle, UserSettings, type Settings } from "../src/server/settings.js";
 import type { AccelerationView, SettingsView } from "../src/server/types.js";
 import { chooseEncoder, getAcceleration, setAcceleration, setEncoderProbe } from "../src/core/gpu.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
-import { t } from "../src/i18n/index.js";
+import { getLocale, setLocale, t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const GOOD = "sk-ant-test-0000000000wxyz";
@@ -310,6 +310,37 @@ describe("caption styles (docs/TEXT-JOURNEY.md 6.3, 9.1 D2)", () => {
     // Nothing changed by the refused ones.
     const v2 = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
     expect(v2.captionStyles).toEqual(v1.captionStyles);
+  });
+
+  it("W6: the built-in styles' names follow the interface language until the person renames them", async () => {
+    const own = await new UserSettings(path.join(dir, "styles-lang", "settings.json")).load();
+    const names = () => captionStylesOf(own.value).styles.map((s) => s.name);
+    const before = getLocale();
+    try {
+      // The list is first written while the app is in Portuguese, with "Reels yellow" renamed.
+      setLocale("pt-BR");
+      const { styles } = captionStylesOf(own.value);
+      expect(styles.map((s) => s.name)).toEqual(["Meu estilo", "Reels amarelo", "Minimal", "Caixa preta"]);
+      await own.update({ captionStyles: styles.map((x) => ({ id: x.id, name: x.id === "reels" ? "Amarelão" : x.name, style: x.style as Stored })) });
+      expect((JSON.parse(await readFile(own.file, "utf8")) as Settings).captionStyles?.map((s) => s.name)).toEqual(["Meu estilo", "Amarelão", "Minimal", "Caixa preta"]);
+      // In English the names not renamed are English; the renamed one stays.
+      setLocale("en-US");
+      expect(names()).toEqual(["My style", "Amarelão", "Minimal", "Black box"]);
+      setLocale("es");
+      expect(names()).toEqual(["Mi estilo", "Amarelão", "Minimalista", "Caja negra"]);
+      // Renamed later, in Spanish: it keeps that name in every language.
+      await own.update({ captionStyles: captionStylesOf(own.value).styles.map((x) => ({ id: x.id, name: x.id === "box" ? "Caja de Ana" : x.name, style: x.style as Stored })) });
+      setLocale("zh-CN");
+      expect(names()).toEqual(["我的样式", "Amarelão", "极简", "Caja de Ana"]);
+      // A style of the person's own that happens to be called like a built-in one keeps its name.
+      expect(captionStyleName("s123", "Black box")).toBe("Black box");
+    } finally {
+      setLocale(before);
+    }
+    // The API view gives the names in the app's language too (the tests run in English).
+    const r = await put({ captionStyles: [{ id: "mine", name: "Meu estilo", style: look({}) }, { id: "box", name: "Caixa preta", style: look({}) }, { id: "x1", name: "Meu estilo", style: look({}) }] });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as SettingsView).captionStyles?.map((s) => s.name)).toEqual(["My style", "Black box", "Meu estilo"]);
   });
 });
 
