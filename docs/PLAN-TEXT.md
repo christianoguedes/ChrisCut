@@ -1,6 +1,7 @@
 # Text workspace: transcription, cutting by text and captions (journey redesign)
 
 > **Status: design proposal, nothing implemented.** Written in December 2026 from the user's review of the current Text screen. Sections 9 and 10 list the work packages for the implementing agents and the decisions still open.
+> Updated with the user's answers (section 10): full-window workspace; step 1 starts from what is on the timeline; cuts are never analysed silently, but the person is always asked; Whisper without fillers is accepted.
 > Scope: the whole journey, from the first time a project is transcribed to a small fix in a caption that already exists.
 
 ## 1. Summary
@@ -100,7 +101,7 @@ Rules for every step: it can be skipped; "Back" never loses work; everything a s
 ```
 
 - Lists every video and audio file of the project (library), not only what is on the timeline. Each row: checkbox, a play button that previews the file in the preview area, thumbnail, name, duration, a state mark.
-- Pre-checked: files already on the timeline that have speech. If the timeline is empty: every video. "No speech found" comes from the speech detection already cached per file (`src/core/speech.ts`); music from the asset type and the Music folder.
+- It opens with what is already on the timeline, checked and in timeline order. The other files of the project come below, unchecked, to add. If the timeline is empty: every video checked. "No speech found" comes from the speech detection already cached per file (`src/core/speech.ts`); music from the asset type and the Music folder.
 - The order of the checked rows is the order in the edit; drag `⋮⋮` to change it. Files already on the timeline keep their place unless the person drags them (then their clips move, with ripple, like a paragraph move today).
 - A checked file that is not on the timeline is added at the end of the speech track when the step is confirmed (what `transcribeAsset` in `main.ts` already does for one file).
 - An unchecked file that is on the timeline is not removed; it is simply not transcribed, and in the document it shows as one slim line ("b-roll-rua.mp4 · 0:32", with a transcribe icon), not as a big placeholder.
@@ -121,11 +122,15 @@ Rules for every step: it can be skipped; "Back" never loses work; everything a s
  ┌ What to look for ─────────────────────────────────────────────┐
  │ ( ) Light      pauses, fillers, sounds                        │
  │ (•) Standard   + mistakes and repeated takes                  │
- │ ( ) Tight      + digressions, to a target length  [ 60 s ]    │
+ │ ( ) Tight      + digressions                                  │
+ │ ( ) Summary    only the passages that carry the story         │
+ │ ☐ at most [ 60 s ]                                            │
  │ extra instructions for the assistant: [                    ]  │
  │                                   [ ✦ Suggest cuts ]   skip → │
  └───────────────────────────────────────────────────────────────┘
 ```
+
+The step always asks; nothing is analysed for cuts before the person presses "Suggest cuts". **Summary** is a different request to the model: instead of removing what is bad, it picks the passages to keep (hook, main points, closing) and proposes cutting the rest, shown as one more category. **At most** works with any level: the model ranks what is left and proposes extra cuts until the length fits.
 
 After "Suggest cuts" the document shows in the **As spoken** view with every suggestion colored by category, and the Suggestions panel opens (section 7) with the categories, counts and time saved. The person reviews, then "Apply N cuts" (one undo step) and goes on. "Skip" goes to step 4 with nothing cut; the suggestions stay available in the editor.
 
@@ -134,6 +139,10 @@ Without an assistant signed in, Light still works in full (it needs no model). S
 ### Step 4 · Captions
 
 - The Captions tab of the editor (section 6.3) with the caption look bar (`caption-bar.ts`) open on its style cards: lines, animation, font. The preview plays with the real captions.
+- First a choice of what to caption, as cards with a small preview:
+  - **Everything**: every word said (today's captions).
+  - **Key words only**: the assistant picks the words and short phrases that carry the narrative (numbers, names, the point of each sentence) and only those appear, each with an entrance animation, at the time it is said. The picked words show highlighted in the document; a click on any word adds or removes it. They are ordinary caption items (one per word or phrase) with the caption animation, so no format change; a custom animation can be asked from the assistant as today ("+ ask the AI").
+  - **None**.
 - A short checklist as icons with tooltips, each jumping to the next case: words the clean-up pass changed, lines too long for the chosen style, names fixed by "replace all".
 - "Create captions" makes them for every transcribed clip that has none (`captionsFromScript`), and the setup ends in the editor. "No captions" ends it too.
 
@@ -295,7 +304,7 @@ Each is meant for one agent, in this order. All of them: texts through `t()` in 
 
 | # | Package | Main files | Tests |
 |---|---|---|---|
-| P0 | **Bug: the first words cannot be deleted.** Reproduce first in the UI test, then fix. Cases to try: the first word alone; the first N words; a leading pause chip plus the first words; `Ctrl+A` then `Shift+→` back; a clip whose `in` > 0; a clip at another speed; captions linked to the clip; a clip on another track starting at 0 (music); two clips of the same file. Suspects, in order: `store.apply` refusing the result (a validation failure would be silent here); the head-cut branch of `cutSource` (the tail takes the clip's id); the drag starting on the first word being taken by the paragraph tag or losing focus so `handleKey` returns early. | `src/core/script.ts`, `web/src/ui/text-screen.ts` | `test/script-core.test.ts`, `test/script-ui.test.ts` |
+| P0 | **Bug: the first words cannot be deleted.** As reported: the first sentence of an already transcribed text selected with the mouse, then the scissors icon of the action bar; nothing happened; the same on later sentences worked. Reproduce first in the UI test (through the bar's buttons, `script-delete` and `script-cutsel`), then fix. Also: the bar has two scissors-like icons (`razor` deletes, `split` cuts to the clipboard); P2 gives them distinct icons. Cases to try: the first word alone; the first N words; a leading pause chip plus the first words; `Ctrl+A` then `Shift+→` back; a clip whose `in` > 0; a clip at another speed; captions linked to the clip; a clip on another track starting at 0 (music); two clips of the same file. Suspects, in order: `store.apply` refusing the result (a validation failure would be silent here); the head-cut branch of `cutSource` (the tail takes the clip's id); the drag starting on the first word being taken by the paragraph tag or losing focus so `handleKey` returns early. | `src/core/script.ts`, `web/src/ui/text-screen.ts` | `test/script-core.test.ts`, `test/script-ui.test.ts` |
 | P1 | **Workspace shell.** Top bar switch, full-window layout, compact timeline docked with the playhead, entries from the library / clip / caption. Removes `#textoWin` and the tab button. | `web/index.html`, `web/src/main.ts`, `web/src/style.css`, `web/src/ui/timeline.ts` | `test/script-ui.test.ts`, the Electron app test |
 | P2 | **Selection and caret.** Caret = playhead, sentences and paragraphs, the gesture table of 6.2, floating action bar, no edit on click, play the join, "cut all" in find. | `src/core/script.ts` (sentences, pure), `web/src/ui/text-screen.ts` | `test/script-core.test.ts`, `test/script-ui.test.ts` |
 | P3 | **Words lane** on the compact timeline, two-way selection with the text, stronger lit word. | `web/src/ui/timeline.ts`, `web/src/ui/text-screen.ts` | `test/script-ui.test.ts` |
@@ -307,14 +316,17 @@ Each is meant for one agent, in this order. All of them: texts through `t()` in 
 
 P0 can start now. P1 and P2 do not depend on each other. P7 comes last because it only arranges what the others build; until then the editor already answers complaints 1 and 3 to 7.
 
-## 10. Decisions for the user
+## 10. Decisions
 
-1. **Workspace or floating window?** Proposed: a full workspace with the timeline docked (section 4). The alternative keeps the floating window and only moves the button to the top bar; cheaper, but the timeline with the cursor (complaint 4) would have to be rebuilt inside the window.
-2. **What "choose the clips" means** (complaint 2). Proposed: choose among the project's files; checked ones are transcribed and added to the timeline in order (step 1). The passage-level picker (section 8, item 8) is left for later.
-3. **Stop analysing silently?** Proposed: the clean-text pass stays automatic; cuts only when asked (section 7).
-4. **Whisper without fillers**: acceptable if the experiment in 6.4 fails, with ElevenLabs recommended for the As spoken view?
-5. **Bug P0**: which project and gesture showed it (mouse drag or keyboard, were there captions or music already)? It speeds up the reproduction.
-6. Which items of section 8 go in the first round, if any.
+Answered by the user:
+
+1. **Full-window workspace** with the timeline docked (section 4).
+2. **Step 1** loads what is on the timeline, lets the person add other files and change the order of the clips.
+3. **Cuts are analysed only when asked, and the person is always asked** (step 3, and the chip after a transcription outside the guided setup). The offer includes Summary, a maximum length and, for captions, key words only.
+4. **Whisper without fillers** is accepted if the prompt experiment fails.
+5. **Bug P0**: details in the package.
+
+Still open: which items of section 8 go in the first round.
 
 ## Sources
 
