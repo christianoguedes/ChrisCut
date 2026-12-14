@@ -255,6 +255,11 @@
             },
             "description": "Position/size of the clip in the output frame."
           },
+          "autoZoom": {
+            "description": "Zoom factor (> 1) that \"Hide the jumps\" multiplied into transform.scale; a marker only, ignored by render and preview",
+            "type": "number",
+            "exclusiveMinimum": 1
+          },
           "chromaKey": {
             "type": "object",
             "properties": {
@@ -1012,6 +1017,11 @@
             },
             "shadow": {
               "type": "boolean"
+            },
+            "shadowColor": {
+              "description": "Color of the caption drop shadow; default #000000",
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
             }
           },
           "description": "Look of the subtitles. Applies to every item unless an item overrides x/y."

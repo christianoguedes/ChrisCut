@@ -75,6 +75,32 @@ describe("project format version", () => {
       expect(JSON.parse(await readFile(file, "utf8")).version).toBe(DOC_VERSION);
     });
 
+    it("a file from before shadowColor/autoZoom opens and saves unchanged; one with them keeps them", async () => {
+      const older = path.join(dir, "older.chris");
+      const data = JSON.parse(await readFile(file, "utf8")) as { version: string; clips: Record<string, unknown>[]; subtitles: { style: Record<string, unknown> } };
+      data.version = "0.0.1";
+      await writeFile(older, JSON.stringify(data), "utf8");
+      const lp = await loadProject(older);
+      expect("shadowColor" in lp.project.subtitles.style).toBe(false);
+      expect(lp.project.clips.some((c) => "autoZoom" in c)).toBe(false);
+      await saveProject(lp.file, lp.project);
+      const saved = JSON.parse(await readFile(older, "utf8")) as typeof data;
+      expect(saved.version).toBe(DOC_VERSION);
+      expect("shadowColor" in saved.subtitles.style).toBe(false);
+      expect(saved.clips.some((c) => "autoZoom" in c)).toBe(false);
+
+      const withFields = path.join(dir, "with-fields.chris");
+      saved.subtitles.style.shadowColor = "#FF0044";
+      saved.clips[0].autoZoom = 1.08;
+      await writeFile(withFields, JSON.stringify(saved), "utf8");
+      const lp2 = await loadProject(withFields);
+      await saveProject(lp2.file, lp2.project);
+      const back = JSON.parse(await readFile(withFields, "utf8")) as typeof data;
+      expect(back.subtitles.style.shadowColor).toBe("#FF0044");
+      expect(back.clips[0].autoZoom).toBe(1.08);
+      expect((await loadProject(withFields)).project).toEqual(lp2.project);
+    });
+
     it("opening a newer file answers project_too_new with the releases page, and nothing changes", async () => {
       const newer = path.join(dir, "newer.chris");
       const raw = JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), version: "999.0.0" });
