@@ -144,6 +144,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   // or "duration": 6.5      // instead of "out"; required for images
   "speed": 0.5,              // optional, not for images: 0.5 = slow motion, 2 = twice as fast (0.1 to 10, default 1)
   "transform": { ... },
+  "autoZoom": 1.08,          // optional, > 1: the zoom "Hide the jumps" multiplied into transform.scale (a marker only)
   "chromaKey": { ... },      // optional
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
@@ -163,6 +164,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 - Without `out` or `duration`, a video runs to the end of the file.
 - Several clips can use the same asset, e.g. several cuts of the same raw video.
 - Asking for more time than the file has gives a warning, and the clip is shortened.
+- `autoZoom`: set by "Hide the jumps" on the Text screen. The zoom factor (greater than 1) it already multiplied into `transform.scale`, so it can be taken out again (divide `scale` by it and delete the field). Only a marker: the render and the preview ignore it and draw `transform.scale` as it is.
 - `transcript`: marks the pieces of one transcribed insert (every piece of the same cut video has the same id). "Edit transcript" (right click on a clip) opens the Text screen at the clip's words; edits there are live cuts on the timeline.
 - `variables`: only on animation clips. The values, by id, of the variables the animation declares (see "Animation variables" above<!-- engine:remotion -->; in Remotion, the composition's props<!-- /engine:remotion -->); string, number or true/false. A missing id uses the animation's default. This is how two clips of the same lower third show different names.
 
@@ -309,6 +311,7 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
     "letterSpacing": 1.5,        // optional: space between letters in px (unset: -0.5 animated, 0 static)
     "uppercase": false,          // capital letters on screen (the text stays as typed)
     "shadow": true,              // optional: drop shadow, not drawn with a box (unset: on animated, off static)
+    "shadowColor": "#000000",    // optional: color of the drop shadow (unset: black)
     "custom": {                  // optional: a caption animation made by the AI assistant (animation "custom")
       "name": "Neon",
       "path": "animations/captions/neon.js",
@@ -406,7 +409,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase` and `shadow`. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the jumps"). |
 
 ## Full example
 

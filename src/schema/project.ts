@@ -263,6 +263,12 @@ export const ClipSchema = z
      */
     speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe("Playback speed (video, audio, animations; not images): 0.5 = slow motion, 2 = twice as fast; default 1"),
     transform: TransformSchema.prefault({}),
+    /**
+     * Set by "Hide the jumps" on the Text screen: the zoom factor already
+     * multiplied into `transform.scale` (so it can be taken out again by
+     * dividing). Only a marker: the render and the preview ignore it.
+     */
+    autoZoom: z.number().gt(1).optional().describe("Zoom factor (> 1) that \"Hide the jumps\" multiplied into transform.scale; a marker only, ignored by render and preview"),
     chromaKey: ChromaKeySchema.optional(),
     audio: ClipAudioSchema.prefault({}),
     keyframes: KeyframesSchema.optional(),
@@ -421,6 +427,8 @@ export const SubtitleStyleSchema = z
      * subtitles have one, the static ones do not.
      */
     shadow: z.boolean().optional(),
+    /** Color of the drop shadow (`shadow`). Unset: black (#000000). */
+    shadowColor: hexColor.optional().describe("Color of the caption drop shadow; default #000000"),
   })
   .describe("Look of the subtitles. Applies to every item unless an item overrides x/y.");
 
