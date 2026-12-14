@@ -9,6 +9,7 @@ export default {
   "library.dropHintTip": { en: "Files dragged from your computer are copied into the project's media/ folder", pt: "Arquivos arrastados do computador são copiados para a pasta media/ do projeto", es: "Los archivos arrastrados desde tu equipo se copian a la carpeta media/ del proyecto", zh: "从电脑拖入的文件会复制到项目的 media/ 文件夹" },
   "library.empty": { en: "No files yet. Use “+ Import…” or drag files here.", pt: "Nenhum arquivo ainda. Use “+ Importar…” ou arraste arquivos para cá.", es: "Todavía no hay archivos. Usa “+ Importar…” o arrastra archivos aquí.", zh: "还没有文件。点击“+ 导入…”或把文件拖到这里。" },
   "library.proxy": { en: "preparing…", pt: "preparando…", es: "preparando…", zh: "准备中…" },
+  "library.transcribed": { en: "transcribed", pt: "transcrito", es: "transcrito", zh: "已转写" },
   "library.missing": { en: "file not found", pt: "arquivo não encontrado", es: "archivo no encontrado", zh: "找不到文件" },
   "library.itemTip": { en: "{path}\nDrag to the timeline", pt: "{path}\nArraste para a timeline", es: "{path}\nArrastra a la línea de tiempo", zh: "{path}\n拖到时间线上" },
   "library.openTranscript": { en: "Open the transcription (cut mistakes, pauses…)", pt: "Abrir a transcrição (cortes de erros, pausas…)", es: "Abrir la transcripción (cortar errores, pausas…)", zh: "打开转录（剪掉口误、停顿…）" },

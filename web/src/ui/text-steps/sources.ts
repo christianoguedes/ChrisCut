@@ -23,7 +23,7 @@ import { pickFiles } from "../filebrowser.js";
 import { player } from "../player.js";
 import { fmtClock } from "../script-view.js";
 import { engineChooser, openTranscriptionSettings, preferredEngine, rememberEngine } from "../transcribe-engine.js";
-import { registerTextScreen, setTextPrefs, textPrefs, type TextCtx, type TextPrefs, type TextScreenModule } from "../text-mode.js";
+import { registerTextScreen, setTextPrefs, textPrefs, type TextCtx, type TextScreenModule } from "../text-mode.js";
 import type { JourneyState } from "../../../../src/core/text-journey.js";
 import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 
@@ -72,10 +72,10 @@ export function speechSeconds(p: Project, media: TextCtx["store"]["media"]): num
 
 /** The transcription language chosen in S1 ("" = automatic), remembered in the Text preferences. */
 export function transcribeLanguage(): string {
-  return (textPrefs() as TextPrefs & { language?: string }).language ?? "";
+  return textPrefs().language ?? "";
 }
 function setTranscribeLanguage(lang: string): void {
-  setTextPrefs({ language: lang } as Partial<TextPrefs>);
+  setTextPrefs({ language: lang });
 }
 
 /**

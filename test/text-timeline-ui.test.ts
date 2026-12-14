@@ -205,8 +205,14 @@ describe("Text mode: the compact timeline", () => {
   });
 
   it("clicking or dragging on the rows moves the playhead (and the preview); the playhead follows playback", async () => {
-    const over = (await page.locator(".tt-over").boundingBox())!;
-    const lane = (await page.locator(".tt-row-words .tt-lane").boundingBox())!;
+    // The rows can be drawn again while the previous step settles: measure once they are on screen.
+    const box = async (sel: string) => {
+      let b: { x: number; y: number; width: number; height: number } | null = null;
+      await expect.poll(async () => (b = await page.locator(sel).boundingBox()) !== null).toBe(true);
+      return b!;
+    };
+    const over = await box(".tt-over");
+    const lane = await box(".tt-row-words .tt-lane");
     const y = lane.y + lane.height / 2;
     await page.mouse.click(over.x + over.width * 0.5, y);
     await expect.poll(() => page.evaluate(() => window.chrisCut.state().time)).toBeCloseTo(5.5, 0);

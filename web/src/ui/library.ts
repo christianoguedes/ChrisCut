@@ -165,7 +165,7 @@ export class Library {
       if (kind !== "audio") parts.push([`${m.width}×${m.height}`]);
       if (m.duration) parts.push([fmtDuration(m.duration)]);
       if (kind === "video") parts.push(m.proxyReady ? [inlineIcon("check", 12), "proxy"] : [t("library.proxy")]);
-      if (this.transcribed.has(a.id)) parts.push([inlineIcon("transcript", 12), "transcrito"]);
+      if (this.transcribed.has(a.id)) parts.push([inlineIcon("transcript", 12), t("library.transcribed")]);
       parts.forEach((pt, i) => meta.push(...(i ? [" · "] : []), ...pt));
     } else meta.push(this.store.snapshot.mediaErrors?.[a.id] ?? t("library.missing"));
     if (isAnimationAsset(a)) meta.push(" · ", this.animMeta(a));
