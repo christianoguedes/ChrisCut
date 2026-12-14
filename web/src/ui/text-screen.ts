@@ -43,6 +43,7 @@ import {
 } from "../../../src/core/script.js";
 import { applyReview, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
 import { lengthOf } from "../../../src/core/edit.js";
+import { frameSize } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import type { JobSummary } from "../../../src/server/types.js";
 import { fmtNumber, t, tn, type MessageKey } from "../../../src/i18n/index.js";
@@ -53,7 +54,8 @@ import { iconButton, inlineIcon } from "./icons.js";
 import { scrubInput } from "./inspector.js";
 import { chooseEngine } from "./transcribe-engine.js";
 import { askAssistant, type AssistantDock } from "./chat.js";
-import { CaptionLines } from "./caption-lines.js";
+import { CaptionLines, styledProject } from "./caption-lines.js";
+import { applyLastOrDefaultCaptionStyle } from "../caption-defaults.js";
 import { filePassages } from "./text-steps/sources.js";
 import { foundHighlights, onHighlights, playStretch, TextMore } from "./text-more.js";
 import { registerTextScreen, setTextPrefs, textPrefs, textScreen, type SidePanel, type TextCtx } from "./text-mode.js";
@@ -97,12 +99,28 @@ const fmtS = (s: number) => `${fmtNumber(s, { minimumFractionDigits: 1, maximumF
 /** "10" or "2.5" (the pause threshold of the toolbar). */
 const fmtN = (s: number) => fmtNumber(s, { maximumFractionDigits: 1 });
 
+/** The Fix-word field grows by this many characters at a time. */
+const WIDTH_STEP = 8;
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Where the screen was (per project file): scroll and cursor, to come back to the same place. */
 interface Memory {
   scroll: number;
   caret: string | null;
+}
+
+/**
+ * Words of one clip drawn together (a stretch of one clip, all played or all struck):
+ * its element, the keys of its word elements (none when collapsed into a pill), how
+ * it was drawn (`head`: view, collapsed, clip mark), its tokens and their suggestion marks.
+ */
+interface Run {
+  el: HTMLElement;
+  keys: string[];
+  head: string;
+  toks: ScriptToken[];
+  sugs: string[];
 }
 
 /** A pending suggestion on a token: its cut and whether it is struck (enabled) now. */
@@ -154,8 +172,10 @@ export class TextScreen {
   private doc: ScriptDoc = { blocks: [], tokens: [], untranscribed: [] };
   private index = new Map<string, number>();
   private els = new Map<string, HTMLElement>();
-  /** The drawn runs (a clip's words in a row), by what they show: an edit redraws only what changed. */
-  private runs = new Map<string, { el: HTMLElement; keys: string[] }>();
+  /** The runs drawn, by their first token: one that is the same is kept; one whose words only changed text is patched in place. */
+  private runs = new Map<string, Run>();
+  /** The words that carry the selection or the cursor mark now. */
+  private marked = new Set<HTMLElement>();
   /** Pending suggestions (E1.3, E1.5) on their tokens, and the list in reading order. */
   private sugs = new Map<string, SugMark>();
   private sugList: ReviewCut[] = [];
@@ -540,7 +560,16 @@ export class TextScreen {
     const clips = p.clips.filter((c) => ready.includes(c.asset) && !p.subtitles.items.some((it) => it.clip === c.id)).map((c) => c.id);
     if (!clips.length) return;
     const doc = buildScript(p, this.sources, this.scripts);
-    this.applyCaptions(captionsFromScript(p, this.sources, doc, clips));
+    if (p.subtitles.items.length) return this.applyCaptions(captionsFromScript(p, this.sources, doc, clips));
+    // The project's first captions start from the last look used, else the default style (D2):
+    // the look and the captions in one undo step (a custom animation's file is written first).
+    const { width, height } = frameSize(p);
+    void applyLastOrDefaultCaptionStyle(width, height, (look) => {
+      const now = this.store.project;
+      if (now.subtitles.items.length) return;
+      const next = captionsFromScript(styledProject(now, look), this.sources, buildScript(now, this.sources, this.scripts), clips);
+      if (next.subtitles.items.length) this.applyCaptions(next, { keepLook: true });
+    }).catch((e: Error) => this.env.message(e.message, "error"));
   }
 
   private get sources(): Map<string, SourceInfo> {
@@ -572,11 +601,14 @@ export class TextScreen {
     const p = this.store.project;
     if (!p) return;
     this.dirty = false;
+    // Read before anything changes (a read after a change lays the whole text out again).
+    const scroll = this.body.scrollTop;
+    /** Paragraphs or runs were added, removed or moved (a text patched in place keeps the scroll as it is). */
+    let moved = false;
     this.stopEditing(false);
     this.doc = buildScript(p, this.sources, this.scripts, { pauseMin: this.docPauseMin() });
     this.index = new Map(this.doc.tokens.map((k, i) => [k.key, i]));
     this.computeSugs();
-    const scroll = this.body.scrollTop;
     if (this.now) this.els.get(this.now)?.classList.remove("now");
     for (const ks of this.hits) for (const k of ks) this.els.get(k)?.classList.remove("hit", "cur");
     this.els.clear();
@@ -594,9 +626,10 @@ export class TextScreen {
       const at = parts.findIndex((x) => x.start > start + 1e-6);
       parts.splice(at < 0 ? parts.length : at, 0, { todo: id, start });
     }
-    const runs = new Map<string, { el: HTMLElement; keys: string[] }>();
+    const runs = new Map<string, Run>();
     const sections = [...this.body.querySelectorAll<HTMLElement>(":scope > section.script-block")];
-    this.body.querySelector(":scope > .script-empty")?.remove();
+    const emptyHint = this.body.querySelector(":scope > .script-empty");
+    if (emptyHint) (emptyHint.remove(), (moved = true));
     const fileTag = (assetId: string, tip: string) =>
       h(
         "span",
@@ -614,6 +647,7 @@ export class TextScreen {
           const fresh = h("section", { class: "script-block pending", "data-asset": part.todo, "data-todo": part.todo }, h("header", { class: "script-head" }), h("div", { class: "script-todo" }));
           if (sec) sec.replaceWith(fresh);
           else this.body.append(fresh);
+          moved = true;
           sec = fresh;
         }
         sec.querySelector("header")!.replaceChildren(fileTag(part.todo, names.get(part.todo) ?? part.todo), h("span", { class: "script-at" }, fmtDuration(part.start)));
@@ -633,8 +667,10 @@ export class TextScreen {
         if (!k0.cut) lastClip = k0.clipId;
         // A long struck stretch is one pill ("✂ 12.4 s removed"); a click shows its words.
         const collapse = k0.cut && !this.expanded.has(k0.key) && list.filter((k) => k.kind === "word").length >= COLLAPSE_WORDS;
-        const sig = `${look}${collapse ? "#" : ""}${mark ? "|" : ""}${list.map((k) => `${k.key}\u0001${k.kind}\u0001${k.cut ? 1 : 0}\u0001${k.text}\u0001${k.said ?? ""}\u0001${k.br ? 1 : 0}${k.edited ? 1 : 0}\u0001${this.sugSig(k.key)}`).join("\u0002")}`;
-        let run = this.runs.get(sig) ?? runs.get(sig);
+        // How the run is drawn (the view, collapsed, the clip mark) and the suggestion marks of its words.
+        const drawn = `${look}${collapse ? "#" : ""}${mark ? "|" : ""}`;
+        const sugs = list.map((k) => this.sugSig(k.key));
+        let run = this.reuseRun(this.runs.get(k0.key), drawn, list, sugs);
         if (!run) {
           const el = h("span", { class: "script-run" });
           if (mark) el.append(h("span", { class: "script-cutmark", "aria-hidden": "true" }, "|"));
@@ -647,9 +683,10 @@ export class TextScreen {
               if (k.br) el.append(this.breakEl(k));
               el.append(this.tokenEl(k), " ");
             }
-          run = { el, keys: collapse ? [] : list.map((k) => k.key) };
+          run = { el, keys: collapse ? [] : list.map((k) => k.key), head: drawn, toks: list, sugs };
+          moved = true;
         }
-        runs.set(sig, run);
+        runs.set(k0.key, run);
         const { el: runEl, keys } = run;
         runEl.querySelectorAll<HTMLElement>(":scope > .w").forEach((el, n) => this.els.set(keys[n], el));
         want.push(run.el);
@@ -664,6 +701,7 @@ export class TextScreen {
         );
         if (sec) sec.replaceWith(fresh);
         else this.body.append(fresh);
+        moved = true;
         sec = fresh;
       }
       sec.dataset.block = String(part.block);
@@ -683,13 +721,13 @@ export class TextScreen {
       const grip = sec.querySelector<HTMLElement>(".script-grip")!;
       grip.dataset.tip = t("script.dragBlock", { name });
       sec.querySelector(".script-margin .script-at")!.textContent = fmtDuration(b.start);
-      patchChildren(sec.querySelector("p")!, want);
+      if (patchChildren(sec.querySelector("p")!, want)) moved = true;
     });
-    for (const sec of sections.slice(parts.length)) sec.remove();
+    for (const sec of sections.slice(parts.length)) (sec.remove(), (moved = true));
     this.runs = runs;
     if (!parts.length) this.body.append(h("p", { class: "hint script-empty" }, t("script.empty")));
     this.paintTop();
-    this.body.scrollTop = scroll;
+    if (moved) this.body.scrollTop = scroll;
     this.paintSelection();
     this.runFind(false);
     this.now = null;
@@ -697,6 +735,36 @@ export class TextScreen {
     this.applyMemory();
     this.paintOffers();
     this.sugPanel?.paint();
+  }
+
+  /**
+   * The run drawn before from the same first token, when it shows the same words
+   * (keys, kinds, cut, breaks, suggestion marks, drawn the same way): kept as it is,
+   * or, when only some texts changed (a correction, find and replace), with those
+   * words drawn again in place; the other words stay the same elements (quick on
+   * long texts). Null when it must be drawn again.
+   */
+  private reuseRun(run: Run | undefined, head: string, list: ScriptToken[], sugs: string[]): Run | null {
+    if (!run || run.head !== head || run.toks.length !== list.length) return null;
+    const changed: number[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const a = run.toks[i];
+      const b = list[i];
+      if (a.key !== b.key || a.kind !== b.kind || !!a.cut !== !!b.cut || !!a.br !== !!b.br || run.sugs[i] !== sugs[i]) return null;
+      if (a.text !== b.text || !!a.edited !== !!b.edited || a.said !== b.said) changed.push(i);
+    }
+    if (!run.keys.length) {
+      // Collapsed into a pill: it shows the length of the stretch, not its words.
+      const n = list.length - 1;
+      if (changed.length || run.toks[0].srcStart !== list[0].srcStart || run.toks[n].srcEnd !== list[n].srcEnd) return null;
+    } else if (changed.length) {
+      const els = run.el.querySelectorAll<HTMLElement>(":scope > .w");
+      if (els.length !== list.length) return null;
+      for (const i of changed) els[i].replaceWith(this.tokenEl(list[i]));
+    }
+    run.toks = list;
+    run.sugs = sugs;
+    return run;
   }
 
   /** What a token's suggestion mark looks like now (part of its run's signature). */
@@ -810,10 +878,20 @@ export class TextScreen {
   private paintSelection(): void {
     // The cursor never sits on what the view does not draw (Clean hides sound events and blanked words).
     if (this.caret) this.caret = this.drawnKey(this.caret);
-    for (const [k, el] of this.els) {
-      el.classList.toggle("sel", this.selected.has(k));
-      el.classList.toggle("caret", this.caret === k && !this.selected.size);
+    // Only the words that had a mark or get one (not every word of a long text).
+    const marked = new Set<HTMLElement>();
+    for (const k of this.selected) {
+      const el = this.els.get(k);
+      if (el) marked.add(el);
     }
+    const caretEl = this.caret && !this.selected.size ? this.els.get(this.caret) : undefined;
+    if (caretEl) marked.add(caretEl);
+    for (const el of this.marked) if (!marked.has(el)) el.classList.remove("sel", "caret");
+    for (const el of marked) {
+      el.classList.toggle("sel", this.selected.has(el.dataset.k!));
+      el.classList.toggle("caret", el === caretEl);
+    }
+    this.marked = marked;
     for (const pill of this.body.querySelectorAll<HTMLElement>(".script-cutpill")) {
       const i = this.index.get(pill.dataset.run!);
       pill.classList.toggle("sel", i !== undefined && this.selected.has(pill.dataset.run!));
@@ -963,10 +1041,13 @@ export class TextScreen {
     void this.transcribe([assetId], true, anchor);
   }
 
-  /** The look of captions made here: animated ("Highlight") unless the project already chose one. */
-  private applyCaptions(next: ReturnType<typeof captionsFromScript>): void {
+  /**
+   * The look of captions made here: animated ("Highlight") unless the project already chose one;
+   * `keepLook` when the look is the person's (D2), which may be "no animation".
+   */
+  private applyCaptions(next: ReturnType<typeof captionsFromScript>, o: { keepLook?: boolean } = {}): void {
     if (next === this.store.project) return;
-    if (next.subtitles.style.animation === "none") next.subtitles.style.animation = "palavra";
+    if (!o.keepLook && next.subtitles.style.animation === "none") next.subtitles.style.animation = "palavra";
     next.subtitles.hidden = false;
     if (this.store.apply(next)) this.env.message(t("texto.captionsMade"), "info");
   }
@@ -1167,8 +1248,18 @@ export class TextScreen {
     if (!k || !el || k.wordId === undefined) return;
     this.stopEditing(false);
     const input = h("input", { class: "script-edit", value: k.text, spellcheck: true, "data-tip": t("texto.correctHint") });
-    input.style.width = `${Math.max(3, k.text.length + 1)}ch`;
-    input.addEventListener("input", () => (input.style.width = `${Math.max(3, input.value.length + 1)}ch`));
+    // The width grows in steps of a few characters, at the next frame: a long text is not laid out again on every key.
+    const width = (n: number) => `${Math.ceil((n + 2) / WIDTH_STEP) * WIDTH_STEP}ch`;
+    input.style.width = width(k.text.length);
+    let frame = 0;
+    input.addEventListener("input", () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const w = width(input.value.length);
+        if (input.style.width !== w) input.style.width = w;
+      });
+    });
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
       if (e.key === "Enter") {
@@ -1194,6 +1285,13 @@ export class TextScreen {
     input.addEventListener("blur", () => setTimeout(() => this.editing?.input === input && this.stopEditing(true)));
     el.replaceChildren(input);
     el.classList.add("editing");
+    // Its own layout and paint (a fixed height): a key typed in it does not lay out the whole text again.
+    // Contained, it has no baseline of its own: it is put back where it sat on the line.
+    const top = input.getBoundingClientRect().top;
+    input.style.height = `${input.offsetHeight}px`;
+    input.style.contain = "strict";
+    const shift = input.getBoundingClientRect().top - top;
+    if (Math.abs(shift) > 0.5) input.style.verticalAlign = `${shift}px`;
     this.editing = { key, input };
     input.focus();
     input.select();
@@ -1205,14 +1303,19 @@ export class TextScreen {
     this.editing = null;
     const k = this.token(ed.key);
     const el = this.els.get(ed.key);
-    if (el && k) {
+    const restore = () => {
+      if (!el || !k || !el.contains(ed.input)) return;
       el.classList.remove("editing");
       el.textContent = k.text.trim() ? k.text : "·";
-    }
-    if (!save || !k || ed.input.value.trim() === k.text.trim()) return;
+    };
+    if (!save || !k || ed.input.value.trim() === k.text.trim()) return restore();
+    // The render the correction brings draws the word again (only that word); nothing is
+    // changed before it, so the long text is laid out once.
     const p = this.store.project;
     const next = correctWords(p, this.doc, this.scripts, [[ed.key, ed.input.value]]);
     if (next !== p) this.store.apply(next);
+    // Not drawn again (refused, or the screen is hidden): the word as it was until the next render.
+    restore();
   }
 
   /** Enter: a caption phrase starts at the cursor (again: it no longer does). */
@@ -2040,12 +2143,14 @@ export class TextScreen {
  * is gone is removed first, then what is new goes in at its place (nodes that
  * stay keep their place, so the browser does not lay them out again).
  */
-function patchChildren(parent: HTMLElement, want: Node[]): void {
+function patchChildren(parent: HTMLElement, want: Node[]): boolean {
   const keep = new Set(want);
-  for (const n of [...parent.childNodes]) if (!keep.has(n)) n.remove();
+  let changed = false;
+  for (const n of [...parent.childNodes]) if (!keep.has(n)) (n.remove(), (changed = true));
   let cur = parent.firstChild;
   for (const n of want) {
     if (n === cur) cur = cur.nextSibling;
-    else parent.insertBefore(n, cur);
+    else (parent.insertBefore(n, cur), (changed = true));
   }
+  return changed;
 }

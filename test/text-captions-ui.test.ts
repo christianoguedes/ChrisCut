@@ -79,6 +79,8 @@ let browser: Browser;
 let page: Page;
 const errors: string[] = [];
 const shotDir = process.env.TEXT_SHOTS;
+/** The width of S3's style panel at this window's size. */
+let s3PanelWidth = 0;
 
 const project = () => page.evaluate(() => window.chrisCut.store.project) as Promise<Project>;
 const screen = () => page.evaluate(() => window.__tmc().screen);
@@ -126,6 +128,10 @@ beforeAll(async () => {
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
+  const isSettingsWrite = (r: { method(): string; url(): string }) => r.method() === "PUT" && new URL(r.url()).pathname === "/api/settings";
+  page.on("request", (r) => void (isSettingsWrite(r) && settingsWrites++));
+  page.on("requestfinished", (r) => void (isSettingsWrite(r) && settingsWrites--));
+  page.on("requestfailed", (r) => void (isSettingsWrite(r) && settingsWrites--));
   page.on("dialog", (d) => void d.accept());
   await page.addInitScript(() => {
     localStorage.setItem("chrisCut.chatOpen", "0");
@@ -151,8 +157,35 @@ const history = () => page.evaluate(() => (window.chrisCut.store as unknown as {
 const lastSize = () =>
   page.evaluate(async () => ((await (await fetch("/api/settings")).json()) as { captionStyleLast?: { style: { fontSize?: number } } }).captionStyleLast?.style.fontSize);
 
+/** Settings writes (PUT /api/settings) the page has sent and not seen answered yet. */
+let settingsWrites = 0;
+
+/**
+ * Waits until the app has written the last look of the latest style change (D2:
+ * `rememberCaptionStyle` writes it 800 ms after the change, debounced): a write
+ * still waiting would land after a reset made now and put an earlier test's look
+ * back (e.g. a 64 px font on this 180 px frame: one word per caption).
+ */
+async function lastLookSettled(): Promise<void> {
+  await page.waitForTimeout(1_200);
+  // (Called from hooks too, where expect.poll is not allowed.)
+  for (const until = Date.now() + 10_000; settingsWrites > 0; ) {
+    if (Date.now() > until) throw new Error("a settings write never finished");
+    await page.waitForTimeout(50);
+  }
+}
+
+/** The default saved style's look, as the settings keep it. */
+const defaultLook = () =>
+  page.evaluate(async () => {
+    const v = (await (await fetch("/api/settings")).json()) as { captionStyles?: { id: string; style: unknown }[]; captionStyleDefault?: string };
+    return (v.captionStyles?.find((x) => x.id === v.captionStyleDefault) ?? v.captionStyles?.[0])?.style ?? null;
+  });
+const lastLook = () => page.evaluate(async () => ((await (await fetch("/api/settings")).json()) as { captionStyleLast?: unknown }).captionStyleLast ?? null);
+
 /** The last look used (D2) is the default style again, as on a first run (the Captions tab's tests start from it). */
 async function lastLookIsTheDefault(): Promise<void> {
+  await lastLookSettled();
   await page.evaluate(async () => {
     const v = (await (await fetch("/api/settings")).json()) as { captionStyles?: { id: string; style: unknown }[]; captionStyleDefault?: string };
     const def = v.captionStyles?.find((x) => x.id === v.captionStyleDefault) ?? v.captionStyles?.[0];
@@ -212,6 +245,8 @@ describe("S3 Captions: what and how", () => {
     expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textCaptions.editor"));
     expect(await page.locator("[data-act=journey-next] .tm-next-what").textContent()).toBe(`${t("textShell.nextStep")} · ${t("textCaptions.creates")}`);
     if (shotDir) await page.screenshot({ path: path.join(shotDir, "s3-captions.png") });
+    // The panel's width in S3 (the language test below lays the panel out at it).
+    s3PanelWidth = await page.locator(".s3 .csp").evaluate((e) => e.clientWidth);
     // Chips of this step.
     expect(await page.locator("[data-act=assistant-chip]").allTextContents()).toEqual([t("textCaptions.chipReels"), t("textCaptions.chipAnimation"), t("textCaptions.chipNumbers")]);
     // "No captions": the rest is dimmed and the small line says so; Everything again undoes it.
@@ -401,10 +436,12 @@ describe("E2 the Captions tab (CaptionLines)", () => {
     const ROOT = path.resolve(import.meta.dirname, "..");
     const out = await build({
       stdin: {
-        contents: `import { CaptionLines, fullCaptions, mediaSources, longCaptions } from "./web/src/ui/caption-lines.ts";
+        contents: `import { CaptionLines, captionDraft, fullCaptions, keywordCaptions, mediaSources, longCaptions } from "./web/src/ui/caption-lines.ts";
+import { captionStylePanel } from "./web/src/ui/caption-style.ts";
 import { setCaptionDefaults } from "./web/src/caption-defaults.ts";
-import { captionMaxChars } from "./src/core/captions.ts";
-window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCaptionDefaults, captionMaxChars };`,
+import { builtinCaptionStyles, captionMaxChars } from "./src/core/captions.ts";
+import { setLocale } from "./src/i18n/index.ts";
+window.__capl = { CaptionLines, captionDraft, fullCaptions, keywordCaptions, mediaSources, longCaptions, setCaptionDefaults, captionMaxChars, captionStylePanel, builtinCaptionStyles, setLocale };`,
         resolveDir: ROOT,
         loader: "ts",
       },
@@ -417,6 +454,9 @@ window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCap
       logLevel: "silent",
     });
     for (const f of out.outputFiles) if (!f.path.endsWith(".css")) await page.addScriptTag({ content: f.text });
+    // The tab starts from the default style as the last look (D2): no write of an earlier test's look is still on its way.
+    await lastLookSettled();
+    expect(await lastLook()).toEqual(await defaultLook());
     await page.evaluate(async () => {
       const w = window as unknown as Record<string, unknown> & { __capl: Record<string, (...a: unknown[]) => unknown> & { CaptionLines: new (...a: unknown[]) => { toolbar(): HTMLElement; show(at?: unknown): void; hide(): void } } };
       w.__capl.setCaptionDefaults(await (await fetch("/api/settings")).json());
@@ -457,6 +497,57 @@ window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCap
     expect(await page.locator("#capl-host .capl-bar-label").textContent()).toBe(t("textCaptions.line"));
     expect(await btn("capl-split").textContent()).toBe(`${t("textCaptions.split")}Enter`);
     expect(await btn("capl-join").textContent()).toBe(`${t("textCaptions.join")}Backspace`);
+  });
+
+  it("a row is the selected caption: the preview frames it with its handles; a caption picked elsewhere selects its row", async () => {
+    await row(1).locator(".capl-time").click();
+    await expect.poll(() => row(1).evaluate((e) => e.classList.contains("on"))).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window.chrisCut.store as unknown as { selection: unknown }).selection)).toEqual({ kind: "subtitle", index: 1 });
+    await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(true);
+    // Picked on the preview or the timeline: its row is the selected one.
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "subtitle", index: 2 }));
+    await expect.poll(() => row(2).evaluate((e) => e.classList.contains("on"))).toBe(true);
+    expect(await page.locator("#capl-host .capl-row.on").count()).toBe(1);
+  });
+
+  it("S3's preview draft is made once per project, look and text, and is always a project of its own (so its caption is framed)", async () => {
+    const r = await page.evaluate(() => {
+      type P = typeof window.chrisCut.store.project;
+      const c = (window as unknown as { __capl: { captionDraft(p: P, look: object, s: unknown, d: unknown): P; mediaSources(s: unknown): unknown } }).__capl;
+      const store = window.chrisCut.store;
+      const doc = window.__tmc().doc();
+      const real = store.project;
+      // A new map of the media each time, as S3 makes it.
+      const a = c.captionDraft(real, {}, c.mediaSources(store), doc);
+      const b = c.captionDraft(real, {}, c.mediaSources(store), doc);
+      const none = { ...real, subtitles: { ...real.subtitles, items: [] } };
+      const d1 = c.captionDraft(none, { fontSize: 20 }, c.mediaSources(store), doc);
+      const d2 = c.captionDraft(none, { fontSize: 20 }, c.mediaSources(store), doc);
+      const d3 = c.captionDraft(none, { fontSize: 21 }, c.mediaSources(store), doc);
+      return {
+        own: a !== real && JSON.stringify(a) === JSON.stringify(real),
+        same: a === b,
+        made: d1.subtitles.items.length > 0,
+        memo: d1 === d2,
+        look: d3 !== d1 && d3.subtitles.style.fontSize === 21,
+      };
+    });
+    expect(r).toEqual({ own: true, same: true, made: true, memo: true, look: true });
+  });
+
+  it("key-word captions get ids as nextId gives them, unique, for every key word", async () => {
+    const ids = await page.evaluate(() => {
+      type P = typeof window.chrisCut.store.project;
+      const c = (window as unknown as { __capl: { keywordCaptions(p: P, s: unknown, d: unknown, w: number[]): P; mediaSources(s: unknown): unknown } }).__capl;
+      const store = window.chrisCut.store;
+      const doc = window.__tmc().doc();
+      const p = { ...store.project, subtitles: { ...store.project.subtitles, items: [{ id: "s2", start: 100, end: 101, text: "loose" }] } };
+      const all = doc.tokens.map((k, i) => (k.kind === "word" && !k.cut ? i : -1)).filter((i) => i >= 0);
+      return { ids: c.keywordCaptions(p, c.mediaSources(store), doc, all).subtitles.items.map((it) => it.id), n: all.length };
+    });
+    // "s2" is taken: the key words take s1, s3, s4…
+    const want = ["s2", "s1", ...Array.from({ length: ids.n - 1 }, (_, i) => `s${i + 3}`)];
+    expect([...ids.ids].sort()).toEqual([...want].sort());
   });
 
   it("typing fixes the text (correctWords) and never changes a clip; ↓ moves to the next row", async () => {
@@ -628,6 +719,41 @@ window.__capl = { CaptionLines, fullCaptions, mediaSources, longCaptions, setCap
     expect(await page.locator("#capl-host .capl-page").isHidden()).toBe(true);
     expect(errors).toEqual([]);
   });
+
+  it("the style panel cuts no label in any language: style names, the default badge, the meta lines and the animation names wrap (4.3)", async () => {
+    expect(s3PanelWidth).toBeGreaterThan(200);
+    const cut = await page.evaluate(async (width) => {
+      type Panel = (st: unknown, change: () => void, o: { frame: { width: number; height: number }; message: () => void }) => HTMLElement;
+      const c = (window as unknown as {
+        __capl: { setLocale(l: string): void; setCaptionDefaults(v: unknown): void; builtinCaptionStyles(): { id: string; name: string; style: unknown }[]; captionStylePanel: Panel };
+      }).__capl;
+      const host = document.querySelector<HTMLElement>("#capl-host")!;
+      const out: string[] = [];
+      for (const l of ["en-US", "pt-BR", "es", "zh-CN"]) {
+        c.setLocale(l);
+        // The built-in styles named in that language ("My style" the default one).
+        c.setCaptionDefaults({ captionStyles: c.builtinCaptionStyles().map((x) => ({ id: x.id, name: x.name, style: x.style })), captionStyleDefault: "mine" });
+        const box = document.createElement("div");
+        box.style.width = `${width}px`;
+        host.append(box);
+        box.append(c.captionStylePanel(window.chrisCut.store.project.subtitles.style, () => {}, { frame: { width: 180, height: 320 }, message: () => {} }));
+        const labels = [...box.querySelectorAll<HTMLElement>(".csp-sname-t, .csp-badge, .csp-meta, .cs-anim-name")];
+        if (labels.length < 10) out.push(`${l}: only ${labels.length} labels`);
+        for (const el of labels) {
+          const card = el.closest(".csp-style, .cs-anim-card, .cs-line-card")!;
+          const r = el.getBoundingClientRect();
+          const cr = card.getBoundingClientRect();
+          if (el.scrollWidth > el.clientWidth + 1 || r.right > cr.right + 0.5 || r.left < cr.left - 0.5) out.push(`${l}: ${el.textContent}`);
+        }
+        box.remove();
+      }
+      c.setLocale("en-US");
+      c.setCaptionDefaults(await (await fetch("/api/settings")).json());
+      return out;
+    }, s3PanelWidth);
+    expect(cut).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 });
 
 describe("The editor's Captions tab opened from elsewhere, and S3 alone (P13c)", () => {
@@ -686,6 +812,21 @@ describe("The editor's Captions tab opened from elsewhere, and S3 alone (P13c)",
     await page.locator("[data-act=journey-next]").click();
     await expect.poll(screen).toBe("editor");
     await expect.poll(() => page.locator('[data-act="tab-cut"]').getAttribute("aria-pressed")).toBe("true");
+    expect(errors).toEqual([]);
+  });
+
+  it("S3 over captions that exist frames the caption on screen with its handles, with no click (S3.4); nothing changes", async () => {
+    const before = await content();
+    await page.evaluate(() => window.chrisCut.store.select(null));
+    await page.evaluate(() => window.__tmc().go("captions", { alone: true }));
+    await page.locator(".tm-screen-captions .s3 .csp").waitFor();
+    const it1 = (await project()).subtitles.items[1];
+    await page.evaluate((t) => window.chrisCut.seek(t), it1.start + 0.05);
+    await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(true);
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { selection: unknown }).selection)).toBeNull();
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(screen).toBe("editor");
+    expect(await content()).toBe(before);
     expect(errors).toEqual([]);
   });
 });

@@ -302,6 +302,34 @@ describe("script panel", () => {
     await expect.poll(async () => (await project()).subtitles.items.length).toBe(0);
   });
 
+  it("a correction draws only that word again (the others stay the same elements); the field has its own layout and widens a few letters at a time", async () => {
+    await page.evaluate(() => {
+      const w = [...document.querySelectorAll<HTMLElement>(".script-text .w")];
+      (window as unknown as { keep: HTMLElement[] }).keep = ["Olá", "hoje", "vamos", "um"].map((x) => w.find((e) => e.textContent === x)!);
+    });
+    await word("pessoal").dblclick();
+    await page.locator('[data-act="text-correct"]').click();
+    const input = page.locator(".script-edit");
+    await expect.poll(() => input.isVisible()).toBe(true);
+    // A key typed lays out only the field (not the whole text), and its width does not follow every letter.
+    expect(await input.evaluate((e) => getComputedStyle(e).contain)).toBe("strict");
+    const width = await input.evaluate((e) => (e as HTMLElement).style.width);
+    await input.press("End");
+    await page.keyboard.type("s");
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+    expect(await input.inputValue()).toBe("pessoals");
+    expect(await input.evaluate((e) => (e as HTMLElement).style.width)).toBe(width);
+    await input.fill("pessoas");
+    await input.press("Enter");
+    await expect.poll(() => page.locator(".script-text .w.edited").allTextContents()).toEqual(["pessoas"]);
+    expect(await page.evaluate(() => (window as unknown as { keep: HTMLElement[] }).keep.map((e) => e.isConnected))).toEqual([true, true, true, true]);
+    expect(await page.locator(".script-edit").count()).toBe(0);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => page.locator(".script-text .w.edited").count()).toBe(0);
+    expect(await played()).toEqual([...TEXTS, "um", "dois", "três"]);
+    expect(errors).toEqual([]);
+  });
+
   it("Enter starts a new caption phrase at the cursor (↵); a click on ↵ takes it away", async () => {
     await makeCaptions();
     await expect.poll(async () => (await project()).subtitles.items.length).toBeGreaterThan(0);
@@ -1054,6 +1082,56 @@ describe("P13c: the Pauses drag, the cursor in Clean, a stale highlights answer,
     await page.locator("[data-act=journey-back]").click();
     await expect.poll(tm).toBe("editor");
     expect(await content()).toBe(before);
+    await page.evaluate(() => window.chrisCut.store.flush());
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("Captions made right after transcribing a file from the editor (D2)", () => {
+  const history = () => page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
+
+  beforeAll(async () => {
+    // A project with captions nowhere yet, and a last look used (D2) in the settings the app reads when it starts.
+    const file = path.join(dir, "Novo.chris");
+    await writeFile(
+      file,
+      JSON.stringify({
+        format: { aspect: "16:9", width: 320, height: 180, fps: 30 },
+        assets: [{ id: "nova", type: "video", path: "media/fala.mp4" }],
+        tracks: [{ id: "v1" }],
+        clips: [{ id: "n1", asset: "nova", track: "v1", start: 0, in: 0, out: 9 }],
+      }),
+    );
+    const r = await fetch(srv.url + "/api/project/open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
+    expect(r.status).toBe(200);
+    const last = { ref: 180, style: { fontSize: 22, animation: "caixa", lines: "two", color: "#FFD400", wordsPerGroup: 12 } };
+    const s = await fetch(srv.url + "/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ captionStyleLast: last }) });
+    expect(s.status).toBe(200);
+    await page.reload();
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await openTextMode(page);
+  });
+
+  it("a file transcribed in place gets its captions in the last look used, look and captions in one undo step", async () => {
+    const before = await project();
+    expect(before.subtitles.items).toEqual([]);
+    expect(before.subtitles.style.animation).not.toBe("caixa");
+    const steps = await history();
+    // The transcript arrives (as when the job started from the file's place ends).
+    await writeFile(path.join(dir, CACHE_DIR, folderName("transcripts"), "nova.json"), JSON.stringify({ transcript: transcript("nova", TEXTS), analysis: null }));
+    await page.evaluate(() => {
+      const text = window.chrisCut.text as unknown as { autoCaption: Set<string>; onTranscript(id: string): void };
+      text.autoCaption.add("nova");
+      text.onTranscript("nova");
+    });
+    await expect.poll(async () => (await project()).subtitles.items.filter((it) => it.clip === "n1").length, { timeout: 15_000 }).toBeGreaterThan(0);
+    const after = await project();
+    expect(after.subtitles.style).toMatchObject({ fontSize: 22, animation: "caixa", lines: "two", color: "#FFD400" });
+    expect(after.subtitles.items.flatMap((it) => it.words!.map((w) => w.text))).toEqual(TEXTS);
+    expect(after.clips).toEqual(before.clips);
+    expect(await history()).toBe(steps + 1);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => JSON.stringify((await project()).subtitles)).toBe(JSON.stringify(before.subtitles));
     await page.evaluate(() => window.chrisCut.store.flush());
     expect(errors).toEqual([]);
   });
