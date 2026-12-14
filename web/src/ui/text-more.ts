@@ -238,9 +238,13 @@ export function stretchProject(p: Project, sources: Map<string, SourceInfo>, scr
 async function deriveProject(name: string, project: Project): Promise<{ file: string }> {
   const r = await fetch("/api/project/derive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, project }) });
   const data = (await r.json().catch(() => ({}))) as { file?: string; error?: string };
-  if (!r.ok || !data.file) throw new Error(data.error || `HTTP ${r.status}`);
+  // No message from the server (e.g. the route is missing): a localised reason, never "HTTP 404".
+  if (!r.ok || !data.file) throw new Error(data.error || t("textMore.writeFailed"));
   return { file: data.file };
 }
+
+/** Highlight jobs canceled while the request was still being prepared (saved edit, revision). */
+const canceledEarly = new Set<string>();
 
 // ------------------------------------------------------------ the panel
 
@@ -436,19 +440,36 @@ export class TextMore {
     for (const k of doc.tokens) if (!k.cut && k.kind !== "pause") speech += Math.max(0, k.end - k.start);
     Object.assign(s, { job, startedAt: Date.now(), usual: Math.max(20, 0.06 * speech), items: null, error: null });
     this.paintHighlights();
-    api.textAiHighlights({ count: 3, job }).then(
+    // 6.4: the request names the script revision it is about. The edit is saved first, so the
+    // server's script is this doc; the answer's indices are read against it (not against a doc
+    // edited meanwhile) and a highlight whose words are gone since is dropped.
+    let asked: ScriptDoc = doc;
+    const ask = async () => {
+      await ctx.store.flush().catch(() => {});
+      asked = ctx.doc();
+      const { revision } = await api.textAiRevision();
+      // Canceled before the request left: the server never saw this job id.
+      if (canceledEarly.delete(job)) throw Object.assign(new Error(""), { code: "canceled" });
+      const ans = await api.textAiHighlights({ revision, count: 3, job });
+      if (ans.revision !== revision) throw Object.assign(new Error(t("textAi.stale")), { code: "stale" });
+      return ans;
+    };
+    ask().then(
       (ans) => {
+        canceledEarly.delete(job);
         if (s.job !== job) return;
         s.job = null;
-        // Indices of the script the server read (buildScript with default options, as ctx.doc()).
-        const now = ctx.doc();
+        const now = new Map(ctx.doc().tokens.map((k) => [k.key, k]));
+        const alive = (key: string | undefined) => !!key && now.get(key)?.cut === false;
         s.items = ans.items
-          .filter((it) => now.tokens[it.from] && now.tokens[it.to])
-          .map((it) => ({ title: it.title, quote: it.quote, fromKey: now.tokens[it.from].key, toKey: now.tokens[it.to].key }));
+          .map((it) => ({ it, fromKey: asked.tokens[it.from]?.key, toKey: asked.tokens[it.to]?.key }))
+          .filter((x) => alive(x.fromKey) && alive(x.toKey))
+          .map(({ it, fromKey, toKey }) => ({ title: it.title, quote: it.quote, fromKey: fromKey!, toKey: toKey! }));
         if (topJobs.has(job)) topJobs.done(job);
         changed();
       },
       (e: unknown) => {
+        canceledEarly.delete(job);
         if (s.job !== job) return;
         s.job = null;
         const kind = textAiFailure(e);
@@ -468,6 +489,7 @@ export class TextMore {
     const s = this.state();
     const job = s.job;
     if (!job) return;
+    canceledEarly.add(job);
     void api.textAiCancel(job).catch(() => {});
   }
 

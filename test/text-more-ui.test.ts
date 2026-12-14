@@ -237,12 +237,13 @@ describe("Highlights (E3)", () => {
   it("shows skeleton cards while the AI looks, then the cards; New project writes the stretch only", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const asked: unknown[] = [];
+    const asked: { revision?: string; count?: number }[] = [];
     await page.route("**/api/text-ai/highlights", async (route) => {
-      asked.push(route.request().postDataJSON());
+      const body = route.request().postDataJSON() as { revision?: string };
+      asked.push(body);
       await gate;
       // Indices of the default script: Olá(0) pessoal(1) hoje(2) vamos(3).
-      await route.fulfill({ json: { job: "x", revision: "r", items: [{ title: "Abertura", from: 0, to: 3, quote: "Olá pessoal hoje vamos" }] } });
+      await route.fulfill({ json: { job: "x", revision: body.revision, items: [{ title: "Abertura", from: 0, to: 3, quote: "Olá pessoal hoje vamos" }] } });
     });
     const derived: { name: string; project: Project }[] = [];
     await page.route("**/api/project/derive", async (route) => {
@@ -256,7 +257,9 @@ describe("Highlights (E3)", () => {
     expect(await page.locator(".tmo-hl .ab-skel-card").count()).toBe(3);
     expect(await page.locator(".tmo-title").textContent()).toBe(tn("textMore.title", 3));
     await expect.poll(() => asked.length).toBe(1);
-    expect(asked[0]).toMatchObject({ count: 3 });
+    // 6.4: `{ revision, count: 3 }`, the revision of the script as the server has it.
+    const { revision } = await page.evaluate(() => fetch("/api/text-ai/revision").then((r) => r.json() as Promise<{ revision: string }>));
+    expect(asked[0]).toMatchObject({ count: 3, revision });
     release();
     await page.locator(".tmo-card").first().waitFor({ state: "visible" });
     expect(await page.locator(".tmo-card").count()).toBe(1);

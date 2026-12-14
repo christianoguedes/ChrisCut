@@ -41,6 +41,7 @@ export default {
   "textMore.openTip": { en: "Open the new project (this one is saved)", pt: "Abrir o novo projeto (este fica salvo)", es: "Abrir el proyecto nuevo (este queda guardado)", zh: "打开新项目（当前项目已保存）" },
   "textMore.created": { en: "“{name}” created next to this project", pt: "“{name}” criado ao lado deste projeto", es: "“{name}” creado junto a este proyecto", zh: "已在本项目旁创建“{name}”" },
   "textMore.createFailed": { en: "Could not create the project: {reason}", pt: "Não foi possível criar o projeto: {reason}", es: "No se pudo crear el proyecto: {reason}", zh: "无法创建项目：{reason}" },
+  "textMore.writeFailed": { en: "the app could not write the file", pt: "o app não conseguiu gravar o arquivo", es: "la app no pudo escribir el archivo", zh: "应用无法写入文件" },
   "textMore.job": { en: "Highlights", pt: "Destaques", es: "Destacados", zh: "精华" },
   "textMore.chipTitles": { en: "Suggest titles for the shorts", pt: "Sugira títulos para os curtos", es: "Sugiere títulos para los cortos", zh: "为短视频建议标题" },
   "textMore.chipOneMore": { en: "Find one more highlight", pt: "Ache mais um destaque", es: "Encuentra un destacado más", zh: "再找一个精华片段" },

@@ -158,7 +158,7 @@ export class TextScreen {
   /** Pending suggestions (E1.3, E1.5) on their tokens, and the list in reading order. */
   private sugs = new Map<string, SugMark>();
   private sugList: ReviewCut[] = [];
-  /** The suggestions this editor built (when no review of the journey holds them), with the person's choices. */
+  /** The local pause cut this editor built (when the journey left no review), with the person's choices. */
   private ownReview: ReviewCut[] | null = null;
   private dismissed = new Set<string>();
   private enabledBy = new Map<string, boolean>();
@@ -404,6 +404,8 @@ export class TextScreen {
     if (on === this.visible) return;
     this.visible = on;
     if (on) {
+      // Idempotent: if the shell (re)registered its editor screen after the first wrap, the next mount gets the toolbars.
+      this.registerScreen();
       if (this.env.assistantHost) this.env.assistant?.enter(this.env.assistantHost);
       this.restoreMemory ??= this.recall();
       void this.load();
@@ -1446,14 +1448,19 @@ export class TextScreen {
     const i = this.index.get(key);
     if (i === undefined) return null;
     const tokens = this.doc.tokens;
-    if (dir === "left") return tokens[Math.max(0, i - 1)].key;
-    if (dir === "right") return tokens[Math.min(tokens.length - 1, i + 1)].key;
+    if (dir === "left" || dir === "right") {
+      // The next token the view draws (Clean hides sound events and blanked words); none: stay.
+      const d = dir === "left" ? -1 : 1;
+      for (let j = i + d; j >= 0 && j < tokens.length; j += d) if (this.drawn(tokens[j])) return tokens[j].key;
+      return key;
+    }
     const from = this.els.get(key)?.getBoundingClientRect();
     if (!from) return null;
     const d = dir === "up" ? -1 : 1;
     let best: { key: string; dy: number; dx: number } | null = null;
     // Neighbours only: lines hold far fewer than this many words.
     for (let j = i + d, n = 0; j >= 0 && j < tokens.length && n < 400; j += d, n++) {
+      if (!this.drawn(tokens[j])) continue;
       const r = this.els.get(tokens[j].key)?.getBoundingClientRect();
       if (!r) continue;
       const dy = (r.top - from.top) * d;
@@ -1463,6 +1470,12 @@ export class TextScreen {
       if (!best || dy < best.dy - 2 || dx < best.dx) best = { key: tokens[j].key, dy, dx };
     }
     return best?.key ?? null;
+  }
+
+  /** Whether the current view draws this token (Clean hides sound events and blanked words with CSS). */
+  private drawn(k: ScriptToken): boolean {
+    if (this.view === "spoken" || k.kind === "pause") return true;
+    return k.kind !== "event" && !!k.text.trim();
   }
 
   private arrow(e: KeyboardEvent): void {
@@ -1483,7 +1496,7 @@ export class TextScreen {
       return;
     }
     const from = keys.length ? (dir === "left" || dir === "up" ? keys[0] : keys[keys.length - 1]) : this.caret;
-    const to = from ? (keys.length && (dir === "left" || dir === "right") ? from : this.stepFrom(from, dir)) : this.doc.tokens.find((k) => !k.cut)?.key;
+    const to = from ? (keys.length && (dir === "left" || dir === "right") ? from : this.stepFrom(from, dir)) : this.doc.tokens.find((k) => !k.cut && this.drawn(k))?.key;
     if (!to) return;
     this.selected.clear();
     this.caret = this.anchor = to;
@@ -1656,27 +1669,25 @@ export class TextScreen {
   // ------------------------------------------------------------ suggestions (E1.3, E1.5)
 
   /**
-   * The pending suggestions: the journey's review (what S2c did not apply) when there is
-   * one, else the proposals of the analysis and the pause cut, built here; only what
-   * still plays and was not dismissed.
+   * The pending suggestions: what the journey's review (S2c) left pending when there is one
+   * (the cuts it did not apply), else only the local pause cut (pauses at or over the
+   * threshold, no AI). The editor never proposes AI cuts by itself (spec rule 2, section 8)
+   * and never writes `journey.review`; only what still plays and was not dismissed.
    */
   private computeSugs(): void {
-    const j = this.ctx?.journey;
+    const review = this.ctx?.journey.review;
     let list: ReviewCut[];
-    if (j?.review && j.review !== this.ownReview) list = j.review;
+    if (review) list = review;
     else {
       let built: ReviewCut[] = [];
       try {
-        built = reviewCuts(this.doc, this.scripts, { level: "tight", pauseMin: this.pauseCut() }).filter((c) => c.confident);
+        // No transcripts given: only the pauses of the doc, never the analysis' cuts.
+        built = reviewCuts(this.doc, new Map(), { level: "light", pauseMin: this.pauseCut() }).filter((c) => c.kind === "pausa");
       } catch {
         built = [];
       }
-      for (const c of built) {
-        const on = this.enabledBy.get(c.id);
-        if (on !== undefined) c.enabled = on;
-      }
+      for (const c of built) c.enabled = this.enabledBy.get(c.id) ?? true;
       this.ownReview = built;
-      if (j) j.review = built;
       list = built;
     }
     const played = new Set(this.doc.tokens.filter((k) => !k.cut).map((k) => k.key));
