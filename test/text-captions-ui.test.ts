@@ -456,10 +456,14 @@ window.__capl = { CaptionLines, captionDraft, fullCaptions, keywordCaptions, med
     for (const f of out.outputFiles) if (!f.path.endsWith(".css")) await page.addScriptTag({ content: f.text });
     // The tab starts from the default style as the last look (D2): no write of an earlier test's look is still on its way.
     await lastLookSettled();
-    expect(await lastLook()).toEqual(await defaultLook());
-    await page.evaluate(async () => {
+    const def = await defaultLook();
+    expect(def).not.toBeNull();
+    expect(await lastLook()).toEqual(def);
+    await page.evaluate(async (def) => {
       const w = window as unknown as Record<string, unknown> & { __capl: Record<string, (...a: unknown[]) => unknown> & { CaptionLines: new (...a: unknown[]) => { toolbar(): HTMLElement; show(at?: unknown): void; hide(): void } } };
-      w.__capl.setCaptionDefaults(await (await fetch("/api/settings")).json());
+      // The settings as they are, with the default style as the last look: a write of the app's that
+      // lands after the check above (an earlier test's bigger font: one word per caption) cannot reach the tab.
+      w.__capl.setCaptionDefaults({ ...(await (await fetch("/api/settings")).json()), captionStyleLast: def });
       window.__tmc().register({
         id: "capl-test",
         mount(host: HTMLElement, ctx: unknown) {
@@ -472,7 +476,7 @@ window.__capl = { CaptionLines, captionDraft, fullCaptions, keywordCaptions, med
           return () => lines.hide();
         },
       });
-    });
+    }, def);
     await page.evaluate(() => window.__tmc().go("capl-test"));
     await page.locator("#capl-host .capl-bar").waitFor();
   });
@@ -481,7 +485,11 @@ window.__capl = { CaptionLines, captionDraft, fullCaptions, keywordCaptions, med
     expect((await project()).subtitles.items).toEqual([]);
     await btn("capl-make").click();
     await expect.poll(async () => (await project()).subtitles.items.length).toBeGreaterThan(2);
-    expect(new Set((await project()).subtitles.items.map((it) => it.clip))).toEqual(new Set(["c1", "c2"]));
+    const made = await project();
+    expect(new Set(made.subtitles.items.map((it) => it.clip))).toEqual(new Set(["c1", "c2"]));
+    // In the default look: several words per caption (the tests below type, split and join in them).
+    expect(made.subtitles.items[0].words!.length).toBeGreaterThanOrEqual(2);
+    expect(made.subtitles.items.flatMap((it) => it.words!.map((w) => w.text))).toEqual([...FALA, ...OUTRA]);
   });
 
   it("lists one row per caption as it will appear: time and text, in time order; the line row's buttons", async () => {
@@ -569,6 +577,8 @@ window.__capl = { CaptionLines, captionDraft, fullCaptions, keywordCaptions, med
     expect(after.clips).toEqual(before.clips);
     expect(after.subtitles.items.map((it) => [it.start, it.end, it.clip])).toEqual(before.subtitles.items.map((it) => [it.start, it.end, it.clip]));
     expect(after.assets.find((a) => a.id === "fala")!.transcriptEdits?.text).toEqual({ "0": "Oi" });
+    // The caption's text is its words, in the same edit.
+    expect(after.subtitles.items[0].text).toBe(after.subtitles.items[0].words!.map((w) => w.text).join(" "));
     expect(after.subtitles.items[0].text.startsWith("Oi ")).toBe(true);
     // The next row is selected; the corrected word has the dotted underline.
     await expect.poll(() => row(1).evaluate((e) => e.classList.contains("on"))).toBe(true);

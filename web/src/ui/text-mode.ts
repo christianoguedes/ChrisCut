@@ -191,6 +191,8 @@ class ScriptCache {
   readonly scripts: ScriptSources = new Map();
   private list = new Map<string, string>();
   private have = new Map<string, string>();
+  /** How many times each bundle changed on the server (a fetch already on its way may hold the older one). */
+  private gen = new Map<string, number>();
   private loading: Promise<void> | null = null;
   private dirty = true;
   constructor(private readonly changed: () => void) {}
@@ -201,6 +203,7 @@ class ScriptCache {
     this.dirty = true;
   }
   onTranscript(assetId: string): void {
+    this.gen.set(assetId, (this.gen.get(assetId) ?? 0) + 1);
     this.have.delete(assetId);
     if (!this.list.has(assetId)) this.list.set(assetId, "");
     this.dirty = true;
@@ -216,11 +219,14 @@ class ScriptCache {
     const want = [...this.list].filter(([id, at]) => this.have.get(id) !== at);
     this.loading = Promise.all(
       want.map(async ([id, at]) => {
+        const gen = this.gen.get(id) ?? 0;
         try {
           const b = await api.transcript(id);
           if (b) {
             this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
-            this.have.set(id, at);
+            // Changed again while this one was on its way (the AI pass stored its analysis right after the
+            // transcript): this answer may be the older bundle, so it is fetched again.
+            if ((this.gen.get(id) ?? 0) === gen) this.have.set(id, at);
           }
         } catch {
           /* shown as untranscribed */
