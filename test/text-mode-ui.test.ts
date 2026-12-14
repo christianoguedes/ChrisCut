@@ -638,4 +638,123 @@ describe("Text mode: the preview's own project and saves", () => {
     await closeTextMode(page);
     expect(errors).toEqual([]);
   });
+
+  it("S3 with a last look (D2) that has a position: a drag moves the caption, and Next creates the captions where the preview showed them", async () => {
+    const p0 = await project();
+    expect(p0.subtitles.items).toEqual([]);
+    // The person put captions high up in an earlier project (remembered as the last look), then
+    // this project went back to its own look under another name (a change of project is not remembered).
+    const LAST_Y = 110;
+    await page.evaluate((y) => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, subtitles: { ...s.project.subtitles, style: { ...s.project.subtitles.style, y } } });
+    }, LAST_Y);
+    const lastY = () => page.evaluate(async () => ((await (await fetch("/api/settings")).json()) as { captionStyleLast?: { place?: { y?: number } } }).captionStyleLast?.place?.y);
+    await expect.poll(lastY, { timeout: 10_000 }).toBe(LAST_Y);
+    await page.evaluate((p) => window.chrisCut.store.apply({ ...p, name: `${p.name ?? "Texto"} 2` }), p0);
+    await page.evaluate(() => (window.__tm() as unknown as { journeys: Map<string, unknown> }).journeys.clear());
+    expect((await project()).subtitles.style.y).toBe(p0.subtitles.style.y);
+
+    await openTextMode(page);
+    await page.evaluate(() => window.chrisCut.seek(1.2));
+    await page.evaluate(() => window.__tm().go("captions"));
+    expect(await page.evaluate(() => window.__tm().screen)).toBe("captions");
+    // The preview shows the captions in the last look: high up.
+    const sub = page.locator("#overlay .subtitle").filter({ visible: true }).first();
+    await expect.poll(() => page.locator("#overlay .subtitle").count(), { timeout: 15_000 }).toBeGreaterThan(0);
+    const stage = (await page.locator("#overlay").boundingBox())!;
+    await expect.poll(async () => ((await sub.boundingBox())!.y - stage.y) / stage.height, { timeout: 15_000 }).toBeLessThan(0.5);
+
+    // Drag it down a little: the real style moves (one undo step).
+    const depth = await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
+    const b = (await sub.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + 2, b.y + b.height / 2 + 30, { steps: 6 });
+    await page.mouse.up();
+    const dragged = (await project()).subtitles.style.y!;
+    expect(dragged).toBeGreaterThan(LAST_Y + 3);
+    expect((await project()).subtitles.items).toEqual([]);
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length)).toBe(depth + 1);
+    const b2 = (await sub.boundingBox())!;
+    expect(b2.y).toBeGreaterThan(b.y + 10);
+
+    // Next: the captions are created where the preview showed them (the dragged place, not the last look's).
+    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    const p = await project();
+    expect(p.subtitles.items.length).toBeGreaterThan(0);
+    expect(p.subtitles.style.y).toBe(dragged);
+    await saved();
+    expect((await onDisk()).subtitles?.style?.y).toBe(dragged);
+    await closeTextMode(page);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("Text mode from elsewhere: Open in Text and the desktop menu", () => {
+  const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project));
+
+  it("E4 'Open in Text' on a caption selected in Timeline mode opens the editor on its Captions tab, at that caption", async () => {
+    if ((await project()).subtitles.items.length < 2) {
+      await page.evaluate(() => {
+        const s = window.chrisCut.store;
+        const items = [0, 1, 2].map((i) => ({ start: 1 + i, end: 1.8 + i, text: `Legenda ${i + 1}` }));
+        s.apply({ ...s.project, subtitles: { ...s.project.subtitles, items } });
+      });
+    }
+    await closeTextMode(page);
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "subtitle", index: 1 }));
+    const open = page.locator("#inspector [data-act=open-in-text]");
+    await open.waitFor({ state: "visible" });
+    await open.click();
+    await page.locator("#textMode").waitFor({ state: "visible" });
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => page.locator(".capl-row[data-index=\"1\"]").evaluate((e) => e.classList.contains("on"))).toBe(true);
+    expect(await page.locator(".capl-row.on").count()).toBe(1);
+    await closeTextMode(page);
+    expect(errors).toEqual([]);
+  });
+
+  it("the desktop menu: Render and Export project leave Text mode first; Settings and About open over it", async () => {
+    const win = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    const winErrors: string[] = [];
+    win.on("pageerror", (e) => winErrors.push(e.message));
+    await win.addInitScript(() => {
+      localStorage.setItem("chrisCut.chatOpen", "0");
+      // The desktop app's bridge, with only what the menu needs: the app's menu calls the handler.
+      const w = window as unknown as { chrisDesktop: unknown; __menu?: (cmd: string) => void };
+      w.chrisDesktop = { onMenu: (fn: (cmd: string) => void) => (w.__menu = fn) };
+    });
+    try {
+      await win.goto(srv.url);
+      await win.waitForFunction(() => window.chrisCut?.state().clips > 0);
+      const menu = (cmd: string) => win.evaluate((c) => (window as unknown as { __menu: (cmd: string) => void }).__menu(c), cmd);
+      const textOpen = () => win.locator("#textMode").isVisible();
+
+      // Settings and About: dialogs over Text mode, which stays open.
+      for (const [cmd, sel] of [["settings", "dialog.settings"], ["about", "dialog.about"]]) {
+        await openTextMode(win);
+        await menu(cmd);
+        await win.locator(`${sel}[open]`).waitFor();
+        expect(await textOpen()).toBe(true);
+        await win.keyboard.press("Escape");
+        await win.locator(`${sel}[open]`).waitFor({ state: "detached" });
+        expect(await textOpen()).toBe(true);
+      }
+      // Render and Export project belong to the Timeline mode: Text mode closes first.
+      for (const [cmd, sel, close] of [["render", "dialog.renderizar", ".rd-cancel"], ["export-project", "dialog.exportar", "header button"]]) {
+        await openTextMode(win);
+        await menu(cmd);
+        await win.locator("#textMode").waitFor({ state: "hidden" });
+        await win.locator(`${sel}[open]`).waitFor();
+        await win.locator(`${sel} ${close}`).first().click();
+        await win.locator(`${sel}[open]`).waitFor({ state: "detached" });
+      }
+      expect(winErrors).toEqual([]);
+    } finally {
+      await win.close();
+    }
+  });
 });

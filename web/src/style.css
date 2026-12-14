@@ -1499,14 +1499,6 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .cap-bar .cs-mine { display: inline-flex; margin-left: auto; }
 .cap-pop { position: fixed; z-index: 40; width: 260px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 12px 32px #0008; display: flex; flex-direction: column; gap: 6px; }
 .script { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; outline: none; }
-.script-top { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.script-top .spacer { flex: 1; }
-.script-top .ib:disabled { opacity: .35; }
-.script-sug-btn { display: inline-flex; align-items: center; gap: 5px; background: #4a2f1f; color: #ffb98a; border-color: #6b3f22; }
-.script-sug-btn[hidden] { display: none; }
-.script-sug-btn .ii { display: inline-flex; color: #ffb070; }
-.script-pause-btn { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.script-pause-btn .ii { display: inline-flex; color: var(--muted); }
 .script-findbar { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
 .script-findbar[hidden], .script-replace[hidden] { display: none; }
 .script-findrow, .script-replace { display: flex; align-items: center; gap: 4px; }
@@ -1516,7 +1508,6 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 /* The selection's actions float over the text: they never push it. */
 .script-sel { position: absolute; z-index: 5; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px 6px 3px 10px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 8px 24px #0009; white-space: nowrap; }
 .script-sel[hidden] { display: none; }
-.script-n { color: var(--muted); font-size: 11px; margin-right: 6px; }
 .script-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 18px 56px; user-select: none; }
 .script-block { padding: 12px 0 4px; content-visibility: auto; contain-intrinsic-size: auto 240px; }
 .script-block + .script-block { border-top: 1px solid var(--line); margin-top: 8px; }
@@ -1565,7 +1556,6 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .script-todo .bar-bg { flex: 1; max-width: 220px; margin: 0; }
 .script-pct { font-variant-numeric: tabular-nums; }
 .script-error { color: #ff8a80; }
-.script-warn { display: inline-flex; align-items: center; gap: 5px; color: #e0b060; }
 .script-todo-go { display: inline-flex; align-items: center; gap: 5px; }
 .script-todo-go .ii { display: inline-flex; }
 .script-pop { position: fixed; z-index: 40; width: 240px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 12px 32px #0008; display: flex; flex-direction: column; gap: 8px; }
