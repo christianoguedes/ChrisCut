@@ -34,7 +34,7 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 
 - **🧠 Bring the assistant you like.** Claude Code, ChatGPT (Codex), Gemini or OpenCode, the official programs, running on your computer. Switch mid-conversation; the new one picks up where the other left off. They don't just answer: they **edit your timeline**, create animations, download assets, take screenshots to check their work and start renders. Every change shows up live and undoes with Ctrl+Z.
 - **🎬 The best animation engine for each job.** **HyperFrames** (HTML + GSAP: titles, lower thirds, web pages turned into video, animated subtitles) and **Remotion** (React: data-driven graphics, charts, parameterized templates). The assistants know which one fits each request, and **your explicit choice always wins**. More engines will join the same pattern, so you always get the best tool available.
-- **✂️ AI that does the boring part.** Transcribe online with ElevenLabs or offline on your computer with Whisper, and let the AI suggest the cuts (mistakes, repeated takes, hesitations, long pauses). The transcript becomes a document on the Text screen: accept the suggestions or delete words yourself, and the cuts land on the timeline live, with **word-by-word animated subtitles**.
+- **✂️ AI that does the boring part.** Transcribe online with ElevenLabs or offline on your computer with Whisper, and let the AI suggest the cuts (mistakes, repeated takes, hesitations, long pauses). **Text mode** walks you through it the first time (sources, how much to cut, captions) and is then a document of the whole edit: review the suggestions or delete words yourself, and the cuts land on the timeline live, with **word-by-word animated subtitles**. The AI never cuts without your review.
 - **🖐 And a real editor for you.** Premiere-style shortcuts, keyframes, dissolves, chroma key, multi-track audio with waveforms, a sequence editor that opens an animation from the inside, a code editor with live preview, and a GPU render in full quality.
 - **📄 One source of truth.** The whole edit is a plain JSON file, `<name>.chris`. You, the interface, the render and any AI agent read and write the same file. No lock-in, no hidden state.
 
@@ -59,8 +59,8 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 - **Agent Skills** for every vendor: the official HyperFrames and Remotion skills plus a ChrisCut skill per engine with this editor's particulars. An engine that isn't installed is invisible to the assistants.
 - **Memories**: a permanent one (your style, colors, way of editing) and one per project, editable in Settings.
 - Conversation history per project or across all projects, and **Continue with…** another assistant, with a summary of what was done.
-- **Transcription and automatic cuts** (ElevenLabs or local Whisper + the AI), suggested in the text and accepted with a click.
-- **Edit by text**: the Text screen shows the whole timeline as a document, next to the preview; delete, move, copy or restore words and the video follows live, and correct the captions' text without touching the cut.
+- **Transcription and automatic cuts** (ElevenLabs or local Whisper + the AI): five levels from Manual to Summary (fit a target length), always reviewed struck through before one click applies them.
+- **Edit by text**: Text mode, a full-screen workspace next to the timeline with the preview and the assistant at the side: a short guided journey the first time (Automatic or step by step), then the whole edit as a document; delete, move, copy or restore words and the video follows live, fix the captions' text without touching the cut, key-word captions, saved caption styles, highlights for shorts and captions exported translated.
 
 **Animation**
 - **HyperFrames** animations as blocks on the timeline, live in the preview without waiting for a render, with their own sound.

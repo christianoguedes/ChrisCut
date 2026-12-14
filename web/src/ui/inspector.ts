@@ -59,6 +59,8 @@ export interface InspectorEnv {
   message?(text: string): void;
   /** The preview's resolved timeline (automatic ducking reads it). */
   timelineNow?(): ResolvedTimeline | null;
+  /** "Open in Text" on a caption (E4): Text mode on the editor's Captions tab with that caption selected. Without it the button is not shown. */
+  openInText?(captionIndex: number): void;
 }
 
 export interface ScrubOptions {
@@ -1038,7 +1040,20 @@ export class Inspector {
       ),
     );
     return [
-      h("div", { class: "insp-head" }, h("div", { class: "title" }, t("inspector.caption", { n: index + 1 })), h("div", { class: "sub" }, it.clip ? t("inspector.linked") : t("inspector.unlinked"))),
+      h(
+        "div",
+        { class: "insp-head" },
+        h("div", { class: "title" }, t("inspector.caption", { n: index + 1 })),
+        h("div", { class: "sub" }, it.clip ? t("inspector.linked") : t("inspector.unlinked")),
+        this.env.openInText
+          ? h(
+              "button",
+              { class: "btn sm btn-ico", "data-act": "open-in-text", "data-tip": t("inspector.openInTextTip"), style: { alignSelf: "flex-start", marginTop: "6px" }, onclick: () => this.env.openInText?.(index) },
+              inlineIcon("caption", 14),
+              t("inspector.openInText"),
+            )
+          : null,
+      ),
       this.section(
         [t("captionStyle.text"), t("inspector.textHint")],
         ta,
