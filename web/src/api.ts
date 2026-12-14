@@ -10,6 +10,7 @@ import type {
   JobSummary,
   ProjectSnapshot,
   RecursoCategory,
+  ReframeModelStatus,
   RecursosState,
   ServerEvent,
   SettingsView,
@@ -104,7 +105,7 @@ export const api = {
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "animationPreview" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale" | "captionFont" | "captionStyle" | "transcribeEngine">> & { apiKey?: string | null }) =>
+  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "animationPreview" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale" | "captionFont" | "captionStyle" | "transcribeEngine" | "downloadReframeModel">> & { apiKey?: string | null }) =>
     req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
   /** Keeps the key of the ELEVENLABS_API_KEY variable. */
@@ -128,6 +129,11 @@ export const api = {
   whisperDownload: () => req<WhisperModelStatus>("POST", "/api/settings/whisper/download", {}),
   whisperCancel: () => req<WhisperModelStatus>("DELETE", "/api/settings/whisper/download"),
   whisperRemove: () => req<WhisperModelStatus>("DELETE", "/api/settings/whisper"),
+  /** The auto reframe model (the YOLOX person detector), downloaded on demand. */
+  reframeModel: () => req<ReframeModelStatus>("GET", "/api/settings/reframe-model"),
+  reframeModelDownload: () => req<ReframeModelStatus>("POST", "/api/settings/reframe-model/download", {}),
+  reframeModelCancel: () => req<ReframeModelStatus>("DELETE", "/api/settings/reframe-model/download"),
+  reframeModelRemove: () => req<ReframeModelStatus>("DELETE", "/api/settings/reframe-model"),
   analyzeTranscript: (assetId: string, instructions?: string) =>
     req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
   checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),

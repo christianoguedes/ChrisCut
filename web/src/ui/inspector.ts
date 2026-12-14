@@ -30,6 +30,8 @@ import { parseSrt, toSrt } from "../../../src/core/srt.js";
 import { coerceValue, type VariableDecl, type VariableValue } from "../../../src/core/hf-variables.js";
 import { CHROMA_PRESETS, CROP_PROPS, clipSpeed, frameSize, isAnimationAsset, MAX_SPEED, MIN_SPEED, speedApplies, resolveKeyColor, type Aspect, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import { canHaveBackdrop } from "../../../src/core/layout.js";
+import { applyReframe, reframeSettings, type ReframeFraming, type ReframeSettings, type ReframeTrack } from "../../../src/core/reframe.js";
+import { canReframeClip, openReframeDialog } from "./reframe-dialog.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
@@ -202,13 +204,65 @@ export function section(title: string | [string, string], ...children: (HTMLElem
 }
 
 
+/** Analyses (`/reframe/<name>.json`) fetched by the auto reframe section; a name never changes content. */
+const loadedTracks = new Map<string, ReframeTrack>();
+const pendingTracks = new Map<string, Promise<ReframeTrack>>();
+
+function fetchReframeTrack(url: string): Promise<ReframeTrack> {
+  let p = pendingTracks.get(url);
+  if (!p) {
+    p = fetch(url).then(async (r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const track = (await r.json()) as ReframeTrack;
+      loadedTracks.set(url, track);
+      return track;
+    });
+    pendingTracks.set(url, p);
+    p.catch(() => pendingTracks.delete(url));
+  }
+  return p;
+}
+
+/** The track if already here; else starts fetching it and calls `loaded` when it arrives. */
+function loadReframeTrack(url: string, loaded: () => void): ReframeTrack | undefined {
+  const tr = loadedTracks.get(url);
+  if (tr) return tr;
+  const first = !pendingTracks.has(url);
+  const p = fetchReframeTrack(url);
+  if (first) p.then(loaded, () => undefined);
+  return undefined;
+}
+
+async function reframeCall(method: string, url: string, body?: unknown): Promise<unknown> {
+  const r = await fetch(url, { method, headers: body !== undefined ? { "content-type": "application/json" } : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const data = (await r.json().catch(() => ({}))) as { error?: string };
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
 export class Inspector {
   private root = h("div", { class: "insp" });
   private lastKey = "";
   private textFocus: string | null = null;
 
+  /** A range input of the panel is held down (its live edits must not redraw the panel). */
+  private rangeHeld = false;
+
   constructor(host: HTMLElement, private readonly store: EditorStore, private readonly env: InspectorEnv) {
     host.appendChild(this.root);
+    this.root.addEventListener("pointerdown", (e) => {
+      if (!(e.target as HTMLElement).matches?.("input[type=range]")) return;
+      this.rangeHeld = true;
+      const up = () => {
+        window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", up, true);
+        this.rangeHeld = false;
+        // The value's "change" fires before this: draw what it left.
+        queueMicrotask(() => this.render());
+      };
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", up, true);
+    });
   }
 
   /** Re-renders unless the user is interacting with the inspector itself. */
@@ -220,6 +274,8 @@ export class Inspector {
     const focusedInside =
       !!a && this.root.contains(a) && a.matches("input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), textarea");
     if (!force && focusedInside && key === this.lastKey) return;
+    // A slider being dragged would be replaced under the pointer (and the drag lost): redraw on release.
+    if (!force && this.rangeHeld && key === this.lastKey) return;
     this.lastKey = key;
     const sel = this.store.selection;
     const p = this.store.project;
@@ -504,9 +560,10 @@ export class Inspector {
           );
 
     const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
+    const reframeSec = this.reframeSection(c);
 
     const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
-    return [header, timeSec, speedSec!, varsSec!, transformSec!, cropSec!, transitionSec!, cutoutSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
+    return [header, timeSec, speedSec!, varsSec!, reframeSec!, transformSec!, cropSec!, transitionSec!, cutoutSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
   }
 
   /**
@@ -884,6 +941,142 @@ export class Inspector {
       reset,
     );
     sec.classList.add("crop-sec");
+    return sec;
+  }
+
+  /**
+   * "Enquadramento automático" (auto reframe), above "Movimento": shown when
+   * the clip was reframed or an analysis runs or failed. The title carries
+   * the state (spinner with %, check with the number of keyframes, warning);
+   * "Seguir" shows who is followed (the chosen person's head from the frame
+   * picked in the dialog) with icon buttons: stop the analysis, choose
+   * another person (the dialog), remove. Smoothness and framing recompute the
+   * keyframes here, from the cached analysis (live while dragging, one undo
+   * step); without it (the clip changed) they analyse again.
+   */
+  private reframeSection(c: Clip): HTMLElement | null {
+    const status = this.store.snapshot.reframe?.[c.id];
+    if (!c.reframe && !status) return null;
+    if (!canReframeClip(this.store.project, this.store.media, c)) return null;
+    const s = reframeSettings(c.reframe);
+    const id = c.id;
+    const st = status?.state;
+    const track = status?.state === "ready" ? loadReframeTrack(status.track, () => this.render()) : undefined;
+    const clipNow = () => this.store.project.clips.find((x) => x.id === id);
+    const post = (settings: Partial<ReframeSettings>) =>
+      void reframeCall("POST", `/api/reframe/${encodeURIComponent(id)}`, settings).catch((e: Error) => this.env.message?.(e.message));
+    const cancel = () => void reframeCall("DELETE", `/api/reframe/${encodeURIComponent(id)}`).catch(() => undefined);
+    const dialog = () => {
+      const cl = clipNow();
+      openReframeDialog({ store: this.store, time: this.env.time, message: (m) => this.env.message?.(m) }, id, cl?.reframe ?? {});
+    };
+
+    // The state, at the right of the title.
+    let badge: HTMLElement | null = null;
+    if (status?.state === "working") {
+      const pct = Math.round(status.progress * 100);
+      badge = stateBadge("rf-state", "working", t("reframe.working", { pct }), `${pct}%`);
+    } else if (status?.state === "error") badge = stateBadge("rf-state", "error", t("reframe.failed", { message: status.error }));
+    else if (st === "ready") {
+      const times = new Set([...(c.keyframes?.x ?? []), ...(c.keyframes?.y ?? [])].map((k) => k.t));
+      badge = stateBadge("rf-state", "ready", tn("reframe.ready", times.size), String(times.size));
+    } else badge = stateBadge("rf-state", "error", t("reframe.stale"));
+
+    // Who is followed: the chosen person's head, cut from the frame they were picked on.
+    const lost = st === "ready" && track?.targetFound === false;
+    const target = c.reframe ? s.target : undefined;
+    const chip = h("span", { class: `rf-chip${lost ? " lost" : ""}`, "data-act": "reframe-who" });
+    const media = this.store.media[c.asset];
+    if (target && media?.width && media.height) {
+      const W = media.width;
+      const H = media.height;
+      const [x1, y1, x2] = target.box;
+      const side = Math.max(1, (x2 - x1) * W);
+      const k = 18 / side;
+      const face = h("i", { class: "rf-face" });
+      face.style.backgroundImage = `url("/api/reframe/${encodeURIComponent(id)}/frame?t=${target.t}")`;
+      face.style.backgroundSize = `${W * k}px ${H * k}px`;
+      face.style.backgroundPosition = `${-x1 * W * k}px ${-y1 * H * k}px`;
+      chip.append(face);
+    } else chip.append(h("i", { class: "rf-dot" }));
+    const who = !c.reframe && st !== "working" ? null : c.reframe && !s.target ? t("reframe.auto") : t("reframe.chosen");
+    chip.append(h("span", {}, who ?? "—"));
+    if (lost) {
+      chip.dataset.tip = t("reframe.targetLost");
+      chip.append(inlineIcon("warning", 12));
+    }
+    const act = (icon: string, tip: string, fn: () => void, name: string) => iconButton(icon, tip, fn, { cls: "sm flat", data: { act: name } });
+    const remove = () => {
+      cancel();
+      const cl = clipNow();
+      if (!cl?.reframe) return;
+      const kf = { ...cl.keyframes };
+      delete kf.x;
+      delete kf.y;
+      this.apply(updateClip(this.store.project, id, { reframe: undefined, keyframes: Object.keys(kf).length ? kf : undefined, transform: { x: undefined, y: undefined, scale: 1 } as never }));
+    };
+    const whoRow = this.prow(
+      t("reframe.follow"),
+      chip,
+      ...(st === "working"
+        ? [act("close", t("reframe.cancel"), cancel, "reframe-cancel")]
+        : [
+            st === "error" && c.reframe ? act("refresh", t("reframe.retry"), () => post(reframeSettings(clipNow()?.reframe)), "reframe-retry") : null,
+            act("target", t("reframe.change"), dialog, "reframe-change"),
+            act("trash", t("reframe.remove"), remove, "reframe-remove"),
+          ]),
+    );
+    const sec = this.section([t("reframe.title"), t("reframe.tip")], whoRow);
+    sec.classList.add("rf-sec");
+    sec.dataset.reframe = st ?? "stale";
+    if (badge) sec.querySelector("h3")!.append(badge);
+    if (st === "working" || !c.reframe) return sec;
+
+    // Smoothness and framing: recomputed from the cached analysis, else analysed again.
+    const change = (patch: Partial<ReframeSettings>, live: boolean) => {
+      const cl = clipNow();
+      if (!cl) return;
+      const next = { ...reframeSettings(cl.reframe), ...patch };
+      const snap = this.store.snapshot.reframe?.[id];
+      const tr = snap?.state === "ready" ? loadedTracks.get(snap.track) : undefined;
+      if (tr) {
+        const p = applyReframe(this.store.project, id, tr, next);
+        if (live) this.store.transient(p);
+        else if (this.store.dragging) this.store.commit();
+        else this.apply(p);
+        return;
+      }
+      if (live) return;
+      if (snap?.state === "ready")
+        void fetchReframeTrack(snap.track).then(
+          (t2) => clipNow() && this.apply(applyReframe(this.store.project, id, t2, next)),
+          () => post(next),
+        );
+      else post(next);
+    };
+    const pct = Math.round(s.smoothness * 100);
+    const range = h("input", { type: "range", min: "0", max: "100", step: "1", value: String(pct), "data-act": "reframe-smooth" });
+    const val = h("em", { class: "rf-val" }, `${pct}%`);
+    range.addEventListener("input", () => {
+      val.textContent = `${range.value}%`;
+      // Live only while dragged (the keyboard's steps arrive with their "change" at once).
+      if (this.rangeHeld) change({ smoothness: Number(range.value) / 100 }, true);
+    });
+    range.addEventListener("change", () => change({ smoothness: Number(range.value) / 100 }, false));
+    const smooth = h("label", { class: "f slider prow rf-smooth", "data-tip": t("reframe.smoothTip") }, h("span", {}, t("reframe.smoothness")), range, val);
+    const framings: [ReframeFraming, string, string][] = [
+      ["tight", t("reframe.tight"), t("reframe.tightTip")],
+      ["medium", t("reframe.medium"), t("reframe.mediumTip")],
+      ["wide", t("reframe.wide"), t("reframe.wideTip")],
+    ];
+    const seg = h(
+      "div",
+      { class: "seg rf-framing" },
+      ...framings.map(([f, label, tip]) =>
+        h("button", { class: s.framing === f ? "on" : "", "data-framing": f, "data-tip": tip, onclick: () => s.framing !== f && change({ framing: f }, false) }, label),
+      ),
+    );
+    sec.append(smooth, this.prow(t("reframe.framing"), seg));
     return sec;
   }
 

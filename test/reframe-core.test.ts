@@ -200,6 +200,16 @@ describe("tracking the subject", () => {
     });
   });
 
+  it("without a target, a more prominent person walking in mid-shot does not take the camera from the one in view", () => {
+    // A is there from the start (0.3) until 3.5 s; B, much bigger, walks in at 1.5 s and stays. One shot.
+    const fr = frames(0, 5, (t) => [...(t < 3.5 ? [person(0.3, 0.06, 0.5)] : []), ...(t >= 1.5 ? [person(0.75, 0.16, 0.85, 0.1)] : [])]);
+    const cx = centres(trackOf(fr));
+    fr.forEach((f, i) => expect(cx[i]).toBeCloseTo(f.t < 3.5 ? 0.3 : 0.75, 3));
+    // The same with a cut before B: the new shot opens on B (only A's shot keeps A).
+    const cut = centres(trackOf(fr, [1.5]));
+    fr.forEach((f, i) => expect(cut[i]).toBeCloseTo(f.t < 1.5 ? 0.3 : 0.75, 3));
+  });
+
   it("every track ends at a cut (a person at the same place is a new track)", () => {
     // Same box on both sides of the cut: before it the small target, after it the most prominent person.
     const fr = frames(0, 4, (t) => (t < 2 ? [person(0.3, 0.06, 0.5), person(0.7, 0.12, 0.7)] : [person(0.3, 0.06, 0.5), person(0.7, 0.12, 0.7)]));

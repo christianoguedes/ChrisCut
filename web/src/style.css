@@ -1772,3 +1772,27 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .rf-framing button.on { color: #fff; }
 .tl-reframe-bar { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent); border-radius: 0 2px 2px 0; z-index: 3; pointer-events: none; transition: width .3s; }
 /* ---------- end of auto reframe dialog ---------- */
+
+/* ---------- Auto reframe: the inspector's section, the Settings model row (web/src/ui/inspector.ts, reframe-model-panel.ts) ---------- */
+.insp section.rf-sec { box-shadow: inset 3px 0 0 var(--accent); }
+.rf-sec h3 { display: flex; align-items: center; }
+.rf-sec h3 .state-badge { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.rf-sec .rf-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 3px; border-radius: 999px; border: 1px solid var(--accent-line); background: var(--accent-bg); font-size: 12px; color: var(--text); white-space: nowrap; min-width: 0; overflow: hidden; }
+.rf-sec .rf-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.rf-sec .f.prow .vals { gap: 4px; }
+.rf-sec .f.prow .vals .ib.sm { margin-left: 0; }
+.rf-sec .f.prow .vals .ib.sm:first-of-type { margin-left: auto; }
+.rf-sec .rf-chip .rf-dot { width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); flex: none; }
+.rf-sec .rf-chip .rf-face { width: 18px; height: 18px; border-radius: 50%; flex: none; background-color: var(--panel-3); background-repeat: no-repeat; box-shadow: 0 0 0 1px var(--accent); }
+.rf-sec .rf-chip.lost { border-color: #8a6a2a; background: rgba(224, 176, 96, .1); cursor: help; }
+.rf-sec .rf-chip.lost .ii { color: #e0b060; margin: 0; }
+.f.slider.rf-smooth .rf-val { width: 34px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+.rfm-panel .set-row > span:first-child { white-space: nowrap; }
+/* the first-run setup's step 3 (web/src/onboarding.ts: localModels) */
+.ob-models h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); font-weight: 600; }
+.ob-model { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.ob-model input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
+.ob-model input:disabled { cursor: default; }
+.ob-model-name { flex: 1; display: inline-flex; align-items: center; }
+.ob-model-size { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* ---------- end of auto reframe inspector ---------- */

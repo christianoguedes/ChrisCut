@@ -95,11 +95,31 @@ export class Reframes {
   private working = new Map<string, Working>();
   private errors = new Map<string, string>();
   private generation = 0;
+  /** The project folder the states above belong to (clip ids repeat across projects). */
+  private dir: string | null = null;
 
   constructor(private readonly host: ReframeHost) {}
 
+  /**
+   * Another project was opened: its clips may have the same ids (c1, c2…), so
+   * the previous project's analyses are stopped and its states forgotten.
+   */
+  private checkProject(): void {
+    const dir = this.host.dir();
+    if (this.dir === dir) return;
+    if (this.dir !== null) {
+      for (const w of this.working.values()) this.host.jobs.cancel(w.job.id);
+      this.working.clear();
+      this.errors.clear();
+      this.ready.clear();
+      this.generation++;
+    }
+    this.dir = dir;
+  }
+
   /** Clip id → state, for the snapshot. */
   snapshot(): Record<string, ReframeStatus> {
+    this.checkProject();
     const out: Record<string, ReframeStatus> = {};
     for (const [id, track] of this.ready) out[id] = { state: "ready", track };
     for (const [id, error] of this.errors) out[id] = { state: "error", error };
@@ -146,6 +166,7 @@ export class Reframes {
 
   /** Brings the clips' states up to date (after every change of the project or its media). */
   async sync(): Promise<void> {
+    this.checkProject();
     const gen = ++this.generation;
     const dir = this.host.dir();
     const project = this.host.project();
@@ -171,6 +192,7 @@ export class Reframes {
    * `clip.reframe` = the settings.
    */
   start(clipId: string, body: unknown): Job {
+    this.checkProject();
     const { clip, info, range } = this.clipOf(clipId);
     const detector = this.detector();
     const settings = settingsOf(body);
@@ -229,6 +251,7 @@ export class Reframes {
 
   /** Cancels the clip's analysis and clears its error. */
   cancel(clipId: string): boolean {
+    this.checkProject();
     const had = this.cancelJob(clipId) || this.errors.delete(clipId);
     this.host.changed();
     return had;

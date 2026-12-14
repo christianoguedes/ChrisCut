@@ -13,9 +13,10 @@ import { desktop } from "./desktop.js";
 import { agentsPanel, type AgentsPanel } from "./ui/agents-panel.js";
 import { remotionPanel, type RemotionPanel } from "./ui/remotion-panel.js";
 import { h } from "./ui/dom.js";
-import { inlineIcon } from "./ui/icons.js";
-import { getLocale, LOCALES, t, tn } from "../../src/i18n/index.js";
+import { info, inlineIcon } from "./ui/icons.js";
+import { fmtNumber, getLocale, LOCALES, t, tn } from "../../src/i18n/index.js";
 import { secretField } from "./ui/secret-field.js";
+import { installTooltips } from "./ui/tooltip.js";
 
 type StepId = "welcome" | "assistentes" | "transcricao" | "desempenho" | "preferencias" | "animacoes" | "pronto";
 const STEPS: StepId[] = ["welcome", "assistentes", "transcricao", "desempenho", "preferencias", "animacoes", "pronto"];
@@ -98,6 +99,36 @@ function languagePicker(): HTMLElement {
 }
 
 const feature = (ico: string, title: string, text: string) => h("li", {}, h("span", {}, inlineIcon(ico, 19)), h("span", {}, h("b", {}, title), h("small", {}, text)));
+
+/**
+ * Step 3's "Local models": the auto reframe detector, checked by default. The
+ * choice is saved at once (`downloadReframeModel`); finishing the setup with
+ * it on starts the download (the server does it on `onboarded: true`).
+ */
+function localModels(): HTMLElement {
+  const box = h("input", { type: "checkbox", checked: settings.downloadReframeModel !== false, "data-act": "ob-reframe-model" });
+  box.onchange = () => void save({ downloadReframeModel: box.checked });
+  const side = h("span", { class: "ob-model-size" });
+  void api.reframeModel().then(
+    (m) => {
+      const size = `${fmtNumber(m.size / 1e6, { maximumFractionDigits: 0 })} MB`;
+      if (m.installed) {
+        // Already here (e.g. the setup opened again from Help): nothing to choose.
+        box.checked = true;
+        box.disabled = true;
+        const tip = t("reframe.stateInstalled", { size });
+        side.replaceChildren(h("span", { class: "state-badge ready", "data-tip": tip, "aria-label": tip }, inlineIcon("check", 13), h("small", {}, size)));
+      } else side.textContent = size;
+    },
+    () => undefined,
+  );
+  return h(
+    "div",
+    { class: "ob-box ob-models" },
+    h("h3", {}, t("reframe.localModels")),
+    h("label", { class: "ob-model" }, box, h("span", { class: "ob-model-name" }, t("reframe.title"), info(t("onboarding.reframeTip"))), side),
+  );
+}
 
 const VIEWS: Record<StepId, () => HTMLElement[]> = {
   welcome: () => {
@@ -287,6 +318,7 @@ const VIEWS: Record<StepId, () => HTMLElement[]> = {
       choices,
       found,
       h("div", { class: "ob-box" }, h("h3", {}, t("settings.proxy")), quality, h("p", { class: "ob-hint" }, t("onboarding.proxyHint"))),
+      localModels(),
     ];
   },
 
@@ -412,6 +444,8 @@ $("skip").onclick = () => {
 };
 
 async function start(): Promise<void> {
+  // The ⓘ and icon buttons explain themselves in tooltips (data-tip), as in the editor.
+  installTooltips();
   try {
     settings = await api.settings();
     // Look for assistants now, so the summary knows them even if the step is skipped.

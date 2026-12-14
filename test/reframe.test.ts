@@ -9,11 +9,11 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { probe } from "../src/core/probe.js";
-import { analysisSize, decodeYolox, nms, reframeFolder, type ReframeDetector } from "../src/core/reframe-analyze.js";
+import { analysisSize, analyzeClip, decodeYolox, nms, reframeFolder, type ReframeDetector } from "../src/core/reframe-analyze.js";
 import type { ReframeTrack } from "../src/core/reframe.js";
 import { t } from "../src/i18n/index.js";
 import type { Project } from "../src/schema/project.js";
@@ -154,6 +154,28 @@ describe("YOLOX output", () => {
     expect(analysisSize(1280, 720)).toMatchObject({ width: 640, height: 360 });
     expect(analysisSize(1080, 1920)).toMatchObject({ width: 360, height: 640 });
     expect(analysisSize(320, 180)).toMatchObject({ width: 640, height: 360 });
+  });
+});
+
+describe("shot cuts", () => {
+  it("are placed on the first frame of the new shot, not on the 10 fps analysis grid", async () => {
+    const d = await freshDir("reframe-cuts");
+    const video = path.join(d, "cut.mp4");
+    // 30 fps, blue then red from frame 62 (2.0667 s): the analysis sees it at 2.1 s.
+    await runFfmpeg([
+      "-f", "lavfi", "-i", "color=c=0x2050c0:s=320x180:r=30:d=3,drawbox=enable='gte(n,62)':x=0:y=0:w=iw:h=ih:color=0xd02020:t=fill",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", video,
+    ]);
+    const info = await probe(video);
+    const seen: number[] = [];
+    const { track } = await analyzeClip(d, info, { start: 0, end: 3 }, undefined, {
+      detector: async (_rgb, _w, _h, time) => {
+        seen.push(time);
+        return [];
+      },
+    });
+    expect(seen.length).toBe(30);
+    expect(track.cuts).toEqual([2.0667]);
   });
 });
 
@@ -336,6 +358,34 @@ describe("auto reframe on the server", () => {
     const s = await snap();
     expect(s.reframe?.c).toBeUndefined();
     expect(s.reframe?.c2).toBeUndefined();
+  });
+
+  it("opening another project stops this one's analyses and shows none of its states (clip ids repeat)", async () => {
+    // Another project with a clip of the same id ("c").
+    const other = path.join(dir, "other");
+    await mkdir(other, { recursive: true });
+    await copyFile(path.join(dir, "proj", "media", "walk.mp4"), path.join(other, "walk.mp4"));
+    const otherFile = path.join(other, "outro.chris");
+    await writeFile(
+      otherFile,
+      JSON.stringify({ format: { aspect: "9:16", width: 180, height: 320, fps: 30 }, assets: [{ id: "v", type: "video", path: "walk.mp4" }], tracks: [{ id: "v1" }], clips: [{ id: "c", asset: "v", track: "v1", start: 0, in: 0, out: 4 }] }),
+    );
+    mode = "slow";
+    try {
+      const r = await api<{ job: JobSummary }>("POST", "/api/reframe/c", {});
+      expect(r.status).toBe(202);
+      await reframeState("c", (v) => v?.state === "working");
+      expect((await api("POST", "/api/project/open", { file: otherFile })).status).toBe(200);
+      expect((await snap()).reframe?.c).toBeUndefined();
+      expect((await jobDone(r.json.job.id)).status).toBe("canceled");
+      expect((await snap()).reframe ?? {}).toEqual({});
+      // Nothing was written on either project.
+      expect((JSON.parse(await readFile(otherFile, "utf8")) as Project).clips[0].reframe).toBeUndefined();
+      expect((await onDisk()).clips.find((c) => c.id === "c")!.reframe).toBeUndefined();
+    } finally {
+      mode = "ok";
+      await api("POST", "/api/project/open", { file: projFile });
+    }
   });
 });
 

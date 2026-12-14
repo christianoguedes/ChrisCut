@@ -86,6 +86,8 @@ const REACQUIRE_S = 1.5;
 const TARGET_IOU = 0.1;
 /** The target's box is looked for this far from its time (s). */
 const TARGET_WINDOW_S = 0.6;
+/** Without a target, the camera opens a shot on someone seen within this long of its first person (s). */
+const OPENING_S = 0.5;
 
 interface DenseTrack {
   id: number;
@@ -228,6 +230,19 @@ function mostProminent(tracks: readonly DenseTrack[], shot: number, lo: number, 
   return best ?? bestShort;
 }
 
+/**
+ * Who the camera opens a shot on when it has no target there: the most
+ * prominent of the people seen in its first moments (OPENING_S). Someone who
+ * only walks in later, however prominent, would swing the camera mid-shot
+ * away from a person still in view.
+ */
+function openingSubject(tracks: readonly DenseTrack[], shot: number, lo: number, hi: number, fps: number): DenseTrack | undefined {
+  const inShot = tracks.filter((tr) => tr.shot === shot && tr.last >= lo && tr.first <= hi);
+  if (!inShot.length) return undefined;
+  const opening = Math.min(...inShot.map((tr) => Math.max(lo, tr.first))) + Math.max(1, Math.round(OPENING_S * fps));
+  return mostProminent(inShot.filter((tr) => tr.first <= opening), shot, lo, hi, fps);
+}
+
 /** Edge velocity (per frame) of a track at its end in direction `dir`. */
 function edgeVelocity(tr: DenseTrack, dir: 1 | -1): number[] {
   const e = dir > 0 ? tr.last : tr.first;
@@ -345,10 +360,10 @@ export function followSubject(frames: readonly ReframeFrame[], cuts: readonly nu
       follow(found.track, found.i - 1, -1, lo, hi);
       continue;
     }
-    const p = mostProminent(tracks, s, lo, hi, fps);
-    if (!p) continue;
-    follow(p, p.first, 1, lo, hi);
-    follow(p, p.first - 1, -1, lo, hi);
+    // No target here: the camera opens on someone already there and keeps them until they are lost
+    // (the frames before them hold their first position).
+    const p = openingSubject(tracks, s, lo, hi, fps);
+    if (p) follow(p, Math.max(lo, p.first), 1, lo, hi);
   }
 
   const samples = sorted.map((f, i): ReframeSample => {
@@ -468,6 +483,11 @@ export interface ReframeGeometry {
   v: [number, number];
 }
 
+/** One of the framings ("tight", "medium", "wide"); not a key Object.prototype brings ("constructor"…). */
+export function isFraming(v: unknown): v is ReframeFraming {
+  return typeof v === "string" && Object.prototype.hasOwnProperty.call(FRAMING_ZOOM, v);
+}
+
 /**
  * The picture's size for a framing and where the frame's centre may go on the
  * source (fractions) so the frame never shows past the source or its crop.
@@ -477,7 +497,7 @@ export function reframeGeometry(source: Size, frame: Size, framing: ReframeFrami
   const cover = placeClip(source, frame, { fit: "cover", scale: 1, rotation: 0, opacity: 1 });
   // What is left after the crop must still cover the frame.
   const base = Math.max(1, frame.width / (cover.width * (1 - c.left - c.right)), frame.height / (cover.height * (1 - c.top - c.bottom)));
-  const scale = base * (FRAMING_ZOOM[framing] ?? FRAMING_ZOOM.medium);
+  const scale = base * (isFraming(framing) ? FRAMING_ZOOM[framing] : FRAMING_ZOOM.medium);
   const width = cover.width * scale;
   const height = cover.height * scale;
   const halfU = frame.width / (2 * width);
@@ -643,7 +663,7 @@ export function reframeRange(clip: Clip, sourceDuration?: number): { start: numb
 export function reframeSettings(s: Partial<ReframeSettings> = {}): ReframeSettings {
   const out: ReframeSettings = {
     smoothness: Math.min(1, Math.max(0, Number.isFinite(s.smoothness) ? s.smoothness! : DEFAULT_SMOOTHNESS)),
-    framing: s.framing && s.framing in FRAMING_ZOOM ? s.framing : DEFAULT_FRAMING,
+    framing: isFraming(s.framing) ? s.framing : DEFAULT_FRAMING,
   };
   if (s.target) out.target = { t: s.target.t, box: clampBox(s.target.box) };
   return out;

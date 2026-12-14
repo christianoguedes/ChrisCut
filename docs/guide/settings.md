@@ -16,7 +16,7 @@ The ⚙ button at the top (or **File → Settings** in the app) keeps preference
 - **Resources folder** (transitions, logos, intros/outros, music).
 - **Preview quality:** 480p, 720p or 1080p. The light preview copies are remade at the new size.
 - **Animations in the preview:** *live while their video is prepared* (default) or *wait for the video* (slower computers: the animation shows once its video is ready). Either way, what is being prepared shows next to "Saved" (hover it for the list).
-- **Performance:** graphics card or processor.
+- **Performance:** graphics card or processor; and the **local models**: the **Auto reframe** model (YOLOX-s, about 36 MB: download with progress, pause and resume, remove; without it, the auto reframe window offers the download).
 
 They live in `%APPDATA%\ChrisCut\settings.json` (on the Mac, `~/Library/Application Support/ChrisCut/`); the key is in a separate file next to it (in the app, encrypted by Windows or the macOS Keychain), and the permanent memory in `memory.md` (named in the app's language: `memoria.md`…), in the same folder.
 

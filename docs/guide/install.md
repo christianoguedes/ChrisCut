@@ -8,7 +8,7 @@
 2. Run it. Windows may show "Windows protected your PC" (the installer isn't signed yet): click **More info** and then **Run anyway**.
 3. The installer has an options page with **Associate .chris files with ChrisCut** (checked by default): projects then open in the editor with a double-click and get the project icon. The app installs for your user only (no administrator needed), creates desktop and Start menu shortcuts, and brings ffmpeg. No Node or anything else needed. While it copies the files, the progress page plays short animations of what the editor does, in your system's language. Uninstalling removes the association.
 4. On the start screen: **New project** (a name, where to save it and the format — 9:16 for Reels/TikTok/Shorts/Stories, 4:5 for the Instagram and Facebook feed, 1:1, 16:9 for YouTube, or a custom width × height: a folder with the project's name is created there and becomes its place, with `<name>.chris` inside) or **Open project…** (a `.chris` file, or a `project.json` from older projects). Recent projects are listed with their format and when they last changed; hover one to show it in its folder or take it off the list (the files stay).
-5. The first time, the app opens the **first-run setup**: choose and download the chat's AI assistant (Claude, ChatGPT, Gemini or OpenCode), sign in with your account (or use an API key), and set up transcription, the graphics card and the resources folder. It comes back from **Help → First-run setup…**, and everything is also in **⚙ Settings**.
+5. The first time, the app opens the **first-run setup**: choose and download the chat's AI assistant (Claude, ChatGPT, Gemini or OpenCode), sign in with your account (or use an API key), and set up transcription, the graphics card (with the **Local models** box: the auto reframe model, about 36 MB, downloaded when the setup ends unless you untick it) and the resources folder. It comes back from **Help → First-run setup…**, and everything is also in **⚙ Settings**.
 
 Each new version (see [Versions](development.md#versions)) appears in Releases with the list of changes. To update, download and run the new installer: projects and settings stay.
 
@@ -24,7 +24,7 @@ For Macs with an Apple chip (M1 or newer). Intel Macs are not supported.
    ```
    After that it opens normally.
 4. The app brings ffmpeg (with subtitles, HDR→SDR and VP9 for animations). The AI assistants are not bundled: the first-run setup downloads the one you choose (or uses one already installed). No Homebrew, Node or anything else needed.
-5. The first time, the app opens the **first-run setup** (AI assistant, transcription, performance, folders); it comes back from **Help → First-run setup…**. `.chris` files open in the app with a double-click (the app registers for them when copied to Applications). An old `project.json`: right-click the file → **Open With** → ChrisCut.
+5. The first time, the app opens the **first-run setup** (AI assistant, transcription, performance with the optional ~36 MB auto reframe model, folders); it comes back from **Help → First-run setup…**. `.chris` files open in the app with a double-click (the app registers for them when copied to Applications). An old `project.json`: right-click the file → **Open With** → ChrisCut.
 
 To update, download the new `.dmg` and drag the app to Applications again (replace): projects and settings stay.
 

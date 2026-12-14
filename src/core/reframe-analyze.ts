@@ -32,7 +32,7 @@ import { contentKey, hashString } from "./content-key.js";
 import { ffmpegPath } from "./ffmpeg.js";
 import type { MediaInfo } from "./probe.js";
 import { CACHE_DIR } from "./proxy.js";
-import { ANALYSIS_FPS, clampBox, findCuts, followSubject, frameHistogram, iou, REFRAME_TRACK_VERSION, type ReframeFrame, type ReframeTarget, type ReframeTrack } from "./reframe.js";
+import { ANALYSIS_FPS, clampBox, findCuts, followSubject, frameHistogram, histogramDistance, iou, REFRAME_TRACK_VERSION, type ReframeFrame, type ReframeTarget, type ReframeTrack } from "./reframe.js";
 import { t } from "../i18n/index.js";
 
 /** Changes when the detector or the way frames are read changes (older tracks are then made again). */
@@ -360,6 +360,56 @@ export async function detectFrame(info: MediaInfo, time: number, opts: ReframeDe
   };
 }
 
+/**
+ * The frames at `rate` from the seek point, picked as the preview and the
+ * render pick them (the last frame at or before each time), so the frame
+ * analysed at t is the one shown at t. Frame k is at seek point + k / rate
+ * (`start_time=0`: the first one even when the seek lands between frames).
+ */
+function frameGrid(rate: number): string {
+  return `setpts=PTS-0.0005/TB,fps=${rate}:round=up:start_time=0`;
+}
+
+/**
+ * The time of the first frame of a new shot, found between two analysed
+ * frames (`before` shows the old shot, `cut` the new one): the frames in
+ * between are read at the source's own rate, tiny, and the cut is the biggest
+ * change of colours. A camera jump placed there lands on the very frame the
+ * picture changes. On any failure, `cut` as it was.
+ */
+async function refineCut(info: MediaInfo, before: number, cut: number, signal?: AbortSignal): Promise<number> {
+  const rate = info.fps;
+  if (!(rate > 0) || cut - before <= 1.5 / rate) return cut;
+  const W = 64;
+  const H = 36;
+  const count = Math.round((cut - before) * rate) + 1;
+  try {
+    const dec = ffmpegProcess(
+      ["-ss", String(before), "-t", String(cut - before + 2 / rate), "-i", info.path, "-an", "-sn", "-vf", `${colourFilters(info)}${frameGrid(rate)},scale=${W}:${H}:flags=area,format=rgb24`, "-frames:v", String(count), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+      signal,
+    );
+    const hists: Float64Array[] = [];
+    for await (const fr of frames(dec.child.stdout, W * H * 3)) hists.push(frameHistogram(new Uint8Array(fr.buffer, fr.byteOffset, fr.length), W, H));
+    await dec.done;
+    if (hists.length < 2) return cut;
+    let best = 1;
+    let most = -1;
+    for (let j = 1; j < hists.length; j++) {
+      const d = histogramDistance(hists[j - 1], hists[j]);
+      if (d > most) {
+        most = d;
+        best = j;
+      }
+    }
+    // Frame `best` is the last one at or before before + best / rate: the source frame's own time.
+    const at = Math.floor((before + best / rate) * rate + 1e-3) / rate;
+    return Math.min(cut, Math.max(before + 1e-4, Math.round(at * 10000) / 10000));
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return cut;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The whole range (the job)
 
@@ -404,7 +454,7 @@ export async function analyzeClip(
   p(0);
 
   const dec = ffmpegProcess(
-    ["-ss", String(start), "-t", String(len), "-i", info.path, "-an", "-sn", "-vf", `${colourFilters(info)}fps=${rate},scale=${s.width}:${s.height}:flags=bilinear,format=rgb24`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+    ["-ss", String(start), "-t", String(len), "-i", info.path, "-an", "-sn", "-vf", `${colourFilters(info)}${frameGrid(rate)},scale=${s.width}:${s.height}:flags=bilinear,format=rgb24`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
     opts.signal,
   );
   const found: ReframeFrame[] = [];
@@ -425,7 +475,14 @@ export async function analyzeClip(
   opts.signal?.throwIfAborted();
   if (!count) throw new Error(t("reframe.noFrames"));
 
-  const cuts = findCuts(times, hists);
+  // Found between two analysed frames (0.1 s apart): moved to the first frame of the new shot.
+  const cuts: number[] = [];
+  for (const cut of findCuts(times, hists)) {
+    opts.signal?.throwIfAborted();
+    const i = times.indexOf(cut);
+    cuts.push(i > 0 ? await refineCut(info, times[i - 1], cut, opts.signal) : cut);
+  }
+  opts.signal?.throwIfAborted();
   const follow = followSubject(found, cuts, target, { fps: rate });
   const track: ReframeTrack = {
     version: REFRAME_TRACK_VERSION,
