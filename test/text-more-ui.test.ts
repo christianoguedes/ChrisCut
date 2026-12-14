@@ -2,18 +2,19 @@
  * The editor's More actions (E3): ten items in four groups, each opening its step
  * alone (or acting in place: Hide the jumps, Export subtitles), and Highlights
  * (skeleton cards while the AI looks, then cards; New project writes a project of
- * the stretch only). The AI and the derive route are mocked in the page: nothing
- * real is called. Also the contextual offers of E1.4.
+ * the stretch only). The AI is mocked in the page: nothing real is called. New
+ * project goes through the real server route (POST /api/project/derive) and the
+ * file it writes is read back. Also the contextual offers of E1.4.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Page, type Request } from "playwright";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { folderName } from "../src/core/folder-names.js";
 import { CACHE_DIR } from "../src/core/proxy.js";
 import type { Transcript } from "../src/core/transcript.js";
-import type { Project } from "../src/schema/project.js";
+import { parseProject, type Project } from "../src/schema/project.js";
 import { t, tn } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { freshDir, openTextMode } from "./helpers.js";
@@ -245,11 +246,12 @@ describe("Highlights (E3)", () => {
       // Indices of the default script: Olá(0) pessoal(1) hoje(2) vamos(3).
       await route.fulfill({ json: { job: "x", revision: body.revision, items: [{ title: "Abertura", from: 0, to: 3, quote: "Olá pessoal hoje vamos" }] } });
     });
+    // What the page sends to the real derive route (the request is not touched).
     const derived: { name: string; project: Project }[] = [];
-    await page.route("**/api/project/derive", async (route) => {
-      derived.push(route.request().postDataJSON());
-      await route.fulfill({ json: { file: path.join(dir, "Abertura.chris") } });
-    });
+    const onRequest = (r: Request) => {
+      if (r.url().endsWith("/api/project/derive") && r.method() === "POST") derived.push(r.postDataJSON());
+    };
+    page.on("request", onRequest);
     // After the failure, opening Highlights asks again.
     await openMore();
     await page.locator('.tmo-item[data-act="more-highlights"]').click();
@@ -286,6 +288,13 @@ describe("Highlights (E3)", () => {
     expect(speech[0].in).toBeLessThan(0.5);
     expect(p.clips.every((c) => c.start >= 0)).toBe(true);
     await expect.poll(() => page.locator('.tmo-card [data-act="hl-open"]').count()).toBe(1);
+    page.off("request", onRequest);
+    // The server wrote the stretch as a project file next to this one, valid, and did not open it.
+    const onDisk = parseProject(JSON.parse(await readFile(path.join(dir, "Abertura.chris"), "utf8")));
+    expect(onDisk.name).toBe("Abertura");
+    expect(onDisk.clips).toEqual(parseProject(p).clips);
+    expect(onDisk.assets.find((a) => a.id === "fala")?.path).toBe("media/fala.mp4");
+    expect(path.basename(await page.evaluate(() => fetch("/api/project").then((r) => r.json() as Promise<{ file: string }>).then((s) => s.file)))).toBe("Mais.chris");
     expect(await page.locator("#message .message-text").textContent()).toBe(t("textMore.created", { name: "Abertura" }));
     // The project here did not change.
     expect((await project()).clips.find((c) => c.id === "c1")).toMatchObject({ start: 0, in: 0, out: 10 });
@@ -300,7 +309,6 @@ describe("Highlights (E3)", () => {
     expect(asked).toHaveLength(1);
     await page.locator('[data-act="more-back"]').click();
     await page.unroute("**/api/text-ai/highlights");
-    await page.unroute("**/api/project/derive");
     expect(errors).toEqual([]);
   });
 });

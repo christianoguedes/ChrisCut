@@ -12,13 +12,14 @@
  * Translated captions (docs/TEXT-JOURNEY.md, 6.4): when the Text screen's
  * Captions tab chose languages ("Also export in English", `exportLanguages` in
  * `textPrefs()`), a finished render of the video (not a draft) also writes one
- * `<video name>.<lang>.srt` per language, translated by the AI
- * (`POST /api/text-ai/translate`), row by row with a Cancel. The project's
- * captions never change. A render of the marked part gets the cues of that part,
- * moved to its start.
+ * `<video name>.<lang>.srt` per language next to the video (9.3 X18), translated
+ * by the AI (`POST /api/text-ai/translate`) and written by the server
+ * (`POST /api/jobs/:id/srt`), row by row with a Cancel. Only when the render has
+ * no output path is the file downloaded instead. The project's captions never
+ * change. A render of the marked part gets the cues of that part, moved to its start.
  */
 import type { JobSummary, RenderDefaults, RenderPerformance } from "../../../src/server/types.js";
-import { api } from "../api.js";
+import { api, type ApiFailure } from "../api.js";
 import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
 import { pickFolder } from "./filebrowser.js";
@@ -131,11 +132,33 @@ export function srtForRange(srt: string, range?: { start: number; end: number })
   return toSrt(items);
 }
 
-/** Saves a text file through the browser (a download; the desktop app asks where). */
-function saveText(name: string, text: string): void {
+/** Downloads a text file through the browser (the desktop app asks where). */
+function downloadText(name: string, text: string): void {
   const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "application/x-subrip" })), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/**
+ * Saves one translated SRT of a finished render: next to its video, through the
+ * server (9.3 X18), which names it `<video>.<language>.srt`. Only when there is no
+ * output path (no video file to sit next to) is it downloaded. Answers the path
+ * written, or the file name downloaded.
+ */
+async function saveText(jobId: string, output: string, language: string, text: string): Promise<string> {
+  const name = `${videoBaseName(output || "captions")}.${language}.srt`;
+  if (!output || !jobId) {
+    downloadText(name, text);
+    return name;
+  }
+  try {
+    return (await api.renderSrt(jobId, { language, srt: text })).file;
+  } catch (e) {
+    // 404: the server knows no video for this render (it is gone): the fallback.
+    if ((e as ApiFailure).status !== 404) throw e;
+    downloadText(name, text);
+    return name;
+  }
 }
 
 /** The part to render for these marks (undefined: everything). */
@@ -303,7 +326,7 @@ export class RenderDialog {
         h("div", { class: "set-field" }, open, where),
         ...(r.warnings ?? []).map((w) => h("p", { class: "tr-warn" }, inlineIcon("warning", 13), w)),
       );
-      if (!this.asked.draft) void this.writeTranslations(r.output, this.asked.range);
+      if (!this.asked.draft) void this.writeTranslations(job.id, r.output, this.asked.range);
     } else {
       this.jobId = "";
       this.go.disabled = false;
@@ -441,7 +464,7 @@ export class RenderDialog {
    * After the video: one translated .srt per export language, row by row (pattern 4:
    * a spinner per language until its file is written, "1 of 2" and Cancel on top).
    */
-  private async writeTranslations(output: string, range?: { start: number; end: number }): Promise<void> {
+  private async writeTranslations(jobId: string, output: string, range?: { start: number; end: number }): Promise<void> {
     const langs = exportLanguages();
     if (!langs.length) return;
     try {
@@ -449,7 +472,6 @@ export class RenderDialog {
     } catch {
       return;
     }
-    const base = videoBaseName(output);
     let canceled = false;
     let job = "";
     const head = rowsHeader({
@@ -475,9 +497,18 @@ export class RenderDialog {
         job = `export-${lang.replace(/[^\w-]/g, "")}-${Date.now().toString(36)}`;
         try {
           const r = await api.textAiTranslate({ language: lang, job });
-          const file = `${base}.${r.language}.srt`;
-          saveText(file, srtForRange(r.srt, range));
-          busy.done(h("span", { class: "rd-tr-done" }, inlineIcon("check", 14), h("span", { style: { margin: "0 8px 0 6px" } }, languageName(lang)), h("span", { class: "hint rd-tr-file" }, file)));
+          if (canceled) throw new Error(t("render.translateCanceled"));
+          const file = await saveText(jobId, output, r.language, srtForRange(r.srt, range));
+          const name = file.split(/[\\/]/).pop() ?? file;
+          busy.done(
+            h(
+              "span",
+              { class: "rd-tr-done" },
+              inlineIcon("check", 14),
+              h("span", { style: { margin: "0 8px 0 6px" } }, languageName(lang)),
+              h("span", { class: "hint rd-tr-file", title: file }, name),
+            ),
+          );
         } catch (e) {
           fail(canceled ? t("render.translateCanceled") : (e as Error).message);
         }

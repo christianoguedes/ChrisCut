@@ -1,5 +1,6 @@
 /** Talks to the local server (HTTP + WebSocket). */
-import type { ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
+import type { Project, ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
+import type { CaptionPreset, SavedCaptionStyle } from "../../src/core/captions.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -146,6 +147,34 @@ export function textAiFailure(e: unknown): TextAiFailureKind {
   return f?.status === 502 ? "ai" : "other";
 }
 
+/**
+ * What `PUT /api/settings` takes. The caption looks may be sent as the
+ * `CaptionPreset`s the interface works with (src/core/captions.ts).
+ */
+export type SettingsPatch = Partial<
+  Pick<
+    SettingsView,
+    | "model"
+    | "effort"
+    | "recursosDir"
+    | "proxySize"
+    | "animationPreview"
+    | "agentAuth"
+    | "acceleration"
+    | "agent"
+    | "onboarded"
+    | "locale"
+    | "captionFont"
+    | "captionStyleDefault"
+    | "transcribeEngine"
+  >
+> & {
+  apiKey?: string | null;
+  captionStyle?: SettingsView["captionStyle"] | CaptionPreset;
+  captionStyles?: NonNullable<SettingsView["captionStyles"]> | SavedCaptionStyle[];
+  captionStyleLast?: SettingsView["captionStyleLast"] | CaptionPreset;
+};
+
 export const api = {
   project: () => req<ProjectSnapshot & { fonts: string[] }>("GET", "/api/project"),
   /** `base`: content key of the version this edit started from (see core/content-key.ts). */
@@ -179,6 +208,10 @@ export const api = {
   catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
   catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
   openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
+  /** Writes `project` as a new project file next to the open one ("<name>.chris", " 2"… when taken); does not open it. */
+  deriveProject: (name: string, project: Project | ProjectInput) => req<{ file: string }>("POST", "/api/project/derive", { name, project }),
+  /** Writes "<video>.<language>.srt" next to the video of a finished render (not a draft); answers the file written. */
+  renderSrt: (jobId: string, b: { language: string; srt: string }) => req<{ file: string }>("POST", `/api/jobs/${encodeURIComponent(jobId)}/srt`, b),
   /** Writes a custom caption animation's file into the project; the value for subtitles.style.custom comes back. */
   writeCaptionAnimation: (b: { name: string; code?: string; colors?: Record<string, { label: string; value: string }>; letters?: boolean }) =>
     req<{ custom: NonNullable<SubtitleStyle["custom"]> }>("POST", "/api/caption-animation", b),
@@ -186,30 +219,7 @@ export const api = {
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (
-    patch: Partial<
-      Pick<
-        SettingsView,
-        | "model"
-        | "effort"
-        | "recursosDir"
-        | "proxySize"
-        | "animationPreview"
-        | "agentAuth"
-        | "acceleration"
-        | "agent"
-        | "onboarded"
-        | "locale"
-        | "captionFont"
-        | "captionStyle"
-        | "captionStyles"
-        | "captionStyleDefault"
-        | "captionStyleLast"
-        | "transcribeEngine"
-      >
-    > & { apiKey?: string | null },
-  ) =>
-    req<SettingsView>("PUT", "/api/settings", patch),
+  saveSettings: (patch: SettingsPatch) => req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
   /** Keeps the key of the ELEVENLABS_API_KEY variable. */
   addElevenLabsEnvKey: () => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { fromEnv: true }),

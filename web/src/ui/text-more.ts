@@ -231,16 +231,18 @@ export function stretchProject(p: Project, sources: Map<string, SourceInfo>, scr
   return q;
 }
 
-/**
- * Writes a project file next to this one. The server route is not there yet (see the
- * P11 hand-off note): POST /api/project/derive { name, project } → { file }.
- */
+/** Writes a project file next to this one (POST /api/project/derive { name, project } → { file }; it is not opened). */
 async function deriveProject(name: string, project: Project): Promise<{ file: string }> {
-  const r = await fetch("/api/project/derive", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, project }) });
-  const data = (await r.json().catch(() => ({}))) as { file?: string; error?: string };
-  // No message from the server (e.g. the route is missing): a localised reason, never "HTTP 404".
-  if (!r.ok || !data.file) throw new Error(data.error || t("textMore.writeFailed"));
-  return { file: data.file };
+  let file: string | undefined;
+  try {
+    ({ file } = await api.deriveProject(name, project));
+  } catch (e) {
+    // The server's reason is already in the interface's language; without one, a localised reason, never "HTTP 500".
+    const msg = (e as Error).message;
+    throw new Error(msg && !/^HTTP \d+$/.test(msg) ? msg : t("textMore.writeFailed"));
+  }
+  if (!file) throw new Error(t("textMore.writeFailed"));
+  return { file };
 }
 
 /** Highlight jobs canceled while the request was still being prepared (saved edit, revision). */
