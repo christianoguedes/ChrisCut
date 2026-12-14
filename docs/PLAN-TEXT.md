@@ -347,7 +347,7 @@ A caption item holds one text today. Two ways:
 1. **Export only** (no format change): translate at export time into an extra `.srt` per language, and optionally render one video per language. Nothing to edit in the app.
 2. **In the project** (format change: bump `DOC_VERSION`, add-only): each caption item gains optional texts per language and the project a list of languages; the Captions tab gets a language switch, the preview and the render show the chosen one, the person can fix a translation by hand.
 
-Proposed: start with 1, do 2 if editing translations in the app turns out to be needed.
+**Decided by the user: 1, export only.**
 
 ## 9. Work packages
 
@@ -382,8 +382,7 @@ Answered by the user:
 
 6. **Extras accepted**: pick the take, disguise the jumps, outline, pick passages of a file, highlights, translated captions (plus maximum length, summary and key-word captions from answer 3). Not doing: glossary, "cover this with…", speakers.
 7. **The offer must not be long or tiring**: grouped, with visual marks (section 8).
-
-Still open: translated captions as export only or stored in the project (section 8.4).
+8. **Translated captions**: export only (section 8.4).
 
 ## Sources
 
