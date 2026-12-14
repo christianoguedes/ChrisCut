@@ -303,6 +303,77 @@ describe("preview matches the render: clip speed", () => {
   });
 });
 
+describe("preview matches the render: a piece cut by text", () => {
+  let cdir: string;
+  let csrv: RunningServer;
+  let cpage: Page;
+  let crender: string;
+  const cerrors: string[] = [];
+
+  beforeAll(async () => {
+    cdir = await freshDir("preview-cut");
+    // 30 fps: frames 0-31 red, frame 32 (1.0667 s) blue, then green.
+    await runFfmpeg([
+      "-f", "lavfi", "-i", "color=red:s=1080x1920:r=30:d=2", "-f", "lavfi", "-i", "color=blue:s=1080x1920:r=30:d=1", "-f", "lavfi", "-i", "color=0x00ff00:s=1080x1920:r=30:d=1",
+      "-filter_complex", "[0:v]trim=end_frame=32[r];[1:v]trim=end_frame=1[b];[r][b][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path.join(cdir, "rgb.mp4"),
+    ]);
+    const file = path.join(cdir, "Corte.chris");
+    // Pieces cut by text: one starts in the middle of frame 32 (1.08 s, as after a passage or a clip whose
+    // `in` is not on a frame), one on frame 32 with its `in` rounded to 1e-6 a hair after it (32/30 → 1.066667).
+    // At their first instant the preview shows the frame under `in`: blue.
+    await writeFile(
+      file,
+      JSON.stringify({
+        format: { aspect: "9:16", fps: 30 },
+        assets: [{ id: "v", type: "video", path: "rgb.mp4" }],
+        tracks: [{ id: "v1" }],
+        clips: [
+          { id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 0.5 },
+          { id: "c1_1", asset: "v", track: "v1", start: 0.5, in: 1.08, out: 1.48 },
+          { id: "c1_2", asset: "v", track: "v1", start: 0.9, in: 1.066667, out: 2 },
+        ],
+        render: { output: "out/corte.mp4" },
+      }),
+    );
+    crender = (await render(await loadProject(file))).output;
+    csrv = await startServer({ projectFile: file, port: 0, log: false });
+    for (;;) {
+      const jobs = (await (await fetch(csrv.url + "/api/jobs")).json()) as { status: string }[];
+      if (jobs.every((j) => j.status === "done")) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    cpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    cpage.on("pageerror", (e) => cerrors.push(e.message));
+    await cpage.goto(csrv.url);
+    await cpage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  }, 240_000);
+
+  afterAll(async () => {
+    await cpage?.close();
+    await csrv?.close();
+  });
+
+  it("the first frame after the cut is the same frame in both (the render does not skip it)", async () => {
+    // Each piece's first frame is file frame 32 (blue); one frame later, green.
+    for (const t of [0.5, 0.9]) {
+      expect(near(await pixelAt(crender, t, 540, 960), [0, 0, 255]), `render at ${t}`).toBe(true);
+      expect(near(await pixelAt(crender, t + 1 / 30, 540, 960), [0, 255, 0]), `render at ${t} + 1 frame`).toBe(true);
+    }
+    for (const t of [0.4, 0.5, 0.9, 1.0]) {
+      await cpage.evaluate((t) => window.chrisCut.seek(t), t);
+      await cpage.evaluate(() => window.chrisCut.engine.ready());
+      const r = await comparePreview(cpage, crender, t, path.join(cdir, `preview-cut-${t}.png`));
+      console.log(`cut t=${t}: mean diff ${r.mean.toFixed(2)}, pixels off ${(r.bad * 100).toFixed(2)}%`);
+      expect(r.mean).toBeLessThan(6);
+      expect(r.bad).toBeLessThan(0.04);
+    }
+  });
+
+  it("no errors in the page", () => {
+    expect(cerrors).toEqual([]);
+  });
+});
+
 /** A white box crossing the frame at constant speed for 2 s. */
 const CRUZA = `<!doctype html><html><head><meta charset="UTF-8"/><script src="gsap.min.js"></script>
 <style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transparent}
