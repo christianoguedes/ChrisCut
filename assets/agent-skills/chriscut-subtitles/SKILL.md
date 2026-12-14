@@ -119,7 +119,8 @@ After cuts, "Hide the jumps" (the Cuts step's checkbox, or "More actions" in the
 ## The script model (how the editor computes it)
 
 - One entry per spoken word (or sound, like "(laughs)") of every clip that comes from a transcribed file and is audible, in timeline order; a `[pause]` entry for each silence of 1 s or more inside a clip.
-- A word the edit does not play is shown cut (`~~struck~~`) where it was: between two clips of the same file whose source skips it, and before the first / after the last piece of a transcription insert. Cuts made on the timeline by hand show up the same way.
+- A word the edit does not play is shown cut (`~~struck~~`) where it was: between two clips of the same file whose source skips it, and before the first / after the last piece of the file. Cuts made on the timeline by hand show up the same way.
+- Captions made from the text are speech only: sounds (`(laughs)`, `[Música]`) are in the script but never captioned. Moving words (drag, or cut and paste) takes their captions along; a copy pasted elsewhere gets its own copy of them.
 - Cutting words cuts that part of the clip out of the video and pulls everything that starts after it to the left on every track (ripple); captions linked to the clip follow. Restoring puts the words back next to the clip they were cut from and pushes the rest to the right. Clip speed is taken into account.
 - The words' text in the script is the transcript's (with the analysis' clean spelling when there is one); the caption may differ after a text fix — `get_script` shows both.
 
