@@ -71,6 +71,7 @@ Final    R  reviewer
 | P10 Captions | P2, P4, P5, P7 | P8, P9, P11, P12 |
 | P11 Editor | P0, P2, P4, P6, P7 | P8, P9, P10, P12 |
 | P12 Assistant, skill, export, docs | P2, P3, P4 | P8, P9, P10, P11 |
+| PW Designer answers | P2–P7 | P8, P9, P10, P11, P12 |
 | P13 Integration | all | — |
 | R Reviewer | P13 | — |
 
@@ -232,6 +233,21 @@ Each package lists: goal, spec sections, files it owns, steps, what must be true
   5. Inspector: "Open in Text" on a selected caption (E4).
   6. Docs: rewrite `docs/guide/transcription.md` around the journey (with new screenshots from P13), update the "Text screen" notes of `CLAUDE.md` and `docs/ARCHITECTURE.md` to the new file names.
 - **Done when:** `test/chat-text.test.ts` passes with a new case per item 1; the skill test passes; the export test covers a translated `.srt` with the fake agent; no doc mentions the floating window.
+
+### PW. Designer answers after Wave 1 (Wave 2, runs with P8–P12)
+
+- **Goal:** apply the "Change" answers of spec section 9.2 to code that Wave 1 already delivered, so the Wave 2 screens build on the right behaviour.
+- **Spec:** section 9.2 (W1, W4 if simple, W6, W9, W11, W12, W16, W17).
+- **Owns:** `src/core/text-journey.ts`, `test/text-journey.test.ts`, `src/server/text-ai.ts`, `src/i18n/messages/textAi.ts`, `test/text-ai.test.ts`, `web/src/ui/text-timeline.ts`, `web/src/styles/text-timeline.css`, `test/text-timeline-ui.test.ts`, `web/src/styles/script-view.css`, `web/src/ui/script-view.ts`, `test/script-view-ui.test.ts`, `src/server/settings.ts`, `web/src/caption-defaults.ts`, `src/i18n/messages/captionStyle.ts`, `test/settings.test.ts`, `web/src/styles/text-shell.css`, `web/index.html` (top bar only), `test/text-mode-ui.test.ts`.
+- **Done when:**
+  - W1: `sourceRows` starts an untranscribed audio-only file unchecked (even on the timeline); `applySources` never removes clips of a row that started unchecked; test: video + music bed, unchanged draft → same project object; and a test that unchecking a row that started checked still removes it.
+  - W4 (only if simple): the summary target is discounted by the other enabled cuts.
+  - W6: built-in style names follow the interface language until renamed (test with two languages).
+  - W9: the client job id is validated (format, length), a duplicate id in use is refused, `DELETE` of an unknown id answers 200/204 without error (tests).
+  - W11: above about 40 000 words, passages / summary / highlights answer a clear localised error (test).
+  - W12: the *speech* row draws only what goes into the text (videos with audio, transcribed audio; in S1 the checked rows of the draft) (test).
+  - W16: the played word in `ScriptView` uses the editor's blue.
+  - W17: the mode switch keeps its names down to 1100 px in Timeline mode, other things shrink first (test at 1100 and 1200 px).
 
 ### P13. Integration and the end-to-end test (Wave 3, one agent)
 

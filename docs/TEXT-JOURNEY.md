@@ -1024,3 +1024,27 @@ These were decided by the designer where the owner's answer was not explicit. Th
 |---|---|---|
 | D1 | **Always keep the last value the person chose.** The pause cut starts at 10 s (`PAUSE_CUT_DEFAULT`) only until the person changes it; from then on every pause field (S2c `rev-pause`, E1 `text-pauses`, E1.5) opens with the last value chosen anywhere. | `textPrefs().pauseCut` is written on every change of any pause field and read as the initial value; `PAUSE_CUT_DEFAULT` is only the fallback. The assistant's tools keep `PAUSE_CUT_DEFAULT` unless told otherwise. |
 | D2 | **Caption style and animation: keep the last look the person used, even without saving a style.** If the person changed anything (font, colours, lines, animation, position…), that look is kept as **Custom / Personalizado** and is the starting point next time. | User setting `captionStyleLast` (a `CaptionPreset`, custom animation code included) is written (debounced) whenever `subtitles.style` changes in the project. The starting look of a new project, of Automatic's captions and of S3 is `captionStyleLast` when it exists, else the default style. S3.1 shows the Custom card first when the look in use matches no saved style; clicking a saved card applies it (and it becomes the last look). "Save as style" turns the Custom look into a named style. |
+
+### 9.2 Designer answers after Wave 1 (binding for Wave 2 on)
+
+Questions the implementing agents raised, answered by the designer of the journey. "As built" means the Wave 1 behaviour stays.
+
+| # | Question | Answer |
+|---|---|---|
+| W1 | S1: an audio-only file on the timeline counts as a speech clip (music bed). | **Change.** An audio-only file **without a transcript** starts **unchecked** in S1 (state `audio`), even when it is on the timeline; the person checks it if it is narration. `applySources` only **removes** clips of a row that started checked and the person unchecked; a row that started unchecked never removes anything from the timeline. Test: timeline with a video + a music bed, open S1 and press next without touching anything = identical project. Automatic uses the same filter (it never transcribes untranscribed audio-only files). |
+| W2 | Unchecking a file removes it with `cutSource` (gap closed on every track) instead of `rippleDelete`. | Yes, as built. |
+| W3 | Jump zoom alternation restarts (off) at every boundary that is not a jump. | Yes, as built: a new file or a stretch after a gap never starts zoomed. |
+| W4 | Summary: the summary job's cuts replace only the `fora` cuts; pauses, fillers, sounds, repeats, mistakes stay proposed. | As built. When simple, send the job the target already discounted by the other enabled cuts so the result is not shorter than asked; otherwise leave it (the review shows the final length). |
+| W5 | A saved style's position/width applies scaled only to a frame of the same orientation. | Yes, as built. |
+| W6 | Names of the four built-in styles. | **Follow the interface language until the person renames them** (not stored in the language of the first run). |
+| W7 | D2: the last look is written when the style changes (undo/redo count), not when a project is opened. | Yes, as built. |
+| W8 | A cancelled analysis keeps its partial cuts only in the client. | Yes. In the same session what was found stays visible when going back to S2/S2b; losing it on reload is fine. |
+| W9 | Text AI cancel: the browser sends its own job id. | As built, plus: validate the id (format and length), refuse an id already in use, and `DELETE` of an unknown id answers without error. |
+| W10 | `revision` optional, a late answer about a changed script is refused anyway. | Yes, as built. |
+| W11 | Passages / summary / highlights send the whole text in one request. | Yes, plus a guard: above a high limit (about 40 000 words) answer a clear localised error instead of truncating silently. |
+| W12 | Before transcription the compact timeline's *speech* row draws every audible clip, music included. | **Change.** The *speech* row draws only what goes into the text: videos with audio and audio files already transcribed; in S1, what is checked in the draft. |
+| W13 | S2c: cuts switched off still show a dimmed tick in the suggestions row. | Yes, as built. |
+| W14 | Pattern 6: "Go on without waiting" only when slow and with `onSkip`; S2b's always-visible skip goes in `actions`. | Yes, as built. |
+| W15 | A failed top chip stays red until clicked or closed. | Yes, as built. |
+| W16 | Colour of the played word in `ScriptView`. | **Change:** the editor's blue (`#3b6fe0`, the same value the editor uses). `--accent` is reserved for the cursor and the playhead. |
+| W17 | Below 1200 px in Timeline mode the mode switch shows icons only. | **Change.** The switch keeps its names (icon + word rule). Before dropping them, shrink other things first (project name with an ellipsis; the "Saved" mark becomes icon only). Icons only **below 1100 px** (the spec's minimum). |
