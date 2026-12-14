@@ -5,6 +5,7 @@
 .s3-head { display: flex; align-items: center; gap: 14px; }
 .s3-title { flex: 1; margin: 0; font-size: 22px; font-weight: 700; color: var(--text); }
 .s3-what { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.s3-what[hidden] { display: none; }
 .s3-what-btn {
   display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border: 0; border-right: 1px solid var(--line);
   background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;

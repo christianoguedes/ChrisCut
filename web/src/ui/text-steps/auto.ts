@@ -11,7 +11,7 @@
  * keeps what is ready and opens S1.
  */
 import type { CutKind } from "../../../../src/core/text-journey.js";
-import { LEVEL_KINDS, reviewCuts, sourceRows } from "../../../../src/core/text-journey.js";
+import { LEVEL_KINDS, reviewCuts } from "../../../../src/core/text-journey.js";
 import { captionsFromScript, type ScriptDoc, type ScriptSources } from "../../../../src/core/script.js";
 import type { CutSuggestion } from "../../../../src/core/transcript.js";
 import type { Sources } from "../../../../src/core/edit.js";
@@ -25,6 +25,8 @@ import { inlineIcon } from "../icons.js";
 import { ScriptView } from "../script-view.js";
 import { preferredEngine } from "../transcribe-engine.js";
 import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
+import type { TranscribeEngine } from "../../../../src/server/types.js";
+import { autoFiles } from "./start.js";
 import { assetName, cancelTranscription, fileJob, isRunning, loadJobs, mss, noteEvent, speechSeconds, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
 import { fileState, tokenAt, transcribedFraction } from "./transcribing.js";
 
@@ -83,11 +85,9 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   let destroyed = false;
   let leaving = false;
 
-  // The files: the speech clips already on the timeline.
+  // The files: the speech clips already on the timeline (the same filter as S0's Automatic card).
   const p0 = ctx.store.project;
-  const files = sourceRows(p0, ctx.store.media ?? {}, transcribedSet(ctx))
-    .filter((r) => r.checked && r.onTimeline && r.hasAudio)
-    .map((r) => r.assetId);
+  const files = autoFiles(ctx);
   const speech = speechSeconds(p0, ctx.store.media);
   const usual = Math.max(20, 0.06 * speech);
   const styleName = autoStyleName(p0);
@@ -150,6 +150,30 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     return s;
   };
 
+  /** The engine to transcribe with: the remembered one (S1's choice, X5), else Settings' default; null when none is ready. */
+  async function engineNow(): Promise<TranscribeEngine | null> {
+    try {
+      return preferredEngine(await api.transcribeEngines());
+    } catch {
+      return null;
+    }
+  }
+
+  /** Try again on a failed file: transcribed already = only its AI pass again; else transcribed again with the remembered engine (X5). */
+  async function retryFile(id: string): Promise<void> {
+    if (have().has(id)) await startTranscriptions([id], {});
+    else {
+      const engine = await engineNow();
+      if (destroyed) return;
+      if (!engine) {
+        failure = t("whisper.none");
+        return paint();
+      }
+      await startTranscriptions([id], { engine, language: transcribeLanguage() || undefined });
+    }
+    if (!destroyed) paint();
+  }
+
   // ---- start the jobs
   async function begin(): Promise<void> {
     failure = null;
@@ -159,12 +183,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     // Transcribed but never analysed: the same route runs only the AI pass (no engine: the cached transcript is kept).
     const analyse = files.filter((id) => have().has(id) && scripts().get(id) && !scripts().get(id)!.analysis && !isRunning(fileJob(id).job) && !endedAt.has(id));
     if (need.length) {
-      let engine = null;
-      try {
-        engine = preferredEngine(await api.transcribeEngines());
-      } catch {
-        engine = null;
-      }
+      const engine = await engineNow();
       if (destroyed) return;
       if (!engine) {
         failure = t("whisper.none");
@@ -274,7 +293,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
         reason: bad,
         retry: () => {
           const f = failedFile();
-          if (f) void startTranscriptions([f.id], { language: transcribeLanguage() || undefined }).then(paint);
+          if (f) void retryFile(f.id);
           else void begin();
         },
         forward: { label: t("textStart.switchSteps"), act: "auto-steps", onClick: toSteps },

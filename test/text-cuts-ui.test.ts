@@ -25,6 +25,7 @@ import { t, tn } from "../src/i18n/index.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { JobSummary, ServerEvent } from "../src/server/types.js";
+import { icon } from "../web/src/ui/icons.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir, openTextMode } from "./helpers.js";
 
@@ -33,7 +34,7 @@ interface TextModeHook {
   isOpen: boolean;
   screen: string | null;
   journey: JourneyState;
-  go(screen: string): void;
+  go(screen: string, params?: Record<string, unknown>): void;
   doc(): ScriptDoc;
   onEvent(e: ServerEvent): void;
   register(m: { id: string; mount(host: HTMLElement): () => void }): void;
@@ -653,6 +654,177 @@ describe("Automatic and the P0 case", () => {
   });
 
   it("no page errors", () => {
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("Opened alone (More actions), the badge and Automatic end to end", () => {
+  const steps = () => page.locator(".tm-steps").count();
+  const backLabel = () => page.locator("[data-act=journey-back]").textContent();
+
+  beforeAll(async () => {
+    // Back to the two whole clips, no captions: the tests above left their edits.
+    await page.evaluate(() => {
+      const p = structuredClone(window.chrisCut.store.project);
+      p.clips = [
+        { ...p.clips.find((c) => c.asset === "fala")!, id: "c1", start: 0, in: 0, out: 12 },
+        { ...p.clips.find((c) => c.asset === "outra")!, id: "c2", start: 12, in: 0, out: 12 },
+      ];
+      for (const c of p.clips) delete c.autoZoom;
+      p.subtitles = { ...p.subtitles, items: [] };
+      window.chrisCut.store.apply(p);
+      window.chrisCut.store.flush();
+    });
+    mock.bundles.clear();
+    mock.jobs = [];
+    await boot();
+  });
+
+  it("the suggested badge uses the star, not the assistant's spark (9.3 X6)", async () => {
+    await toCuts();
+    await page.locator(".tc-badge:not([hidden])").first().waitFor();
+    const svg = await page.locator(".tc-badge:not([hidden]) .ii").first().evaluate((el) => el.innerHTML);
+    const as = (name: string, size: number) =>
+      page.evaluate((x) => {
+        const s = document.createElement("span");
+        s.innerHTML = x;
+        return s.innerHTML;
+      }, icon(name, size));
+    expect(svg).toBe(await as("star", 10));
+    expect(svg).not.toBe(await as("spark", 10));
+  });
+
+  it("S2 alone: no step bar, “Back to the text”, and Manual's next is the editor", async () => {
+    await page.evaluate(() => window.__tc().go("cuts", { alone: true }));
+    await waitScreen("cuts");
+    await page.locator(".tc-cuts").waitFor();
+    expect(await steps()).toBe(0);
+    expect(await backLabel()).toBe(t("textMore.back"));
+    expect(await level("manual").getAttribute("aria-checked")).toBe("true");
+    expect(await nextStep()).toBe(t("textCuts.editor"));
+    const before = content(await project());
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("editor");
+    expect(content(await project())).toBe(before);
+    // Back to the text: the editor too.
+    await page.evaluate(() => window.__tc().go("cuts", { alone: true }));
+    await waitScreen("cuts");
+    await page.locator("[data-act=journey-back]").click();
+    await waitScreen("editor");
+  });
+
+  it("“Fit a length” opens S2 alone on Summary", async () => {
+    await page.evaluate(() => window.__tc().go("cuts", { alone: true, level: "summary" }));
+    await waitScreen("cuts");
+    await page.locator(".tc-cuts").waitFor();
+    expect(await level("summary").getAttribute("aria-checked")).toBe("true");
+    expect(await level("manual").getAttribute("aria-checked")).toBe("false");
+    expect(await steps()).toBe(0);
+    await page.evaluate(() => window.__tc().go("editor"));
+    await waitScreen("editor");
+  });
+
+  it("S2c alone: no step bar and no “Cut nothing”; next applies in one undo and opens the editor", async () => {
+    await page.evaluate(() => window.__tc().go("cuts", { alone: true }));
+    await waitScreen("cuts");
+    await page.locator(".tc-cuts").waitFor();
+    await level("standard").click();
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("review");
+    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    expect(await steps()).toBe(0);
+    expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
+    expect(await backLabel()).toBe(t("textMore.back"));
+    expect(await nextStep()).toBe(t("textCuts.editor"));
+    const before = await project();
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("editor");
+    const after = await project();
+    expect(after.clips.length).toBeGreaterThan(before.clips.length);
+    // No captions: alone is not Automatic.
+    expect(after.subtitles.items).toEqual([]);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    expect(content(await project())).toBe(content(before));
+    await page.evaluate(() => window.chrisCut.store.flush());
+  });
+
+  it("S2b alone: no “go on without waiting”; Back to the text leaves the pass running as a chip", async () => {
+    mock.bundles.set("outra", { ...OUTRA, analysis: null });
+    mock.jobs = [runningJob("outra", 0.7)];
+    await boot();
+    await page.evaluate(() => window.__tc().go("cuts", { alone: true }));
+    await waitScreen("cuts");
+    await page.locator(".tc-cuts").waitFor();
+    await level("light").click();
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("finding");
+    await page.locator(".tc-finding .ab-stage[data-stage=hesitacao]").waitFor();
+    expect(await steps()).toBe(0);
+    expect(await page.locator("[data-act=find-skip]").count()).toBe(0);
+    expect(await backLabel()).toBe(t("textMore.back"));
+    await page.locator("[data-act=journey-back]").click();
+    await waitScreen("editor");
+    const chip = page.locator('.ab-chip[data-job^="find-cuts"]');
+    await chip.waitFor();
+    // The chip brings the screen back, still alone.
+    await chip.locator("[data-act=job-open]").click();
+    await waitScreen("finding");
+    expect(await page.locator("[data-act=find-skip]").count()).toBe(0);
+    expect(await steps()).toBe(0);
+    await page.locator("[data-act=find-cancel]").click();
+    await waitScreen("cuts");
+    expect(await steps()).toBe(0);
+    mock.bundles.clear();
+    mock.jobs = [];
+  });
+
+  it("Automatic end to end: S0 → S0b → S2c opens by itself → next → the editor with cuts and captions in one undo", async () => {
+    await boot();
+    await page.evaluate(() => window.__tc().go("start"));
+    await waitScreen("start");
+    expect(await page.locator("[data-act=start-auto]").isDisabled()).toBe(false);
+    const before = await project();
+    expect(before.subtitles.items).toEqual([]);
+    await page.locator("[data-act=start-auto]").click();
+    // Both files are transcribed and analysed: the review opens by itself.
+    await waitScreen("review");
+    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    expect(await nextStep()).toBe(t("textCuts.editor"));
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("editor");
+    const after = await project();
+    expect(() => parseProject(after)).not.toThrow();
+    expect(after.clips.length).toBeGreaterThan(before.clips.length);
+    expect(after.subtitles.items.length).toBeGreaterThan(0);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    expect(content(await project())).toBe(content(before));
+    await page.evaluate(() => window.chrisCut.store.flush());
+  });
+
+  it("Automatic “Cut nothing”: the captions only, in one undo, then the editor (9.3 X7)", async () => {
+    await boot();
+    await page.evaluate(() => window.__tc().go("start"));
+    await waitScreen("start");
+    await page.locator("[data-act=start-auto]").click();
+    await waitScreen("review");
+    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    const before = await project();
+    await page.locator("[data-act=journey-secondary]").click();
+    await waitScreen("editor");
+    const after = await project();
+    expect(JSON.stringify(after.clips)).toBe(JSON.stringify(before.clips));
+    expect(after.subtitles.items.length).toBeGreaterThan(0);
+    expect(after.subtitles.items.map((it) => it.text).join(" ")).toContain("é...");
+    // What was not applied waits in the editor's Suggestions, switched off.
+    const review = await page.evaluate(() => window.__tc().journey.review ?? []);
+    expect(review.length).toBeGreaterThan(0);
+    expect(review.every((c) => !c.enabled)).toBe(true);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    expect(content(await project())).toBe(content(before));
+    await page.evaluate(() => window.chrisCut.store.flush());
+  });
+
+  it("no page errors (alone and Automatic)", () => {
     expect(errors).toEqual([]);
   });
 });

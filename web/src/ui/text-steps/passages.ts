@@ -22,7 +22,8 @@ import { player } from "../player.js";
 import { ScriptView, type ScriptMark } from "../script-view.js";
 import { chooseEngine, preferredEngine } from "../transcribe-engine.js";
 import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
-import { assetDuration, assetName, assetUrl, cancelTranscription, ensureDraft, loadJobs, mss, noteEvent, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
+import { applyDraft, assetDuration, assetName, assetUrl, cancelTranscription, ensureDraft, loadJobs, mss, noteEvent, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
+import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 import { fileState } from "./transcribing.js";
 
 type Range = { from: number; to: number };
@@ -52,7 +53,19 @@ export function pickOf(first: { srcStart: number }, last: { srcEnd: number }, le
 const jobId = () => `pas-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>): () => void {
-  const assetId = typeof params?.assetId === "string" ? params.assetId : "";
+  // Opened alone: from More actions (its marks are applied by its own next, one undo, then the editor),
+  // or from S1 opened alone (`from: "sources"`: back there, as in the journey).
+  const alone = aloneOf(params);
+  const direct = !!alone && alone.from !== "sources";
+  if (direct) ctx.journey.sources = null;
+  // The file asked for; without one, the first file of the edit.
+  const assetId = typeof params?.assetId === "string" && params.assetId ? params.assetId : (ctx.doc().tokens[0]?.assetId ?? ctx.doc().untranscribed[0] ?? "");
+  if (!assetId) {
+    setTimeout(() => (alone ? toEditor(ctx, alone) : ctx.go("sources")));
+    return () => {};
+  }
+  /** Back to S1 (alone when S1 was). */
+  const toSources = () => ctx.go("sources", alone ? aloneParams(alone, { keep: true }) : undefined);
   const root = h("div", { class: "tsa tsa-pas" });
   host.append(root);
   const name = assetName(ctx, assetId);
@@ -64,7 +77,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   let suggestJob: string | null = null;
   let findAt = -1;
 
-  ctx.setStep(1);
+  ctx.setStep(alone ? null : 1);
   ctx.timeline.setRows(["clips", "speech"]);
 
   const row = (): SourceRow | undefined => {
@@ -189,16 +202,32 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
 
   function paintFooter(): void {
     const n = picks().length;
+    const what = n ? tn("textStart.usesOnly", n) : t("textStart.usesWhole");
+    if (direct && alone) {
+      // Alone: the marks go into the edit now (one undo), then the editor.
+      ctx.setFooter({
+        back: aloneBack(ctx, alone),
+        next: {
+          step: t("textStart.nextEditor"),
+          what,
+          onClick: () => {
+            if (!applyDraft(ctx, ensureDraft(ctx))) return ctx.message(t("script.editFailed"), "error");
+            toEditor(ctx, alone);
+          },
+        },
+      });
+      return;
+    }
     ctx.setFooter({
-      back: { label: t("textStart.backSources"), onClick: () => ctx.go("sources") },
+      back: { label: t("textStart.backSources"), onClick: toSources },
       secondary: {
         label: t("textStart.wholeFile"),
         onClick: () => {
           setPicks([]);
-          ctx.go("sources");
+          toSources();
         },
       },
-      next: { step: t("textStart.nextSources"), what: n ? tn("textStart.usesOnly", n) : t("textStart.usesWhole"), onClick: () => ctx.go("sources") },
+      next: { step: t("textStart.nextSources"), what, onClick: toSources },
     });
   }
 
@@ -280,7 +309,8 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
         progress: st.kind === "running" ? st.fraction : st.kind === "tidying" ? 1 : null,
         onCancel: () => {
           void cancelTranscription(assetId);
-          ctx.go("sources");
+          if (direct && alone) toEditor(ctx, alone);
+          else toSources();
         },
       });
       textBox.replaceChildren(card.el);

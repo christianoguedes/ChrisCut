@@ -28,6 +28,7 @@ import {
 } from "../caption-lines.js";
 import { h } from "../dom.js";
 import { registerTextScreen, type FooterSpec, type TextCtx, type TextScreenModule } from "../text-mode.js";
+import { aloneBack, aloneOf, toEditor } from "./alone.js";
 
 /** What the captions show (S3 header). */
 export type CaptionWhat = "all" | "keywords" | "none";
@@ -49,10 +50,20 @@ function countNew(before: { id?: string }[], after: { id?: string }[]): number {
   return after.filter((x) => !x.id || !had.has(x.id)).length;
 }
 
-function mount(host: HTMLElement, ctx: TextCtx): () => void {
+function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>): () => void {
   const store = ctx.store;
   const journey = ctx.journey;
-  let what: CaptionWhat = whatOf.get(journey) ?? "all";
+  // Opened alone (More actions "Style and animation", the Captions tab's button): the panel, no step bar,
+  // "Back to the text" (or "to the captions"); what to caption is asked only while there are no captions.
+  const alone = aloneOf(params);
+  const hasCaptions = () => store.project.subtitles.items.length > 0;
+  let what: CaptionWhat = alone ? "all" : (whatOf.get(journey) ?? "all");
+  const setWhat = (w: CaptionWhat) => {
+    what = w;
+    if (!alone) whatOf.set(journey, w);
+  };
+  /** The step bar (none when alone). */
+  const step = (note?: string) => ctx.setStep(alone ? null : 3, alone ? undefined : note);
   let run: KeywordRun | null = null;
   let alive = true;
 
@@ -78,7 +89,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     );
   }
 
-  ctx.setStep(3);
+  step();
   ctx.setChips(
     [
       { title: t("textCaptions.chipReels"), prompt: t("textCaptions.chipReelsPrompt") },
@@ -114,13 +125,13 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
         const b = h("button", { type: "button", role: "radio", class: `s3-what-btn${on ? " on" : ""}`, "aria-checked": String(on), "data-act": "cap-what", "data-what": w.id, "data-tip": w.tip(), disabled: !!run }, w.label());
         b.onclick = () => {
           if (run || what === w.id) return;
-          what = w.id;
-          whatOf.set(journey, what);
+          setWhat(w.id);
           paint();
         };
         return b;
       }),
     );
+    seg.hidden = !!alone && hasCaptions();
     // "No captions": the rest of the screen is dimmed.
     body.classList.toggle("dim", what === "none");
     body.inert = what === "none" || !!run;
@@ -129,6 +140,19 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   };
 
   const footer = () => {
+    if (alone) {
+      const make = !hasCaptions();
+      return ctx.setFooter({
+        back: aloneBack(ctx, alone, () => run?.cancel()),
+        next: {
+          step: t("textCaptions.editor"),
+          what: !make ? undefined : what === "none" ? t("textCaptions.noCaptions") : t("textCaptions.creates"),
+          busy: !!run,
+          // With captions already, the panel changed them live: nothing more to create.
+          onClick: () => (make ? create(() => toEditor(ctx, alone)) : toEditor(ctx, alone)),
+        },
+      });
+    }
     const f: FooterSpec = {
       back: {
         label: t("textShell.back"),
@@ -170,7 +194,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
       rowsHost.hidden = true;
       rowsHost.replaceChildren();
       body.hidden = false;
-      ctx.setStep(3);
+      step();
       paint();
     };
     rowsHost.hidden = false;
@@ -180,7 +204,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
       store,
       rows,
       header: busy,
-      onProgress: (f) => ctx.setStep(3, `${Math.round(f * 100)}%`),
+      onProgress: (f) => step(`${Math.round(f * 100)}%`),
       onWords: (words) => {
         const before = store.project;
         const look = pending.get();
@@ -202,8 +226,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
         icon: "caption",
         act: "capl-full",
         onClick: () => {
-          what = "all";
-          whatOf.set(journey, what);
+          setWhat("all");
           paint();
         },
       },

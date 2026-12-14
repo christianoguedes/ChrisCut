@@ -104,6 +104,7 @@ export default {
   "textStart.nothingToTranscribe": { en: "nothing to transcribe", pt: "nada para transcrever", es: "nada que transcribir", zh: "无需转写" },
   "textStart.nextTranscription": { en: "Transcription", pt: "Transcrição", es: "Transcripción", zh: "转写" },
   "textStart.nextCuts": { en: "Cuts", pt: "Cortes", es: "Cortes", zh: "剪切" },
+  "textStart.nextEditor": { en: "Editor", pt: "Editor", es: "Editor", zh: "编辑器" },
   "textStart.checkOne": { en: "Check at least one file", pt: "Marque pelo menos um arquivo", es: "Marca al menos un archivo", zh: "请至少勾选一个文件" },
   "textStart.chipSpeech": { en: "Which files have speech?", pt: "Quais arquivos têm fala?", es: "¿Qué archivos tienen voz?", zh: "哪些文件有语音？" },
   "textStart.chipOrder": { en: "Suggest the best order", pt: "Sugira a melhor ordem", es: "Sugiere el mejor orden", zh: "建议最佳顺序" },

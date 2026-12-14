@@ -24,6 +24,8 @@ import { player } from "../player.js";
 import { fmtClock } from "../script-view.js";
 import { engineChooser, openTranscriptionSettings, preferredEngine, rememberEngine } from "../transcribe-engine.js";
 import { registerTextScreen, setTextPrefs, textPrefs, type TextCtx, type TextPrefs, type TextScreenModule } from "../text-mode.js";
+import type { JourneyState } from "../../../../src/core/text-journey.js";
+import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 
 // ------------------------------------------------------------ shared helpers (P8 screens)
 
@@ -223,6 +225,27 @@ export function ensureDraft(ctx: TextCtx): SourceRow[] {
 /** Files imported with "Add files" that are not in the project yet: they arrive checked. */
 const added = new Set<string>();
 
+/** Passages chosen in S1 / S1b and applied, by file (the draft is gone once applied): the editor's "· N passages" (9.3 X15). */
+const appliedPassages = new WeakMap<JourneyState, Map<string, number>>();
+
+/** Applies the draft as ONE edit (nothing when it equals the timeline) and ends it; false when the edit failed. */
+export function applyDraft(ctx: TextCtx, rows: SourceRow[]): boolean {
+  const p = ctx.store.project;
+  const nextP = applySources(p, ctx.store.media ?? {}, rows);
+  if (nextP !== p && !ctx.store.apply(nextP)) return false;
+  const used = new Map<string, number>();
+  for (const r of rows) if (r.checked && r.picks?.length) used.set(r.assetId, r.picks.length);
+  appliedPassages.set(ctx.journey, used);
+  ctx.journey.sources = null;
+  return true;
+}
+
+/** How many passages of a file this journey uses: the S1 draft's, else the ones S1 applied (9.3 X15). */
+export function filePassages(j: JourneyState, assetId: string): number {
+  if (j.sources) return j.sources.find((r) => r.assetId === assetId && r.checked)?.picks?.length ?? 0;
+  return appliedPassages.get(j)?.get(assetId) ?? 0;
+}
+
 /** Checked rows without a transcript (they are sent to transcription by S1's next). */
 export function toTranscribe(ctx: TextCtx, rows: SourceRow[]): SourceRow[] {
   const have = transcribedSet(ctx);
@@ -231,7 +254,11 @@ export function toTranscribe(ctx: TextCtx, rows: SourceRow[]): SourceRow[] {
 
 // ------------------------------------------------------------ the screen
 
-function mount(host: HTMLElement, ctx: TextCtx): () => void {
+function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>): () => void {
+  // Opened alone (More actions): a fresh draft of the timeline (unless back from its own S1b), no step bar,
+  // "Back to the text", and next ends in the editor (through S1c when something must be transcribed).
+  const alone = aloneOf(params);
+  if (alone && !params?.keep) ctx.journey.sources = null;
   const root = h("div", { class: "tsa tsa-sources" });
   host.append(root);
   let engines: TranscribeEngines | null = null;
@@ -241,7 +268,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   let focusAfter: string | null = null;
   let destroyed = false;
 
-  ctx.setStep(1);
+  ctx.setStep(alone ? null : 1);
   ctx.timeline.setRows(["clips", "speech"]);
 
   // Header: title and line, Language and Add files.
@@ -371,24 +398,33 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     const pas = h("div", { class: "tsa-pas-slot" });
     if (r.checked) {
       const b = h("button", { type: "button", class: "tsa-btn", "data-act": "src-passages" }, inlineIcon("razor", 15), h("span", {}, t("textStart.onlyPassages")));
-      b.onclick = () => ctx.go("passages", { assetId: r.assetId });
+      b.onclick = () => ctx.go("passages", alone ? aloneParams(alone, { assetId: r.assetId, from: "sources" }) : { assetId: r.assetId });
       pas.append(b);
     }
     el.append(handle, num, label, dur, state, play, pas);
     return el;
   }
 
+  /** What the rows drew last: a repaint that would draw the same is skipped (media and proxy updates arrive often). */
+  let drawn = "";
   function paint(): void {
     if (destroyed) return;
     const rs = rows();
     const have = transcribedSet(ctx);
-    let n = 0;
-    list.replaceChildren(...rs.map((r) => rowEl(r, r.checked ? ++n : 0, have.has(r.assetId))));
-    if (drag) markDrop();
-    if (focusAfter) {
-      list.querySelector<HTMLElement>(`.tsa-row[data-asset="${CSS.escape(focusAfter)}"] .tsa-drag`)?.focus();
+    const key = JSON.stringify([rs.map((r) => [r, assetName(ctx, r.assetId), have.has(r.assetId)]), playing, getLocale()]);
+    if (key !== drawn || focusAfter) {
+      drawn = key;
+      // A repaint keeps the focus where it was (a handle, a checkbox), so the keyboard goes on working.
+      const had = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : null;
+      const keep = had ? { asset: had.closest<HTMLElement>(".tsa-row")?.dataset.asset, act: had.dataset.act } : null;
+      let n = 0;
+      list.replaceChildren(...rs.map((r) => rowEl(r, r.checked ? ++n : 0, have.has(r.assetId))));
+      const again = focusAfter ?? keep?.asset ?? null;
+      const act = focusAfter ? "src-drag" : keep?.act;
+      if (again && act) list.querySelector<HTMLElement>(`.tsa-row[data-asset="${CSS.escape(again)}"] [data-act="${CSS.escape(act)}"]`)?.focus();
       focusAfter = null;
     }
+    if (drag) markDrop();
     paintFooter();
     paintChips(rs);
   }
@@ -411,9 +447,9 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     const need = toTranscribe(ctx, rs);
     const secs = need.reduce((a, r) => a + r.duration, 0);
     ctx.setFooter({
-      back: { label: t("textShell.back"), onClick: () => ctx.go("start") },
+      back: alone ? aloneBack(ctx, alone) : { label: t("textShell.back"), onClick: () => ctx.go("start") },
       next: {
-        step: need.length ? t("textStart.nextTranscription") : t("textStart.nextCuts"),
+        step: need.length ? t("textStart.nextTranscription") : alone ? t("textStart.nextEditor") : t("textStart.nextCuts"),
         what: need.length ? tn("textStart.transcribesN", need.length, { time: mss(secs) }) : t("textStart.nothingToTranscribe"),
         disabled: !checked.length,
         tip: checked.length ? undefined : t("textStart.checkOne"),
@@ -540,15 +576,12 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
       void openTranscriptionSettings(ctx.message, () => void loadEngines());
       return;
     }
-    const p = ctx.store.project;
-    const nextP = applySources(p, ctx.store.media ?? {}, rs);
-    if (nextP !== p && !ctx.store.apply(nextP)) return;
+    if (!applyDraft(ctx, rs)) return;
     if (engine) rememberEngine(engine);
     const ids = need.map((r) => r.assetId);
-    ctx.journey.sources = null;
-    if (!ids.length) return ctx.go("cuts");
+    if (!ids.length) return alone ? toEditor(ctx, alone) : ctx.go("cuts");
     await startTranscriptions(ids, { engine: engine ?? undefined, language: transcribeLanguage() || undefined });
-    ctx.go("transcribing", { assetIds: ids });
+    ctx.go("transcribing", alone ? aloneParams(alone, { assetIds: ids }) : { assetIds: ids });
   }
 
   // ---- live

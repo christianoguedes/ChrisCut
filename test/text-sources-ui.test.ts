@@ -369,3 +369,112 @@ describe("Text mode: Start, Sources, Passages, Transcribing, Automatic", () => {
     expect(errors).toEqual([]);
   });
 });
+
+describe("Automatic's files, Try again's engine, a steady list and the steps opened alone (P13c)", () => {
+  let original = "";
+  const steps = () => page.locator(".tm-steps").count();
+  const backLabel = () => page.locator("[data-act=journey-back]").textContent();
+
+  beforeAll(async () => {
+    original = await project();
+    await runFfmpeg(["-f", "lavfi", "-i", "sine=f=220:d=4:sample_rate=48000", "-c:a", "pcm_s16le", path.join(dir, "media", "musica.wav")]);
+  });
+
+  it("S0: a timeline with only an untranscribed music file has nothing for Automatic (W1): the card is off", async () => {
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      const p = structuredClone(s.project);
+      p.assets.push({ id: "musica", type: "audio", path: "media/musica.wav" } as (typeof p.assets)[number]);
+      p.clips = [{ id: "m1", asset: "musica", track: "v1", start: 0, in: 0, out: 4 } as (typeof p.clips)[number]];
+      s.apply(p);
+    });
+    await page.waitForFunction(() => {
+      const m = (window.chrisCut.store as unknown as { media?: Record<string, { duration?: number }> }).media ?? {};
+      return (m.musica?.duration ?? 0) > 0;
+    }, null, { timeout: 30_000 });
+    await go("start");
+    await expect.poll(screen).toBe("start");
+    await expect.poll(() => page.locator("[data-act=start-auto]").isDisabled()).toBe(true);
+    expect(await page.locator("[data-act=start-steps]").getAttribute("aria-pressed")).toBe("true");
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(project).toBe(original);
+    await go("start");
+    await expect.poll(() => page.locator("[data-act=start-auto]").isEnabled()).toBe(true);
+  });
+
+  it("S0b: Try again on a failed file transcribes it again with the remembered engine (X5)", async () => {
+    await go("start");
+    await expect.poll(screen).toBe("start");
+    const before = posts.length;
+    await page.locator("[data-act=start-auto]").click();
+    await expect.poll(screen).toBe("auto");
+    await expect.poll(() => posts.length).toBe(before + 2);
+    await jobEvent("fala", { status: "error", error: "All the keys are out of credit." });
+    const retry = page.locator(".tsa-auto [data-act=busy-retry]");
+    await retry.waitFor();
+    await retry.click();
+    await expect.poll(() => posts.length).toBe(before + 3);
+    expect(posts[posts.length - 1]).toEqual({ assetId: "fala", body: { engine: "elevenlabs" } });
+    deletes.length = 0;
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(screen).toBe("start");
+    expect(await project()).toBe(original);
+  });
+
+  it("S1: a media update does not redraw the rows: the focus stays and Alt+arrows go on working", async () => {
+    await go("sources");
+    await expect.poll(screen).toBe("sources");
+    await row("outra").locator("[data-act=src-drag]").focus();
+    const order = await checkedOrder();
+    const same = await page.evaluate(() => {
+      const el = document.activeElement;
+      (window.chrisCut.store as unknown as { emit(r: string): void }).emit("media");
+      return document.activeElement === el && document.body.contains(el);
+    });
+    expect(same).toBe(true);
+    await page.keyboard.press(order[0] === "outra" ? "Alt+ArrowDown" : "Alt+ArrowUp");
+    expect(await checkedOrder()).toEqual([...order].reverse());
+    expect(await project()).toBe(original);
+  });
+
+  it("S1 alone (More actions): a fresh draft, no step bar, “Back to the text”; with nothing to transcribe next applies in one undo and opens the editor", async () => {
+    const depth = await undoDepth();
+    await go("sources", { alone: true });
+    await expect.poll(screen).toBe("sources");
+    // The draft of the timeline, not the one left by the journey.
+    await expect.poll(checkedOrder).toEqual(["fala", "outra"]);
+    expect(await steps()).toBe(0);
+    expect(await backLabel()).toBe(t("textMore.back"));
+    expect(await nextStep()).toBe(t("textStart.nextTranscription"));
+    await row("fala").locator("[data-act=src-check]").uncheck();
+    await row("outra").locator("[data-act=src-check]").uncheck();
+    await row("extra").locator("[data-act=src-check]").check();
+    expect(await nextStep()).toBe(t("textStart.nextEditor"));
+    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(screen).toBe("editor");
+    expect(await undoDepth()).toBe(depth + 1);
+    const assets = await page.evaluate(() => window.chrisCut.store.project.clips.map((c) => c.asset));
+    expect(assets).toContain("extra");
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(project).toBe(original);
+    // Back to the text leaves without applying anything.
+    await go("sources", { alone: true });
+    await expect.poll(screen).toBe("sources");
+    await row("fala").locator("[data-act=src-check]").uncheck();
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(screen).toBe("editor");
+    expect(await project()).toBe(original);
+  });
+
+  it("S1c alone: no step bar, “Back to the text”, and next is the editor", async () => {
+    await go("transcribing", { alone: true, assetIds: ["fala"] });
+    await expect.poll(screen).toBe("transcribing");
+    expect(await steps()).toBe(0);
+    expect(await backLabel()).toBe(t("textMore.back"));
+    expect(await nextStep()).toBe(t("textStart.nextEditor"));
+    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(screen).toBe("editor");
+    expect(await project()).toBe(original);
+    expect(errors).toEqual([]);
+  });
+});

@@ -18,6 +18,7 @@ import { h } from "../dom.js";
 import { iconButton, inlineIcon } from "../icons.js";
 import { fmtClock, ScriptView, type ScriptMark } from "../script-view.js";
 import { registerTextScreen, setTextPrefs, type TextCtx, type TextScreenModule } from "../text-mode.js";
+import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 import {
   analysedScripts,
   assetLabel,
@@ -71,16 +72,17 @@ const chips = () => [t("textCuts.chip.explain"), t("textCuts.chip.pauses"), t("t
 /**
  * The next button: every struck cut (and the jump zoom) in ONE store.apply; in
  * Automatic the captions too, with the last look used or the default style (D2).
+ * `nothing` ("Cut nothing"): no cut and no zoom, only Automatic's captions (9.3 X7).
  * Returns false when the edit could not be applied.
  */
-async function applyAll(ctx: TextCtx, level: Level, doc: ScriptDoc, cuts: ReviewCut[]): Promise<boolean> {
+async function applyAll(ctx: TextCtx, level: Level, doc: ScriptDoc, cuts: ReviewCut[], o: { auto: boolean; nothing?: boolean }): Promise<boolean> {
   const j = ctx.journey;
   const store = ctx.store;
   const p = store.project;
   const sources = sourcesOf(store);
-  const auto = j.mode === "auto";
-  const enabled = cuts.filter((c) => c.enabled).length;
-  let next: Project = applyReview(p, sources, doc, cuts, { jumpZoom: j.jumpZoom });
+  const auto = o.auto;
+  const enabled = o.nothing ? 0 : cuts.filter((c) => c.enabled).length;
+  let next: Project = o.nothing ? p : applyReview(p, sources, doc, cuts, { jumpZoom: j.jumpZoom });
   let captions = 0;
   if (auto) {
     const doc2 = buildScript(next, sources, analysedScripts(ctx));
@@ -111,12 +113,14 @@ async function applyAll(ctx: TextCtx, level: Level, doc: ScriptDoc, cuts: Review
 
 export const reviewScreen: TextScreenModule = {
   id: "review",
-  mount(host, ctx) {
+  mount(host, ctx, params) {
     const j = ctx.journey;
     const s = cutsSession(j);
+    // Opened alone (More actions → Suggest cuts): "Back to the text", and next ends in the editor.
+    const alone = aloneOf(params);
     const level: Level | null = s.reviewLevel ?? (j.level !== "manual" ? j.level : null);
     if (!level) {
-      setTimeout(() => ctx.go("cuts"));
+      setTimeout(() => ctx.go("cuts", alone ? aloneParams(alone) : undefined));
       return () => {};
     }
     s.reviewLevel = level;
@@ -124,7 +128,7 @@ export const reviewScreen: TextScreenModule = {
     // D1: the Pauses field opens with the last value chosen anywhere.
     j.pauseMin = pauseCut();
     const store = ctx.store;
-    const auto = j.mode === "auto";
+    const auto = j.mode === "auto" && !alone;
     const offs: (() => void)[] = [];
     let { doc, cuts } = buildReview(ctx, level, j.review);
     j.review = cuts;
@@ -227,12 +231,13 @@ export const reviewScreen: TextScreenModule = {
         el.count.textContent = on ? `${struck.length} · ${minus(reviewSavings(doc, struck))}` : `${list.length} · ${t("textCuts.stays")}`;
       }
       const n = cuts.filter((c) => c.enabled).length;
-      ctx.setStep(2, tn("textCuts.cuts", n));
+      ctx.setStep(alone ? null : 2, alone ? undefined : tn("textCuts.cuts", n));
       ctx.setFooter({
-        back: { label: t("textShell.back"), onClick: () => ctx.go("cuts") },
-        secondary: { label: t("textCuts.cutNothing"), onClick: () => ctx.go("captions") },
+        back: alone ? aloneBack(ctx, alone) : { label: t("textShell.back"), onClick: () => ctx.go("cuts") },
+        // Alone, "Back to the text" is the way out without cutting. Automatic: straight to the editor, with the captions (X7).
+        secondary: alone ? undefined : { label: t("textCuts.cutNothing"), onClick: () => (auto ? void next(true) : ctx.go("captions")) },
         next: {
-          step: auto ? t("textCuts.editor") : t("textShell.step3"),
+          step: auto || alone ? t("textCuts.editor") : t("textShell.step3"),
           what: auto ? (n ? tn("textCuts.appliesAuto", n) : t("textCuts.createsCaptions")) : n ? tn("textCuts.applies", n) : t("textCuts.noCuts"),
           onClick: () => void next(),
         },
@@ -445,19 +450,21 @@ export const reviewScreen: TextScreenModule = {
 
     // ---- the next button
 
-    async function next(): Promise<void> {
+    /** The next button, or (`nothing`) Automatic's "Cut nothing": the captions without any cut. */
+    async function next(nothing = false): Promise<void> {
       if (applying) return;
       applying = true;
       try {
         // On the project as it is now, with the person's choices.
         ({ doc, cuts } = buildReview(ctx, level!, cuts));
-        const ok = await applyAll(ctx, level!, doc, cuts);
+        const ok = await applyAll(ctx, level!, doc, cuts, { auto, nothing });
         if (!ok) {
           ctx.message(t("script.editFailed"), "error");
           return;
         }
         closePop();
-        ctx.go(auto ? "editor" : "captions");
+        if (alone) toEditor(ctx, alone);
+        else ctx.go(auto ? "editor" : "captions");
       } finally {
         applying = false;
       }
