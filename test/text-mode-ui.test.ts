@@ -6,10 +6,12 @@
  * Timeline layout restored exactly on leaving, Render only in Timeline mode, the
  * shared undo history, the assistant column's collapse (remembered), Esc that does
  * not leave, the screen registry (an unregistered screen falls back to the editor),
- * and the step bar, footer and chips that screens drive through their context.
+ * and the step bar, footer and chips that screens drive through their context; the
+ * preview of S3 (captions that are not in the project yet, 9.3 X10) and a save that
+ * never writes a transient preview.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import sharp from "sharp";
@@ -431,7 +433,8 @@ describe("Text mode: the shell", () => {
 
   it("a screen that is not registered falls back to the editor", async () => {
     await openTextMode(page);
-    for (const id of ["start", "cuts", "review"]) {
+    // (made-up ids: every screen of the journey registers itself now)
+    for (const id of ["nope", "not-a-screen"]) {
       await page.evaluate((s) => window.__tm().go(s), id);
       expect(await page.evaluate(() => window.__tm().screen)).toBe("editor");
       expect(await visible(".tm-screen-editor .script")).toBe(true);
@@ -517,7 +520,8 @@ describe("Text mode: the shell", () => {
     // Skip: the editor, no step bar, no footer; the next visit opens on the editor.
     await page.locator("[data-act=journey-skip]").click();
     expect(await page.evaluate(() => window.__tm().screen)).toBe("editor");
-    expect(await visible(".tm-bar")).toBe(false);
+    // (the editor's toolbars live in that bar now: the step bar is what must be absent)
+    expect(await visible(".tm-bar.steps")).toBe(false);
     expect(await visible(".tm-foot")).toBe(false);
     await closeTextMode(page);
     await openTextMode(page);
@@ -537,5 +541,220 @@ describe("Text mode: the shell", () => {
     await closeTextMode(page);
     expect(await page.locator(".tm-toast").count()).toBe(0);
     expect(errors).toEqual([]);
+  });
+});
+
+describe("Text mode: the preview's own project and saves", () => {
+  const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project));
+  const onDisk = async () => JSON.parse(await readFile(path.join(dir, "Texto.chris"), "utf8")) as { name?: string; subtitles?: { items?: unknown[]; style?: Record<string, unknown> } };
+  const saved = () => page.waitForFunction(() => window.chrisCut.store.saveState === "saved", null, { timeout: 30_000 });
+
+  it("a save that is pending while a transient preview shows writes the committed project, never the transient one", async () => {
+    await saved();
+    const name = (await project()).name ?? null;
+    const bodies: string[] = [];
+    const spy = (r: import("playwright").Request) => {
+      if (r.method() === "PUT" && new URL(r.url()).pathname === "/api/project") bodies.push(r.postData() ?? "");
+    };
+    page.on("request", spy);
+    // An edit (saved 400 ms later), then a live preview over it (a hovered style, a drag) that is still on show when the save runs.
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, name: "Committed" });
+      s.transient({ ...s.project, name: "Transient preview" });
+    });
+    await expect.poll(async () => (await onDisk()).name, { timeout: 15_000 }).toBe("Committed");
+    await saved();
+    expect(await page.evaluate(() => window.chrisCut.store.project.name)).toBe("Transient preview");
+    expect(bodies.length).toBeGreaterThan(0);
+    expect(bodies.some((b) => b.includes("Transient preview"))).toBe(false);
+    // Cancelled: nothing more to save; the edit is one undo away.
+    await page.evaluate(() => window.chrisCut.store.cancel());
+    expect(await page.evaluate(() => window.chrisCut.store.saveState)).toBe("saved");
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => (await onDisk()).name ?? null, { timeout: 15_000 }).toBe(name);
+    page.off("request", spy);
+    expect(bodies.some((b) => b.includes("Transient preview"))).toBe(false);
+  });
+
+  it("S3 on a project with no captions: the preview shows the captions Next would create (never in the project); dragging one moves the real style, one undo step", async () => {
+    expect((await project()).subtitles.items).toEqual([]);
+    await openTextMode(page);
+    await page.evaluate(() => window.chrisCut.seek(1.2));
+    await page.evaluate(() => window.__tm().go("captions"));
+    expect(await page.evaluate(() => window.__tm().screen)).toBe("captions");
+    // The captions show on the preview, with the frame (no click needed) and the handles' tooltip.
+    const sub = page.locator("#overlay .subtitle").filter({ visible: true }).first();
+    await expect.poll(() => page.locator("#overlay .subtitle").count(), { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(true);
+    expect(await page.locator(".sub-box").getAttribute("data-tip")).toBe(t("textShell.captionHandlesTip"));
+    // …but the project has none, and none is saved.
+    await saved();
+    expect((await project()).subtitles.items).toEqual([]);
+    expect((await onDisk()).subtitles?.items ?? []).toEqual([]);
+    const style0 = (await project()).subtitles.style;
+    const undoBefore = await page.evaluate(() => window.chrisCut.store.canUndo);
+
+    // Drag the caption up: the real project's style moves; still no caption in it.
+    const b = (await sub.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + 3, b.y + b.height / 2 - 40, { steps: 6 });
+    await page.mouse.up();
+    let p = await project();
+    expect(p.subtitles.items).toEqual([]);
+    expect(p.subtitles.style.y).toBeDefined();
+    expect(p.subtitles.style.y!).toBeLessThan(style0.y ?? 320 * 0.8);
+    // The preview follows the moved style.
+    const b2 = (await sub.boundingBox())!;
+    expect(b2.y).toBeLessThan(b.y - 10);
+    // A corner makes the text bigger, also on the real style.
+    const corner = page.locator(".sub-box .sh.br");
+    await expect.poll(() => corner.isVisible()).toBe(true);
+    const c = (await corner.boundingBox())!;
+    const size0 = p.subtitles.style.fontSize;
+    await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(c.x + c.width / 2 + 30, c.y + c.height / 2 + 15, { steps: 6 });
+    await page.mouse.up();
+    p = await project();
+    expect(p.subtitles.style.fontSize).toBeGreaterThan(size0);
+    expect(p.subtitles.items).toEqual([]);
+    await saved();
+    expect((await onDisk()).subtitles?.items ?? []).toEqual([]);
+    expect((await onDisk()).subtitles?.style?.fontSize).toBe(p.subtitles.style.fontSize);
+    // Each gesture is one undo step: two undos give the style back.
+    await page.evaluate(() => window.chrisCut.store.undo());
+    expect((await project()).subtitles.style.fontSize).toBe(size0);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    expect((await project()).subtitles.style).toEqual(style0);
+    expect(await page.evaluate(() => window.chrisCut.store.canUndo)).toBe(undoBefore);
+
+    // Leaving the screen gives the preview back: no caption on it any more.
+    await page.locator("[data-act=journey-skip]").click();
+    await expect.poll(() => page.locator("#overlay .subtitle").count()).toBe(0);
+    // PreviewHandles hides the frame on its next animation frame: poll, do not read once.
+    await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(false);
+    await closeTextMode(page);
+    expect(errors).toEqual([]);
+  });
+
+  it("S3 with a last look (D2) that has a position: a drag moves the caption, and Next creates the captions where the preview showed them", async () => {
+    const p0 = await project();
+    expect(p0.subtitles.items).toEqual([]);
+    // The person put captions high up in an earlier project (remembered as the last look), then
+    // this project went back to its own look under another name (a change of project is not remembered).
+    const LAST_Y = 110;
+    await page.evaluate((y) => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, subtitles: { ...s.project.subtitles, style: { ...s.project.subtitles.style, y } } });
+    }, LAST_Y);
+    const lastY = () => page.evaluate(async () => ((await (await fetch("/api/settings")).json()) as { captionStyleLast?: { place?: { y?: number } } }).captionStyleLast?.place?.y);
+    await expect.poll(lastY, { timeout: 10_000 }).toBe(LAST_Y);
+    await page.evaluate((p) => window.chrisCut.store.apply({ ...p, name: `${p.name ?? "Texto"} 2` }), p0);
+    await page.evaluate(() => (window.__tm() as unknown as { journeys: Map<string, unknown> }).journeys.clear());
+    expect((await project()).subtitles.style.y).toBe(p0.subtitles.style.y);
+
+    await openTextMode(page);
+    await page.evaluate(() => window.chrisCut.seek(1.2));
+    await page.evaluate(() => window.__tm().go("captions"));
+    expect(await page.evaluate(() => window.__tm().screen)).toBe("captions");
+    // The preview shows the captions in the last look: high up.
+    const sub = page.locator("#overlay .subtitle").filter({ visible: true }).first();
+    await expect.poll(() => page.locator("#overlay .subtitle").count(), { timeout: 15_000 }).toBeGreaterThan(0);
+    const stage = (await page.locator("#overlay").boundingBox())!;
+    await expect.poll(async () => ((await sub.boundingBox())!.y - stage.y) / stage.height, { timeout: 15_000 }).toBeLessThan(0.5);
+
+    // Drag it down a little: the real style moves (one undo step).
+    const depth = await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
+    const b = (await sub.boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + 2, b.y + b.height / 2 + 30, { steps: 6 });
+    await page.mouse.up();
+    const dragged = (await project()).subtitles.style.y!;
+    expect(dragged).toBeGreaterThan(LAST_Y + 3);
+    expect((await project()).subtitles.items).toEqual([]);
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length)).toBe(depth + 1);
+    const b2 = (await sub.boundingBox())!;
+    expect(b2.y).toBeGreaterThan(b.y + 10);
+
+    // Next: the captions are created where the preview showed them (the dragged place, not the last look's).
+    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    const p = await project();
+    expect(p.subtitles.items.length).toBeGreaterThan(0);
+    expect(p.subtitles.style.y).toBe(dragged);
+    await saved();
+    expect((await onDisk()).subtitles?.style?.y).toBe(dragged);
+    await closeTextMode(page);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("Text mode from elsewhere: Open in Text and the desktop menu", () => {
+  const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project));
+
+  it("E4 'Open in Text' on a caption selected in Timeline mode opens the editor on its Captions tab, at that caption", async () => {
+    if ((await project()).subtitles.items.length < 2) {
+      await page.evaluate(() => {
+        const s = window.chrisCut.store;
+        const items = [0, 1, 2].map((i) => ({ start: 1 + i, end: 1.8 + i, text: `Legenda ${i + 1}` }));
+        s.apply({ ...s.project, subtitles: { ...s.project.subtitles, items } });
+      });
+    }
+    await closeTextMode(page);
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "subtitle", index: 1 }));
+    const open = page.locator("#inspector [data-act=open-in-text]");
+    await open.waitFor({ state: "visible" });
+    await open.click();
+    await page.locator("#textMode").waitFor({ state: "visible" });
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => page.locator(".capl-row[data-index=\"1\"]").evaluate((e) => e.classList.contains("on"))).toBe(true);
+    expect(await page.locator(".capl-row.on").count()).toBe(1);
+    await closeTextMode(page);
+    expect(errors).toEqual([]);
+  });
+
+  it("the desktop menu: Render and Export project leave Text mode first; Settings and About open over it", async () => {
+    const win = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+    const winErrors: string[] = [];
+    win.on("pageerror", (e) => winErrors.push(e.message));
+    await win.addInitScript(() => {
+      localStorage.setItem("chrisCut.chatOpen", "0");
+      // The desktop app's bridge, with only what the menu needs: the app's menu calls the handler.
+      const w = window as unknown as { chrisDesktop: unknown; __menu?: (cmd: string) => void };
+      w.chrisDesktop = { onMenu: (fn: (cmd: string) => void) => (w.__menu = fn) };
+    });
+    try {
+      await win.goto(srv.url);
+      await win.waitForFunction(() => window.chrisCut?.state().clips > 0);
+      const menu = (cmd: string) => win.evaluate((c) => (window as unknown as { __menu: (cmd: string) => void }).__menu(c), cmd);
+      const textOpen = () => win.locator("#textMode").isVisible();
+
+      // Settings and About: dialogs over Text mode, which stays open.
+      for (const [cmd, sel] of [["settings", "dialog.settings"], ["about", "dialog.about"]]) {
+        await openTextMode(win);
+        await menu(cmd);
+        await win.locator(`${sel}[open]`).waitFor();
+        expect(await textOpen()).toBe(true);
+        await win.keyboard.press("Escape");
+        await win.locator(`${sel}[open]`).waitFor({ state: "detached" });
+        expect(await textOpen()).toBe(true);
+      }
+      // Render and Export project belong to the Timeline mode: Text mode closes first.
+      for (const [cmd, sel, close] of [["render", "dialog.renderizar", ".rd-cancel"], ["export-project", "dialog.exportar", "header button"]]) {
+        await openTextMode(win);
+        await menu(cmd);
+        await win.locator("#textMode").waitFor({ state: "hidden" });
+        await win.locator(`${sel}[open]`).waitFor();
+        await win.locator(`${sel} ${close}`).first().click();
+        await win.locator(`${sel}[open]`).waitFor({ state: "detached" });
+      }
+      expect(winErrors).toEqual([]);
+    } finally {
+      await win.close();
+    }
   });
 });

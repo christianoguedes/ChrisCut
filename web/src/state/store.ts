@@ -6,7 +6,8 @@
  *                      `commit()` turns it into one history step, `cancel()` reverts.
  * - `pushExternal(step)` an edit outside the project file (a sequence's HTML) as
  *                      a step of the same history; undo/redo replay it (async).
- * - Saves are debounced and sent as PUT /api/project. The server echoes every
+ * - Saves are debounced and sent as PUT /api/project, always with the committed
+ *   project (never a `transient` one still on show). The server echoes every
  *   save to all open windows; an echo equal to what we have is ignored, a
  *   different project (an agent edited the project file) replaces ours and can
  *   be undone like any other step. Echoes of our own earlier saves can
@@ -326,11 +327,17 @@ export class EditorStore {
     return this.saving;
   }
 
+  /** The project as committed: while a `transient` preview shows, the state it started from (what saves and undo know). */
+  private get committed(): Project {
+    return this.transientBase ?? this.project;
+  }
+
   private async doSave(): Promise<void> {
     if (this.saveState !== "pending") return;
     clearTimeout(this.saveTimer);
     const gen = this.received;
-    const body = this.project;
+    // Never the transient preview (a drag, a hovered style): only what was committed.
+    const body = this.committed;
     const json = stableJson(body);
     const edits = this.unsavedEdits;
     this.unsavedEdits = false;
@@ -353,7 +360,7 @@ export class EditorStore {
         if (mediaChanged) this.emit("media");
       }
       // Another edit may have happened while saving.
-      this.saveState = stableJson(this.project) === json ? "saved" : "pending";
+      this.saveState = stableJson(this.committed) === json ? "saved" : "pending";
       if (this.saveState === "pending") this.scheduleSave();
     } catch (e) {
       const conflict = (e as SaveConflict).conflict;

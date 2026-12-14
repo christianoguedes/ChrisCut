@@ -74,12 +74,6 @@
 .tt-head { position: absolute; top: 4px; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); z-index: 2; }
 .tt-knob { position: absolute; top: -6px; left: -5px; width: 12px; height: 12px; border-radius: 3px 3px 6px 6px; background: var(--accent); }
 
-/*
- * "All tracks": the shell shows the full timeline in place of the compact rows and
- * hides this component's host; the controls row stays (above the full timeline), so
- * the same button brings the rows back.
- */
-.tm-tl:has(> .tm-tl-full:not([hidden])) { display: flex; flex-direction: column; }
-.tm-tl > .tm-tl-compact[hidden] { display: block; order: -1; }
-.tm-tl > .tm-tl-compact[hidden] .tt { padding-bottom: 8px; }
-.tm-tl > .tm-tl-compact[hidden] .tt-rows { display: none; }
+/* "All tracks": the shell shows the full timeline under the controls row and hides the rows. */
+.tt-rows[hidden] { display: none; }
+.tt.rows-off { padding-bottom: 8px; }

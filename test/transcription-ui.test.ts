@@ -17,7 +17,7 @@ import type { Project } from "../src/schema/project.js";
 import type { ElevenLabsKeySummary, JobSummary } from "../src/server/types.js";
 import { pauseCuts, type TranscriptBundle } from "../src/core/transcript.js";
 import { closeTextMode, freshDir } from "./helpers.js";
-import { t } from "../src/i18n/index.js";
+import { t, tn } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 /** Set to a folder to save screenshots of the screen. */
@@ -87,6 +87,8 @@ let keys: ElevenLabsKeySummary[] = [];
 let keySeq = 0;
 const started: { assetId: string; body: unknown }[] = [];
 
+/** The Text mode screen on show. */
+const textScreenOn = () => page.evaluate(() => window.chrisCut.textMode.screen);
 const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
@@ -254,15 +256,29 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     expect(await played()).toContain("sozinho.");
     expect(await page.locator(".script-text .w.hidden-word").count()).toBe(1);
     expect(await page.locator(".script-text .w.event").textContent()).toBe("(risos)");
+    // The analysis' cuts are proposed only through the review (spec rule 2): S2 with a level → S2c →
+    // "Cut nothing" leaves them pending; the journey's skip link opens the editor again.
+    await page.evaluate(() => window.chrisCut.textMode.go("cuts"));
+    await page.locator('[data-act="cut-level"][data-level="standard"]').click();
+    await page.locator('[data-act="journey-next"]').click();
+    await expect.poll(() => textScreenOn()).toBe("review");
+    await page.locator('[data-act="journey-secondary"]').click();
+    await expect.poll(() => textScreenOn()).toBe("captions");
+    await page.locator('[data-act="journey-skip"]').click();
+    await page.locator('.script-text .w[data-k^="c1:"]').first().waitFor();
+    // The Suggestions tab marks what will go (on) and what stays (off).
+    await page.locator('[data-act="text-suggestions"]').click();
+    await expect.poll(() => page.locator(".script-text .w.sug[data-sug-on]").count()).toBeGreaterThan(0);
     // c1 (hesitation) and c2 (the first take) are underlined; c3 is off.
-    expect(await page.locator(".script-text .w.sug").count()).toBe(9);
-    expect(await page.locator('[data-act="text-accept"]').textContent()).toBe(t("texto.suggestions.other", { n: 2 }));
+    expect(await page.locator('.script-text .w.sug[data-sug-on="1"]').count()).toBe(9);
+    expect(await page.locator('.script-text .w.sug[data-sug-on="0"]').count()).toBe(1);
+    expect(await page.locator('[data-act="sug-apply"]').textContent()).toBe(tn("script.removeN", 2));
     // The 3.1 s pause (from the cut between the two clips to “Ele”) is a chip.
     expect(await page.locator(".script-text .w.pause", { hasText: "3.1 s" }).count()).toBe(1);
     const before = await project();
-    await page.locator('[data-act="text-accept"]').click();
+    await page.locator('[data-act="sug-apply"]').click();
     await expect.poll(struck).toEqual(["é...", "é,", "hoje", "eu", "vou", "mostrar", "(risos)", "o", "editor."]);
-    expect(await page.locator('[data-act="text-accept"]').isVisible()).toBe(false);
+    await expect.poll(() => page.locator('[data-act="sug-apply"]:not([disabled])').count()).toBe(0);
     const after = await project();
     // Live, with ripple: the edit is shorter, and nothing after it overlaps.
     expect(after.clips.filter((c) => c.asset === "bruto").length).toBeGreaterThan(2);
@@ -291,7 +307,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
   });
 
   it("makes the captions from the text, with the look chosen over the preview; the preview shows them", async () => {
-    await page.locator('[data-act="text-captions"]').click();
+    await page.evaluate(() => window.chrisCut.text.makeCaptions());
     await expect.poll(async () => (await project()).subtitles.items.filter((it) => it.clip).length).toBeGreaterThan(0);
     let p = await project();
     expect(p.subtitles.style.animation).toBe("palavra");

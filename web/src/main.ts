@@ -18,7 +18,7 @@ import { ChatPanel, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
 import { CaptionBar } from "./ui/caption-bar.js";
-import { TextMode } from "./ui/text-mode.js";
+import { TextMode, type PreviewMap } from "./ui/text-mode.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
@@ -32,7 +32,7 @@ import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { SequenceEditor } from "./ui/sequence.js";
 import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
-import { KEYFRAME_PROPS as ANIMATABLE, type Aspect } from "../../src/schema/project.js";
+import { KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t } from "../../src/i18n/index.js";
 // The screens of Text mode register themselves (web/src/ui/text-mode.ts).
@@ -75,7 +75,46 @@ const timeline = new TimelineView($("timeline"), store, {
   openSequence: (clipId) => void openSequence(clipId),
   message: (text) => showMessage(text, "info"),
 });
-const handles = new PreviewHandles($("overlay"), engine, store);
+// ---------- the preview's own project (Text mode, S3: TextCtx.previewProject, 9.3 X10) ----------
+
+/** While set, the preview draws `previewMap(store.project)`; saves and undo never see it. */
+let previewMap: PreviewMap | null = null;
+/** The caption style when the map was set: what the person changes on the project since then shows over the map. */
+let previewBase: SubtitleStyle | null = null;
+let previewMemo: { real: Project; map: PreviewMap; out: Project } | null = null;
+/** Where a drag or a corner on the preview moves a caption: these win over the map once changed on the project. */
+const PREVIEW_GEOMETRY = ["x", "y", "fontSize", "maxWidth"] as const;
+/** The project the preview (engine and handles) draws: the store's, or the map of it (drawn again on every change). */
+function shownProject(): Project {
+  const real = store.project;
+  const map = previewMap;
+  if (!map || !real) return real;
+  if (previewMemo?.real === real && previewMemo.map === map) return previewMemo.out;
+  let out = real;
+  try {
+    out = map(real);
+  } catch (e) {
+    console.error(e);
+  }
+  // A drag or a corner changed the project's style meanwhile: the preview shows it, whatever the map's look says.
+  const base = previewBase;
+  if (out !== real && base) {
+    const st = real.subtitles.style;
+    const moved = PREVIEW_GEOMETRY.filter((k) => st[k] !== base[k]);
+    if (moved.length) out = { ...out, subtitles: { ...out.subtitles, style: { ...out.subtitles.style, ...Object.fromEntries(moved.map((k) => [k, st[k]])) } } };
+  }
+  previewMemo = { real, map, out };
+  return out;
+}
+function setPreviewProject(map: PreviewMap | null): void {
+  if (map && !previewMap) previewBase = store.project?.subtitles.style ?? null;
+  if (!map) previewBase = null;
+  previewMap = map;
+  previewMemo = null;
+  if (store.project) engine.setSnapshot({ ...store.snapshot, project: shownProject() });
+}
+
+const handles = new PreviewHandles($("overlay"), engine, store, { shown: shownProject });
 function applySettings(v: SettingsView): void {
   // The caption font and "my default" look ("Default style" and new projects use them).
   setCaptionDefaults(v);
@@ -95,6 +134,8 @@ const inspector = new Inspector($("inspector"), store, {
   dragDissolve: (e) => timeline.beginDissolveDrag(e),
   cropOnPreview: (clipId) => handles.startCrop(clipId),
   timelineNow: () => engine.timeline,
+  // E4 "Open in Text": the editor on its Captions tab, at that caption.
+  openInText: (index) => textMode.open({ screen: "editor", params: { tab: "captions", caption: index } }),
 });
 // Sequence editor: an animation clip opened in the timeline area (double click).
 const sequence = new SequenceEditor(store, { timeline: $("timeline"), stage: $("stage"), inspector: $("inspector") }, {
@@ -226,6 +267,7 @@ const textMode = new TextMode({
   changed: (open) => {
     if (store.project) store.setView({ panel: open ? "script" : leftTab === "library" ? undefined : (leftTab as "recursos" | "musicas") });
   },
+  previewProject: setPreviewProject,
 });
 
 // The chat column: open by default on wide screens; the choice is remembered.
@@ -382,7 +424,7 @@ store.on((reason) => {
     case "project":
     case "transient":
       // The snapshot may carry media info for assets added outside the UI (agent, chat, recursos).
-      engine.setSnapshot({ ...store.snapshot, project: store.project });
+      engine.setSnapshot({ ...store.snapshot, project: shownProject() });
       timeline.render();
       inspector.render();
       if (reason === "project") library.render();
@@ -393,7 +435,7 @@ store.on((reason) => {
       inspector.render(true);
       break;
     case "media":
-      engine.setSnapshot({ ...store.snapshot, project: store.project });
+      engine.setSnapshot({ ...store.snapshot, project: shownProject() });
       library.render();
       timeline.render();
       // "Improve voice" shows its state there.
@@ -412,7 +454,7 @@ store.on((reason) => {
   const fonts = store.snapshot?.fonts ?? [];
   if (fonts.join() !== fontsLoaded) {
     fontsLoaded = fonts.join();
-    void loadProjectFonts(fonts).then(() => engine.setProject(store.project));
+    void loadProjectFonts(fonts).then(() => engine.setProject(shownProject()));
   }
 });
 
@@ -757,8 +799,11 @@ window.addEventListener("keydown", (e) => {
 $("help").onclick = () => toggleShortcutsHelp();
 $("settings").onclick = () => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()));
 $("about").onclick = () => void openAbout(showMessage);
-// Desktop app menu (File › Settings, Help › Shortcuts, Help › About).
+// Desktop app menu (File › Settings, Help › Shortcuts, Help › About). Render, Export project and
+// Drive import belong to the Timeline mode (spec 3.2): from Text mode they switch to the Timeline first.
+// Settings, About and Shortcuts are dialogs and open over either mode.
 desktop?.onMenu((cmd) => {
+  if ((cmd === "render" || cmd === "export-project" || cmd === "drive-import") && textMode.isOpen) textMode.close();
   if (cmd === "settings") $("settings").click();
   else if (cmd === "about") $("about").click();
   else if (cmd === "export-project") void exportDialog.open();

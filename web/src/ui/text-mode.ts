@@ -8,6 +8,7 @@
 import type { JourneyState, StepSuggestion, TextScreenId } from "../../../src/core/text-journey.js";
 import type { ScriptDoc, ScriptSources } from "../../../src/core/script.js";
 import type { ServerEvent } from "../../../src/server/types.js";
+import type { Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { TextTimeline, type TextTimelineRow } from "./text-timeline.js";
 import { buildScript } from "../../../src/core/script.js";
@@ -65,9 +66,19 @@ export interface TextCtx {
   playback: TextPlayback;
   /** The editor's toolbars, in the row under the top bar where the journey's step bar goes; null clears it. */
   setToolbar(el: HTMLElement | null): void;
-  /** The assistant column's second tab (E1, E2); null removes it. */
+  /** The assistant column's second tab (E1, E2); null removes it. Set again with the same object, it only repaints its label (the count) and stays as it is. */
   setSidePanel(p: SidePanel | null): void;
+  /**
+   * The preview column draws `map(store.project)` while a map is set (9.3 X10: S3 shows the
+   * captions Next would create). Saves, undo and `store.project` never see it; it is drawn
+   * again on every change of the project. A drag or a corner of a caption that exists only
+   * there changes `subtitles.style` of the real project (one undo step). `null` gives the
+   * preview back; the shell also clears it when the screen goes.
+   */
+  previewProject(map: PreviewMap | null): void;
 }
+/** What the preview column draws instead of the project (TextCtx.previewProject). */
+export type PreviewMap = (p: Project) => Project;
 /** setChips' third argument (beyond 6.6): `selection` heads the chips "Suggestions for the selection" (E1 with words selected). */
 export interface ChipOpts {
   selection?: boolean;
@@ -105,6 +116,8 @@ export interface TextPrefs {
   summaryTarget?: number;
   /** Languages the export also writes translated captions in (E2). */
   exportLanguages?: string[];
+  /** The transcription language chosen in S1 (a BCP 47 tag; unset = automatic). */
+  language?: string;
 }
 const PREFS_KEY = "chrisCut.textPrefs";
 /** The editor's pause threshold before the prefs existed (still read by text-screen.ts). */
@@ -156,6 +169,8 @@ export interface TextModeEnv {
   timeline: { render(): void };
   /** Text mode opened or closed (main.ts saves the panel in the view). */
   changed?(open: boolean): void;
+  /** The preview (engine and handles) draws `map(store.project)` while set (TextCtx.previewProject). */
+  previewProject?(map: PreviewMap | null): void;
 }
 
 /** Where a moved node lives in the Timeline layout: parent and the node after it. */
@@ -263,6 +278,8 @@ export class TextMode {
   private timeFns = new Set<(t: number) => void>();
   private assistantOpen: boolean;
   private toastTimer = 0;
+  /** A screen set a preview map (cleared when it goes). */
+  private previewing = false;
 
   constructor(private readonly env: TextModeEnv) {
     this.cache = new ScriptCache(() => {
@@ -285,7 +302,8 @@ export class TextMode {
     );
     this.assist.append(this.assistTabs, this.assistPane, this.sidePane);
     this.cols.append(this.content, this.preview, this.assist);
-    this.tlRow.append(this.tlFull, this.tlHost);
+    // The compact timeline's controls row stays above the full timeline when "all tracks" shows.
+    this.tlRow.append(this.tlHost, this.tlFull);
     this.root.append(this.bar, this.cols, this.foot, this.tlRow);
 
     // The top bar: the mode switch and the green Finish button.
@@ -488,6 +506,7 @@ export class TextMode {
     this.setFooter(null);
     this.setToolbar(null);
     this.setSidePanel(null);
+    this.setPreview(null);
     this.chipState = { fixed: [] };
     this.renderChips();
     this.ttCall((tt) => (tt.setScan(null), tt.clearSelection()));
@@ -538,7 +557,17 @@ export class TextMode {
       },
       setToolbar: (el) => live() && this.setToolbar(el),
       setSidePanel: (p) => live() && this.setSidePanel(p),
+      // Only the live screen changes the preview: a stale screen's null (an async run that ends
+      // after it unmounted) must not clear the next screen's map; unmount already cleared its own.
+      previewProject: (map) => live() && this.setPreview(map),
     };
+  }
+
+  /** The preview column draws `map(store.project)` (TextCtx.previewProject); null gives it back. */
+  private setPreview(map: PreviewMap | null): void {
+    if (!map && !this.previewing) return;
+    this.previewing = !!map;
+    this.env.previewProject?.(map);
   }
 
   /** The editor (E1): the existing TextScreen, moved into the content column while it shows. */
@@ -633,7 +662,7 @@ export class TextMode {
       this.timelineHome = null;
     }
     this.tlFull.hidden = !on;
-    this.tlHost.hidden = on;
+    this.ttCall((tt) => tt.showRows(!on));
     document.body.classList.toggle("tm-full-tl", on);
     this.env.timeline.render();
     this.env.fit();
@@ -698,6 +727,8 @@ export class TextMode {
 
   /** E1, E2: a second tab next to the assistant ("Suggestions · N"). */
   private setSidePanel(p: SidePanel | null): void {
+    // The same panel again: only its label (the count) is painted, the tab stays as it is.
+    if (p && this.side?.panel === p) return this.paintSide();
     this.side?.drop?.();
     this.side = p ? { panel: p, drop: null } : null;
     this.sideOn = false;

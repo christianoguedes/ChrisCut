@@ -5,6 +5,9 @@
  *  - drag a corner to zoom (uniform), drag the top knob to rotate (Shift: 15° steps)
  *  - drag a subtitle to move ALL subtitles (or just this one if it has its own position)
  *  - drag a corner of the selected subtitle to change the text size, a side its width (px, live)
+ *  - Text mode's S3 shows captions that exist only in the preview (`shown`, TextCtx.previewProject):
+ *    the one on screen has the frame, and a drag or a corner changes the real project's
+ *    `subtitles.style` (the look the preview shows, with the change: one undo step)
  *  - double click a subtitle to edit its text in place
  *  - eyedropper mode: the next click picks the source color of the selected clip
  *  - crop mode (double click a clip, or Crop in the inspector), as in Canva: the
@@ -14,7 +17,8 @@
 import { cropAt, transformAt } from "../../../src/core/animation.js";
 import { cropOf, uncroppedPlacement, type ClipPlacement, type CropRect } from "../../../src/core/layout.js";
 import { setPropAt, updateSubtitle } from "../../../src/core/edit.js";
-import type { Animatable, Project } from "../../../src/schema/project.js";
+import type { Animatable, Project, SubtitleStyle } from "../../../src/schema/project.js";
+import { t } from "../../../src/i18n/index.js";
 import type { PreviewEngine } from "../engine/engine.js";
 import type { EditorStore } from "../state/store.js";
 
@@ -24,9 +28,9 @@ type Drag =
   | { kind: "move"; id: string; base: Project; px0: number; py0: number; x0: number; y0: number }
   | { kind: "scale"; id: string; base: Project; cx: number; cy: number; d0: number; s0: number }
   | { kind: "rotate"; id: string; base: Project; cx: number; cy: number; a0: number; r0: number }
-  | { kind: "sub"; index: number; base: Project; px0: number; py0: number; x0: number; y0: number; own: boolean }
-  | { kind: "subSize"; base: Project; cx: number; cy: number; d0: number; s0: number }
-  | { kind: "subWidth"; base: Project; cx: number }
+  | { kind: "sub"; index: number; base: Project; look: SubtitleStyle; px0: number; py0: number; x0: number; y0: number; own: boolean }
+  | { kind: "subSize"; base: Project; look: SubtitleStyle; cx: number; cy: number; d0: number; s0: number }
+  | { kind: "subWidth"; base: Project; look: SubtitleStyle; cx: number }
   | { kind: "cropEdge"; id: string; base: Project; edges: string; full: ClipPlacement; crop: CropRect }
   | { kind: "cropPan"; id: string; base: Project; px0: number; py0: number; full: ClipPlacement; crop: CropRect; x0: number; y0: number };
 
@@ -46,16 +50,23 @@ export class PreviewHandles {
   private cropFull = document.createElement("div");
   private cropping: { id: string; entry: Project } | null = null;
 
+  /** The project the preview draws: the store's, or (S3) a preview of it with captions of its own. */
+  private readonly shown: () => Project;
+
   constructor(
     private readonly overlay: HTMLElement,
     private readonly engine: PreviewEngine,
     private readonly store: EditorStore,
+    opts: { shown?(): Project } = {},
   ) {
+    this.shown = opts.shown ?? (() => store.project);
     this.layer.className = "handles";
     this.box.className = "sel-box";
     this.box.innerHTML = `<i data-h="scale" class="h tl"></i><i data-h="scale" class="h tr"></i><i data-h="scale" class="h bl"></i><i data-h="scale" class="h br"></i><i data-h="rotate" class="h rot"></i>`;
     this.subBox.className = "sub-box";
-    this.subBox.innerHTML = ["tl", "tr", "bl", "br"].map((c) => `<i data-sh="size" class="sh ${c}"></i>`).join("") + ["l", "r"].map((c) => `<i data-sh="width" class="sh ${c}"></i>`).join("");
+    // The corners come last, so they stay on top of the side handles when the caption is short (a small preview).
+    this.subBox.innerHTML = ["l", "r"].map((c) => `<i data-sh="width" class="sh ${c}"></i>`).join("") + ["tl", "tr", "bl", "br"].map((c) => `<i data-sh="size" class="sh ${c}"></i>`).join("");
+    this.subBox.dataset.tip = t("textShell.captionHandlesTip");
     this.subSize.className = "sub-size";
     this.guideV.className = "guide v";
     this.guideH.className = "guide h";
@@ -204,6 +215,27 @@ export class PreviewHandles {
     return (node.querySelector<HTMLElement>(".line") ?? node).getBoundingClientRect();
   }
 
+  /** The preview draws a project of its own (S3's captions that are not in the project yet). */
+  private previewing(): boolean {
+    return this.shown() !== this.store.project;
+  }
+
+  /** The caption with the frame: the selected one; while the preview has captions of its own, else the one on screen. */
+  private framedIndex(): number | null {
+    const sel = this.store.selection;
+    if (sel?.kind === "subtitle") return sel.index;
+    if (!this.previewing()) return null;
+    const n = [...this.overlay.querySelectorAll<HTMLElement>(".subtitle")].find((x) => x.style.visibility !== "hidden");
+    return n ? Number(n.dataset.index) : null;
+  }
+
+  /** A copy of the real project whose caption style is the look on show with `patch` (one undo step for both). */
+  private styled(base: Project, look: SubtitleStyle, patch: Partial<SubtitleStyle>): Project {
+    const next = structuredClone(base);
+    next.subtitles.style = { ...structuredClone(look), ...patch };
+    return next;
+  }
+
   private subtitleAt(clientX: number, clientY: number): number | null {
     for (const n of this.overlay.querySelectorAll<HTMLElement>(".subtitle")) {
       if (n.style.visibility === "hidden") continue;
@@ -250,15 +282,18 @@ export class PreviewHandles {
     }
 
     const subHandle = (e.target as HTMLElement).dataset.sh;
-    const subNode = sel?.kind === "subtitle" ? this.overlay.querySelector<HTMLElement>(`.subtitle[data-index="${sel.index}"]`) : null;
+    const framed = this.framedIndex();
+    const subNode = framed !== null ? this.overlay.querySelector<HTMLElement>(`.subtitle[data-index="${framed}"]`) : null;
+    // The look on show (S3: the preview's, pending look included); the real project gets it with the change.
+    const look = this.shown().subtitles.style;
     if (subHandle && subNode) {
       // The caption's look (every caption): size from the corners, width from the sides.
       const r = subNode.getBoundingClientRect();
       const c = this.toFrame(r.left + r.width / 2, r.top + r.height / 2);
       this.drag =
         subHandle === "size"
-          ? { kind: "subSize", base: p, cx: c.x, cy: c.y, d0: Math.max(4, Math.hypot(f.x - c.x, f.y - c.y)), s0: p.subtitles.style.fontSize }
-          : { kind: "subWidth", base: p, cx: c.x };
+          ? { kind: "subSize", base: p, look, cx: c.x, cy: c.y, d0: Math.max(4, Math.hypot(f.x - c.x, f.y - c.y)), s0: look.fontSize }
+          : { kind: "subWidth", base: p, look, cx: c.x };
       this.layer.setPointerCapture(e.pointerId);
       e.preventDefault();
       return;
@@ -276,15 +311,18 @@ export class PreviewHandles {
       }
     } else {
       const si = this.subtitleAt(e.clientX, e.clientY);
-      if (si !== null) {
-        this.store.select({ kind: "subtitle", index: si });
-        const it = p.subtitles.items[si];
-        const st = p.subtitles.style;
-        const own = it.x !== undefined || it.y !== undefined;
+      const shown = this.shown();
+      if (si !== null && shown.subtitles.items[si]) {
+        // A caption only the preview has (S3) is not selected: the inspector knows only the project's.
+        const real = p.subtitles.items[si];
+        if (real) this.store.select({ kind: "subtitle", index: si });
+        const it = shown.subtitles.items[si];
+        const st = look;
+        const own = !!real && (it.x !== undefined || it.y !== undefined);
         const W = this.frameW();
         const H = this.frameH();
         this.drag = {
-          kind: "sub", index: si, base: p, px0: f.x, py0: f.y, own,
+          kind: "sub", index: si, base: p, look, px0: f.x, py0: f.y, own,
           x0: (own ? it.x : undefined) ?? st.x ?? W / 2,
           y0: (own ? it.y : undefined) ?? st.y ?? H * 0.8,
         };
@@ -348,9 +386,10 @@ export class PreviewHandles {
     }
 
     if (d.kind === "subSize" || d.kind === "subWidth") {
-      const next = structuredClone(d.base);
-      if (d.kind === "subSize") next.subtitles.style.fontSize = Math.max(8, Math.min(600, Math.round(d.s0 * (Math.hypot(f.x - d.cx, f.y - d.cy) / d.d0))));
-      else next.subtitles.style.maxWidth = Math.max(80, Math.min(W * 2, Math.round(Math.abs(f.x - d.cx) * 2)));
+      const next =
+        d.kind === "subSize"
+          ? this.styled(d.base, d.look, { fontSize: Math.max(8, Math.min(600, Math.round(d.s0 * (Math.hypot(f.x - d.cx, f.y - d.cy) / d.d0)))) })
+          : this.styled(d.base, d.look, { maxWidth: Math.max(80, Math.min(W * 2, Math.round(Math.abs(f.x - d.cx) * 2))) });
       this.store.transient(next);
       const st = next.subtitles.style;
       this.subSize.textContent = d.kind === "subSize" ? `${st.fontSize} px` : `↔ ${st.maxWidth} px`;
@@ -371,10 +410,7 @@ export class PreviewHandles {
       } else if (d.own) {
         this.store.transient(updateSubtitle(d.base, d.index, { x, y }));
       } else {
-        const next = structuredClone(d.base);
-        next.subtitles.style.x = x;
-        next.subtitles.style.y = y;
-        this.store.transient(next);
+        this.store.transient(this.styled(d.base, d.look, { x, y }));
       }
     } else if (d.kind === "scale") {
       const dist = Math.hypot(f.x - d.cx, f.y - d.cy);
@@ -447,7 +483,8 @@ export class PreviewHandles {
       });
     } else this.box.style.display = "none";
 
-    const subNode = sel?.kind === "subtitle" ? this.subtitleNode(sel.index) : null;
+    const framed = this.framedIndex();
+    const subNode = framed !== null ? this.subtitleNode(framed) : null;
     if (subNode && subNode.style.visibility !== "hidden" && !this.editor) {
       const o = this.overlay.getBoundingClientRect();
       const r = this.subtitleRect(subNode);

@@ -150,6 +150,13 @@ export class TextTimeline {
     this.render();
   }
 
+  /** "All tracks": the shell shows the full timeline under the controls row; the rows hide meanwhile. */
+  showRows(on: boolean): void {
+    this.rowsEl.hidden = !on;
+    this.root.classList.toggle("rows-off", !on);
+    if (on && this.dirty) this.render();
+  }
+
   /** While the AI or the transcription works: how far it got (0..1), the rest dimmed; null = none. */
   setScan(fraction: number | null): void {
     this.scan = fraction === null || !Number.isFinite(fraction) ? null : Math.max(0, Math.min(1, fraction));
