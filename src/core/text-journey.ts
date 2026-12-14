@@ -43,9 +43,26 @@ export interface SourceRow {
   duration: number;
   movable: boolean;
   picks?: { from: number; to: number }[];
+  /**
+   * Whether the row started checked when `sourceRows` built it (W1, spec 9.2). An
+   * untranscribed audio-only file on the timeline (a music bed) starts unchecked, and
+   * `applySources` never removes a row that started unchecked. Left out, it is worked
+   * out from the row itself (`kind` and `transcribed`).
+   */
+  startChecked?: boolean;
 }
+/**
+ * The rows of the Sources step (S1): the files with a speech clip on the timeline first,
+ * checked, in the order of their first clip; then the other video and audio files in
+ * library order, unchecked. An audio-only file without a transcript is never checked at
+ * the start, even when it is on the timeline (W1: most often a music bed); the person
+ * checks it when it is narration. Automatic uses the same rows (it transcribes the
+ * checked ones only).
+ */
 export function sourceRows(p: Project, sources: Sources, transcribed: Set<string>): SourceRow[] {
-  const on = speechOrder(p, sources);
+  const aside = new Set(p.assets.filter((a) => a.type === "audio" && !transcribed.has(a.id)).map((a) => a.id));
+  const on = speechOrder(p, sources, aside);
+  const all = aside.size ? speechOrder(p, sources) : on;
   const rows: SourceRow[] = [];
   const row = (assetId: string, checked: boolean, onTimeline: boolean): SourceRow => {
     const a = p.assets.find((x) => x.id === assetId)!;
@@ -58,12 +75,18 @@ export function sourceRows(p: Project, sources: Sources, transcribed: Set<string
       hasAudio: hasAudio(sources, assetId),
       kind: a.type === "audio" ? "audio" : "video",
       duration: info?.duration ?? 0,
-      movable: onTimeline ? on.movable.has(assetId) : true,
+      movable: onTimeline ? (checked ? on : all).movable.has(assetId) : true,
+      startChecked: checked,
     };
   };
   for (const id of on.order) rows.push(row(id, true, true));
-  for (const a of p.assets) if ((a.type === "video" || a.type === "audio") && !on.stretch.has(a.id)) rows.push(row(a.id, false, false));
+  for (const a of p.assets) if ((a.type === "video" || a.type === "audio") && !on.stretch.has(a.id)) rows.push(row(a.id, false, all.stretch.has(a.id)));
   return rows;
+}
+
+/** Whether a draft row started checked (W1): its own mark, else worked out as `sourceRows` does. */
+function startedChecked(r: SourceRow): boolean {
+  return r.startChecked ?? !(r.kind === "audio" && !r.transcribed);
 }
 
 /** The Sources step as one edit (S1 rules). Returns `p` itself when the draft equals the timeline. */
@@ -76,7 +99,10 @@ export function applySources(p: Project, sources: Sources, rows: SourceRow[]): P
     return true;
   });
   const picksOf = (r: SourceRow) => mergeRanges(r.picks ?? [], durationOf(sources, r.assetId));
-  const now = speechOrder(p, sources);
+  // A file of the timeline whose row started unchecked and still is (a music bed, W1) is
+  // not a source: it is never removed and lies in the stretches like b-roll does.
+  const aside = new Set(draft.filter((r) => !r.checked && !startedChecked(r)).map((r) => r.assetId));
+  const now = speechOrder(p, sources, aside);
   const checked = draft.filter((r) => r.checked && (now.stretch.has(r.assetId) || hasAudio(sources, r.assetId)));
   const checkedIds = new Set(checked.map((r) => r.assetId));
   // Nothing checked or unchecked, the same order, no passages: nothing to apply.
@@ -102,7 +128,7 @@ export function applySources(p: Project, sources: Sources, rows: SourceRow[]): P
   // 3. Files whose place in the list changed move, with what lies inside their stretch.
   const wanted = checked.filter((r) => now.stretch.has(r.assetId)).map((r) => r.assetId);
   for (let guard = 0; guard <= wanted.length; guard++) {
-    const cur = speechOrder(next, sources);
+    const cur = speechOrder(next, sources, aside);
     const movable = (id: string) => cur.movable.has(id) && cur.stretch.has(id);
     const want = wanted.filter(movable);
     const have = cur.order.filter((id) => want.includes(id));
@@ -111,7 +137,7 @@ export function applySources(p: Project, sources: Sources, rows: SourceRow[]): P
     const s = cur.stretch.get(want[i])!;
     const target = cur.stretch.get(have[i])!;
     step((q) => moveStretch(q, sources, s.a, s.b, target.a, s.clips.map((c) => c.id)));
-    if (speechOrder(next, sources).order.join("\n") === cur.order.join("\n")) break; // could not move: leave it
+    if (speechOrder(next, sources, aside).order.join("\n") === cur.order.join("\n")) break; // could not move: leave it
   }
   // 4. Checked files not on the timeline: inserted right before the next checked file that is there, or at the end.
   checked.forEach((r, i) => {
@@ -121,7 +147,7 @@ export function applySources(p: Project, sources: Sources, rows: SourceRow[]): P
     const segs = r.picks?.length ? picksOf(r) : [{ from: 0, to: len }];
     if (!segs.length) return;
     const after = checked.slice(i + 1).find((x) => now.stretch.has(x.assetId));
-    step((q) => insertFile(q, sources, r.assetId, segs, after?.assetId, !!r.picks?.length));
+    step((q) => insertFile(q, sources, r.assetId, segs, after?.assetId, !!r.picks?.length, aside));
   });
   return next;
 }
@@ -383,12 +409,13 @@ interface Stretch {
  * The files of the timeline's speech clips, in the order of their first clip (the
  * same order as the script), with the stretch each one covers. A file is movable when
  * it sits in one continuous stretch: no speech clip of another file starts inside it.
+ * The files of `aside` are not sources here (a music bed, W1): left out like b-roll.
  */
-function speechOrder(p: Project, sources: Sources): { order: string[]; stretch: Map<string, Stretch>; movable: Set<string> } {
+function speechOrder(p: Project, sources: Sources, aside?: Set<string>): { order: string[]; stretch: Map<string, Stretch>; movable: Set<string> } {
   const tracks = new Map(p.tracks.map((tr) => [tr.id, tr]));
   const idx = new Map(p.tracks.map((tr, i) => [tr.id, i]));
   const clips = p.clips
-    .filter((c) => isSpeech(p, sources, c, tracks))
+    .filter((c) => !aside?.has(c.asset) && isSpeech(p, sources, c, tracks))
     .sort((a, b) => a.start - b.start || idx.get(b.track)! - idx.get(a.track)!);
   const order: string[] = [];
   const stretch = new Map<string, Stretch>();
@@ -466,9 +493,17 @@ function keepOnly(p: Project, sources: Sources, assetId: string, picks: { from: 
 }
 
 /** Inserts pieces of a file before the stretch of file `before` (on the track of its first clip), or at the end of the speech. */
-function insertFile(p: Project, sources: Sources, assetId: string, segs: { from: number; to: number }[], before: string | undefined, passages: boolean): Project {
+function insertFile(
+  p: Project,
+  sources: Sources,
+  assetId: string,
+  segs: { from: number; to: number }[],
+  before: string | undefined,
+  passages: boolean,
+  aside: Set<string> = new Set(),
+): Project {
   let next = p;
-  const now = speechOrder(p, sources);
+  const now = speechOrder(p, sources, aside);
   const target = before ? now.stretch.get(before) : undefined;
   let at: number;
   let trackId: string | undefined;

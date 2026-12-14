@@ -267,6 +267,85 @@ describe("applySources", () => {
   });
 });
 
+describe("Sources with a music bed (W1)", () => {
+  /** two() plus the audio file "voz" under everything on its own track, with no transcript: a music bed. */
+  const withBed = (start = 0, out = 9): Project => {
+    const p = two();
+    p.tracks.push({ id: "m", name: "m", hidden: false, muted: false, locked: false });
+    p.clips.push({ ...structuredClone(at(p, "f1")), id: "bed", asset: "voz", track: "m", start, in: 0, out });
+    return parseProject(p);
+  };
+
+  it("an untranscribed audio-only file on the timeline starts unchecked, listed with the other files", () => {
+    const rows = rowsOf(withBed());
+    expect(rows.map((r) => [r.assetId, r.checked, r.onTimeline])).toEqual([
+      ["fala", true, true],
+      ["outra", true, true],
+      ["nova", false, false],
+      ["broll", false, false],
+      ["voz", false, true],
+    ]);
+    expect(rows.find((r) => r.assetId === "voz")).toMatchObject({ kind: "audio", transcribed: false, startChecked: false });
+    expect(rows.filter((r) => r.checked).every((r) => r.startChecked === true)).toBe(true);
+  });
+
+  it("a video and a music bed, next without touching anything: the same project object", () => {
+    const p = withBed();
+    expect(applySources(p, sources, rowsOf(p))).toBe(p);
+    // A row built without the mark is worked out the same way.
+    expect(applySources(p, sources, rowsOf(p).map(({ startChecked: _, ...r }) => r))).toBe(p);
+  });
+
+  it("an audio-only file that is transcribed is narration: it starts checked", () => {
+    const p = withBed();
+    const rows = sourceRows(p, sources, new Set([...scripts.keys(), "voz"]));
+    expect(rows.find((r) => r.assetId === "voz")).toMatchObject({ checked: true, onTimeline: true, startChecked: true });
+  });
+
+  it("a music bed starting inside a file's stretch does not stop that file from moving", () => {
+    const p0 = withBed(1, 6);
+    const rows = rowsOf(p0);
+    expect(rows.slice(0, 2).map((r) => [r.assetId, r.movable])).toEqual([
+      ["fala", true],
+      ["outra", true],
+    ]);
+    // Reordering works; a bed that runs across the stretches stays where it is, whole (as moveBlock leaves it).
+    const p = applySources(p0, sources, [rows[1], rows[0], ...rows.slice(2)]);
+    expect(at(p, "o1").start).toBe(0);
+    expect(at(p, "f1").start).toBe(4);
+    expect(p.clips.filter((c) => c.asset === "voz")).toEqual([at(p0, "bed")]);
+    ok(p);
+  });
+
+  it("unchecking a row that started checked still removes it; the bed stays", () => {
+    const p0 = withBed();
+    const rows = rowsOf(p0);
+    const p = applySources(p0, sources, rows.map((r) => (r.assetId === "fala" ? { ...r, checked: false } : r)));
+    expect(p.clips.some((c) => c.asset === "fala")).toBe(false);
+    expect(at(p, "o1").start).toBe(0);
+    expect(p.clips.some((c) => c.asset === "voz")).toBe(true);
+    expect(buildScript(p, sources, scripts).blocks.map((b) => b.assetId)).toEqual(["outra"]);
+    ok(p);
+  });
+
+  it("a new file at the end goes after the last speech clip, not after the bed", () => {
+    const p0 = withBed(0, 10);
+    const rows = rowsOf(p0);
+    const p = applySources(p0, sources, rows.map((r) => (r.assetId === "nova" ? { ...r, checked: true } : r)));
+    expect(p.clips.find((c) => c.asset === "nova")).toMatchObject({ track: "v1", start: 8 });
+    ok(p);
+  });
+
+  it("checking the bed makes it a source; it is not removed", () => {
+    const p0 = withBed();
+    const rows = rowsOf(p0);
+    const p = applySources(p0, sources, rows.map((r) => (r.assetId === "voz" ? { ...r, checked: true } : r)));
+    expect(p.clips.filter((c) => c.asset === "voz")).toHaveLength(1);
+    expect(p.clips.filter((c) => c.asset === "fala" || c.asset === "outra")).toHaveLength(2);
+    ok(p);
+  });
+});
+
 describe("assetDoc", () => {
   it("the whole file as if it were alone, whatever part of it the timeline plays", () => {
     const p = parseProject({ format: { fps: 30 }, assets, tracks: [{ id: "v1" }], clips: [{ id: "f1", asset: "fala", track: "v1", start: 7, in: 2, out: 5 }] });
