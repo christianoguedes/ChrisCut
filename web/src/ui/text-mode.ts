@@ -298,6 +298,7 @@ export class TextMode {
         time: () => env.playback.time(),
         seek: (t) => env.playback.seek(t),
         toggle: () => env.playback.toggle(),
+        playing: () => env.playback.playing(),
         fullTimeline: { show: (on) => this.showFullTimeline(on) },
         doc: () => this.doc(),
         scripts: () => this.cache.scripts,
