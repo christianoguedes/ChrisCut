@@ -5,9 +5,9 @@
  * encoding (with a fake GPU). The key check and Claude Code are
  * faked: no call to the real API or CLI.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
@@ -272,6 +272,18 @@ describe("caption styles (docs/TEXT-JOURNEY.md 6.3, 9.1 D2)", () => {
     expect(again.value.captionStyles).toHaveLength(5);
   });
 
+  it("saving caption styles keeps the other settings (the chat's model, effort and the account's models)", async () => {
+    const own = await new UserSettings(path.join(dir, "styles-keep", "settings.json")).load();
+    await own.update({ model: "claude-opus-5-5", effort: "high", claudeModels: ["claude-sonnet-5-5", "claude-opus-5-5"], captionFont: "Georgia" });
+    const { styles } = captionStylesOf(own.value);
+    await own.update({ captionStyles: [...styles.map((x) => ({ id: x.id, name: x.name, style: x.style as Stored })), { id: "k1", name: "K1", style: look({ color: "#112233" }) }], captionStyleDefault: "k1" });
+    await own.update({ captionStyleLast: look({ color: "#445566" }) });
+    await own.update({ captionStyle: look({ color: "#778899" }) });
+    const onDisk = JSON.parse(await readFile(own.file, "utf8")) as Settings;
+    for (const v of [own.value, onDisk, (await new UserSettings(own.file).load()).value])
+      expect(v).toMatchObject({ model: "claude-opus-5-5", effort: "high", claudeModels: ["claude-sonnet-5-5", "claude-opus-5-5"], captionStyleDefault: "k1" });
+  });
+
   it("the API: the styles always come in the view; only looks a project could hold are kept", async () => {
     const v0 = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
     expect(v0.captionStyles?.map((s) => s.id)).toEqual(["mine", "reels", "minimal", "box"]);
@@ -298,5 +310,17 @@ describe("caption styles (docs/TEXT-JOURNEY.md 6.3, 9.1 D2)", () => {
     // Nothing changed by the refused ones.
     const v2 = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
     expect(v2.captionStyles).toEqual(v1.captionStyles);
+  });
+});
+
+describe("test isolation (test/setup-env.ts)", () => {
+  it("each test file starts with empty user settings: what an earlier file or run saved (e.g. the account's models) does not leak", async () => {
+    const file = process.env.CHRISCUT_SETTINGS!;
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ claudeModels: ["claude-sonnet-5-5"], effort: "low" }), "utf8");
+    vi.resetModules();
+    await import("./setup-env.js");
+    expect(existsSync(file)).toBe(false);
+    expect((await new UserSettings(file).load()).value.claudeModels).toBeUndefined();
   });
 });
