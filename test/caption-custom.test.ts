@@ -29,7 +29,7 @@ import { UserSettings } from "../src/server/settings.js";
 import type { ProjectSnapshot, SettingsView } from "../src/server/types.js";
 import { t } from "../src/i18n/index.js";
 import { fakeAgent } from "./fake-agent.js";
-import { freshDir, near } from "./helpers.js";
+import { freshDir, near, openTextMode } from "./helpers.js";
 
 const require = createRequire(import.meta.url);
 
@@ -415,7 +415,7 @@ describe("in the editor: the assistant's tool, the inspector, export == preview"
   });
 
   it("the Text screen's caption bar: the ✦ entry, only font, size, color and the declared colors, 💬", async () => {
-    await page.click('#leftTabs [data-tab="script"]');
+    await openTextMode(page);
     const chip = page.locator('#captionBar [data-act="cap-anim"]');
     await chip.waitFor();
     expect(await chip.textContent()).toContain(t("captionCustom.label", { name: "Pink lift" }));

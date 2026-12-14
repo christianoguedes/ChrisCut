@@ -18,6 +18,7 @@ import { ChatPanel, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
 import { CaptionBar } from "./ui/caption-bar.js";
+import { TextMode } from "./ui/text-mode.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
@@ -128,6 +129,7 @@ function loadTranscripts(): void {
     (list) => {
       library.setTranscribed(list.map((t) => t.assetId));
       text.setTranscripts(list);
+      textMode.setTranscripts(list);
     },
     () => {}, // older server without transcripts
   );
@@ -135,26 +137,20 @@ function loadTranscripts(): void {
 const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage };
 const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
 const music = new MusicPanel($("musicas"), store, recursosEnv);
-// The Text screen (tab "script"): the transcript as the edit, the preview with the caption
-// look over it, the timeline below and the assistant docked on the right.
+// The editor of the text (Text mode's E1 screen): the transcript as the edit. Text mode
+// (web/src/ui/text-mode.ts) moves it, the preview and the assistant into its columns.
 const text = new TextScreen($("script"), store, {
   time: () => engine.time,
   playing: () => engine.playing,
   seek: (t) => seek(t),
   message: showMessage,
   openSettings: (closed) => void openSettings(showMessage, undefined, { section: "transcricao", onClose: closed }),
-  assistantHost: $("textoAssistant"),
-  // The same chat panel docks here (ChatPanel.dock through the AssistantDock below).
-  assistant: { enter: (host) => assistant.enter(host), leave: () => assistant.leave() },
 });
 const captionBar = new CaptionBar($("captionBar"), store, (m) => showMessage(m, "info"));
-/** The tab open before the Text screen (T goes back to it). */
-let tabBeforeText = "library";
 
-/** Opens the Text screen, at a clip's words or at the word said at a timeline time. */
+/** Opens Text mode on the editor, at a clip's words or at the word said at a timeline time. */
 function openText(at?: { clipId?: string; time?: number }): void {
-  if (!textWin.open) showTab("script");
-  if (at) text.goTo(at);
+  textMode.open({ screen: "editor", params: at ? { at } : undefined });
 }
 
 /**
@@ -182,67 +178,20 @@ function transcribeAsset(assetId: string): void {
   if (!library.isTranscribed(assetId)) void text.transcribe([assetId]);
 }
 
-// Left panel tabs: Media | Resources | Music | Text.
-/**
- * The Text window floats over the editor (like the old transcription window): the
- * document, the preview with its caption bar and transport, and the assistant are
- * moved into it while it is open, and back to their places when it closes. The
- * timeline stays underneath and takes every cut at once.
- */
-const textWin = {
-  el: $("textoWin"),
-  /** Where each moved part lives in the editor: parent and the node after it. */
-  homes: [] as { node: HTMLElement; parent: Node; next: Node | null }[],
-  get open(): boolean {
-    return !this.el.hidden;
-  },
-  move(node: HTMLElement, into: HTMLElement): void {
-    this.homes.push({ node, parent: node.parentNode!, next: node.nextSibling });
-    into.append(node);
-  },
-  show(on: boolean): void {
-    if (on === this.open) return;
-    if (on) {
-      this.move($("script"), $("textoWinDoc"));
-      this.move($("captionBar"), $("textoWinStage"));
-      this.move($("stage"), $("textoWinStage"));
-      this.move(document.querySelector<HTMLElement>(".center > .transport")!, $("textoWinStage"));
-      this.move($("textoAssistant"), $("textoWinAssist"));
-      $("script").hidden = false;
-      this.el.hidden = false;
-    } else {
-      this.el.hidden = true;
-      for (const h of this.homes.reverse()) h.parent.insertBefore(h.node, h.next);
-      this.homes = [];
-      $("script").hidden = true;
-    }
-    document.body.classList.toggle("texto", on);
-    fit();
-  },
-};
-$("textoWinClose").onclick = () => showTab(tabBeforeText);
-// A click on the dimmed editor around the window closes it too.
-textWin.el.addEventListener("mousedown", (e) => {
-  if (e.target === textWin.el) showTab(tabBeforeText);
-});
-
+// Left panel tabs: Media | Resources | Music.
+/** The left panel's tab on show. */
+let leftTab = "library";
 function showTab(tab: string): void {
-  const isText = tab === "script";
-  if (!isText) {
-    tabBeforeText = tab;
-    for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
-    for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
-  }
-  textWin.show(isText);
-  text.show(isText);
-  captionBar.show(isText);
-  if (store.project) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas" | "script") });
+  leftTab = tab;
+  for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
+  for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
+  if (store.project && !textMode.isOpen) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas") });
   if (tab === "recursos") void recursos.load();
   if (tab === "musicas") music.show();
 }
 for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.onclick = () => showTab(b.dataset.tab!);
 const chat = new ChatPanel($("chat"), {
-  context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext }),
+  context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext, textScreen: textMode.screen ?? undefined }),
   message: showMessage,
   openSettings: (section) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section }),
 });
@@ -256,6 +205,29 @@ const assistant: AssistantDock = {
   leave: () => void chat.dock(null),
 };
 
+// Text mode: the full-screen workspace (Timeline | Text in the top bar, T). It moves the
+// editor of the text, the preview and the assistant into its columns and back.
+const textMode = new TextMode({
+  store,
+  editor: text,
+  captionBar,
+  assistant,
+  playback: {
+    time: () => engine.time,
+    seek: (t) => seek(t),
+    play: () => (stopShuttle(), engine.play()),
+    pause: () => stop(),
+    toggle: () => (shuttleRate ? stop() : engine.toggle()),
+    playing: () => engine.playing,
+  },
+  message: showMessage,
+  fit: () => fit(),
+  timeline: { render: () => (timeline.render(), timeline.fit()) },
+  changed: (open) => {
+    if (store.project) store.setView({ panel: open ? "script" : leftTab === "library" ? undefined : (leftTab as "recursos" | "musicas") });
+  },
+});
+
 // The chat column: open by default on wide screens; the choice is remembered.
 function setChatOpen(open: boolean): void {
   document.body.classList.toggle("chat-open", open);
@@ -267,7 +239,8 @@ function setChatOpen(open: boolean): void {
   const saved = localStorage.getItem("chrisCut.chatOpen");
   document.body.classList.toggle("chat-open", saved ? saved === "1" : window.innerWidth >= 1500);
 }
-$("chatToggle").onclick = () => setChatOpen(!document.body.classList.contains("chat-open"));
+// In Text mode the same button shows or collapses the assistant column instead.
+$("chatToggle").onclick = () => (textMode.isOpen ? textMode.toggleAssistant() : setChatOpen(!document.body.classList.contains("chat-open")));
 
 // Side panels (left: Media/Resources/Music; right: inspector) collapse to a thin strip
 // at the window edge. A screen layout choice, remembered in this browser (not in the project).
@@ -454,7 +427,12 @@ function applyView(): void {
   $<HTMLInputElement>("hq").checked = hq;
   engine.hqWhenPaused = hq;
   const tab = v.panel ?? "library";
-  if (tab === "script" ? !textWin.open : $(tab).hidden || textWin.open) showTab(tab);
+  if (tab === "script") {
+    if (!textMode.isOpen) textMode.open();
+  } else {
+    if (textMode.isOpen) textMode.close();
+    if ($(tab).hidden) showTab(tab);
+  }
   if (v.chatOpen !== undefined && v.chatOpen !== document.body.classList.contains("chat-open")) setChatOpen(v.chatOpen);
 }
 
@@ -538,6 +516,7 @@ engine.on("time", (t) => {
   timeline.setTime(t, engine.playing || shuttleRate !== 0);
   inspector.onTime();
   text.onTime();
+  textMode.onTime(t);
   savePlayhead();
 });
 engine.on("state", ({ playing }) => {
@@ -683,12 +662,6 @@ window.addEventListener("keydown", (e) => {
   if (text.handleKey(e)) return;
   const el = e.target as HTMLElement;
   if (el.closest(`${EDITABLE}, dialog`)) return;
-  // The Text window: Esc (nothing left to cancel in it) goes back to the timeline.
-  if (textWin.open && e.key === "Escape" && !document.querySelector(".script-pop, .cap-pop")) {
-    e.preventDefault();
-    showTab(tabBeforeText);
-    return;
-  }
   // A sequence is open: its own playback, keyframes and Esc (back to the project).
   if (sequence.handleKey(e)) return;
   // A focused button or checkbox would also take Space / Enter as a click.
@@ -711,6 +684,9 @@ window.addEventListener("keydown", (e) => {
   // The D key by position (any layout, CapsLock); by its letter when the event has no key position
   // (some remote desktops, virtual keyboards and key remappers on Windows send an empty code).
   const keyD = code === "KeyD" || (!code.startsWith("Key") && k === "d");
+  // Text mode: Esc only closes menus and popovers (they handle it themselves), never the mode; and the
+  // timeline's editing keys wait for the full timeline (all tracks) to be on screen.
+  if (textMode.isOpen && !textMode.fullTimeline && !textModeKey(e)) return;
 
   if (mod) {
     if (k === "z" && !e.shiftKey) store.undo();
@@ -758,7 +734,7 @@ window.addEventListener("keydown", (e) => {
   else if (code === "KeyV") timeline.setTool("select");
   else if (code === "KeyC") timeline.setTool("razor");
   else if (code === "KeyS") timeline.toggleMagnet();
-  else if (code === "KeyT") showTab(textWin.open ? tabBeforeText : "script");
+  else if (code === "KeyT") textMode.toggle();
   else if (code === "KeyQ") timeline.rippleTrimAtPlayhead("start");
   else if (code === "KeyW") timeline.rippleTrimAtPlayhead("end");
   else if (e.key === "=" || e.key === "+") timeline.zoomIn();
@@ -789,7 +765,17 @@ desktop?.onMenu((cmd) => {
   else if (cmd === "shortcuts") toggleShortcutsHelp();
 });
 
+/** The keys Text mode takes while the full timeline is hidden: playback, undo, save, help, the assistant and T. */
+function textModeKey(e: KeyboardEvent): boolean {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod) return !e.altKey && ["KeyZ", "KeyY", "KeyS"].includes(e.code) || e.key === ".";
+  if (e.altKey) return false;
+  return [" ", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || ["KeyJ", "KeyK", "KeyL", "KeyT"].includes(e.code);
+}
+
 function focusChat(): void {
+  // Text mode: the assistant column opens.
+  if (textMode.isOpen && !textMode.assistantIsOpen) textMode.setAssistantOpen(true);
   // Docked in another screen: it is already there, not in the column.
   if (chat.where === "timeline" && !document.body.classList.contains("chat-open")) setChatOpen(true);
   chat.focus();
@@ -931,7 +917,7 @@ connectEvents(
       text.onJob(ev.job);
       exportDialog.onJob(ev.job);
       renderDialog.onJob(ev.job);
-    } else if (ev.type === "transcript") {
+    } else if (ev.type === "transcript" && !ev.partial) {
       loadTranscripts();
       text.onTranscript(ev.assetId);
     }
@@ -951,6 +937,8 @@ connectEvents(
       fileErrorCode = (ev.message && ev.code) || "";
       updateHeader();
     }
+    // The screen on show in Text mode gets every event (transcripts, jobs, the AI jobs' progress).
+    textMode.onEvent(ev);
   },
   (on) => {
     // Nothing to show while connected: only a lost connection is news.
@@ -993,6 +981,7 @@ declare global {
       booted: Promise<void>;
       sequence: SequenceEditor;
       text: TextScreen;
+      textMode: TextMode;
       chat: ChatPanel;
       assistant: AssistantDock;
       seek: (t: number) => Promise<void>;
@@ -1006,6 +995,7 @@ window.chrisCut = {
   booted,
   sequence,
   text,
+  textMode,
   chat,
   assistant,
   seek: async (t) => {

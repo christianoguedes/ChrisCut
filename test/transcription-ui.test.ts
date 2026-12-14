@@ -16,7 +16,7 @@ import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
 import type { ElevenLabsKeySummary, JobSummary } from "../src/server/types.js";
 import { pauseCuts, type TranscriptBundle } from "../src/core/transcript.js";
-import { freshDir } from "./helpers.js";
+import { closeTextMode, freshDir } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -244,7 +244,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
   const brutoClips = async () => (await project()).clips.filter((c) => c.asset === "bruto").length;
 
   it("shows the words in place, with the analysis' suggested cuts underlined: accept all cuts them live", async () => {
-    if (await page.locator("#textoWin").isVisible()) await page.locator("#textoWinClose").click();
+    await closeTextMode(page);
     await page.locator('#leftTabs [data-tab="library"]').click();
     expect(await libItem("bruto").locator(".meta").textContent()).toContain("transcrito");
     await libItem("bruto").hover();
@@ -314,7 +314,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     expect(await page.locator("#captionBar [data-param=highlightColor]").count()).toBe(0);
     await page.locator('#captionBar [data-act="cap-anim"]').click();
     expect(await page.locator('.cap-pop [data-param="highlightColor"]').count()).toBe(1);
-    await page.locator(".tw-title").click(); // closes the popover, inside the window
+    await page.locator("#textMode .tm-col-title").click(); // closes the popover, inside Text mode
     // Lines ▾: cards with a small screen showing one line, two lines or only the spoken word.
     await page.locator('#captionBar [data-act="cap-lines"]').click();
     expect(await page.locator(".cap-pop .cs-line-card .cs-phone").count()).toBe(3);
@@ -330,7 +330,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     await expect.poll(async () => (await project()).subtitles.style.fontFamily).toBe("Work Sans");
     await page.locator('#captionBar [data-act="cap-font"]').click();
     expect(await page.locator(".cap-pop .fp-h").first().textContent()).toBe(t("captionBar.fontRecent"));
-    await page.locator(".tw-title").click();
+    await page.locator("#textMode .tm-col-title").click();
     // B ▾: the text panel; the outline's color is there, and it stays open while values change.
     await page.locator('#captionBar [data-act="cap-text"]').click();
     expect(await page.locator(".cap-pop .cs-outline-w").count()).toBe(1);
@@ -344,7 +344,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     await page.locator(`.cap-pop [data-weight="${bold ? "regular" : "bold"}"]`).click();
     await expect.poll(async () => (await project()).subtitles.style.bold).toBe(!bold);
     await expect.poll(() => page.locator(`.cap-pop [data-weight="${bold ? "regular" : "bold"}"].on`).count()).toBe(1);
-    await page.locator(".tw-title").click();
+    await page.locator("#textMode .tm-col-title").click();
     // The preview shows the export's own composition with that look.
     await page.evaluate(() => window.chrisCut.seek(0.4));
     const frame = page.locator("#overlay .subtitle-layer iframe.captions-frame");
@@ -376,7 +376,7 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
   });
 
   it("the clip's menu › Edit transcript opens the screen at its words", async () => {
-    if (await page.locator("#textoWin").isVisible()) await page.locator("#textoWinClose").click();
+    await closeTextMode(page);
     await page.locator('#leftTabs [data-tab="library"]').click();
     expect(await page.locator(".script").isVisible()).toBe(false);
     await page.evaluate(() => window.chrisCut.seek(0));
