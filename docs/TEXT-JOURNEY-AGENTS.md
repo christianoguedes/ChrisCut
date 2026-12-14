@@ -10,7 +10,7 @@ Section numbers like "S2c" or "6.2" refer to `docs/TEXT-JOURNEY.md`.
 
 Read these before your package. They are not optional.
 
-1. **Read first:** `CLAUDE.md` (project rules), then sections 1 to 4 of the spec, then the screens and sections your package lists.
+1. **Read first:** `CLAUDE.md` (project rules), then sections 1 to 4 of the spec, then the screens and sections your package lists. For every screen you build, look at its picture and open its prototype file (`docs/text-journey/README.md` has the index): the prototype is the visual reference, the spec is the behaviour. Match the prototype's layout, sizes and spacing; take labels and behaviour from the spec.
 2. **Change only the files your package owns.** If you believe you must change another file, stop and write it under "Needs from another package" in your hand-off note. Do not edit it.
 3. **Do not invent.** Labels, icons, buttons, order, states and behaviour are in the spec. When the spec is silent on a detail, copy how the existing code does the closest thing, and list it under "Decisions not in the spec" in your hand-off note.
 4. **Do not build what was rejected:** glossary, "cover this with…", speaker names, take picker, topic outline, "Guided journey" button, "Redo the journey".

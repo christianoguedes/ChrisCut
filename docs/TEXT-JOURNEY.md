@@ -4,7 +4,8 @@ Status: **approved design, not implemented yet.** This document is the single so
 
 - This file says **what to build**: every screen, every button, every state.
 - `docs/TEXT-JOURNEY-AGENTS.md` says **who builds what**: the work packages, what can run in parallel, the files each agent owns, and the reviewer's job.
-- `docs/text-journey/*.png` are pictures of every screen (rendered from the approved prototype, labels in Portuguese). When a picture and this text disagree, **this text wins**.
+- `docs/text-journey/` holds the approved prototype as reference: a picture of every screen (`*.png`, shown inline below) and the prototype itself as standalone, clickable HTML (`prototype/*.html`: open `prototype/s0-start.html` in a browser and click through; read its inline styles for exact sizes, spacing and colours). Index: [`text-journey/README.md`](text-journey/README.md). The same prototype, as a canvas with all screens side by side: <https://claude.ai/artifact/L3MxCDuxEpN8X1aa37yvhB> (private to the owner's account).
+- The prototype's labels are in Portuguese and its data is made up (file names, counts, times). **When the prototype and this text disagree, this text wins.** The prototype shows how things look; this text says what they do.
 
 Read sections 1 to 3 before anything else. Then read the screens of your package.
 
@@ -94,7 +95,11 @@ Interface labels below are given as **English / Portuguese (pt-BR)**. Every labe
 
 ## 3. Shared pieces (the same on every screen)
 
-Picture of everything in place: `docs/text-journey/s1-sources.png`.
+Everything in place (the Sources step):
+
+![Sources](text-journey/s1-sources.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s1-sources.html`](text-journey/prototype/s1-sources.html)
 
 ### 3.1 Two modes and the switch
 
@@ -255,7 +260,11 @@ The whole duration always fits the width (no zoom, no scroll) in the compact row
 
 ## 4. Loading states (everything that depends on the AI or takes time)
 
-Picture: `docs/text-journey/x-ai-loading-patterns.png`. Component file: `web/src/ui/ai-busy.ts`.
+![Loading patterns](text-journey/x-ai-loading-patterns.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/x-ai-loading-patterns.html`](text-journey/prototype/x-ai-loading-patterns.html)
+
+Component file: `web/src/ui/ai-busy.ts`.
 
 Always show **what is being done**, **for how long** (elapsed `m:ss`; a percentage when it is known), and **a Cancel**. The loading state appears where the result will appear. The person can keep reading, listening and editing.
 
@@ -283,7 +292,11 @@ Each screen below has: when it shows, its picture, its controls (with `data-act`
 
 ### S0. Start
 
-**Picture:** `docs/text-journey/s0-start.png`. **Shows:** on entering Text mode when no file on the timeline is transcribed, and from More actions (never automatically again once there is text).
+![Start: Automatic or Step by step](text-journey/s0-start.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s0-start.html`](text-journey/prototype/s0-start.html)
+
+**Shows:** on entering Text mode when no file on the timeline is transcribed, and from More actions (never automatically again once there is text).
 
 Content column, centred:
 
@@ -316,7 +329,11 @@ Assistant chips (fixed): "What will Automatic do? / O que o automático vai faze
 
 ### S0b. Automatic working (loading)
 
-**Picture:** `docs/text-journey/s0b-automatic-working.png`. **Shows:** right after clicking Automatic.
+![Automatic working](text-journey/s0b-automatic-working.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s0b-automatic-working.html`](text-journey/prototype/s0b-automatic-working.html)
+
+**Shows:** right after clicking Automatic.
 
 - Title **Automatic at work / Automático trabalhando**, muted line **Nothing is applied before you review / Nada é aplicado antes de você revisar**.
 - Three stage cards in a row: **Transcribe / Transcrever** (`2 files · 4:12 of speech`), **Find cuts / Procurar cortes** (`level Standard · 58%` and a progress bar), **Create captions / Criar legendas** (`style "My style"`). Done = green check circle; running = spinner and `--accent` border; waiting = grey number.
@@ -333,7 +350,9 @@ Assistant chips: "What is being done now? / O que está sendo feito agora?", "Ho
 
 ### S1. Sources
 
-**Picture:** `docs/text-journey/s1-sources.png`.
+![Sources](text-journey/s1-sources.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s1-sources.html`](text-journey/prototype/s1-sources.html)
 
 Header of the content: title **What goes into the edit? / O que entra na edição?**, muted line **The order of this list is the order of the edit. Drag to change it. / A ordem desta lista é a ordem da edição. Arraste para mudar.** On the right, two outline buttons:
 
@@ -383,7 +402,11 @@ Assistant chips: "Which files have speech? / Quais arquivos têm fala?", "Sugges
 
 ### S1b. Passages of one file
 
-**Picture:** `docs/text-journey/s1b-passages.png`. **Shows:** from "Only passages" of a row.
+![Passages of one file](text-journey/s1b-passages.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s1b-passages.html`](text-journey/prototype/s1b-passages.html)
+
+**Shows:** from "Only passages" of a row.
 
 - Title: the file name. Muted line: **Drag over the text to mark only the passages that go in / Arraste sobre o texto para marcar só os trechos que entram**.
 - Three outline buttons on the right:
@@ -409,7 +432,11 @@ Assistant chips: "Mark the strongest passages / Marque os trechos mais fortes", 
 
 ### S1c. Transcribing (loading)
 
-**Picture:** `docs/text-journey/s1c-transcribing.png`.
+![Transcribing](text-journey/s1c-transcribing.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s1c-transcribing.html`](text-journey/prototype/s1c-transcribing.html)
+
+
 
 - Title **Transcribing / Transcrevendo**, muted line **The text appears as it gets ready; click a word to listen from there / O texto aparece conforme fica pronto; clique numa palavra para ouvir dali**.
 - One row per file being transcribed: state icon (green check / spinner / empty circle), name, a thin progress bar, a state text (`ready / pronto`, `62% · 0:20 left / falta 0:20`, `in the queue / na fila`, and after the transcription itself: `tidying the text / arrumando o texto`), and a × (`data-act="trn-cancel"`) that cancels that file.
@@ -427,7 +454,17 @@ Assistant chips (fixed): "Summarise what was said so far / Resuma o que foi dito
 
 ### S2. Cuts: how much to cut
 
-**Pictures:** `docs/text-journey/s2-cuts-manual.png` (how it opens) and `docs/text-journey/s2-cuts-level.png` (a level chosen).
+How it opens (Manual):
+
+![Cuts, opening on Manual](text-journey/s2-cuts-manual.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s2-cuts-manual.html`](text-journey/prototype/s2-cuts-manual.html)
+
+With a level chosen:
+
+![Cuts with a level chosen](text-journey/s2-cuts-level.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s2-cuts-level.html`](text-journey/prototype/s2-cuts-level.html)
 
 - Title **How much to cut? / Quanto cortar?**, muted line **Nothing is cut before you review / Nada é cortado antes de você revisar**. On the right, muted: `current length 10:52` / `duração atual 10:52`.
 - Five cards in one row (`role="radiogroup"`, each `data-act="cut-level"` with `data-level`). Each: a small picture (blue blocks = kept, hatched = cut), a bold title, a two-line description. The selected card has the `--accent` border and a check.
@@ -466,7 +503,11 @@ Assistant chips: AI-prepared ones first (e.g. "Standard removes 1:38 without los
 
 ### S2b. Finding cuts (loading)
 
-**Picture:** `docs/text-journey/s2b-finding-cuts.png`.
+![Finding cuts](text-journey/s2b-finding-cuts.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s2b-finding-cuts.html`](text-journey/prototype/s2b-finding-cuts.html)
+
+
 
 - Title **Finding cuts / Procurando cortes**, muted line `Level Standard · you can read and listen meanwhile` / `Nível Padrão · você pode ler e ouvir enquanto isso`.
 - Busy card (pattern 2): title **The AI is reading the transcript / A IA está lendo a transcrição**, overall bar (chunks done ÷ chunks total, over all files), `0:18 · usually under 1 min`, then one row per kind the level includes, in the order of 3.8:
@@ -485,7 +526,11 @@ Assistant chips: "What are you looking for? / O que você está procurando?", "T
 
 ### S2c. Review of the cuts
 
-**Picture:** `docs/text-journey/s2c-review.png`. One rule to understand the whole screen: **what is struck through leaves the video. What is not, stays. Nothing is really cut until the next button.**
+![Review of the cuts](text-journey/s2c-review.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s2c-review.html`](text-journey/prototype/s2c-review.html)
+
+One rule to understand the whole screen: **what is struck through leaves the video. What is not, stays. Nothing is really cut until the next button.**
 
 - Title **Review the cuts / Revise os cortes**, muted line **Struck through leaves the video. Click a struck passage to listen or keep it. / Riscado sai do vídeo. Clique num trecho riscado para ouvir ou manter.** On the right: `10:52 → 7:45` (current length → length after the cuts, the second in green and larger). It updates on every change.
 - **Six switches**, in a 3 × 2 grid, one per kind (3.8), each in a rounded box with the border in the kind's colour when on (`data-act="rev-kind"`, `data-kind`):
@@ -514,7 +559,11 @@ Assistant chips: "Explain this cut / Explique este corte", "Be more aggressive w
 
 ### S3. Captions: what and how
 
-**Picture:** `docs/text-journey/s3-captions.png`. This is the full caption style screen. The same panel opens from the editor (E2 "Style and animation").
+![Captions: what and how](text-journey/s3-captions.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/s3-captions.html`](text-journey/prototype/s3-captions.html)
+
+This is the full caption style screen. The same panel opens from the editor (E2 "Style and animation").
 
 Header: title **How to caption? / Como legendar?** and, on the right, a segmented control of three (`data-act="cap-what"`):
 
@@ -575,7 +624,11 @@ Assistant chips: "Suggest a style for Reels / Sugira um estilo para Reels", "Cre
 
 ### E1. Editor · Cut tab
 
-**Picture:** `docs/text-journey/e1-editor-cut.png`. This is `TextScreen` (`web/src/ui/text-screen.ts`), reorganised. Every later visit to Text mode opens here.
+![Editor, Cut tab](text-journey/e1-editor-cut.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/e1-editor-cut.html`](text-journey/prototype/e1-editor-cut.html)
+
+This is `TextScreen` (`web/src/ui/text-screen.ts`), reorganised. Every later visit to Text mode opens here.
 
 **E1.1 Toolbar** (first row under the top bar; every button has an icon and a word):
 
@@ -633,7 +686,11 @@ Assistant chips with a selection: "Make this passage more direct / Deixe este tr
 
 ### E2. Editor · Captions tab
 
-**Picture:** `docs/text-journey/e2-editor-captions.png`. New file: `web/src/ui/caption-lines.ts`.
+![Editor, Captions tab](text-journey/e2-editor-captions.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/e2-editor-captions.html`](text-journey/prototype/e2-editor-captions.html)
+
+New file: `web/src/ui/caption-lines.ts`.
 
 **Toolbar:** the Cut | Captions tabs (Captions active), then pencil + **Style and animation / Estilo e animação** (`data-act="cap-style"`, opens the S3 panel in the content column with a **Back to the captions / Voltar às legendas** button instead of the journey footer), **Find**, **Suggestions · N**, **More actions**, and the length.
 
@@ -662,7 +719,11 @@ Assistant chips: "Check the spelling / Revise a ortografia", "Break the long lin
 
 ### E3. More actions and Highlights
 
-**Picture:** `docs/text-journey/e3-more-actions-highlights.png`. File: `web/src/ui/text-more.ts`.
+![More actions and Highlights](text-journey/e3-more-actions-highlights.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/e3-more-actions-highlights.html`](text-journey/prototype/e3-more-actions-highlights.html)
+
+File: `web/src/ui/text-more.ts`.
 
 **More actions** opens a panel under the toolbar with four groups, each a small coloured heading and its items (icon + label). It is how the person goes back to one specific step later. Each item opens that step or panel **alone** (with a **Back to the text / Voltar ao texto** button in place of the journey footer), not the whole journey.
 
@@ -689,7 +750,11 @@ Assistant chips: "Suggest titles for the shorts / Sugira títulos para os curtos
 
 ### E4. Finish: back to the timeline
 
-**Picture:** `docs/text-journey/e4-back-to-timeline.png`.
+![Back to the timeline](text-journey/e4-back-to-timeline.png)
+
+Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototype/e4-back-to-timeline.html`](text-journey/prototype/e4-back-to-timeline.html)
+
+
 
 - The green button (or the mode switch, or `T`) leaves Text mode. Everything already done stays; there is nothing to "save".
 - If the journey added something in this visit, a green toast appears for 6 s over the preview: check + `52 cuts applied · 41 captions created · alternating zoom on the cuts` / `52 cortes aplicados · 41 legendas criadas · zoom alternado nos cortes` (only the parts that happened).
