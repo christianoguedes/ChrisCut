@@ -1,0 +1,112 @@
+/* The caption style panel (docs/TEXT-JOURNEY.md S3.1 to S3.4): captionStylePanel in web/src/ui/caption-style.ts. Package P5. */
+
+.csp { display: flex; flex-direction: column; gap: 14px; color: var(--text); font-size: 13px; }
+.csp-sec { display: flex; flex-direction: column; gap: 10px; }
+.csp-head { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.csp-h { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.csp-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.csp-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 7px; font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; }
+.csp-btn:hover:not(:disabled) { border-color: var(--accent-line); }
+.csp-btn:disabled { opacity: .5; cursor: default; }
+.csp-btn:focus-visible, .csp-style:focus-visible, .csp-switch:focus-visible, .csp-seg button:focus-visible, .csp-font:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* S3.1 My styles: one row of cards. */
+.csp-styles { display: flex; gap: 10px; align-items: stretch; overflow-x: auto; padding-bottom: 2px; }
+.csp-style { flex: 1 1 0; min-width: 132px; display: flex; flex-direction: column; gap: 5px; padding: 8px; border-radius: 10px; background: var(--panel-2); border: 2px solid var(--line); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.csp-style:hover { border-color: var(--accent-line); }
+.csp-style.on { border-color: var(--accent); }
+.csp-style.naming, .csp-style.custom:not(.on) { border-style: dashed; }
+.csp-tile { display: flex; align-items: center; justify-content: center; height: 44px; border-radius: 8px; background: linear-gradient(#39424e, #262c35); overflow: hidden; }
+.csp-tile .cs-anim-txt { font-size: 11px; line-height: 1.25; gap: 3px; }
+.csp-sname { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.csp-sname-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.csp-badge { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; background: var(--accent); color: #fff; }
+.csp-meta { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csp-name-in { flex: 1; min-width: 0; min-height: 26px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--accent); background: var(--bg); color: var(--text); font: inherit; font-size: 12px; }
+
+/* S3.2 Lines: words per line as a segmented control; the cards as wide tiles. */
+.csp-words { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.csp-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.csp-seg button { display: inline-flex; align-items: center; min-height: 36px; padding: 0 10px; border: 0; border-right: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.csp-seg button:last-child { border-right: 0; }
+.csp-seg button.on { background: var(--accent); color: #fff; }
+.csp .cs-line-cards { display: flex; gap: 10px; }
+.csp .cs-line-card { flex: 1 1 0; min-width: 0; align-items: stretch; gap: 6px; padding: 7px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel-2); box-shadow: none; }
+.csp .cs-line-card.on { border-color: var(--accent); box-shadow: none; }
+.csp .cs-line-card .cs-phone { width: auto; height: 56px; border-radius: 8px; background: linear-gradient(#39424e, #262c35); justify-content: center; padding: 0 6px; font-size: 11px; }
+.csp .cs-line-card .cs-phone.big { font-size: 16px; }
+.csp .cs-line-card .cs-anim-name { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text); }
+.csp .cs-line-card .cs-anim-name .ii { margin-left: auto; color: var(--accent); }
+
+/* S3.3 Animation: one row of cards, the last one dashed ("Ask the AI"). */
+.csp .cs-anim-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+.csp .cs-anim-card { position: relative; min-width: 0; flex-direction: column-reverse; align-items: stretch; justify-content: flex-end; gap: 6px; min-height: 0; padding: 7px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel-2); box-shadow: none; }
+.csp .cs-anim-card:hover { background: var(--panel-3); border-color: var(--muted); }
+.csp .cs-anim-card.on { border-color: var(--accent); box-shadow: none; }
+.csp .cs-anim-card .cs-anim-txt { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; height: 48px; border-radius: 8px; background: linear-gradient(#39424e, #262c35); font-size: 11px; font-weight: 800; line-height: 1.25; gap: 3px; padding: 0 4px; overflow: hidden; }
+.csp .cs-anim-card .cs-anim-name { font-size: 12px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csp .cs-anim-card.ask { flex-direction: column; align-items: center; justify-content: center; border-style: dashed; border-color: var(--line); color: var(--text); }
+.csp .cs-anim-card.ai { border-style: solid; }
+.csp .cs-anim-card.ai.on { border-color: var(--accent); }
+.csp-params { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* Hovering a card plays its animation (also the style cards' tiles). */
+.csp .cs-anim-card:hover .cs-anim-txt i, .csp-style:hover .csp-tile i { animation-duration: 1.8s; animation-iteration-count: infinite; animation-delay: calc(var(--i, 0) * .45s); animation-timing-function: steps(1, end); }
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="palavra"] i,
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="cor"] i { animation-name: csp-hl; }
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="negrito"] i { animation-name: csp-bold; }
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="foco"] i { animation-name: csp-focus; animation-timing-function: ease-out; display: inline-block; }
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="karaoke"] i { animation-name: csp-fill; }
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="caixa"] i { animation-name: csp-box; }
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="subir"] i { animation-name: csp-rise; animation-timing-function: ease-out; display: inline-block; }
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="maquina"] i { animation-name: csp-type; }
+.csp :is(.cs-anim-card, .csp-style):hover [data-play="custom"] i { animation-name: csp-glow; animation-timing-function: ease-in-out; }
+@keyframes csp-hl { 0%, 24% { color: var(--hl); } 25%, 100% { color: var(--base); } }
+@keyframes csp-bold { 0%, 24% { color: var(--hl); font-weight: 800; } 25%, 100% { color: var(--base); font-weight: 400; } }
+@keyframes csp-focus { 0% { color: var(--hl); transform: scale(1.25); } 25%, 100% { color: var(--base); transform: none; } }
+@keyframes csp-fill { 0% { color: var(--base); opacity: var(--dim); } 25%, 100% { color: var(--hl); opacity: 1; } }
+@keyframes csp-box { 0%, 24% { background: var(--bx); border-radius: 3px; } 25%, 100% { background: transparent; } }
+@keyframes csp-rise { 0% { opacity: 0; transform: translateY(6px); } 20%, 100% { opacity: 1; transform: none; } }
+@keyframes csp-type { 0% { opacity: 0; } 15%, 100% { opacity: 1; } }
+@keyframes csp-glow { 0%, 100% { text-shadow: none; } 25% { text-shadow: 0 0 8px var(--hl); } }
+
+/* S3.4 Text. */
+.csp-text { display: flex; gap: 16px; align-items: flex-start; }
+.csp-fontcol { position: relative; flex: 0 0 300px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.csp-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.csp-fields { display: flex; gap: 10px; }
+.csp-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 70px; min-width: 0; font-size: 11px; color: var(--muted); }
+.csp-field.wide { flex-basis: 90px; }
+.csp-box { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; box-sizing: border-box; }
+/* A value dragged sideways (scrubInput) drawn as a field: "64 px". */
+.csp .sc { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 10px; box-sizing: border-box; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); }
+.csp-swrow .sc { min-height: 34px; width: 76px; }
+.csp .sc-in { flex: 1; width: auto; min-width: 2ch; color: var(--text); border-bottom: 0; font-size: 13px; }
+.csp .sc em { font-style: normal; font-size: 13px; color: var(--text); }
+.csp-font { width: 100%; cursor: pointer; text-align: left; }
+.csp-font.open { border-color: var(--accent); }
+.csp-font-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csp-fontpop { position: absolute; z-index: 30; top: 100%; left: 0; right: 0; margin-top: 6px; padding: 8px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 10px 28px rgba(0, 0, 0, .5); }
+.csp-fontpop .fp-list { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.csp-fontpop .fp-item { min-height: 38px; padding: 0 10px; }
+.csp-fontpop .fp-item.on { background: transparent; color: var(--text); }
+.csp-fontpop .fp-item:hover { background: var(--panel-3); }
+.csp-fontpop .fp-check { width: 14px; display: inline-flex; color: var(--accent); }
+.csp-fontpop .fp-name { flex: 0 0 132px; font-size: 12px; color: var(--muted); }
+.csp-fontpop .fp-sample.text { flex: 1; width: auto; min-width: 0; font-size: 19px; text-align: left; color: #fff; }
+.csp-swatch { position: relative; cursor: pointer; white-space: nowrap; }
+.csp-swatch .csp-color-in { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.csp-sw { width: 16px; height: 16px; flex: none; border-radius: 4px; border: 1px solid #ffffff66; }
+.csp-cname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.csp-swrow { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.csp-swrow .csp-swatch { min-height: 34px; }
+.csp-swname { width: 108px; flex: none; font-size: 13px; font-weight: 600; color: var(--muted); }
+.csp-swrow.on .csp-swname { color: var(--text); }
+.csp-switch { position: relative; width: 36px; height: 22px; flex: none; padding: 0; border-radius: 11px; border: 1px solid var(--muted); background: var(--panel-3); cursor: pointer; }
+.csp-switch.on { border-color: var(--accent); background: var(--accent); }
+.csp-switch:disabled { opacity: .45; cursor: default; }
+.csp-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 8px; background: #fff; transition: left .12s; }
+.csp-switch.on .csp-knob { left: 16px; }
+.csp-opacity { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.csp-range { width: 64px; accent-color: var(--accent); }
+.csp-pct { color: var(--text); font-variant-numeric: tabular-nums; }

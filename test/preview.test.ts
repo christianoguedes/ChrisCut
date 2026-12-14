@@ -4,13 +4,14 @@
  * the final render produced at the same instant, using ffmpeg's SSIM.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
-import { runFfmpeg } from "../src/core/ffmpeg.js";
+import { ffmpegPath, runFfmpeg } from "../src/core/ffmpeg.js";
 import { loadProject } from "../src/core/project-io.js";
 import { render } from "../src/render/render.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
@@ -386,5 +387,88 @@ describe("preview matches the render: animation at another speed", () => {
 
   it("no errors in the page", () => {
     expect(aerrors).toEqual([]);
+  });
+});
+
+/** Pixels of a frame (a video at `t`, or a picture) that are clearly red, counted at 270×480. */
+function redPixels(file: string, t?: number): Promise<number> {
+  const [w, h] = [270, 480];
+  return new Promise((resolve, reject) => {
+    const args = ["-v", "error", ...(t === undefined ? [] : ["-ss", String(t)]), "-i", file, "-frames:v", "1", "-vf", `scale=${w}:${h}:flags=area${t === undefined ? "" : ":in_color_matrix=bt709:in_range=tv"},format=rgb24`, "-f", "rawvideo", "-"];
+    const p = spawn(ffmpegPath(), args);
+    const chunks: Buffer[] = [];
+    p.stdout.on("data", (d: Buffer) => chunks.push(d));
+    p.on("close", (code) => {
+      if (code !== 0) return reject(new Error(`ffmpeg ${code}`));
+      const b = Buffer.concat(chunks);
+      let n = 0;
+      for (let i = 0; i + 2 < b.length; i += 3) if (b[i] - Math.max(b[i + 1], b[i + 2]) > 60) n++;
+      resolve(n);
+    });
+  });
+}
+
+describe("preview matches the render: caption shadow color", () => {
+  let cdir: string;
+  let csrv: RunningServer;
+  let cpage: Page;
+  let crender: string;
+  const cerrors: string[] = [];
+
+  beforeAll(async () => {
+    cdir = await freshDir("preview-shadow");
+    await runFfmpeg(["-f", "lavfi", "-i", "color=gray:s=1080x1920:r=30:d=2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path.join(cdir, "cinza.mp4")]);
+    const file = path.join(cdir, "Sombra.chris");
+    // Still captions (ASS in the render, HTML in the preview) with a red drop shadow.
+    await writeFile(
+      file,
+      JSON.stringify({
+        format: { aspect: "9:16", fps: 30 },
+        assets: [{ id: "v", type: "video", path: "cinza.mp4" }],
+        tracks: [{ id: "v1" }],
+        clips: [{ id: "c", asset: "v", track: "v1", start: 0, in: 0, out: 2 }],
+        subtitles: {
+          style: { animation: "none", fontSize: 150, bold: true, color: "#FFFFFF", outlineWidth: 0, shadow: true, shadowColor: "#FF0000", y: 1100 },
+          items: [{ start: 0, end: 2, text: "SOMBRA" }],
+        },
+        render: { output: "out/sombra.mp4" },
+      }),
+    );
+    crender = (await render(await loadProject(file))).output;
+    csrv = await startServer({ projectFile: file, port: 0, log: false });
+    for (;;) {
+      const jobs = (await (await fetch(csrv.url + "/api/jobs")).json()) as { status: string }[];
+      if (jobs.every((j) => j.status === "done")) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    cpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    cpage.on("pageerror", (e) => cerrors.push(e.message));
+    await cpage.goto(csrv.url);
+    await cpage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  }, 240_000);
+
+  afterAll(async () => {
+    await cpage?.close();
+    await csrv?.close();
+  });
+
+  it("the shadow has its color in the render and in the preview, in the same place", async () => {
+    const shot = path.join(cdir, "preview-shadow.png");
+    const r = await comparePreview(cpage, crender, 1, shot);
+    console.log(`shadow color: mean diff ${r.mean.toFixed(2)}, pixels off ${(r.bad * 100).toFixed(2)}%`);
+    expect(r.mean).toBeLessThan(6);
+    expect(r.bad).toBeLessThan(0.04);
+    // Red under the white text, in both (black before shadowColor existed).
+    const inRender = await redPixels(crender, 1);
+    const inPreview = await redPixels(shot);
+    console.log(`shadow color: red pixels render ${inRender}, preview ${inPreview}`);
+    expect(inRender).toBeGreaterThan(150);
+    expect(inPreview).toBeGreaterThan(150);
+    expect(inPreview / inRender).toBeGreaterThan(0.5);
+    expect(inPreview / inRender).toBeLessThan(2);
+  });
+
+  it("no errors in the page", () => {
+    expect(cerrors).toEqual([]);
   });
 });
