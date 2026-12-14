@@ -406,6 +406,95 @@ describe("Text mode: the compact timeline", () => {
   });
 });
 
+describe("Text mode: the compact timeline's speech row draws only what goes into the text (W12)", () => {
+  let srv: RunningServer;
+  let page: Page;
+
+  beforeAll(async () => {
+    const dir = path.join(await freshDir("text-timeline-ui-speech"), "speech");
+    const media = path.join(dir, "media");
+    await mkdir(media, { recursive: true });
+    for (const name of ["fala", "outra"]) {
+      await runFfmpeg([
+        "-f", "lavfi", "-i", "color=c=0x336699:s=180x320:r=30:d=4",
+        "-f", "lavfi", "-i", "sine=f=330:d=4:sample_rate=48000",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+        path.join(media, `${name}.mp4`),
+      ]);
+    }
+    for (const [name, d] of [["voz", 2], ["musica", 10]] as const) {
+      await runFfmpeg(["-f", "lavfi", "-i", `sine=f=220:d=${d}:sample_rate=8000`, "-ac", "1", "-c:a", "pcm_u8", path.join(media, `${name}.wav`)]);
+    }
+    const cache = path.join(dir, CACHE_DIR, folderName("transcripts"));
+    await mkdir(cache, { recursive: true });
+    await writeFile(path.join(cache, "fala.json"), JSON.stringify({ transcript: transcript("fala", TEXTS.slice(0, 6)), analysis: null }));
+    await writeFile(path.join(cache, "voz.json"), JSON.stringify({ transcript: transcript("voz", ["Narração", "final."]), analysis: null }));
+    // A transcribed video, a video not transcribed yet, a transcribed narration (audio) and a music bed (audio, no transcript).
+    srv = await serve(dir, {
+      format: { aspect: "9:16", width: 180, height: 320, fps: 30 },
+      assets: [
+        { id: "fala", type: "video", path: "media/fala.mp4" },
+        { id: "outra", type: "video", path: "media/outra.mp4" },
+        { id: "voz", type: "audio", path: "media/voz.wav" },
+        { id: "musica", type: "audio", path: "media/musica.wav" },
+      ],
+      tracks: [{ id: "v1" }, { id: "a1" }, { id: "m" }],
+      clips: [
+        { id: "c-fala", asset: "fala", track: "v1", start: 0, in: 0, out: 4 },
+        { id: "c-outra", asset: "outra", track: "v1", start: 4, in: 0, out: 4 },
+        { id: "c-voz", asset: "voz", track: "a1", start: 8, in: 0, out: 2 },
+        { id: "c-mus", asset: "musica", track: "m", start: 0, in: 0, out: 10 },
+      ],
+    });
+    page = await openPage(srv.url);
+    await openTextMode(page);
+    await page.locator(".tt-row-speech .tt-wave").first().waitFor();
+  });
+
+  afterAll(async () => {
+    await page?.close();
+    await srv?.close();
+  });
+
+  const waves = () => page.locator(".tt-row-speech .tt-wave").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.wave));
+
+  it("videos with sound and transcribed audio files; never an untranscribed audio file (a music bed)", async () => {
+    expect(await waves()).toEqual(["c-fala", "c-outra", "c-voz"]);
+    // The clips row without a draft lists the same files.
+    await fakeScreen(page);
+    await page.evaluate(() => window.__ttctx.timeline.setRows(["clips", "speech"]));
+    expect(await page.locator(".tt-row-clips .tt-clip").allTextContents()).toEqual(["1 · fala.mp4", "2 · outra.mp4", "3 · voz.wav"]);
+    expect(await waves()).toEqual(["c-fala", "c-outra", "c-voz"]);
+    expect(errors).toEqual([]);
+  });
+
+  it("in Sources: what is checked in the draft, live", async () => {
+    await fakeScreen(page);
+    await page.evaluate(() => {
+      const row = (assetId: string, checked: boolean, kind: string) => ({ assetId, checked, onTimeline: true, transcribed: assetId !== "outra" && assetId !== "musica", hasAudio: true, kind, duration: 4, movable: true });
+      window.__ttm().journey.sources = [row("fala", true, "video"), row("musica", true, "audio"), row("outra", false, "video"), row("voz", false, "audio")];
+      window.__ttctx.timeline.setRows(["clips", "speech"]);
+    });
+    expect(await waves()).toEqual(["c-fala", "c-mus"]);
+    expect(await page.locator(".tt-row-clips .tt-clip").allTextContents()).toEqual(["1 · fala.mp4", "2 · musica.wav"]);
+    // Checking and unchecking in the draft redraws the row.
+    await page.evaluate(() => {
+      const s = window.__ttm().journey.sources as { assetId: string; checked: boolean }[];
+      s.find((r) => r.assetId === "musica")!.checked = false;
+      s.find((r) => r.assetId === "outra")!.checked = true;
+    });
+    await expect.poll(waves).toEqual(["c-fala", "c-outra"]);
+    // Out of Sources (no clips row) the draft no longer decides.
+    await page.evaluate(() => window.__ttctx.timeline.setRows(["words", "speech"]));
+    expect(await waves()).toEqual(["c-fala", "c-outra", "c-voz"]);
+    await page.evaluate(() => {
+      window.__ttm().journey.sources = null;
+      window.__ttm().go("editor");
+    });
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("Text mode: the compact timeline with an hour of speech", () => {
   let srv: RunningServer;
   let page: Page;

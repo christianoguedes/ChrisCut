@@ -206,7 +206,7 @@ export class TextTimeline {
       if (row === "suggestions") has = this.suggestions(lane, doc, j);
       else if (row === "clips") has = this.clipsRow(lane, clips);
       else if (row === "words") has = this.words(lane, doc, j);
-      else if (row === "speech") has = !!p && this.speech(lane, p);
+      else if (row === "speech") has = !!p && this.speech(lane, p, j);
       else if (row === "captions") has = !!p && this.captions(lane, p);
       if (!has) continue;
       out.push(h("div", { class: `tt-row tt-row-${row}`, "data-row": row }, h("span", { class: "tt-label" }, ROW_LABEL[row]()), lane));
@@ -260,10 +260,10 @@ export class TextTimeline {
       const a = p.assets.find((x) => x.id === id);
       return a?.name ?? a?.path.split(/[\\/]/).pop() ?? id;
     };
-    // Seconds each file plays on the timeline now.
-    const onTl = new Map<string, number>();
-    for (const c of this.speechClips(p)) onTl.set(c.asset, (onTl.get(c.asset) ?? 0) + clipLength(c, p, this.store));
     const draft: SourceRow[] | null = j?.sources ?? null;
+    // Seconds each file plays on the timeline now: with a draft, any audible file (the person may check a music bed); without, the files of the text.
+    const onTl = new Map<string, number>();
+    for (const c of draft ? this.audibleClips(p) : this.speechClips(p, null)) onTl.set(c.asset, (onTl.get(c.asset) ?? 0) + clipLength(c, p, this.store));
     if (draft) {
       const out: ClipBlock[] = [];
       for (const r of draft) {
@@ -341,15 +341,15 @@ export class TextTimeline {
   }
 
   /** The waveform of the speech clips, each where it plays. */
-  private speech(lane: HTMLElement, p: Project): boolean {
-    const clips = this.speechClips(p);
+  private speech(lane: HTMLElement, p: Project, j: JourneyState | null): boolean {
+    const clips = this.speechClips(p, j);
     if (!clips.length) return false;
     const width = this.laneWidth();
     this.waveWidth = width;
     const media = this.store.media ?? {};
     for (const c of clips) {
       const len = clipLength(c, p, this.store);
-      const box = h("span", { class: "tt-wave" });
+      const box = h("span", { class: "tt-wave", "data-wave": c.id });
       box.style.left = pct(c.start / this.span);
       box.style.width = pct(len / this.span);
       const m = media[c.asset];
@@ -377,20 +377,37 @@ export class TextTimeline {
     return true;
   }
 
-  /**
-   * Clips that may hold speech: from a file with sound, audible (track and clip not
-   * muted). Once some of them are transcribed, only those (the clips the script reads).
-   */
-  private speechClips(p: Project): Clip[] {
+  /** Clips of a file with sound, audible (track and clip not muted), in timeline order. */
+  private audibleClips(p: Project): Clip[] {
     const media = this.store.media ?? {};
     const muted = new Set(p.tracks.filter((tr) => tr.muted).map((tr) => tr.id));
-    const audible = p.clips.filter((c) => {
-      const m = media[c.asset];
-      return !!m?.hasAudio && m.kind !== "image" && !muted.has(c.track) && !c.audio.muted && clipLength(c, p, this.store) > 0;
-    });
+    return p.clips
+      .filter((c) => {
+        const m = media[c.asset];
+        return !!m?.hasAudio && m.kind !== "image" && !muted.has(c.track) && !c.audio.muted && clipLength(c, p, this.store) > 0;
+      })
+      .sort((a, b) => a.start - b.start);
+  }
+
+  /**
+   * The audible clips of what goes into the text (W12, spec 9.2): videos with sound and
+   * audio files already transcribed (an untranscribed audio file is most often a music
+   * bed). While the Sources step shows (the clips row with a draft), the files checked
+   * in the draft instead.
+   */
+  private speechClips(p: Project, j: JourneyState | null): Clip[] {
+    const audible = this.audibleClips(p);
+    const draft = this.rows.includes("clips") ? j?.sources : null;
+    if (draft) {
+      const checked = new Set(draft.filter((r) => r.checked).map((r) => r.assetId));
+      return audible.filter((c) => checked.has(c.asset));
+    }
+    const media = this.store.media ?? {};
     const scripts = this.scriptsSafe();
-    const said = audible.filter((c) => scripts.has(c.asset));
-    return (said.length ? said : audible).sort((a, b) => a.start - b.start);
+    return audible.filter((c) => {
+      const kind = media[c.asset]?.kind ?? p.assets.find((a) => a.id === c.asset)?.type;
+      return kind === "video" || scripts.has(c.asset);
+    });
   }
 
   // ------------------------------------------------------------ overlays

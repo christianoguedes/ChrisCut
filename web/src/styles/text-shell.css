@@ -12,10 +12,37 @@
 .mode-btn.on { background: var(--accent); color: #fff; }
 .mode-btn:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -2px; }
 
-/* A narrow window (Timeline mode, the fullest bar): the project name gives way first (it shrinks to a short chip
-   with an ellipsis), then the switch drops its names (icons, with the name as tooltip and aria-label). */
+/* A narrow window (Timeline mode, the fullest bar). The switch keeps its names (icon + word) down to 1100 px
+   (W17, spec 9.2); other things give way first: the project name shrinks to a short chip with an ellipsis; below
+   1280 px the bar's gaps narrow and the "Saved" and "preparing" marks become icons (their words stay in the
+   tooltip and for screen readers); below 1200 px the brand keeps only its mark. Below 1100 px the switch drops
+   its names (icons, with the name as tooltip and aria-label). */
 .bar > .project-name { flex: 0 1000 auto; min-width: 64px; }
+@media (max-width: 1279px) {
+  body:not(.texto) .bar { gap: 8px; }
+  body:not(.texto) .bar > .save { display: inline-flex; align-items: center; flex: none; width: 16px; height: 16px; font-size: 0; }
+  body:not(.texto) .bar > .save::before {
+    content: ""; width: 16px; height: 16px; background: currentColor;
+    -webkit-mask: var(--save-ico) center / 16px no-repeat; mask: var(--save-ico) center / 16px no-repeat;
+  }
+  body:not(.texto) .bar > .prep .prep-n { display: none; }
+}
 @media (max-width: 1199px) {
+  body:not(.texto) .bar > .brand { font-size: 0; }
+  body:not(.texto) .bar > .brand > span { display: none; }
+  body:not(.texto) .bar > .brand .brand-mark { margin-right: 0; }
+}
+/* The "Saved" mark's icons (drawings of icons.ts: check, dot, warning), by state. */
+.bar > .save {
+  --save-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+.bar > .save.pending, .bar > .save.saving {
+  --save-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='4' fill='black'/%3E%3C/svg%3E");
+}
+.bar > .save.error {
+  --save-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.3 4.6 2.9 17.5a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0Z'/%3E%3Cpath d='M12 9.5v4M12 17h.01'/%3E%3C/svg%3E");
+}
+@media (max-width: 1099px) {
   body:not(.texto) .mode-btn { padding: 0 10px; }
   body:not(.texto) .mode-btn .mode-label { display: none; }
 }

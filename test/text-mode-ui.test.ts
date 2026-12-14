@@ -243,9 +243,11 @@ describe("Text mode: the shell", () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1100);
     };
     await fits();
-    // The project name gave way (a short chip); the switch shows icons, its names as aria-label and tooltip.
+    // The project name gave way (a short chip). W17 (spec 9.2): the switch keeps its names at 1100 px (before the
+    // designer's answer it dropped them below 1200 px); they also stay as aria-label and tooltip.
     expect((await box("#projectName")).width).toBeLessThan(260);
-    expect(await visible("[data-act=mode-text] .mode-label")).toBe(false);
+    expect(await visible("[data-act=mode-text] .mode-label")).toBe(true);
+    expect(await visible("[data-act=mode-timeline] .mode-label")).toBe(true);
     expect(await page.locator("[data-act=mode-text]").getAttribute("aria-label")).toBe(t("script.tab"));
     expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-label")).toBe(t("textShell.timeline"));
     expect(await page.locator("[data-act=mode-timeline]").getAttribute("data-tip")).toBe(t("textShell.keyToggle"));
@@ -261,6 +263,73 @@ describe("Text mode: the shell", () => {
       p.hidden = true;
       p.textContent = "";
     });
+    await page.setViewportSize({ width: 1360, height: 900 });
+  });
+
+  it("W17: Timeline mode keeps the switch's names at 1200 and 1100 px (other things shrink first); icons only below 1100 px", async () => {
+    await page.setViewportSize({ width: 1360, height: 800 });
+    const wide = { settings: (await box("#settings")).width, render: (await box("#render")).width };
+    // (an earlier test's edit may still be saving)
+    await page.waitForFunction(() => document.getElementById("save")!.classList.contains("saved"), null, { timeout: 30_000 });
+    expect(await page.locator("#save").textContent()).toBe(t("main.saved"));
+    const saveWide = (await box("#save")).width;
+    const prep = async (on: boolean) =>
+      page.evaluate((on) => {
+        const p = document.getElementById("prep")!;
+        p.hidden = !on;
+        p.innerHTML = on ? `<span class="ii" style="display:inline-block;width:13px"></span><span class="prep-n">2 · 34%</span>` : "";
+      }, on);
+    /** Everything of the bar inside it, nothing squeezed (icon buttons and Render keep their width). */
+    const fits = async (width: number) => {
+      const r = await page.evaluate(() => {
+        const bar = document.querySelector("header.bar")!;
+        const b = bar.getBoundingClientRect();
+        const out = [...bar.children]
+          .filter((e) => getComputedStyle(e).display !== "none")
+          .filter((e) => {
+            const x = e.getBoundingClientRect();
+            return x.width > 0 && (x.left < b.left - 0.5 || x.right > b.right + 0.5);
+          })
+          .map((e) => e.id || e.className);
+        return { out, overflow: bar.scrollWidth - bar.clientWidth };
+      });
+      expect(r.out, `${width} px`).toEqual([]);
+      expect(r.overflow, `${width} px`).toBeLessThanOrEqual(0);
+      expect((await box("#settings")).width, `${width} px`).toBeCloseTo(wide.settings, 0);
+      expect((await box("#render")).width, `${width} px`).toBeCloseTo(wide.render, 0);
+    };
+    for (const width of [1200, 1100]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const on of [false, true]) {
+        await prep(on);
+        await fits(width);
+        // Icon + word on both buttons of the switch.
+        for (const act of ["mode-timeline", "mode-text"]) {
+          expect(await visible(`[data-act=${act}] .mode-label`), `${width} px`).toBe(true);
+          expect(await page.locator(`[data-act=${act}] .mode-label`).evaluate((e) => e.getBoundingClientRect().width), `${width} px`).toBeGreaterThan(20);
+        }
+      }
+      await prep(false);
+      // Shrunk first: the project name (a chip with an ellipsis) and the "Saved" mark (an icon; its word stays for screen readers).
+      expect((await box("#projectName")).width).toBeLessThan(260);
+      const save = await box("#save");
+      expect(save.width).toBeLessThan(saveWide);
+      expect(save.width).toBeLessThanOrEqual(18);
+      expect(await page.locator("#save").textContent()).toBe(t("main.saved"));
+      expect(await page.locator("#save").evaluate((e) => getComputedStyle(e, "::before").maskImage || getComputedStyle(e, "::before").webkitMaskImage)).toContain("svg");
+    }
+    // Below 1100 px (the spec's minimum) the switch shows icons only, its names as aria-label and tooltip.
+    await page.setViewportSize({ width: 1099, height: 800 });
+    expect(await visible("[data-act=mode-text] .mode-label")).toBe(false);
+    expect(await visible("[data-act=mode-timeline] .mode-label")).toBe(false);
+    expect(await page.locator("[data-act=mode-text]").getAttribute("aria-label")).toBe(t("script.tab"));
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-label")).toBe(t("textShell.timeline"));
+    // Text mode is not touched by this: at 1100 px its Saved mark keeps its word.
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await openTextMode(page);
+    expect((await box("#save")).width).toBeGreaterThan(18);
+    expect(await visible("[data-act=mode-text] .mode-label")).toBe(true);
+    await closeTextMode(page);
     await page.setViewportSize({ width: 1360, height: 900 });
   });
 
