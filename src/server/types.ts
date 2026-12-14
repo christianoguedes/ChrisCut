@@ -438,11 +438,15 @@ export interface SettingsView {
     style: Record<string, string | number | boolean | null>;
     /** A custom caption animation, with its code (see CaptionPreset in src/core/captions.ts). */
     custom?: { name: string; code: string; colors?: Record<string, { label: string; value: string }>; letters?: boolean };
+    /** Position and width in the frame the look was saved in (saved styles and the last look). */
+    place?: { w: number; h: number; x?: number; y?: number; maxWidth?: number; align?: "left" | "center" | "right" };
   };
   /** Saved caption styles (a `CaptionPreset` each, at most 24; docs/TEXT-JOURNEY.md, 6.3). */
   captionStyles?: { id: string; name: string; style: NonNullable<SettingsView["captionStyle"]> }[];
   /** Id of the default saved style (used by Automatic and by new projects). */
   captionStyleDefault?: string;
+  /** The last caption look the person used, saved as a style or not (docs/TEXT-JOURNEY.md, 9.1 D2). */
+  captionStyleLast?: NonNullable<SettingsView["captionStyle"]>;
   /** ElevenLabs keys for transcription, in the order they are tried. */
   elevenLabsKeys: ElevenLabsKeySummary[];
   /** ELEVENLABS_API_KEY is set on this computer (offered in the setup). */

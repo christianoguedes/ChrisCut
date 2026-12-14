@@ -9,7 +9,7 @@ import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
 import { watchUserActivity } from "./activity.js";
 import { loadProjectFonts } from "./fonts.js";
-import { setCaptionDefaults } from "./caption-defaults.js";
+import { rememberCaptionStyle, setCaptionDefaults } from "./caption-defaults.js";
 import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
@@ -375,6 +375,8 @@ $("projectName").addEventListener("click", () => {
 // ---------- store → views ----------
 
 let fontsLoaded = "";
+// The last caption look used, saved as a style or not (docs/TEXT-JOURNEY.md 9.1 D2).
+store.on((reason) => (reason === "project" || reason === "history") && rememberCaptionStyle(store.project));
 store.on((reason) => {
   switch (reason) {
     case "project":

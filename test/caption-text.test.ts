@@ -87,6 +87,23 @@ describe("capitals and shadow", () => {
   });
 });
 
+describe("shadow color", () => {
+  it("animated: the CSS shadow takes shadowColor (black when unset)", () => {
+    expect(captionCss(project())).toMatch(/text-shadow:0 6px 18px rgba\(0,0,0,0\.45\)/);
+    expect(captionCss(project({ shadowColor: "#FF0000" }))).toMatch(/text-shadow:0 6px 18px rgba\(255,0,0,0\.45\)/);
+    // No shadow: the color changes nothing.
+    expect(captionCss(project({ shadow: false, shadowColor: "#FF0000" }))).toContain("text-shadow:none");
+  });
+
+  it("static (ASS): the back colour is the shadow color, half transparent; a box keeps its own", () => {
+    const style = (p: Project) => buildAss(p, 1080, 1920).split("\n").find((l) => l.startsWith("Style:"))!.split(",");
+    expect(style(project({ animation: "none", shadow: true }))[6]).toBe("&H80000000");
+    // #FF8800 → &H AA BB GG RR
+    expect(style(project({ animation: "none", shadow: true, shadowColor: "#FF8800" }))[6]).toBe("&H800088FF");
+    expect(style(project({ animation: "none", shadow: true, shadowColor: "#FF8800", backgroundColor: "#102030", backgroundOpacity: 1 }))[6]).toBe("&H00302010");
+  });
+});
+
 describe("ready-made looks", () => {
   it("each look has a name in every language and sets the look, not the placement nor the font", () => {
     for (const l of CAPTION_LOOKS) {
