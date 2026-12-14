@@ -306,7 +306,7 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
     "boxColor": "#FC831E",       // box color (Box on word)
     "dimOpacity": 0.45,          // opacity of words not spoken yet (Bold on speech, Karaoke)
     "emphasisScale": 1.3,        // size of the spoken word (Word in focus; 1 to 2.5)
-    "wordsPerGroup": 5,          // most words on one line
+    "wordsPerGroup": 5,          // most words on one line (1 to 12; unset: 5). 12 = "Automatic": as many as fit maxWidth (new projects and "My style")
     "lines": "one",              // animated: "one" line, "two" lines or only the spoken "word"
     "letterSpacing": 1.5,        // optional: space between letters in px (unset: -0.5 animated, 0 static)
     "uppercase": false,          // capital letters on screen (the text stays as typed)
