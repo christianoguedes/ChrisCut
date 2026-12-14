@@ -2,7 +2,7 @@
  * The Text screen in the editor: the words of the transcribed clips, and
  * editing the video through them (delete, restore, pauses, move, copy/paste,
  * keyboard selection, follow the playhead), apart from correcting the text
- * (double click, find / replace, caption breaks), which never cuts. Coming
+ * (Fix word, find / replace, caption breaks), which never cuts. Coming
  * back to it (T, the clip's menu, its remembered place). Transcripts are
  * written straight into the project's cache (no ElevenLabs).
  */
@@ -14,8 +14,9 @@ import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { folderName } from "../src/core/folder-names.js";
 import { CACHE_DIR } from "../src/core/proxy.js";
 import type { Transcript } from "../src/core/transcript.js";
-import { t } from "../src/i18n/index.js";
+import { t, tn } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
+import { icon } from "../web/src/ui/icons.js";
 import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
 
 const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
@@ -43,6 +44,8 @@ const project = () => page.evaluate(() => window.chrisCut.store.project);
 const played = () => page.locator(".script-text .w:not(.cut):not(.pause)").allTextContents();
 const struck = () => page.locator(".script-text .w.cut:not(.pause)").allTextContents();
 const word = (text: string) => page.locator(".script-text .w:not(.cut)", { hasText: new RegExp(`^${text}$`) }).first();
+/** Captions from the text (the editor's toolbar has no button for it: S3 makes them). */
+const makeCaptions = () => page.evaluate(() => (window.chrisCut.text as unknown as { makeCaptions(): void }).makeCaptions());
 const falaClips = async () => (await project()).clips.filter((c) => c.asset === "fala").length;
 
 const shotDir = process.env.TEXT_SHOTS;
@@ -271,12 +274,13 @@ describe("script panel", () => {
     await expect.poll(() => page.locator(".script-text .w.edited").count()).toBe(0);
   });
 
-  it("a double click corrects a word's text (Tab to the next one); the cut and the captions' timing stay", async () => {
+  it("Fix word (a double click selects the word) corrects its text (Tab to the next one); the cut and the captions' timing stay", async () => {
     // Captions from the text first: the correction shows in them.
-    await page.locator('[data-act="text-captions"]').click();
+    await makeCaptions();
     await expect.poll(async () => (await project()).subtitles.items.filter((it) => it.clip === "c1").length).toBeGreaterThan(0);
     const before = await project();
     await word("muito").dblclick();
+    await page.locator('[data-act="text-correct"]').click();
     const input = page.locator(".script-edit");
     await input.fill("bem");
     await input.press("Tab");
@@ -299,7 +303,7 @@ describe("script panel", () => {
   });
 
   it("Enter starts a new caption phrase at the cursor (↵); a click on ↵ takes it away", async () => {
-    await page.locator('[data-act="text-captions"]').click();
+    await makeCaptions();
     await expect.poll(async () => (await project()).subtitles.items.length).toBeGreaterThan(0);
     const phrases = async () => (await project()).subtitles.items.map((it) => it.text);
     const before = await phrases();
@@ -313,7 +317,7 @@ describe("script panel", () => {
     expect((await project()).assets.find((a) => a.id === "fala")!.transcriptEdits).toEqual({ breaks: [TEXTS.indexOf(mid)] });
     expect((await project()).clips).toEqual(clips);
     // Captions made again keep the break.
-    await page.locator('[data-act="text-captions"]').click();
+    await makeCaptions();
     await expect.poll(async () => (await phrases()).some((x) => x.startsWith(mid))).toBe(true);
     await page.locator(".script-br").click();
     await expect.poll(() => page.locator(".script-br").count()).toBe(0);
@@ -457,7 +461,7 @@ describe("script panel", () => {
 
 describe("deleting the first words of a clip with captions", () => {
   it("selecting the first sentence and pressing Delete cuts it: struck through, the video shorter, the clip still at 0", async () => {
-    await page.locator('[data-act="text-captions"]').click();
+    await makeCaptions();
     await expect.poll(async () => (await project()).subtitles.items.filter((it) => it.clip === "c1").length).toBeGreaterThan(0);
     // The end of the speech track (the music under it keeps the project's length).
     const speechEnd = async () => Math.max(...(await project()).clips.filter((c) => c.track === "v1").map((c) => c.start + (c.out! - c.in)));
@@ -513,6 +517,436 @@ describe("deleting the first words of a clip with captions", () => {
     const after = await project();
     expect({ ...after, editor: null }).toEqual({ ...before, editor: null });
     expect(await struck()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("the editor's toolbars (E1.1, E1.2) and views", () => {
+  const ROW1 = ["tab-cut", "tab-captions", "view-clean", "view-spoken", "text-find", "text-pauses", "text-more"];
+  const ROW2 = ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "script-paste", "text-correct", "sel-ask"];
+  const acts = (sel: string) => page.locator(sel).evaluateAll((els) => els.map((e) => e.getAttribute("data-act")));
+  /** Whether the button's icon is that icon of icons.ts. */
+  const hasIcon = (act: string, name: string) =>
+    page.evaluate(
+      ([a, svg]) => {
+        const s = document.createElement("span");
+        s.innerHTML = svg;
+        return document.querySelector(`.te-tools [data-act="${a}"] .ii`)?.innerHTML === s.innerHTML;
+      },
+      [act, icon(name, 14)],
+    );
+  const prefs = () => page.evaluate(() => JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}") as { view?: string; pauseCut?: number });
+  /** The word a toolbar button shows (its label span). */
+  const wordOf = (act: string) => page.locator(`.te-tools [data-act="${act}"]`).evaluate((b) => b.querySelector(":scope > span:not(.ii)")?.textContent ?? "");
+  const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  it("the two rows sit in the shell's bar with their data-act and icons (trash removes, scissors cut to move)", async () => {
+    await openTextMode(page);
+    // A click on a word: the cursor there, nothing selected.
+    await word("Olá").click();
+    expect(await page.locator(".script-text .w.sel").count()).toBe(0);
+    expect(await page.locator("#textMode .tm-bar.tools .te-tools").isVisible()).toBe(true);
+    expect((await acts(".te-row1 [data-act]")).filter((a) => a !== "text-suggestions")).toEqual(ROW1);
+    expect(await acts(".te-selrow [data-act]")).toEqual(ROW2);
+    // E1.1: every button with its icon and its word (the views are words only).
+    const row1: [string, string | null, string][] = [
+      ["tab-cut", "razor", t("script.tabCut")],
+      ["tab-captions", "caption", t("script.tabCaptions")],
+      ["view-clean", null, t("script.viewClean")],
+      ["view-spoken", null, t("script.viewSpoken")],
+      ["text-find", "search", t("script.findBtn")],
+      ["text-more", "chevronDown", t("script.more")],
+    ];
+    for (const [act, name, label] of row1) {
+      if (name) expect(await hasIcon(act, name), act).toBe(true);
+      expect(await wordOf(act), act).toBe(label);
+    }
+    expect(await hasIcon("text-pauses", "pause")).toBe(true);
+    // "Cut pauses > N s", N the remembered threshold.
+    expect(await wordOf("text-pauses")).toMatch(new RegExp(`^${escapeRe(t("script.cutPausesOver", { n: "@" })).replace("@", "[\\d.,]+")}$`));
+    expect(await page.locator(".te-row1 .te-length").textContent()).toMatch(new RegExp(`^${escapeRe(t("script.length"))} \\d+:\\d\\d$`));
+    // E1.2: "selection:", then every button with its icon and its word; Remove shows its Del key.
+    expect(await page.locator(".te-selrow .te-sel-label").textContent()).toBe(t("script.selection"));
+    const row2: [string, string, string][] = [
+      ["sel-listen", "play", t("script.listen")],
+      ["script-delete", "trash", t("script.remove")],
+      ["script-restore", "restore", t("script.restore")],
+      ["script-copy", "copy", t("script.copy")],
+      ["script-cutsel", "razor", t("script.cutToMove")],
+      ["script-paste", "paste", t("script.pasteHere")],
+      ["text-correct", "pencil", t("script.fixWord")],
+      ["sel-ask", "spark", t("script.askAi")],
+    ];
+    for (const [act, name, label] of row2) {
+      expect(await hasIcon(act, name), act).toBe(true);
+      expect(await wordOf(act), act).toBe(label);
+    }
+    expect(await page.locator('.te-selrow [data-act="script-delete"] kbd').textContent()).toBe("Del");
+    // The Captions tab: Style and animation (pencil) and Find in the same row; back to Cut.
+    await page.locator('[data-act="tab-captions"]').click();
+    expect(await hasIcon("cap-style", "pencil")).toBe(true);
+    expect(await wordOf("cap-style")).toBe(t("script.capStyle"));
+    expect(await page.locator('.te-row1 [data-act="text-find"]').count()).toBe(1);
+    await page.locator('[data-act="tab-cut"]').click();
+    await page.locator(".script-text .w").first().waitFor({ state: "visible" });
+    // Nothing selected: the selection's actions are there, disabled.
+    for (const a of ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "text-correct", "sel-ask"])
+      expect(await page.locator(`.te-selrow [data-act="${a}"]`).isDisabled()).toBe(true);
+  });
+
+  it("the selection row never changes height or order; the floating bar has two buttons; the timeline shows the selection", async () => {
+    const row = page.locator(".te-selrow");
+    const h0 = (await row.boundingBox())!.height;
+    await select("hoje", "vamos");
+    expect((await row.boundingBox())!.height).toBe(h0);
+    expect(await acts(".te-selrow [data-act]")).toEqual(ROW2);
+    for (const a of ["sel-listen", "script-delete", "script-copy", "script-cutsel", "sel-ask"]) expect(await page.locator(`.te-selrow [data-act="${a}"]`).isEnabled()).toBe(true);
+    // Restore only with struck words in the selection.
+    expect(await page.locator('.te-selrow [data-act="script-restore"]').isDisabled()).toBe(true);
+    expect(await page.locator(".script-sel").isVisible()).toBe(true);
+    expect(await acts(".script-sel [data-act]")).toEqual(["sel-float-delete", "sel-float-listen"]);
+    await expect.poll(() => page.locator("#textMode .tt-sel").isVisible()).toBe(true);
+    // The row's Remove from the video is the same edit as Delete.
+    await page.locator('.te-selrow [data-act="script-delete"]').click();
+    await expect.poll(struck).toEqual(["hoje", "vamos"]);
+    expect((await row.boundingBox())!.height).toBe(h0);
+    await page.keyboard.press("Control+z");
+    await expect.poll(struck).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator("#textMode .tt-sel").isVisible()).toBe(false);
+    expect(await page.locator(".script-sel").isVisible()).toBe(false);
+  });
+
+  it("plain click and drag selects across paragraphs with the I-beam cursor, no modifier key", async () => {
+    expect(await word("fácil").evaluate((e) => getComputedStyle(e).cursor)).toBe("text");
+    expect(await page.locator(".script-body").evaluate((e) => getComputedStyle(e).cursor)).toBe("text");
+    // From the last word of fala.mp4 to the second word of outra.mp4 (another paragraph).
+    await select("fácil", "dois");
+    const sel = await page.locator(".script-text .w.sel:not(.pause)").allTextContents();
+    expect(sel).toEqual(["fácil", "um", "dois"]);
+    expect(await page.locator('.te-selrow [data-act="script-delete"]').isEnabled()).toBe(true);
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".script-text .w.sel").count()).toBe(0);
+  });
+
+  it("As spoken changes only how the text is drawn: the project stays the same; the view is remembered", async () => {
+    const before = await project();
+    await page.locator('[data-act="view-spoken"]').click();
+    expect(await page.locator(".script.texto").getAttribute("class")).toContain("view-spoken");
+    expect(await page.locator('[data-act="view-spoken"]').getAttribute("aria-pressed")).toBe("true");
+    expect((await prefs()).view).toBe("spoken");
+    expect(await played()).toEqual([...TEXTS, "um", "dois", "três"]);
+    expect(await project()).toEqual(before);
+    await page.locator('[data-act="view-clean"]').click();
+    expect((await prefs()).view).toBe("clean");
+    expect(await project()).toEqual(before);
+  });
+
+  it("the pause popover opens at the saved threshold and saves every change (D1)", async () => {
+    const was = (await prefs()).pauseCut;
+    await page.evaluate(() => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: 4 })));
+    await page.locator('[data-act="text-pauses"]').click();
+    const scrub = page.locator(".script-pop .sc-in");
+    expect(Number.parseFloat(await scrub.inputValue())).toBe(4);
+    await scrub.click();
+    await scrub.fill("3");
+    await scrub.press("Enter");
+    expect((await prefs()).pauseCut).toBe(3);
+    await page.locator("#textMode .tm-col-title").click();
+    expect(await page.locator('[data-act="text-pauses"]').textContent()).toBe(t("script.cutPausesOver", { n: "3" }));
+    await page.evaluate((v) => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: v })), was ?? 1);
+    expect(errors).toEqual([]);
+  });
+
+  it("Suggestions · N opens the right column's tab: switches per kind, cut i of N, Remove N in one undo (E1.5)", async () => {
+    // Pauses over 2 s are suggested: the 2.1 s and the 2.6 s.
+    await page.evaluate(() => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: 2 })));
+    await page.locator('[data-act="text-pauses"]').click();
+    await page.locator("#textMode .tm-col-title").click();
+    const btn = page.locator('[data-act="text-suggestions"]');
+    await expect.poll(() => btn.textContent()).toBe(t("script.suggestionsBtn", { n: 2 }));
+    // The bulb, never the spark (that is the assistant's).
+    expect(await hasIcon("text-suggestions", "bulb")).toBe(true);
+    expect(await page.locator(".script-text .w.pause[data-sug=pausa]").count()).toBe(2);
+    const before = await project();
+    await btn.click();
+    await page.locator(".te-sugs").waitFor({ state: "visible" });
+    expect(await page.locator(".te-sug-kind[data-kind]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.kind))).toEqual(["pausa", "hesitacao", "som", "repeticao", "erro", "fora"]);
+    expect(await page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch').isChecked()).toBe(true);
+    // With the tab open, what will go is struck in the text.
+    expect(await page.locator('.script-text .w.pause[data-sug-on="1"]').count()).toBe(2);
+    expect(await page.locator(".te-sug-of").textContent()).toBe(t("script.cutOf", { i: 1, n: 2 }));
+    await page.locator('[data-act="sug-next"]').click();
+    expect(await page.locator(".te-sug-of").textContent()).toBe(t("script.cutOf", { i: 2, n: 2 }));
+    // A switch off: those stay (dotted) and Remove has nothing to do.
+    await page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch').uncheck();
+    expect(await page.locator('.script-text .w.pause[data-sug-on="0"]').count()).toBe(2);
+    expect(await page.locator('[data-act="sug-apply"]').isDisabled()).toBe(true);
+    await page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch').check();
+    expect(await page.locator('[data-act="sug-apply"]').textContent()).toBe(tn("script.removeN", 2));
+    await page.locator('[data-act="sug-apply"]').click();
+    await expect.poll(() => page.locator(".script-text .w.pause.cut").count()).toBe(2);
+    expect(await btn.isVisible()).toBe(false);
+    // One undo brings both back.
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => (await project()).clips).toEqual(before.clips);
+    await page.evaluate(() => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: 1 })));
+    expect(errors).toEqual([]);
+  });
+
+  it("the cursor is the accent bar and moves the playhead; a triple click selects the paragraph", async () => {
+    await page.keyboard.press("Escape");
+    await word("edição").click();
+    await expect.poll(() => page.evaluate(() => window.chrisCut.state().time)).toBeCloseTo(5.5, 1);
+    const caret = page.locator(".script-text .w.caret");
+    expect(await caret.allTextContents()).toEqual(["edição"]);
+    // Its left edge is a bar in the accent colour.
+    const look = await caret.evaluate((el) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--accent)";
+      document.body.append(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return { accent, shadow: getComputedStyle(el).boxShadow };
+    });
+    expect(look.accent).toBe("rgb(200, 98, 46)");
+    expect(look.shadow).toContain(look.accent);
+    expect(look.shadow).toMatch(/inset/);
+    // Three clicks: every word of that paragraph, nothing of the next file.
+    await word("pessoal").click({ clickCount: 3 });
+    expect(await page.locator(".script-text .w.sel:not(.pause)").allTextContents()).toEqual(TEXTS);
+    expect(await page.locator(".script-text .w.caret").count()).toBe(0);
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".script-text .w.sel").count()).toBe(0);
+  });
+
+  it("a pending cut's popover: Dismiss leaves it in the video, Remove cuts it in one undo; Dismiss all clears the rest", async () => {
+    const setPauseCut = (v: number) =>
+      page.evaluate((x) => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: x })), v);
+    await setPauseCut(2);
+    await page.locator('[data-act="text-pauses"]').click();
+    await page.locator("#textMode .tm-col-title").click();
+    const btn = page.locator('[data-act="text-suggestions"]');
+    const pending = page.locator(".script-text .w.pause[data-sug=pausa]");
+    await expect.poll(() => btn.textContent()).toBe(t("script.suggestionsBtn", { n: 2 }));
+    const content = async () => ({ ...(await project()), editor: null });
+    const before = await content();
+    // The popover of a pending cut: Listen without it, Remove, Dismiss.
+    await pending.first().click();
+    const pop = page.locator(".te-sugpop");
+    await pop.waitFor({ state: "visible" });
+    expect(await acts(".te-sugpop [data-act]")).toEqual(["rev-listen", "sug-cut", "sug-dismiss"]);
+    await page.locator('.te-sugpop [data-act="sug-dismiss"]').click();
+    expect(await pop.count()).toBe(0);
+    await expect.poll(() => pending.count()).toBe(1);
+    await expect.poll(() => btn.textContent()).toBe(t("script.suggestionsBtn", { n: 1 }));
+    // Dismissing changes nothing in the project.
+    expect(await content()).toEqual(before);
+    // Remove: that pause leaves the video now, one undo brings it back.
+    await pending.first().click();
+    await pop.waitFor({ state: "visible" });
+    await page.locator('.te-sugpop [data-act="sug-cut"]').click();
+    await expect.poll(() => page.locator(".script-text .w.pause.cut").count()).toBe(1);
+    expect(await pop.count()).toBe(0);
+    expect(await btn.isVisible()).toBe(false);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => (await project()).clips).toEqual(before.clips);
+    // It is pending again (it was removed, not dismissed); Dismiss all in the tab clears it.
+    await expect.poll(() => pending.count()).toBe(1);
+    await btn.click();
+    await page.locator(".te-sugs").waitFor({ state: "visible" });
+    await page.locator('[data-act="sug-dismiss-all"]').click();
+    await expect.poll(() => pending.count()).toBe(0);
+    expect(await btn.isVisible()).toBe(false);
+    expect((await project()).clips).toEqual(before.clips);
+    await setPauseCut(1);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("Clean and As spoken on a take with a filler, a sound and a short pause", () => {
+  /** What the view draws (hidden tokens stay in the DOM): words, events and pause pills, in order. */
+  const shown = () =>
+    page.locator(".script-text .w").evaluateAll((els) => els.filter((e) => e.getClientRects().length > 0).map((e) => (e.textContent ?? "").trim()));
+  const setView = async (v: "clean" | "spoken") => {
+    await page.locator(`[data-act="view-${v}"]`).click();
+    await expect.poll(() => page.locator(".script.texto").getAttribute("class")).toContain(`view-${v}`);
+  };
+
+  beforeAll(async () => {
+    // Another project in the same folder: "né" (blanked by the tidy-up), "(tosse)" and a 0.6 s pause.
+    const w = (id: number, text: string, start: number, end: number, type: "word" | "event" = "word") => ({ id, text, start, end, type });
+    const take: Transcript = {
+      assetId: "take",
+      language: "pt",
+      duration: 4,
+      model: "test",
+      createdAt: "2026-01-01T00:00:00Z",
+      words: [w(0, "Olá", 0.1, 0.6), w(1, "né", 0.7, 0.9), w(2, "pessoal", 1.0, 1.4), w(3, "(tosse)", 1.5, 1.9, "event"), w(4, "hoje", 2.0, 2.3), w(5, "vamos", 2.9, 3.2), w(6, "editar.", 3.3, 3.8)],
+    };
+    // The analysis proposes two cuts (the sound, an off-topic end): the editor must not show them unasked.
+    const analysis = {
+      display: { 1: "" },
+      cuts: [
+        { id: "c1", reason: "som", from: 3, to: 3, start: 1.5, end: 1.9, note: "tosse", enabled: true },
+        { id: "c2", reason: "fora", from: 5, to: 6, start: 2.9, end: 3.8, note: "fora do assunto", enabled: true },
+      ],
+      summary: "",
+      createdAt: "2026-01-01T00:01:00Z",
+    };
+    await writeFile(path.join(dir, CACHE_DIR, folderName("transcripts"), "take.json"), JSON.stringify({ transcript: take, analysis }));
+    const file = path.join(dir, "Falado.chris");
+    await writeFile(
+      file,
+      JSON.stringify({
+        format: { aspect: "16:9", width: 320, height: 180, fps: 30 },
+        assets: [{ id: "take", type: "video", path: "media/fala.mp4" }],
+        tracks: [{ id: "v1" }],
+        clips: [{ id: "t1", asset: "take", track: "v1", start: 0, in: 0, out: 3.9 }],
+      }),
+    );
+    const r = await fetch(srv.url + "/api/project/open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
+    expect(r.status).toBe(200);
+    await page.reload();
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await openTextMode(page);
+    await page.waitForFunction(() => document.querySelectorAll('.script-text .w[data-k^="t1:"]').length > 5, null, { timeout: 15000 });
+  });
+
+  it("As spoken shows the filler, the sound and the 0.6 s pause; Clean hides them; the project never changes", async () => {
+    await setView("clean");
+    const before = await project();
+    expect(await shown()).toEqual(["Olá", "pessoal", "hoje", "vamos", "editar."]);
+    await setView("spoken");
+    expect(await shown()).toEqual(["Olá", "né", "pessoal", "(tosse)", "hoje", "0.6 s", "vamos", "editar."]);
+    expect(await project()).toEqual(before);
+    await setView("clean");
+    expect(await shown()).toEqual(["Olá", "pessoal", "hoje", "vamos", "editar."]);
+    expect(await project()).toEqual(before);
+  });
+
+  it("proposes no AI cut by itself: only the cuts a review left pending, and it never writes the review", async () => {
+    type Hook = { textMode: { journey: { review: unknown[] | null } } };
+    const review = () => page.evaluate(() => (window.chrisCut as unknown as Hook).textMode.journey.review);
+    await setView("spoken");
+    // No review in this visit: the analysis' cuts are not marked nor counted (pauses under the threshold neither).
+    expect(await page.locator(".script-text [data-sug]").count()).toBe(0);
+    expect(await page.locator('[data-act="text-suggestions"]').isVisible()).toBe(false);
+    expect(await review()).toBeNull();
+    // What S2c leaves when the person chose "Cut nothing": both proposals stay pending.
+    await page.evaluate(() => {
+      const left = [
+        { id: "take:c1", kind: "som", keys: ["t1:3"], seconds: 0.4, confident: true, enabled: true },
+        { id: "take:c2", kind: "fora", keys: ["t1:5", "t1:6"], seconds: 0.9, confident: true, enabled: true },
+      ];
+      (window as unknown as { __left: unknown[] }).__left = left;
+      (window.chrisCut as unknown as Hook).textMode.journey.review = left;
+    });
+    await setView("clean");
+    await setView("spoken");
+    expect(await page.locator(".script-text [data-sug=som]").allTextContents()).toEqual(["(tosse)"]);
+    expect(await page.locator(".script-text [data-sug=fora]").allTextContents()).toEqual(["vamos", "editar."]);
+    expect(await page.locator('[data-act="text-suggestions"]').textContent()).toBe(t("script.suggestionsBtn", { n: 2 }));
+    // The editor reads the review; it does not replace it with a list of its own.
+    expect(await page.evaluate(() => (window.chrisCut as unknown as Hook).textMode.journey.review === (window as unknown as { __left: unknown[] }).__left)).toBe(true);
+    await page.evaluate(() => ((window.chrisCut as unknown as Hook).textMode.journey.review = null));
+    await setView("clean");
+    expect(await page.locator(".script-text [data-sug]").count()).toBe(0);
+  });
+
+  it("the Pauses field re-marks the pauses at once, also over a review's cuts (D1); the review stays the same", async () => {
+    type Hook = { textMode: { journey: { review: unknown[] | null } } };
+    const setPauseCut = (v: number) =>
+      page.evaluate((x) => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: x })), v);
+    const pauseCut = () => page.evaluate(() => (JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}") as { pauseCut?: number }).pauseCut);
+    await setPauseCut(1);
+    await setView("spoken");
+    // A review left one cut pending (the sound); the 0.6 s pause is under the 1 s threshold.
+    await page.evaluate(() => {
+      const left = [{ id: "take:c1", kind: "som", keys: ["t1:3"], seconds: 0.4, confident: true, enabled: true }];
+      (window as unknown as { __left: unknown[] }).__left = left;
+      (window.chrisCut as unknown as Hook).textMode.journey.review = left;
+    });
+    await setView("clean");
+    await setView("spoken");
+    const btn = page.locator('[data-act="text-suggestions"]');
+    const pauses = page.locator(".script-text .w.pause[data-sug=pausa]");
+    await expect.poll(() => btn.textContent()).toBe(t("script.suggestionsBtn", { n: 1 }));
+    expect(await pauses.count()).toBe(0);
+    await btn.click();
+    await page.locator(".te-sugs").waitFor({ state: "visible" });
+    const field = page.locator('[data-act="sug-pause"] .sc-in');
+    await field.click();
+    await field.fill("0.5");
+    await field.press("Enter");
+    // At once: the pause is marked, counted, and the pref is the same one as the toolbar's.
+    await expect.poll(() => pauses.count()).toBe(1);
+    expect((await pauses.textContent())?.trim()).toBe("0.6 s");
+    expect(await btn.textContent()).toBe(t("script.suggestionsBtn", { n: 2 }));
+    expect(await pauseCut()).toBe(0.5);
+    expect(await page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch').isChecked()).toBe(true);
+    // The editor never writes the review.
+    const same = await page.evaluate(() => {
+      const r = (window.chrisCut as unknown as Hook).textMode.journey.review;
+      return r === (window as unknown as { __left: unknown[] }).__left && r?.length === 1;
+    });
+    expect(same).toBe(true);
+    // Back over the pause's length: unmarked again.
+    const field2 = page.locator('[data-act="sug-pause"] .sc-in');
+    await field2.click();
+    await field2.fill("1");
+    await field2.press("Enter");
+    await expect.poll(() => pauses.count()).toBe(0);
+    expect(await btn.textContent()).toBe(t("script.suggestionsBtn", { n: 1 }));
+    await page.evaluate(() => ((window.chrisCut as unknown as Hook).textMode.journey.review = null));
+    await setView("clean");
+    expect(await page.locator(".script-text [data-sug]").count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it("the file header shows · N passages when only some passages of the file were chosen (S1b)", async () => {
+    type Hook = { textMode: { journey: { sources: unknown[] | null } } };
+    const passages = page.locator('section.script-block[data-asset="take"] .script-head .script-passages');
+    expect(await passages.count()).toBe(0);
+    await page.evaluate(() => {
+      (window.chrisCut as unknown as Hook).textMode.journey.sources = [
+        { assetId: "take", checked: true, onTimeline: true, transcribed: true, hasAudio: true, kind: "video", duration: 3.9, movable: true, picks: [{ from: 0, to: 2 }, { from: 4, to: 6 }] },
+      ];
+    });
+    await setView("spoken");
+    await setView("clean");
+    await expect.poll(() => passages.textContent()).toBe(tn("script.filePassages", 2));
+    await page.evaluate(() => ((window.chrisCut as unknown as Hook).textMode.journey.sources = null));
+    await setView("spoken");
+    await setView("clean");
+    await expect.poll(() => passages.count()).toBe(0);
+  });
+
+  it("in Clean, ← / → skip what the view does not draw (the filler, the sound)", async () => {
+    await setView("clean");
+    const time = () => page.evaluate(() => window.chrisCut.state().time);
+    await word("Olá").click();
+    await expect.poll(time).toBeCloseTo(0.1, 1);
+    // → goes to "pessoal" (1.0 s), not to the hidden "né" (0.7 s).
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(time).toBeCloseTo(1.0, 1);
+    // → goes to "hoje" (2.0 s), not to the hidden "(tosse)" (1.5 s).
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(time).toBeCloseTo(2.0, 1);
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(time).toBeCloseTo(1.0, 1);
+    // Shift+→ selects "pessoal"; again, the selection ends on "hoje", a word the view draws.
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.press("Shift+ArrowRight");
+    const sel = await page.locator(".script-text .w.sel").evaluateAll((els) => els.filter((e) => e.getClientRects().length > 0).map((e) => e.textContent));
+    expect(sel).toEqual(["pessoal", "hoje"]);
+    // As spoken draws them: → stops on the sound.
+    await page.keyboard.press("Escape");
+    await setView("spoken");
+    await word("pessoal").click();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(time).toBeCloseTo(1.5, 1);
+    await setView("clean");
     expect(errors).toEqual([]);
   });
 });
