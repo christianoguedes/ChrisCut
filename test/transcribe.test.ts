@@ -508,6 +508,53 @@ describe("analysis v2: suggestions per step, the other files' suggestions, parti
     ]);
   });
 
+  it("a partial event is only forwarded: no speech re-index, no project snapshot until the result is stored", async () => {
+    const n = 1600;
+    const long: TranscriptBundle = {
+      transcript: {
+        assetId: "bruto",
+        language: "por",
+        duration: n * 0.5,
+        model: SCRIBE_MODEL,
+        createdAt: "2026-12-02T00:00:00.000Z",
+        words: Array.from({ length: n }, (_, id) => ({ id, text: `q${id}`, start: id * 0.5, end: id * 0.5 + 0.4, type: "word" as const })),
+      },
+      analysis: null,
+    };
+    await mkdir(path.dirname(cacheFile("bruto")), { recursive: true });
+    await writeFile(cacheFile("bruto"), JSON.stringify(long), "utf8");
+    const fa = fakeAgent();
+    fa.script.push([{ structured: { display: [], cuts: [{ from: 20, to: 21, reason: "hesitacao", note: "", confident: true }], summary: "", suggestions: [] } }]);
+    fa.script.push([{ structured: { display: [], cuts: [], summary: "", suggestions: [] } }]);
+    // The second chunk waits until the test lets it go, so the partial is the last event for a while.
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    let calls = 0;
+    current = (params, h) => {
+      calls++;
+      if (calls === 1) return fa.query(params, h);
+      return (async function* () {
+        await gate;
+        yield* fa.query(params, h);
+      })() as ReturnType<AgentQuery>;
+    };
+    ev2.length = 0;
+    const r = await call<JobSummary>("POST", "/api/transcripts/bruto/analyze", {});
+    const isMine = (e: ServerEvent): e is Extract<ServerEvent, { type: "transcript" }> => e.type === "transcript" && e.assetId === "bruto";
+    const speechSnapshots = () => ev2.filter((e) => e.type === "project" && (e as { reason?: string }).reason === "speech");
+    for (let i = 0; i < 400 && !ev2.some((e) => isMine(e) && e.partial); i++) await new Promise((res) => setTimeout(res, 25));
+    expect(ev2.filter((e) => isMine(e) && e.partial)).toHaveLength(1);
+    // Long enough for a re-index and a broadcast to arrive, had they been started.
+    await new Promise((res) => setTimeout(res, 400));
+    expect(speechSnapshots()).toHaveLength(0);
+    release();
+    expect((await waitFor(r.json.id)).status).toBe("done");
+    // The stored result still re-indexes the speech and sends the snapshot.
+    for (let i = 0; i < 200 && !speechSnapshots().length; i++) await new Promise((res) => setTimeout(res, 25));
+    expect(speechSnapshots().length).toBeGreaterThan(0);
+    expect(ev2.findIndex((e) => isMine(e) && !e.partial)).toBeLessThan(ev2.indexOf(speechSnapshots()[0]));
+  });
+
   it("DELETE /api/transcripts/:assetId/job stops the analysis: the transcript stays, analysis null, no analysisError", async () => {
     let started = 0;
     let aborted = false;

@@ -54,9 +54,8 @@ export function onCaptionDefaults(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** The settings route takes these keys (the shared client type lists only the older ones). */
 async function save(patch: SettingsPatch): Promise<void> {
-  const v = await api.saveSettings(patch as Parameters<typeof api.saveSettings>[0]);
+  const v = await api.saveSettings(patch);
   setCaptionDefaults(v);
 }
 
@@ -218,7 +217,7 @@ async function writeLast(): Promise<void> {
   if (last && JSON.stringify(last) === JSON.stringify(p)) return;
   last = p;
   try {
-    await api.saveSettings({ captionStyleLast: p } as Parameters<typeof api.saveSettings>[0]);
+    await api.saveSettings({ captionStyleLast: p as SettingsView["captionStyleLast"] });
   } catch {
     /* not saved now: the next change tries again */
   }
