@@ -46,10 +46,16 @@
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
  *   GET  /api/transcripts | /api/transcripts/:assetId · POST /api/transcripts/:assetId {force?, language?}
  *   POST /api/transcripts/:assetId/analyze {instructions?}   (see transcribe.ts)
+ *   DELETE /api/transcripts/:assetId/job  {canceled} stop the file's transcription or analysis
+ *   POST /api/text-ai/passages {assetId, instructions?, job?} | /summary {targetSeconds, instructions?, revision?, job?}
+ *        | /keywords {revision?, job?} | /highlights {revision?, count?, job?} | /translate {language, job?}
+ *                                         the Text workspace's AI jobs; each answers when its job ends (see text-ai.ts)
+ *   GET  /api/text-ai/revision            {revision} of the script · GET /api/text-ai/:job  a job's state and result
+ *   DELETE /api/text-ai/:job              {canceled: n} by job id or by kind
  *   GET  /api/sequence/:assetId · POST /api/sequence/:assetId/op {hash, op} · PUT /api/sequence/:assetId {hash, text}
  *                                         HyperFrames composition as a sequence: read the model, edit the HTML (see sequence.ts)
  *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
- *   WS   /api/events                      {type: "project"|"job", ...}
+ *   WS   /api/events                      {type: "project"|"job"|"transcript"|"text-ai", ...}
  */
 import { localizedPath } from "./localized-paths.js";
 import { customCaptionFile, CustomCaptionError, readCustomCaption, writeCustomCaption } from "../core/caption-custom-file.js";
@@ -1391,8 +1397,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
     emit: (ev) => {
       broadcast(ev);
-      // A new transcript is better speech for the ducking.
-      if (ev.type === "transcript") void speechIndex.sync().then(() => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }));
+      // A new transcript is better speech for the ducking. A `partial` event (cuts found so far while
+      // the analysis runs) stores nothing: it is only forwarded to the clients.
+      if (ev.type === "transcript" && !ev.partial) void speechIndex.sync().then(() => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }));
     },
   });
   registerTranscriptRoutes(app, transcripts);
