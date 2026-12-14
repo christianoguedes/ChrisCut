@@ -34,6 +34,16 @@ import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf
 import { KEYFRAME_PROPS as ANIMATABLE, type Aspect } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t } from "../../src/i18n/index.js";
+// The screens of Text mode register themselves (web/src/ui/text-mode.ts).
+import "./ui/text-steps/start.js";
+import "./ui/text-steps/auto.js";
+import "./ui/text-steps/sources.js";
+import "./ui/text-steps/passages.js";
+import "./ui/text-steps/transcribing.js";
+import "./ui/text-steps/cuts.js";
+import "./ui/text-steps/finding.js";
+import "./ui/text-steps/review.js";
+import "./ui/text-steps/captions-step.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 applyIcons();
