@@ -7,13 +7,14 @@
 ## 1. Summary
 
 1. **Text becomes a workspace, not a fourth tab.** A `Timeline | Text` switch in the top bar opens it over the whole window. The real timeline stays docked at the bottom, compact, with its playhead.
-2. **Two faces of the same workspace.** A **guided setup** (four steps: Sources → Transcript → Cuts → Captions) the first time a project is transcribed, and a **simple editor** every time after that. The guided setup can be reopened at any step.
+2. **Two faces of the same workspace.** A **guided setup** (three steps: Sources → Cuts → Captions, or one "Automatic" button) the first time a project is transcribed, and a **simple editor** every time after that. The guided setup can be reopened at any step.
 3. **The person chooses what goes in.** Step 1 lists the project's files with speech; the ones checked are transcribed and put on the timeline in the order shown.
 4. **The text caret is the playhead.** One position, shown in the text (a caret between words, the spoken word lit) and on the timeline strip (the playhead). Clicks never cut or restore anything by themselves.
 5. **Two jobs, two tabs.** **Cut** (sentences and paragraphs; Delete removes video) and **Captions** (one line per caption; typing only changes text). This replaces today's hidden rules (double click corrects, Enter breaks a caption).
 6. **"As spoken" view.** Fillers, stutters, sounds and pauses shown and marked, so the editor sees what was really said before choosing.
 7. **Suggested cuts are asked for, reviewed by category, and previewed** before they are applied. They work without an assistant too (pauses, fillers by word list, sounds, exact repeats).
-8. **No project format change** is needed for sections 3 to 7. Section 8 lists later features that would need one.
+8. **Many features, few choices on screen.** Everything is grouped under three intents (Assemble, Tighten, Caption); each step asks one question with picture cards and a default; the rest is offered by small visual marks only when it applies (section 8).
+9. **No project format change** is needed, except for translated captions (section 8.4).
 
 ## 2. How it is today, and what is wrong
 
@@ -62,7 +63,7 @@ The patterns in common, which this design follows:
 ```
 ┌─ ChrisCut  project ▾  ↶ ↷   [ Timeline | Text ]                       render  ✦ ─┐
 ├───────────────────────────────────────────────┬─────────────────────────────────┤
-│  ① Sources  ② Transcript  ③ Cuts  ④ Captions │                                 │
+│  ① Sources     ② Cuts     ③ Captions          │                                 │
 │ ───────────────────────────────────────────── │            preview              │
 │                                               │       (real captions)           │
 │            document / step content            │                                 │
@@ -82,7 +83,7 @@ The patterns in common, which this design follows:
 
 ## 5. The first time: guided setup
 
-It opens by itself when the Text workspace is opened and no clip on the timeline has a transcript and the project has no captions. Otherwise the editor opens. A "guided setup" icon button in the editor's toolbar reopens it, at the step that makes sense (new files without a transcript: step 1; else step 3).
+It opens by itself when the Text workspace is opened and no clip on the timeline has a transcript and the project has no captions. Otherwise the editor opens. A "guided setup" icon button in the editor's toolbar reopens it, at the step that makes sense (new files without a transcript: step 1; else step 2).
 
 Rules for every step: it can be skipped; "Back" never loses work; everything a step applies is one undo step; closing the workspace mid-way and coming back returns to the same step (remembered per project file in `localStorage`, next to the scroll and caret already kept there). The step bar at the top is clickable. Text on screen follows the house rule: a short title per step, the rest in tooltips.
 
@@ -108,14 +109,16 @@ Rules for every step: it can be skipped; "Back" never loses work; everything a s
 - The engine cards are today's `chooseEngine`, shown once for the whole batch. The Whisper card's tooltip says it leaves out most fillers and sounds (see section 6.4).
 - A drop zone and an "add files" icon button import from here (same as the library).
 
-### Step 2 · Transcript
+### Step 1, continued · while it transcribes
+
+Transcribing is not a step of its own: it happens inside step 1 after the button, and the step bar shows its progress (spinner with %).
 
 - One row per file with its progress (the job's stage and %), cancel per file. Files are queued as today.
 - As soon as the first file is done its text shows underneath, readable and playable (click a word: it plays from there). Nothing is editable yet except correcting a word.
-- While it runs, the step asks the question of step 3 (which cleanups), so the wait is used. When every file is done, "Next" lights up; if the person already answered, the suggestion job starts by itself.
+- While it runs, the question of step 2 (which cleanups) is already shown, so the wait is used. When every file is done, "Next" lights up; if the person already answered, the suggestion job starts by itself.
 - An error on one file does not block the others; the row shows the error and a retry icon.
 
-### Step 3 · Cuts
+### Step 2 · Cuts
 
 ```
  Clean up                                    4:12  →  2:58   (−1:14)
@@ -132,11 +135,11 @@ Rules for every step: it can be skipped; "Back" never loses work; everything a s
 
 The step always asks; nothing is analysed for cuts before the person presses "Suggest cuts". **Summary** is a different request to the model: instead of removing what is bad, it picks the passages to keep (hook, main points, closing) and proposes cutting the rest, shown as one more category. **At most** works with any level: the model ranks what is left and proposes extra cuts until the length fits.
 
-After "Suggest cuts" the document shows in the **As spoken** view with every suggestion colored by category, and the Suggestions panel opens (section 7) with the categories, counts and time saved. The person reviews, then "Apply N cuts" (one undo step) and goes on. "Skip" goes to step 4 with nothing cut; the suggestions stay available in the editor.
+After "Suggest cuts" the document shows in the **As spoken** view with every suggestion colored by category, and the Suggestions panel opens (section 7) with the categories, counts and time saved. The person reviews, then "Apply N cuts" (one undo step) and goes on. "Skip" goes to step 3 with nothing cut; the suggestions stay available in the editor.
 
 Without an assistant signed in, Light still works in full (it needs no model). Standard and Tight show a small warning mark whose tooltip says what is missing, with a link to the assistants panel.
 
-### Step 4 · Captions
+### Step 3 · Captions
 
 - The Captions tab of the editor (section 6.3) with the caption look bar (`caption-bar.ts`) open on its style cards: lines, animation, font. The preview plays with the real captions.
 - First a choice of what to caption, as cards with a small preview:
@@ -225,7 +228,7 @@ For the second job (what the captions say and how they break), and for fixing a 
 A menu in the toolbar, remembered. It changes only what the Cut tab shows, never the captions.
 
 - **Clean** (default in the editor): today's text. Fillers that the clean-up pass blanked are hidden altogether (no grey dots), sounds hidden, pauses over the threshold shown.
-- **As spoken** (default in guided step 3): the verbatim words, with marks:
+- **As spoken** (default in guided step 2): the verbatim words, with marks:
 
 | Mark | Looks like | From |
 |---|---|---|
@@ -245,7 +248,7 @@ A menu in the toolbar, remembered. It changes only what the Cut tab shows, never
 
 **When they are offered**
 
-- Guided step 3.
+- Guided step 2.
 - The `✦` button in the editor toolbar, always there (with the number of pending suggestions when there are some).
 - When a transcription started outside the guided setup ends: a chip at the top of that file's first paragraph, "suggest cuts", dismissable. Nothing runs without being asked.
 
@@ -274,6 +277,7 @@ Offline detectors (pauses, word-list fillers, sounds, exact repeats) need no ass
 ```
 
 - Categories are today's `CutReason` values. A checkbox turns a whole category on or off; the totals and the "after" length update live. The pause threshold lives here (it replaces the separate pause popover).
+- Under the list, one toggle: **disguise the jumps** (section 8.2), lit when the checked cuts leave jump cuts.
 - Each suggestion in the text has its category's color; the list and the text select each other.
 - **Preview before accepting**: `▸` plays from 2 s before to 2 s after, skipping the cut, without changing the project (the engine jumps the playhead). `J / K` go to the next / previous suggestion, `Y` accepts, `N` rejects, `P` previews.
 - A suggestion the model was not sure of (`enabled: false` today) starts unchecked and shows after the sure ones.
@@ -281,22 +285,69 @@ Offline detectors (pauses, word-list fillers, sounds, exact repeats) need no ass
 - "Apply" cuts what is checked in one undo step. Rejected and unchecked suggestions are remembered as dismissed (in `localStorage` per project, by analysis date and cut id) so they do not come back until a new analysis.
 - **The docked assistant uses the same list**: when asked for cuts in the chat, its `cut_script_ranges` calls arrive as pending suggestions (category "assistant") to review, unless the person asked it to cut directly. One place to review everything a machine proposed.
 
-## 8. New features worth considering (not needed for the redesign)
+## 8. Offering all of this without tiring the person
 
-Ordered by value for people editing talking-head videos for social media:
+There are many features. The rule: **the person never sees a list of features.** They see one question at a time, a default already chosen, and small marks that appear only where something applies.
 
-1. **Fit to a length**: "make it 60 s". The Tight level with a target; the assistant ranks passages and proposes what to drop. Shown as one more category.
-2. **Pick the take**: the take groups of 6.4 as a first-class view when the recording is the same script said several times.
-3. **Punch-in at cuts**: after the cuts, alternate a slight zoom (100% / 108%) on each side of every jump cut on the same file, the usual way to hide jump cuts in vertical video. One toggle; keyframes on the clips, no schema change.
-4. **Glossary**: names and brands the person corrected once are remembered (user settings, with a per-project list) and applied to every new transcript and handed to the clean-up prompt.
-5. **Outline**: the assistant titles the sections; a collapsible outline in the gutter to jump and to drag whole sections.
-6. **Cover this with…**: from a selection, place an image, a resource or an animation over exactly those words (`place-recurso.ts` already places by time).
-7. **Speakers**: diarization on (Scribe supports it), names per speaker, "cut everything speaker 2 says".
-8. **Source picker by passage** (Premiere / Resolve style): open a file that is not on the timeline, select the good passages in its transcript and append only those. A natural extension of step 1 for long recordings.
-9. **Highlights**: the assistant proposes the 3 strongest passages for short clips.
-10. **Translated captions.**
+### 8.1 Three groups, the same everywhere
 
-Items 4 and 7 need new stored fields (settings or the project format: follow the format version rule). The others do not.
+Every feature belongs to one intent. The guided steps, the editor's `✦` menu and the assistant's quick prompts all use the same three groups, with the same icons and colors.
+
+| Group | The question | Main choice (cards) | Offered by a mark, only when it applies |
+|---|---|---|---|
+| **Assemble** | What goes in, in what order? | the sources list | pick passages of a long file; outline |
+| **Tighten** | How much to cut? | Light · Standard · Tight · Summary | maximum length; pick the take; disguise the jumps |
+| **Caption** | What shows on screen? | Everything · Key words · None | other languages |
+| after it is done | | | highlights for short videos |
+
+### 8.2 The patterns
+
+- **Automatic or step by step.** The guided setup opens on one screen with two big cards. **Automatic** runs the three steps with the defaults (what is on the timeline, Standard cuts, disguise the jumps, captions of everything in the project's style) and lands in the editor with the suggestions waiting for review: one click, then only reviewing. **Step by step** walks the three steps. The last choice is remembered.
+- **One question per step, answered with picture cards.** Three or four cards, each a small looping preview (like the caption animation cards that exist), the usual one pre-selected, one primary button. No paragraphs of explanation: the name, the picture, a tooltip.
+- **Options are chips under the cards**, off by default, each an icon and two words ("≤ 60 s", "disguise jumps", "+ English"). A chip glows when the app sees it would help (below).
+- **Marks instead of sentences.**
+  - Step bar: check, spinner with %, a dot when a step has something waiting.
+  - `✦` in the toolbar: the number of suggestions waiting.
+  - Length meter in the toolbar: a bar, current length against the maximum if one was set; red past it.
+  - Words lane on the timeline: a thin colored tick per pending suggestion, by category, so the person sees where the video has problems before reading anything.
+  - Gutter of the text: take brackets, outline titles, caption length warnings.
+- **Offers appear where and when they apply, once.** A small chip in place, dismissable, never a dialog:
+
+| The app notices | The offer | Where |
+|---|---|---|
+| a file longer than 3 minutes in the sources | "pick passages" mark on its row | step 1 |
+| repeated takes found | "3 repeated takes" chip that opens the take groups | Suggestions panel, gutter |
+| the cuts leave 3 or more jump cuts on the same file | the "disguise the jumps" chip glows | step 2, Suggestions panel |
+| a maximum length is set and the edit is over it | the meter turns red; a click proposes what else to cut | toolbar |
+| an edit longer than 2 minutes, captions done | "highlights" chip | end of the guided setup, `✦` menu |
+| an outline exists | outline rail icon gets a dot | text gutter |
+
+- **The editor's toolbar stays short**: `Cut | Captions`, the view menu, find, `✦`, the length meter. The `✦` menu holds every assisted action, in the three groups; nothing else gets a button.
+- **Everything proposed by a machine lands in the same review** (the Suggestions panel), whatever feature asked for it.
+
+### 8.3 The accepted features, and where each one lives
+
+| Feature | Group | How it shows |
+|---|---|---|
+| **Maximum length** | Tighten | Chip "≤ N s" in step 2 and in the Suggestions panel; the meter in the toolbar. The model ranks what is left and proposes more cuts until it fits (category "to fit"). |
+| **Pick the take** | Tighten | Take groups: bracket in the gutter, each take with a play button, the kept one marked; one click changes it (section 7). |
+| **Disguise the jumps** | Tighten | One toggle. On "Apply", each side of a jump cut on the same file alternates a slight zoom (100% / 108%, centered on the frame; the value is one scrub field in the toggle's popover). Plain clip scale, no format change. Turning it off removes only the zooms it made. |
+| **Outline** | Assemble | The clean-text pass also titles the sections (kept in the transcript cache). A collapsible rail left of the text: click jumps, drag moves the whole section (today's `moveBlock` over several paragraphs). |
+| **Pick passages of a file** | Assemble | In the sources list, a row's "open" icon shows that file's own transcript (transcribing it first if needed) in place of the document. Select the good passages, "add to the edit" appends only those; passages already in the edit show marked. A file used this way is listed as "3 passages" instead of whole. |
+| **Highlights** | after | `✦` › Highlights: the assistant proposes 3 passages (20 to 60 s) as cards with a title and a play button. A card's action saves that passage as a new project next to this one (same media, cuts and captions kept), to finish and export on its own. |
+| **Key-word captions** | Caption | The "Key words" card of step 3 (section 5). |
+| **Other languages** | Caption | Chip "+ language" in the Captions tab. See 8.4. |
+
+Not doing: glossary, "cover this with…", speakers.
+
+### 8.4 Translated captions need a format decision
+
+A caption item holds one text today. Two ways:
+
+1. **Export only** (no format change): translate at export time into an extra `.srt` per language, and optionally render one video per language. Nothing to edit in the app.
+2. **In the project** (format change: bump `DOC_VERSION`, add-only): each caption item gains optional texts per language and the project a list of languages; the Captions tab gets a language switch, the preview and the render show the chosen one, the person can fix a translation by hand.
+
+Proposed: start with 1, do 2 if editing translations in the app turns out to be needed.
 
 ## 9. Work packages
 
@@ -311,8 +362,11 @@ Each is meant for one agent, in this order. All of them: texts through `t()` in 
 | P4 | **As spoken view and marks.** `marks` in the analysis (cache only), the pure fallback detectors, the view menu; the Whisper prompt experiment. | `src/core/transcript.ts`, `src/core/script.ts`, `src/server/transcript-analysis.ts`, `src/server/whisper.ts` | `test/script-core.test.ts`, `test/transcription-ui.test.ts` (fake agent, fake whisper) |
 | P5 | **Suggestions panel.** Analysis split (clean text automatic, cuts on request with level / target / instructions), offline detectors, categories, preview-skip, keys, take groups, dismissed memory, assistant proposals as suggestions. | `src/server/transcribe.ts`, `src/server/transcript-analysis.ts`, `src/server/chat.ts`, new `web/src/ui/suggestions.ts` | `test/chat-text.test.ts`, `test/transcription-ui.test.ts` |
 | P6 | **Captions tab.** Line-per-caption editor over `correctWords` / `setCaptionBreak`, length warnings, in-place edit from the preview and timeline. | `web/src/ui/text-screen.ts` (or a new `caption-lines.ts`), `src/core/script.ts` | `test/script-ui.test.ts` |
-| P7 | **Guided setup.** The four steps, built from P4 to P6; first-run detection; resume; the sources list with batch transcription and ordering. | new `web/src/ui/text-setup.ts`, `web/src/main.ts`, `src/server/transcribe.ts` (batch) | new `test/text-setup.test.ts` |
-| P8 | Extras of section 8, one at a time, after the user picks. | | |
+| P7 | **Guided setup.** The Automatic / Step by step screen and the three steps, with the cards, chips and marks of section 8.2, built from P4 to P6; first-run detection; resume; the sources list with batch transcription and ordering. | new `web/src/ui/text-setup.ts`, `web/src/main.ts`, `src/server/transcribe.ts` (batch) | new `test/text-setup.test.ts` |
+| P8 | **Tighten extras**: maximum length with the meter, disguise the jumps. | `src/server/transcript-analysis.ts`, `src/core/script.ts` (zoom at joins, pure), `web/src/ui/suggestions.ts` | `test/script-core.test.ts`, `test/preview.test.ts` (zoom holds in render and preview) |
+| P9 | **Assemble extras**: outline rail, passage picker. | `src/server/transcript-analysis.ts`, `web/src/ui/text-setup.ts`, `web/src/ui/text-screen.ts` | `test/script-ui.test.ts`, `test/text-setup.test.ts` |
+| P10 | **Key-word captions** (the picker and the assistant's choice of words). | `src/core/script.ts`, `src/server/chat.ts`, `assets/agent-skills/chriscut-subtitles` | `test/chat-text.test.ts`, `test/script-core.test.ts` |
+| P11 | **Highlights**, then **translated captions** (export only first). | `src/server/transcript-analysis.ts`, `src/core/srt.ts`, `web/src/ui/export.ts` | their own tests, fake agent |
 
 P0 can start now. P1 and P2 do not depend on each other. P7 comes last because it only arranges what the others build; until then the editor already answers complaints 1 and 3 to 7.
 
@@ -322,11 +376,14 @@ Answered by the user:
 
 1. **Full-window workspace** with the timeline docked (section 4).
 2. **Step 1** loads what is on the timeline, lets the person add other files and change the order of the clips.
-3. **Cuts are analysed only when asked, and the person is always asked** (step 3, and the chip after a transcription outside the guided setup). The offer includes Summary, a maximum length and, for captions, key words only.
+3. **Cuts are analysed only when asked, and the person is always asked** (step 2, and the chip after a transcription outside the guided setup). The offer includes Summary, a maximum length and, for captions, key words only.
 4. **Whisper without fillers** is accepted if the prompt experiment fails.
 5. **Bug P0**: details in the package.
 
-Still open: which items of section 8 go in the first round.
+6. **Extras accepted**: pick the take, disguise the jumps, outline, pick passages of a file, highlights, translated captions (plus maximum length, summary and key-word captions from answer 3). Not doing: glossary, "cover this with…", speakers.
+7. **The offer must not be long or tiring**: grouped, with visual marks (section 8).
+
+Still open: translated captions as export only or stored in the project (section 8.4).
 
 ## Sources
 
