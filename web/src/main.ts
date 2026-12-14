@@ -702,9 +702,12 @@ function pageTextSelected(): boolean {
 }
 
 window.addEventListener("keydown", (e) => {
+  const el = e.target as HTMLElement;
+  // Text mode is worked with the keyboard (Tab, arrows, Space, Enter): a focused control keeps its keys
+  // (the text's toolbar buttons too, before the text takes Enter and the arrows for its words).
+  if (textMode.isOpen && textControlKey(e, el)) return;
   // Text screen focused: Delete, arrows, copy / cut / paste, find / replace and Enter act on its words.
   if (text.handleKey(e)) return;
-  const el = e.target as HTMLElement;
   if (el.closest(`${EDITABLE}, dialog`)) return;
   // A sequence is open: its own playback, keyframes and Esc (back to the project).
   if (sequence.handleKey(e)) return;
@@ -818,6 +821,50 @@ function textModeKey(e: KeyboardEvent): boolean {
   if (mod) return !e.altKey && ["KeyZ", "KeyY", "KeyS"].includes(e.code) || e.key === ".";
   if (e.altKey) return false;
   return [" ", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || ["KeyJ", "KeyK", "KeyL", "KeyT"].includes(e.code);
+}
+
+/** The element that got the focus from a pointer press (a click), until the focus moves again. */
+let pointerFocused: Element | null = null;
+let pointerIsDown = false;
+document.addEventListener("pointerdown", () => (pointerIsDown = true), true);
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => (pointerIsDown = false), true);
+window.addEventListener("blur", () => (pointerIsDown = false));
+document.addEventListener("focusin", (e) => (pointerFocused = pointerIsDown ? (e.target as Element) : null), true);
+/** Controls that Space and Enter activate (a click), as the browser and the ARIA roles define them. */
+const ACTIVATABLE = "button, a[href], summary, label, input[type=checkbox], input[type=radio], [role=button], [role=switch], [role=radio], [role=checkbox], [role=tab], [role=menuitem], [role=option]";
+/**
+ * Text mode: the keys a focused control takes for itself. Space and Enter press the focused
+ * button, switch or radio (Space plays from the text, the page, the transport or a control
+ * clicked with the mouse), and the arrows move between the radios of a radio group instead of
+ * stepping frames. True when the key belongs to the control (the window's shortcuts leave it alone).
+ */
+function textControlKey(e: KeyboardEvent, el: HTMLElement): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  // The transport and the full timeline keep the Timeline's keys.
+  if (el.closest(".transport, #timeline")) return false;
+  // A control that handles its own keys (S2's level cards) already did.
+  if ((e.key === " " || e.key === "Enter") && e.defaultPrevented && el.closest(ACTIVATABLE)) return true;
+  if (e.key === "Enter") return !!el.closest(ACTIVATABLE);
+  // Space presses a control reached with the keyboard; one that only kept the focus after a
+  // mouse click lets Space play, as everywhere else.
+  if (e.key === " ") return !!el.closest(ACTIVATABLE) && el !== pointerFocused;
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return false;
+  const group = el.closest<HTMLElement>("[role=radiogroup]");
+  if (!group) return false;
+  // A group that moves its own selection (S2's level cards) already did.
+  if (e.defaultPrevented) return true;
+  const radio = el.closest<HTMLElement>("[role=radio]");
+  const radios = [...group.querySelectorAll<HTMLElement>("[role=radio]")].filter((r) => !(r as HTMLButtonElement).disabled && r.getAttribute("aria-disabled") !== "true");
+  const i = radio ? radios.indexOf(radio) : -1;
+  if (i < 0 || radios.length < 2) return true;
+  e.preventDefault();
+  const next = radios[(i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length];
+  next.click();
+  // The group may draw its radios again on a change: focus the one now at that place.
+  const at = radios.indexOf(next);
+  const now = [...group.querySelectorAll<HTMLElement>("[role=radio]")].filter((r) => !(r as HTMLButtonElement).disabled);
+  (next.isConnected ? next : now[at])?.focus();
+  return true;
 }
 
 function focusChat(): void {

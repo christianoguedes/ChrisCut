@@ -538,6 +538,89 @@ describe("Text mode: the shell", () => {
     await closeTextMode(page);
   });
 
+  it("the keyboard works the screens: Enter and Space press the focused button (Space plays from the page), arrows move between a radio group's radios", async () => {
+    await page.evaluate(() => {
+      const w = window as unknown as Record<string, number>;
+      w.kBack = 0;
+      w.kNext = 0;
+      window.__tm().register({
+        id: "sources",
+        mount(host, ctx) {
+          host.append(Object.assign(document.createElement("h1"), { textContent: "Keys", className: "fake-keys" }));
+          ctx.setStep(1);
+          ctx.setFooter({ back: { label: "Back", onClick: () => w.kBack++ }, next: { step: "Cuts", what: "keys", onClick: () => w.kNext++ } });
+          return () => {};
+        },
+      });
+    });
+    const counts = () => page.evaluate(() => [(window as unknown as Record<string, number>).kBack, (window as unknown as Record<string, number>).kNext]);
+    const playing = () => page.evaluate(() => window.chrisCut.state().playing);
+    const pause = () => page.evaluate(() => window.chrisCut.engine.pause());
+    await openTextMode(page);
+    await page.evaluate(() => window.__tm().go("sources"));
+    await page.locator(".fake-keys").waitFor();
+    await page.evaluate(() => window.chrisCut.seek(1));
+    // Enter on the focused next button presses it (and nothing plays).
+    await page.locator("[data-act=journey-next]").focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(counts).toEqual([0, 1]);
+    expect(await playing()).toBe(false);
+    // Space on a button reached with Tab presses it, and does not play.
+    await page.locator("[data-act=journey-back]").focus();
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.act)).toBe("journey-next");
+    await page.keyboard.press(" ");
+    await expect.poll(counts).toEqual([0, 2]);
+    expect(await playing()).toBe(false);
+    // Space with the focus on the page plays and pauses.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press(" ");
+    await expect.poll(playing).toBe(true);
+    await page.keyboard.press(" ");
+    await expect.poll(playing).toBe(false);
+    // A button that only kept the focus after a mouse click: Space plays, it does not press it again.
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(counts).toEqual([1, 2]);
+    await page.keyboard.press(" ");
+    await expect.poll(playing).toBe(true);
+    await pause();
+    expect(await counts()).toEqual([1, 2]);
+
+    // S3's "what" radios: the arrows move the choice and the focus, and never step the video.
+    await page.evaluate(() => window.chrisCut.seek(1));
+    const at = await page.evaluate(() => window.chrisCut.state().time);
+    await page.evaluate(() => window.__tm().go("captions"));
+    const what = page.locator("[data-act=cap-what]");
+    await what.first().waitFor();
+    const checked = () => page.locator('[data-act=cap-what][aria-checked="true"]').getAttribute("data-what");
+    const focused = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.what ?? null);
+    expect(await checked()).toBe("all");
+    await page.locator('[data-act=cap-what][data-what="all"]').focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(checked).toBe("none");
+    expect(await focused()).toBe("none");
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(checked).toBe("all");
+    expect(await focused()).toBe("all");
+    expect(await page.evaluate(() => window.chrisCut.state().time)).toBe(at);
+    // S3 shows one font control: the panel's (no caption bar over the preview).
+    expect(await visible("#captionBar")).toBe(false);
+    expect(await page.locator("[data-act=cap-font]").filter({ visible: true }).count()).toBe(1);
+
+    // The editor's toolbar: Enter on "More actions" opens it (the text does not take the key).
+    await page.locator("[data-act=journey-skip]").click();
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    const more = page.locator("[data-act=text-more]");
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => more.getAttribute("aria-expanded")).toBe("true");
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => more.getAttribute("aria-expanded")).toBe("false");
+    await closeTextMode(page);
+    expect(errors).toEqual([]);
+  });
+
   it("the Timeline's job cards: a transcription's stays out of Text mode (its screen shows it); a render's shows clear of the assistant column", async () => {
     await openTextMode(page);
     await page.evaluate(() => {
