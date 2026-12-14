@@ -8,6 +8,14 @@
  * "Advanced" (closed, its current choices in one line) holds the output
  * format, resolution, frame rate and bitrates; left alone, the project's
  * settings apply. The last choices are remembered in this browser.
+ *
+ * Translated captions (docs/TEXT-JOURNEY.md, 6.4): when the Text screen's
+ * Captions tab chose languages ("Also export in English", `exportLanguages` in
+ * `textPrefs()`), a finished render of the video (not a draft) also writes one
+ * `<video name>.<lang>.srt` per language, translated by the AI
+ * (`POST /api/text-ai/translate`), row by row with a Cancel. The project's
+ * captions never change. A render of the marked part gets the cues of that part,
+ * moved to its start.
  */
 import type { JobSummary, RenderDefaults, RenderPerformance } from "../../../src/server/types.js";
 import { api } from "../api.js";
@@ -15,7 +23,10 @@ import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
 import { pickFolder } from "./filebrowser.js";
 import { iconButton, inlineIcon } from "./icons.js";
-import { t } from "../../../src/i18n/index.js";
+import { getLocale, t } from "../../../src/i18n/index.js";
+import { parseSrt, toSrt } from "../../../src/core/srt.js";
+import { rowBusy, rowsHeader } from "./ai-busy.js";
+import { textPrefs } from "./text-mode.js";
 import {
   cleanAdvanced,
   FORMAT_EXT,
@@ -88,6 +99,45 @@ function fmtDur(t: number): string {
 }
 const fmtFps = (f: number) => (Number.isInteger(f) ? String(f) : f.toFixed(2).replace(/0+$/, ""));
 
+/** The languages the export also writes translated captions in (E2), without repeats. */
+export function exportLanguages(): string[] {
+  const list = textPrefs().exportLanguages;
+  return Array.isArray(list) ? [...new Set(list.filter((l): l is string => typeof l === "string" && !!l.trim()))] : [];
+}
+
+/** "English", "Español"… in the interface's language (the tag itself when unknown). */
+export function languageName(tag: string): string {
+  try {
+    return new Intl.DisplayNames([getLocale()], { type: "language" }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
+/** The video's file name without its folder and extension ("C:\\out\\final.mp4" → "final"). */
+export function videoBaseName(output: string): string {
+  const name = output.split(/[\\/]/).pop() ?? output;
+  return name.replace(/\.[^.]+$/, "") || name;
+}
+
+/** The cues of an SRT inside `range`, cut to it and moved to its start (the video of a marked part starts there). */
+export function srtForRange(srt: string, range?: { start: number; end: number }): string {
+  if (!range) return srt;
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  const items = parseSrt(srt)
+    .filter((it) => it.end > range.start && it.start < range.end)
+    .map((it) => ({ ...it, start: r3(Math.max(it.start, range.start) - range.start), end: r3(Math.min(it.end, range.end) - range.start) }))
+    .filter((it) => it.end > it.start);
+  return toSrt(items);
+}
+
+/** Saves a text file through the browser (a download; the desktop app asks where). */
+function saveText(name: string, text: string): void {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "application/x-subrip" })), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 /** The part to render for these marks (undefined: everything). */
 export function marksRange(m: { in?: number; out?: number }, duration: number): { start: number; end: number } | undefined {
   if (m.in === undefined && m.out === undefined) return undefined;
@@ -116,6 +166,10 @@ export class RenderDialog {
   private perfBox = h("div", { class: "rd-choices", role: "radiogroup", "aria-label": t("render.performance") });
   private partBox = h("div", { class: "rd-part" });
   private adv = h("details", { class: "rd-adv" });
+  /** Where the translated captions of the last render show (row by row). */
+  private translations = h("div", { class: "rd-translations" });
+  /** What the running render was asked for (the translated captions follow it). */
+  private asked: { draft: boolean; range?: { start: number; end: number } } = { draft: false };
   /** Name extension the project's default output has (".mp4" or ".mov"). */
   private projectExt = ".mp4";
 
@@ -144,6 +198,7 @@ export class RenderDialog {
     this.go.hidden = false;
     this.go.disabled = false;
     this.cancelBtn.textContent = t("common.cancel");
+    this.translations.replaceChildren();
 
     const choose = h("button", { class: "btn sm", onclick: () => void this.chooseFolder() }, inlineIcon("folder", 14), t("render.chooseSpace"));
     const dlg = h(
@@ -172,6 +227,7 @@ export class RenderDialog {
         this.summary,
         this.progress,
         this.result,
+        this.translations,
       ),
       h("footer", {}, h("span", { class: "spacer" }), this.cancelBtn, this.go),
     );
@@ -247,6 +303,7 @@ export class RenderDialog {
         h("div", { class: "set-field" }, open, where),
         ...(r.warnings ?? []).map((w) => h("p", { class: "tr-warn" }, inlineIcon("warning", 13), w)),
       );
+      if (!this.asked.draft) void this.writeTranslations(r.output, this.asked.range);
     } else {
       this.jobId = "";
       this.go.disabled = false;
@@ -361,7 +418,74 @@ export class RenderDialog {
       h("span", {}, c.quality === "draft" ? t("render.draftLower") : t("render.originals")),
       sep(),
       h("span", {}, c.performance === "balanced" ? t("render.balancedLower") : t("render.maxLower")),
+      ...this.languagesMark(c.quality === "draft"),
     );
+  }
+
+  /** In the summary: the languages the captions are also written in (globe + codes; the names in the tooltip). */
+  private languagesMark(draft: boolean): HTMLElement[] {
+    const langs = exportLanguages();
+    if (draft || !langs.length) return [];
+    return [
+      h("span", { class: "sep" }, "·"),
+      h(
+        "span",
+        { class: "rd-sum-langs", "data-tip": t("render.translationsTip", { languages: langs.map(languageName).join(", ") }) },
+        inlineIcon("globe", 14),
+        h("span", {}, langs.map((l) => l.toUpperCase()).join(" ")),
+      ),
+    ];
+  }
+
+  /**
+   * After the video: one translated .srt per export language, row by row (pattern 4:
+   * a spinner per language until its file is written, "1 of 2" and Cancel on top).
+   */
+  private async writeTranslations(output: string, range?: { start: number; end: number }): Promise<void> {
+    const langs = exportLanguages();
+    if (!langs.length) return;
+    try {
+      if (!(await api.project()).project.subtitles.items.length) return;
+    } catch {
+      return;
+    }
+    const base = videoBaseName(output);
+    let canceled = false;
+    let job = "";
+    const head = rowsHeader({
+      total: langs.length,
+      label: t("render.translating"),
+      onCancel: () => {
+        canceled = true;
+        if (job) void api.textAiCancel(job).catch(() => undefined);
+      },
+    });
+    const rows = langs.map((lang) => h("div", { class: "rd-tr-row", "data-lang": lang }, h("span", {}, languageName(lang))));
+    const box = h("div", { class: "rd-tr", style: { display: "flex", flexDirection: "column", gap: "6px", fontSize: "13px" } }, head.el, ...rows);
+    this.translations.replaceChildren(box);
+    for (const [i, lang] of langs.entries()) {
+      const row = rows[i];
+      const busy = rowBusy(row);
+      const fail = (reason: string) => {
+        busy.fail(reason);
+        row.append(h("span", { class: "hint", style: { marginLeft: "8px" } }, reason));
+      };
+      if (canceled) fail(t("render.translateCanceled"));
+      else {
+        job = `export-${lang.replace(/[^\w-]/g, "")}-${Date.now().toString(36)}`;
+        try {
+          const r = await api.textAiTranslate({ language: lang, job });
+          const file = `${base}.${r.language}.srt`;
+          saveText(file, srtForRange(r.srt, range));
+          busy.done(h("span", { class: "rd-tr-done" }, inlineIcon("check", 14), h("span", { style: { margin: "0 8px 0 6px" } }, languageName(lang)), h("span", { class: "hint rd-tr-file" }, file)));
+        } catch (e) {
+          fail(canceled ? t("render.translateCanceled") : (e as Error).message);
+        }
+        job = "";
+      }
+      head.update(i + 1);
+    }
+    if (canceled) head.destroy();
   }
 
   /** "Advanced": closed by default; its line says what differs from the project. */
@@ -454,6 +578,8 @@ export class RenderDialog {
       const draft = this.choices.quality === "draft";
       const advanced = draft || !Object.keys(this.choices.advanced).length ? undefined : this.choices.advanced;
       const job = await api.render({ draft, output, range, performance: this.choices.performance, advanced });
+      this.asked = { draft, range };
+      this.translations.replaceChildren();
       this.jobId = job.id;
       this.running = true;
       this.result.hidden = true;
