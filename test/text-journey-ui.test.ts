@@ -252,6 +252,10 @@ describe("(a) Step by step, from Start to the editor", () => {
     await expect.poll(() => state("fala"), { timeout: 60_000 }).toBe("ready");
     // One AI pass per file, after its transcription.
     expect(agent.passes).toHaveLength(2);
+    // The second file's pass got the first file's suggestions, so it does not repeat them (6.2, A2).
+    expect(agent.passes[0]).not.toContain("Suggestions already made");
+    expect(agent.passes[1]).toContain("Suggestions already made for the other files of this project");
+    expect(agent.passes[1]).toContain(`cuts · ${ANALYSIS.suggestions[0].title}`);
     // Transcribing changed nothing in the project.
     expect(content(await project())).toBe(content(after.sources));
     expect(await undoDepth()).toBe(depth0 + 1);
