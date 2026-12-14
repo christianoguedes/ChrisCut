@@ -299,7 +299,9 @@ export class TextScreen {
       closed: () => this.moreClosed(),
       viewChanged: () => this.paintChips(),
     });
-    if (this.dirty) this.render();
+    // show(true) ran before this context existed, so its suggestions could not read the
+    // journey's review (S2c's cuts left pending, X8): draw them again now that they can.
+    if (this.dirty || ctx.journey.review) this.render();
     this.setTab(params?.tab === "captions" ? "captions" : "cut", typeof params?.caption === "number" ? { index: params.caption } : undefined);
     this.paintSide();
     this.paintOffers();

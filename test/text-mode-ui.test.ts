@@ -718,6 +718,9 @@ describe("Text mode from elsewhere: Open in Text and the desktop menu", () => {
   });
 
   it("the desktop menu: Render and Export project leave Text mode first; Settings and About open over it", async () => {
+    // The main window shares the project file: a late save of its view (editor.panel, after the
+    // last test left Text mode) would switch the second window back to the Timeline mid-test.
+    await page.goto("about:blank");
     const win = await browser.newPage({ viewport: { width: 1360, height: 900 } });
     const winErrors: string[] = [];
     win.on("pageerror", (e) => winErrors.push(e.message));

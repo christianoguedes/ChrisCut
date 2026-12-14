@@ -26,6 +26,7 @@ import {
   type KeywordRun,
   type PendingLook,
 } from "../caption-lines.js";
+import { stableJson } from "../../../../src/core/content-key.js";
 import { h } from "../dom.js";
 import { registerTextScreen, type FooterSpec, type TextCtx, type TextScreenModule } from "../text-mode.js";
 import { aloneBack, aloneOf, toEditor } from "./alone.js";
@@ -37,6 +38,8 @@ export type CaptionWhat = "all" | "keywords" | "none";
 const whatOf = new WeakMap<JourneyState, CaptionWhat>();
 /** The starting look (D2) of this journey, not applied yet (`{}` once applied, or when there is none). */
 const lookOf = new WeakMap<JourneyState, Partial<SubtitleStyle>>();
+/** The project's `subtitles.style` (stableJson) when the pending look was set. */
+const baseOf = new WeakMap<JourneyState, string>();
 
 const WHATS: { id: CaptionWhat; label: () => string; tip: () => string }[] = [
   { id: "all", label: () => t("textCaptions.all"), tip: () => t("textCaptions.allTip") },
@@ -71,7 +74,15 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   // without captions). It stays pending: the panel shows it, the project gets it with the first
   // change or with Next, and "No captions" or Back leave the project as it was.
   const pending: PendingLook = {
-    get: () => (store.project.subtitles.items.length ? {} : (lookOf.get(journey) ?? {})),
+    get: () => {
+      if (store.project.subtitles.items.length) return {};
+      const look = lookOf.get(journey) ?? {};
+      // A drag or a corner on the preview wrote the look plus the change into the style: the
+      // look is in the project now, so it no longer counts (compared by value: every apply
+      // builds a new style object).
+      if (Object.keys(look).length && baseOf.get(journey) !== stableJson(store.project.subtitles.style)) return {};
+      return look;
+    },
     clear: () => lookOf.set(journey, {}),
   };
   if (!lookOf.has(journey)) {
@@ -80,7 +91,10 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     captionStartLook(store).then(
       (look) => {
         // Not when a change was applied meanwhile (it cleared the look).
-        if (lookOf.get(journey) === waiting) lookOf.set(journey, look);
+        if (lookOf.get(journey) === waiting) {
+          lookOf.set(journey, look);
+          baseOf.set(journey, stableJson(store.project.subtitles.style));
+        }
         if (!alive) return;
         style.refresh();
         preview();
