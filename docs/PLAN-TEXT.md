@@ -409,3 +409,13 @@ The clickable prototype (in Portuguese) is the reference for layout and labels. 
 12. **Buttons carry labels** in this workspace's toolbars (icon and short text), an accepted exception to the icons-only habit, because the actions are many and new. Tooltips still explain.
 13. **The spark icon means the assistant, and only the assistant.** Pending suggestions use a lamp icon and the label "Suggestions · N"; the grouped actions menu is "More actions".
 14. **"Guided setup"** in the editor toolbar is labelled, not a bare wand.
+
+### Second review round (overrides the list above where they differ)
+
+15. **Sources list order is the edit order.** Checked rows are numbered; no "added at the end" wording. A file not yet on the timeline is just marked "new". Every checked row has the same "Only passages" button, right-aligned, with no special look for long files.
+16. **The compact timeline has no hint text.** Applied cuts show on the words lane as a thin mark, not as a block: the stretch is no longer in the video, so playback passes straight through. Pending suggestions (review screen) show as colored blocks and still play, unless "listen to the cut" is used. The captions lane appears only once captions exist.
+17. **Cuts step has five cards**: Manual (no suggestions, same as the former "skip"), Light, Standard, Tight, Summary. **The desired length exists only inside the Summary card** (replaces item 6 above and the "maximum length with any level" idea): the model summarizes to fit that time. No length meter outside Summary.
+18. **The outline is not an option of the Cuts step.** It changes nothing in the video; it is made by the clean-text pass and only shows as the navigation rail of the text editor.
+19. **View switch** is a two-option control, "Clean | As spoken", in the review screen and the editor toolbar; it changes what the text shows and never cuts.
+20. **Captions step**: "Words per line" gains **Automatic** (as many words as fit the caption width at the current font size), the default, besides fixed numbers; check whether `subtitles.style` can already express it, else it is a format addition. **No position field**: position and size are set on the preview (drag the caption to move it, pull a corner to change the font size), in this step and in the editor. A saved style holds everything, animation included, and one style is marked **default** ("make this the default").
+21. **Pause threshold default**: the user says the default is 10 s; the code has 1 s on the Text screen (`PAUSE_DEFAULT`) and 5 s in the assistant's tools. To be confirmed with the user before implementing.
