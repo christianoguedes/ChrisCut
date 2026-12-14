@@ -159,6 +159,8 @@ export class TextScreen {
   private scripts: ScriptSources = new Map();
   /** Transcripts we have (asset id → createdAt) and the ones being fetched. */
   private have = new Map<string, string>();
+  /** How many times each bundle changed on the server (a fetch already on its way may hold the older one). */
+  private gen = new Map<string, number>();
   private transcribed = new Map<string, string>();
   private pending = new Set<string>();
   /** Transcription jobs started here, by asset (a job event has no asset id). */
@@ -504,6 +506,7 @@ export class TextScreen {
 
   /** A transcript was made or changed: fetch it again. */
   onTranscript(assetId: string): void {
+    this.gen.set(assetId, (this.gen.get(assetId) ?? 0) + 1);
     this.have.delete(assetId);
     if (!this.transcribed.has(assetId)) this.transcribed.set(assetId, "");
     void this.load(true);
@@ -531,14 +534,19 @@ export class TextScreen {
     const used = new Set(p.clips.map((c) => c.asset));
     const want = [...this.transcribed.keys()].filter((id) => used.has(id) && !this.have.has(id) && !this.pending.has(id));
     if (!want.length) return;
+    let again = false;
     await Promise.all(
       want.map(async (id) => {
         this.pending.add(id);
+        const gen = this.gen.get(id) ?? 0;
         try {
           const b = await api.transcript(id);
           if (b) {
             this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
-            this.have.set(id, this.transcribed.get(id) ?? "");
+            // Changed again while this one was on its way (the AI pass stored its analysis right after the
+            // transcript): this answer may be the older bundle, so it is fetched again.
+            if ((this.gen.get(id) ?? 0) === gen) this.have.set(id, this.transcribed.get(id) ?? "");
+            else again = true;
           }
         } catch {
           /* shown as untranscribed */
@@ -549,6 +557,7 @@ export class TextScreen {
     );
     this.changed();
     this.captionNew();
+    if (again) void this.load(true);
   }
 
   /** Transcribed from here: its captions come right away (one undo step), unless it has some already. */

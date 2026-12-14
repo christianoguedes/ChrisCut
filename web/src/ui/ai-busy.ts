@@ -283,6 +283,10 @@ export interface BusyCard {
   el: HTMLElement;
   update(o: Partial<BusyCardOptions>): void;
   fail(f: BusyFailure): void;
+  /** Busy again after a failure (the job was restarted elsewhere); nothing when it is not failed. */
+  resume(): void;
+  /** Whether it shows a failure. */
+  readonly failed: boolean;
   destroy(): void;
 }
 
@@ -370,6 +374,15 @@ export function busyCard(o: BusyCardOptions): BusyCard {
       untick?.();
       untick = null;
       paint();
+    },
+    resume() {
+      if (!failed) return;
+      failed = null;
+      start();
+      paint();
+    },
+    get failed() {
+      return failed !== null;
     },
     destroy() {
       untick?.();

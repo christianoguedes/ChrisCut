@@ -106,6 +106,8 @@ const startErrors = new Map<string, string>();
 const gotTranscript = new Set<string>();
 /** When each job was first seen running (ms), for the time left. */
 const seen = new Map<string, number>();
+/** Files whose last job kept the transcript but whose AI pass failed, with the server's reason (`analysisError`). */
+const passErrors = new Map<string, string>();
 
 export const isRunning = (j: JobSummary | undefined): boolean => !!j && (j.status === "queued" || j.status === "running");
 
@@ -116,11 +118,24 @@ export function fileJob(assetId: string): { job?: JobSummary; error?: string; si
   return { job, error, since: seen.get(assetId) };
 }
 
+/** Why the file's last AI pass failed (its transcript is kept), or undefined. */
+export const passError = (assetId: string): string | undefined => passErrors.get(assetId);
+
 function track(assetId: string, job: JobSummary): void {
   const prev = jobs.get(assetId);
-  // An older job's late event never replaces the newer one.
-  if (prev && prev.id !== job.id && isRunning(prev) && !isRunning(job)) return;
+  // An older job's late event never replaces the newer one (a stopped job ends after the one started
+  // in its place; when the start times cannot tell, a running job is not replaced by another one's end).
+  if (prev && prev.id !== job.id && (job.createdAt < prev.createdAt || (!(job.createdAt > prev.createdAt) && isRunning(prev) && !isRunning(job)))) return;
+  // A job's end is final: its POST answer ("running") or an older copy from the job list can
+  // arrive after its end event (an AI pass that fails or answers at once), and must not bring it back.
+  if (prev && prev.id === job.id && !isRunning(prev) && isRunning(job)) return;
   jobs.set(assetId, job);
+  const why = (job.result as { analysisError?: unknown } | undefined)?.analysisError;
+  if (isRunning(job)) passErrors.delete(assetId);
+  else if (job.status === "done") {
+    if (typeof why === "string") passErrors.set(assetId, why);
+    else passErrors.delete(assetId);
+  }
   if (isRunning(job) && !seen.has(assetId)) seen.set(assetId, job.createdAt > 0 && job.createdAt <= Date.now() ? Math.max(job.createdAt, Date.now() - 3_600_000) : Date.now());
   if (!isRunning(job)) seen.delete(assetId);
 }

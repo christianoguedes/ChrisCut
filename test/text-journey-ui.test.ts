@@ -29,6 +29,7 @@ import { t } from "../src/i18n/index.js";
 import type { Project } from "../src/schema/project.js";
 import type { AgentQuery } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
+import type { JobSummary } from "../src/server/types.js";
 import { fakeAgent, type FakeAgent } from "./fake-agent.js";
 import { freshDir, openTextMode } from "./helpers.js";
 
@@ -57,15 +58,26 @@ const ANALYSIS = {
   suggestions: [{ step: "cuts", title: "Standard removes the filler", prompt: "Which cuts does Standard make here?" }],
 };
 
-/** The fake agent: every AI pass after a transcription gets ANALYSIS; `hold` keeps a pass waiting. */
-function analysisAgent(): { fa: FakeAgent; query: AgentQuery; passes: string[]; hold: { wait: Promise<void> | null } } {
+/** What a pass gets when the AI cannot be reached (it fails at once, as with no connection). */
+const NO_CONNECTION = "connect ECONNREFUSED 127.0.0.1:443";
+
+/**
+ * The fake agent: every AI pass after a transcription gets ANALYSIS; `hold` keeps a pass
+ * waiting; `fail.on` makes every pass fail at once (no connection to the AI).
+ */
+function analysisAgent(): { fa: FakeAgent; query: AgentQuery; passes: string[]; hold: { wait: Promise<void> | null }; fail: { on: boolean } } {
   const fa = fakeAgent();
   const passes: string[] = [];
   const hold = { wait: null as Promise<void> | null };
+  const fail = { on: false };
   const query: AgentQuery = (params, helpers) => {
     const prompt = String(params.prompt);
     if (!prompt.includes("<transcript>")) return fa.query(params, helpers);
     passes.push(prompt);
+    if (fail.on)
+      return (async function* () {
+        throw new Error(NO_CONNECTION);
+      })() as ReturnType<AgentQuery>;
     fa.script.unshift([{ structured: ANALYSIS }]);
     const inner = fa.query(params, helpers);
     const wait = hold.wait;
@@ -74,7 +86,7 @@ function analysisAgent(): { fa: FakeAgent; query: AgentQuery; passes: string[]; 
       yield* inner;
     })();
   };
-  return { fa, query, passes, hold };
+  return { fa, query, passes, hold, fail };
 }
 
 /** A small video with a test picture and a tone (the fake whisper does not listen). */
@@ -431,14 +443,17 @@ describe("(b) Automatic and (c) a later visit", () => {
     await expect.poll(() => words.count()).toBeGreaterThan(0);
     // The first file's words (keys are "<clip>:<word id>"; both files say the same words).
     const word = (text: string) => page.locator('.script-text .w[data-k^="c1:"]:not(.cut)', { hasText: new RegExp(`^${text}$`) }).first();
-    // The text is settled (no repaint moves it between the measure and the drag).
+    // The text is settled (no repaint moves it between the measure and the drag). The editor loads
+    // the text as it opens (the transcripts, then their tidied display): two equal measures in a row,
+    // however long that takes (the poll's 1 s default allows only three measures).
+    await word("pessoal.").waitFor();
     let box = "";
     await expect.poll(async () => {
-      const b = JSON.stringify(await word("pessoal.").boundingBox());
-      const same = b === box;
+      const b = JSON.stringify(await word("pessoal.").boundingBox({ timeout: 2_000 }).catch(() => null));
+      const same = b === box && b !== "null";
       box = b;
       return same;
-    }, { interval: 300 }).toBe(true);
+    }, { interval: 300, timeout: 20_000 }).toBe(true);
     // Drag over "Olá, pessoal." (the first file's first sentence) and delete it.
     const a = (await word("Olá,").boundingBox())!;
     const b = (await word("pessoal.").boundingBox())!;
@@ -551,6 +566,271 @@ describe("(b) Automatic and (c) a later visit", () => {
     await waitScreen("editor");
     // Pictures only: the project is as it was.
     expect(content(await project())).toBe(before);
+    expect(errors).toEqual([]);
+  });
+});
+
+/** POST /api/transcripts/:assetId as the page sends them: the file and the engine it names (none: only the AI pass again). */
+type Start = { id: string; engine?: string };
+const isStart = (method: string, url: string) => method === "POST" && /\/api\/transcripts\/[^/]+$/.test(new URL(url).pathname);
+const startOf = (url: string, body: unknown): Start => ({ id: decodeURIComponent(new URL(url).pathname.split("/").pop()!), engine: (body as { engine?: string } | null)?.engine });
+
+/**
+ * Holds the answer to every POST /api/transcripts/:assetId until its job has ended on the
+ * server, so the job's end event reaches the page BEFORE the "running" answer to its start:
+ * what happens when an AI pass fails (no connection) or answers at once.
+ */
+async function holdStarts(url: string, starts: Start[]): Promise<void> {
+  await page.route(/\/api\/transcripts\/[^/]+$/, async (route) => {
+    const req = route.request();
+    if (!isStart(req.method(), req.url())) return route.fallback();
+    starts.push(startOf(req.url(), req.postDataJSON()));
+    const res = await route.fetch();
+    const job = (await res.json()) as JobSummary;
+    for (let i = 0; i < 1200; i++) {
+      const j = (await (await fetch(`${url}/api/jobs/${job.id}`)).json()) as JobSummary;
+      if (j.status !== "queued" && j.status !== "running") break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    // The end event goes out over the socket as the job ends; give it a moment to arrive first.
+    await new Promise((r) => setTimeout(r, 250));
+    await route.fulfill({ response: res, json: job });
+  });
+}
+
+/** The review's struck cuts (one per mark). */
+const struckMarks = () => page.locator(".tc-review .sv-mark.sv-struck[data-mark]").evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.mark))].length);
+
+describe("(d) Automatic when the AI pass ends at once: it fails (no connection), then it answers (its end arrives before the answer to its start)", () => {
+  let srv: RunningServer;
+  let agent: ReturnType<typeof analysisAgent>;
+  let start: Project;
+  const starts: Start[] = [];
+  const failed = () => page.locator(".tsa-auto .ab-card.failed");
+
+  beforeAll(async () => {
+    const dir = await freshDir("text-journey-ui-fast");
+    const file = await makeProject(dir, "Fast", ["fala", "extra"]);
+    agent = analysisAgent();
+    agent.fail.on = true;
+    srv = await serve(dir, file, agent.query);
+    await openPage(srv.url);
+    await holdStarts(srv.url, starts);
+  });
+  afterAll(async () => {
+    await page?.close();
+    await srv?.close();
+  });
+
+  /** Pattern 6 in S0b's busy card: the reason in plain words, Try again and Switch to step by step; nothing loading, and it stays. */
+  async function expectFailure(): Promise<void> {
+    await failed().waitFor({ timeout: 30_000 });
+    expect(await failed().textContent()).toContain(t("textCuts.failed", { reason: t("textCuts.noConnection") }));
+    expect(await failed().textContent()).not.toContain("ECONNREFUSED");
+    expect(await failed().locator("[data-act=busy-retry]").count()).toBe(1);
+    expect(await failed().locator("[data-act=auto-steps]").count()).toBe(1);
+    // Well past the grace of a pass that ended: still the failure, the next button is not loading, the review does not open.
+    await page.waitForTimeout(2500);
+    expect(await screen()).toBe("auto");
+    expect(await failed().count()).toBe(1);
+    expect(await page.locator("[data-act=journey-next].busy").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-next]").isDisabled()).toBe(true);
+  }
+
+  it("both passes fail at once: pattern 6 in the busy card, nothing loading, and it stays", async () => {
+    start = await project();
+    await openTextMode(page);
+    await waitScreen("start");
+    await page.locator("[data-act=start-auto]").click();
+    await waitScreen("auto");
+    // Each file is transcribed (the fake whisper, with the engine), then its pass fails at once.
+    await expect.poll(() => agent.passes.length, { timeout: 60_000 }).toBe(2);
+    expect(starts.map((x) => x.id).sort()).toEqual(["extra", "fala"]);
+    expect(starts.every((x) => x.engine === "local")).toBe(true);
+    await expectFailure();
+    expect(content(await project())).toBe(content(start));
+  });
+
+  it("Cancel, then Automatic again with the AI still out: only the passes run again, and the failure shows again (not a loading screen)", async () => {
+    await page.locator("[data-act=journey-back]").click();
+    await waitScreen("start");
+    const n = starts.length;
+    await page.locator("[data-act=start-auto]").click();
+    await waitScreen("auto");
+    // The transcripts are kept: the two passes alone (no engine), and both fail at once.
+    await expect.poll(() => starts.length, { timeout: 20_000 }).toBe(n + 2);
+    expect(starts.slice(n).map((x) => x.id).sort()).toEqual(["extra", "fala"]);
+    expect(starts.slice(n).every((x) => x.engine === undefined)).toBe(true);
+    await expect.poll(() => agent.passes.length).toBe(4);
+    await expectFailure();
+  });
+
+  it("Try again reruns the pass of EVERY failed file at once; it answers at once and the review opens by itself", async () => {
+    agent.fail.on = false;
+    const n = starts.length;
+    await failed().locator("[data-act=busy-retry]").click();
+    await expect.poll(() => starts.length, { timeout: 20_000 }).toBe(n + 2);
+    expect(starts.slice(n).map((x) => x.id).sort()).toEqual(["extra", "fala"]);
+    expect(starts.slice(n).every((x) => x.engine === undefined)).toBe(true);
+    await waitScreen("review", 30_000);
+    // Standard: the sound and the filler of both files; nothing applied yet.
+    await expect.poll(struckMarks).toBe(4);
+    expect(agent.passes).toHaveLength(6);
+    expect(content(await project())).toBe(content(start));
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("(e) Step by step: S1b transcribes a new file right there; an AI pass that fails in S1c and in S2b", () => {
+  let srv: RunningServer;
+  let agent: ReturnType<typeof analysisAgent>;
+  const starts: Start[] = [];
+  const trnRow = (id: string) => page.locator(`.tsa-trn-row[data-asset="${id}"]`);
+
+  beforeAll(async () => {
+    const dir = await freshDir("text-journey-ui-fail");
+    const file = await makeProject(dir, "Fail", ["fala"]);
+    agent = analysisAgent();
+    srv = await serve(dir, file, agent.query);
+    await openPage(srv.url);
+    page.on("request", (r) => {
+      if (isStart(r.method(), r.url())) starts.push(startOf(r.url(), r.postDataJSON()));
+    });
+  });
+  afterAll(async () => {
+    await page?.close();
+    await srv?.close();
+  });
+
+  it("S1b on a file with no transcript: the transcription POST goes out (with the engine), the busy card, then its text", async () => {
+    await openTextMode(page);
+    await waitScreen("start");
+    await page.locator("[data-act=start-steps]").click();
+    await waitScreen("sources");
+    await page.locator('.tsa-sources .tsa-row[data-asset="fala"] [data-act=src-passages]').click();
+    await waitScreen("passages");
+    await expect.poll(() => starts.filter((x) => x.id === "fala").length).toBe(1);
+    expect(starts.find((x) => x.id === "fala")!.engine).toBe("local");
+    await expect.poll(() => page.locator(".tsa-pas-text .ab-card .ab-card-title").first().textContent()).toBe(t("textStart.transcribingFile", { name: "fala.mp4" }));
+    // The text takes the card's place: the fake whisper's five words (one is a sound).
+    await expect.poll(() => page.locator(".tsa-pas-text .sv-w:not(.sv-pause)").count(), { timeout: 60_000 }).toBeGreaterThanOrEqual(4);
+    expect(await page.locator(".tsa-pas-text .ab-card").count()).toBe(0);
+    await expect.poll(() => agent.passes.length, { timeout: 30_000 }).toBe(1);
+    expect(starts.filter((x) => x.id === "fala")).toHaveLength(1);
+    await page.locator("[data-act=journey-back]").click();
+    await waitScreen("sources");
+  });
+
+  it("S1c: a pass that fails shows the file's reason with Try again while next goes on; Try again runs the pass alone", async () => {
+    agent.fail.on = true;
+    await page.locator('.tsa-sources .tsa-row[data-asset="extra"] [data-act=src-check]').check();
+    await next();
+    await waitScreen("transcribing");
+    const row = trnRow("extra");
+    await expect.poll(() => row.getAttribute("data-pass"), { timeout: 60_000 }).toBe("failed");
+    expect(await row.getAttribute("data-state")).toBe("ready");
+    expect(await row.locator(".tsa-trn-state").textContent()).toBe(t("textStart.passFailed", { reason: t("textCuts.noConnection") }));
+    expect(await row.getAttribute("data-tip")).toBe(t("textStart.passFailedTip"));
+    expect(await row.locator("[data-act=trn-retry]").count()).toBe(1);
+    // The way forward without the AI: the next button (Cuts) works.
+    expect(await page.locator("[data-act=journey-next]").isDisabled()).toBe(false);
+    expect(await nextStep()).toBe(t("textStart.nextCuts"));
+    agent.fail.on = false;
+    const n = starts.length;
+    await row.locator("[data-act=trn-retry]").click();
+    await expect.poll(() => starts.length).toBe(n + 1);
+    expect(starts[n]).toEqual({ id: "extra", engine: undefined });
+    await expect.poll(() => row.getAttribute("data-pass"), { timeout: 30_000 }).toBe(null);
+    await expect.poll(() => row.getAttribute("data-state"), { timeout: 30_000 }).toBe("ready");
+  });
+
+  it("S2b: a re-pass with instructions that fails shows the reason; Back, a level without instructions: S2c keeps the earlier analysis (X9)", async () => {
+    await next();
+    await waitScreen("cuts");
+    const level = (lv: string) => page.locator(`[data-act=cut-level][data-level=${lv}]`);
+    await level("standard").click();
+    await page.locator("[data-act=cut-instructions]").fill("Keep the greeting");
+    agent.fail.on = true;
+    const passes = agent.passes.length;
+    await next();
+    await waitScreen("finding");
+    const failed = page.locator(".tc-finding .ab-card.failed");
+    await failed.waitFor({ timeout: 30_000 });
+    expect(await failed.textContent()).toContain(t("textCuts.failed", { reason: t("textCuts.noConnection") }));
+    expect(await failed.locator("[data-act=busy-retry]").count()).toBe(1);
+    expect(agent.passes.length).toBeGreaterThan(passes);
+    // Back, Standard without instructions: nothing is asked again, and the review has the earlier cuts of both files.
+    agent.fail.on = false;
+    await page.locator("[data-act=journey-back]").click();
+    await waitScreen("cuts");
+    await level("standard").click();
+    await page.locator("[data-act=cut-instructions]").fill("");
+    const asked = agent.passes.length;
+    await next();
+    await waitScreen("review");
+    await expect.poll(struckMarks).toBe(4);
+    expect(agent.passes.length).toBe(asked);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("(f) the text follows the AI pass even when the transcript's fetch answers after the pass stored its analysis", () => {
+  let srv: RunningServer;
+  let agent: ReturnType<typeof analysisAgent>;
+  /** GET /api/transcripts/fala answers held back until the server has the analysis (they carry the bundle as it was when asked). */
+  let held = 0;
+
+  beforeAll(async () => {
+    const dir = await freshDir("text-journey-ui-stale");
+    const file = await makeProject(dir, "Stale", ["fala"]);
+    agent = analysisAgent();
+    // The AI pass answers once the page has asked for the transcript without its analysis.
+    let asked!: () => void;
+    agent.hold.wait = new Promise<void>((res) => (asked = res));
+    srv = await serve(dir, file, agent.query);
+    await openPage(srv.url);
+    await page.route(/\/api\/transcripts\/fala$/, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      const body = (await res.json()) as { analysis?: unknown };
+      if (!body.analysis) {
+        // The transcript without its analysis: answered once the AI pass has stored it (a slow answer under load).
+        held++;
+        asked();
+        for (let i = 0; i < 1200; i++) {
+          const now = (await (await fetch(`${srv.url}/api/transcripts/fala`)).json()) as { analysis?: unknown };
+          if (now.analysis) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      await route.fulfill({ response: res, json: body });
+    });
+  });
+  afterAll(async () => {
+    await page?.close();
+    await srv?.close();
+  });
+
+  it("S1b transcribes the file: the shell and the editor end with the tidied text, not the bundle fetched before the analysis", async () => {
+    await openTextMode(page);
+    await waitScreen("start");
+    await page.locator("[data-act=start-steps]").click();
+    await waitScreen("sources");
+    await page.locator('.tsa-sources .tsa-row[data-asset="fala"] [data-act=src-passages]').click();
+    await waitScreen("passages");
+    await expect.poll(() => agent.passes.length, { timeout: 60_000 }).toBe(1);
+    await expect.poll(() => held, { timeout: 30_000 }).toBeGreaterThan(0);
+    // The shell's text: the AI pass's display ("pessoal." ends the first sentence).
+    const shown = () =>
+      page.evaluate(() => (window.chrisCut.textMode as unknown as { doc(): { tokens: { kind: string; text: string }[] } }).doc().tokens.filter((k) => k.kind === "word").map((k) => k.text));
+    await expect.poll(shown, { timeout: 20_000 }).toContain("pessoal.");
+    // The editor too (it keeps its own copy of the bundles).
+    await page.locator("[data-act=journey-back]").click();
+    await waitScreen("sources");
+    await page.evaluate(() => window.chrisCut.textMode.go("editor"));
+    await waitScreen("editor");
+    await expect.poll(() => page.locator('.script-text .w:not(.cut)', { hasText: /^pessoal\.$/ }).count(), { timeout: 20_000 }).toBeGreaterThan(0);
     expect(errors).toEqual([]);
   });
 });

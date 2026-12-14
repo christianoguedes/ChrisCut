@@ -81,6 +81,14 @@ export function mediaKey(info: Pick<MediaInfo, "path" | "size" | "mtimeMs">): st
 export class Transcripts {
   /** Transcribe jobs per asset (only one at a time for each). */
   private running = new Map<string, Job>();
+  /** Jobs asked to stop whose work has not ended yet. */
+  private stopping = new Set<string>();
+  /**
+   * The post-transcription AI passes run one after the other (the transcriptions themselves
+   * still run side by side): from the second file on, a pass reads the suggestions the earlier
+   * ones made, so it only adds what is new (6.2). The tail of that line.
+   */
+  private passLine: Promise<void> = Promise.resolve();
 
   constructor(private readonly host: TranscriptHost) {}
 
@@ -143,10 +151,13 @@ export class Transcripts {
     this.host.emit({ type: "transcript", assetId: b.transcript.assetId });
   }
 
-  /** The transcribe job running for an asset. */
+  /**
+   * The transcribe job running for an asset. A job asked to stop is not one any more, even
+   * while its work winds down (it still reads "running" until then): a new start gets a new job.
+   */
   job(assetId: string): Job | undefined {
     const j = this.running.get(assetId);
-    return j && (j.status === "queued" || j.status === "running") ? j : undefined;
+    return j && (j.status === "queued" || j.status === "running") && !this.stopping.has(j.id) ? j : undefined;
   }
 
   /**
@@ -156,7 +167,19 @@ export class Transcripts {
   cancel(assetId: string): boolean {
     this.asset(assetId);
     const j = this.job(assetId);
-    return j ? this.host.jobs.cancel(j.id) : false;
+    if (!j) return false;
+    const stopped = this.host.jobs.cancel(j.id);
+    if (stopped && (j.status === "queued" || j.status === "running")) {
+      this.stopping.add(j.id);
+      // Forgotten once the job has ended (it ends as "canceled" when its work stops).
+      const off = (x: Job) => {
+        if (x.id !== j.id || x.status === "queued" || x.status === "running") return;
+        this.stopping.delete(j.id);
+        this.host.jobs.off("job", off);
+      };
+      this.host.jobs.on("job", off);
+    }
+    return stopped;
   }
 
   /**
@@ -246,7 +269,10 @@ export class Transcripts {
         progress(1, t("agents.ready"));
         return { assetId, analysis: true };
       }
-      return this.runAnalysis(bundle, undefined, progress, signal);
+      // Transcribed: the AI pass's stage, also while it waits for the passes ahead of it.
+      progress(0.6, t("transcribeSrv.stageAnalysis"));
+      const ready = bundle;
+      return this.inLine(signal, () => this.runAnalysis(ready, undefined, progress, signal));
     }, { assetId });
     this.running.set(assetId, job);
     return job;
@@ -331,6 +357,32 @@ export class Transcripts {
     }
   }
 
+  /**
+   * Runs `fn` once every post-transcription pass started before it has ended. A stop ends the
+   * wait, and a stopped pass lets the next one go at once (its late answer is not stored).
+   */
+  private async inLine<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+    const before = this.passLine;
+    let release!: () => void;
+    const mine = new Promise<void>((res) => (release = res));
+    this.passLine = before.then(() => mine);
+    signal.addEventListener("abort", () => release(), { once: true });
+    try {
+      if (signal.aborted) throw new Error("cancelado");
+      await new Promise<void>((res, rej) => {
+        const stop = () => rej(new Error("cancelado"));
+        signal.addEventListener("abort", stop, { once: true });
+        void before.then(() => {
+          signal.removeEventListener("abort", stop);
+          res();
+        });
+      });
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
   private async runAnalysis(bundle: TranscriptBundle, instructions: string | undefined, progress: (f: number, stage?: string) => void, signal: AbortSignal) {
     progress(0.6, t("transcribeSrv.stageAnalysis"));
     const s = this.host.settings.value;
@@ -355,6 +407,8 @@ export class Transcripts {
       if (signal.aborted) throw e;
       next.analysisError = (e as Error).message;
     }
+    // Stopped while it answered: a pass started after it may be writing its own answer.
+    if (signal.aborted) throw new Error("cancelado");
     await this.write(next);
     return { assetId, analysis: !!next.analysis && !next.analysisError, analysisError: next.analysisError };
   }

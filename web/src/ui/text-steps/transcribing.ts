@@ -18,7 +18,8 @@ import { ScriptView } from "../script-view.js";
 import { preferredEngine } from "../transcribe-engine.js";
 import { aloneBack, aloneOf, toEditor } from "./alone.js";
 import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
-import { assetName, cancelTranscription, fileJob, isRunning, loadJobs, mss, noteEvent, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
+import { plainAiReason } from "./cuts.js";
+import { assetName, cancelTranscription, fileJob, isRunning, loadJobs, mss, noteEvent, passError, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
 
 /** The server's job progress: the transcription itself runs up to here, the AI pass after it. */
 const TRANSCRIBED_AT = 0.6;
@@ -124,6 +125,20 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     rowsEl.replaceChildren(
       ...ids.map((id) => {
         const s = fileState(id, have);
+        // Transcribed, but its AI pass failed (pattern 6): the reason, Try again (the pass only), and the next button goes on without it.
+        const why = s.kind === "ready" ? passError(id) : undefined;
+        if (why !== undefined) {
+          const retry = h("button", { type: "button", class: "tsa-btn", "data-act": "trn-retry" }, inlineIcon("refresh", 15), h("span", {}, t("textStart.retry")));
+          retry.onclick = () => void retryPass(id);
+          return h(
+            "div",
+            { class: "tsa-trn-row ready pass-failed", "data-asset": id, "data-state": s.kind, "data-pass": "failed", "data-tip": t("textStart.passFailedTip") },
+            h("span", { class: "tsa-trn-mark" }, inlineIcon("warning", 16)),
+            h("span", { class: "tsa-trn-name" }, assetName(ctx, id)),
+            h("span", { class: "tsa-trn-state", role: "alert" }, t("textStart.passFailed", { reason: plainAiReason(why) })),
+            retry,
+          );
+        }
         const mark =
           s.kind === "ready" ? inlineIcon("check", 16) : s.kind === "running" || s.kind === "tidying" ? spinner(16) : s.kind === "failed" ? inlineIcon("warning", 16) : s.kind === "canceled" ? inlineIcon("close", 16) : h("span", { class: "tsa-circle-sm", "aria-hidden": "true" });
         const fill = s.kind === "ready" || s.kind === "tidying" ? 1 : s.kind === "running" ? s.fraction : 0;
@@ -192,6 +207,11 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     }
     await startTranscriptions([id], { engine, language: transcribeLanguage() || undefined });
     paintRows();
+  }
+  /** Try again on a transcribed file whose AI pass failed: the same route runs only the pass (no engine: the transcript is kept). */
+  async function retryPass(id: string): Promise<void> {
+    await startTranscriptions([id], {});
+    if (!destroyed) paintRows();
   }
   async function cancelFile(id: string): Promise<void> {
     await cancelTranscription(id);

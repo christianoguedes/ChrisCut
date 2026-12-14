@@ -17,6 +17,7 @@ import type { Transcript } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { t, tn } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
+import { fakeAgent } from "./fake-agent.js";
 import { freshDir, openTextMode } from "./helpers.js";
 
 const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
@@ -99,7 +100,8 @@ beforeAll(async () => {
       ],
     }),
   );
-  srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, encoderProbe: async () => false });
+  // The fake agent: nothing here may reach the real Claude Code (the AI routes are also mocked per test).
+  srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, encoderProbe: async () => false, agentQuery: fakeAgent().query, agentAuthStatus: async () => ({ loggedIn: true, authMethod: "claude.ai" }) });
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   page.on("pageerror", (e) => errors.push(e.message));

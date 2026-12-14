@@ -589,6 +589,103 @@ describe("analysis v2: suggestions per step, the other files' suggestions, parti
     expect((await call<{ canceled: boolean }>("DELETE", "/api/transcripts/broll/job")).json).toEqual({ canceled: false });
     expect((await call("DELETE", "/api/transcripts/nope/job")).status).toBe(404);
   });
+
+  it("a start right after a stop gets a new job while the stopped one winds down; the stopped pass's late answer is not stored", async () => {
+    // The first pass ignores the stop until the test lets it go, then answers anyway (a slow agent).
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    const stopped = fakeAgent();
+    stopped.script.push([{ structured: { ...ANSWER, summary: "late answer of the stopped pass" } }]);
+    const fresh = fakeAgent();
+    fresh.script.push([{ structured: { ...ANSWER, summary: "answer of the new pass" } }]);
+    let calls = 0;
+    current = (params, h) => {
+      calls++;
+      if (calls === 1)
+        return (async function* () {
+          await gate;
+          yield* stopped.query(params, h);
+        })() as ReturnType<AgentQuery>;
+      return fresh.query(params, h);
+    };
+    const first = await call<JobSummary>("POST", "/api/transcripts/broll", { force: true });
+    expect(first.status).toBe(202);
+    for (let i = 0; i < 400 && !calls; i++) await new Promise((res) => setTimeout(res, 25));
+    expect(calls).toBe(1);
+    expect((await call<{ canceled: boolean }>("DELETE", "/api/transcripts/broll/job")).json).toEqual({ canceled: true });
+    // Still winding down on the server, but no longer the file's job: a new start is a new job.
+    expect((await call<JobSummary>("GET", `/api/jobs/${first.json.id}`)).json.status).toBe("running");
+    const second = await call<JobSummary>("POST", "/api/transcripts/broll", {});
+    expect(second.status).toBe(202);
+    expect(second.json.id).not.toBe(first.json.id);
+    expect((await waitFor(second.json.id)).status).toBe("done");
+    expect((await call<TranscriptBundle>("GET", "/api/transcripts/broll")).json.analysis?.summary).toBe("answer of the new pass");
+    release();
+    expect((await waitFor(first.json.id)).status).toBe("canceled");
+    expect((await call<TranscriptBundle>("GET", "/api/transcripts/broll")).json.analysis?.summary).toBe("answer of the new pass");
+    // Nothing runs any more.
+    expect((await call<{ canceled: boolean }>("DELETE", "/api/transcripts/broll/job")).json).toEqual({ canceled: false });
+  });
+
+  it("two files transcribed together: their AI passes run one after the other, so the second one gets the first one's suggestions (6.2)", async () => {
+    // The first pass to ask waits until the test lets it go; the other must not ask meanwhile.
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    const fa = fakeAgent();
+    fa.script.push([{ structured: { ...ANSWER, suggestions: [sug("text", "Made by the first pass")] } }]);
+    fa.script.push([{ structured: { ...ANSWER, suggestions: [sug("cuts", "Made by the second pass")] } }]);
+    const prompts: string[] = [];
+    current = (params, h) => {
+      prompts.push(String(params.prompt));
+      if (prompts.length === 1)
+        return (async function* () {
+          await gate;
+          yield* fa.query(params, h);
+        })() as ReturnType<AgentQuery>;
+      return fa.query(params, h);
+    };
+    const [a, b] = await Promise.all([call<JobSummary>("POST", "/api/transcripts/broll", { force: true }), call<JobSummary>("POST", "/api/transcripts/bruto", { force: true })]);
+    expect(a.status).toBe(202);
+    expect(b.status).toBe(202);
+    for (let i = 0; i < 400 && !prompts.length; i++) await new Promise((res) => setTimeout(res, 25));
+    expect(prompts).toHaveLength(1);
+    // Both transcriptions are done; the second pass waits in line for the first.
+    for (let i = 0; i < 400 && (await call<JobSummary>("GET", `/api/jobs/${b.json.id}`)).json.progress < 0.6; i++) await new Promise((res) => setTimeout(res, 25));
+    for (let i = 0; i < 400 && (await call<JobSummary>("GET", `/api/jobs/${a.json.id}`)).json.progress < 0.6; i++) await new Promise((res) => setTimeout(res, 25));
+    await new Promise((res) => setTimeout(res, 300));
+    expect(prompts).toHaveLength(1);
+    release();
+    expect((await waitFor(a.json.id)).status).toBe("done");
+    expect((await waitFor(b.json.id)).status).toBe("done");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).not.toContain("Made by the first pass");
+    expect(prompts[1]).toContain("text · Made by the first pass");
+  });
+
+  it("a pass waiting in line for another one stops at once when it is canceled", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    const fa = fakeAgent();
+    fa.script.push([{ structured: ANSWER }]);
+    let calls = 0;
+    current = (params, h) => {
+      calls++;
+      return (async function* () {
+        await gate;
+        yield* fa.query(params, h);
+      })() as ReturnType<AgentQuery>;
+    };
+    const a = await call<JobSummary>("POST", "/api/transcripts/broll", { force: true });
+    for (let i = 0; i < 400 && !calls; i++) await new Promise((res) => setTimeout(res, 25));
+    const b = await call<JobSummary>("POST", "/api/transcripts/bruto", { force: true });
+    for (let i = 0; i < 400 && (await call<JobSummary>("GET", `/api/jobs/${b.json.id}`)).json.progress < 0.6; i++) await new Promise((res) => setTimeout(res, 25));
+    expect((await call<{ canceled: boolean }>("DELETE", "/api/transcripts/bruto/job")).json).toEqual({ canceled: true });
+    expect((await waitFor(b.json.id)).status).toBe("canceled");
+    expect(calls).toBe(1);
+    release();
+    expect((await waitFor(a.json.id)).status).toBe("done");
+    expect(calls).toBe(1);
+  });
 });
 
 describe("key failover", () => {

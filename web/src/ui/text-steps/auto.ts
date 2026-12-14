@@ -101,6 +101,8 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   /** Files whose AI pass ended without an analysis, with the reason (the server keeps the transcript and ends the job as done). */
   const passFailed = new Map<string, string>();
   let failure: string | null = null;
+  /** Files whose Try again is starting (until their POST answers). */
+  const retrying = new Set<string>();
 
   ctx.setStep(null);
   ctx.timeline.setRows(["suggestions", "words", "speech"]);
@@ -164,19 +166,29 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     }
   }
 
-  /** Try again on a failed file: transcribed already = only its AI pass again; else transcribed again with the remembered engine (X5). */
-  async function retryFile(id: string): Promise<void> {
-    passFailed.delete(id);
-    endedAt.delete(id);
-    if (have().has(id)) await startTranscriptions([id], {});
-    else {
-      const engine = await engineNow();
-      if (destroyed) return;
-      if (!engine) {
-        failure = t("whisper.none");
-        return paint();
+  /**
+   * Try again on every failed file: one transcribed already = only its AI pass again; else
+   * transcribed again with the remembered engine (X5).
+   */
+  async function retryFiles(ids: string[]): Promise<void> {
+    failure = null;
+    for (const id of ids) {
+      passFailed.delete(id);
+      endedAt.delete(id);
+      retrying.add(id);
+    }
+    const again = ids.filter((id) => have().has(id));
+    const anew = ids.filter((id) => !have().has(id));
+    try {
+      if (again.length) await startTranscriptions(again, {});
+      if (anew.length) {
+        const engine = await engineNow();
+        if (destroyed) return;
+        if (!engine) failure = t("whisper.none");
+        else await startTranscriptions(anew, { engine, language: transcribeLanguage() || undefined });
       }
-      await startTranscriptions([id], { engine, language: transcribeLanguage() || undefined });
+    } finally {
+      for (const id of ids) retrying.delete(id);
     }
     if (!destroyed) paint();
   }
@@ -221,6 +233,8 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   // ---- painting
   let card: BusyCard | null = null;
   let cardStage = "";
+  /** The reason the card's failure shows. */
+  let shownFailure = "";
   let view: ScriptView | null = null;
   let viewDoc: unknown = null;
 
@@ -235,15 +249,22 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     );
   }
 
-  function failedFile(): { id: string; reason: string } | null {
+  /** Every file whose transcription or AI pass failed, with the reason in plain words (the first one is shown). */
+  function failedFiles(): { id: string; reason: string }[] {
     const hv = have();
+    const out: { id: string; reason: string }[] = [];
     for (const id of files) {
+      // Being started again: its old failure is not this try's answer.
+      if (retrying.has(id)) continue;
       const s = fileState(id, hv);
-      if (s.kind === "failed") return { id, reason: s.reason };
+      if (s.kind === "failed") {
+        out.push({ id, reason: s.reason });
+        continue;
+      }
       const why = passFailed.get(id);
-      if (why !== undefined && !isRunning(fileJob(id).job) && !scripts().get(id)?.analysis) return { id, reason: t("textCuts.failed", { reason: plainAiReason(why) }) };
+      if (why !== undefined && !isRunning(fileJob(id).job) && !scripts().get(id)?.analysis) out.push({ id, reason: t("textCuts.failed", { reason: plainAiReason(why) }) });
     }
-    return null;
+    return out;
   }
 
   /**
@@ -309,18 +330,21 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
       cardStage = stage;
       nowHost.replaceChildren(card.el);
     } else card.update({ stages, progress });
-    const bad = failure ?? failedFile()?.reason ?? null;
-    if (bad) {
+    const failedNow = failedFiles();
+    const bad = failure ?? failedNow[0]?.reason ?? null;
+    // Painted again only when the reason changes (a repaint would swap the buttons under a click).
+    if (bad && (!card.failed || bad !== shownFailure)) {
+      shownFailure = bad;
       card.fail({
         reason: bad,
         retry: () => {
-          const f = failedFile();
-          if (f) void retryFile(f.id);
+          const ids = failedFiles().map((f) => f.id);
+          if (ids.length) void retryFiles(ids);
           else void begin();
         },
         forward: { label: t("textStart.switchSteps"), act: "auto-steps", onClick: toSteps },
       });
-    }
+    } else if (!bad) card.resume();
     ctx.timeline.setScan(fDone ? null : stage === "transcribe" ? tFrac : fFrac);
 
     // The text already transcribed.
@@ -373,11 +397,12 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     if (e.type === "job" && e.job.type === "transcribe") {
       noteEvent(e);
       const id = e.job.assetId ?? files.find((x) => fileJob(x).job?.id === e.job.id);
-      if (id && files.includes(id) && !isRunning(e.job)) {
+      // Only the file's current job counts (an older job's late event is not this run's answer).
+      const current = !!id && fileJob(id).job?.id === e.job.id;
+      if (id && files.includes(id) && current && !isRunning(e.job)) {
         endedAt.set(id, Date.now());
-        // Only the file's current job counts (an older job's late event is not this run's answer).
-        if (fileJob(id).job?.id === e.job.id) noteEnd(id, e.job);
-      } else if (id && isRunning(e.job)) passFailed.delete(id);
+        noteEnd(id, e.job);
+      } else if (id && current && isRunning(e.job)) passFailed.delete(id);
       return paint();
     }
     if (noteEvent(e)) paint();
