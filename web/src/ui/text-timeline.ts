@@ -349,7 +349,7 @@ export class TextTimeline {
     const media = this.store.media ?? {};
     for (const c of clips) {
       const len = clipLength(c, p, this.store);
-      const box = h("span", { class: "tt-wave", "data-clip": c.id });
+      const box = h("span", { class: "tt-wave", "data-wave": c.id });
       box.style.left = pct(c.start / this.span);
       box.style.width = pct(len / this.span);
       const m = media[c.asset];

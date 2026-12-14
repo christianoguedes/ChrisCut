@@ -269,6 +269,8 @@ describe("Text mode: the shell", () => {
   it("W17: Timeline mode keeps the switch's names at 1200 and 1100 px (other things shrink first); icons only below 1100 px", async () => {
     await page.setViewportSize({ width: 1360, height: 800 });
     const wide = { settings: (await box("#settings")).width, render: (await box("#render")).width };
+    // (an earlier test's edit may still be saving)
+    await page.waitForFunction(() => document.getElementById("save")!.classList.contains("saved"), null, { timeout: 30_000 });
     expect(await page.locator("#save").textContent()).toBe(t("main.saved"));
     const saveWide = (await box("#save")).width;
     const prep = async (on: boolean) =>

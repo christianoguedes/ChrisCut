@@ -456,7 +456,7 @@ describe("Text mode: the compact timeline's speech row draws only what goes into
     await srv?.close();
   });
 
-  const waves = () => page.locator(".tt-row-speech .tt-wave").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.clip));
+  const waves = () => page.locator(".tt-row-speech .tt-wave").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.wave));
 
   it("videos with sound and transcribed audio files; never an untranscribed audio file (a music bed)", async () => {
     expect(await waves()).toEqual(["c-fala", "c-outra", "c-voz"]);
