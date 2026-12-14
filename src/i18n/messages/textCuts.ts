@@ -57,6 +57,7 @@ export default {
   "textCuts.reading": { en: "reading {name}", pt: "lendo {name}", es: "leyendo {name}", zh: "正在读 {name}" },
   "textCuts.skip": { en: "Go on to the captions without waiting", pt: "Seguir para as legendas sem esperar", es: "Seguir a los subtítulos sin esperar", zh: "不等待，直接去字幕" },
   "textCuts.failed": { en: "Could not look for the cuts: {reason}", pt: "Não foi possível procurar os cortes: {reason}", es: "No se pudieron buscar los cortes: {reason}", zh: "无法查找剪切：{reason}" },
+  "textCuts.noConnection": { en: "no connection to the AI", pt: "sem conexão com a IA", es: "sin conexión con la IA", zh: "无法连接到 AI" },
   "textCuts.byHand": { en: "Go on and cut by hand", pt: "Seguir e cortar à mão", es: "Seguir y cortar a mano", zh: "继续并手动剪" },
   "textCuts.chip.looking": { en: "What are you looking for?", pt: "O que você está procurando?", es: "¿Qué estás buscando?", zh: "你在找什么？" },
   "textCuts.chip.tellMe": { en: "Tell me when it is done", pt: "Avise quando terminar", es: "Avísame cuando termine", zh: "完成后告诉我" },

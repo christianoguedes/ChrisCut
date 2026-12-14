@@ -30,6 +30,7 @@ import {
   kindName,
   levelName,
   pauseCut,
+  plainAiReason,
   projectLength,
   refetchBundle,
   reviewDoc,
@@ -273,8 +274,11 @@ export class FindJob {
     if (failed || this.summary?.status === "failed") {
       this.state = "failed";
       this.error = failed?.error ?? this.summary?.error ?? "";
+      // A pass redone with instructions that failed: the file's earlier full analysis is used again (9.3 X9),
+      // so a review opened later (S2 straight to S2c) has its cuts. Try again redoes it.
+      this.restoreEarlier();
       this.publish();
-      if (!this.mounted) topJobs.done(this.id, { error: t("textCuts.failed", { reason: this.error }) });
+      if (!this.mounted) topJobs.done(this.id, { error: t("textCuts.failed", { reason: plainAiReason(this.error) }) });
     } else {
       this.state = "done";
       startReview(this.ctx, this.level);
@@ -288,17 +292,30 @@ export class FindJob {
     this.timer = null;
   }
 
+  /** Files whose pass with instructions did not finish: their earlier analysis counts again (and their partial cuts go). */
+  private restoreEarlier(): void {
+    const s = cutsSession(this.ctx.journey);
+    for (const f of this.files.values()) if (f.status !== "done" && s.fresh.delete(f.id)) s.partial.delete(f.id);
+  }
+
   /** Try again after a failure: the failed files and the summary run again. */
   retry(): void {
     if (this.state !== "failed") return;
     this.state = "running";
     this.error = "";
+    const s = cutsSession(this.ctx.journey);
     for (const f of this.files.values()) {
       if (f.status !== "failed") continue;
       f.status = "waiting";
       f.started = null;
       f.error = undefined;
       f.retried = true;
+      f.chunksDone = 0;
+      // Redone with instructions: its new partial cuts replace the earlier ones again while it runs.
+      if (f.needFresh) {
+        s.fresh.add(f.id);
+        s.partial.set(f.id, []);
+      }
     }
     if (this.summary?.status === "failed") this.startSummary();
     this.timer = setInterval(() => void this.refresh(), POLL_MS);
@@ -454,11 +471,19 @@ export const findingScreen: TextScreenModule = {
     offs.push(() => view.destroy());
     offs.push(ctx.playback.onTime((tt) => view.setPlayhead(tokenAt(doc, tt)?.key ?? null)));
 
-    ctx.setFooter({
-      // Alone: back to the text while the AI goes on reading (a top chip); its cuts wait in the editor's Suggestions.
-      back: alone ? aloneBack(ctx, alone, toChip) : { label: t("textShell.back"), onClick: cancel },
-      next: { step: t("textCuts.reviewCuts"), busy: true, onClick: () => {} },
-    });
+    /** The footer: loading while the review will open by itself; after a failure it waits (pattern 6 is in the card). */
+    let footerFailed: boolean | null = null;
+    const paintFooter = () => {
+      const failed = job.state === "failed";
+      if (footerFailed === failed) return;
+      footerFailed = failed;
+      ctx.setFooter({
+        // Alone: back to the text while the AI goes on reading (a top chip); its cuts wait in the editor's Suggestions.
+        back: alone ? aloneBack(ctx, alone, toChip) : { label: t("textShell.back"), onClick: cancel },
+        next: failed ? { step: t("textCuts.reviewCuts"), disabled: true, onClick: () => {} } : { step: t("textCuts.reviewCuts"), busy: true, onClick: () => {} },
+      });
+    };
+    paintFooter();
 
     const paint = () => {
       if (job.state === "done") {
@@ -501,10 +526,12 @@ export const findingScreen: TextScreenModule = {
       });
       const progress = job.progress();
       card.update({ stages, progress, usual: usualSeconds(doc) });
-      if (!alone) ctx.setStep(2, `${Math.round(progress * 100)}%`);
+      // The step's percentage only while it works.
+      if (!alone) ctx.setStep(2, job.state === "running" ? `${Math.round(progress * 100)}%` : undefined);
+      paintFooter();
       if (job.state === "failed") {
         card.fail({
-          reason: t("textCuts.failed", { reason: job.error }),
+          reason: t("textCuts.failed", { reason: plainAiReason(job.error) }),
           retry: () => job.retry(),
           forward: { label: t("textCuts.byHand"), icon: "arrowRight", act: "find-by-hand", onClick: () => (alone ? toEditor(ctx, alone) : ctx.go("captions")) },
         });

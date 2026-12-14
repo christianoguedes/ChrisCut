@@ -55,11 +55,15 @@ export function assetUrl(ctx: TextCtx, assetId: string): string {
   return `${base}${base.includes("?") ? "&" : "?"}variant=original`;
 }
 
-/** Seconds the speech clips of the timeline last (files with audio, audible, on tracks that are not muted). */
-export function speechSeconds(p: Project, media: TextCtx["store"]["media"]): number {
+/**
+ * Seconds the speech clips of the timeline last (files with audio, audible, on tracks that are not muted);
+ * with `only`, the clips of those files alone (Automatic: its files, W1).
+ */
+export function speechSeconds(p: Project, media: TextCtx["store"]["media"], only?: ReadonlySet<string>): number {
   const tracks = new Map(p.tracks.map((tr) => [tr.id, tr]));
   let sum = 0;
   for (const c of p.clips) {
+    if (only && !only.has(c.asset)) continue;
     const a = p.assets.find((x) => x.id === c.asset);
     const tr = tracks.get(c.track);
     if (!a || (a.type !== "video" && a.type !== "audio") || !tr || tr.muted || c.audio.muted) continue;
@@ -212,12 +216,18 @@ export function ensureDraft(ctx: TextCtx): SourceRow[] {
     const f = byId.get(r.assetId);
     if (!f) continue;
     byId.delete(r.assetId);
-    const row: SourceRow = { ...f, checked: r.checked && f.hasAudio };
+    // Whether the row started checked is fixed when the draft is built (W1): a music bed transcribed
+    // meanwhile (Timeline mode, the assistant) still never leaves the timeline unless the person unchecks it.
+    const row: SourceRow = { ...f, checked: r.checked && f.hasAudio, startChecked: r.startChecked ?? f.startChecked };
     if (r.picks?.length) row.picks = r.picks;
     else delete row.picks;
     out.push(row);
   }
-  for (const f of byId.values()) out.push({ ...f, checked: added.has(f.assetId) && f.hasAudio });
+  // A file that reached the timeline meanwhile was never offered checked: like a row that started unchecked, it is never removed.
+  for (const f of byId.values()) {
+    const checked = added.has(f.assetId) && f.hasAudio;
+    out.push({ ...f, checked, startChecked: checked });
+  }
   for (const f of byId.keys()) added.delete(f);
   j.sources = [...out.filter((r) => r.checked), ...out.filter((r) => !r.checked)];
   return j.sources;

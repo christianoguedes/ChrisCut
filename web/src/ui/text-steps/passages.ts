@@ -22,7 +22,7 @@ import { player } from "../player.js";
 import { ScriptView, type ScriptMark } from "../script-view.js";
 import { chooseEngine, preferredEngine } from "../transcribe-engine.js";
 import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
-import { applyDraft, assetDuration, assetName, assetUrl, cancelTranscription, ensureDraft, loadJobs, mss, noteEvent, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
+import { applyDraft, assetDuration, assetName, assetUrl, cancelTranscription, ensureDraft, loadJobs, noteEvent, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
 import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 import { fileState } from "./transcribing.js";
 
@@ -139,6 +139,8 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   suggestBtn.onclick = () => void suggest();
 
   async function suggest(): Promise<void> {
+    // One job at a time: one still running is stopped on the server first.
+    if (suggestJob) void api.textAiCancel(suggestJob).catch(() => {});
     const job = jobId();
     suggestJob = job;
     const before = picks();
@@ -195,8 +197,8 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   function paintMarks(): void {
     if (view && doc) view.update({ marks: marksOf(doc) });
     const ps = picks();
-    const total = ps.reduce((a, p) => a + p.to - p.from, 0);
-    count.textContent = ps.length ? `${tn("textStart.marked", ps.length)} · ${t("textStart.of", { a: mss(total), b: mss(len()) })}` : "";
+    // The count only (9.3 X4): no total length.
+    count.textContent = ps.length ? tn("textStart.marked", ps.length) : "";
     count.hidden = !ps.length;
   }
 
@@ -298,31 +300,39 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   }
 
   let started = false;
+  /** The busy card (pattern 2) in place of the text. */
+  function ensureCard(): BusyCard {
+    if (card) return card;
+    const c = busyCard({
+      title: t("textStart.transcribingFile", { name }),
+      progress: null,
+      onCancel: () => {
+        void cancelTranscription(assetId);
+        if (direct && alone) toEditor(ctx, alone);
+        else toSources();
+      },
+    });
+    card = c;
+    textBox.replaceChildren(c.el);
+    return c;
+  }
   async function showTranscribing(): Promise<void> {
     // Transcribed already, the bundle still loading in the shell: it shows in a moment.
     if (transcribedSet(ctx).has(assetId)) return;
     const st = fileState(assetId, new Set(ctx.scripts().keys()));
-    const job = st.kind === "running" || st.kind === "tidying" || st.kind === "queue" ? st : null;
-    if (!card && (job || started)) {
-      card = busyCard({
-        title: t("textStart.transcribingFile", { name }),
-        progress: st.kind === "running" ? st.fraction : st.kind === "tidying" ? 1 : null,
-        onCancel: () => {
-          void cancelTranscription(assetId);
-          if (direct && alone) toEditor(ctx, alone);
-          else toSources();
-        },
-      });
-      textBox.replaceChildren(card.el);
-    } else if (card) {
-      if (st.kind === "failed") card.fail({ reason: st.reason, retry: () => void begin(true) });
-      else card.update({ progress: st.kind === "running" ? st.fraction : st.kind === "tidying" ? 1 : null });
-    }
-    if (!job && !started) await begin(false);
+    // A job of this file is running (started by S1's next, here or elsewhere): its card. With none (never
+    // asked for, cancelled or failed before), the file is transcribed now, right here.
+    const job = st.kind === "running" || st.kind === "tidying" || st.kind === "queue";
+    if (!job && !started) return begin(false);
+    const c = ensureCard();
+    if (st.kind === "failed") c.fail({ reason: st.reason, retry: () => void begin(true) });
+    else if (st.kind === "canceled") c.fail({ reason: t("textAi.canceled"), retry: () => void begin(true) });
+    else c.update({ progress: st.kind === "running" ? st.fraction : st.kind === "tidying" ? 1 : null });
   }
   async function begin(again: boolean): Promise<void> {
     if (started && !again) return;
     started = true;
+    ensureCard();
     let engines;
     try {
       engines = await api.transcribeEngines();

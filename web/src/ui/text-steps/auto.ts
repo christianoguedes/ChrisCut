@@ -25,8 +25,9 @@ import { inlineIcon } from "../icons.js";
 import { ScriptView } from "../script-view.js";
 import { preferredEngine } from "../transcribe-engine.js";
 import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
-import type { TranscribeEngine } from "../../../../src/server/types.js";
+import type { JobSummary, TranscribeEngine } from "../../../../src/server/types.js";
 import { autoFiles } from "./start.js";
+import { plainAiReason } from "./cuts.js";
 import { assetName, cancelTranscription, fileJob, isRunning, loadJobs, mss, noteEvent, speechSeconds, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
 import { fileState, tokenAt, transcribedFraction } from "./transcribing.js";
 
@@ -88,7 +89,8 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   // The files: the speech clips already on the timeline (the same filter as S0's Automatic card).
   const p0 = ctx.store.project;
   const files = autoFiles(ctx);
-  const speech = speechSeconds(p0, ctx.store.media);
+  // Its speech: the clips of those files only (an untranscribed music bed is not one, W1).
+  const speech = speechSeconds(p0, ctx.store.media, new Set(files));
   const usual = Math.max(20, 0.06 * speech);
   const styleName = autoStyleName(p0);
 
@@ -96,6 +98,8 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
   const partial = new Map<string, { cuts: CutSuggestion[]; done: number; total: number }>();
   /** When each file's job ended (its bundle with the analysis may still be loading). */
   const endedAt = new Map<string, number>();
+  /** Files whose AI pass ended without an analysis, with the reason (the server keeps the transcript and ends the job as done). */
+  const passFailed = new Map<string, string>();
   let failure: string | null = null;
 
   ctx.setStep(null);
@@ -119,6 +123,7 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     const b = scripts().get(id);
     if (!b) return false;
     if (b.analysis) return true;
+    if (passFailed.has(id)) return false;
     // Ended without an analysis (it failed, or was never asked): done once its bundle had time to load.
     const end = endedAt.get(id);
     return end !== undefined && Date.now() - end > 1500;
@@ -161,6 +166,8 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
 
   /** Try again on a failed file: transcribed already = only its AI pass again; else transcribed again with the remembered engine (X5). */
   async function retryFile(id: string): Promise<void> {
+    passFailed.delete(id);
+    endedAt.delete(id);
     if (have().has(id)) await startTranscriptions([id], {});
     else {
       const engine = await engineNow();
@@ -233,8 +240,23 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     for (const id of files) {
       const s = fileState(id, hv);
       if (s.kind === "failed") return { id, reason: s.reason };
+      const why = passFailed.get(id);
+      if (why !== undefined && !isRunning(fileJob(id).job) && !scripts().get(id)?.analysis) return { id, reason: t("textCuts.failed", { reason: plainAiReason(why) }) };
     }
     return null;
+  }
+
+  /**
+   * A file's job ended: when it leaves no analysis, why (S0b's pattern 6). The AI pass that failed ends
+   * the job as done with `analysisError` in its result; a job stopped elsewhere, or one that failed after
+   * the transcript was stored, leaves none either.
+   */
+  function noteEnd(id: string, job: JobSummary): void {
+    if (scripts().get(id)?.analysis) return;
+    const result = job.result as { analysisError?: unknown } | undefined;
+    if (job.status === "done" && typeof result?.analysisError === "string") passFailed.set(id, result.analysisError);
+    else if (job.status === "canceled") passFailed.set(id, t("textAi.canceled"));
+    else if (job.status === "error" && have().has(id)) passFailed.set(id, job.error ?? "");
   }
 
   function paint(): void {
@@ -329,7 +351,8 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     ctx.setFooter({
       back: { label: t("textStart.cancel"), onClick: () => void cancelAll() },
       secondary: { label: t("textStart.switchSteps"), onClick: toSteps },
-      next: { step: t("textStart.reviewCuts"), busy: true, onClick: () => {} },
+      // Loading only while the review will open by itself; after a failure it waits for Try again (pattern 6).
+      next: bad ? { step: t("textStart.reviewCuts"), disabled: true, onClick: () => {} } : { step: t("textStart.reviewCuts"), busy: true, onClick: () => {} },
     });
 
     // Both done: the review opens by itself (built from the stored analyses).
@@ -350,7 +373,11 @@ function mount(host: HTMLElement, ctx: TextCtx): () => void {
     if (e.type === "job" && e.job.type === "transcribe") {
       noteEvent(e);
       const id = e.job.assetId ?? files.find((x) => fileJob(x).job?.id === e.job.id);
-      if (id && !isRunning(e.job)) endedAt.set(id, Date.now());
+      if (id && files.includes(id) && !isRunning(e.job)) {
+        endedAt.set(id, Date.now());
+        // Only the file's current job counts (an older job's late event is not this run's answer).
+        if (fileJob(id).job?.id === e.job.id) noteEnd(id, e.job);
+      } else if (id && isRunning(e.job)) passFailed.delete(id);
       return paint();
     }
     if (noteEvent(e)) paint();

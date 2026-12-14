@@ -117,6 +117,8 @@ const mock = {
   jobs: [] as JobSummary[],
   bundles: new Map<string, TranscriptBundle>(),
   analyze: [] as { assetId: string; body: { instructions?: string } }[],
+  /** POST /api/transcripts/:id of a file whose bundle is mocked (Automatic's AI pass). */
+  starts: [] as string[],
   cancels: [] as string[],
   summary: [] as { targetSeconds: number; instructions?: string; job?: string }[],
   summaryRoute: null as Route | null,
@@ -135,6 +137,12 @@ async function mockRoutes(p: Page): Promise<void> {
     const parts = new URL(req.url()).pathname.split("/").slice(3).map(decodeURIComponent); // after /api/transcripts
     const id = parts[0];
     if (req.method() === "GET" && parts.length === 1 && mock.bundles.has(id)) return json(route, mock.bundles.get(id));
+    if (req.method() === "POST" && parts.length === 1 && mock.bundles.has(id)) {
+      mock.starts.push(id);
+      const job = runningJob(id, 0.6);
+      mock.jobs = [...mock.jobs.filter((j) => j.assetId !== id), job];
+      return json(route, job);
+    }
     if (req.method() === "POST" && parts[1] === "analyze") {
       mock.analyze.push({ assetId: id, body: (req.postDataJSON() ?? {}) as { instructions?: string } });
       const job = runningJob(id, 0.6);
@@ -266,6 +274,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  mock.starts = [];
   mock.analyze = [];
   mock.cancels = [];
   mock.summary = [];
@@ -340,6 +349,16 @@ describe("S2 Cuts", () => {
 });
 
 describe("S2c Review", () => {
+  it("the nav row does not repeat the file name the first paragraph's header shows right below", async () => {
+    expect(await screen()).toBe("review");
+    const header = page.locator(".tc-review .sv-file").first();
+    await expect.poll(() => header.isVisible()).toBe(true);
+    expect(await header.textContent()).toContain("fala.mp4");
+    expect(await page.locator(".tc-review .rev-file").isVisible()).toBe(false);
+    // The counter and the arrows keep their place.
+    expect(await page.locator("[data-act=rev-next]").isVisible()).toBe(true);
+  });
+
   it("a kind's switch un-strikes all its cuts and updates the length", async () => {
     expect(await screen()).toBe("review");
     expect(await page.locator(".rev-len").textContent()).toMatch(/^0:24 → 0:\d\d$/);
@@ -564,6 +583,42 @@ describe("S2b Finding cuts", () => {
     await waitScreen("review");
     await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
     expect(await struck()).toEqual(["fala:n1", "outra:n2"]);
+    mock.bundles.clear();
+  });
+
+  it("a re-pass with instructions that fails: plain reason, no loading footer; the earlier analysis is back for a review without instructions (9.3 X9)", async () => {
+    await boot();
+    await toCuts();
+    await level("light").click();
+    await page.locator("[data-act=cut-instructions]").fill("keep the jokes");
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("finding");
+    await expect.poll(() => mock.analyze.map((a) => a.assetId).sort(), { timeout: 10_000 }).toEqual(["fala", "outra"]);
+    // The server keeps the earlier analysis and writes why the new pass failed.
+    const why = "ECONNREFUSED: no connection to the AI (fake)";
+    mock.bundles.set("fala", { ...FALA, analysisError: why });
+    mock.bundles.set("outra", { ...OUTRA, analysisError: why });
+    mock.jobs = [];
+    for (const id of ["fala", "outra"]) await emit({ type: "job", job: { ...runningJob(id), status: "done", progress: 1 } });
+    const failed = page.locator(".tc-finding .ab-card.failed");
+    await failed.waitFor();
+    expect(await failed.textContent()).toContain(t("textCuts.failed", { reason: t("textCuts.noConnection") }));
+    expect(await failed.textContent()).not.toContain("ECONNREFUSED");
+    expect(await failed.locator("[data-act=busy-retry]").count()).toBe(1);
+    // Not loading any more: no spinner on the next button, no percentage on the step.
+    await expect.poll(() => page.locator("[data-act=journey-next].busy").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-next]").isDisabled()).toBe(true);
+    expect(await page.locator(".tm-step-note").count()).toBe(0);
+
+    // Back to S2, Standard without instructions: the pass of every file is ready, straight to S2c with its cuts.
+    await page.locator("[data-act=journey-back]").click();
+    await waitScreen("cuts");
+    await level("standard").click();
+    await page.locator("[data-act=cut-instructions]").fill("");
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("review");
+    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
     mock.bundles.clear();
   });
 
@@ -822,6 +877,43 @@ describe("Opened alone (More actions), the badge and Automatic end to end", () =
     await page.evaluate(() => window.chrisCut.store.undo());
     expect(content(await project())).toBe(content(before));
     await page.evaluate(() => window.chrisCut.store.flush());
+  });
+
+  it("Automatic: an AI pass that fails shows its reason and Try again in the busy card; the review does not open by itself", async () => {
+    mock.bundles.set("outra", { ...OUTRA, analysis: null });
+    mock.jobs = [];
+    await boot();
+    await page.evaluate(() => window.__tc().go("start"));
+    await waitScreen("start");
+    await page.locator("[data-act=start-auto]").click();
+    await waitScreen("auto");
+    // outra is transcribed but has no analysis: only its AI pass runs.
+    await expect.poll(() => mock.starts).toEqual(["outra"]);
+    // It fails: the server keeps the transcript and ends the job as done, with the reason.
+    mock.jobs = [];
+    await emit({ type: "job", job: { ...runningJob("outra"), status: "done", progress: 1, result: { assetId: "outra", analysis: false, analysisError: "ECONNREFUSED: no connection to the AI (fake)" } } });
+    const failed = page.locator(".tsa-auto .ab-card.failed");
+    await failed.waitFor();
+    expect(await failed.textContent()).toContain(t("textCuts.failed", { reason: t("textCuts.noConnection") }));
+    expect(await failed.locator("[data-act=busy-retry]").count()).toBe(1);
+    expect(await failed.locator("[data-act=auto-steps]").count()).toBe(1);
+    // Well past the grace of a pass that ended: still here, and the next button is not loading.
+    await page.waitForTimeout(2500);
+    expect(await screen()).toBe("auto");
+    expect(await page.locator("[data-act=journey-next].busy").count()).toBe(0);
+    // Try again runs the pass again; once it answers, the review opens by itself.
+    await failed.locator("[data-act=busy-retry]").click();
+    await expect.poll(() => mock.starts).toEqual(["outra", "outra"]);
+    expect(await page.locator(".tsa-auto .ab-card.failed").count()).toBe(0);
+    mock.jobs = [];
+    mock.bundles.set("outra", OUTRA);
+    await emit({ type: "job", job: { ...runningJob("outra"), status: "done", progress: 1, result: { assetId: "outra", analysis: true } } });
+    await emit({ type: "transcript", assetId: "outra" });
+    await waitScreen("review");
+    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    expect(await struck()).toContain("outra:a1");
+    mock.bundles.clear();
+    mock.jobs = [];
   });
 
   it("no page errors (alone and Automatic)", () => {
