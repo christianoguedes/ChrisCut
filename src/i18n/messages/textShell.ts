@@ -1,0 +1,33 @@
+/** Text mode: the shell (mode switch, columns, step bar, footer, assistant column). Package P1. */
+import type { Msgs } from "./types.js";
+
+export default {
+  "textShell.modes": { en: "Timeline or Text", pt: "Timeline ou Texto", es: "Línea de tiempo o Texto", zh: "时间线或文字" },
+  "textShell.timeline": { en: "Timeline", pt: "Timeline", es: "Línea de tiempo", zh: "时间线" },
+  "textShell.assistant": { en: "Assistant", pt: "Assistente", es: "Asistente", zh: "助手" },
+  "textShell.finish": { en: "Finish and go to the timeline", pt: "Concluir e ir para a timeline", es: "Terminar e ir a la línea de tiempo", zh: "完成并前往时间线" },
+  "textShell.preview": { en: "Preview", pt: "Prévia", es: "Vista previa", zh: "预览" },
+  "textShell.collapse": { en: "collapse", pt: "recolher", es: "contraer", zh: "收起" },
+  "textShell.collapseTip": { en: "Collapse the assistant (the Assistant button shows it again)", pt: "Recolher o assistente (o botão Assistente mostra de novo)", es: "Contraer el asistente (el botón Asistente lo vuelve a mostrar)", zh: "收起助手（点“助手”按钮可再次显示）" },
+  "textShell.chips": { en: "Suggestions", pt: "Sugestões", es: "Sugerencias", zh: "建议" },
+  "textShell.chipsStep": { en: "Suggestions for this step", pt: "Sugestões para este passo", es: "Sugerencias para este paso", zh: "这一步的建议" },
+  "textShell.chipsSelection": { en: "Suggestions for the selection", pt: "Sugestões para a seleção", es: "Sugerencias para la selección", zh: "针对所选内容的建议" },
+  "textShell.chipsCaptions": { en: "Suggestions for the captions", pt: "Sugestões para as legendas", es: "Sugerencias para los subtítulos", zh: "字幕建议" },
+  "textShell.chipsAi": { en: "AI suggestions for this step", pt: "Sugestões da IA para este passo", es: "Sugerencias de la IA para este paso", zh: "AI 对这一步的建议" },
+  "textShell.steps": { en: "Steps", pt: "Passos", es: "Pasos", zh: "步骤" },
+  "textShell.step1": { en: "Sources", pt: "Fontes", es: "Fuentes", zh: "素材" },
+  "textShell.step2": { en: "Cuts", pt: "Cortes", es: "Cortes", zh: "剪切" },
+  "textShell.step3": { en: "Captions", pt: "Legendas", es: "Subtítulos", zh: "字幕" },
+  "textShell.skip": { en: "skip the journey and open the editor", pt: "pular a jornada e abrir o editor", es: "saltar el recorrido y abrir el editor", zh: "跳过引导，打开编辑器" },
+  "textShell.nav": { en: "Journey navigation", pt: "Navegação da jornada", es: "Navegación del recorrido", zh: "引导导航" },
+  "textShell.back": { en: "Back", pt: "Voltar", es: "Volver", zh: "返回" },
+  "textShell.nextStep": { en: "Next step", pt: "Próximo passo", es: "Siguiente paso", zh: "下一步" },
+  "textShell.opensByItself": { en: "Opens by itself when ready", pt: "Abre sozinho ao terminar", es: "Se abre solo al terminar", zh: "完成后自动打开" },
+  "textShell.cutsApplied.one": { en: "{n} cut applied", pt: "{n} corte aplicado", es: "{n} corte aplicado", zh: "已应用 {n} 处剪切" },
+  "textShell.cutsApplied.other": { en: "{n} cuts applied", pt: "{n} cortes aplicados", es: "{n} cortes aplicados", zh: "已应用 {n} 处剪切" },
+  "textShell.captionsCreated.one": { en: "{n} caption created", pt: "{n} legenda criada", es: "{n} subtítulo creado", zh: "已创建 {n} 条字幕" },
+  "textShell.captionsCreated.other": { en: "{n} captions created", pt: "{n} legendas criadas", es: "{n} subtítulos creados", zh: "已创建 {n} 条字幕" },
+  "textShell.zoomOn": { en: "alternating zoom on the cuts", pt: "zoom alternado nos cortes", es: "zoom alternado en los cortes", zh: "剪切处交替缩放" },
+  "textShell.keyToggle": { en: "Switch between Timeline and Text", pt: "Alternar entre Timeline e Texto", es: "Cambiar entre Línea de tiempo y Texto", zh: "在时间线和文字之间切换" },
+  "textShell.keyEsc": { en: "Close a menu or popover (stays in Text)", pt: "Fechar um menu ou balão (continua no Texto)", es: "Cerrar un menú o globo (sigue en Texto)", zh: "关闭菜单或弹出框（仍留在文字模式）" },
+} satisfies Msgs;

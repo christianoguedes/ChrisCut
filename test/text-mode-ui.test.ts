@@ -1,0 +1,472 @@
+/**
+ * Text mode's shell in the real interface (docs/TEXT-JOURNEY.md, 3.1 to 3.7 and E4):
+ * the Timeline | Text switch, T, the green Finish button, the full-screen layout with
+ * the preview and the assistant as side columns (1360 and 1100 px wide), a top bar
+ * that fits at 1100 px in Timeline mode too, the
+ * Timeline layout restored exactly on leaving, Render only in Timeline mode, the
+ * shared undo history, the assistant column's collapse (remembered), Esc that does
+ * not leave, the screen registry (an unregistered screen falls back to the editor),
+ * and the step bar, footer and chips that screens drive through their context.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import sharp from "sharp";
+import { runFfmpeg } from "../src/core/ffmpeg.js";
+import { folderName } from "../src/core/folder-names.js";
+import { CACHE_DIR } from "../src/core/proxy.js";
+import type { Transcript } from "../src/core/transcript.js";
+import { t } from "../src/i18n/index.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import { fakeAgent } from "./fake-agent.js";
+import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
+
+const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
+function transcript(assetId: string, texts: string[]): Transcript {
+  return {
+    assetId,
+    language: "pt",
+    duration: 10,
+    model: "test",
+    createdAt: "2026-01-01T00:00:00Z",
+    words: texts.map((text, i) => ({ id: i, text, start: 0.5 + i * 0.5, end: 0.9 + i * 0.5, type: "word" as const })),
+  };
+}
+
+/** The shell's automation hook (window.__tm()), as these tests use it. */
+interface FakeCtx {
+  setStep(step: 1 | 2 | 3 | null, note?: string): void;
+  setFooter(f: unknown): void;
+  setChips(fixed: { title: string; prompt: string }[], step?: string, opts?: { selection?: boolean }): void;
+  go(screen: string): void;
+}
+interface TextModeHook {
+  isOpen: boolean;
+  screen: string | null;
+  go(screen: string): void;
+  register(m: { id: string; mount(host: HTMLElement, ctx: FakeCtx): () => void }): void;
+  journey: { added: { cuts: number; captions: number; jumpZoom: boolean } };
+}
+declare global {
+  interface Window {
+    __tm: () => TextModeHook;
+  }
+}
+
+let dir: string;
+let srv: RunningServer;
+let browser: Browser;
+let page: Page;
+const errors: string[] = [];
+const shotDir = process.env.TEXT_SHOTS;
+
+const visible = (sel: string) => page.locator(sel).first().isVisible();
+const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
+/** Where the Timeline layout's parts are (to compare before entering and after leaving). */
+/** Pixels whose colour differs by more than 24 (of 255) in some channel: re-rasterised edges differ by a few units. */
+async function changedPixels(a: Buffer, b: Buffer): Promise<number> {
+  const [ra, rb] = await Promise.all([a, b].map((x) => sharp(x).removeAlpha().raw().toBuffer({ resolveWithObject: true })));
+  if (ra.info.width !== rb.info.width || ra.info.height !== rb.info.height) return -1;
+  let n = 0;
+  for (let i = 0; i < ra.data.length; i += 3) {
+    if (Math.max(Math.abs(ra.data[i] - rb.data[i]), Math.abs(ra.data[i + 1] - rb.data[i + 1]), Math.abs(ra.data[i + 2] - rb.data[i + 2])) > 24) n++;
+  }
+  return n;
+}
+
+const layout = () =>
+  page.evaluate(() => {
+    const out: Record<string, [number, number, number, number, string] | null> = {};
+    for (const sel of ["header.bar", "#left", ".center", "#stage", "#captionBar", ".center > .transport", "#inspector", "#timeline", "#chat", "#undo", "#render", "#chatToggle", "#aspect", "#script"]) {
+      const el = document.querySelector<HTMLElement>(sel);
+      const r = el?.getBoundingClientRect();
+      out[sel] = el && r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height), el.parentElement?.id || el.parentElement?.className || ""] : null;
+    }
+    return out;
+  });
+
+beforeAll(async () => {
+  dir = await freshDir("text-mode-ui");
+  const media = path.join(dir, "media");
+  await mkdir(media, { recursive: true });
+  for (const [name, color] of [["fala", "0x336699"], ["outra", "0x993366"]]) {
+    await runFfmpeg([
+      "-f", "lavfi", "-i", `color=c=${color}:s=180x320:r=30:d=10`,
+      "-f", "lavfi", "-i", "sine=f=330:d=10:sample_rate=48000",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+      path.join(media, `${name}.mp4`),
+    ]);
+  }
+  const cache = path.join(dir, CACHE_DIR, folderName("transcripts"));
+  await mkdir(cache, { recursive: true });
+  await writeFile(path.join(cache, "fala.json"), JSON.stringify({ transcript: transcript("fala", TEXTS), analysis: null }));
+  const file = path.join(dir, "Texto.chris");
+  await writeFile(
+    file,
+    JSON.stringify({
+      format: { aspect: "9:16", width: 180, height: 320, fps: 30 },
+      assets: [
+        { id: "fala", type: "video", path: "media/fala.mp4" },
+        { id: "outra", type: "video", path: "media/outra.mp4" },
+      ],
+      tracks: [{ id: "v1" }],
+      clips: [
+        { id: "c1", asset: "fala", track: "v1", start: 0, in: 0, out: 10 },
+        { id: "c2", asset: "outra", track: "v1", start: 10, in: 0, out: 2 },
+      ],
+    }),
+  );
+  const agent = fakeAgent();
+  srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, encoderProbe: async () => false, agentQuery: agent.query, agentAuthStatus: async () => ({ loggedIn: true, authMethod: "claude.ai" }) });
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    localStorage.setItem("chrisCut.chatOpen", "0");
+    window.__tm = () => (window.chrisCut as unknown as { textMode: TextModeHook }).textMode;
+  });
+  await page.goto(srv.url);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.evaluate(() => window.chrisCut.seek(1));
+  // The light preview copies are ready (the top bar's "preparing" mark is gone), so the layout holds still.
+  await page.waitForFunction(() => document.getElementById("prep")!.hidden && document.getElementById("save")!.classList.contains("saved"), null, { timeout: 60_000 });
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+});
+
+describe("Text mode: the shell", () => {
+  it("Timeline mode: the switch shows Timeline active, Text is no longer a tab, Render is there, Finish is not", async () => {
+    expect(await page.locator("#leftTabs [data-tab=script]").count()).toBe(0);
+    const tl = page.locator("[data-act=mode-timeline]");
+    const tx = page.locator("[data-act=mode-text]");
+    expect(await tl.getAttribute("aria-pressed")).toBe("true");
+    expect(await tx.getAttribute("aria-pressed")).toBe("false");
+    expect(await tl.textContent()).toBe(t("textShell.timeline"));
+    expect(await tx.textContent()).toBe(t("script.tab"));
+    expect(await tx.getAttribute("data-tip")).toBe(t("script.tabTip"));
+    expect(await tx.getAttribute("data-key")).toBe("T");
+    // Right after the undo/redo group.
+    expect(await page.evaluate(() => document.querySelector(".ibar")!.nextElementSibling!.className)).toBe("mode-switch");
+    expect(await visible("#render")).toBe(true);
+    expect(await visible("[data-act=text-finish]")).toBe(false);
+    expect(await visible("#textMode")).toBe(false);
+  });
+
+  it("the switch enters: full screen, three columns (text, preview, assistant), Render hidden; Finish leaves and the Timeline layout is back exactly", async () => {
+    await page.mouse.move(700, 450);
+    const before = await layout();
+    const shotBefore = await page.screenshot();
+    await openTextMode(page);
+    expect(await page.evaluate(() => document.body.classList.contains("texto"))).toBe(true);
+    expect(await page.locator("[data-act=mode-text]").getAttribute("aria-pressed")).toBe("true");
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-pressed")).toBe("false");
+    // Fills the window below the top bar.
+    const bar = await box("header.bar");
+    const tm = await box("#textMode");
+    expect(tm.x).toBe(0);
+    expect(Math.round(tm.width)).toBe(1360);
+    expect(Math.round(tm.y)).toBe(Math.round(bar.y + bar.height));
+    expect(Math.round(tm.y + tm.height)).toBe(900);
+    // The left panel, the inspector and the full timeline are hidden; Render too. Finish and the undo label show.
+    for (const sel of ["#left", "#inspector", "#timeline", "#render", "#aspect", "#settings"]) expect(await visible(sel), sel).toBe(false);
+    expect(await visible("[data-act=text-finish]")).toBe(true);
+    expect(await page.locator("[data-act=text-finish]").textContent()).toBe(t("textShell.finish"));
+    expect(await page.locator("#undo").textContent()).toBe(t("shortcuts.undo"));
+    expect(await page.locator("[data-act=assistant-toggle] .chat-toggle-text").textContent()).toBe(t("textShell.assistant"));
+    // The editor (the existing Text screen) in the content column; the preview and the assistant in their own.
+    expect(await page.evaluate(() => window.__tm().screen)).toBe("editor");
+    expect(await visible(".tm-content #script .script")).toBe(true);
+    expect(await visible(".tm-preview #stage #preview")).toBe(true);
+    expect(await visible(".tm-preview #play")).toBe(true);
+    expect(await page.locator(".tm-preview .tm-col-title").textContent()).toBe(t("textShell.preview"));
+    expect(await visible(".tm-assist .tm-chat > .chat.docked")).toBe(true);
+    expect(await page.locator(".tm-assist .tm-assist-title").textContent()).toBe(t("textShell.assistant"));
+    // Only the play button of the transport, and the time as m:ss.
+    for (const sel of ["#toStart", "#prevFrame", "#nextFrame", "#toEnd", "#help"]) expect(await visible(sel), sel).toBe(false);
+    expect(await page.locator(".tm-time").textContent()).toBe("00:01");
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, "text-mode-1360.png") });
+
+    await page.locator("[data-act=text-finish]").click();
+    await page.locator("#textMode").waitFor({ state: "hidden" });
+    expect(await page.evaluate(() => document.body.classList.contains("texto"))).toBe(false);
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-pressed")).toBe("true");
+    expect(await visible("#render")).toBe(true);
+    await page.mouse.move(700, 450);
+    await expect.poll(layout).toEqual(before);
+    // The same picture (the preview is fitted back to its place): no pixel off by more than anti-aliasing.
+    await expect.poll(async () => changedPixels(await page.screenshot(), shotBefore), { timeout: 5000 }).toBe(0);
+  });
+
+  it("the three columns never wrap: side by side at 1360 and at 1100 px wide; nothing below them but the bottom rows", async () => {
+    for (const width of [1360, 1100]) {
+      await page.setViewportSize({ width, height: 800 });
+      await openTextMode(page);
+      const content = await box(".tm-content");
+      const preview = await box(".tm-preview");
+      const assist = await box(".tm-assist");
+      expect(Math.round(preview.width), `preview @${width}`).toBe(270);
+      expect(Math.round(assist.width), `assistant @${width}`).toBe(290);
+      expect(Math.round(content.x + content.width)).toBeLessThanOrEqual(Math.round(preview.x));
+      expect(Math.round(preview.x + preview.width)).toBeLessThanOrEqual(Math.round(assist.x));
+      expect(Math.round(assist.x + assist.width)).toBe(width);
+      expect(Math.round(preview.y)).toBe(Math.round(content.y));
+      expect(Math.round(assist.y)).toBe(Math.round(content.y));
+      expect(content.width).toBeGreaterThanOrEqual(520);
+      // The columns run down to the bottom rows (here only the compact timeline, empty until it is built).
+      const tl = await box(".tm-tl");
+      expect(Math.round(content.y + content.height)).toBe(Math.round(tl.y));
+      expect(Math.round(tl.y + tl.height)).toBe(800);
+      expect(Math.round(tl.height)).toBe(0);
+      // The top bar fits: the Finish button is inside the window.
+      const finish = await box("[data-act=text-finish]");
+      expect(finish.x + finish.width).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      if (shotDir) await page.screenshot({ path: path.join(shotDir, `text-mode-${width}.png`) });
+      await closeTextMode(page);
+    }
+    await page.setViewportSize({ width: 1360, height: 900 });
+  });
+
+  it("Timeline mode at 1100 px wide: the top bar does not overflow; Render and the assistant button stay on screen", async () => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    const fits = async () => {
+      const bar = await box("header.bar");
+      for (const sel of ["#render", "#chatToggle", "[data-act=mode-timeline]", "[data-act=mode-text]", "#settings", "#undo"]) {
+        const b = await box(sel);
+        expect(b.x, sel).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width, sel).toBeLessThanOrEqual(bar.x + bar.width);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1100);
+    };
+    await fits();
+    // The project name gave way (a short chip); the switch shows icons, its names as aria-label and tooltip.
+    expect((await box("#projectName")).width).toBeLessThan(260);
+    expect(await visible("[data-act=mode-text] .mode-label")).toBe(false);
+    expect(await page.locator("[data-act=mode-text]").getAttribute("aria-label")).toBe(t("script.tab"));
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-label")).toBe(t("textShell.timeline"));
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("data-tip")).toBe(t("textShell.keyToggle"));
+    // While the "preparing" mark shows too.
+    await page.evaluate(() => {
+      const p = document.getElementById("prep")!;
+      p.hidden = false;
+      p.innerHTML = `<span class="ii" style="display:inline-block;width:13px"></span><span class="prep-n">2 · 34%</span>`;
+    });
+    await fits();
+    await page.evaluate(() => {
+      const p = document.getElementById("prep")!;
+      p.hidden = true;
+      p.textContent = "";
+    });
+    await page.setViewportSize({ width: 1360, height: 900 });
+  });
+
+  it("the switch's Timeline button leaves too; Finish is green; the Assistant button is filled while the column shows, outline while collapsed", async () => {
+    await page.mouse.move(700, 450);
+    const before = await layout();
+    // (polled: the button eases its colour)
+    const bg = (sel: string) => page.evaluate((s) => getComputedStyle(document.querySelector(s)!).backgroundColor, sel);
+    const color = (v: string) =>
+      page.evaluate((x) => {
+        const d = document.body.appendChild(Object.assign(document.createElement("div"), { style: `background: ${x}` }));
+        const c = getComputedStyle(d).backgroundColor;
+        d.remove();
+        return c;
+      }, v);
+    await openTextMode(page);
+    await expect.poll(() => bg("[data-act=text-finish]")).toBe(await color("var(--audio)"));
+    const toggle = "[data-act=assistant-toggle]";
+    expect(await page.locator(toggle).getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => bg(toggle)).toBe(await color("var(--accent)"));
+    await page.locator("[data-act=assistant-collapse]").click();
+    expect(await page.locator(toggle).getAttribute("aria-pressed")).toBe("false");
+    await expect.poll(() => bg(toggle)).toBe(await color("transparent"));
+    await page.locator(toggle).click();
+    await expect.poll(() => bg(toggle)).toBe(await color("var(--accent)"));
+    // Leaving through the switch: Text mode is gone, the layout is back, and the button is the plain chat toggle again.
+    await page.locator("[data-act=mode-timeline]").click();
+    await page.locator("#textMode").waitFor({ state: "hidden" });
+    expect(await page.evaluate(() => document.body.classList.contains("texto"))).toBe(false);
+    expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-pressed")).toBe("true");
+    expect(await page.locator("[data-act=mode-text]").getAttribute("aria-pressed")).toBe("false");
+    expect(await page.locator(toggle).getAttribute("aria-pressed")).toBeNull();
+    await page.mouse.move(700, 450);
+    await expect.poll(layout).toEqual(before);
+  });
+
+  it("T toggles the mode (not while typing); Esc does not leave", async () => {
+    await page.locator("#timeline").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("t");
+    await page.locator("#textMode").waitFor({ state: "visible" });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    expect(await visible("#textMode")).toBe(true);
+    // Typing a T in the assistant's message box types it.
+    await page.locator(".tm-chat textarea").click();
+    await page.keyboard.press("t");
+    expect(await visible("#textMode")).toBe(true);
+    expect(await page.inputValue(".tm-chat textarea")).toBe("t");
+    await page.locator(".tm-chat textarea").fill("");
+    await page.locator(".tm-preview .tm-col-title").click();
+    await page.keyboard.press("t");
+    await page.locator("#textMode").waitFor({ state: "hidden" });
+    // The "?" panel lists T and Esc in the Text group.
+    await page.keyboard.press("Shift+Slash");
+    await page.locator("dialog.shortcuts .sc-cat", { hasText: t("script.tab") }).click();
+    const list = page.locator("dialog.shortcuts .sc-list");
+    await expect.poll(() => list.textContent()).toContain(t("textShell.keyToggle"));
+    expect(await list.textContent()).toContain(t("textShell.keyEsc"));
+    await page.locator("dialog.shortcuts .x").click();
+    await page.locator("dialog.shortcuts").waitFor({ state: "hidden" });
+  });
+
+  it("one undo history: an edit made in Text mode is undone in Timeline mode", async () => {
+    await openTextMode(page);
+    const name = await page.evaluate(() => window.chrisCut.store.project.name ?? null);
+    await page.evaluate(() => window.chrisCut.store.apply({ ...window.chrisCut.store.project, name: "In Text mode" }));
+    await closeTextMode(page);
+    expect(await page.evaluate(() => window.chrisCut.store.project.name)).toBe("In Text mode");
+    await page.locator("#undo").click();
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.name ?? null)).toBe(name);
+  });
+
+  it("the assistant column collapses (the top-bar button shows it again) and the choice is remembered", async () => {
+    await openTextMode(page);
+    const toggle = page.locator("[data-act=assistant-toggle]");
+    expect(await toggle.getAttribute("aria-pressed")).toBe("true");
+    const wide = (await box(".tm-content")).width;
+    await page.locator("[data-act=assistant-collapse]").click();
+    expect(await visible(".tm-assist")).toBe(false);
+    expect(await toggle.getAttribute("aria-pressed")).toBe("false");
+    expect((await box(".tm-content")).width).toBeGreaterThan(wide + 250);
+    expect(JSON.parse((await page.evaluate(() => localStorage.getItem("chrisCut.textPrefs")))!).assistantOpen).toBe(false);
+    // Remembered across a reload (and Text mode itself reopens: it is saved in the view).
+    await page.reload();
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await openTextMode(page);
+    expect(await visible(".tm-assist")).toBe(false);
+    await toggle.click();
+    expect(await visible(".tm-assist")).toBe(true);
+    expect(await toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(await visible(".tm-assist .tm-chat > .chat")).toBe(true);
+    await closeTextMode(page);
+    // In Timeline mode the button still opens the chat column.
+    expect(await page.evaluate(() => document.body.classList.contains("chat-open"))).toBe(false);
+    await toggle.click();
+    expect(await page.evaluate(() => document.body.classList.contains("chat-open"))).toBe(true);
+    await toggle.click();
+  });
+
+  it("a screen that is not registered falls back to the editor", async () => {
+    await openTextMode(page);
+    for (const id of ["start", "cuts", "review"]) {
+      await page.evaluate((s) => window.__tm().go(s), id);
+      expect(await page.evaluate(() => window.__tm().screen)).toBe("editor");
+      expect(await visible(".tm-screen-editor .script")).toBe(true);
+    }
+    await closeTextMode(page);
+  });
+
+  it("screens drive the step bar, the footer and the chips; a journey left half way reopens where it was", async () => {
+    await page.evaluate(() => {
+      const w = window as unknown as Record<string, number>;
+      const tm = window.__tm();
+      tm.register({
+        id: "sources",
+        mount(host, ctx) {
+          host.append(Object.assign(document.createElement("h1"), { textContent: "S1", className: "fake-s1" }));
+          (window as unknown as { __s1: FakeCtx }).__s1 = ctx;
+          ctx.setStep(1, "62%");
+          ctx.setChips([{ title: "Which files have speech?", prompt: "Which files of this project have speech?" }], "sources");
+          ctx.setFooter({ back: { label: "Back", onClick: () => (w.back = (w.back ?? 0) + 1) }, next: { step: "Transcription", what: "transcribes 2 files · 1:00", onClick: () => ctx.go("cuts") } });
+          return () => (w.unmounted = (w.unmounted ?? 0) + 1);
+        },
+      });
+      tm.register({
+        id: "cuts",
+        mount(host, ctx) {
+          host.append(Object.assign(document.createElement("h1"), { textContent: "S2", className: "fake-s2" }));
+          ctx.setStep(2);
+          ctx.setFooter({ next: { step: "Review cuts", busy: true, onClick: () => (w.busyClicked = 1) }, secondary: { label: "Cut nothing", icon: "check", onClick: () => {} } });
+          return () => {};
+        },
+      });
+    });
+    await openTextMode(page);
+    await page.evaluate(() => window.__tm().go("sources"));
+    expect(await visible(".fake-s1")).toBe(true);
+    // Step bar: 1 current (with its note), 2 and 3 to do; the skip link at the right.
+    expect(await page.locator(".tm-step").allTextContents()).toEqual([`1${t("textShell.step1")}62%`, `2${t("textShell.step2")}`, `3${t("textShell.step3")}`]);
+    expect(await page.locator(".tm-step.current").getAttribute("aria-current")).toBe("step");
+    expect(await page.locator("[data-act=journey-skip]").textContent()).toBe(t("textShell.skip"));
+    // Footer: Back on the left, the next button with its two lines.
+    expect(await page.locator("[data-act=journey-back]").textContent()).toBe("Back");
+    expect(await page.locator("[data-act=journey-next] .tm-next-what").textContent()).toBe(`${t("textShell.nextStep")} · transcribes 2 files · 1:00`);
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe("Transcription");
+    const back = await box("[data-act=journey-back]");
+    const next = await box("[data-act=journey-next]");
+    expect(back.x).toBeLessThan(next.x);
+    expect(Math.round(next.height)).toBe(52);
+    // Chips: the step's line and the fixed chip (no AI chips yet); a click puts its prompt in the assistant.
+    expect(await page.locator(".tm-chips-line").textContent()).toBe(t("textShell.chipsStep"));
+    expect(await page.locator("[data-act=assistant-chip]").allTextContents()).toEqual(["Which files have speech?"]);
+    // A screen with words selected asks for the selection's line.
+    await page.evaluate(() => (window as unknown as { __s1: FakeCtx }).__s1.setChips([{ title: "Which files have speech?", prompt: "Which files of this project have speech?" }], "sources", { selection: true }));
+    expect(await page.locator(".tm-chips-line").textContent()).toBe(t("textShell.chipsSelection"));
+    await page.evaluate(() => (window as unknown as { __s1: FakeCtx }).__s1.setChips([{ title: "Which files have speech?", prompt: "Which files of this project have speech?" }], "sources"));
+    expect(await page.locator(".tm-chips-line").textContent()).toBe(t("textShell.chipsStep"));
+    await page.locator("[data-act=assistant-chip]").click();
+    expect(await page.inputValue(".tm-chat textarea")).toBe("Which files of this project have speech?");
+    await page.locator(".tm-chat textarea").fill("");
+    await page.locator("[data-act=journey-back]").click();
+    expect(await page.evaluate(() => (window as unknown as Record<string, number>).back)).toBe(1);
+
+    // Next: step 2 with a busy next button (grey, not clickable, opens by itself), step 1 done and clickable.
+    await page.locator("[data-act=journey-next]").click();
+    expect(await visible(".fake-s2")).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as Record<string, number>).unmounted)).toBe(1);
+    expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-secondary]").textContent()).toBe("Cut nothing");
+    expect(await page.locator("[data-act=journey-next]").isDisabled()).toBe(true);
+    expect(await page.locator("[data-act=journey-next] .tm-next-what").textContent()).toBe(t("textShell.opensByItself"));
+    expect(await page.locator("[data-act=journey-next] .tm-spinner").count()).toBe(1);
+    // No fixed chips here: the line and the chips are gone.
+    expect(await visible(".tm-chips-line")).toBe(false);
+    expect(await page.locator("[data-act=journey-step]").count()).toBe(1);
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, "text-mode-journey.png") });
+
+    // Leaving half way and coming back reopens S2.
+    await closeTextMode(page);
+    await openTextMode(page);
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("cuts");
+    // A done step goes back to it.
+    await page.locator("[data-act=journey-step][data-step='1']").click();
+    expect(await visible(".fake-s1")).toBe(true);
+    // Skip: the editor, no step bar, no footer; the next visit opens on the editor.
+    await page.locator("[data-act=journey-skip]").click();
+    expect(await page.evaluate(() => window.__tm().screen)).toBe("editor");
+    expect(await visible(".tm-bar")).toBe(false);
+    expect(await visible(".tm-foot")).toBe(false);
+    await closeTextMode(page);
+    await openTextMode(page);
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    await closeTextMode(page);
+  });
+
+  it("E4: leaving shows what the journey added in this visit, over the preview", async () => {
+    await openTextMode(page);
+    await page.evaluate(() => Object.assign(window.__tm().journey.added, { cuts: 52, captions: 41, jumpZoom: true }));
+    await closeTextMode(page);
+    const toast = page.locator(".center #stage .tm-toast");
+    expect(await toast.textContent()).toBe(`${t("textShell.cutsApplied.other", { n: "52" })} · ${t("textShell.captionsCreated.other", { n: "41" })} · ${t("textShell.zoomOn")}`);
+    // Only what happened, and nothing when nothing did.
+    await openTextMode(page);
+    expect(await page.locator(".tm-toast").count()).toBe(0);
+    await closeTextMode(page);
+    expect(await page.locator(".tm-toast").count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});

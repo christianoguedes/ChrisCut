@@ -63,6 +63,15 @@ import aboutMsgs from "./about.js";
 import mainMsgs from "./main.js";
 import apiMsgs from "./api.js";
 import chatMsgs from "./chat.js";
+import textShellMsgs from "./textShell.js";
+import textTimelineMsgs from "./textTimeline.js";
+import scriptViewMsgs from "./scriptView.js";
+import aiBusyMsgs from "./aiBusy.js";
+import textStartMsgs from "./textStart.js";
+import textCutsMsgs from "./textCuts.js";
+import textCaptionsMsgs from "./textCaptions.js";
+import textMoreMsgs from "./textMore.js";
+import textAiMsgs from "./textAi.js";
 
 export const MESSAGES = {
   ...commonMsgs,
@@ -129,6 +138,15 @@ export const MESSAGES = {
   ...mainMsgs,
   ...apiMsgs,
   ...chatMsgs,
+  ...textShellMsgs,
+  ...textTimelineMsgs,
+  ...scriptViewMsgs,
+  ...aiBusyMsgs,
+  ...textStartMsgs,
+  ...textCutsMsgs,
+  ...textCaptionsMsgs,
+  ...textMoreMsgs,
+  ...textAiMsgs,
 };
 
 export type MessageKey = keyof typeof MESSAGES;

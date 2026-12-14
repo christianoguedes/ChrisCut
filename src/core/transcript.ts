@@ -102,6 +102,21 @@ export interface TranscriptAnalysis {
   createdAt: string;
   /** Extra instructions the user gave for this analysis ("seja mais agressivo"). */
   instructions?: string;
+  /**
+   * Suggestions for the steps of the Text workspace's journey, prepared in the same
+   * pass (docs/TEXT-JOURNEY.md, 6.2): shown as chips in the assistant column. Ids are
+   * unique inside the file ("g1", "g2", …). Bundles cached before this field existed
+   * simply do not have it.
+   */
+  suggestions?: StepSuggestion[];
+}
+
+/** One suggestion of the AI pass for a step of the Text workspace (a chip; its prompt goes to the assistant). */
+export interface StepSuggestion {
+  id: string;
+  step: "sources" | "text" | "cuts" | "captions";
+  title: string;
+  prompt: string;
 }
 
 /** Options of the cut screen. */

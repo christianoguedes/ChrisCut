@@ -92,6 +92,7 @@ import { EDITING_TTL_MS, IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem
 import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
+import { registerTextAiRoutes } from "./text-ai.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
@@ -1396,6 +1397,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   registerTranscriptRoutes(app, transcripts);
 
+  // ---------- the Text workspace's AI jobs (passages, summary, key words, highlights, translation) ----------
+
+  const textAiRoutes = registerTextAiRoutes(app, {
+    dir: () => lp.dir,
+    project: () => lp.project,
+    sources: () => media,
+    scripts: async () => {
+      const scripts: ScriptSources = new Map();
+      for (const id of new Set(lp.project.clips.map((c) => c.asset))) {
+        const b = await transcripts.read(id).catch(() => null);
+        if (b) scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
+      }
+      return scripts;
+    },
+    transcript: (assetId) => transcripts.read(assetId).catch(() => null),
+    settings,
+    jobs,
+    agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
+    emit: (ev) => broadcast(ev),
+  });
+
   // ---------- chat with Claude ----------
 
   const chat = new ChatSession(
@@ -1749,6 +1771,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       captionWatch?.w.close();
       driveSvc.auth.cancel();
       agentRoutes.close();
+      textAiRoutes.close();
       chat.dispose();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);

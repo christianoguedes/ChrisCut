@@ -107,10 +107,12 @@ export const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
-    // Dispatched by TextScreen.handleKey (ui/text-screen.ts), called first from main.ts; T is in main.ts.
+    // Dispatched by TextScreen.handleKey (ui/text-screen.ts), called first from main.ts; T and Esc are in main.ts
+    // (Text mode: Esc only closes menus and popovers, it does not leave the mode).
     title: t("script.tab"),
     items: [
-      ["T", t("shortcuts.textOpen")],
+      ["T", t("textShell.keyToggle")],
+      ["Esc", t("textShell.keyEsc")],
       [t("shortcuts.keyDragShift"), t("shortcuts.words")],
       ["Shift + ← / → / ↑ / ↓", t("shortcuts.textSelectKeys")],
       ["Ctrl + A", t("shortcuts.textSelectAll")],

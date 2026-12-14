@@ -16,7 +16,7 @@ import { CACHE_DIR } from "../src/core/proxy.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { t } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
-import { freshDir } from "./helpers.js";
+import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
 
 const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
 function transcript(assetId: string, texts: string[]): Transcript {
@@ -100,7 +100,7 @@ beforeAll(async () => {
   await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
-  await page.locator('#leftTabs [data-tab="script"]').click();
+  await openTextMode(page);
   await page.waitForFunction(() => document.querySelectorAll(".script-text .w").length > 10, null, { timeout: 15000 });
 });
 
@@ -111,7 +111,7 @@ afterAll(async () => {
 
 describe("script panel", () => {
   it("shows the words of every transcribed clip in timeline order, one paragraph per file", async () => {
-    expect(await page.locator("#leftTabs [data-tab=script]").textContent()).toBe(t("script.tab"));
+    expect(await page.locator("[data-act=mode-text]").textContent()).toBe(t("script.tab"));
     expect(await played()).toEqual([...TEXTS, "um", "dois", "três"]);
     expect(await page.locator("section.script-block:not(.pending) .script-file").allTextContents()).toEqual(["fala.mp4", "outra.mp4"]);
     // The 2.1 s silence after "falar" and the 2.6 s at the end of fala.mp4.
@@ -119,12 +119,12 @@ describe("script panel", () => {
     // The music has no transcript: offered to transcribe, in its place in the text.
     expect(await page.locator("section.pending .script-file").textContent()).toBe("musica.wav");
     expect(await page.locator('[data-act="script-transcribe"]').getAttribute("data-asset")).toBe("musica");
-    // A floating window over the editor: the text, the preview with its caption look and transport, the assistant.
-    expect(await page.locator("#textoWin").isVisible()).toBe(true);
-    expect(await page.locator("#textoWin #script").isVisible()).toBe(true);
-    expect(await page.locator("#textoWin #captionBar").isVisible()).toBe(true);
-    expect(await page.locator("#textoWin #stage #preview").isVisible()).toBe(true);
-    expect(await page.locator("#textoWin #play").isVisible()).toBe(true);
+    // Text mode, full screen: the text, the preview with its caption look and transport, the assistant.
+    expect(await page.locator("#textMode").isVisible()).toBe(true);
+    expect(await page.locator("#textMode #script").isVisible()).toBe(true);
+    expect(await page.locator("#textMode #captionBar").isVisible()).toBe(true);
+    expect(await page.locator("#textMode #stage #preview").isVisible()).toBe(true);
+    expect(await page.locator("#textMode #play").isVisible()).toBe(true);
     expect(await page.evaluate(() => document.getElementById("script")!.getBoundingClientRect().width)).toBeGreaterThan(380);
     // No fixed help text: the selection's actions only show with a selection.
     expect(await page.locator(".script-sel").isVisible()).toBe(false);
@@ -371,7 +371,7 @@ describe("script panel", () => {
     await page.locator(".script-pop .sc-in").click();
     await page.locator(".script-pop .sc-in").fill("1");
     await page.locator(".script-pop .sc-in").press("Enter");
-    await page.locator(".tw-title").click(); // closes the popover, inside the window
+    await page.locator("#textMode .tm-col-title").click(); // closes the popover, inside Text mode
     await expect
       .poll(() => page.locator(".script-text .w.pause").evaluateAll((els) => els.map((e) => e.className + ":" + e.textContent).join("|")))
       .toBe("w pause:2.1 s|w pause:2.6 s");
@@ -424,22 +424,21 @@ describe("script panel", () => {
 
   it("is easy to come back to: T, the clip's menu (at its words) and its place remembered", async () => {
     await word("muito").click();
-    // Esc (nothing being edited) closes the window: the editor is back as it was.
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await expect.poll(() => page.locator("#textoWin").isVisible()).toBe(false);
+    // Finish closes Text mode: the editor is back as it was.
+    await closeTextMode(page);
+    await expect.poll(() => page.locator("#textMode").isVisible()).toBe(false);
     expect(await page.locator("#captionBar").isVisible()).toBe(false);
     expect(await page.locator(".center #stage #preview").isVisible()).toBe(true);
     expect(await page.locator("#inspector").isVisible()).toBe(true);
     await page.locator("#timeline").click({ position: { x: 5, y: 5 } });
     await page.keyboard.press("t");
-    await expect.poll(() => page.locator("#textoWin .script").isVisible()).toBe(true);
+    await expect.poll(() => page.locator("#textMode .script").isVisible()).toBe(true);
     // The cursor is where it was.
     expect(await page.locator(".script-text .w.caret").textContent()).toBe("muito");
-    // Its ✕ goes back to the timeline; T opens it again.
-    await page.locator("#textoWinClose").click();
+    // Finish goes back to the timeline; T opens it again.
+    await closeTextMode(page);
     await expect.poll(() => page.locator("#library").isVisible()).toBe(true);
-    expect(await page.locator("#textoWin").isVisible()).toBe(false);
+    expect(await page.locator("#textMode").isVisible()).toBe(false);
     // Right click on the second clip › Edit transcript: the screen opens at its words.
     await page.locator('[data-clip="c2"]').click({ button: "right" });
     await page.locator(".ctx-menu .ctx-item", { hasText: t("timeline.editTranscript") }).click();
