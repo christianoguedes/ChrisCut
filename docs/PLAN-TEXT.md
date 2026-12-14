@@ -1,5 +1,7 @@
 # Text workspace: transcription, cutting by text and captions (journey redesign)
 
+> **Superseded.** This plan is kept as history of the design rounds. The current, single source of truth is [`TEXT-JOURNEY.md`](TEXT-JOURNEY.md) (the journey, screen by screen) and [`TEXT-JOURNEY-AGENTS.md`](TEXT-JOURNEY-AGENTS.md) (work packages and review). Where this file disagrees with them, they win.
+
 > **Status: design proposal, nothing implemented.** Written in December 2026 from the user's review of the current Text screen. Sections 9 and 10 list the work packages for the implementing agents and the decisions still open.
 > Updated with the user's answers (section 10): full-window workspace; step 1 starts from what is on the timeline; cuts are never analysed silently, but the person is always asked; Whisper without fillers is accepted.
 > Scope: the whole journey, from the first time a project is transcribed to a small fix in a caption that already exists.
