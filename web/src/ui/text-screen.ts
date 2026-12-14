@@ -43,6 +43,7 @@ import {
 } from "../../../src/core/script.js";
 import { applyReview, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
 import { lengthOf } from "../../../src/core/edit.js";
+import { frameSize } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import type { JobSummary } from "../../../src/server/types.js";
 import { fmtNumber, t, tn, type MessageKey } from "../../../src/i18n/index.js";
@@ -53,7 +54,8 @@ import { iconButton, inlineIcon } from "./icons.js";
 import { scrubInput } from "./inspector.js";
 import { chooseEngine } from "./transcribe-engine.js";
 import { askAssistant, type AssistantDock } from "./chat.js";
-import { CaptionLines } from "./caption-lines.js";
+import { CaptionLines, styledProject } from "./caption-lines.js";
+import { applyLastOrDefaultCaptionStyle } from "../caption-defaults.js";
 import { filePassages } from "./text-steps/sources.js";
 import { foundHighlights, onHighlights, playStretch, TextMore } from "./text-more.js";
 import { registerTextScreen, setTextPrefs, textPrefs, textScreen, type SidePanel, type TextCtx } from "./text-mode.js";
@@ -540,7 +542,16 @@ export class TextScreen {
     const clips = p.clips.filter((c) => ready.includes(c.asset) && !p.subtitles.items.some((it) => it.clip === c.id)).map((c) => c.id);
     if (!clips.length) return;
     const doc = buildScript(p, this.sources, this.scripts);
-    this.applyCaptions(captionsFromScript(p, this.sources, doc, clips));
+    if (p.subtitles.items.length) return this.applyCaptions(captionsFromScript(p, this.sources, doc, clips));
+    // The project's first captions start from the last look used, else the default style (D2):
+    // the look and the captions in one undo step (a custom animation's file is written first).
+    const { width, height } = frameSize(p);
+    void applyLastOrDefaultCaptionStyle(width, height, (look) => {
+      const now = this.store.project;
+      if (now.subtitles.items.length) return;
+      const next = captionsFromScript(styledProject(now, look), this.sources, buildScript(now, this.sources, this.scripts), clips);
+      if (next.subtitles.items.length) this.applyCaptions(next, { keepLook: true });
+    }).catch((e: Error) => this.env.message(e.message, "error"));
   }
 
   private get sources(): Map<string, SourceInfo> {
@@ -963,10 +974,13 @@ export class TextScreen {
     void this.transcribe([assetId], true, anchor);
   }
 
-  /** The look of captions made here: animated ("Highlight") unless the project already chose one. */
-  private applyCaptions(next: ReturnType<typeof captionsFromScript>): void {
+  /**
+   * The look of captions made here: animated ("Highlight") unless the project already chose one;
+   * `keepLook` when the look is the person's (D2), which may be "no animation".
+   */
+  private applyCaptions(next: ReturnType<typeof captionsFromScript>, o: { keepLook?: boolean } = {}): void {
     if (next === this.store.project) return;
-    if (next.subtitles.style.animation === "none") next.subtitles.style.animation = "palavra";
+    if (!o.keepLook && next.subtitles.style.animation === "none") next.subtitles.style.animation = "palavra";
     next.subtitles.hidden = false;
     if (this.store.apply(next)) this.env.message(t("texto.captionsMade"), "info");
   }
