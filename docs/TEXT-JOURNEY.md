@@ -1011,7 +1011,7 @@ These were decided by the designer where the owner's answer was not explicit. Th
 
 | # | Assumption | Where to change it |
 |---|---|---|
-| A1 | The owner wrote "the default is 10 s" about pauses. Today the Text screen uses 1 s and the assistant's tools 5 s. This spec uses **10 s as the default of the automatic pause cut** (`PAUSE_CUT_DEFAULT`, used by the review's Pauses field, the editor's "Cut pauses" button and the assistant's tools) and keeps **1 s as the shortest pause shown as a pill** in the text (`PAUSE_MIN`). The pictures show "> 1 s": follow the constant, not the pictures. | `PAUSE_CUT_DEFAULT` in `src/core/text-journey.ts` |
+| A1 | **Confirmed by the owner (2026-12-14): 10 s.** The owner wrote "the default is 10 s" about pauses. Today the Text screen uses 1 s and the assistant's tools 5 s. This spec uses **10 s as the default of the automatic pause cut** (`PAUSE_CUT_DEFAULT`, used by the review's Pauses field, the editor's "Cut pauses" button and the assistant's tools) and keeps **1 s as the shortest pause shown as a pill** in the text (`PAUSE_MIN`). The pictures show "> 1 s": follow the constant, not the pictures. | `PAUSE_CUT_DEFAULT` in `src/core/text-journey.ts` |
 | A2 | "Ask for suggestions for every step right after transcribing" is done inside the existing post-transcription AI pass (one call per file, not a new one), and the cut candidates of every level come from that same pass, so choosing a level usually opens the review with no wait. | 6.2 |
 | A3 | Automatic uses level Standard; Step by step always opens on Manual. | S0, S2 |
 | A4 | Shadow gets a colour only (no strength slider). | S3.4, 6.3 |
