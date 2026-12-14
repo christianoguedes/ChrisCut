@@ -1,0 +1,62 @@
+# Semantic search in the footage: analysis and plan
+
+> **Status: research.** Decided: the first model to test is **SigLIP 2** (Google, Apache 2.0, multilingual: Portuguese queries work without translation). Nothing is implemented yet; the user journey is still being shaped (section 3).
+> Research done in December 2026.
+
+## 1. Summary
+
+A CLIP-like model turns images and texts into vectors in the same space. Search = encode the query, compare with the vectors of frames sampled from the footage (cosine), merge neighbouring hits into ranges. No labels, no training.
+
+ChrisCut already has most of the plumbing: `onnxruntime-node` with DirectML/Core ML (`src/core/cutout.ts`), proxies with a keyframe every 10 frames (`src/core/proxy.ts`), `.chris-cache`, on-demand model download (whisper), transcripts, and the `editor` MCP tools. Missing: the model, an index and the UI.
+
+## 2. Models and licenses
+
+| Piece | Choice | License | Notes |
+|---|---|---|---|
+| Image + text | **SigLIP 2 base** (patch16, 224/256) — first to test | Apache 2.0 | Multilingual; sigmoid scores allow a "not found" threshold. ONNX: `onnx-community/siglip2-base-patch16-256-ONNX`. |
+| Alternative | Perception Encoder PE-Core B16 (Meta) | Apache 2.0 | Strong; compare with SigLIP 2 on our footage. |
+| Lighter fallback | OpenAI CLIP ViT-B/32 | MIT | English only (the assistant could translate). |
+| Video (actions, motion) — optional, later | Qwen3-VL-Embedding-2B | Apache 2.0 | ~2B params: GPU-class machines only. |
+| Speech meaning | multilingual-e5-small / BGE-M3 | MIT | On the transcripts we already cache. |
+| Sounds | LAION CLAP (htsat-fused) | Apache 2.0 | Check the license of any other variant. |
+| **Not usable** | MobileCLIP / MobileCLIP2 (Apple, research only); jina-clip-v2 and nomic-embed-vision (CC BY-NC) | — | Not in a product. |
+| Faces | — | — | Avoid for now: the good face models (InsightFace) are non-commercial, and faces are sensitive personal data (LGPD/GDPR). |
+
+Runtime: `onnxruntime-node` (already shipped); tokenizer and preprocessing via `@huggingface/transformers` (Apache 2.0) or hand-written (resize + normalize is trivial; the Gemma tokenizer is not).
+
+Weight (estimates, to be measured in the first test): SigLIP 2 base ~200–400 MB quantized, ~0.5–1 GB RAM while indexing, ~15–40 ms per frame on Apple Silicon, ~40–100 ms on a mid-range Windows CPU. Index on disk: ~3–6 MB per hour of footage. Query: < 100 ms. The model is downloaded in Settings (like the whisper model), never in the installer.
+
+## 3. User journey (scenarios under discussion)
+
+1. **Index on import.** A setting "index new media automatically" (see section 4). The vectors are not handed to the language model as numbers (they mean nothing to it): the assistant reaches them through tools — `search_footage(query, scope)`, `find_similar(asset, time)`, `list_moments(asset)` — and through text derived from them (moment labels).
+2. **Auto edit.** The person picks subtitle style, target duration, tone (close to the Text screen / script): transcript → Claude chooses the story to fit the duration → b-roll found by visual search → captions → music (catalog) → ducking. Output is a normal, editable, undoable timeline. Mostly an assistant workflow (a skill + a form), visual search adds the b-roll and the choice of the best shot.
+3. **Key moments on the ruler** (like Premiere markers): a mark over the ruler, tooltip with a short text. Moments belong to the **media file** (source time) and are shown on the timeline mapped through the clips (only where that part of the file is in the edit). Detected from shot changes, embedding jumps, topic changes in the transcript and sound events. They live in the cache (derived data); the person can promote one to a real marker (that would be a schema change: `DOC_VERSION`).
+   - The short text needs words: zero-shot labels from a fixed vocabulary (local, cheap), the transcript at that instant, or a caption of the keyframe (local captioner such as Florence-2 / SmolVLM2, or Claude vision on a few dozen thumbnails).
+4. **Search in the timeline.** A search field; one hit → the playhead jumps there; several → a dropdown (thumbnail + time), ↑/↓ and Enter, "next hit" shortcut. Searches only the source ranges used by the clips, plus the subtitles. Shortcut in `web/src/main.ts` and `web/src/ui/shortcuts.ts`.
+5. **Search in media not on the timeline.** A window (same floating pattern as the Text screen, `textWin`) with a source player, the assistant docked (`dock(host, { context: "media" })`) and the search. Results as a relevance heat strip over the scrubber; In/Out (I/O) and "insert into timeline".
+
+Extra ideas: "find similar" from a frame (right click); grouping takes of the same scene; duplicate import warning; index the Recursos folder once for every project; hybrid ranking (image + speech + sound); Claude vision re-checks the top hits only.
+
+## 4. Indexing policy
+
+Recommendation: **automatic by default once the model is downloaded**, as a low-priority background job, with a setting to turn it off.
+
+- Read the **proxy**, not the original: it is 720p and has a keyframe every 10 frames, so `-skip_frame nokey` decodes ~3 frames per second of footage almost for free. Index after the proxy job ends.
+- Two passes: a quick one (one frame per shot + every ~2 s) right after import; a denser one only where needed (on a search, or when idle).
+- One job at a time, paused while playing or rendering, and on battery (Electron `powerMonitor`); cancellable; progress via `stateBadge`.
+- Keyed by `content-key.ts`: the same file is never indexed twice; a model change re-indexes.
+
+## 5. Architecture sketch
+
+- `src/core/visual-index.ts` (Node): frame sampling with ffmpeg, ONNX encoder (same providers as `cutout.ts`), cache in `.chris-cache/<index>` (a new `FolderKind` with its four names).
+- `src/core/semantic-search.ts` (pure, runs in the browser): cosine, merging hits into ranges, hybrid ranking, moments.
+- `src/server/visual-search.ts`: jobs, snapshot state, routes (pattern of `voice.ts`, `cutout.ts`, `speech.ts`).
+- MCP tools in `src/server/chat.ts` and a section in the relevant `chriscut-*` skill.
+- Tests: a fake encoder and a fake model server (as with whisper and deep-filter); never download the real model in tests.
+
+## 6. First experiment (SigLIP 2)
+
+1. Export / fetch the ONNX (vision and text towers), fp32 and int8.
+2. Benchmark on a Mac M-series and a Windows laptop: ms per frame (CPU, Core ML, DirectML), RAM, time to index 1 h of proxy.
+3. Quality on real footage (UFCAT videos): 20–30 queries in Portuguese and English, precision of the top 5; compare with PE-Core B16 and CLIP B/32.
+4. Decide the score threshold for "not found" and the sampling rate.
