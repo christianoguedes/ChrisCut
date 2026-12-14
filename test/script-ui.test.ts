@@ -302,6 +302,34 @@ describe("script panel", () => {
     await expect.poll(async () => (await project()).subtitles.items.length).toBe(0);
   });
 
+  it("a correction draws only that word again (the others stay the same elements); the field has its own layout and widens a few letters at a time", async () => {
+    await page.evaluate(() => {
+      const w = [...document.querySelectorAll<HTMLElement>(".script-text .w")];
+      (window as unknown as { keep: HTMLElement[] }).keep = ["Olá", "hoje", "vamos", "um"].map((x) => w.find((e) => e.textContent === x)!);
+    });
+    await word("pessoal").dblclick();
+    await page.locator('[data-act="text-correct"]').click();
+    const input = page.locator(".script-edit");
+    await expect.poll(() => input.isVisible()).toBe(true);
+    // A key typed lays out only the field (not the whole text), and its width does not follow every letter.
+    expect(await input.evaluate((e) => getComputedStyle(e).contain)).toBe("strict");
+    const width = await input.evaluate((e) => (e as HTMLElement).style.width);
+    await input.press("End");
+    await page.keyboard.type("s");
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+    expect(await input.inputValue()).toBe("pessoals");
+    expect(await input.evaluate((e) => (e as HTMLElement).style.width)).toBe(width);
+    await input.fill("pessoas");
+    await input.press("Enter");
+    await expect.poll(() => page.locator(".script-text .w.edited").allTextContents()).toEqual(["pessoas"]);
+    expect(await page.evaluate(() => (window as unknown as { keep: HTMLElement[] }).keep.map((e) => e.isConnected))).toEqual([true, true, true, true]);
+    expect(await page.locator(".script-edit").count()).toBe(0);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => page.locator(".script-text .w.edited").count()).toBe(0);
+    expect(await played()).toEqual([...TEXTS, "um", "dois", "três"]);
+    expect(errors).toEqual([]);
+  });
+
   it("Enter starts a new caption phrase at the cursor (↵); a click on ↵ takes it away", async () => {
     await makeCaptions();
     await expect.poll(async () => (await project()).subtitles.items.length).toBeGreaterThan(0);
