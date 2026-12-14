@@ -1048,3 +1048,33 @@ Questions the implementing agents raised, answered by the designer of the journe
 | W15 | A failed top chip stays red until clicked or closed. | Yes, as built. |
 | W16 | Colour of the played word in `ScriptView`. | **Change:** the editor's blue (`#3b6fe0`, the same value the editor uses). `--accent` is reserved for the cursor and the playhead. |
 | W17 | Below 1200 px in Timeline mode the mode switch shows icons only. | **Change.** The switch keeps its names (icon + word rule). Before dropping them, shrink other things first (project name with an ellipsis; the "Saved" mark becomes icon only). Icons only **below 1100 px** (the spec's minimum). |
+
+### 9.3 Answers to the Wave 2 questions (binding for Wave 3)
+
+The agents of Wave 2 raised these questions. The orchestrator applied the defaults below so Wave 3 could start. A designer answer that arrives later replaces the default.
+
+| # | Question | Answer |
+|---|---|---|
+| X1 | S0b busy card: the Pauses count during "Find cuts". | Shown as done at once (no AI), as in S2b. |
+| X2 | S1: where a file goes once it is checked. | At the end of the edit (as built). |
+| X3 | S1 Language menu. | A fixed list of 27 common languages, named by the browser in the interface language (as built). |
+| X4 | S1b count line. | The count only (table 5), with no total length. |
+| X5 | S1c / S0b Try again. | Reuse the engine chosen in S1 (the remembered engine). S0b's retry passes that engine too. |
+| X6 | S2 "suggested" badge icon. | **Not the spark** (rule 8 keeps it for the assistant). Use the star icon (or the bulb if no star exists). |
+| X7 | Automatic + "Cut nothing". | In Automatic, "Cut nothing" goes **straight to the editor** (captions created as by the next button), like Automatic's next. Step by step still goes to S3. |
+| X8 | After S2c, the cuts that were not applied. | Stay pending and switched off in `journey.review`; the editor's Suggestions shows them dimmed. |
+| X9 | Cancelling a re-pass that has instructions. | Bring back the file's earlier full analysis. A file's first pass keeps its partial cuts (W8). |
+| X10 | S3 preview on a project with no captions yet. | **Yes:** the preview shows the captions Next would create, through `TextCtx.previewProject(map)`. That preview is never in the project, never saved, and undo never sees it. A drag or resize moves the real `subtitles.style` (one undo step). |
+| X11 | Key words chosen in S3. | As built: S3 shows the rows with pattern 4, then opens the editor. |
+| X12 | "Long line" with two lines. | As built: two lines allow 2 × `captionMaxChars`; word by word flags only a word longer than one line. |
+| X13 | D2 starting look in S3. | As built: pending until the first style change, which applies it in the same undo step. |
+| X14 | E1 per-file "transcribe again" icon (`text-retranscribe`). | Keep it (an icon on hover in the file header, with a tooltip). |
+| X15 | E1 "· N passages" in the file header. | Only from the S1 draft of this visit. No format change. |
+| X16 | E1.5 Pauses over a review: a newly marked pause. | Starts "will be cut" unless every pause of the review was switched off. |
+| X17 | E1 with no review: local suggestions. | Only the pauses ≥ `pauseCut` (no AI). The AI cuts appear only when asked (rule 2). |
+| X18 | Translated captions on export. | Written **next to the rendered video** as `<name>.<lang>.srt` through a server route. Download only as a fallback when there is no output path. |
+| X19 | Translated captions for drafts / Export project. | Only after a render that is not a draft. Not in Export project. |
+| X20 | The skill's "show the plan before cuts it chooses itself". | Everywhere, not only in Text mode. |
+| X21 | W4 discount. | Computed on the server from the review cuts that are on by default (as built). |
+| X22 | W9 job ids. | Refuse only the ids of jobs still running (as built). |
+| X23 | W17 narrow top bar. | As built: below 1200 px the brand keeps only its mark, and below 1280 px "Saved"/"preparing" become icons. |

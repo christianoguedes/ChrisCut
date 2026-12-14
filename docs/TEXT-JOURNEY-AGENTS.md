@@ -260,6 +260,81 @@ Each package lists: goal, spec sections, files it owns, steps, what must be true
   5. Full run: `npm run typecheck`, `xvfb-run -a npm test`, `npm run build`.
 - **Done when:** the three flows pass; the full test run is green; no `not implemented` remains (`grep -R "not implemented" src web/src` is empty).
 
+
+### P13 split (Wave 3, as run by the orchestrator)
+
+P13 is too big for one agent, so it runs as three packages in parallel (P13a, P13b, P13c), which own different files, then P13d alone. The rules of section 1 apply. The "Needs from another package" of every hand-off in `docs/text-journey/handoff/` addressed to P13 (or to a package whose files P13x now owns) are part of the package. Spec section 9.3 is binding.
+
+#### P13a. Server routes, export, skill and docs
+
+- **Owns:** `src/server/server.ts` and new `src/server/*.ts` files for its routes, `src/server/text-ai.ts`, `web/src/api.ts`, `web/src/ui/render.ts`, `web/src/ui/text-more.ts` (only the client call for "New project"), `web/src/caption-defaults.ts` (only to drop the `saveSettings` cast), the i18n files of the areas its routes and screens already use, `assets/agent-skills/**`, `docs/**` except `docs/TEXT-JOURNEY*.md` and `docs/text-journey/**`, `README.md`, `test/text-more-ui.test.ts`, `test/render-translate-ui.test.ts`, new server test files.
+- **Steps:**
+  1. `POST /api/project/derive { name, project } → { file }` (P11's hand-off). It validates with `parseProject`, writes a new project file next to the current one (`lp.dir`, `projectFileName`, unique name: " 2", " 3"…) and does not open it. Errors are `{ error }` in the interface language. A server test without a mock. Drop the `page.route("**/api/project/derive")` mock from `test/text-more-ui.test.ts` and check the file on disk with `parseProject`.
+  2. Translated captions next to the video (9.3 X18): a route that writes `<dir>/<name>.<lang>.srt` next to a finished render's output. Validate the language tag; the file name never comes from the client as a path. `saveText` in `render.ts` uses it, and falls back to a download only when there is no output path. Tests: the file exists next to the output; Cancel and a failed language row.
+  3. `saveSettings` takes `captionStyles`, `captionStyleDefault`, `captionStyleLast` in its type; remove the cast in `caption-defaults.ts`.
+  4. `textAi.tooLong`: format the numbers in the interface's locale, not `en-US`.
+  5. Docs:
+     - The route list in the header comment of `server.ts` and in `docs/ARCHITECTURE.md` gains every new route (`DELETE /api/transcripts/:assetId/job`, `/api/text-ai/*`, derive, the SRT route).
+     - `docs/guide/README.md`, `docs/guide/features.md` and `docs/guide/transcription.md` describe the new Text mode and the journey.
+     - Nothing describes the floating window. `docs/PLAN-TEXT.md` gets one line at the top: "Superseded by TEXT-JOURNEY.md".
+     - `assets/agent-skills/chriscut-subtitles/references/style.md` gains the `shadowColor` row.
+- **Done when:** the two routes exist with tests that use no mock, the export writes files next to the video, the docs and skill are current, and typecheck plus the package's tests pass.
+
+#### P13b. Shell, main, preview hook and dead code
+
+- **Owns:** `web/src/ui/text-mode.ts`, `web/src/main.ts`, `web/src/ui/handles.ts`, `web/src/ui/shortcuts.ts`, `web/src/state/store.ts`, `web/src/style.css`, `web/index.html`, `web/src/styles/text-shell.css`, `web/src/styles/text-timeline.css`, `web/src/ui/text-timeline.ts`, `src/electron/**`, `test/text-mode-ui.test.ts`, `test/transcription-ui.test.ts`, `test/browser-globals.d.ts`, `test/text-timeline-ui.test.ts`, the i18n keys it removes or adds (shell, shortcuts, handles).
+- **Steps:**
+  1. Remove what is dead: `#textoWin` and its CSS (`.texto-win`, `.tw-*` in `style.css`), the old `textWin` code, unused i18n keys (`texto.closeWin`…; prove "unused" with a grep), and every `not implemented` stub.
+  2. `TextCtx.previewProject(map | null)` (P10's hand-off, 9.3 X10). While a map is set, the preview (`engine.setSnapshot`) and the handles draw `map(store.project)`, redrawn on every store change. Saves, undo and `store.project` never see the map. A drag or corner on a caption that exists only in the preview moves `subtitles.style.x/y` / `fontSize` / `maxWidth` on the real project (one undo step).
+  3. `EditorStore`: a save that is pending while a `transient` preview is shown must write the committed project, never the transient one (P10 round 2). Add a test.
+  4. The preview handles' tooltip **Drag to move · pull a corner to resize** (S3.4), in four languages.
+  5. `TextPrefs.language?: string` (P8's hand-off).
+  6. `main.ts` passes `openInText` to the Inspector: `textMode.open({ screen: "editor", params: { tab: "captions", caption: index } })` (P13c makes the editor read these two params).
+  7. The "?" list matches the dispatch:
+     - the three rows of P11's hand-off (← / →, double click, triple click);
+     - S2c's keys (Tab / Shift+Tab, ← / →, Space, Enter, Esc) if the list has a Text section;
+     - check that A5 (`Esc` does not leave Text mode; `T` and the switch do) holds.
+  8. Fix the tests the merged Wave 2 broke, changing only the lines that open or locate things:
+     - `text-mode-ui.test.ts`: `.tm-bar.steps`, and a made-up id for "a screen that is not registered".
+     - `transcription-ui.test.ts`: the lines P11's hand-off lists. Line 258 reaches the cuts through the review, as the spec now asks.
+     - Plus anything else red in the full run that is in these files.
+  9. `test/browser-globals.d.ts`: `makeCaptions(): void` on `chrisCut.text`.
+  10. When "all tracks" shows, the compact timeline keeps its controls row (P6's hand-off). If that is cheap, remove the four `.tm-tl` rules.
+  11. The Electron menu in Text mode: anything that opens a Timeline-only panel (for example render) switches to Timeline first, or is disabled. Follow the spec, section 3.1.
+- **Done when:** `grep -R "not implemented" src web/src` is empty, no floating-window code or CSS remains, and the preview hook works with a test (S3 on a project with no captions shows the captions on the preview and a drag moves the style). The package's and the broken tests pass.
+
+#### P13c. Steps and editor behaviour
+
+- **Owns:** `web/src/ui/text-steps/**`, `web/src/ui/text-screen.ts`, `web/src/ui/caption-lines.ts`, `web/src/styles/text-steps-a.css`, `text-steps-b.css`, `text-editor.css`, `text-captions.css`, the i18n files of those screens, `test/text-sources-ui.test.ts`, `test/text-cuts-ui.test.ts`, `test/text-captions-ui.test.ts`, `test/script-ui.test.ts`.
+- **Steps:**
+  1. `params.alone` (opened from More actions): S1b, S1c, S2, S2b, S2c and S3 show no journey footer and show a "Back to the text" button (`backToText(ctx)` from `text-more.ts`).
+     - `back: "captions"` goes back with `ctx.go("editor", { tab: "captions" })`.
+     - S2 opened with `level: "summary"` starts on that level. S1b opened with `assetId` starts on that file.
+     - Tests.
+  2. The editor reads `params.tab === "captions"` and `params.caption` (an index). It shows the Captions tab with `lines.show({ index })`. Test.
+  3. 9.3 X6: S2's "suggested" badge does not use the spark.
+  4. Automatic end to end (S0 → S0b → S2c → E1):
+     - S2c's next, and in Automatic its "Cut nothing" too (X7), applies the cuts and the captions (D2 look) in **one** `store.apply`, then opens the editor.
+     - S0b's retry passes the remembered engine (X5).
+     - S0 enables Automatic only when S0b would have a file to work on (the W1 filter).
+     - Tests.
+  5. Editor fixes from the P11 review:
+     - E1.5 Pauses saves `pauseCut` on drag too.
+     - In Clean view the caret skips hidden sound events.
+     - Highlights send `revision` and check it.
+     - `handleKey` ignores keys while the focus is in the Captions tab (`.capl`, `[contenteditable]`).
+  6. `caption-lines.ts`: key words send `revision` and check it.
+  7. The minor issues the Wave 2 verifiers listed for P8–P11 (see their hand-offs' Known gaps): fix those that are cheap and inside these files.
+- **Done when:** each step above has a test that would fail without it, and the four test files plus `test/text-more-ui.test.ts` pass.
+
+#### P13d. End-to-end test, screenshots, full run (alone, after P13a–c are merged)
+
+- Steps 2–5 of P13 above:
+  - `test/text-journey-ui.test.ts` with the three flows;
+  - screenshots of every screen in English into `docs/screenshots/` (`text-*.png`), linked from `docs/guide/transcription.md`;
+  - the full run: `npm run typecheck`, the full tests, `npm run build`.
+- It fixes what the full run shows, in any file, with the smallest change. A change that belongs to one package and is more than a few lines is written down for the reviewer.
+
 ---
 
 ## 4. The reviewer (final agent)
