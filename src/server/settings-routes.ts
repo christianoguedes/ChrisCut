@@ -5,7 +5,12 @@
  *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | {fromEnv: true} | DELETE /api/settings/elevenlabs-keys/:id
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
- *   (the local transcription model's routes, /api/settings/whisper…, are in whisper.ts)
+ *   (the local transcription model's routes, /api/settings/whisper…, are in whisper.ts;
+ *   the auto reframe model's, /api/settings/reframe-model…, in reframe-model.ts)
+ *
+ * The first-run setup's "download the reframe model" choice is the setting
+ * `downloadReframeModel` (default true): a PUT that sets `onboarded: true`
+ * while it is on starts that download (`reframeModel` option).
  *
  * Keys go in, never come back: the view only says where a key comes from
  * and its last characters.
@@ -44,6 +49,8 @@ export interface SettingsRoutesOptions {
   /** After a change is saved (the editor applies the default model to the open chat). */
   onPatch?: (patch: SettingsPatch) => Promise<void>;
   env?: NodeJS.ProcessEnv;
+  /** The auto reframe model: its download starts when the setup is finished with `downloadReframeModel` on. */
+  reframeModel?: { download(): Promise<void> };
 }
 
 export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): { view(): SettingsView } {
@@ -79,6 +86,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       elevenLabsKeys: settings.elevenLabsSummary(),
       elevenLabsEnv: !!env.ELEVENLABS_API_KEY,
       transcribeEngine: v.transcribeEngine,
+      downloadReframeModel: v.downloadReframeModel,
       settingsFile: settings.file,
       version: APP_VERSION,
       desktop: !!o.desktop,
@@ -128,6 +136,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (b.agentAuth === "subscription" || b.agentAuth === "apiKey") patch.agentAuth = b.agentAuth;
       if (typeof b.agent === "string") patch.agent = b.agent as SettingsPatch["agent"];
       if (typeof b.onboarded === "boolean") patch.onboarded = b.onboarded;
+      if (typeof b.downloadReframeModel === "boolean") patch.downloadReframeModel = b.downloadReframeModel;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
       if (b.transcribeEngine === "elevenlabs" || b.transcribeEngine === "local") patch.transcribeEngine = b.transcribeEngine;
       if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();
@@ -168,6 +177,8 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
         throw new RouteError(400, (e as Error).message);
       }
       await o.onPatch?.(patch);
+      // The setup was finished with "download the reframe model" checked: in the background.
+      if (patch.onboarded === true && settings.value.downloadReframeModel) void o.reframeModel?.download();
       res.json(view());
     }),
   );

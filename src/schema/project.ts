@@ -242,6 +242,19 @@ export const ClipAudioSchema = z.object({
     .optional(),
 });
 
+const unit = z.number().min(0).max(1);
+
+export const ReframeSchema = z
+  .object({
+    /** The person followed: their box `[x1, y1, x2, y2]` (fractions of the source frame) at source time `t` (s). */
+    target: z.object({ t: seconds, box: z.tuple([unit, unit, unit, unit]) }).optional(),
+    /** 0 = responsive, 1 = smooth. */
+    smoothness: unit.default(0.5),
+    /** How close the camera frames the person: tight (zoom 1.75), medium (1.3) or wide (1). */
+    framing: z.enum(["tight", "medium", "wide"]).default("medium"),
+  })
+  .describe("Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing");
+
 export const ClipSchema = z
   .object({
     id,
@@ -314,6 +327,17 @@ export const ClipSchema = z
      * The source file is never changed.
      */
     cutout: z.object({}).optional().describe("Remove the background around the person (AI mask, video and image clips)"),
+    /**
+     * "Auto reframe": what made the clip's position keyframes when the editor
+     * followed a person (a small AI model finds the people on this computer;
+     * the camera, i.e. the clip's `x`/`y` keyframes with `fit` "cover" and the
+     * framing's `scale`, follows the chosen one). A record: the keyframes are
+     * what plays; nothing runs again by itself because of it. Video clips only.
+     * `target`: the person chosen (a box at a source time; absent: the most
+     * prominent person of each shot). `smoothness` 0 (responsive) – 1 (smooth),
+     * default 0.5. `framing`: "tight", "medium" (default) or "wide".
+     */
+    reframe: ReframeSchema.optional(),
     /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */
     role: z.enum(["tarja"]).optional(),
     /**
@@ -575,6 +599,9 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
     if (asset && asset.type !== "video" && asset.type !== "image" && c.cutout) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "cutout"], message: "only video and image clips can remove their background" });
     }
+    if (asset && asset.type !== "video" && c.reframe) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "reframe"], message: "only video clips can be reframed automatically" });
+    }
     if (c.variables && asset && !isAnimationAsset(asset)) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "variables"], message: "only animation clips have variables" });
     }
@@ -602,6 +629,7 @@ export type ChromaKey = NonNullable<Clip["chromaKey"]>;
 export type Keyframe = z.output<typeof KeyframeSchema>;
 export type Keyframes = NonNullable<Clip["keyframes"]>;
 export type Transition = NonNullable<Clip["transitionIn"]>;
+export type Reframe = NonNullable<Clip["reframe"]>;
 export type Ease = Keyframe["ease"];
 export type Subtitles = Project["subtitles"];
 export type SubtitleItem = Subtitles["items"][number];

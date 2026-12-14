@@ -424,6 +424,8 @@ export interface SettingsView {
   elevenLabsEnv: boolean;
   /** Transcription engine used when the person does not choose one. */
   transcribeEngine: TranscribeEngine;
+  /** First-run setup choice: download the auto reframe model when the setup is finished (default true). */
+  downloadReframeModel: boolean;
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */
@@ -446,15 +448,13 @@ export interface TranscribeEngines {
   localBinary: boolean;
 }
 
-/** GET /api/settings/whisper: the local transcription model (downloaded on demand). */
-export interface WhisperModelStatus {
-  /** e.g. "large-v3-turbo-q5_0". */
+/** A model downloaded on demand into the settings folder (src/server/model-download.ts). */
+export interface ModelDownloadStatus {
+  /** e.g. "large-v3-turbo-q5_0", "yolox_s". */
   model: string;
   installed: boolean;
   /** Bytes: of the downloaded file, else the expected size. */
   size: number;
-  /** whisper-cli was found (it ships with the app). */
-  binary: boolean;
   /** A download is running. */
   downloading?: { received: number; total: number };
   /** Bytes of an interrupted download that the next one resumes from. */
@@ -462,6 +462,15 @@ export interface WhisperModelStatus {
   /** Why the last download failed. */
   error?: string;
 }
+
+/** GET /api/settings/whisper: the local transcription model (downloaded on demand). */
+export interface WhisperModelStatus extends ModelDownloadStatus {
+  /** whisper-cli was found (it ships with the app). */
+  binary: boolean;
+}
+
+/** GET /api/settings/reframe-model: the auto reframe's person detector (YOLOX-s, downloaded on demand). */
+export type ReframeModelStatus = ModelDownloadStatus;
 
 /** GET /api/about: "Sobre o ChrisCut". */
 export interface AboutView {

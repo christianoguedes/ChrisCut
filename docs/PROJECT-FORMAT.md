@@ -148,6 +148,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
   "cutout": {},              // optional: remove the background around the person (AI mask; video and image clips)
+  "reframe": { "smoothness": 0.5, "framing": "medium" }, // optional: auto reframe settings (video clips; the keyframes are what plays)
   "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity and volume
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // optional
@@ -264,6 +265,20 @@ Fills the whole frame behind the clip with the same picture, scaled to cover the
 ```
 
 Removes the background around the people in a video clip, without a green screen: a small AI model (MODNet, Apache-2.0, shipped with the app) runs on the computer, offline, and finds the person in every frame; everything else becomes transparent, so the tracks below (or the clip's own `backdrop`, which still shows the whole picture, blurred: a portrait look) show through. Works best with one or a few people in front of the camera. The mask is made once per clip range, in the background, and cached in `.chris-cache/cutout/` (`<file>_<startMs>_<endMs>.mkv`, the mask at the model's size, and `.webm`, the picture with transparency the preview plays); until it is ready the preview plays the clip as it is, and an export waits for it. Trimming inside the range reuses it. The original file is not changed. Photos (image clips) work too: the model runs once on the photo (short side 512) and the result is a PNG at the photo's own size and bit depth (16-bit stays 16-bit), its pixels untouched, with the mask scaled up smoothly as its alpha channel (`.chris-cache/cutout/<tag>.png`); the preview and the export show it, and the inspector offers it as a download ("Save PNG without background"). Not for audio or animations. Works with position, zoom, rotation, crop, keyframes and dissolves.
+
+### `reframe`
+
+```json
+"reframe": { "target": { "t": 12.4, "box": [0.41, 0.18, 0.55, 0.97] }, "smoothness": 0.5, "framing": "medium" }
+```
+
+"Auto reframe": the camera follows a person, e.g. a horizontal video in a vertical edit. A small AI model (YOLOX-s, Apache-2.0, downloaded on demand in Settings, ~36 MB) finds the people in the clip's frames on the computer, offline; a tracker follows the chosen one, and the result is written as **ordinary keyframes on the clip**: `transform.fit` becomes `"cover"`, `transform.scale` the framing's zoom (`wide` 1, `medium` 1.3, `tight` 1.75; more if the clip's `crop` would not cover the frame), and `keyframes.x` (plus `keyframes.y` when the zoom leaves room to move vertically) the camera path, replacing earlier `x`, `y` and `scale` keyframes; `transform.x`/`y` hold the first value. The path is smoothed within each shot, never across a shot cut (the camera jumps exactly at the cut: a `"hold"` key on the last frame before it and a key at it), stays inside the source and its crop, and a nearly still shot gets a fixed camera. The keyframes are what plays: `reframe` only records what made them, nothing runs again by itself because of it (the editor recomputes the keyframes from the cached analysis, `.chris-cache/reframe/`, when smoothness or framing change). Video clips only.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `target` | — | The person followed: `box` `[x1, y1, x2, y2]` in fractions (0–1) of the source frame, at source time `t` (s). When that person is lost (hidden, out of frame) a person reappearing nearby within ~1.5 s is taken as them; otherwise, and after a shot cut, the most prominent person. Absent: the most prominent person of each shot. |
+| `smoothness` | `0.5` | 0 (responsive) to 1 (smooth): how slowly the camera follows. |
+| `framing` | `"medium"` | `"tight"`, `"medium"` or `"wide"`: how close the person is framed. |
 
 ### `chromaKey`
 
@@ -406,7 +421,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase` and `shadow`. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase` and `shadow`. |
 
 ## Full example
 

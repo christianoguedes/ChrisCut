@@ -105,6 +105,7 @@ import { registerAboutRoutes } from "./about.js";
 import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
+import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
@@ -160,6 +161,8 @@ export interface ServerOptions {
   elevenLabsFetch?: ElevenFetch;
   /** Local transcription model: overrides for tests (fake model server, small fake model; never the real one). */
   whisper?: Partial<WhisperModelOptions>;
+  /** Auto reframe detector model: overrides for tests (fake model server, small fake model; never the real one). */
+  reframeModel?: Partial<ReframeModelOptions>;
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -1361,8 +1364,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // ---------- user settings ----------
 
   const elevenFetch = opts.elevenLabsFetch ?? netFetch;
+  // The auto reframe's detector, downloaded on demand into the settings folder (Settings, first-run setup).
+  const reframeModel = reframeModelFor({ dir: reframeModelDir(settings.file), ...opts.reframeModel });
+  registerReframeModelRoutes(app, reframeModel);
   registerSettingsRoutes(app, {
     settings,
+    reframeModel,
     recursosDir: () => recursos.dir,
     recursosDirIsDefault: () => !settings.value.recursosDir && !opts.recursosDir,
     desktop: opts.desktop,

@@ -10,6 +10,8 @@ process.env.CHRISCUT_SETTINGS = path.join(tmp, `user-settings-${worker}`, "setti
 process.env.CHRISCUT_RECURSOS = path.join(tmp, `user-recursos-${worker}`);
 // Never find (or run) a real assistant CLI installed on this machine.
 process.env.CHRISCUT_AGENTS_SYSTEM = "0";
+// Never download a real model (e.g. finishing the first-run setup starts the auto reframe model's download).
+process.env.CHRISCUT_MODEL_DOWNLOADS = "off";
 // The interface (server, editor and app) in American English: tests compare
 // texts through the same messages (t()) the app shows.
 process.env.CHRISCUT_LOCALE = "en-US";

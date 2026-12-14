@@ -787,6 +787,68 @@
             "type": "object",
             "properties": {}
           },
+          "reframe": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "object",
+                "properties": {
+                  "t": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "box": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 4,
+                    "maxItems": 4
+                  }
+                },
+                "required": [
+                  "t",
+                  "box"
+                ]
+              },
+              "smoothness": {
+                "default": 0.5,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "framing": {
+                "default": "medium",
+                "type": "string",
+                "enum": [
+                  "tight",
+                  "medium",
+                  "wide"
+                ]
+              }
+            },
+            "description": "Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing"
+          },
           "role": {
             "type": "string",
             "enum": [

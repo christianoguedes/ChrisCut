@@ -29,6 +29,7 @@ import elevenMsgs from "./eleven.js";
 import voiceMsgs from "./voice.js";
 import whisperMsgs from "./whisper.js";
 import cutoutMsgs from "./cutout.js";
+import reframeMsgs from "./reframe.js";
 import scriptMsgs from "./script.js";
 import transcribeSrvMsgs from "./transcribeSrv.js";
 import claudeCodeMsgs from "./claudeCode.js";
@@ -95,6 +96,7 @@ export const MESSAGES = {
   ...voiceMsgs,
   ...whisperMsgs,
   ...cutoutMsgs,
+  ...reframeMsgs,
   ...scriptMsgs,
   ...transcribeSrvMsgs,
   ...claudeCodeMsgs,
