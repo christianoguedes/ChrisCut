@@ -1,0 +1,324 @@
+# Text workspace: transcription, cutting by text and captions (journey redesign)
+
+> **Status: design proposal, nothing implemented.** Written in December 2026 from the user's review of the current Text screen. Sections 9 and 10 list the work packages for the implementing agents and the decisions still open.
+> Scope: the whole journey, from the first time a project is transcribed to a small fix in a caption that already exists.
+
+## 1. Summary
+
+1. **Text becomes a workspace, not a fourth tab.** A `Timeline | Text` switch in the top bar opens it over the whole window. The real timeline stays docked at the bottom, compact, with its playhead.
+2. **Two faces of the same workspace.** A **guided setup** (four steps: Sources → Transcript → Cuts → Captions) the first time a project is transcribed, and a **simple editor** every time after that. The guided setup can be reopened at any step.
+3. **The person chooses what goes in.** Step 1 lists the project's files with speech; the ones checked are transcribed and put on the timeline in the order shown.
+4. **The text caret is the playhead.** One position, shown in the text (a caret between words, the spoken word lit) and on the timeline strip (the playhead). Clicks never cut or restore anything by themselves.
+5. **Two jobs, two tabs.** **Cut** (sentences and paragraphs; Delete removes video) and **Captions** (one line per caption; typing only changes text). This replaces today's hidden rules (double click corrects, Enter breaks a caption).
+6. **"As spoken" view.** Fillers, stutters, sounds and pauses shown and marked, so the editor sees what was really said before choosing.
+7. **Suggested cuts are asked for, reviewed by category, and previewed** before they are applied. They work without an assistant too (pauses, fillers by word list, sounds, exact repeats).
+8. **No project format change** is needed for sections 3 to 7. Section 8 lists later features that would need one.
+
+## 2. How it is today, and what is wrong
+
+| # | The user's complaint | What the code does today |
+|---|---|---|
+| 1 | The Text button sits with the tabs but opens a window | `Text` is the 4th button of `#leftTabs` (`web/index.html`); `showTab("script")` does not show a pane, it moves the document, the preview, the transport and the assistant into the floating `#textoWin` (`textWin` in `web/src/main.ts`). |
+| 2 | No way to choose the clips that go in the edit | `buildScript` (`src/core/script.ts`) takes every audible clip on the timeline. A file not transcribed shows a "Transcribe" button in its place. Files in the library that are not on the timeline are not offered at all. |
+| 3 | Selecting to cut and move is not natural | The selection is a custom set of word tokens (`web/src/ui/text-screen.ts`). A click on a pause chip cuts it at once; a click on struck words restores them; a click on a word seeks; a drag that starts on a selected word moves the selection; a paragraph moves by dragging its file tag. One paragraph per file, however long. The action bar floats at the bottom, far from the selection. |
+| 4 | No timeline with a cursor; the spoken word should be lit | The spoken word does get the class `now`, but the timeline is hidden under the dimmed backdrop, so there is nothing to scrub and no cursor to see. The text caret (`caret`) and the playhead are two different things. |
+| 5 | The first words of the video cannot be deleted | Not reproduced by reading the code: `deleteTokens` → `cutSource` handles a head cut (`cutStart` returns `clip.in`). See package P0. |
+| 6 | The transcript should show fillers and other sounds | The words shown are the analysis' clean text (`baseWordText` → `analysis.display`): a filler the analysis blanked shows as a grey "·". Sounds (`type: "event"`) show in italics. Nothing says "this is a filler" or "this is a retake". Whisper (local) drops most fillers before we ever see them. |
+| 7 | No automatic suggestion of cuts by the AI | The analysis runs silently after each transcription (`Transcripts.transcribe` in `src/server/transcribe.ts`), if an assistant is signed in. Its cuts show as a dashed underline and one button, "N suggestions", that accepts all of them. No question, no categories, no review, no preview, and no word about it when it failed. |
+
+What is good and stays: cuts are live on the timeline with one undo step each; struck words can come back; the captions follow the cuts (`syncLinked`); corrections never cut (`transcriptEdits`); find and replace; the docked assistant with its script tools; the engine choice (`chooseEngine`).
+
+## 3. What other editors do
+
+| Editor | What is worth copying |
+|---|---|
+| **Descript** | The document is the edit. Cut words stay visible, struck, and can come back. Bulk cleanups (filler words, retakes, "edit for clarity") show each cut for review before applying. Editing media and correcting text are separate modes. The timeline with the words under the document is always there. Its own suggested order: retakes first, then fillers, then sound, then captions. Reviewers note the retake removal is aggressive (it cuts repetition meant for emphasis): review must be the default. |
+| **Premiere Pro** | Two transcripts: the **source** transcript (pick passages of a file and insert them in the sequence, to build a rough cut) and the **sequence** transcript (edit what is assembled). A filter highlights pauses or fillers; delete one or all. Users keep asking for "search a phrase and delete every match". Captions are made at the end, from the final sequence. |
+| **DaVinci Resolve** | Text-based editing from the media pool: select text in a source clip, append or insert it on the timeline. |
+| **CapCut** | "Identify filler words" is a checkbox when the captions are generated; one click removes them. Captions are a list, one line per caption, edited like a list. |
+| **Gling, AutoCut, TimeBolt** | Made for people talking to a camera: silences, fillers and bad takes found automatically, shown as a list by category with toggles; the editor only reviews. |
+
+The patterns in common, which this design follows:
+
+1. Choose the sources first, then edit the assembled text.
+2. Cuts are never invisible: struck text, restorable.
+3. Bulk and AI cuts are reviewed by category, with counts and the time saved, before they are applied.
+4. Cutting video and fixing text are visibly different jobs.
+5. The playhead, the lit word and a timeline are always in view.
+6. Captions come last.
+
+## 4. Where it lives: the Text workspace
+
+- Remove the `Text` button from `#leftTabs`. Add a two-option switch in the top bar, after the project name: **Timeline | Text** (icons with tooltips, `T` keeps toggling). It reads as "another way to see the same edit", which is what it is.
+- The workspace fills the window under the top bar. It is not a dialog: no dimmed backdrop, no "click outside closes". `Esc` no longer leaves it (it only clears the selection or closes a popover); `T` or the switch does.
+- Other ways in, all landing in the same place:
+  - library file › **Transcribe** (exists): opens the guided setup at step 1 with that file checked;
+  - clip menu › **Edit by text** (exists): opens the editor at that clip's words;
+  - a caption on the timeline or preview › **Open in Text**: opens the editor's Captions tab at that line;
+  - an empty captions track on the timeline: a small "caption" icon button that opens the guided setup.
+- Layout (both faces share it):
+
+```
+┌─ ChrisCut  project ▾  ↶ ↷   [ Timeline | Text ]                       render  ✦ ─┐
+├───────────────────────────────────────────────┬─────────────────────────────────┤
+│  ① Sources  ② Transcript  ③ Cuts  ④ Captions │                                 │
+│ ───────────────────────────────────────────── │            preview              │
+│                                               │       (real captions)           │
+│            document / step content            │                                 │
+│                                               │  ◀◀  ▶  ▶▶   00:41 / 02:58      │
+│                                               ├─────────────────────────────────┤
+│                                               │  side panel: Suggestions │ ✦    │
+├───────────────────────────────────────────────┴─────────────────────────────────┤
+│ ▼ 00:41                                                                          │
+│ words   Olá pessoal │ hoje vamos ░░░░ falar de edição │ é muito fácil            │
+│ speech  ▁▃▆▇▅▂▁▁▃▇▆▅▃▁▁▁▁▂▅▇▆▃▁▂▅▆▇▅▃▂▁▁▃▅▇▆▃▁                                │
+│ captions ▭▭▭▭ ▭▭▭▭▭   ▭▭▭▭▭▭ ▭▭▭▭                                                │
+└──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- The bottom strip is the **real timeline component** in a compact "text" mode (same zoom, same playhead, same scrub), plus a new **words lane** over the speech track: each word at its time, cut stretches hatched, clip boundaries as thin marks. Dragging its top edge up brings the full timeline with every track. It is the same object as in the Timeline workspace, so nothing has to be kept in sync.
+- The right column's lower panel has two tabs: **Suggestions** (section 7) and the **assistant** (the same docked `ChatPanel`, context `"text"`).
+
+## 5. The first time: guided setup
+
+It opens by itself when the Text workspace is opened and no clip on the timeline has a transcript and the project has no captions. Otherwise the editor opens. A "guided setup" icon button in the editor's toolbar reopens it, at the step that makes sense (new files without a transcript: step 1; else step 3).
+
+Rules for every step: it can be skipped; "Back" never loses work; everything a step applies is one undo step; closing the workspace mid-way and coming back returns to the same step (remembered per project file in `localStorage`, next to the scroll and caret already kept there). The step bar at the top is clickable. Text on screen follows the house rule: a short title per step, the rest in tooltips.
+
+### Step 1 · Sources
+
+```
+ What goes in the edit?                                    ⚙ language: auto ▾
+ ┌──────────────────────────────────────────────────────────────────────────┐
+ │ ⋮⋮ ☑ ▶ [thumb] take-01.mp4      2:14   on the timeline        ✓ transcribed │
+ │ ⋮⋮ ☑ ▶ [thumb] take-02.mp4      1:58   on the timeline                      │
+ │ ⋮⋮ ☑ ▶ [thumb] entrevista.mov   6:40   will be added at the end             │
+ │    ☐ ▶ [thumb] b-roll-rua.mp4   0:32   no speech found                      │
+ │    ☐ ♪ trilha.mp3               3:05   music                                │
+ └──────────────────────────────────────────────────────────────────────────┘
+   ☁ Online · ElevenLabs      💻 Local · Whisper            [ Transcribe 3 files · 10:52 ]
+```
+
+- Lists every video and audio file of the project (library), not only what is on the timeline. Each row: checkbox, a play button that previews the file in the preview area, thumbnail, name, duration, a state mark.
+- Pre-checked: files already on the timeline that have speech. If the timeline is empty: every video. "No speech found" comes from the speech detection already cached per file (`src/core/speech.ts`); music from the asset type and the Music folder.
+- The order of the checked rows is the order in the edit; drag `⋮⋮` to change it. Files already on the timeline keep their place unless the person drags them (then their clips move, with ripple, like a paragraph move today).
+- A checked file that is not on the timeline is added at the end of the speech track when the step is confirmed (what `transcribeAsset` in `main.ts` already does for one file).
+- An unchecked file that is on the timeline is not removed; it is simply not transcribed, and in the document it shows as one slim line ("b-roll-rua.mp4 · 0:32", with a transcribe icon), not as a big placeholder.
+- The engine cards are today's `chooseEngine`, shown once for the whole batch. The Whisper card's tooltip says it leaves out most fillers and sounds (see section 6.4).
+- A drop zone and an "add files" icon button import from here (same as the library).
+
+### Step 2 · Transcript
+
+- One row per file with its progress (the job's stage and %), cancel per file. Files are queued as today.
+- As soon as the first file is done its text shows underneath, readable and playable (click a word: it plays from there). Nothing is editable yet except correcting a word.
+- While it runs, the step asks the question of step 3 (which cleanups), so the wait is used. When every file is done, "Next" lights up; if the person already answered, the suggestion job starts by itself.
+- An error on one file does not block the others; the row shows the error and a retry icon.
+
+### Step 3 · Cuts
+
+```
+ Clean up                                    4:12  →  2:58   (−1:14)
+ ┌ What to look for ─────────────────────────────────────────────┐
+ │ ( ) Light      pauses, fillers, sounds                        │
+ │ (•) Standard   + mistakes and repeated takes                  │
+ │ ( ) Tight      + digressions, to a target length  [ 60 s ]    │
+ │ extra instructions for the assistant: [                    ]  │
+ │                                   [ ✦ Suggest cuts ]   skip → │
+ └───────────────────────────────────────────────────────────────┘
+```
+
+After "Suggest cuts" the document shows in the **As spoken** view with every suggestion colored by category, and the Suggestions panel opens (section 7) with the categories, counts and time saved. The person reviews, then "Apply N cuts" (one undo step) and goes on. "Skip" goes to step 4 with nothing cut; the suggestions stay available in the editor.
+
+Without an assistant signed in, Light still works in full (it needs no model). Standard and Tight show a small warning mark whose tooltip says what is missing, with a link to the assistants panel.
+
+### Step 4 · Captions
+
+- The Captions tab of the editor (section 6.3) with the caption look bar (`caption-bar.ts`) open on its style cards: lines, animation, font. The preview plays with the real captions.
+- A short checklist as icons with tooltips, each jumping to the next case: words the clean-up pass changed, lines too long for the chosen style, names fixed by "replace all".
+- "Create captions" makes them for every transcribed clip that has none (`captionsFromScript`), and the setup ends in the editor. "No captions" ends it too.
+
+## 6. Every time after: the editor
+
+```
+ [ ✂ Cut | ▭ Captions ]   view: Clean ▾   ⌕   ⏸ >1.0 s   ✦ 12   ⟲ guided setup      2:58 (−1:14)
+ ───────────────────────────────────────────────────────────────────────────────────────────────
+  0:00  🎬 take-01.mp4
+  ⋮⋮    Olá pessoal, hoje vamos falar de edição. ⏸1.8  E é muito mais fácil do que parece.
+  0:14
+  ⋮⋮    A primeira coisa é escolher o que fica. ~~A primeira coisa é, é escolher~~ ✂2.1
+  0:31  🎬 entrevista.mov · #1
+  ⋮⋮    …
+```
+
+### 6.1 One position: the caret is the playhead
+
+- The playhead shows in the text as a caret **between** two words while paused, and as the lit word while playing (stronger than today's `now`: full accent background, and the words already said in the current sentence slightly dimmed, karaoke style).
+- A click in the text puts the caret at the nearest word boundary and seeks there. Arrow keys move the caret and the playhead together (`←/→` a word, `Ctrl+←/→` a sentence, `↑/↓` a line). `Space` plays from the caret. Scrubbing the timeline strip moves the caret in the text and scrolls to it.
+- "Follow" (auto-scroll while playing) stays, on by default; scrolling by hand pauses it until the next seek.
+- Selecting text shows the same range on the words lane; dragging a range on the words lane selects those words in the text.
+
+### 6.2 Cut tab: selection and edits like a word processor
+
+**The document is made of sentences and paragraphs**, not one paragraph per file. A paragraph ends at a clip boundary, a speaker change or a silence over the pause threshold; a sentence ends at closing punctuation from the clean text. Pure, in `src/core/script.ts` (blocks get `sentences`). Each paragraph has, in a left gutter, its time and a `⋮⋮` handle; a file's name shows once, above its first paragraph.
+
+**Selecting**
+
+| Gesture | Result |
+|---|---|
+| click | caret there, seek (never an edit) |
+| drag, from anywhere including blank space and line ends | selects whole words; auto-scrolls at the edges |
+| double click | the word |
+| triple click | the sentence |
+| click on `⋮⋮` | the paragraph |
+| `Shift` + click, `Shift` + arrows, `Ctrl+Shift` + arrows | extends by word / sentence |
+| `Ctrl+A` | everything |
+| small handles at both ends of a selection | adjust by a word |
+| click on a pause chip, a sound, struck text | selects it (today it edits at once) |
+
+**The action bar floats next to the selection** (above its first line), not at the bottom of the screen. Icon buttons with tooltips and keys: play selection (`Shift+Space`), cut (`Del`), restore (when struck), copy, cut to clipboard, paste, correct text (`F2`), caption break, ask the assistant (sends the selection as context to the docked chat). Hovering a pause chip or a struck stretch shows a single quick icon (cut / restore), so the one-click path still exists but is explicit.
+
+**Cutting**: `Del` or `Backspace` on a selection cuts it from the video and closes the gap, as today. With no selection, `Backspace` selects the word before the caret and `Del` the word after (first press selects, second cuts), so a stray key never removes video. After a cut the playhead sits at the join and a 2-second "play the join" starts if "preview cuts" is on (toolbar toggle, on by default): the person hears whether the cut is clean.
+
+**Struck text**: shown inline by default. The view menu has "hide cuts": each cut stretch becomes a small `✂ 2.1 s` marker that expands on click. Restoring is always the same action (select, restore).
+
+**Moving**
+
+- Drag a selection: a ghost with the first words follows the pointer and an insertion caret shows between words (exists; keep).
+- `⋮⋮` drags the paragraph; a multi-paragraph selection drags as one.
+- `Alt+↑ / Alt+↓` moves the selected sentences (or the paragraph at the caret) one paragraph up or down.
+- `Ctrl+X` then `Ctrl+V` at the caret, as today.
+- Every move is one undo step and uses today's `moveTokens` / `moveBlock`.
+
+**Find**: as today, plus a **"cut all N"** button next to "replace all" (cuts every match from the video, one undo step). This is the "delete every 'you know'" people ask Premiere for.
+
+**Correcting a word** still works here (`F2` or the pencil in the action bar), for a quick fix without changing tab.
+
+### 6.3 Captions tab: one line per caption
+
+For the second job (what the captions say and how they break), and for fixing a caption that already exists.
+
+```
+ 0:00.4  Olá pessoal, hoje vamos
+ 0:02.1  falar de edição.
+ 0:05.8  E é muito mais fácil                 ⚠ 34 > 28
+ 0:07.9  do que parece.
+```
+
+- Each line is one caption item, as it will show, with its start time in the gutter. The caption look bar sits above the preview as today.
+- It behaves like a plain text editor, and **nothing here ever cuts video**: typing fixes the text (`correctWords`); `Enter` splits the line at the caret; `Backspace` at the start of a line joins it with the one before (`setCaptionBreak`); `Tab` goes to the next line.
+- A line longer than the style allows gets a warning mark (`captionMaxChars`). A word the person changed keeps today's dotted underline.
+- Clips with a transcript and no captions show a single "create captions" line in their place.
+- Find and replace works here as text only (no "cut all").
+- **A small fix from the timeline does not need this workspace**: a double click on a caption in the preview or timeline edits its text in place (inspector for timing). "Open in Text" from the caption's menu comes here, at that line.
+
+### 6.4 View: Clean or As spoken
+
+A menu in the toolbar, remembered. It changes only what the Cut tab shows, never the captions.
+
+- **Clean** (default in the editor): today's text. Fillers that the clean-up pass blanked are hidden altogether (no grey dots), sounds hidden, pauses over the threshold shown.
+- **As spoken** (default in guided step 3): the verbatim words, with marks:
+
+| Mark | Looks like | From |
+|---|---|---|
+| filler ("é…", "tipo", "né", "uh") | muted, wavy underline | the analysis, or the word list of the language |
+| stutter, false start ("a-a-amanhã", "eu vou, eu vou") | muted, dotted underline | the analysis; exact repeats without it |
+| sound ("(risos)", "(tosse)") | chip with an icon | `type: "event"` words |
+| pause | chip with its length; every pause over 0.3 s in this view | word gaps |
+| repeated take | a bracket in the gutter joining the takes: "take 1 · take 2 · take 3 ✓" | the analysis (`repeticao`) |
+| unsure word | faint dashed underline | engine confidence, when the engine gives it |
+
+  The view menu has a checkbox per kind of mark.
+
+- **Data**: `Transcript.words` is already verbatim. What is missing is the classification. Add `marks` to `TranscriptAnalysis` (word id → kind, plus take groups). It lives in the transcript cache (`.chris-cache/<transcripts>`), **not in the `.chris`**, so no format version change. Without an analysis, a pure fallback in `src/core` marks fillers from a small per-language word list, exact repeats, sounds and pauses.
+- **Engines**: ElevenLabs Scribe is verbatim and tags sounds (`tag_audio_events` is already on). Whisper normally leaves fillers out; worth one experiment with an initial prompt full of disfluencies, which usually makes it keep them. If it does not, the Whisper card says so in its tooltip and the As spoken view shows a small mark explaining the transcript came without fillers.
+
+## 7. Suggested cuts: ask, review, preview, apply
+
+**When they are offered**
+
+- Guided step 3.
+- The `✦` button in the editor toolbar, always there (with the number of pending suggestions when there are some).
+- When a transcription started outside the guided setup ends: a chip at the top of that file's first paragraph, "suggest cuts", dismissable. Nothing runs without being asked.
+
+**What runs** — today's single silent analysis is split in two:
+
+1. **Clean text** (punctuation, capitals, obvious recognition fixes, the marks of 6.4): still automatic after a transcription when an assistant is signed in, because captions need it. Cheap, one pass.
+2. **Cuts**: only on request, with the level (Light / Standard / Tight), an optional target length and free instructions. `POST /api/transcripts/:assetId/analyze` already takes `instructions`.
+
+Offline detectors (pauses, word-list fillers, sounds, exact repeats) need no assistant and always run with the request, so "Light" works for everyone.
+
+**The Suggestions panel**
+
+```
+ Suggestions                       4:12 → 2:58
+ ☑ ⏸ Pauses over [1.0 s]      23    −0:41
+ ☑ 〰 Fillers                  17    −0:09
+ ☑ ⟲ Repeated takes            4    −0:52     ▸
+ ☑ ✗ Mistakes                  6    −0:11
+ ☐ ♪ Sounds                    3    −0:04
+ ☐ ⤴ Off topic                 2    −0:27
+ ─────────────────────────────────────────
+ ▸ 0:14  "A primeira coisa é, é escolher"     repeated; kept the 2nd take    ✓ ✗
+ ▸ 0:52  "tipo"                               filler                          ✓ ✗
+   …
+                          [ Apply 50 cuts ]
+```
+
+- Categories are today's `CutReason` values. A checkbox turns a whole category on or off; the totals and the "after" length update live. The pause threshold lives here (it replaces the separate pause popover).
+- Each suggestion in the text has its category's color; the list and the text select each other.
+- **Preview before accepting**: `▸` plays from 2 s before to 2 s after, skipping the cut, without changing the project (the engine jumps the playhead). `J / K` go to the next / previous suggestion, `Y` accepts, `N` rejects, `P` previews.
+- A suggestion the model was not sure of (`enabled: false` today) starts unchecked and shows after the sure ones.
+- **Repeated takes** open as a small group: every take listed with a play button, the kept one marked; choosing another take moves the cut. This is the case where automatic tools get it wrong most, so the choice is one click.
+- "Apply" cuts what is checked in one undo step. Rejected and unchecked suggestions are remembered as dismissed (in `localStorage` per project, by analysis date and cut id) so they do not come back until a new analysis.
+- **The docked assistant uses the same list**: when asked for cuts in the chat, its `cut_script_ranges` calls arrive as pending suggestions (category "assistant") to review, unless the person asked it to cut directly. One place to review everything a machine proposed.
+
+## 8. New features worth considering (not needed for the redesign)
+
+Ordered by value for people editing talking-head videos for social media:
+
+1. **Fit to a length**: "make it 60 s". The Tight level with a target; the assistant ranks passages and proposes what to drop. Shown as one more category.
+2. **Pick the take**: the take groups of 6.4 as a first-class view when the recording is the same script said several times.
+3. **Punch-in at cuts**: after the cuts, alternate a slight zoom (100% / 108%) on each side of every jump cut on the same file, the usual way to hide jump cuts in vertical video. One toggle; keyframes on the clips, no schema change.
+4. **Glossary**: names and brands the person corrected once are remembered (user settings, with a per-project list) and applied to every new transcript and handed to the clean-up prompt.
+5. **Outline**: the assistant titles the sections; a collapsible outline in the gutter to jump and to drag whole sections.
+6. **Cover this with…**: from a selection, place an image, a resource or an animation over exactly those words (`place-recurso.ts` already places by time).
+7. **Speakers**: diarization on (Scribe supports it), names per speaker, "cut everything speaker 2 says".
+8. **Source picker by passage** (Premiere / Resolve style): open a file that is not on the timeline, select the good passages in its transcript and append only those. A natural extension of step 1 for long recordings.
+9. **Highlights**: the assistant proposes the 3 strongest passages for short clips.
+10. **Translated captions.**
+
+Items 4 and 7 need new stored fields (settings or the project format: follow the format version rule). The others do not.
+
+## 9. Work packages
+
+Each is meant for one agent, in this order. All of them: texts through `t()` in the four languages, the no-text-clutter rule, shortcuts in both `web/src/main.ts` and `web/src/ui/shortcuts.ts`, the user guide in `docs/guide`, and the `chriscut-subtitles` skill kept current.
+
+| # | Package | Main files | Tests |
+|---|---|---|---|
+| P0 | **Bug: the first words cannot be deleted.** Reproduce first in the UI test, then fix. Cases to try: the first word alone; the first N words; a leading pause chip plus the first words; `Ctrl+A` then `Shift+→` back; a clip whose `in` > 0; a clip at another speed; captions linked to the clip; a clip on another track starting at 0 (music); two clips of the same file. Suspects, in order: `store.apply` refusing the result (a validation failure would be silent here); the head-cut branch of `cutSource` (the tail takes the clip's id); the drag starting on the first word being taken by the paragraph tag or losing focus so `handleKey` returns early. | `src/core/script.ts`, `web/src/ui/text-screen.ts` | `test/script-core.test.ts`, `test/script-ui.test.ts` |
+| P1 | **Workspace shell.** Top bar switch, full-window layout, compact timeline docked with the playhead, entries from the library / clip / caption. Removes `#textoWin` and the tab button. | `web/index.html`, `web/src/main.ts`, `web/src/style.css`, `web/src/ui/timeline.ts` | `test/script-ui.test.ts`, the Electron app test |
+| P2 | **Selection and caret.** Caret = playhead, sentences and paragraphs, the gesture table of 6.2, floating action bar, no edit on click, play the join, "cut all" in find. | `src/core/script.ts` (sentences, pure), `web/src/ui/text-screen.ts` | `test/script-core.test.ts`, `test/script-ui.test.ts` |
+| P3 | **Words lane** on the compact timeline, two-way selection with the text, stronger lit word. | `web/src/ui/timeline.ts`, `web/src/ui/text-screen.ts` | `test/script-ui.test.ts` |
+| P4 | **As spoken view and marks.** `marks` in the analysis (cache only), the pure fallback detectors, the view menu; the Whisper prompt experiment. | `src/core/transcript.ts`, `src/core/script.ts`, `src/server/transcript-analysis.ts`, `src/server/whisper.ts` | `test/script-core.test.ts`, `test/transcription-ui.test.ts` (fake agent, fake whisper) |
+| P5 | **Suggestions panel.** Analysis split (clean text automatic, cuts on request with level / target / instructions), offline detectors, categories, preview-skip, keys, take groups, dismissed memory, assistant proposals as suggestions. | `src/server/transcribe.ts`, `src/server/transcript-analysis.ts`, `src/server/chat.ts`, new `web/src/ui/suggestions.ts` | `test/chat-text.test.ts`, `test/transcription-ui.test.ts` |
+| P6 | **Captions tab.** Line-per-caption editor over `correctWords` / `setCaptionBreak`, length warnings, in-place edit from the preview and timeline. | `web/src/ui/text-screen.ts` (or a new `caption-lines.ts`), `src/core/script.ts` | `test/script-ui.test.ts` |
+| P7 | **Guided setup.** The four steps, built from P4 to P6; first-run detection; resume; the sources list with batch transcription and ordering. | new `web/src/ui/text-setup.ts`, `web/src/main.ts`, `src/server/transcribe.ts` (batch) | new `test/text-setup.test.ts` |
+| P8 | Extras of section 8, one at a time, after the user picks. | | |
+
+P0 can start now. P1 and P2 do not depend on each other. P7 comes last because it only arranges what the others build; until then the editor already answers complaints 1 and 3 to 7.
+
+## 10. Decisions for the user
+
+1. **Workspace or floating window?** Proposed: a full workspace with the timeline docked (section 4). The alternative keeps the floating window and only moves the button to the top bar; cheaper, but the timeline with the cursor (complaint 4) would have to be rebuilt inside the window.
+2. **What "choose the clips" means** (complaint 2). Proposed: choose among the project's files; checked ones are transcribed and added to the timeline in order (step 1). The passage-level picker (section 8, item 8) is left for later.
+3. **Stop analysing silently?** Proposed: the clean-text pass stays automatic; cuts only when asked (section 7).
+4. **Whisper without fillers**: acceptable if the experiment in 6.4 fails, with ElevenLabs recommended for the As spoken view?
+5. **Bug P0**: which project and gesture showed it (mouse drag or keyboard, were there captions or music already)? It speeds up the reproduction.
+6. Which items of section 8 go in the first round, if any.
+
+## Sources
+
+- Descript: [Edit for clarity](https://www.descript.com/ai/edit-for-clarity), [Remove retakes](https://descript.com/ai/remove-retakes), [Removing filler words](https://www.descript.com/use-cases/removing-ums-and-filler-words-from-a-recording), [Underlord primer](https://www.descript.com/blog/article/underlord-ai-video-editor-primer), [review by Chase Jarvis](https://chasejarvis.com/blog/descript-underlord-ai/)
+- Premiere Pro: [Overview of Text-Based Editing](https://helpx.adobe.com/lt/premiere/desktop/edit-projects/edit-video-using-text-based-editing/overview-of-text-based-editing.html), [Filler words and pauses (beta announcement)](https://community.adobe.com/t5/premiere-pro-beta-discussions/now-in-beta-filler-words-and-other-text-based-editing-updates-in-premiere-pro/td-p/14081508), [request: search and delete any word](https://community.adobe.com/t5/premiere-pro-discussions/search-and-delete-any-word-not-just-filler-words/td-p/14606534), [RedShark: deleting pauses and filler words](https://www.redsharknews.com/how-to-delete-pauses-and-filler-words-with-text-based-editing)
+- CapCut: [Filler word remover](https://www.capcut.com/tools/filler-words)
+- Comparisons: [Soundstripe: text-based editing tools](https://soundstripe.com/blogs/the-6-best-ai-text-based-editing-tools-for-video-editing), [Opus: tools to remove filler words](https://www.opus.pro/blog/best-tools-to-remove-filler-words-from-video), [Riverside: AI video editors](https://riverside.com/blog/best-ai-video-editor)
