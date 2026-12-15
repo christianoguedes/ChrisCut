@@ -292,7 +292,7 @@ describe("S3 Captions: what and how", () => {
     const { width, height } = frameSize(before);
     expect(st.align).toBe("center");
     if (shotDir) {
-      await page.locator(".s3 .csp-place").scrollIntoViewIfNeeded();
+      await page.locator(".s3 .csp-align").scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(shotDir, "s3-captions-place.png") });
     }
     expect(await page.locator(".s3 [data-act=cap-align]").evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.align, e.getAttribute("aria-checked")]))).toEqual([

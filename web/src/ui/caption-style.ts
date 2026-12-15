@@ -785,7 +785,7 @@ function animationSection(st: SubtitleStyle, change: Change, o: CaptionPanelOpti
   );
 }
 
-/** S3.4 TEXT: the font menu, size and weight; height, spacing and colours; the alignment; then the four switches. */
+/** S3.4 TEXT: the font menu, size, weight and alignment; height, spacing and colours; then the four switches. */
 function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions): HTMLElement {
   const { width, height } = o.frame;
   const field = (label: string, el: HTMLElement, cls = "") => h("div", { class: `csp-field${cls ? ` ${cls}` : ""}` }, h("span", { class: "csp-flabel" }, label), el);
@@ -905,7 +905,8 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
     field(t("captionStyle.highlight"), swatchField(st[hlKey], (v) => change({ [hlKey]: v }), t("captionStyle.highlightTip"), "cap-highlight"), "wide"),
   );
 
-  const placeRow = h("div", { class: "csp-tx-row csp-place" }, field(t("captionStyle.align"), alignSeg));
+  // The alignment sits on the font row, after the weight.
+  fontCol.append(field(t("captionStyle.align"), alignSeg, "csp-alignf"));
 
   // Outline: on = a width; off stores 0 and remembers the width to restore it.
   const outlineOn = st.outlineWidth > 0;
@@ -959,6 +960,6 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
     "section",
     { class: "csp-sec", "data-sec": "text" },
     head(t("captionStyle.text")),
-    h("div", { class: "csp-text" }, fontCol, fields, placeRow, h("div", { class: "csp-effects" }, outline, shadow, boxRow, upper)),
+    h("div", { class: "csp-text" }, fontCol, fields, h("div", { class: "csp-effects" }, outline, shadow, boxRow, upper)),
   );
 }
