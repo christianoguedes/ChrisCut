@@ -219,6 +219,8 @@
 .te-sugs-top .te-sug-nav .spacer { flex: 1; }
 .te-sugs-top .te-sug-of { flex: none; }
 .te-sugs-top .te-sug-nav .btn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; font-size: 12px; }
+/* "Dismiss all" is hidden while nothing is pending: the rule above must not show it again. */
+.te-sugs-top .te-sug-nav .btn[hidden] { display: none; }
 .te-sug-len { font-variant-numeric: tabular-nums; }
 .te-sug-len strong { color: var(--text); }
 @media (max-width: 1250px) { .te-sugs-top .te-sug-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

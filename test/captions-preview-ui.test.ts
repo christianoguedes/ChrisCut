@@ -1,4 +1,14 @@
-/** Exploration: how long the preview shows no caption after captions are created. */
+/**
+ * Captions in the preview while their composition (the export's own page, in an iframe
+ * over the canvas) is not drawing yet: the caption under the playhead shows from the
+ * first frame, drawn by the editor's own phrases, with a small mark by it while the
+ * animated version loads; the composition takes over when its timeline is live. Covers
+ * captions just created, the preview moved into Text mode and back (the iframe loads
+ * its page again) and a composition that never starts (a warning mark, never a spinner
+ * left on screen). The test itself holds the composition's page before its load (a
+ * picture that does not come until released) or takes its timeline away, so nothing
+ * here depends on how fast the machine is.
+ */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -7,21 +17,33 @@ import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { folderName } from "../src/core/folder-names.js";
 import { CACHE_DIR } from "../src/core/proxy.js";
 import type { Transcript } from "../src/core/transcript.js";
+import { t } from "../src/i18n/index.js";
 import type { Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
 
-const N = 700;
-const WORDS = Array.from({ length: N }, (_, i) => `palavra${i}`);
+const WORDS = ["Olá", "pessoal,", "hoje", "vamos", "falar", "de", "edição", "de", "vídeo", "com", "legendas", "animadas."];
+/** Captions of three words each, every word timed (as a transcription gives them). */
+function captions(prefix = ""): Project["subtitles"]["items"] {
+  const items: Project["subtitles"]["items"] = [];
+  for (let i = 0; i < WORDS.length; i += 3) {
+    const words = WORDS.slice(i, i + 3).map((text, j) => ({ text: prefix + text, start: 0.2 + (i + j) * 0.7, end: 0.8 + (i + j) * 0.7 }));
+    items.push({ id: `s${i}`, start: words[0].start, end: words[2].end + 0.1, text: words.map((w) => w.text).join(" "), words });
+  }
+  return items;
+}
+/** The file's transcript, already in the cache: Text mode opens on its editor, with the preview in its column. */
 const transcript: Transcript = {
   assetId: "fala",
   language: "pt",
-  duration: 320,
+  duration: 10,
   model: "test",
   createdAt: "2026-01-01T00:00:00Z",
-  words: WORDS.map((text, i) => ({ id: i, text, start: 0.2 + i * 0.45, end: 0.6 + i * 0.45, type: "word" as const })),
+  words: WORDS.map((text, i) => ({ id: i, text, start: 0.2 + i * 0.7, end: 0.8 + i * 0.7, type: "word" as const })),
 };
+/** A moment with the first caption whole on screen. */
+const AT = 2.1;
 
 let dir: string;
 let srv: RunningServer;
@@ -29,20 +51,38 @@ let browser: Browser;
 let page: Page;
 const errors: string[] = [];
 
+/**
+ * What happens to a composition page that loads from now on: it starts ("serve"), its load
+ * waits until `release()` ("hold": a picture in it that the server here does not answer yet),
+ * or it ends up without a timeline ("refuse": as when its script breaks).
+ */
+type Mode = "serve" | "hold" | "refuse";
+const setMode = (m: Mode) => page.evaluate((x) => void (window.__captionMode = x), m);
+const held: (() => void)[] = [];
+async function release(): Promise<void> {
+  await setMode("serve");
+  for (const go of held.splice(0)) go();
+}
+
 declare global {
   interface Window {
-    __capLog: { t: number; s: string }[];
-    __capProbe: () => string;
+    /** Who draws the caption at the playhead: "dom" (the editor's phrases), "frame" (the composition), both or "". */
+    __captionOn: () => string;
+    __captionMode?: string;
   }
 }
+const drawnBy = () => page.evaluate(() => window.__captionOn());
+const mark = () => page.locator("#overlay > .caption-state:visible");
+const project = () => page.evaluate(() => window.chrisCut.store.project) as Promise<Project>;
+const applyProject = (p: Project) => page.evaluate((x) => window.chrisCut.store.apply(x), p);
 
 beforeAll(async () => {
   dir = await freshDir("captions-preview-ui");
   const media = path.join(dir, "media");
   await mkdir(media, { recursive: true });
   await runFfmpeg([
-    "-f", "lavfi", "-i", "color=c=0x336699:s=1080x1920:r=30:d=320",
-    "-f", "lavfi", "-i", "sine=f=330:d=320:sample_rate=48000",
+    "-f", "lavfi", "-i", "color=c=0x336699:s=180x320:r=30:d=10",
+    "-f", "lavfi", "-i", "sine=f=330:d=10:sample_rate=48000",
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
     path.join(media, "fala.mp4"),
   ]);
@@ -53,10 +93,11 @@ beforeAll(async () => {
   await writeFile(
     file,
     JSON.stringify({
-      format: { aspect: "9:16", width: 1080, height: 1920, fps: 30 },
+      format: { aspect: "9:16", width: 180, height: 320, fps: 30 },
       assets: [{ id: "fala", type: "video", path: "media/fala.mp4" }],
       tracks: [{ id: "v1" }],
-      clips: [{ id: "c1", asset: "fala", track: "v1", start: 0, in: 0, out: 318 }],
+      clips: [{ id: "c1", asset: "fala", track: "v1", start: 0, in: 0, out: 9 }],
+      subtitles: { style: { fontSize: 14, animation: "karaoke" } },
     }),
   );
   const settings = await new UserSettings(path.join(dir, "user", "settings.json")).load();
@@ -65,13 +106,38 @@ beforeAll(async () => {
   page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => void d.accept());
+  // The picture a held composition waits for: answered (with nothing) when the test releases it.
+  await page.route("**/__held/**", async (route) => {
+    await new Promise<void>((r) => held.push(r));
+    await route.fulfill({ status: 404, body: "" }).catch(() => {});
+  });
   await page.addInitScript(() => {
+    // Every captions composition gets a script of the test's, run each time its page loads (again
+    // after a move): it holds the load or takes the timeline away, as the mode says at that moment.
+    const inPage = () => {
+      const mode = (window.parent as Window).__captionMode;
+      if (mode === "refuse") Object.defineProperty(window, "__timelines", { get: () => new Proxy({}, { get: () => undefined, set: () => true }), set: () => {} });
+      if (mode === "hold")
+        document.addEventListener("DOMContentLoaded", () => {
+          const img = document.createElement("img");
+          img.src = `/__held/${Math.random()}`;
+          img.style.display = "none";
+          document.body.appendChild(img);
+        });
+    };
+    const srcdoc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "srcdoc")!;
+    Object.defineProperty(HTMLIFrameElement.prototype, "srcdoc", {
+      ...srcdoc,
+      set(this: HTMLIFrameElement, html: string) {
+        const hook = `<script>(${inPage.toString()})()</` + "script>";
+        srcdoc.set!.call(this, this.classList.contains("captions-frame") ? html.replace(/<head[^>]*>/i, (m) => m + hook) : html);
+      },
+    });
     localStorage.setItem("chrisCut.chatOpen", "0");
-    window.__capLog = [];
-    window.__capProbe = () => {
+    window.__captionOn = () => {
       const box = document.querySelector<HTMLElement>(".subtitle-layer");
-      if (!box) return "nobox";
-      const vis = (w: HTMLElement) => {
+      if (!box) return "";
+      const visible = (w: HTMLElement) => {
         const r = w.getBoundingClientRect();
         let o = 1;
         for (let n: HTMLElement | null = w; n; n = n.parentElement) {
@@ -81,59 +147,85 @@ beforeAll(async () => {
         }
         return r.width > 0 && o > 0.5;
       };
-      const dom = [...box.querySelectorAll<HTMLElement>(".w")].some(vis);
-      const frames = [...box.querySelectorAll<HTMLIFrameElement>("iframe.captions-frame")];
-      const fr = frames.some((f) => getComputedStyle(f).visibility !== "hidden" && [...(f.contentDocument?.querySelectorAll<HTMLElement>(".w") ?? [])].some(vis));
-      return `${dom ? "dom" : ""}${fr ? "frame" : ""}` || `none(ghost=${box.classList.contains("ghost")},frames=${frames.length})`;
+      const dom = [...box.querySelectorAll<HTMLElement>(".w")].some(visible);
+      const frame = [...box.querySelectorAll<HTMLIFrameElement>("iframe.captions-frame")].some(
+        (f) => getComputedStyle(f).visibility !== "hidden" && [...(f.contentDocument?.querySelectorAll<HTMLElement>(".w") ?? [])].some(visible),
+      );
+      return `${dom ? "dom" : ""}${frame ? "frame" : ""}`;
     };
-    const loop = () => {
-      const s = window.__capProbe?.() ?? "";
-      const log = window.__capLog;
-      if (!log.length || log[log.length - 1].s !== s) log.push({ t: Math.round(performance.now()), s });
-      requestAnimationFrame(loop);
-    };
-    requestAnimationFrame(loop);
   });
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+  await page.waitForFunction(() => document.getElementById("save")!.classList.contains("saved"), null, { timeout: 60_000 });
 }, 180_000);
 
 afterAll(async () => {
+  for (const go of held.splice(0)) go();
   await browser?.close();
   await srv?.close();
 });
 
-const project = () => page.evaluate(() => window.chrisCut.store.project) as Promise<Project>;
-const mark = (s: string) => page.evaluate((x) => void window.__capLog.push({ t: Math.round(performance.now()), s: `--- ${x}` }), s);
-const out: string[] = [];
-const say = (...a: unknown[]) => void out.push(a.join(" "));
-const dump = async (label: string) => { say(label, (await page.evaluate(() => window.__capLog)).map((e) => `${e.t}:${e.s}`).join("\n")); await writeFile(path.join(dir, "log.txt"), out.join("\n")); };
-
-describe("explore", () => {
-  it("text mode journey → timeline", async () => {
-    await page.evaluate(() => window.chrisCut.seek(3.05));
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-    await openTextMode(page);
-    say("screen", await page.evaluate(() => (window.chrisCut as unknown as { textMode: { screen: string } }).textMode.screen));
-    const scr = () => page.evaluate(() => (window.chrisCut as unknown as { textMode: { screen: string; isOpen: boolean } }).textMode.screen + "/" + (window.chrisCut as unknown as { textMode: { isOpen: boolean } }).textMode.isOpen);
-    for (let i = 0; i < 6; i++) {
-      const next = page.locator('#textMode [data-act="journey-next"]');
-      if (!(await next.isVisible())) break;
-      await mark(`next ${i} from ${await scr()}`);
-      await next.click();
-      await page.waitForTimeout(6000);
-      say("after next", i, await scr(), "items", (await project()).subtitles.items.length);
-      await page.screenshot({ path: path.join(dir, `step${i}.png`) });
-    }
-    await mark("close");
-    await closeTextMode(page);
-    await mark("closed");
-    await page.waitForTimeout(8000);
+describe("captions in the preview while their composition loads", () => {
+  it("captions just created show under the playhead at once, with a mark until the composition draws them", async () => {
+    await page.evaluate((at) => window.chrisCut.seek(at), AT);
+    await setMode("hold");
     const p = await project();
-    say("items", p.subtitles.items.length, "time", await page.evaluate(() => window.chrisCut.state().time));
-    await page.screenshot({ path: path.join(dir, "timeline1.png") });
-    await dump("log");
+    expect(await applyProject({ ...p, subtitles: { ...p.subtitles, items: captions() } })).toBe(true);
+    // The composition cannot start (its page is still loading): the editor's own phrases draw the caption.
+    await expect.poll(drawnBy).toBe("dom");
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    // It lasts: the mark by the caption says the animated version is coming (the sentence is its tooltip).
+    await expect.poll(() => mark().count()).toBe(1);
+    expect(await mark().getAttribute("data-state")).toBe("working");
+    expect(await mark().getAttribute("data-tip")).toBe(t("engine.captionsLoading"));
+    expect(await drawnBy()).toBe("dom");
+    if (process.env.TEXT_SHOTS) await page.locator("#viewport").screenshot({ path: path.join(process.env.TEXT_SHOTS, "caption-loading.png") });
+    // The mark sits by the caption, inside the preview.
+    const m = (await mark().boundingBox())!;
+    const v = (await page.locator("#overlay").boundingBox())!;
+    expect(m.x).toBeGreaterThanOrEqual(v.x);
+    expect(m.x + m.width).toBeLessThanOrEqual(v.x + v.width + 1);
+    expect(m.y).toBeGreaterThan(v.y + v.height / 2);
+    // Its page finishes loading: the composition takes over and the mark goes.
+    await release();
+    await expect.poll(drawnBy).toBe("frame");
+    await expect.poll(() => page.locator("#overlay > .caption-state").count()).toBe(0);
     expect(errors).toEqual([]);
-  }, 120_000);
+  });
+
+  it("the preview moved into Text mode and back keeps the caption on screen while the composition loads again", async () => {
+    for (const move of [openTextMode, closeTextMode]) {
+      await setMode("hold");
+      await move(page);
+      // The preview is in the other mode's layout now.
+      await expect.poll(() => page.evaluate(() => !!document.querySelector(".subtitle-layer")?.closest("#textMode"))).toBe(move === openTextMode);
+      await page.evaluate((at) => window.chrisCut.seek(at), AT);
+      // The iframe moved with the preview loads its page from the start: the phrases show meanwhile.
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      await expect.poll(drawnBy).toBe("dom");
+      await expect.poll(() => mark().count()).toBe(1);
+      expect(await mark().getAttribute("data-state")).toBe("working");
+      await release();
+      await expect.poll(drawnBy).toBe("frame");
+      await expect.poll(() => page.locator("#overlay > .caption-state").count()).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  it("a composition that never starts leaves the caption drawn and a warning mark (no spinner left on screen)", async () => {
+    await setMode("refuse");
+    const p = await project();
+    expect(await applyProject({ ...p, subtitles: { ...p.subtitles, items: captions("x") } })).toBe(true);
+    await expect.poll(() => mark().getAttribute("data-state").catch(() => null)).toBe("error");
+    expect(await mark().getAttribute("data-tip")).toBe(t("engine.captionsFailed"));
+    expect(await page.locator("#overlay > .caption-state").count()).toBe(1);
+    expect(await drawnBy()).toBe("dom");
+    // The next version loads fine: the composition draws and the mark goes.
+    await setMode("serve");
+    const q = await project();
+    expect(await applyProject({ ...q, subtitles: { ...q.subtitles, items: captions("y") } })).toBe(true);
+    await expect.poll(drawnBy).toBe("frame");
+    await expect.poll(() => page.locator("#overlay > .caption-state").count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
 });
