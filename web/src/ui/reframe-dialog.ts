@@ -10,9 +10,11 @@
  * what the project's frame will keep. Previous/next frame and a scrubber find
  * a frame where the person shows (detected again, debounced). Right: a mini
  * preview of the crop in the project's aspect, then Seguir / Suavidade /
- * Enquadrar. Footer: Cancelar, Enquadrar (off until someone is picked) →
- * POST /api/reframe/:clipId, and the dialog closes (the job and the clip's
- * progress follow in the editor).
+ * Enquadrar, and, when other clips on the timeline play the same file, the
+ * choice between this clip and all of them (`all`: one analysis, the same
+ * person and settings on every clip). Footer: Cancelar, Enquadrar (off until
+ * someone is picked) → POST /api/reframe/:clipId, and the dialog closes (the
+ * job and the clips' progress follow in the editor).
  *
  * Without the detector model the frame shows the download offer (size,
  * progress, pause) through /api/settings/reframe-model, then detects.
@@ -69,6 +71,11 @@ export function canReframeClip(project: Project, media: Record<string, MediaSumm
   const asset = project.assets.find((a) => a.id === clip.asset);
   const m = media[clip.asset];
   return !!asset && asset.type === "video" && !isAnimationAsset(asset) && !!m && m.kind === "video" && !m.hyperframes && m.width > 0 && m.height > 0;
+}
+
+/** The other clips that play the same file as `clip` (all of them can be reframed together). */
+export function sameMediaClips(project: Project, media: Record<string, MediaSummary>, clip: Clip): Clip[] {
+  return project.clips.filter((c) => c.id !== clip.id && c.asset === clip.asset && canReframeClip(project, media, c));
 }
 
 /** "16:9", "9:16", "4:3"…; else the plain size. */
@@ -232,6 +239,17 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
       h("button", { type: "button", "data-framing": f, "data-tip": tips[f][1], role: "radio", onclick: () => setFraming(f) }, tips[f][0]),
     ),
   );
+  // Other clips of the same file: this one only (the default), or all of them.
+  const siblings = sameMediaClips(store.project, store.media, clip).length;
+  let all = false;
+  const scope = siblings
+    ? h(
+        "div",
+        { class: "seg rf-scope", role: "radiogroup", "aria-label": t("reframe.scope") },
+        h("button", { type: "button", "data-scope": "one", "data-tip": t("reframe.scopeOneTip"), role: "radio", onclick: () => setScope(false) }, t("reframe.scopeOne")),
+        h("button", { type: "button", "data-scope": "all", "data-tip": t("reframe.scopeAllTip", { n: siblings + 1 }), role: "radio", onclick: () => setScope(true) }, t("reframe.scopeAll", { n: siblings + 1 })),
+      )
+    : null;
   const controls = h(
     "div",
     { class: "rf-controls" },
@@ -241,6 +259,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     h("div", { class: "rf-slider" }, smoothIn, smoothVal),
     h("span", { class: "rf-k" }, t("reframe.framing")),
     seg,
+    ...(scope ? [h("span", { class: "rf-k" }, t("reframe.scope")), scope] : []),
   );
   const right = h("div", { class: "rf-right" }, mini, controls);
 
@@ -331,6 +350,15 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
       b.setAttribute("aria-checked", String(on));
     }
     drawWindow();
+  }
+
+  function setScope(v: boolean): void {
+    all = v;
+    for (const b of scope?.querySelectorAll<HTMLButtonElement>("button") ?? []) {
+      const on = (b.dataset.scope === "all") === v;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    }
   }
 
   function pick(i: number): void {
@@ -497,6 +525,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
         target: { t: picked.t, box: picked.box.map((v) => clamp(v, 0, 1)) },
         smoothness: Math.round(smoothness * 100) / 100,
         framing,
+        ...(all ? { all: true } : {}),
       });
       close();
     } catch (e) {
@@ -511,6 +540,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   document.body.appendChild(dlg);
   dlg.showModal();
   setFraming(framing);
+  setScope(false);
   drawTime();
   drawPeople();
   loadImage();

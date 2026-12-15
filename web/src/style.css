@@ -526,6 +526,8 @@ body.dz-dragging, body.dz-dragging * { cursor: grabbing !important; user-select:
 }
 /* Easier to grab than the 8 px diamond. */
 .tl-kf::after { content: ""; position: absolute; inset: -5px; }
+/* Zoomed out: a diamond that stands for hidden ones nearby (tooltip) gets a second outline. */
+.tl-kf.more { box-shadow: 0 0 0 1px #000a, 0 0 0 2.5px #ffd34d99; }
 .tl-marks { position: absolute; top: 0; bottom: 0; background: #c8622e33; border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); pointer-events: none; }
 .timeline.razor .tl-clip, .razor .tl-clip { cursor: crosshair; }
 .insp .kfs { display: inline-flex; gap: 1px; margin-left: 4px; }
@@ -1707,9 +1709,9 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .rf-slider { display: flex; align-items: center; gap: 8px; }
 .rf-slider input { flex: 1; min-width: 0; }
 .rf-val { width: 34px; text-align: right; font-style: normal; font-variant-numeric: tabular-nums; }
-.rf-framing { justify-self: start; }
-.rf-framing button { font-size: 12px; padding: 5px 9px; color: #c9ced5; }
-.rf-framing button.on { color: #fff; }
+.rf-framing, .rf-scope { justify-self: start; }
+.rf-framing button, .rf-scope button { font-size: 12px; padding: 5px 9px; color: #c9ced5; }
+.rf-framing button.on, .rf-scope button.on { color: #fff; }
 .tl-reframe-bar { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent); border-radius: 0 2px 2px 0; z-index: 3; pointer-events: none; transition: width .3s; }
 /* ---------- end of auto reframe dialog ---------- */
 

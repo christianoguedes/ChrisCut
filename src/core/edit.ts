@@ -525,6 +525,73 @@ export function keyframeTimes(c: Clip, prop?: Animatable): number[] {
   return [...new Set(lists.flatMap((l) => (l ?? []).map((k: Keyframe) => k.t)))].sort((a, b) => a - b);
 }
 
+/** A keyframe time the timeline draws, and how many hidden ones it stands for (they are nearer to it than to another drawn one). */
+export interface ShownKeyframe {
+  t: number;
+  hidden: number;
+}
+
+/**
+ * Level of detail of the timeline's keyframe diamonds: which of `times`
+ * (sorted, unique, seconds from the clip's start) to draw at `pps` pixels a
+ * second so that no two are closer than `minPx`. Every time gets a rank that
+ * does not depend on the zoom (the first time of a cell of 2^k seconds ranks
+ * k, for the biggest such k); times are taken by rank, then by time, skipping
+ * any too close to one already taken. So the same diamonds show at a zoom
+ * wherever the view scrolls, the ones shown when zoomed out stay as the zoom
+ * grows (more appear between them), and all show once there is room.
+ * `pinned` times (the diamond being dragged, the one at the playhead) are
+ * taken first when they are keyframes. Returns the shown times in order.
+ */
+export function shownKeyframes(times: readonly number[], pps: number, minPx: number, pinned: readonly number[] = []): ShownKeyframe[] {
+  const sorted = [...times].sort((a, b) => a - b);
+  if (!sorted.length) return [];
+  const minS = minPx / Math.max(1e-9, pps);
+  const rank = new Map<number, number>();
+  const span = Math.max(1e-3, sorted[sorted.length - 1] - Math.min(0, sorted[0]));
+  for (let k = Math.ceil(Math.log2(span)) + 1; rank.size < sorted.length && k > -40; k--) {
+    const w = 2 ** k;
+    let cell = NaN;
+    for (const tt of sorted) {
+      const c = Math.floor(tt / w);
+      if (c === cell) continue;
+      cell = c;
+      if (!rank.has(tt)) rank.set(tt, k);
+    }
+  }
+  const pin = new Set(sorted.filter((tt) => pinned.some((p) => Math.abs(p - tt) < 1e-6)));
+  const order = [...sorted].sort((a, b) => Number(pin.has(b)) - Number(pin.has(a)) || (rank.get(b) ?? -99) - (rank.get(a) ?? -99) || a - b);
+  /** Index of the first taken time ≥ tt. */
+  const taken: number[] = [];
+  const at = (tt: number) => {
+    let lo = 0;
+    let hi = taken.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (taken[mid] < tt) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const eps = 1e-9;
+  for (const tt of order) {
+    const i = at(tt);
+    if (!pin.has(tt) && ((i < taken.length && taken[i] - tt < minS - eps) || (i > 0 && tt - taken[i - 1] < minS - eps))) continue;
+    taken.splice(i, 0, tt);
+  }
+  const hidden = new Array<number>(taken.length).fill(0);
+  if (taken.length < sorted.length) {
+    const shown = new Set(taken);
+    for (const tt of sorted) {
+      if (shown.has(tt)) continue;
+      const i = at(tt);
+      const j = i >= taken.length || (i > 0 && tt - taken[i - 1] <= taken[i] - tt) ? i - 1 : i;
+      hidden[j]++;
+    }
+  }
+  return taken.map((tt, i) => ({ t: tt, hidden: hidden[i] }));
+}
+
 /** Changes the interpolation from the keyframe at t to the next. */
 export function setKeyframeEase(p: Project, id: string, prop: Animatable, tt: number, ease: Ease): Project {
   const next = clone(p);

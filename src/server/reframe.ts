@@ -12,10 +12,16 @@
  * with no new analysis. A failure stays on the clip until it is started again
  * or cleared (DELETE).
  *
+ * `all: true` reframes every video clip of the same file at once: one
+ * analysis over the source span the clips play (from the first one's `in` to
+ * the last one's end, so the chosen person is followed across them and the
+ * track is cached once, covering every clip), then the same settings written
+ * on each clip in one edit (one undo step). Each clip shows the job's state.
+ *
  * HTTP API (registerReframeRoutes):
  *   GET    /api/reframe/:clipId/frame?t=<source s>   image/jpeg (default t: the middle of the clip)
  *   POST   /api/reframe/:clipId/detect   {t?}       → { t, width, height, people: [{ box, score }] }
- *   POST   /api/reframe/:clipId   { target?, smoothness?, framing? } → 202 { job }
+ *   POST   /api/reframe/:clipId   { target?, smoothness?, framing?, all? } → 202 { job }
  *   DELETE /api/reframe/:clipId                     cancels the clip's analysis, clears its error
  *   GET    /reframe/<name>.json                     a cached track
  * Without the model (and no injected detector) detect and start answer
@@ -138,6 +144,23 @@ export class Reframes {
     return { clip, info, range: reframeRange(clip, info.duration) };
   }
 
+  /**
+   * The clip and, with `all`, every other video clip of the same file (in the
+   * project's order, the clip itself first); the source span they play.
+   */
+  private clipsOf(clipId: string, all: boolean): { clip: Clip; info: MediaInfo; ids: string[]; range: ReframeRange } {
+    const { clip, info, range } = this.clipOf(clipId);
+    if (!all) return { clip, info, ids: [clip.id], range };
+    const others = this.host.project().clips.filter((c) => c.asset === clip.asset && c.id !== clip.id);
+    const ranges = [range, ...others.map((c) => reframeRange(c, info.duration))];
+    return {
+      clip,
+      info,
+      ids: [clip.id, ...others.map((c) => c.id)],
+      range: { start: Math.min(...ranges.map((r) => r.start)), end: Math.max(...ranges.map((r) => r.end)) },
+    };
+  }
+
   /** The detector to use, or a 409 when the model is not downloaded. */
   private detector(): ReframeDetector {
     const model = this.host.modelPath();
@@ -187,21 +210,26 @@ export class Reframes {
   }
 
   /**
-   * Starts the analysis of a clip (cancelling one already running for it).
-   * When it is done the keyframes are written on the clip, with
-   * `clip.reframe` = the settings.
+   * Starts the analysis of a clip (cancelling one already running for it);
+   * with `all` in the body, of every video clip of its file (see the top of
+   * this file). When it is done the keyframes are written on the clip(s),
+   * with `clip.reframe` = the settings.
    */
   start(clipId: string, body: unknown): Job {
     this.checkProject();
-    const { clip, info, range } = this.clipOf(clipId);
+    const all = (body as { all?: unknown } | null | undefined)?.all === true;
+    const { clip, info, ids, range } = this.clipsOf(clipId, all);
     const detector = this.detector();
     const settings = settingsOf(body);
-    this.cancelJob(clipId);
-    this.errors.delete(clipId);
+    for (const id of ids) {
+      this.detach(id);
+      this.errors.delete(id);
+    }
     const dir = this.host.dir();
     const assetId = clip.asset;
     const entry: Working = { job: null as unknown as Job, progress: 0 };
-    this.working.set(clipId, entry);
+    for (const id of ids) this.working.set(id, entry);
+    const mine = (id: string) => this.working.get(id) === entry;
     let lastSent = 0;
     // The interface writes "Auto reframe: <file>" in its language.
     const job = this.host.jobs.add("reframe", path.basename(info.path), async ({ progress, signal }) => {
@@ -213,7 +241,7 @@ export class Reframes {
             entry.progress = p;
             progress(p);
             // The inspector shows the percentage: a new snapshot every 5%.
-            if (p - lastSent >= 0.05 && this.working.get(clipId) === entry) {
+            if (p - lastSent >= 0.05 && ids.some(mine)) {
               lastSent = p;
               this.host.changed();
             }
@@ -221,17 +249,23 @@ export class Reframes {
         });
         signal.throwIfAborted();
         await this.host.updateProject((current) => {
-          // The project changed meanwhile (another one opened, the clip removed or given another file): nothing to write.
-          const c = current.clips.find((x) => x.id === clipId);
-          if (this.host.dir() !== dir || !c || c.asset !== assetId) return current;
-          return applyReframe(current, clipId, res.track, settings);
+          // The project changed meanwhile (another one opened, a clip removed or given another file): nothing to write there.
+          if (this.host.dir() !== dir) return current;
+          let next = current;
+          for (const id of ids) {
+            const c = next.clips.find((x) => x.id === id);
+            // A clip handed to a newer analysis since is left to it.
+            if (!c || c.asset !== assetId || !mine(id)) continue;
+            next = applyReframe(next, id, res.track, settings);
+          }
+          return next;
         }, "reframe");
         return { track: `/reframe/${encodeURIComponent(res.name)}` };
       } catch (e) {
-        if (!signal.aborted && this.working.get(clipId) === entry) this.errors.set(clipId, (e as Error).message);
+        if (!signal.aborted) for (const id of ids) if (mine(id)) this.errors.set(id, (e as Error).message);
         throw e;
       } finally {
-        if (this.working.get(clipId) === entry) this.working.delete(clipId);
+        for (const id of ids) if (mine(id)) this.working.delete(id);
         await this.sync().catch(() => {});
         this.host.changed();
       }
@@ -241,10 +275,19 @@ export class Reframes {
     return job;
   }
 
+  /** The clip leaves the analysis running for it, which stops when no other clip waits for it. */
+  private detach(clipId: string): void {
+    const w = this.working.get(clipId);
+    if (!w) return;
+    this.working.delete(clipId);
+    if (![...this.working.values()].includes(w)) this.host.jobs.cancel(w.job.id);
+  }
+
+  /** Stops the analysis running for a clip (and for the other clips it was started with). */
   private cancelJob(clipId: string): boolean {
     const w = this.working.get(clipId);
     if (!w) return false;
-    this.working.delete(clipId);
+    for (const [id, x] of this.working) if (x === w) this.working.delete(id);
     this.host.jobs.cancel(w.job.id);
     return true;
   }

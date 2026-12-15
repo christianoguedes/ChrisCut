@@ -349,6 +349,60 @@ describe("auto reframe on the server", () => {
     expect((st as { track: string }).track).toMatch(/_500_3500\.json$/);
   });
 
+  it("all: every clip of the file from one analysis over the span they play, the same settings on each, one edit", async () => {
+    calls = 0;
+    const target = { t: 1.5, box: personA(1.5).slice(0, 4) };
+    const r = await api<{ job: JobSummary }>("POST", "/api/reframe/c2", { target, smoothness: 0.6, framing: "tight", all: true });
+    expect(r.status).toBe(202);
+    // Both clips show the job.
+    const s0 = await snap();
+    expect(s0.reframe?.c?.state === "working" || s0.reframe?.c?.state === "ready").toBe(true);
+    expect((await jobDone(r.json.job.id)).status).toBe("done");
+    // c plays [0, 4] and c2 [0.5, 3.5]: one analysis of [0, 4] (10 frames a second).
+    expect(calls).toBe(40);
+    const st = await reframeState("c2", (v) => v?.state === "ready" && v.track !== trackUrl && /_0_4000\.json$/.test(v.track));
+    expect(await reframeState("c", (v) => v?.state === "ready" && v.track !== trackUrl)).toEqual(st);
+    const clips = (await onDisk()).clips;
+    for (const id of ["c", "c2"]) {
+      const c = clips.find((x) => x.id === id)!;
+      expect(c.reframe).toEqual({ target: { t: 1.5, box: target.box }, smoothness: 0.6, framing: "tight" });
+      expect(c.transform).toMatchObject({ fit: "cover", scale: 1.75 });
+      expect(c.keyframes?.x?.length).toBeGreaterThan(1);
+    }
+    // c2 starts 0.5 s into the file: its keys are the same camera, half a second earlier.
+    expect(clips.find((x) => x.id === "c2")!.keyframes!.x![0].t).toBe(0);
+    // The photo is untouched.
+    expect(clips.find((x) => x.id === "pic")!.reframe).toBeUndefined();
+  });
+
+  it("all: stopping it on one clip stops it for every clip; a clip started on its own leaves it to the others", async () => {
+    mode = "slow";
+    try {
+      const target = { t: 2.5, box: personA(2.5).slice(0, 4) };
+      const r = await api<{ job: JobSummary }>("POST", "/api/reframe/c", { target, all: true });
+      await reframeState("c2", (v) => v?.state === "working");
+      expect((await snap()).reframe?.c?.state).toBe("working");
+      expect((await api("DELETE", "/api/reframe/c")).status).toBe(200);
+      expect((await jobDone(r.json.job.id)).status).toBe("canceled");
+      const s = await reframeState("c2", (v) => v?.state !== "working");
+      expect(s?.state).toBe("ready");
+      expect((await snap()).reframe?.c?.state).toBe("ready");
+
+      // Again, then c on its own (a cached analysis): the shared job goes on for c2 only.
+      const all = await api<{ job: JobSummary }>("POST", "/api/reframe/c", { target, all: true });
+      await reframeState("c2", (v) => v?.state === "working");
+      const one = await api<{ job: JobSummary }>("POST", "/api/reframe/c", { target: { t: 1.5, box: personA(1.5).slice(0, 4) }, framing: "wide" });
+      expect((await jobDone(one.json.job.id)).status).toBe("done");
+      expect((await jobDone(all.json.job.id)).status).toBe("done");
+      await reframeState("c2", (v) => v?.state === "ready");
+      const clips = (await onDisk()).clips;
+      expect(clips.find((x) => x.id === "c2")!.reframe).toMatchObject({ target: { t: 2.5 }, framing: "medium" });
+      expect(clips.find((x) => x.id === "c")!.reframe).toMatchObject({ target: { t: 1.5 }, framing: "wide" });
+    } finally {
+      mode = "ok";
+    }
+  });
+
   it("a clip without reframe (or removed) has no state", async () => {
     const p = structuredClone((await snap()).project);
     p.clips = p.clips.filter((c) => c.id !== "c2");

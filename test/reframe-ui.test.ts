@@ -6,13 +6,16 @@
  * the frame (a FAKE detector, never YOLOX), picking one, the framing window
  * and mini preview, the next frame detected again with the pick kept,
  * Enquadrar → the job (a progress bar on the clip) → keyframes on the clip,
- * and reopening the dialog with the clip's settings.
+ * and reopening the dialog with the clip's settings; a second clip of the same
+ * video reframed together with it ("All 2": one job, one undo step); and the
+ * timeline's keyframe diamonds drawn with a level of detail (a reframed clip
+ * has many keyframes).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import type { ReframeDetector } from "../src/core/reframe-analyze.js";
 import { t } from "../src/i18n/index.js";
@@ -84,6 +87,7 @@ beforeAll(async () => {
       clips: [
         { id: "c", asset: "v", track: "v1", start: 0, in: 0, out: 4 },
         { id: "pic", asset: "img", track: "v2", start: 0, duration: 2 },
+        { id: "c2", asset: "v", track: "v2", start: 2, in: 1, out: 3 },
       ],
       editor: { playhead: 1 },
     }),
@@ -117,6 +121,15 @@ async function menuOf(clipId: string): Promise<string[]> {
   await page.locator(".ctx-menu").waitFor();
   const labels = await page.locator(".ctx-menu .ctx-label").allTextContents();
   return labels;
+}
+/** An element's box once it is on screen (a timeline re-render may replace it meanwhile). */
+async function boxOf(l: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  for (let i = 0; i < 100; i++) {
+    const b = await l.boundingBox();
+    if (b) return b;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("element not shown");
 }
 /** Left % / width % of an element's inline style. */
 const pct = async (sel: string, prop: "left" | "width" | "top" | "height") => parseFloat(await page.locator(sel).evaluate((e, p) => (e as HTMLElement).style[p as "left"], prop));
@@ -213,6 +226,8 @@ describe("auto reframe dialog", () => {
       e.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(await dlg().locator(".rf-val").textContent()).toBe("80%");
+    // Another clip plays the same video: this one only, unless asked.
+    expect(await dlg().locator(".rf-scope button.on").getAttribute("data-scope")).toBe("one");
     slow = true;
     await dlg().locator(".rf-go").click();
     await dlg().waitFor({ state: "detached" });
@@ -225,6 +240,7 @@ describe("auto reframe dialog", () => {
     expect(clip.transform.fit).toBe("cover");
     expect(clip.keyframes?.x?.length).toBeGreaterThan(1);
     await expect.poll(() => page.locator(".tl-reframe-bar").count()).toBe(0);
+    expect(await page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "c2")!.reframe)).toBeUndefined();
   });
 
   it("reopened with the clip's settings: the target's frame, the person picked, the same smoothness and framing", async () => {
@@ -244,6 +260,102 @@ describe("auto reframe dialog", () => {
     // Escape closes it, nothing changes.
     await page.keyboard.press("Escape");
     await dlg().waitFor({ state: "detached" });
+    expect(errors).toEqual([]);
+  });
+
+  it("the clips of the same video: 'All 2' reframes both from one job, in one undo step", async () => {
+    // A photo has no siblings to offer; c2 has c.
+    await page.evaluate(() => window.chrisCut.reframe("c2"));
+    await dlg().waitFor();
+    const scope = dlg().locator(".rf-scope");
+    expect(await scope.locator("button").allTextContents()).toEqual([t("reframe.scopeOne"), t("reframe.scopeAll", { n: 2 })]);
+    expect(await scope.locator("button.on").getAttribute("data-scope")).toBe("one");
+    expect(await scope.locator('[data-scope="all"]').getAttribute("data-tip")).toBe(t("reframe.scopeAllTip", { n: 2 }));
+    await dlg().locator('.rf-box[data-person="1"]').click();
+    await scope.locator('[data-scope="all"]').click();
+    expect(await scope.locator("button.on").getAttribute("data-scope")).toBe("all");
+    expect(await scope.locator('[data-scope="all"]').getAttribute("aria-checked")).toBe("true");
+    await dlg().locator('.rf-framing button[data-framing="tight"]').click();
+    const before = await page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "c")!.reframe);
+    slow = true;
+    await dlg().locator(".rf-go").click();
+    await dlg().waitFor({ state: "detached" });
+    // Both clips show the job.
+    await page.locator('[data-clip="c"] .tl-reframe-bar').waitFor({ timeout: 10_000 });
+    await page.locator('[data-clip="c2"] .tl-reframe-bar').waitFor({ timeout: 10_000 });
+    await page.waitForFunction(() => window.chrisCut.store.project.clips.filter((c) => c.reframe?.framing === "tight").length === 2, null, { timeout: 60_000 });
+    slow = false;
+    const [c, c2] = await page.evaluate(() => ["c", "c2"].map((id) => window.chrisCut.store.project.clips.find((x) => x.id === id)!));
+    expect(c2.reframe).toEqual(c.reframe);
+    expect(c2.reframe).toMatchObject({ framing: "tight", smoothness: 0.5, target: { t: expect.closeTo(2, 3) } });
+    expect(c.transform.scale).toBe(1.75);
+    expect(c2.transform.scale).toBe(1.75);
+    expect(c.keyframes?.x?.length).toBeGreaterThan(1);
+    expect(c2.keyframes?.x?.length).toBeGreaterThan(1);
+    await expect.poll(() => page.locator(".tl-reframe-bar").count()).toBe(0);
+    // One undo step: both back.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((x) => x.id === "c2")!.reframe)).toBeUndefined();
+    expect(await page.evaluate(() => window.chrisCut.store.project.clips.find((x) => x.id === "c")!.reframe)).toEqual(before);
+  });
+
+  it("keyframe diamonds: zoomed out only some, never overlapping; all at the maximum zoom; a shown one drags its real keyframe", async () => {
+    // c gets a key every 0.1 s (as many as a reframe makes), x only.
+    const N = 40;
+    await page.evaluate((n) => {
+      const s = window.chrisCut.store;
+      const p = structuredClone(s.project);
+      const c = p.clips.find((x) => x.id === "c")!;
+      c.keyframes = { x: Array.from({ length: n }, (_, i) => ({ t: Math.round(i * 1000) / 10000, v: 100 + i, ease: "linear" as const })) };
+      s.apply(p);
+      s.select({ kind: "clip", id: "c" });
+    }, N);
+    await page.waitForFunction(() => window.chrisCut.state().saveState === "saved");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const diamonds = page.locator('[data-clip="c"] .tl-kf');
+    const lefts = async () => (await diamonds.evaluateAll((els) => els.map((e) => parseFloat((e as HTMLElement).style.left)))).sort((a, b) => a - b);
+    const pps = async () => ((await page.locator('[data-clip="c"]').boundingBox())!.width) / 4;
+    await page.keyboard.press("Backslash");
+    for (let i = 0; i < 6; i++) await page.keyboard.press("Minus");
+    await expect.poll(async () => (await pps()) * 0.1).toBeLessThan(12);
+    const few = await lefts();
+    expect(few.length).toBeGreaterThan(1);
+    expect(few.length).toBeLessThan(N);
+    expect(Math.min(...few.slice(1).map((x, i) => x - few[i]))).toBeGreaterThanOrEqual(12 - 0.01);
+    // A diamond standing for hidden ones says so in its tooltip.
+    const more = page.locator('[data-clip="c"] .tl-kf.more').first();
+    expect(await more.getAttribute("title")).toMatch(/\+\d+/);
+
+    // Zooming in shows more, then all of them.
+    await page.keyboard.press("Equal");
+    await page.keyboard.press("Equal");
+    expect((await lefts()).length).toBeGreaterThanOrEqual(few.length);
+    for (let i = 0; i < 20; i++) await page.keyboard.press("Equal");
+    await expect.poll(async () => (await lefts()).length).toBe(N);
+    expect(await page.locator('[data-clip="c"] .tl-kf.more').count()).toBe(0);
+
+    // Zoomed out again, a shown diamond (not the first) drags its own keyframe.
+    await page.keyboard.press("Backslash");
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Minus");
+    await expect.poll(async () => (await pps()) * 0.1).toBeLessThan(12);
+    const k = diamonds.nth(2);
+    const from = Number(await k.getAttribute("data-kf"));
+    const box = await boxOf(k);
+    const clipBox = await boxOf(page.locator('[data-clip="c"]'));
+    const scale = await pps();
+    // 0.5 s and one frame later: between two keys of the list.
+    const to = Math.round((from + 0.5 + 1 / 30) * 30) / 30;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(clipBox.x + to * scale, box.y + box.height / 2, { steps: 6 });
+    // While dragged it is always drawn, wherever it goes.
+    await expect.poll(() => page.locator(`[data-clip="c"] .tl-kf[data-kf="${to}"]`).count()).toBe(1);
+    await page.mouse.up();
+    const times = await page.evaluate(() => window.chrisCut.store.project.clips.find((x) => x.id === "c")!.keyframes!.x!.map((x) => x.t));
+    expect(times).toHaveLength(N);
+    expect(times.some((x) => Math.abs(x - from) < 1e-6)).toBe(false);
+    expect(times.some((x) => Math.abs(x - to) < 1e-3)).toBe(true);
     expect(errors).toEqual([]);
   });
 });

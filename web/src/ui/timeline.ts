@@ -21,7 +21,7 @@
 import { htmlInCanvasForm } from "../engine/live-layer.js";
 import { waveformElement } from "./waveform.js";
 import {
-  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt,
+  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt, shownKeyframes,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
   trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
 } from "../../../src/core/edit.js";
@@ -64,6 +64,8 @@ const EDGE_PX = 7;
 const SNAP_PX = 8;
 const TAIL_S = 10; // empty space after the end, so clips can be dragged further
 const LANE_HEIGHTS = [34, 56, 88];
+/** Keyframe diamonds never closer than this (px): zoomed out, a clip shows only some of them (shownKeyframes). */
+const KF_MIN_PX = 12;
 
 type Drag =
   | { kind: "clip"; id: string; mode: "move" | "start" | "end"; base: Project; x0: number; t0: number; start0: number; len: number }
@@ -71,7 +73,7 @@ type Drag =
   | { kind: "trans"; clipId: string; side: Side; base: Project; anchor: number; dissolve: boolean }
   | { kind: "fade"; clipId: string; side: Side; base: Project; anchor: number }
   | { kind: "group"; base: Project; x0: number; t0: number }
-  | { kind: "kf"; clipId: string; from: number; start: number; len: number; base: Project; x0: number }
+  | { kind: "kf"; clipId: string; from: number; start: number; len: number; base: Project; x0: number; cur: number }
   | { kind: "scrub" };
 
 /** Zoom bar drag: move the thumb, or one of its ends (zoom keeping the other end). */
@@ -721,13 +723,17 @@ export class TimelineView {
           b.title += `\n${t("reframe.job", { label: `${pct}%` })}`;
         }
         if (sel?.kind === "clip" && sel.id === c.id) {
-          for (const kt of keyframeTimes(c)) {
-            if (kt < 0 || kt > len) continue;
-            const d = div("tl-kf");
-            d.style.left = `${kt * this.pps}px`;
-            d.dataset.kf = String(c.start + kt);
+          // Zoomed out, only some diamonds (never overlapping); the one dragged and the one at the playhead always show.
+          const times = keyframeTimes(c).filter((kt) => kt >= 0 && kt <= len);
+          const half = 0.5 / p.format.fps;
+          const pinned = [this.env.time() - c.start, ...(this.drag?.kind === "kf" && this.drag.clipId === c.id ? [this.drag.from, this.drag.cur] : [])];
+          const pins = times.filter((kt) => pinned.some((x) => Math.abs(x - kt) <= half));
+          for (const k of shownKeyframes(times, this.pps, KF_MIN_PX, pins)) {
+            const d = div(`tl-kf${k.hidden ? " more" : ""}`);
+            d.style.left = `${k.t * this.pps}px`;
+            d.dataset.kf = String(c.start + k.t);
             d.dataset.kfClip = c.id;
-            d.title = t("timeline.kfTip", { time: fmtRuler(c.start + kt, 0.1) });
+            d.title = t("timeline.kfTip", { time: fmtRuler(c.start + k.t, 0.1) }) + (k.hidden ? `\n${tn("timeline.kfHidden", k.hidden)}` : "");
             b.appendChild(d);
           }
         }
@@ -973,7 +979,7 @@ export class TimelineView {
       const c = this.store.project.clips.find((x) => x.id === kfEl.dataset.kfClip);
       if (c) {
         const p0 = this.store.project;
-        this.drag = { kind: "kf", clipId: c.id, from: at - c.start, start: c.start, len: lengthOf(c, this.store.media, p0.assets), base: p0, x0: e.clientX };
+        this.drag = { kind: "kf", clipId: c.id, from: at - c.start, start: c.start, len: lengthOf(c, this.store.media, p0.assets), base: p0, x0: e.clientX, cur: at - c.start };
         this.content.setPointerCapture(e.pointerId);
       }
       e.preventDefault();
@@ -1106,6 +1112,7 @@ export class TimelineView {
       if (Math.abs(e.clientX - d.x0) < 3) return;
       const fps = d.base.format.fps;
       const at = Math.min(Math.max(d.start, Math.round(this.timeAt(e.clientX) * fps) / fps), d.start + d.len);
+      d.cur = at - d.start; // drawn while dragged, however many diamonds are hidden around it
       this.store.transient(moveKeyframesAt(d.base, d.clipId, d.from, at - d.start, d.len));
       this.env.seek(at);
       this.showGuide(at);
