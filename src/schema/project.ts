@@ -547,6 +547,54 @@ export const EditorStateSchema = z
   })
   .describe("Editor state (playhead, marks, selection, zoom…). Does not change the video; the UI saves and follows it.");
 
+/** Tones a voice can take (text to speech): the id is written in the project and the brief. */
+export const VOICE_TONES = ["calm", "excited", "serious", "curious", "surprised", "skeptical", "confident", "laughing", "whispering"] as const;
+
+/** A text-to-speech voice: a cast member's or the narrator's. */
+export const CastVoiceSchema = z
+  .object({
+    provider: z.literal("elevenlabs").default("elevenlabs"),
+    /** The provider's voice id. */
+    voiceId: z.string().min(1).max(128),
+    /** The voice's name, as the provider lists it. */
+    name: z.string().max(80).optional(),
+    /** Where the voice comes from: the account's own, a premade one, or the shared Voice Library (paid plans only). */
+    category: z.enum(["own", "premade", "library"]).optional(),
+    /** Default tone of this voice. */
+    tone: z.enum(VOICE_TONES).optional(),
+    /** Speaking speed (0.7–1.2). */
+    speed: z.number().min(0.7).max(1.2).default(1),
+    /** How much the delivery varies between takes. */
+    variation: z.enum(["creative", "natural", "robust"]).default("natural"),
+  })
+  .describe("A text-to-speech voice (ElevenLabs).");
+
+/** Body proportions of a cast member: the scale given to the 3D character. */
+export const CAST_SCALES = { child: 0.72, teen: 0.88, adult: 1, tall: 1.12 } as const;
+
+/** A character saved in the project: the animations reuse it (same look, same voice). */
+export const CastMemberSchema = z
+  .object({
+    id,
+    name: z.string().min(1).max(60),
+    /** Who this character is, in a few words (the assistant reads it). */
+    description: z.string().max(300).optional(),
+    /** The look, in the 3D kit's own terms (`TOY.character`). */
+    look: z
+      .object({
+        body: z.enum(["child", "teen", "adult", "tall"]).default("adult"),
+        skin: hexColor.default("#f1d3b3"),
+        hair: z.enum(["tuft", "bun", "bald", "none"]).default("tuft"),
+        hairColor: hexColor.default("#6b3f22"),
+        shirt: hexColor.default("#f2c933"),
+        pants: hexColor.default("#2a5f9e"),
+        shoes: hexColor.default("#222222"),
+      })
+      .prefault({}),
+    voice: CastVoiceSchema.optional(),
+  })
+  .describe("A character saved in the project's cast.");
+
 const ProjectObject = z.object({
   $schema: z.string().optional(),
   version: z
@@ -563,6 +611,10 @@ const ProjectObject = z.object({
   subtitles: SubtitlesSchema.prefault({}),
   render: RenderSettingsSchema.prefault({}),
   editor: EditorStateSchema.optional(),
+  /** The project's characters, reused by its animations. */
+  cast: z.array(CastMemberSchema).optional(),
+  /** The narrator's voice in the project's animations. */
+  narrator: CastVoiceSchema.optional(),
 });
 
 export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
@@ -576,6 +628,7 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
   dupes(p.assets.map((a) => a.id), "assets");
   dupes(p.tracks.map((t) => t.id), "tracks");
   dupes(p.clips.map((c) => c.id), "clips");
+  dupes((p.cast ?? []).map((c) => c.id), "cast");
 
   const assets = new Map(p.assets.map((a) => [a.id, a]));
   const tracks = new Set(p.tracks.map((t) => t.id));
@@ -659,6 +712,9 @@ export type SubtitleItem = Subtitles["items"][number];
 export type SubtitleStyle = Subtitles["style"];
 export type EditorState = NonNullable<Project["editor"]>;
 export type EditorSelection = z.output<typeof EditorSelectionSchema>;
+export type CastMember = z.output<typeof CastMemberSchema>;
+export type CastVoice = z.output<typeof CastVoiceSchema>;
+export type VoiceTone = (typeof VOICE_TONES)[number];
 
 export class ProjectValidationError extends Error {
   constructor(public readonly issues: { path: string; message: string }[]) {

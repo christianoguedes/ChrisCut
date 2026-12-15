@@ -382,6 +382,28 @@ Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the chara
 | `preset` | `"medium"` | x264 speed |
 | `audioBitrate` | `"192k"` | |
 
+### `cast` and `narrator`: the project's characters
+
+Optional. The characters saved from the **Animation** window ("Save to cast"), reused by every animation of the project with the same look and voice, and the narrator's voice.
+
+```json
+"cast": [
+  {
+    "id": "ana", "name": "Ana", "description": "Saves every month, optimistic",
+    "look": { "body": "adult", "skin": "#d9a77e", "hair": "bun", "hairColor": "#2b1d14", "shirt": "#4f86c6", "pants": "#2a2f3a", "shoes": "#222222" },
+    "voice": { "provider": "elevenlabs", "voiceId": "…", "name": "Clara", "category": "own", "tone": "excited", "speed": 1.05, "variation": "natural" }
+  }
+],
+"narrator": { "provider": "elevenlabs", "voiceId": "…", "name": "Rafael", "speed": 1, "variation": "natural" }
+```
+
+| Field | |
+|---|---|
+| `id`, `name` | unique id; the name shown and used in scripts |
+| `description` | who the character is, in a few words (the assistant reads it) |
+| `look` | the 3D kit's parameters (`TOY.character`): `body` (`"child"`, `"teen"`, `"adult"`, `"tall"`: the scale), `skin`, `hair` (`"tuft"`, `"bun"`, `"bald"`, `"none"`), `hairColor`, `shirt`, `pants`, `shoes` (colours `#rrggbb`) |
+| `voice` | text-to-speech voice: `voiceId` and `name` as ElevenLabs lists them, `category` (`"own"`, `"premade"`, `"library"`: the shared library, paid plans only), default `tone` (`calm`, `excited`, `serious`, `curious`, `surprised`, `skeptical`, `confident`, `laughing`, `whispering`), `speed` (0.7–1.2) and `variation` (`"creative"`, `"natural"`, `"robust"`) |
+
 ### `editor`: the screen state
 
 While you work, the editor writes here everything that does not change the video but is part of the session. So the project file always describes exactly what is on screen, and an agent that only changes the file moves the screen too: the open editor follows at once (playhead, marks, selection, zoom, tab). It is not part of undo/redo, and the command-line render ignores this section.
@@ -426,7 +448,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `subtitles.language` (captions translated by the Text screen). |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `subtitles.language` (captions translated by the Text screen); `cast` and `narrator` (the project's characters and voices, used by the animation window and by the assistant's narration). |
 
 ## Full example
 

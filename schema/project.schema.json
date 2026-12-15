@@ -1327,6 +1327,205 @@
         }
       },
       "description": "Editor state (playhead, marks, selection, zoom…). Does not change the video; the UI saves and follows it."
+    },
+    "cast": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "look": {
+            "default": {},
+            "type": "object",
+            "properties": {
+              "body": {
+                "default": "adult",
+                "type": "string",
+                "enum": [
+                  "child",
+                  "teen",
+                  "adult",
+                  "tall"
+                ]
+              },
+              "skin": {
+                "default": "#f1d3b3",
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "hair": {
+                "default": "tuft",
+                "type": "string",
+                "enum": [
+                  "tuft",
+                  "bun",
+                  "bald",
+                  "none"
+                ]
+              },
+              "hairColor": {
+                "default": "#6b3f22",
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "shirt": {
+                "default": "#f2c933",
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "pants": {
+                "default": "#2a5f9e",
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              },
+              "shoes": {
+                "default": "#222222",
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              }
+            }
+          },
+          "voice": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "default": "elevenlabs",
+                "type": "string",
+                "const": "elevenlabs"
+              },
+              "voiceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "own",
+                  "premade",
+                  "library"
+                ]
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "calm",
+                  "excited",
+                  "serious",
+                  "curious",
+                  "surprised",
+                  "skeptical",
+                  "confident",
+                  "laughing",
+                  "whispering"
+                ]
+              },
+              "speed": {
+                "default": 1,
+                "type": "number",
+                "minimum": 0.7,
+                "maximum": 1.2
+              },
+              "variation": {
+                "default": "natural",
+                "type": "string",
+                "enum": [
+                  "creative",
+                  "natural",
+                  "robust"
+                ]
+              }
+            },
+            "required": [
+              "voiceId"
+            ],
+            "description": "A text-to-speech voice (ElevenLabs)."
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "description": "A character saved in the project's cast."
+      }
+    },
+    "narrator": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "default": "elevenlabs",
+          "type": "string",
+          "const": "elevenlabs"
+        },
+        "voiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "own",
+            "premade",
+            "library"
+          ]
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "calm",
+            "excited",
+            "serious",
+            "curious",
+            "surprised",
+            "skeptical",
+            "confident",
+            "laughing",
+            "whispering"
+          ]
+        },
+        "speed": {
+          "default": 1,
+          "type": "number",
+          "minimum": 0.7,
+          "maximum": 1.2
+        },
+        "variation": {
+          "default": "natural",
+          "type": "string",
+          "enum": [
+            "creative",
+            "natural",
+            "robust"
+          ]
+        }
+      },
+      "required": [
+        "voiceId"
+      ],
+      "description": "A text-to-speech voice (ElevenLabs)."
     }
   }
 }
