@@ -42,10 +42,6 @@ export default {
   "shortcuts.textReplace": { en: "Find and replace (text corrections)", pt: "Procurar e trocar (correção do texto)", es: "Buscar y reemplazar (corrección del texto)", zh: "查找并替换（修正文字）" },
 
   // The editor of Text mode (E1): toolbar, selection row, suggestions, offers.
-  "script.tabCut": { en: "Cut", pt: "Cortar", es: "Cortar", zh: "剪辑" },
-  "script.tabCutTip": { en: "Edit the video through its text", pt: "Editar o vídeo pelo texto", es: "Editar el video a través del texto", zh: "通过文字剪辑视频" },
-  "script.tabCaptions": { en: "Captions", pt: "Legendas", es: "Subtítulos", zh: "字幕" },
-  "script.tabCaptionsTip": { en: "The captions as they will appear: fix their text and their lines", pt: "As legendas como vão aparecer: corrija o texto e as linhas", es: "Los subtítulos tal como aparecerán: corrige su texto y sus líneas", zh: "字幕的实际显示效果：修正文字和分行" },
   "script.viewClean": { en: "Clean", pt: "Limpa", es: "Limpio", zh: "整洁" },
   "script.viewCleanTip": { en: "The tidied text: no fillers or sounds, pauses of 1 s or more. Cuts nothing.", pt: "O texto arrumado: sem vícios nem sons, pausas de 1 s ou mais. Não corta nada.", es: "El texto ordenado: sin muletillas ni sonidos, pausas de 1 s o más. No corta nada.", zh: "整理后的文字：不含口头禅和声音，显示 1 秒及以上的停顿。不会剪切。" },
   "script.viewSpoken": { en: "As spoken", pt: "Como foi falado", es: "Tal como se dijo", zh: "原话" },
@@ -68,8 +64,6 @@ export default {
   "script.copyTip": { en: "Copy the words, to paste them elsewhere in the video (Ctrl+C)", pt: "Copia as palavras, para colar em outro ponto do vídeo (Ctrl+C)", es: "Copia las palabras para pegarlas en otro punto del video (Ctrl+C)", zh: "复制这些词，以便粘贴到视频别处 (Ctrl+C)" },
   "script.pasteHere": { en: "Paste here", pt: "Colar aqui", es: "Pegar aquí", zh: "粘贴到此处" },
   "script.fixWord": { en: "Fix word", pt: "Corrigir palavra", es: "Corregir palabra", zh: "修正词语" },
-  "script.capStyle": { en: "Style and animation", pt: "Estilo e animação", es: "Estilo y animación", zh: "样式与动画" },
-  "script.capStyleTip": { en: "The look of the captions: font, colours, lines and animation", pt: "O visual das legendas: fonte, cores, linhas e animação", es: "El aspecto de los subtítulos: fuente, colores, líneas y animación", zh: "字幕外观：字体、颜色、行数和动画" },
   "script.removed": { en: "{s} removed", pt: "{s} removidos", es: "{s} quitados", zh: "已移除 {s}" },
   "script.removedTip": { en: "Removed from the video: click to show the words", pt: "Removido do vídeo: clique para ver as palavras", es: "Quitado del video: haz clic para ver las palabras", zh: "已从视频中移除：点击显示这些词" },
   "script.filePassages.one": { en: "· {n} passage", pt: "· {n} trecho", es: "· {n} tramo", zh: "· {n} 个片段" },

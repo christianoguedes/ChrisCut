@@ -55,7 +55,7 @@ import { iconButton, inlineIcon } from "./icons.js";
 import { scrubInput } from "./inspector.js";
 import { chooseEngine } from "./transcribe-engine.js";
 import type { AssistantDock } from "./chat.js";
-import { CaptionLines, styledProject } from "./caption-lines.js";
+import { CaptionLines, openTranslateMenu, setCaptionsLanguage, spokenLanguage, styledProject, translateLabel } from "./caption-lines.js";
 import { applyLastOrDefaultCaptionStyle } from "../caption-defaults.js";
 import { filePassages } from "./text-steps/sources.js";
 import { foundHighlights, onHighlights, playStretch, TextMore } from "./text-more.js";
@@ -149,6 +149,9 @@ export class TextScreen {
   private body = h("div", { class: "script-body" });
   /** E2: the captions list (P10's CaptionLines) lives here. */
   private capHost = h("div", { class: "te-captions", hidden: true });
+  /** "Translate" of the Text step: its progress line (captions being translated), above the text. */
+  private trHead = h("div", { class: "te-tr-busy", hidden: true });
+  private trRun: { cancel(): void } | null = null;
   /** E1.4: at most two contextual offers, bottom left. */
   private offers = h("div", { class: "te-offers", hidden: true });
   /** E3: the More actions panel covers the text. */
@@ -265,7 +268,7 @@ export class TextScreen {
     this.replaceRow.append(this.replaceIn, this.replaceBtn);
     this.replaceBtn.onclick = () => this.replaceAll();
     // The toolbars start inside the screen; the shell's bar takes them while the editor shows.
-    this.root.append(this.tools, this.findBar, this.body, this.capHost, this.offers, this.bar, this.moreHost);
+    this.root.append(this.tools, this.findBar, this.trHead, this.body, this.capHost, this.offers, this.bar, this.moreHost);
     this.root.classList.add(`view-${this.view}`);
     host.append(this.root);
 
@@ -397,7 +400,7 @@ export class TextScreen {
     this.paintRow1();
   }
 
-  /** Row 1: Cut | Captions, then the tab's own buttons, More actions and the length. */
+  /** Row 1: the tab's own buttons, More actions and the length (the step bar switches the tabs). */
   private paintRow1(): void {
     const seg = (items: { act: string; icon?: string; label: string; tip: string; on: boolean; run: () => void }[]) =>
       h(
@@ -412,11 +415,8 @@ export class TextScreen {
       );
     const findBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-find", "data-tip": t("texto.findTip"), "data-key": "Ctrl+F" }, inlineIcon("search", 14), h("span", {}, t("script.findBtn")));
     findBtn.onclick = () => this.openFind(false);
-    const tabs = seg([
-      { act: "tab-cut", icon: "razor", label: t("script.tabCut"), tip: t("script.tabCutTip"), on: this.tab === "cut", run: () => this.setTab("cut") },
-      { act: "tab-captions", icon: "caption", label: t("script.tabCaptions"), tip: t("script.tabCaptionsTip"), on: this.tab === "captions", run: () => this.setTab("captions") },
-    ]);
-    const items: Node[] = [tabs];
+    // Cut and Captions are steps of the journey (3 Text, 5 Review): the step bar above switches them.
+    const items: Node[] = [];
     if (this.tab === "cut") {
       items.push(
         seg([
@@ -426,11 +426,10 @@ export class TextScreen {
         findBtn,
         this.pauseBtn,
         this.cutTools(),
+        this.translateButton(),
       );
     } else {
-      const style = h("button", { type: "button", class: "btn te-btn", "data-act": "cap-style", "data-tip": t("script.capStyleTip") }, inlineIcon("pencil", 14), h("span", {}, t("script.capStyle")));
-      style.onclick = () => this.ctx?.go("captions", { alone: true, back: "captions" });
-      items.push(style, findBtn);
+      items.push(findBtn);
     }
     items.push(this.sugBtn, this.moreBtn, h("span", { class: "spacer" }), this.lengthEl);
     this.row1.replaceChildren(...items);
@@ -1938,6 +1937,57 @@ export class TextScreen {
     this.paintRow1();
     this.paintChips();
     this.paintOffers();
+    this.paintStep();
+  }
+
+  /**
+   * The editor's two tabs are steps of the journey: 3 Text (cut by the text, then the
+   * captions' look) and 5 Review (the captions' lines, then the edit goes to the timeline).
+   */
+  private paintStep(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (this.tab === "captions") {
+      ctx.setStep(5);
+      ctx.setFooter({
+        back: { label: t("textShell.back"), onClick: () => ctx.go("captions") },
+        next: { step: t("textShell.finishEdit"), what: t("textShell.toTimeline"), finish: true, onClick: () => ctx.finish() },
+      });
+    } else {
+      ctx.setStep(3);
+      ctx.setFooter({
+        back: { label: t("textShell.back"), onClick: () => ctx.go("cuts") },
+        next: { step: t("textShell.step4"), onClick: () => ctx.go("captions") },
+      });
+    }
+  }
+
+  /**
+   * "Translate" (the Text step): the captions' language, as in Sources and the Captions tab.
+   * The text stays as spoken (the cuts follow the speech); the captions are translated.
+   */
+  private translateButton(): HTMLElement {
+    const lang = this.store.project?.subtitles.language;
+    const b = h(
+      "button",
+      { type: "button", class: `btn te-btn${lang ? " on" : ""}`, "data-act": "text-translate", "data-tip": t("textCaptions.translateStepTip"), disabled: !!this.trRun },
+      inlineIcon("globe", 14),
+      h("span", {}, lang ? translateLabel(lang) : t("textCaptions.translate")),
+    );
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.onclick = () => {
+      const ctx = this.ctx;
+      if (!ctx || this.trRun) return;
+      openTranslateMenu(b, {
+        spoken: spokenLanguage(ctx.scripts()),
+        current: this.store.project.subtitles.language ?? "",
+        pick: (code) => {
+          this.trRun = setCaptionsLanguage({ ctx, store: this.store, language: code, header: this.trHead, onEnd: () => ((this.trRun = null), this.paintRow1()) });
+          this.paintRow1();
+        },
+      });
+    };
+    return b;
   }
 
   /** Clean | As spoken: only how the text is drawn; the project does not change. Remembered. */

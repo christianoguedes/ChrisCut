@@ -404,6 +404,7 @@ export const cutsScreen: TextScreenModule = {
         setTextPrefs({ summaryTarget: j.targetSeconds });
       }
       target.value = `${j.targetSeconds} s`;
+      paint();
     });
     for (const lv of LEVELS) {
       const pic =
@@ -455,9 +456,24 @@ export const cutsScreen: TextScreenModule = {
 
     host.append(h("div", { class: "tc-screen tc-cuts" }, head, group, options));
 
+    /**
+     * The summary's length must be shorter than the video: a target at or past its length
+     * (the 60 s default on a short video) asks for nothing and the summary would cut nothing.
+     * It starts at about half the video then (whole 5 s), which the person can change.
+     */
+    function fitTarget(): void {
+      const len = projectLength(store);
+      if (len > 10 && j.targetSeconds >= len - 1) {
+        j.targetSeconds = Math.max(5, Math.round(len / 2 / 5) * 5);
+        target.value = `${j.targetSeconds} s`;
+      }
+    }
+    const targetTooLong = () => j.targetSeconds >= projectLength(store) - 0.5;
+
     function choose(lv: CutLevel): void {
       if (j.level === lv) return;
       j.level = lv;
+      if (lv === "summary") fitTarget();
       paint();
     }
 
@@ -488,6 +504,7 @@ export const cutsScreen: TextScreenModule = {
         else delete c.badge.dataset.tip;
       }
       const manual = j.level === "manual";
+      target.classList.toggle("bad", j.level === "summary" && targetTooLong());
       options.classList.toggle("off", manual);
       zoom.disabled = manual;
       instr.disabled = manual;
@@ -496,8 +513,10 @@ export const cutsScreen: TextScreenModule = {
         next: manual
           ? alone
             ? { step: t("textCuts.editor"), what: t("textCuts.noAuto"), onClick: () => toEditor(ctx, alone) }
-            : { step: t("textShell.step3"), what: t("textCuts.noAuto"), onClick: () => ctx.go("captions") }
-          : { step: t("textCuts.reviewCuts"), what: t("textCuts.aiLooks"), onClick: next },
+            : { step: t("textShell.step3"), what: t("textCuts.noAuto"), onClick: () => ctx.go("editor") }
+          : j.level === "summary" && targetTooLong()
+            ? { step: t("textCuts.reviewCuts"), what: t("textCuts.aiLooks"), disabled: true, tip: t("textCuts.targetTooLong", { length: fmtClock(projectLength(store)) }), onClick: next }
+            : { step: t("textCuts.reviewCuts"), what: t("textCuts.aiLooks"), onClick: next },
       });
     }
 
@@ -516,6 +535,7 @@ export const cutsScreen: TextScreenModule = {
       running.onEvent(e);
       if (e.type === "transcript" && !e.partial) void refetchBundle(j, e.assetId).then(() => paint());
     });
+    if (j.level === "summary") fitTarget();
     paint();
     void running.load();
     return () => {

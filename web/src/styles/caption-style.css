@@ -40,7 +40,7 @@
 .csp .cs-line-card .cs-anim-name .ii { margin-left: auto; color: var(--accent); }
 
 /* S3.3 Animation: one row of cards, the last one dashed ("Ask the AI"). */
-.csp .cs-anim-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+.csp .cs-anim-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
 .csp .cs-anim-card { position: relative; min-width: 0; flex-direction: column-reverse; align-items: stretch; justify-content: flex-end; gap: 6px; min-height: 0; padding: 7px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel-2); box-shadow: none; }
 .csp .cs-anim-card:hover { background: var(--panel-3); border-color: var(--muted); }
 .csp .cs-anim-card.on { border-color: var(--accent); box-shadow: none; }
@@ -73,16 +73,20 @@
 @keyframes csp-glow { 0%, 100% { text-shadow: none; } 25% { text-shadow: 0 0 8px var(--hl); } }
 
 /* S3.4 Text. */
-.csp-text { display: flex; gap: 16px; align-items: flex-start; }
-.csp-fontcol { position: relative; flex: 0 0 300px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.csp-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.csp-fields { display: flex; gap: 10px; }
-.csp-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 70px; min-width: 0; font-size: 11px; color: var(--muted); }
-.csp-field.wide { flex-basis: 90px; }
+/* Rows of one grid: font + weight; size, spacing and the two colors; then the effect tiles. */
+.csp-text { display: flex; flex-direction: column; gap: 14px; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); }
+.csp-tx-row { display: grid; gap: 10px; align-items: end; }
+.csp-tx-font { grid-template-columns: minmax(0, 1fr) auto; }
+.csp-fontat { position: relative; min-width: 0; }
+.csp-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.csp-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
+.csp-weight .seg { display: inline-flex; min-height: 36px; }
+.csp-weight .seg button { min-height: 36px; padding: 0 12px; font-size: 12px; }
+.csp-effects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
 .csp-box { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; box-sizing: border-box; }
 /* A value dragged sideways (scrubInput) drawn as a field: "64 px". */
 .csp .sc { display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 10px; box-sizing: border-box; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); }
-.csp-swrow .sc { min-height: 34px; width: 76px; }
+.csp-swrow .sc { min-height: 32px; width: 72px; }
 .csp .sc-in { flex: 1; width: auto; min-width: 2ch; color: var(--text); border-bottom: 0; font-size: 13px; }
 .csp .sc em { font-style: normal; font-size: 13px; color: var(--text); }
 .csp-font { width: 100%; cursor: pointer; text-align: left; }
@@ -100,15 +104,22 @@
 .csp-swatch .csp-color-in { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 .csp-sw { width: 16px; height: 16px; flex: none; border-radius: 4px; border: 1px solid #ffffff66; }
 .csp-cname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.csp-swrow { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.csp-swrow .csp-swatch { min-height: 34px; }
-.csp-swname { width: 108px; flex: none; font-size: 13px; font-weight: 600; color: var(--muted); }
+/* One effect: a tile with its switch and name, and its settings at the right while it is on. */
+.csp-swrow { display: flex; align-items: center; gap: 10px; min-height: 52px; min-width: 0; padding: 0 10px 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); box-sizing: border-box; }
+.csp-swrow.on { border-color: var(--accent-line); }
+.csp-swrow.disabled { opacity: .55; }
+.csp-swrow .csp-swatch { min-height: 32px; padding: 0 8px; }
+.csp-swname { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.csp-swrow.disabled .csp-swname { cursor: default; }
 .csp-swrow.on .csp-swname { color: var(--text); }
+.csp-swopts { display: flex; align-items: center; gap: 6px; flex: none; }
+.csp-swopts .csp-cname { max-width: 64px; }
 .csp-switch { position: relative; width: 36px; height: 22px; flex: none; padding: 0; border-radius: 11px; border: 1px solid var(--muted); background: var(--panel-3); cursor: pointer; }
 .csp-switch.on { border-color: var(--accent); background: var(--accent); }
 .csp-switch:disabled { opacity: .45; cursor: default; }
 .csp-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 8px; background: #fff; transition: left .12s; }
 .csp-switch.on .csp-knob { left: 16px; }
-.csp-opacity { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-.csp-range { width: 64px; accent-color: var(--accent); }
+.csp-opacity { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.csp-range { width: 56px; accent-color: var(--accent); }
+.csp-pct { font-size: 12px; min-width: 3.2ch; text-align: right; }
 .csp-pct { color: var(--text); font-variant-numeric: tabular-nums; }

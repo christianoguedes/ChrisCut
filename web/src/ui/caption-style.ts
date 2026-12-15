@@ -553,7 +553,10 @@ function switchRow(act: string, label: string, on: boolean, toggle: () => void, 
     },
     h("span", { class: "csp-knob" }),
   );
-  return h("div", { class: `csp-swrow${on ? " on" : ""}`, "data-switch": act }, sw, h("span", { class: "csp-swname" }, label), ...(on ? options : []));
+  const name = h("span", { class: "csp-swname" }, label);
+  // The name switches too (a bigger target than the knob).
+  name.onclick = () => !o.disabled && toggle();
+  return h("div", { class: `csp-swrow${on ? " on" : ""}${o.disabled ? " disabled" : ""}`, "data-switch": act }, sw, name, ...(on && options.length ? [h("span", { class: "csp-swopts" }, ...options)] : []));
 }
 
 /** The muted line of a style card: its lines and its animation ("2 lines · Highlight"). */
@@ -796,9 +799,9 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
     h("span", { class: "csp-font-name", style: { fontFamily: `"${st.fontFamily}", sans-serif` } }, st.fontFamily),
     inlineIcon("chevronDown", 14),
   );
-  // The menu opens right under the font field (over the weight under it).
-  const fontAt = h("div", { style: { position: "relative" } }, field(t("captionStyle.font"), fontBtn));
-  const fontCol = h("div", { class: "csp-fontcol" }, fontAt, field(t("captionStyle.weight"), captionWeightControl(st, change)));
+  // The menu opens right under the font field (over the rows under it).
+  const fontAt = h("div", { class: "csp-fontat" }, field(t("captionStyle.font"), fontBtn));
+  const fontCol = h("div", { class: "csp-tx-row csp-tx-font" }, fontAt, field(t("captionStyle.weight"), captionWeightControl(st, change), "csp-weight"));
   let menu: HTMLElement | null = null;
   const closeFont = () => {
     menu?.remove();
@@ -844,7 +847,7 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
   const hlKey = st.animation === "caixa" ? "boxColor" : "highlightColor";
   const fields = h(
     "div",
-    { class: "csp-fields" },
+    { class: "csp-tx-row csp-fields" },
     field(t("captionStyle.size"), scrub(st.fontSize, (v) => ({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, tip: t("captionStyle.sizeTip"), cls: "cs-size" })),
     field(t("captionStyle.spacing"), scrub(st.letterSpacing ?? -0.5, (v) => ({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, tip: t("captionStyle.letterSpacingTip"), cls: "cs-spacing" })),
     field(t("captionStyle.colorShort"), swatchField(st.color, (v) => change({ color: v }), t("captionStyle.color"), "cap-color"), "wide"),
@@ -893,14 +896,16 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
         change({ backgroundColor: undefined });
       } else change({ backgroundColor: panelState.backgroundColor ?? "#000000" });
     },
-    [swatchField(st.backgroundColor ?? "#000000", (v) => change({ backgroundColor: v }), t("captionStyle.boxColorTip")), h("span", { class: "csp-opacity" }, t("captionStyle.opacity"), opacity, pct)],
+    [swatchField(st.backgroundColor ?? "#000000", (v) => change({ backgroundColor: v }), t("captionStyle.boxColorTip")), h("span", { class: "csp-opacity", "data-tip": t("captionStyle.opacity") }, opacity, pct)],
   );
   const upper = switchRow("cap-upper", t("captionStyle.upperSwitch"), st.uppercase, () => change({ uppercase: !st.uppercase }));
 
+  // Font and weight; size, spacing and the two colors; then the four effects as tiles of one
+  // size (each shows its own settings while it is on).
   return h(
     "section",
     { class: "csp-sec", "data-sec": "text" },
     head(t("captionStyle.text")),
-    h("div", { class: "csp-text" }, fontCol, h("div", { class: "csp-right" }, fields, outline, shadow, boxRow, upper)),
+    h("div", { class: "csp-text" }, fontCol, fields, h("div", { class: "csp-effects" }, outline, shadow, boxRow, upper)),
   );
 }

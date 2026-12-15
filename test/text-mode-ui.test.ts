@@ -228,9 +228,11 @@ describe("Text mode: the shell", () => {
       expect(Math.round(preview.y)).toBe(Math.round(content.y));
       expect(Math.round(assist.y)).toBe(Math.round(content.y));
       expect(content.width).toBeGreaterThanOrEqual(520);
-      // The columns run down to the bottom rows (here only the compact timeline).
+      // The columns run down to the bottom rows (the journey's footer, then the compact timeline).
       const tl = await box(".tm-tl");
-      expect(Math.round(content.y + content.height)).toBe(Math.round(tl.y));
+      const foot = await box(".tm-foot");
+      expect(Math.round(content.y + content.height)).toBe(Math.round(foot.y));
+      expect(Math.round(foot.y + foot.height)).toBe(Math.round(tl.y));
       expect(Math.round(tl.y + tl.height)).toBe(800);
       expect(tl.height).toBeGreaterThan(0);
       // The top bar fits: the Finish button is inside the window.
@@ -480,10 +482,18 @@ describe("Text mode: the shell", () => {
     await openTextMode(page);
     await page.evaluate(() => window.__tm().go("sources"));
     expect(await visible(".fake-s1")).toBe(true);
-    // Step bar: 1 current (with its note), 2 and 3 to do; the skip link at the right.
-    expect(await page.locator(".tm-step").allTextContents()).toEqual([`1${t("textShell.step1")}62%`, `2${t("textShell.step2")}`, `3${t("textShell.step3")}`]);
+    // Step bar: 1 current (with its note), the four others to do; every step is a button (the current one is off).
+    expect(await page.locator(".tm-step").allTextContents()).toEqual([
+      `1${t("textShell.step1")}62%`,
+      `2${t("textShell.step2")}`,
+      `3${t("textShell.step3")}`,
+      `4${t("textShell.step4")}`,
+      `5${t("textShell.step5")}`,
+    ]);
     expect(await page.locator(".tm-step.current").getAttribute("aria-current")).toBe("step");
-    expect(await page.locator("[data-act=journey-skip]").textContent()).toBe(t("textShell.skip"));
+    expect(await page.locator(".tm-step.current").isDisabled()).toBe(true);
+    expect(await page.locator("[data-act=journey-step]:not(:disabled)").count()).toBe(4);
+    expect(await page.locator("[data-act=journey-skip]").count()).toBe(0);
     // Footer: Back on the left, the next button with its two lines.
     expect(await page.locator("[data-act=journey-back]").textContent()).toBe("Back");
     expect(await page.locator("[data-act=journey-next] .tm-next-what").textContent()).toBe(`${t("textShell.nextStep")} · transcribes 2 files · 1:00`);
@@ -517,7 +527,8 @@ describe("Text mode: the shell", () => {
     expect(await page.locator("[data-act=journey-next] .tm-spinner").count()).toBe(1);
     // No fixed chips here: the line and the chips are gone.
     expect(await visible(".tm-chips-line")).toBe(false);
-    expect(await page.locator("[data-act=journey-step]").count()).toBe(1);
+    expect(await page.locator(".tm-step.done").count()).toBe(1);
+    expect(await page.locator(".tm-step.done").isDisabled()).toBe(false);
     if (shotDir) await page.screenshot({ path: path.join(shotDir, "text-mode-journey.png") });
 
     // Leaving half way and coming back reopens S2.
@@ -527,12 +538,11 @@ describe("Text mode: the shell", () => {
     // A done step goes back to it.
     await page.locator("[data-act=journey-step][data-step='1']").click();
     expect(await visible(".fake-s1")).toBe(true);
-    // Skip: the editor, no step bar, no footer; the next visit opens on the editor.
-    await page.locator("[data-act=journey-skip]").click();
+    // A later step too: 3 is the editor (the text), with its own footer; the next visit opens on the editor.
+    await page.locator("[data-act=journey-step][data-step='3']").click();
     expect(await page.evaluate(() => window.__tm().screen)).toBe("editor");
-    // (the editor's toolbars live in that bar now: the step bar is what must be absent)
-    expect(await visible(".tm-bar.steps")).toBe(false);
-    expect(await visible(".tm-foot")).toBe(false);
+    expect(await page.locator(".tm-step.current").getAttribute("data-step")).toBe("3");
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.step4"));
     await closeTextMode(page);
     await openTextMode(page);
     await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
@@ -609,7 +619,7 @@ describe("Text mode: the shell", () => {
     expect(await page.locator("[data-act=cap-font]").filter({ visible: true }).count()).toBe(1);
 
     // The editor's toolbar: Enter on "More actions" opens it (the text does not take the key).
-    await page.locator("[data-act=journey-skip]").click();
+    await page.evaluate(() => window.__tm().go("editor"));
     await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
     const more = page.locator("[data-act=text-more]");
     await more.focus();
@@ -752,7 +762,7 @@ describe("Text mode: the preview's own project and saves", () => {
     expect(await page.evaluate(() => window.chrisCut.store.canUndo)).toBe(undoBefore);
 
     // Leaving the screen gives the preview back: no caption on it any more.
-    await page.locator("[data-act=journey-skip]").click();
+    await page.locator("[data-act=journey-back]").click();
     await expect.poll(() => page.locator("#overlay .subtitle").count()).toBe(0);
     // PreviewHandles hides the frame on its next animation frame: poll, do not read once.
     await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(false);
@@ -800,9 +810,10 @@ describe("Text mode: the preview's own project and saves", () => {
     const b2 = (await sub.boundingBox())!;
     expect(b2.y).toBeGreaterThan(b.y + 10);
 
-    // Next: the captions are created where the preview showed them (the dragged place, not the last look's).
+    // Next: the captions are created where the preview showed them (the dragged place, not the last look's); the final review.
     await page.locator("[data-act=journey-next]").click();
     await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    await expect.poll(() => page.locator(".tm-step.current").getAttribute("data-step")).toBe("5");
     const p = await project();
     expect(p.subtitles.items.length).toBeGreaterThan(0);
     expect(p.subtitles.style.y).toBe(dragged);
@@ -831,7 +842,7 @@ describe("Text mode from elsewhere: Open in Text and the desktop menu", () => {
     await open.click();
     await page.locator("#textMode").waitFor({ state: "visible" });
     await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
-    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(() => page.locator(".tm-step.current").getAttribute("data-step")).toBe("5");
     await expect.poll(() => page.locator(".capl-row[data-index=\"1\"]").evaluate((e) => e.classList.contains("on"))).toBe(true);
     expect(await page.locator(".capl-row.on").count()).toBe(1);
     await closeTextMode(page);

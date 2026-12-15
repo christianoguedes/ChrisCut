@@ -927,16 +927,14 @@ export function sequenceLines(s: ChatContext["sequence"]): string[] {
 
 /** What each screen of the Text workspace is (docs/TEXT-JOURNEY.md), for the `<editor>` block. */
 const TEXT_SCREENS: Record<TextScreenId, string> = {
-  start: "Start: choosing between Automatic and Step by step",
-  auto: "Automatic: the editor transcribes, finds the cuts at level Standard and prepares the captions; the person reviews before anything is cut",
   sources: "step 1, Sources: which files go into the text and in which order (nothing changes before the next button)",
   passages: "step 1, Passages of one file: picking the parts of a file to use",
   transcribing: "step 1, Transcribing: the files are being transcribed",
   cuts: "step 2, Cuts: choosing how much may be cut (Manual, Light, Standard, Tight or Summary); nothing is cut before the review",
   finding: "step 2, Finding cuts: the AI is reading the transcript for cuts",
   review: "step 2, Review of the cuts: struck-through passages leave the video only when the person presses the next button; they keep or cut each one",
-  captions: "step 3, Captions: what to caption (everything, key words or nothing) and the caption style",
-  editor: "Editor: the text of the edit (cut, move, restore and fix words) and its captions tab",
+  captions: "step 4, Captions: what to caption (everything, key words or nothing) and the caption style",
+  editor: "step 3, Text: the text of the edit (cut, move, restore and fix words); its captions tab is step 5, Review: the captions' lines before the edit goes to the timeline",
 };
 
 /** The screen the person is talking from: on the Text screen, "this text", "here" and "the captions" refer to the script and its captions. */

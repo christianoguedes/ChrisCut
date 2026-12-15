@@ -31,7 +31,7 @@ export const PAUSE_CUT_DEFAULT = 10; // owner's instruction; see section 9, assu
 export const JUMP_ZOOM = 1.08;
 
 /** The screens of Text mode (6.6). Shared by the shell (web/src/ui/text-mode.ts) and the chat context (src/server/types.ts). */
-export type TextScreenId = "start" | "auto" | "sources" | "passages" | "transcribing" | "cuts" | "finding" | "review" | "captions" | "editor";
+export type TextScreenId = "sources" | "passages" | "transcribing" | "cuts" | "finding" | "review" | "captions" | "editor";
 
 export interface SourceRow {
   assetId: string;

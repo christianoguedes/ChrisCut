@@ -436,7 +436,7 @@ export const findingScreen: TextScreenModule = {
                 act: "find-skip",
                 onClick: () => {
                   toChip();
-                  ctx.go("captions");
+                  ctx.go("editor");
                 },
               },
             ]),
@@ -533,7 +533,7 @@ export const findingScreen: TextScreenModule = {
         card.fail({
           reason: t("textCuts.failed", { reason: plainAiReason(job.error) }),
           retry: () => job.retry(),
-          forward: { label: t("textCuts.byHand"), icon: "arrowRight", act: "find-by-hand", onClick: () => (alone ? toEditor(ctx, alone) : ctx.go("captions")) },
+          forward: { label: t("textCuts.byHand"), icon: "arrowRight", act: "find-by-hand", onClick: () => (alone ? toEditor(ctx, alone) : ctx.go("editor")) },
         });
       }
     };

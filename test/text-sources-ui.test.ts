@@ -1,13 +1,12 @@
 /**
  * Text mode's first screens in the real interface (docs/TEXT-JOURNEY.md, section 5;
- * package P8): S0 Start (the two cards, the "Automatic uses" chips, Automatic off with
- * an empty timeline), S1 Sources (a draft: checking, unchecking and dragging change
+ * package P8): S1 Sources (Text mode opens on it, step 1, with "Translate to"; a
+ * draft: checking, unchecking and dragging change
  * nothing in the project; the next button's two lines follow table 3.7; next is ONE
  * undo and sends the files without a transcript to transcription with the engine),
  * S1b Passages (a drag marks a passage; the count and the footer follow), S1c
  * Transcribing ("tidying the text" during the AI pass, a failed file with Try again
- * while the others go on, × cancels with a DELETE) and S0b Automatic (Cancel stops
- * the jobs with DELETE calls and goes back to S0).
+ * while the others go on, × cancels with a DELETE).
  *
  * The transcription routes are mocked with page.route (never ElevenLabs); the job and
  * transcript events are injected through window.__ts().onEvent.
@@ -169,32 +168,28 @@ afterAll(async () => {
   await srv?.close();
 });
 
-describe("Text mode: Start, Sources, Passages, Transcribing, Automatic", () => {
+describe("Text mode: Sources, Passages, Transcribing", () => {
   let original = "";
   let depth = 0;
 
-  it("S0: entering with nothing on the timeline transcribed opens Start, Automatic on by default, the four 'uses' chips", async () => {
+  it("S1: entering with nothing on the timeline transcribed opens Sources, step 1 of five, with no Back and 'Translate to'", async () => {
     await openTextMode(page);
-    await expect.poll(screen).toBe("start");
-    expect(await page.locator(".tsa-start-head h1").textContent()).toBe(t("textStart.title"));
-    const auto = page.locator("[data-act=start-auto]");
-    const steps = page.locator("[data-act=start-steps]");
-    expect(await auto.isEnabled()).toBe(true);
-    expect(await auto.getAttribute("aria-pressed")).toBe("true");
-    expect(await steps.getAttribute("aria-pressed")).toBe("false");
-    expect(await auto.locator(".tsa-card-title").textContent()).toBe(t("textStart.auto"));
-    expect(await steps.locator(".tsa-card-title").textContent()).toBe(t("textStart.steps"));
-    for (const act of ["start-use-sources", "start-use-cuts", "start-use-zoom", "start-use-captions"]) expect(await page.locator(`[data-act=${act}]`).count(), act).toBe(1);
-    // No step bar's footer on Start: the cards are the choice.
-    expect(await page.locator(".tm-foot").isVisible()).toBe(false);
+    await expect.poll(screen).toBe("sources");
+    expect(await page.locator(".tm-step[aria-current]").getAttribute("data-step")).toBe("1");
+    expect(await page.locator("[data-act=journey-step]").count()).toBe(5);
+    // Nothing is transcribed yet: the later steps wait for the text (their reason is a tooltip).
+    expect(await page.locator("[data-act=journey-step][data-step='2']").isDisabled()).toBe(true);
+    expect(await page.locator("[data-act=journey-step][data-step='2']").getAttribute("data-tip")).toBe(t("textShell.stepNeedsText"));
+    // The first step: nothing to go back to.
+    expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
+    expect(await page.locator("[data-act=src-translate]").textContent()).toBe(t("textCaptions.translateTo"));
+    expect(await page.locator("[data-act=src-language]").count()).toBe(0);
     expect(errors).toEqual([]);
   });
 
   it("S1: the draft (check, uncheck, drag) changes nothing in the project; the next button's two lines follow table 3.7", async () => {
     original = await project();
     depth = await undoDepth();
-    await page.locator("[data-act=start-steps]").click();
-    await expect.poll(screen).toBe("sources");
     expect(await page.locator(".tsa-sources h1").textContent()).toBe(t("textStart.srcTitle"));
     // The speech on the timeline first (checked, in its order), then the library.
     expect(await checkedOrder()).toEqual(["fala", "outra"]);
@@ -349,96 +344,15 @@ describe("Text mode: Start, Sources, Passages, Transcribing, Automatic", () => {
     expect(errors).toEqual([]);
   });
 
-  it("S0b: Automatic shows its three stages; Cancel stops every running job (DELETE) and goes back to Start", async () => {
-    deletes.length = 0;
-    await go("start");
-    await expect.poll(screen).toBe("start");
-    await page.locator("[data-act=start-auto]").click();
-    await expect.poll(screen).toBe("auto");
-    expect(await page.locator(".tsa-auto h1").textContent()).toBe(t("textStart.autoTitle"));
-    expect(await page.locator(".tsa-stages .tsa-stage-title").allTextContents()).toEqual([t("textStart.stageTranscribe"), t("textStart.stageFind"), t("textStart.stageCaptions")]);
-    // outra was still running (left alone); fala was canceled: it starts again (its third start: S1's next, Try again, now).
-    await expect.poll(() => posts.filter((p) => p.assetId === "fala").length).toBe(3);
-    expect(posts[posts.length - 1]).toEqual({ assetId: "fala", body: { engine: "elevenlabs" } });
-    expect(posts.filter((p) => p.assetId === "outra").length).toBe(1);
-    // The next button opens the review by itself.
-    expect(await page.locator("[data-act=journey-next]").isDisabled()).toBe(true);
-    expect(await nextWhat()).toBe(t("textShell.opensByItself"));
-    await page.locator("[data-act=journey-back]").click();
-    await expect.poll(screen).toBe("start");
-    expect([...deletes].sort()).toEqual(["fala", "outra"]);
-    expect(await page.evaluate(() => window.__ts().journey.mode)).toBe(null);
-    // Nothing was applied.
-    expect(await project()).toBe(original);
-    expect(errors).toEqual([]);
-  });
-
-  it("S0: with no speech on the timeline, Automatic is off (with its reason) and Step by step is the default", async () => {
-    await page.evaluate(() => {
-      const s = window.chrisCut.store;
-      s.apply({ ...s.project, clips: [] });
-    });
-    await go("start");
-    await expect.poll(() => page.locator("[data-act=start-auto]").isDisabled()).toBe(true);
-    expect(await page.locator(".tsa-card-wrap").getAttribute("data-tip")).toBe(t("textStart.autoOff"));
-    expect(await page.locator("[data-act=start-steps]").getAttribute("aria-pressed")).toBe("true");
-    await page.evaluate(() => window.chrisCut.store.undo());
-    await expect.poll(project).toBe(original);
-    await go("start");
-    await expect.poll(() => page.locator("[data-act=start-auto]").isEnabled()).toBe(true);
-    expect(errors).toEqual([]);
-  });
 });
 
-describe("Automatic's files, Try again's engine, a steady list and the steps opened alone (P13c)", () => {
+describe("A steady list and the steps opened alone (P13c)", () => {
   let original = "";
   const steps = () => page.locator(".tm-steps").count();
   const backLabel = () => page.locator("[data-act=journey-back]").textContent();
 
   beforeAll(async () => {
     original = await project();
-    await runFfmpeg(["-f", "lavfi", "-i", "sine=f=220:d=4:sample_rate=48000", "-c:a", "pcm_s16le", path.join(dir, "media", "musica.wav")]);
-  });
-
-  it("S0: a timeline with only an untranscribed music file has nothing for Automatic (W1): the card is off", async () => {
-    await page.evaluate(() => {
-      const s = window.chrisCut.store;
-      const p = structuredClone(s.project);
-      p.assets.push({ id: "musica", type: "audio", path: "media/musica.wav" } as (typeof p.assets)[number]);
-      p.clips = [{ id: "m1", asset: "musica", track: "v1", start: 0, in: 0, out: 4 } as (typeof p.clips)[number]];
-      s.apply(p);
-    });
-    await page.waitForFunction(() => {
-      const m = (window.chrisCut.store as unknown as { media?: Record<string, { duration?: number }> }).media ?? {};
-      return (m.musica?.duration ?? 0) > 0;
-    }, null, { timeout: 30_000 });
-    await go("start");
-    await expect.poll(screen).toBe("start");
-    await expect.poll(() => page.locator("[data-act=start-auto]").isDisabled()).toBe(true);
-    expect(await page.locator("[data-act=start-steps]").getAttribute("aria-pressed")).toBe("true");
-    await page.evaluate(() => window.chrisCut.store.undo());
-    await expect.poll(project).toBe(original);
-    await go("start");
-    await expect.poll(() => page.locator("[data-act=start-auto]").isEnabled()).toBe(true);
-  });
-
-  it("S0b: Try again on a failed file transcribes it again with the remembered engine (X5)", async () => {
-    await go("start");
-    await expect.poll(screen).toBe("start");
-    const before = posts.length;
-    await page.locator("[data-act=start-auto]").click();
-    await expect.poll(screen).toBe("auto");
-    await expect.poll(() => posts.length).toBe(before + 2);
-    await jobEvent("fala", { status: "error", error: "All the keys are out of credit." });
-    const retry = page.locator(".tsa-auto [data-act=busy-retry]");
-    await retry.waitFor();
-    await retry.click();
-    await expect.poll(() => posts.length).toBe(before + 3);
-    expect(posts[posts.length - 1]).toEqual({ assetId: "fala", body: { engine: "elevenlabs" } });
-    deletes.length = 0;
-    await page.locator("[data-act=journey-back]").click();
-    await expect.poll(screen).toBe("start");
-    expect(await project()).toBe(original);
   });
 
   it("S1: a media update does not redraw the rows: the focus stays and Alt+arrows go on working", async () => {
@@ -499,7 +413,7 @@ describe("Automatic's files, Try again's engine, a steady list and the steps ope
   });
 });
 
-describe("A new file in Passages, the busy Suggest button, Automatic's speech and a bed transcribed meanwhile (final review)", () => {
+describe("A new file in Passages, the busy Suggest button and a bed transcribed meanwhile (final review)", () => {
   let original = "";
   const cache = () => path.join(dir, CACHE_DIR, folderName("transcripts"));
   const waitMedia = (id: string) =>
@@ -516,6 +430,7 @@ describe("A new file in Passages, the busy Suggest button, Automatic's speech an
 
   beforeAll(async () => {
     original = await project();
+    await runFfmpeg(["-f", "lavfi", "-i", "sine=f=220:d=4:sample_rate=48000", "-c:a", "pcm_s16le", path.join(dir, "media", "musica.wav")]);
     await go("sources");
     await page.waitForFunction(() => window.__ts().screen === "sources");
   });
@@ -577,24 +492,6 @@ describe("A new file in Passages, the busy Suggest button, Automatic's speech an
     await go("sources");
     await expect.poll(screen).toBe("sources");
     expect(await project()).toBe(original);
-    expect(errors).toEqual([]);
-  });
-
-  it("S0b: Automatic's speech counts its own files only, not an untranscribed music bed (W1)", async () => {
-    await withBed([
-      { id: "c1", asset: "fala", start: 0, out: 6 },
-      { id: "m1", asset: "musica", start: 6, out: 4 },
-    ]);
-    await waitMedia("musica");
-    await go("start");
-    await expect.poll(screen).toBe("start");
-    await page.locator("[data-act=start-auto]").click();
-    await expect.poll(screen).toBe("auto");
-    expect(await page.locator('.tsa-stage[data-stage="1"] .tsa-stage-detail').textContent()).toBe(tn("textStart.files", 1, { speech: "0:06" }));
-    await page.locator("[data-act=journey-back]").click();
-    await expect.poll(screen).toBe("start");
-    await page.evaluate(() => window.chrisCut.store.undo());
-    await expect.poll(project).toBe(original);
     expect(errors).toEqual([]);
   });
 

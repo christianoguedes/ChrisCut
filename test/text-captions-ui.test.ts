@@ -98,7 +98,8 @@ const shotDir = process.env.TEXT_SHOTS;
 /** The width of S3's style panel at this window's size. */
 let s3PanelWidth = 0;
 
-const project = () => page.evaluate(() => window.chrisCut.store.project) as Promise<Project>;
+/** The project's content: its view state (`editor`, written as Text mode opens and closes) is not part of an edit. */
+const project = () => page.evaluate(() => ({ ...window.chrisCut.store.project, editor: undefined })) as Promise<Project>;
 const screen = () => page.evaluate(() => window.__tmc().screen);
 const undo = () => page.evaluate(() => window.chrisCut.store.undo());
 /** Applies a project (one undo step), as an edit elsewhere would. */
@@ -230,17 +231,11 @@ async function openCaptions(): Promise<void> {
 }
 
 describe("S3 Captions: what and how", () => {
-  beforeAll(async () => {
-    // Stand-ins for the Cuts and Review screens (another package's), so Back can be followed.
-    await page.evaluate(() => {
-      for (const id of ["cuts", "review"]) window.__tmc().register({ id, mount: () => () => {} });
-    });
-  });
   afterAll(async () => {
     await lastLookIsTheDefault();
   });
 
-  it("the style panel under 'How to caption?' with Everything chosen; the look starts from the default style (D2); the footer names the editor", async () => {
+  it("the style panel under 'How to caption?' with Everything chosen; the look starts from the default style (D2); the footer names the final review", async () => {
     await openCaptions();
     expect(await page.locator(".s3-title").textContent()).toBe(t("textCaptions.title"));
     const whats = page.locator("[data-act=cap-what]");
@@ -253,22 +248,24 @@ describe("S3 Captions: what and how", () => {
     expect(await page.locator(".s3 .csp-sec").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.sec))).toEqual(["styles", "lines", "animation", "text"]);
     // D2: no captions yet and no last look: the default style ("My style") is the look in use, not "Custom".
     await expect.poll(() => page.locator(".s3 [data-act=cap-preset].on").getAttribute("data-id")).toBe("mine");
-    // Step bar on step 3; the footer: Back, the secondary, and Next → Editor.
-    expect(await page.locator(".tm-step.current").getAttribute("data-step")).toBe("3");
-    expect(await page.locator(".tm-step.current").textContent()).toBe(`3${t("textShell.step3")}`);
+    // Step bar on step 4; the footer: Back and Next → Review (no secondary).
+    expect(await page.locator(".tm-step.current").getAttribute("data-step")).toBe("4");
+    expect(await page.locator(".tm-step.current").textContent()).toBe(`4${t("textShell.step4")}`);
     expect(await page.locator("[data-act=journey-back]").textContent()).toContain(t("textShell.back"));
-    expect(await page.locator("[data-act=journey-secondary]").textContent()).toBe(t("textCaptions.createAndFinish"));
-    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textCaptions.editor"));
+    expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.step5"));
     expect(await page.locator("[data-act=journey-next] .tm-next-what").textContent()).toBe(`${t("textShell.nextStep")} · ${t("textCaptions.creates")}`);
     if (shotDir) await page.screenshot({ path: path.join(shotDir, "s3-captions.png") });
     // The panel's width in S3 (the language test below lays the panel out at it).
     s3PanelWidth = await page.locator(".s3 .csp").evaluate((e) => e.clientWidth);
     // Chips of this step.
     expect(await page.locator("[data-act=assistant-chip]").allTextContents()).toEqual([t("textCaptions.chipReels"), t("textCaptions.chipAnimation"), t("textCaptions.chipNumbers")]);
-    // "No captions": the rest is dimmed and the small line says so; Everything again undoes it.
+    // "No captions": the rest is dimmed; next finishes the edit (green); Everything again undoes it.
     await page.locator("[data-act=cap-what][data-what=none]").click();
     expect(await page.locator(".s3-body").evaluate((e) => e.classList.contains("dim") && (e as HTMLElement).inert)).toBe(true);
     expect(await page.locator("[data-act=journey-next] .tm-next-what").textContent()).toBe(`${t("textShell.nextStep")} · ${t("textCaptions.noCaptions")}`);
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.finishEdit"));
+    expect(await page.locator("[data-act=journey-next]").evaluate((e) => e.classList.contains("finish"))).toBe(true);
     await page.locator("[data-act=cap-what][data-what=all]").click();
     expect(await page.locator(".s3-body").evaluate((e) => e.classList.contains("dim"))).toBe(false);
     // Clicking a style card is one undo step and changes the look on the project.
@@ -281,12 +278,18 @@ describe("S3 Captions: what and how", () => {
     expect(errors).toEqual([]);
   });
 
-  it("Next creates linked captions for every speech clip in one undo step, and goes to the editor", async () => {
+  it("Next creates linked captions for every speech clip in one undo step, and goes to the final review (the editor's Captions tab)", async () => {
     await openCaptions();
     const before = await project();
     expect(before.subtitles.items).toEqual([]);
     await page.locator("[data-act=journey-next]").click();
     await expect.poll(screen).toBe("editor");
+    await expect.poll(() => page.locator(".tm-step.current").getAttribute("data-step")).toBe("5");
+    // Captions made: going back to step 4 shows the look alone (nothing to choose), and its next is the review again.
+    await openCaptions();
+    expect(await page.locator("[data-act=cap-what]").first().isVisible()).toBe(false);
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.step5"));
+    expect(await page.locator("[data-act=journey-next] .tm-next-what").textContent()).toBe(t("textShell.nextStep"));
     const after = await project();
     expect(after.clips).toEqual(before.clips);
     expect(after.subtitles.items.length).toBeGreaterThan(2);
@@ -308,17 +311,18 @@ describe("S3 Captions: what and how", () => {
     await expect.poll(() => page.locator(".s3 .cs-size .sc-in").first().inputValue()).toBe(String(size));
     expect(JSON.stringify(await project())).toBe(before);
     expect(await history()).toBe(steps);
-    // Back: nothing reaches the project.
+    // Back (to the text): nothing reaches the project.
     await page.locator("[data-act=journey-back]").click();
-    await expect.poll(screen).toBe("cuts");
+    await expect.poll(screen).toBe("editor");
     expect(JSON.stringify(await project())).toBe(before);
-    // "No captions" then Next: the same project, no new undo step.
+    // "No captions" then Finish: back to the timeline with the same project, no new undo step.
     await openCaptions();
     await page.locator("[data-act=cap-what][data-what=none]").click();
     await page.locator("[data-act=journey-next]").click();
-    await expect.poll(screen).toBe("editor");
+    await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(JSON.stringify(await project())).toBe(before);
     expect(await history()).toBe(steps);
+    await openTextMode(page);
   });
 
   it("Next applies the starting look (D2) together with the captions: one undo step returns the project from before the step", async () => {
@@ -352,15 +356,14 @@ describe("S3 Captions: what and how", () => {
     await expect.poll(() => page.locator(".s3 .cs-size .sc-in").first().inputValue()).toBe(String(before.subtitles.style.fontSize));
   });
 
-  it("Back goes to Cuts when no level was used, and to the review of the cuts when one was", async () => {
-    await openCaptions();
-    expect(await page.evaluate(() => window.__tmc().journey.level)).toBe("manual");
-    await page.locator("[data-act=journey-back]").click();
-    await expect.poll(screen).toBe("cuts");
-    await page.evaluate(() => (window.__tmc().journey.level = "standard"));
-    await openCaptions();
-    await page.locator("[data-act=journey-back]").click();
-    await expect.poll(screen).toBe("review");
+  it("Back goes to the text (step 3) whatever cut level was used", async () => {
+    for (const lv of ["manual", "standard"]) {
+      await page.evaluate((lv) => (window.__tmc().journey.level = lv as "manual"), lv);
+      await openCaptions();
+      await page.locator("[data-act=journey-back]").click();
+      await expect.poll(screen).toBe("editor");
+      await expect.poll(() => page.locator(".tm-step.current").getAttribute("data-step")).toBe("3");
+    }
     await page.evaluate(() => (window.__tmc().journey.level = "manual"));
   });
 
@@ -444,7 +447,8 @@ describe("S3 Captions: what and how", () => {
 
 describe("E2 the Captions tab (CaptionLines)", () => {
   const row = (i: number) => page.locator(`#capl-host .capl-row[data-index="${i}"]`);
-  const btn = (act: string) => page.locator(`[data-act=${act}]`);
+  // Visible ones only: the editor's own Captions tab (the final review, opened above) stays mounted, hidden.
+  const btn = (act: string) => page.locator(`[data-act=${act}]:visible`);
 
   beforeAll(async () => {
     // The tab's module bundled on its own, mounted by a screen of the running shell (as the editor will mount it).
@@ -839,13 +843,15 @@ window.__capl = { CaptionLines, captionDraft, fullCaptions, keywordCaptions, med
 
 describe("The editor's Captions tab opened from elsewhere, and S3 alone (P13c)", () => {
   const capRow = (i: number) => page.locator(`.te-captions .capl-row[data-index="${i}"]`);
+  /** The step the bar marks as current: 3 is the editor's text, 5 its Captions tab (the final review). */
+  const stepNow = () => page.locator(".tm-step.current").getAttribute("data-step");
   const content = async () => JSON.stringify({ ...(await project()), editor: undefined });
 
   it("go('editor', { tab: 'captions', caption: 2 }) shows the Captions tab on the third caption", async () => {
     expect((await project()).subtitles.items.length).toBeGreaterThan(2);
     await page.evaluate(() => window.__tmc().go("editor", { tab: "captions", caption: 2 }));
     await expect.poll(screen).toBe("editor");
-    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(stepNow).toBe("5");
     await expect.poll(() => page.locator(".te-captions").isVisible()).toBe(true);
     await expect.poll(() => capRow(2).evaluate((e) => e.classList.contains("on"))).toBe(true);
     expect(await page.locator(".te-captions .capl-row.on").count()).toBe(1);
@@ -860,26 +866,25 @@ describe("The editor's Captions tab opened from elsewhere, and S3 alone (P13c)",
     await page.keyboard.press("Delete");
     await page.keyboard.press("Control+z");
     expect(JSON.stringify((await project()).clips)).toBe(clips);
-    expect(await page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    expect(await stepNow()).toBe("5");
     await page.keyboard.press("Escape");
   });
 
-  it("'Style' opens S3 alone: no step bar, nothing to choose, 'Back to the captions' returns to the tab; nothing changes", async () => {
+  it("Back from the final review opens step 4 with the look alone (nothing to choose); its next returns to the tab; nothing changes", async () => {
     await page.evaluate(() => window.__tmc().go("editor", { tab: "captions" }));
-    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(stepNow).toBe("5");
     const before = await content();
     const depth = await history();
-    await page.locator('[data-act="cap-style"]').click();
+    await page.locator("[data-act=journey-back]").click();
     await expect.poll(screen).toBe("captions");
     await page.locator(".tm-screen-captions .s3 .csp").waitFor();
-    expect(await page.locator(".tm-steps").count()).toBe(0);
+    expect(await stepNow()).toBe("4");
     expect(await page.locator("[data-act=cap-what]").first().isVisible()).toBe(false);
     expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
-    expect(await page.locator("[data-act=journey-back]").textContent()).toBe(t("textCaptions.backToCaptions"));
-    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textCaptions.editor"));
-    await page.locator("[data-act=journey-back]").click();
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.step5"));
+    await page.locator("[data-act=journey-next]").click();
     await expect.poll(screen).toBe("editor");
-    await expect.poll(() => page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(stepNow).toBe("5");
     expect(await content()).toBe(before);
     expect(await history()).toBe(depth);
   });
@@ -892,7 +897,7 @@ describe("The editor's Captions tab opened from elsewhere, and S3 alone (P13c)",
     expect(await page.locator("[data-act=journey-back]").textContent()).toBe(t("textMore.back"));
     await page.locator("[data-act=journey-next]").click();
     await expect.poll(screen).toBe("editor");
-    await expect.poll(() => page.locator('[data-act="tab-cut"]').getAttribute("aria-pressed")).toBe("true");
+    await expect.poll(stepNow).toBe("3");
     expect(errors).toEqual([]);
   });
 

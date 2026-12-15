@@ -1,6 +1,6 @@
 # Text workspace: the journey, screen by screen
 
-Status: **approved design, not implemented yet.** This document is the single source of truth for the new Text workspace (transcribe → cut by text → caption). It replaces `docs/PLAN-TEXT.md`, which is kept only as history.
+Status: **built** (with the December 2026 revision below). This document is the single source of truth for the new Text workspace (transcribe → cut by text → caption). It replaces `docs/PLAN-TEXT.md`, which is kept only as history.
 
 - This file says **what to build**: every screen, every button, every state.
 - `docs/TEXT-JOURNEY-AGENTS.md` says **who builds what**: the work packages, what can run in parallel, the files each agent owns, and the reviewer's job.
@@ -8,6 +8,15 @@ Status: **approved design, not implemented yet.** This document is the single so
 - The prototype's labels are in Portuguese and its data is made up (file names, counts, times). **When the prototype and this text disagree, this text wins.** The prototype shows how things look; this text says what they do.
 
 Read sections 1 to 3 before anything else. Then read the screens of your package.
+
+> **Revision of December 2026 (built; wins over the older text below where they differ).** Editors found the journey confusing, so:
+>
+> - **No Automatic path.** S0 Start and S0b Automatic working are gone (sections S0 and S0b are kept below only as history). Text mode opens on **S1 Sources** when nothing on the timeline is transcribed, else on the editor.
+> - **Five steps, every one a step of the bar:** **1 Sources / Fontes** (S1, S1b, S1c) → **2 Cuts / Cortes** (S2, S2b, S2c) → **3 Text / Texto** (the editor, E1 Cut tab) → **4 Captions / Legendas** (S3) → **5 Review / Revisão** (the editor's E2 Captions tab). Each step is a button of the bar (the current one is not); with no transcribed text only step 1 can be opened (the others say why in a tooltip). The skip link is gone, and so are the editor's Cut | Captions switch and its "Style and animation" button: the bar switches the tabs, and the look is step 4.
+> - **Every step has the footer** (3.7). The review of the cuts (S2c), "Cut nothing" and S2b's "go on without waiting" go to **3 Text**. The editor's text: Back → Cuts, next → **Captions**. S3: Back → Text; next → **Review** (creating the captions first, one undo, translated when a language was chosen); with "No captions" and no captions the next button is the green **Finish the edit / Concluir a edição** and leaves. With captions already, S3 shows the look alone (nothing to choose). The final review: Back → Captions; next is the green **Finish the edit / Concluir a edição** (small line "goes to the timeline") and leaves (E4).
+> - **Translate to / Traduzir para…** replaces the transcription language in S1 (`data-act="src-translate"`; the engine detects the spoken language): it sets the captions' language (`subtitles.language`), so captions are made and kept in it (keywords too). The editor's text (step 3) has the same button (`data-act="text-translate"`); the Captions tab keeps its own.
+> - **Summary** starts from a target shorter than the video (half its length, in steps of 5 s, when the remembered target would cut nothing); a target as long as the video disables the next button, with the reason as its tooltip.
+> - **The caption look's Text section** is one card: font and weight on a row, then size, spacing, colour and highlight in a four-column grid, then the effects (outline, shadow, box, upper case) as a 2×2 grid of switch tiles.
 
 ---
 
@@ -21,20 +30,16 @@ The new design is a **full-screen Text mode** next to the normal Timeline mode, 
                          ┌──────────────── first time ─────────────────┐
  Timeline mode ⇄ Text mode
                   │
-                  ├─ S0  Start: "Automatic" or "Step by step"
-                  │        │                    │
-                  │        │                    ├─ S1  Sources (which files, in which order)
-                  │        │                    │    └─ S1b Passages of one file (optional)
-                  │        │                    ├─ S1c Transcribing (loading)
-                  │        │                    ├─ S2  Cuts: how much to cut (starts on Manual)
-                  │        ▼                    │    └─ S2b Finding cuts (loading, only with a level)
-                  ├─ S0b Automatic working ─────┼─ S2c Review of the cuts (only with a level)
-                  │      (loading)              └─ S3  Captions: what and how
-                  │                                    │
-                  └─ E1 Editor · Cut tab  ◄────────────┘      (every later visit opens here)
-                     E2 Editor · Captions tab
-                     E3 More actions · Highlights
-                     E4 "Finish and go to the timeline" → Timeline mode
+                  ├─ 1 Sources ── S1  Sources (which files, in which order; Translate to…)
+                  │                └─ S1b Passages of one file (optional)
+                  │                └─ S1c Transcribing (loading)
+                  ├─ 2 Cuts ───── S2  Cuts: how much to cut (starts on Manual)
+                  │                └─ S2b Finding cuts (loading, only with a level)
+                  │                └─ S2c Review of the cuts (only with a level)
+                  ├─ 3 Text ───── E1 Editor · Cut tab        (every later visit opens here)
+                  ├─ 4 Captions ─ S3  Captions: what and how
+                  └─ 5 Review ─── E2 Editor · Captions tab → "Finish the edit" (E4) → Timeline mode
+                     E3 More actions · Highlights (from the editor)
 ```
 
 ### The rules that never change
@@ -113,7 +118,7 @@ Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototy
 
 - The active one is filled with `--accent` and has `aria-pressed="true"`.
 - Key `T` toggles the mode (not while typing in a field). `Esc` closes an open popover or menu; it does **not** leave Text mode.
-- Entering Text mode shows: **E1 Editor** when the script doc has at least one token (some file on the timeline is transcribed); otherwise **S0 Start**. If a journey was left half way in this session, it reopens on the screen where it was left.
+- Entering Text mode shows: **E1 Editor** when the script doc has at least one token (some file on the timeline is transcribed); otherwise **S1 Sources**. If a journey was left half way in this session, it reopens on the screen where it was left.
 - Everything is done on the same project and the same undo history. Switching modes never loses anything.
 
 ### 3.2 Top bar in Text mode
@@ -173,7 +178,7 @@ Below the top bar, Text mode is a grid:
 
 ### 3.6 Step bar (journey screens only)
 
-A thin row under the top bar: three steps joined by a line.
+A thin row under the top bar: five steps joined by a line (the editor's toolbars, on its steps, sit under it).
 
 | State | Look |
 |---|---|
@@ -181,11 +186,9 @@ A thin row under the top bar: three steps joined by a line.
 | current | `--accent` circle with the number + the name in bold; while that step is working, a small `--accent` text after the name: `62%` or `52 cuts / 52 cortes` |
 | to do | grey circle with the number + the name, muted |
 
-Names: **1 Sources / Fontes**, **2 Cuts / Cortes**, **3 Captions / Legendas**. A done step is a button: clicking it goes back to that step. A step still to do is not clickable.
+Names: **1 Sources / Fontes**, **2 Cuts / Cortes**, **3 Text / Texto**, **4 Captions / Legendas**, **5 Review / Revisão**. Every step but the current one is a button (`data-act="journey-step"`, `data-step="1"`…`"5"`): clicking it opens that step (3 the editor's text, 5 its Captions tab). With no transcribed text only step 1 can be opened; the others are dimmed with the tooltip **Transcribe a file first (Sources) / Transcreva um arquivo primeiro (Fontes)**.
 
-At the far right, a small muted link: **skip the journey and open the editor / pular a jornada e abrir o editor** (`data-act="journey-skip"`) → E1.
-
-S0 and S0b have no step bar.
+A screen opened alone (from More actions) has no step bar.
 
 ### 3.7 Footer (journey screens only)
 
@@ -201,15 +204,16 @@ All footers (this table is normative):
 
 | Screen | Back | Secondary | Next: small line | Next: big line | Goes to |
 |---|---|---|---|---|---|
-| S0b Automatic working | Cancel / Cancelar → S0 | Switch to step by step / Mudar para o passo a passo → S1 | (loading) | Review cuts / Revisar cortes | S2c |
-| S1 Sources | Back → S0 | — | transcribes N files · m:ss / transcreve N arquivos · m:ss (when nothing needs transcribing: nothing to transcribe / nada para transcrever) | Transcription / Transcrição (when nothing needs transcribing: Cuts / Cortes) | S1c (or S2) |
+| S1 Sources | — (the first step) | — | transcribes N files · m:ss / transcreve N arquivos · m:ss (when nothing needs transcribing: nothing to transcribe / nada para transcrever) | Transcription / Transcrição (when nothing needs transcribing: Cuts / Cortes) | S1c (or S2) |
 | S1b Passages | Back to sources / Voltar às fontes → S1 (keeps the marks) | Use the whole file / Usar o arquivo inteiro → S1 | uses only the N passages / usa só os N trechos | Sources / Fontes | S1 |
 | S1c Transcribing | Back → S1 | — | you can go on while it transcribes / pode avançar enquanto transcreve (nothing when all done) | Cuts / Cortes | S2 |
-| S2 Cuts, **Manual** selected | Back → S1c if still transcribing, else S1 | — | no automatic cuts / sem cortes automáticos | Captions / Legendas | S3 |
+| S2 Cuts, **Manual** selected | Back → S1c if still transcribing, else S1 | — | no automatic cuts / sem cortes automáticos | Text / Texto | E1 |
 | S2 Cuts, a level selected | same | — | the AI looks for the cuts / a IA procura os cortes | Review cuts / Revisar cortes | S2b, or straight to S2c when the result is ready |
 | S2b Finding cuts | Back → S2 (cancels) | — | (loading) | Review cuts / Revisar cortes | S2c |
-| S2c Review | Back → S2 | Cut nothing / Não cortar nada → S3 | applies the N cuts / aplica os N cortes (N = 0: no cuts / sem cortes) | Captions / Legendas (Automatic: Editor / Editor, small line "applies the N cuts and creates the captions / aplica os N cortes e cria as legendas") | S3 (Automatic: E1) |
-| S3 Captions | Back → S2c if a level was used, else S2 | check icon + Create captions and go to the timeline / Criar legendas e ir para a timeline → E4 | creates the captions / cria as legendas (with "No captions": no captions / sem legendas) | Editor / Editor | E1 |
+| S2c Review | Back → S2 | Cut nothing / Não cortar nada → E1 | applies the N cuts / aplica os N cortes (N = 0: no cuts / sem cortes) | Text / Texto | E1 |
+| E1 Editor (3 Text) | Back → S2 | — | — | Captions / Legendas | S3 |
+| S3 Captions | Back → E1 | — | creates the captions / cria as legendas (nothing when captions exist; with "No captions": no captions / sem legendas, and the button is the green Finish the edit) | Review / Revisão | E2 (with "No captions": E4) |
+| E2 Editor · Captions (5 Review) | Back → S3 | — | goes to the timeline / vai para a timeline | green, check icon: Finish the edit / Concluir a edição | E4 |
 
 ### 3.8 The six kinds of cut and their colours
 
@@ -290,7 +294,7 @@ Rules:
 
 Each screen below has: when it shows, its picture, its controls (with `data-act`, used by tests), its rules and the code it touches. Shared pieces (top bar, columns, step bar, footer, compact timeline, assistant) are in section 3 and are not repeated.
 
-### S0. Start
+### S0. Start (removed in the December 2026 revision; history only)
 
 ![Start: Automatic or Step by step](text-journey/s0-start.png)
 
@@ -327,7 +331,7 @@ Assistant chips (fixed): "What will Automatic do? / O que o automático vai faze
 
 **Files:** `web/src/ui/text-steps/start.ts`.
 
-### S0b. Automatic working (loading)
+### S0b. Automatic working (removed in the December 2026 revision; history only)
 
 ![Automatic working](text-journey/s0b-automatic-working.png)
 
@@ -358,7 +362,7 @@ Header of the content: title **What goes into the edit? / O que entra na ediçã
 
 | `data-act` | Look | Action |
 |---|---|---|
-| `src-language` | globe icon + **Language: automatic / Idioma: automático** | Menu with "Automatic" and the languages the engine supports. The choice is shown in the label and remembered. |
+| `src-translate` | globe icon + **Translate to… / Traduzir para…** (after a choice: **Translated: <language> / Traduzido: <idioma>**) | Menu with "Original" and the languages to translate the captions to (`subtitles.language`); captions that exist are translated at once (one undo). The transcription language is detected by the engine. (Replaces the earlier `src-language`.) |
 | `src-add` | plus icon + **Add files / Adicionar arquivos** | Opens the same import the Library uses. New files appear in the list, checked, marked "new". |
 
 **The list.** One row per video or audio file of the project:

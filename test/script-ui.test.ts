@@ -616,7 +616,12 @@ describe("deleting the first words of a clip with captions", () => {
 });
 
 describe("the editor's toolbars (E1.1, E1.2) and views", () => {
-  const ROW1 = ["tab-cut", "tab-captions", "view-clean", "view-spoken", "text-find", "text-pauses", "cut-suggest", "cut-fit", "cut-hide", "cut-keywords", "text-more"];
+  const ROW1 = ["view-clean", "view-spoken", "text-find", "text-pauses", "cut-suggest", "cut-fit", "cut-hide", "cut-keywords", "text-translate", "text-more"];
+  /** The editor's two tabs are journey steps: 3 the text (Cut), 5 the final review (Captions). */
+  const step = async (n: 3 | 5) => {
+    await page.locator(`[data-act=journey-step][data-step="${n}"]`).click();
+    await expect.poll(() => page.locator(".tm-step[aria-current]").getAttribute("data-step")).toBe(String(n));
+  };
   const ROW2 = ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "script-paste", "text-correct"];
   const acts = (sel: string) => page.locator(sel).evaluateAll((els) => els.map((e) => e.getAttribute("data-act")));
   /** Whether the button's icon is that icon of icons.ts. */
@@ -644,11 +649,10 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     expect(await acts(".te-selrow [data-act]")).toEqual(ROW2);
     // E1.1: every button with its icon and its word (the views are words only).
     const row1: [string, string | null, string][] = [
-      ["tab-cut", "razor", t("script.tabCut")],
-      ["tab-captions", "caption", t("script.tabCaptions")],
       ["view-clean", null, t("script.viewClean")],
       ["view-spoken", null, t("script.viewSpoken")],
       ["text-find", "search", t("script.findBtn")],
+      ["text-translate", "globe", t("textCaptions.translate")],
       ["text-more", "chevronDown", t("script.more")],
     ];
     for (const [act, name, label] of row1) {
@@ -678,12 +682,11 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     }
     expect(await page.locator('.te-selrow [data-act="script-delete"]').getAttribute("data-key")).toBe("Del");
     expect(await page.locator('.te-selrow [data-act="text-correct"]').getAttribute("data-key")).toBe("F2");
-    // The Captions tab: Style and animation (pencil) and Find in the same row; back to Cut.
-    await page.locator('[data-act="tab-captions"]').click();
-    expect(await hasIcon("cap-style", "pencil")).toBe(true);
-    expect(await wordOf("cap-style")).toBe(t("script.capStyle"));
+    // The Captions tab (step 5): Find in the same row, no tab switch nor style button (the look is step 4); back to the text.
+    await step(5);
     expect(await page.locator('.te-row1 [data-act="text-find"]').count()).toBe(1);
-    await page.locator('[data-act="tab-cut"]').click();
+    for (const a of ["tab-cut", "tab-captions", "cap-style"]) expect(await page.locator(`[data-act="${a}"]`).count(), a).toBe(0);
+    await step(3);
     await page.locator(".script-text .w").first().waitFor({ state: "visible" });
     // Nothing selected: the selection's actions are there, disabled.
     for (const a of ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "text-correct"])
@@ -713,8 +716,8 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
       delete p.jumpZoom;
       localStorage.setItem("chrisCut.textPrefs", JSON.stringify(p));
     });
-    await page.locator('[data-act="tab-captions"]').click();
-    await page.locator('[data-act="tab-cut"]').click();
+    await step(5);
+    await step(3);
     await expect.poll(() => hide.getAttribute("aria-pressed")).toBe("true");
     // The first cut made by text gets the alternating zoom in the same undo step.
     const before = await project();
@@ -732,8 +735,8 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     await page.evaluate(() => window.chrisCut.store.undo());
     await expect.poll(async () => (await project()).clips).toEqual(before.clips);
     await page.evaluate((k) => localStorage.setItem("chrisCut.textPrefs", k ?? "{}"), keep);
-    await page.locator('[data-act="tab-captions"]').click();
-    await page.locator('[data-act="tab-cut"]').click();
+    await step(5);
+    await step(3);
     await page.locator(".script-text .w").first().waitFor({ state: "visible" });
   });
 

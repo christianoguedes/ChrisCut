@@ -21,6 +21,7 @@ import {
   fullCaptions,
   mediaSources,
   runKeywords,
+  runTranslate,
   styledProject,
   type CaptionPreviewHook,
   type KeywordRun,
@@ -68,8 +69,8 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     if (!alone) whatOf.set(journey, w);
   };
   /** The step bar (none when alone). */
-  const step = (note?: string) => ctx.setStep(alone ? null : 3, alone ? undefined : note);
-  let run: KeywordRun | null = null;
+  const step = (note?: string) => ctx.setStep(alone ? null : 4, alone ? undefined : note);
+  let run: KeywordRun | { cancel(): void } | null = null;
   let alive = true;
 
   // D2: the look starts from the last one used, else the default style (once per journey, only
@@ -147,7 +148,8 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
         return b;
       }),
     );
-    seg.hidden = !!alone && hasCaptions();
+    // With captions already, the panel changes them live; Everything / Key words is the Review's (its Key words button).
+    seg.hidden = hasCaptions();
     // "No captions": the rest of the screen is dimmed.
     body.classList.toggle("dim", what === "none");
     body.inert = what === "none" || !!run;
@@ -174,16 +176,19 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
         },
       });
     }
+    const review = () => ctx.go("editor", { tab: "captions" });
     const f: FooterSpec = {
       back: {
         label: t("textShell.back"),
         onClick: () => {
           run?.cancel();
-          ctx.go(journey.level !== "manual" ? "review" : "cuts");
+          ctx.go("editor");
         },
       },
-      secondary: { label: t("textCaptions.createAndFinish"), icon: "check", onClick: () => create(() => ctx.finish()) },
-      next: { step: t("textCaptions.editor"), what: what === "none" ? t("textCaptions.noCaptions") : t("textCaptions.creates"), busy: !!run, onClick: () => create(() => ctx.go("editor")) },
+      next:
+        what === "none" && !hasCaptions()
+          ? { step: t("textShell.finishEdit"), what: t("textCaptions.noCaptions"), finish: true, onClick: () => ctx.finish() }
+          : { step: t("textShell.step5"), what: hasCaptions() ? undefined : t("textCaptions.creates"), busy: !!run, onClick: () => (hasCaptions() ? review() : create(review)) },
     };
     ctx.setFooter(f);
   };
@@ -202,7 +207,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
         if (Object.keys(look).length) pending.clear();
         journey.added.captions += countNew(p.subtitles.items, store.project.subtitles.items);
       }
-      return then();
+      return translated(then);
     }
     // Key words: the phrases full captions would make, each with a spinner until the AI read it.
     const phrases = fullCaptions(p, sources, ctx.doc());
@@ -235,7 +240,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
           if (Object.keys(look).length) pending.clear();
           journey.added.captions += countNew(before.subtitles.items, store.project.subtitles.items);
         }
-        then();
+        translated(then);
       },
       onCancel: stop,
       // Failed: the reason with Try again and the way forward stays above the panel.
@@ -250,6 +255,39 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
           setWhat("all");
           paint();
         },
+      },
+    });
+    paint();
+  };
+
+  /**
+   * "Translate to" was chosen (Sources or Text: `subtitles.language`): the captions just made,
+   * in the language spoken, are translated row by row (one more undo step), then `then`.
+   */
+  const translated = (then: () => void) => {
+    const lang = store.project.subtitles.language;
+    if (!lang || !store.project.subtitles.items.length) return then();
+    const rows = store.project.subtitles.items.map((it) =>
+      h("div", { class: "s3-row", role: "listitem" }, h("span", { class: "s3-row-time" }, fmtCaptionTime(it.start)), h("span", { class: "s3-row-text" }, it.text)),
+    );
+    rowsHost.replaceChildren(...rows);
+    rowsHost.hidden = false;
+    body.hidden = true;
+    run = runTranslate({
+      ctx,
+      store,
+      language: lang,
+      base: () => store.project,
+      rows,
+      header: busy,
+      onEnd: () => {
+        run = null;
+        rowsHost.hidden = true;
+        rowsHost.replaceChildren();
+        body.hidden = false;
+        step();
+        paint();
+        then();
       },
     });
     paint();

@@ -257,14 +257,13 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     expect(await page.locator(".script-text .w.hidden-word").count()).toBe(1);
     expect(await page.locator(".script-text .w.event").textContent()).toBe("(risos)");
     // The analysis' cuts are proposed only through the review (spec rule 2): S2 with a level → S2c →
-    // "Cut nothing" leaves them pending; the journey's skip link opens the editor again.
+    // "Cut nothing" leaves them pending and opens the editor (the text, step 3).
     await page.evaluate(() => window.chrisCut.textMode.go("cuts"));
     await page.locator('[data-act="cut-level"][data-level="standard"]').click();
     await page.locator('[data-act="journey-next"]').click();
     await expect.poll(() => textScreenOn()).toBe("review");
     await page.locator('[data-act="journey-secondary"]').click();
-    await expect.poll(() => textScreenOn()).toBe("captions");
-    await page.locator('[data-act="journey-skip"]').click();
+    await expect.poll(() => textScreenOn()).toBe("editor");
     await page.locator('.script-text .w[data-k^="c1:"]').first().waitFor();
     // The Suggestions tab marks what will go (on) and what stays (off).
     await page.locator('[data-act="text-suggestions"]').click();
@@ -317,11 +316,10 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     const said = linked.flatMap((it) => it.words!.map((w) => w.text));
     expect(said).toContain("sozinho.");
     expect(said).not.toContain("né.");
-    // The look, as in the prototype: no caption bar over the preview (3.4); the Captions tab's
-    // "Style and animation" opens the S3 panel in the content column.
+    // The look, as in the prototype: no caption bar over the preview (3.4); step 4 (Captions)
+    // opens the S3 panel in the content column.
     expect(await page.locator("#textMode #captionBar").isVisible()).toBe(false);
-    await page.locator('[data-act="tab-captions"]').click();
-    await page.locator('[data-act="cap-style"]').click();
+    await page.locator("[data-act=journey-step][data-step='4']").click();
     await expect.poll(() => textScreenOn()).toBe("captions");
     const panel = page.locator('#textMode [data-panel="caption-style"]');
     await panel.waitFor();

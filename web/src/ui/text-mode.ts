@@ -23,10 +23,14 @@ import { inlineIcon } from "./icons.js";
 
 export type { TextScreenId } from "../../../src/core/text-journey.js";
 
+/** A step of the journey (the step bar): 1 Sources, 2 Cuts, 3 Text, 4 Captions, 5 Review. */
+export type JourneyStep = 1 | 2 | 3 | 4 | 5;
+
 export interface FooterSpec {
   back?: { label: string; onClick(): void };
   secondary?: { label: string; icon?: string; onClick(): void };
-  next: { step: string; what?: string; onClick(): void; busy?: boolean; disabled?: boolean; tip?: string };
+  /** `finish`: the last step's button (green, a check): it ends the edit. */
+  next: { step: string; what?: string; onClick(): void; busy?: boolean; disabled?: boolean; tip?: string; finish?: boolean };
 }
 
 /** The preview's playback, for screens that play from a word or listen to a passage. */
@@ -57,7 +61,7 @@ export interface TextCtx {
   go(screen: TextScreenId, params?: Record<string, unknown>): void;
   finish(): void; // leave Text mode (E4)
   message(text: string, kind?: "error" | "warn" | "info"): void;
-  setStep(step: 1 | 2 | 3 | null, note?: string): void; // step bar; null hides it
+  setStep(step: JourneyStep | null, note?: string): void; // step bar; null hides it
   setFooter(f: FooterSpec | null): void;
   setChips(fixed: { title: string; prompt: string }[], step?: StepSuggestion["step"], opts?: ChipOpts): void; // AI ones are added by the shell
   timeline: { setRows(rows: TextTimelineRow[]): void; setScan(fraction: number | null): void; setSelection(a: number, b: number): void; clearSelection(): void };
@@ -115,8 +119,6 @@ export interface TextPrefs {
   pauseCut?: number;
   /** Summary target length (s). */
   summaryTarget?: number;
-  /** The transcription language chosen in S1 (a BCP 47 tag; unset = automatic). */
-  language?: string;
 }
 const PREFS_KEY = "chrisCut.textPrefs";
 /** The editor's pause threshold before the prefs existed (still read by text-screen.ts). */
@@ -194,7 +196,18 @@ interface Home {
   next: Node | null;
 }
 
-const JOURNEY_STEPS: Record<1 | 2 | 3, TextScreenId> = { 1: "sources", 2: "cuts", 3: "captions" };
+/**
+ * The journey's steps, each a screen (3 and 5 are the editor's two tabs): Sources, Cuts (how much
+ * the AI cuts, its review), Text (cut by the text), Captions (their look) and Review (the captions'
+ * lines, the last check before the edit goes to the timeline).
+ */
+const JOURNEY_STEPS: Record<JourneyStep, { screen: TextScreenId; params?: Record<string, unknown> }> = {
+  1: { screen: "sources" },
+  2: { screen: "cuts" },
+  3: { screen: "editor" },
+  4: { screen: "captions" },
+  5: { screen: "editor", params: { tab: "captions" } },
+};
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 /**
@@ -290,7 +303,7 @@ export class TextMode {
   private current: { id: TextScreenId; unmount: () => void; ctx: TextCtx; drop: (() => void)[] } | null = null;
   private entering = 0;
   private chipState: { fixed: { title: string; prompt: string }[]; step?: StepSuggestion["step"]; selection?: boolean } = { fixed: [] };
-  private stepState: { step: 1 | 2 | 3 | null; note?: string } = { step: null };
+  private stepState: { step: JourneyStep | null; note?: string } = { step: null };
   private toolbarEl: HTMLElement | null = null;
   private side: { panel: SidePanel; drop: (() => void) | null } | null = null;
   private sideOn = false;
@@ -305,6 +318,8 @@ export class TextMode {
     this.cache = new ScriptCache(() => {
       this.scriptsVersion++;
       this.renderChips();
+      // Text came (or went): the steps that need it open (or close).
+      this.paintBar();
       this.ttCall((tt) => tt.render());
     });
     this.assistantOpen = textPrefs().assistantOpen ?? true;
@@ -402,7 +417,7 @@ export class TextMode {
     const pick = () => {
       if (seq !== this.entering || !this.open_) return;
       const j = this.journey;
-      const screen = o.screen ?? j.screen ?? (this.doc().tokens.length ? "editor" : "start");
+      const screen = o.screen ?? j.screen ?? (this.doc().tokens.length ? "editor" : "sources");
       this.go(screen, o.params ?? (o.screen ? undefined : j.params));
     };
     if (o.screen || this.cache.ready) pick();
@@ -827,7 +842,7 @@ export class TextMode {
 
   // ------------------------------------------------------------ step bar, toolbar, footer
 
-  private setStep(step: 1 | 2 | 3 | null, note?: string): void {
+  private setStep(step: JourneyStep | null, note?: string): void {
     this.stepState = { step, note };
     this.paintBar();
   }
@@ -837,66 +852,103 @@ export class TextMode {
     this.paintBar();
   }
 
+  /** The step bar (every step a button: back or forward, once there is text to work on) and, under it, the editor's toolbars. */
   private paintBar(): void {
     const { step, note } = this.stepState;
     this.bar.replaceChildren();
-    if (this.toolbarEl) {
-      this.bar.append(this.toolbarEl);
-      this.bar.hidden = false;
-      this.bar.className = "tm-bar tools";
-      return;
+    this.bar.hidden = step === null && !this.toolbarEl;
+    this.bar.className = `tm-bar${this.toolbarEl ? " tools" : ""}`;
+    if (step !== null) {
+      const nav = h("nav", { class: "tm-steps", "aria-label": t("textShell.steps") });
+      // Without any transcribed text, only Sources has something to show.
+      const text = this.doc().tokens.length > 0;
+      for (const n of [1, 2, 3, 4, 5] as const) {
+        if (n > 1) nav.append(h("span", { class: "tm-step-line", "aria-hidden": "true" }));
+        const state = n < step ? "done" : n === step ? "current" : "todo";
+        const name = t(`textShell.step${n}`);
+        const mark = h("span", { class: "tm-step-mark" }, state === "done" ? inlineIcon("check", 13) : String(n));
+        const open = n === 1 || text;
+        const el = h(
+          "button",
+          {
+            type: "button",
+            class: `tm-step ${state}`,
+            "data-act": "journey-step",
+            "data-step": String(n),
+            "aria-current": state === "current" ? "step" : undefined,
+            disabled: state === "current" || !open ? true : undefined,
+            "data-tip": !open ? t("textShell.stepNeedsText") : undefined,
+          },
+          mark,
+          h("span", { class: "tm-step-name" }, name),
+          state === "current" && note ? h("span", { class: "tm-step-note" }, note) : null,
+        );
+        if (state !== "current" && open) el.onclick = () => this.go(JOURNEY_STEPS[n].screen, JOURNEY_STEPS[n].params);
+        nav.append(el);
+      }
+      this.bar.append(h("div", { class: "tm-bar-steps" }, nav));
     }
-    this.bar.className = "tm-bar steps";
-    this.bar.hidden = step === null;
-    if (step === null) return;
-    const nav = h("nav", { class: "tm-steps", "aria-label": t("textShell.steps") });
-    for (const n of [1, 2, 3] as const) {
-      if (n > 1) nav.append(h("span", { class: "tm-step-line", "aria-hidden": "true" }));
-      const state = n < step ? "done" : n === step ? "current" : "todo";
-      const name = t(`textShell.step${n}`);
-      const mark = h("span", { class: "tm-step-mark" }, state === "done" ? inlineIcon("check", 13) : String(n));
-      const el =
-        state === "done"
-          ? h("button", { type: "button", class: "tm-step done", "data-act": "journey-step", "data-step": String(n) }, mark, h("span", {}, name))
-          : h("span", { class: `tm-step ${state}`, "data-step": String(n), "aria-current": state === "current" ? "step" : undefined }, mark, h("span", {}, name), state === "current" && note ? h("span", { class: "tm-step-note" }, note) : null);
-      if (state === "done") el.onclick = () => this.go(JOURNEY_STEPS[n]);
-      nav.append(el);
-    }
-    const skip = h("button", { type: "button", class: "tm-skip", "data-act": "journey-skip" }, t("textShell.skip"));
-    skip.onclick = () => this.go("editor");
-    this.bar.append(nav, h("div", { class: "spacer" }), skip);
+    if (this.toolbarEl) this.bar.append(this.toolbarEl);
   }
 
+  /**
+   * The footer. Its buttons are kept and changed in place: a screen paints its footer again
+   * on any change (a field that commits on blur repaints while the pointer is down on Next),
+   * and a button built anew under the pointer would lose that click.
+   */
   private setFooter(f: FooterSpec | null): void {
-    this.foot.replaceChildren();
     this.foot.hidden = !f;
-    if (!f) return;
+    if (!f) return void this.foot.replaceChildren();
+    const fb = this.footButtons;
+    const label = (el: HTMLElement, icon: string | undefined, text: string) => {
+      const key = `${icon ?? ""}|${text}`;
+      if (el.dataset.paint === key) return;
+      el.dataset.paint = key;
+      el.replaceChildren(...(icon ? [inlineIcon(icon, 16)] : []), h("span", {}, text));
+    };
     if (f.back) {
-      const back = h("button", { type: "button", class: "tm-back", "data-act": "journey-back" }, inlineIcon("arrowLeft", 16), h("span", {}, f.back.label));
-      back.onclick = () => f.back!.onClick();
-      this.foot.append(back);
+      label(fb.back, "arrowLeft", f.back.label);
+      fb.back.onclick = () => f.back!.onClick();
     }
-    this.foot.append(h("div", { class: "spacer" }));
     if (f.secondary) {
-      const sec = h("button", { type: "button", class: "tm-secondary", "data-act": "journey-secondary" }, f.secondary.icon ? inlineIcon(f.secondary.icon, 16) : null, h("span", {}, f.secondary.label));
-      sec.onclick = () => f.secondary!.onClick();
-      this.foot.append(sec);
+      label(fb.secondary, f.secondary.icon, f.secondary.label);
+      fb.secondary.onclick = () => f.secondary!.onClick();
     }
     const n = f.next;
     const small = n.busy ? t("textShell.opensByItself") : n.what ? `${t("textShell.nextStep")} · ${n.what}` : t("textShell.nextStep");
-    const next = h(
-      "button",
-      { type: "button", class: `tm-next${n.busy ? " busy" : ""}`, "data-act": "journey-next", disabled: n.busy || n.disabled ? true : undefined, "aria-busy": n.busy ? "true" : undefined },
-      n.busy ? h("span", { class: "tm-spinner", "aria-hidden": "true" }) : null,
-      h("span", { class: "tm-next-lines" }, h("span", { class: "tm-next-what" }, small), h("span", { class: "tm-next-step" }, n.step)),
-      inlineIcon("arrowRight", 18),
-    );
+    const next = fb.next;
+    next.className = `tm-next${n.busy ? " busy" : ""}${n.finish ? " finish" : ""}`;
+    next.disabled = !!(n.busy || n.disabled);
+    if (n.busy) next.setAttribute("aria-busy", "true");
+    else next.removeAttribute("aria-busy");
+    const key = `${n.busy ? 1 : 0}|${small}|${n.step}|${n.finish ? 1 : 0}`;
+    if (next.dataset.paint !== key) {
+      next.dataset.paint = key;
+      next.replaceChildren(
+        ...(n.busy ? [h("span", { class: "tm-spinner", "aria-hidden": "true" })] : []),
+        h("span", { class: "tm-next-lines" }, h("span", { class: "tm-next-what" }, small), h("span", { class: "tm-next-step" }, n.step)),
+        inlineIcon(n.finish ? "check" : "arrowRight", 18),
+      );
+    }
     if (n.tip) next.dataset.tip = n.tip;
+    else delete next.dataset.tip;
     next.onclick = () => {
       if (!n.busy && !n.disabled) n.onClick();
     };
-    this.foot.append(next);
+    const want: HTMLElement[] = [];
+    if (f.back) want.push(fb.back);
+    want.push(fb.spacer);
+    if (f.secondary) want.push(fb.secondary);
+    want.push(next);
+    if (want.length !== this.foot.children.length || want.some((el, i) => this.foot.children[i] !== el)) this.foot.replaceChildren(...want);
   }
+
+  private readonly footButtons = {
+    back: h("button", { type: "button", class: "tm-back", "data-act": "journey-back" }),
+    spacer: h("div", { class: "spacer" }),
+    secondary: h("button", { type: "button", class: "tm-secondary", "data-act": "journey-secondary" }),
+    next: h("button", { type: "button", class: "tm-next", "data-act": "journey-next" }) as HTMLButtonElement,
+  };
 }
 
 /** 00:41 (minutes and seconds, like the compact timeline). */

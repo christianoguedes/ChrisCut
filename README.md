@@ -60,7 +60,7 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 - **Memories**: a permanent one (your style, colors, way of editing) and one per project, editable in Settings.
 - Conversation history per project or across all projects, and **Continue with…** another assistant, with a summary of what was done.
 - **Transcription and automatic cuts** (ElevenLabs or local Whisper + the AI): five levels from Manual to Summary (fit a target length), always reviewed struck through before one click applies them.
-- **Edit by text**: Text mode, a full-screen workspace next to the timeline with the preview and the assistant at the side: a short guided journey the first time (Automatic or step by step), then the whole edit as a document; delete, move, copy or restore words and the video follows live, fix the captions' text without touching the cut, key-word captions, saved caption styles, highlights for shorts and captions exported translated.
+- **Edit by text**: Text mode, a full-screen workspace next to the timeline with the preview and the assistant at the side: a guided journey of five steps (sources, cuts, text, captions, review), then the whole edit as a document; delete, move, copy or restore words and the video follows live, fix the captions' text without touching the cut, key-word captions, saved caption styles, highlights for shorts and captions translated to another language.
 
 **Animation**
 - **HyperFrames** animations as blocks on the timeline, live in the preview without waiting for a render, with their own sound.

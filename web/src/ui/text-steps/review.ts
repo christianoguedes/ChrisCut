@@ -10,17 +10,15 @@
  */
 import type { ReviewCut } from "../../../../src/core/text-journey.js";
 import { applyReview, LEVEL_KINDS, reviewSavings } from "../../../../src/core/text-journey.js";
-import { buildScript, captionsFromScript, type ScriptDoc } from "../../../../src/core/script.js";
-import { frameSize, type Project, type SubtitleStyle } from "../../../../src/schema/project.js";
+import type { ScriptDoc } from "../../../../src/core/script.js";
+import type { Project } from "../../../../src/schema/project.js";
 import { fmtNumber, t, tn } from "../../../../src/i18n/index.js";
-import { applyLastOrDefaultCaptionStyle } from "../../caption-defaults.js";
 import { h } from "../dom.js";
 import { iconButton, inlineIcon } from "../icons.js";
 import { fmtClock, ScriptView, type ScriptMark } from "../script-view.js";
 import { registerTextScreen, setTextPrefs, type TextCtx, type TextScreenModule } from "../text-mode.js";
 import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 import {
-  analysedScripts,
   assetLabel,
   buildReview,
   cutsSession,
@@ -70,41 +68,20 @@ const isField = (el: Element | null) => !!el && (el instanceof HTMLInputElement 
 const chips = () => [t("textCuts.chip.explain"), t("textCuts.chip.pauses"), t("textCuts.chip.sponsor")].map((x) => ({ title: x, prompt: x }));
 
 /**
- * The next button: every struck cut (and the jump zoom) in ONE store.apply; in
- * Automatic the captions too, with the last look used or the default style (D2).
- * `nothing` ("Cut nothing"): no cut and no zoom, only Automatic's captions (9.3 X7).
+ * The next button: every struck cut (and the jump zoom) in ONE store.apply.
  * Returns false when the edit could not be applied.
  */
-async function applyAll(ctx: TextCtx, level: Level, doc: ScriptDoc, cuts: ReviewCut[], o: { auto: boolean; nothing?: boolean }): Promise<boolean> {
+function applyAll(ctx: TextCtx, level: Level, doc: ScriptDoc, cuts: ReviewCut[]): boolean {
   const j = ctx.journey;
   const store = ctx.store;
   const p = store.project;
   const sources = sourcesOf(store);
-  const auto = o.auto;
-  const enabled = o.nothing ? 0 : cuts.filter((c) => c.enabled).length;
-  let next: Project = o.nothing ? p : applyReview(p, sources, doc, cuts, { jumpZoom: j.jumpZoom });
-  let captions = 0;
-  if (auto) {
-    const doc2 = buildScript(next, sources, analysedScripts(ctx));
-    const withCaps = captionsFromScript(next, sources, doc2);
-    const before = new Set(p.subtitles.items.map((it) => it.id ?? ""));
-    let patch: Partial<SubtitleStyle> | null = null;
-    const { width, height } = frameSize(p);
-    await applyLastOrDefaultCaptionStyle(width, height, (pt) => (patch = pt));
-    const out = structuredClone(withCaps);
-    for (const [k, v] of Object.entries(patch ?? {})) {
-      if (v === undefined) delete (out.subtitles.style as Record<string, unknown>)[k];
-      else (out.subtitles.style as Record<string, unknown>)[k] = v;
-    }
-    if (out.subtitles.items.length) out.subtitles.hidden = false;
-    captions = out.subtitles.items.filter((it) => it.clip && !before.has(it.id ?? "")).length;
-    next = out;
-  }
+  const enabled = cuts.filter((c) => c.enabled).length;
+  const next: Project = applyReview(p, sources, doc, cuts, { jumpZoom: j.jumpZoom });
   if (next !== p && !store.apply(next)) return false;
   if (next !== p) {
     j.added.cuts += enabled;
     if (j.jumpZoom && enabled && store.project.clips.some((c) => c.autoZoom !== undefined)) j.added.jumpZoom = true;
-    j.added.captions += captions;
   }
   // What was not applied stays proposed for the editor (Suggestions), switched off: the person kept it.
   j.review = buildReview(ctx, level, null).cuts.map((c) => (c.enabled ? { ...c, enabled: false } : c));
@@ -128,7 +105,6 @@ export const reviewScreen: TextScreenModule = {
     // D1: the Pauses field opens with the last value chosen anywhere.
     j.pauseMin = pauseCut();
     const store = ctx.store;
-    const auto = j.mode === "auto" && !alone;
     const offs: (() => void)[] = [];
     let { doc, cuts } = buildReview(ctx, level, j.review);
     j.review = cuts;
@@ -235,11 +211,11 @@ export const reviewScreen: TextScreenModule = {
       ctx.setStep(alone ? null : 2, alone ? undefined : tn("textCuts.cuts", n));
       ctx.setFooter({
         back: alone ? aloneBack(ctx, alone) : { label: t("textShell.back"), onClick: () => ctx.go("cuts") },
-        // Alone, "Back to the text" is the way out without cutting. Automatic: straight to the editor, with the captions (X7).
-        secondary: alone ? undefined : { label: t("textCuts.cutNothing"), onClick: () => (auto ? void next(true) : ctx.go("captions")) },
+        // Alone, "Back to the text" is the way out without cutting.
+        secondary: alone ? undefined : { label: t("textCuts.cutNothing"), onClick: () => ctx.go("editor") },
         next: {
-          step: auto || alone ? t("textCuts.editor") : t("textShell.step3"),
-          what: auto ? (n ? tn("textCuts.appliesAuto", n) : t("textCuts.createsCaptions")) : n ? tn("textCuts.applies", n) : t("textCuts.noCuts"),
+          step: alone ? t("textCuts.editor") : t("textShell.step3"),
+          what: n ? tn("textCuts.applies", n) : t("textCuts.noCuts"),
           onClick: () => void next(),
         },
       });
@@ -462,20 +438,20 @@ export const reviewScreen: TextScreenModule = {
     // ---- the next button
 
     /** The next button, or (`nothing`) Automatic's "Cut nothing": the captions without any cut. */
-    async function next(nothing = false): Promise<void> {
+    function next(): void {
       if (applying) return;
       applying = true;
       try {
         // On the project as it is now, with the person's choices.
         ({ doc, cuts } = buildReview(ctx, level!, cuts));
-        const ok = await applyAll(ctx, level!, doc, cuts, { auto, nothing });
+        const ok = applyAll(ctx, level!, doc, cuts);
         if (!ok) {
           ctx.message(t("script.editFailed"), "error");
           return;
         }
         closePop();
         if (alone) toEditor(ctx, alone);
-        else ctx.go(auto ? "editor" : "captions");
+        else ctx.go("editor");
       } finally {
         applying = false;
       }

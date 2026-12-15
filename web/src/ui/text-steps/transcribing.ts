@@ -19,7 +19,7 @@ import { preferredEngine } from "../transcribe-engine.js";
 import { aloneBack, aloneOf, toEditor } from "./alone.js";
 import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
 import { plainAiReason } from "./cuts.js";
-import { assetName, cancelTranscription, fileJob, isRunning, loadJobs, mss, noteEvent, passError, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
+import { assetName, cancelTranscription, fileJob, isRunning, loadJobs, mss, noteEvent, passError, startTranscriptions, transcribedSet, watchDoc } from "./sources.js";
 
 /** The server's job progress: the transcription itself runs up to here, the AI pass after it. */
 const TRANSCRIBED_AT = 0.6;
@@ -205,7 +205,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     } catch {
       engine = undefined;
     }
-    await startTranscriptions([id], { engine, language: transcribeLanguage() || undefined });
+    await startTranscriptions([id], { engine });
     paintRows();
   }
   /** Try again on a transcribed file whose AI pass failed: the same route runs only the pass (no engine: the transcript is kept). */

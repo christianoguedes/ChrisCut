@@ -4,7 +4,7 @@
  * is ready, the review straight away when nothing has to be asked, S2b for
  * instructions and Summary (the right routes), its counts growing with `partial`
  * events, Cancel and "go on without waiting"; S2c's switches, Pauses field (D1),
- * popover, ◀ ▶, "Listen without it", one-undo next, "Cut nothing", Automatic, and
+ * popover, ◀ ▶, "Listen without it", one-undo next, "Cut nothing" (both to the text, step 3), and
  * the P0 case (the first sentence of a clip at 0 with captions).
  *
  * The transcripts are real files in the project's cache; the AI routes (analyze,
@@ -117,7 +117,7 @@ const mock = {
   jobs: [] as JobSummary[],
   bundles: new Map<string, TranscriptBundle>(),
   analyze: [] as { assetId: string; body: { instructions?: string } }[],
-  /** POST /api/transcripts/:id of a file whose bundle is mocked (Automatic's AI pass). */
+  /** POST /api/transcripts/:id of a file whose bundle is mocked (an AI pass run again). */
   starts: [] as string[],
   cancels: [] as string[],
   summary: [] as { targetSeconds: number; instructions?: string; job?: string }[],
@@ -196,16 +196,6 @@ const lengthAfter = async () => {
 async function boot(): Promise<void> {
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
-  // A stand-in for S3 (another package's screen): where "Captions" leads.
-  await page.evaluate(() =>
-    window.__tc().register({
-      id: "captions",
-      mount(host) {
-        host.append(Object.assign(document.createElement("div"), { className: "fake-captions" }));
-        return () => {};
-      },
-    }),
-  );
   await openTextMode(page);
   await page.waitForFunction(() => {
     const tm = window.__tc();
@@ -281,7 +271,7 @@ beforeEach(() => {
 });
 
 describe("S2 Cuts", () => {
-  it("always opens on Manual: the options are off and next leads to Captions; a level changes the next button", async () => {
+  it("always opens on Manual: the options are off and next leads to the text (step 3); a level changes the next button", async () => {
     await toCuts();
     expect(await level("manual").getAttribute("aria-checked")).toBe("true");
     expect(await page.locator(".tc-options").getAttribute("class")).toContain("off");
@@ -473,10 +463,10 @@ describe("S2c Review", () => {
     await page.keyboard.press("Escape");
   });
 
-  it("“Cut nothing” goes to Captions and changes nothing", async () => {
+  it("“Cut nothing” goes to the text (step 3) and changes nothing", async () => {
     const before = JSON.stringify(await project());
     await page.locator("[data-act=journey-secondary]").click();
-    await waitScreen("captions");
+    await waitScreen("editor");
     expect(JSON.stringify(await project())).toBe(before);
   });
 
@@ -491,7 +481,7 @@ describe("S2c Review", () => {
     expect(await nextWhat()).toBe(tn("textCuts.applies", 5));
     const before = await project();
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("captions");
+    await waitScreen("editor");
     const after = await project();
     expect(() => parseProject(after)).not.toThrow();
     expect(after.clips.length).toBeGreaterThan(before.clips.length);
@@ -542,9 +532,9 @@ describe("S2b Finding cuts", () => {
     expect(await page.locator(".tc-finding .sv-mark.sv-wavy").count()).toBeGreaterThanOrEqual(3);
     await shot("s2b-finding");
 
-    // Go on without waiting: S3, with the job as a chip at the top.
+    // Go on without waiting: the text (step 3), with the job as a chip at the top.
     await page.locator("[data-act=find-skip]").click();
-    await waitScreen("captions");
+    await waitScreen("editor");
     const chip = page.locator('.ab-chip[data-job^="find-cuts"]');
     await chip.waitFor();
     await chip.locator("[data-act=job-open]").click();
@@ -625,15 +615,27 @@ describe("S2b Finding cuts", () => {
   it("Summary asks the summary job for the target and reviews its cuts", async () => {
     await boot();
     await toCuts();
-    await level("summary").click();
     const target = page.locator("[data-act=cut-target]");
+    const next = page.locator("[data-act=journey-next]");
+    await level("summary").click();
+    // The video is 0:24: the target starts shorter than it (half, in steps of 5 s).
+    expect(await target.inputValue()).toBe("10 s");
+    expect(await next.isDisabled()).toBe(false);
+    // A target as long as the video cuts nothing: next is off, with its reason.
     await target.fill("30");
     await target.dispatchEvent("change");
     expect(await target.inputValue()).toBe("30 s");
-    await page.locator("[data-act=journey-next]").click();
+    await expect.poll(() => next.isDisabled()).toBe(true);
+    expect(await next.getAttribute("data-tip")).toBe(t("textCuts.targetTooLong", { length: "0:24" }));
+    expect(mock.summary).toEqual([]);
+    await target.fill("15");
+    await target.dispatchEvent("change");
+    expect(await target.inputValue()).toBe("15 s");
+    await expect.poll(() => next.isDisabled()).toBe(false);
+    await next.click();
     await waitScreen("finding");
     await expect.poll(() => mock.summary.length, { timeout: 10_000 }).toBe(1);
-    expect(mock.summary[0].targetSeconds).toBe(30);
+    expect(mock.summary[0].targetSeconds).toBe(15);
     expect(mock.analyze).toEqual([]);
     expect(await page.locator(".tc-finding .ab-stage[data-stage=fora]").getAttribute("data-state")).toBe("running");
     const i = await page.evaluate(() => window.__tc().doc().tokens.findIndex((k) => k.text === "Tchau."));
@@ -649,40 +651,16 @@ describe("S2b Finding cuts", () => {
   });
 });
 
-describe("Automatic and the P0 case", () => {
-  it("Automatic: next applies the cuts and creates the captions in one edit, then the editor", async () => {
-    await boot();
-    await page.evaluate(() => (window.__tc().journey.mode = "auto"));
-    await toCuts();
-    await level("light").click();
-    await page.locator("[data-act=journey-next]").click();
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
-    expect(await nextStep()).toBe(t("textCuts.editor"));
-    expect(await nextWhat()).toBe(tn("textCuts.appliesAuto", 3));
-    const before = await project();
-    expect(before.subtitles?.items ?? []).toEqual([]);
-    await page.locator("[data-act=journey-next]").click();
-    await waitScreen("editor");
-    const after = await project();
-    expect(() => parseProject(after)).not.toThrow();
-    expect(after.subtitles.items.length).toBeGreaterThan(0);
-    expect(after.subtitles.items.every((it) => !it.clip || after.clips.some((c) => c.id === it.clip))).toBe(true);
-    expect(after.subtitles.items.some((it) => it.clip)).toBe(true);
-    expect(after.subtitles.items.map((it) => it.text).join(" ")).not.toContain("é...");
-    const added = await page.evaluate(() => window.__tc().journey.added);
-    expect(added.cuts).toBe(3);
-    expect(added.captions).toBeGreaterThan(0);
-    // One undo removes both.
-    await page.evaluate(() => window.chrisCut.store.undo());
-    expect(content(await project())).toBe(content(before));
-    await page.evaluate(() => window.chrisCut.store.redo());
-    expect(content(await project())).toBe(content(after));
-    await page.evaluate(() => window.chrisCut.store.flush());
-  });
-
+describe("The P0 case", () => {
   it("applying a review whose first cut is the first sentence of a clip at 0 with captions works", async () => {
     await boot();
+    // Captions first (step 4 creates them, then the final review).
+    await page.evaluate(() => window.__tc().go("captions"));
+    await waitScreen("captions");
+    await page.locator("[data-act=cap-preset]").first().waitFor();
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("editor");
+    await expect.poll(async () => (await project()).subtitles.items.length).toBeGreaterThan(0);
     await toCuts();
     await level("standard").click();
     await page.locator("[data-act=journey-next]").click();
@@ -694,7 +672,7 @@ describe("Automatic and the P0 case", () => {
     const before = await project();
     expect(before.subtitles.items.length).toBeGreaterThan(0);
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("captions");
+    await waitScreen("editor");
     expect(await page.getByText(t("script.editFailed")).count()).toBe(0);
     const after = await project();
     expect(after).not.toEqual(before);
@@ -713,7 +691,7 @@ describe("Automatic and the P0 case", () => {
   });
 });
 
-describe("Opened alone (More actions), the badge and Automatic end to end", () => {
+describe("Opened alone (More actions) and the badge", () => {
   const steps = () => page.locator(".tm-steps").count();
   const backLabel = () => page.locator("[data-act=journey-back]").textContent();
 
@@ -796,7 +774,7 @@ describe("Opened alone (More actions), the badge and Automatic end to end", () =
     await waitScreen("editor");
     const after = await project();
     expect(after.clips.length).toBeGreaterThan(before.clips.length);
-    // No captions: alone is not Automatic.
+    // Cuts only: no captions.
     expect(after.subtitles.items).toEqual([]);
     await page.evaluate(() => window.chrisCut.store.undo());
     expect(content(await project())).toBe(content(before));
@@ -833,90 +811,7 @@ describe("Opened alone (More actions), the badge and Automatic end to end", () =
     mock.jobs = [];
   });
 
-  it("Automatic end to end: S0 → S0b → S2c opens by itself → next → the editor with cuts and captions in one undo", async () => {
-    await boot();
-    await page.evaluate(() => window.__tc().go("start"));
-    await waitScreen("start");
-    expect(await page.locator("[data-act=start-auto]").isDisabled()).toBe(false);
-    const before = await project();
-    expect(before.subtitles.items).toEqual([]);
-    await page.locator("[data-act=start-auto]").click();
-    // Both files are transcribed and analysed: the review opens by itself.
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
-    expect(await nextStep()).toBe(t("textCuts.editor"));
-    await page.locator("[data-act=journey-next]").click();
-    await waitScreen("editor");
-    const after = await project();
-    expect(() => parseProject(after)).not.toThrow();
-    expect(after.clips.length).toBeGreaterThan(before.clips.length);
-    expect(after.subtitles.items.length).toBeGreaterThan(0);
-    await page.evaluate(() => window.chrisCut.store.undo());
-    expect(content(await project())).toBe(content(before));
-    await page.evaluate(() => window.chrisCut.store.flush());
-  });
-
-  it("Automatic “Cut nothing”: the captions only, in one undo, then the editor (9.3 X7)", async () => {
-    await boot();
-    await page.evaluate(() => window.__tc().go("start"));
-    await waitScreen("start");
-    await page.locator("[data-act=start-auto]").click();
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
-    const before = await project();
-    await page.locator("[data-act=journey-secondary]").click();
-    await waitScreen("editor");
-    const after = await project();
-    expect(JSON.stringify(after.clips)).toBe(JSON.stringify(before.clips));
-    expect(after.subtitles.items.length).toBeGreaterThan(0);
-    expect(after.subtitles.items.map((it) => it.text).join(" ")).toContain("é...");
-    // What was not applied waits in the editor's Suggestions, switched off.
-    const review = await page.evaluate(() => window.__tc().journey.review ?? []);
-    expect(review.length).toBeGreaterThan(0);
-    expect(review.every((c) => !c.enabled)).toBe(true);
-    await page.evaluate(() => window.chrisCut.store.undo());
-    expect(content(await project())).toBe(content(before));
-    await page.evaluate(() => window.chrisCut.store.flush());
-  });
-
-  it("Automatic: an AI pass that fails shows its reason and Try again in the busy card; the review does not open by itself", async () => {
-    mock.bundles.set("outra", { ...OUTRA, analysis: null });
-    mock.jobs = [];
-    await boot();
-    await page.evaluate(() => window.__tc().go("start"));
-    await waitScreen("start");
-    await page.locator("[data-act=start-auto]").click();
-    await waitScreen("auto");
-    // outra is transcribed but has no analysis: only its AI pass runs.
-    await expect.poll(() => mock.starts).toEqual(["outra"]);
-    // It fails: the server keeps the transcript and ends the job as done, with the reason.
-    mock.jobs = [];
-    await emit({ type: "job", job: { ...runningJob("outra"), status: "done", progress: 1, result: { assetId: "outra", analysis: false, analysisError: "ECONNREFUSED: no connection to the AI (fake)" } } });
-    const failed = page.locator(".tsa-auto .ab-card.failed");
-    await failed.waitFor();
-    expect(await failed.textContent()).toContain(t("textCuts.failed", { reason: t("textCuts.noConnection") }));
-    expect(await failed.locator("[data-act=busy-retry]").count()).toBe(1);
-    expect(await failed.locator("[data-act=auto-steps]").count()).toBe(1);
-    // Well past the grace of a pass that ended: still here, and the next button is not loading.
-    await page.waitForTimeout(2500);
-    expect(await screen()).toBe("auto");
-    expect(await page.locator("[data-act=journey-next].busy").count()).toBe(0);
-    // Try again runs the pass again; once it answers, the review opens by itself.
-    await failed.locator("[data-act=busy-retry]").click();
-    await expect.poll(() => mock.starts).toEqual(["outra", "outra"]);
-    expect(await page.locator(".tsa-auto .ab-card.failed").count()).toBe(0);
-    mock.jobs = [];
-    mock.bundles.set("outra", OUTRA);
-    await emit({ type: "job", job: { ...runningJob("outra"), status: "done", progress: 1, result: { assetId: "outra", analysis: true } } });
-    await emit({ type: "transcript", assetId: "outra" });
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
-    expect(await struck()).toContain("outra:a1");
-    mock.bundles.clear();
-    mock.jobs = [];
-  });
-
-  it("no page errors (alone and Automatic)", () => {
+  it("no page errors (alone)", () => {
     expect(errors).toEqual([]);
   });
 });

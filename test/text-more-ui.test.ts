@@ -178,10 +178,11 @@ describe("More actions (E3)", () => {
     await openMore();
     await page.locator('.tmo-item[data-act="more-keywords"]').click();
     expect(await page.evaluate(() => window.__tmm().screen)).toBe("editor");
-    expect(await page.locator('[data-act="tab-captions"]').getAttribute("aria-pressed")).toBe("true");
+    // The Captions tab is step 5 (the final review); step 3 is the text again.
+    await expect.poll(() => page.locator(".tm-step.current").getAttribute("data-step")).toBe("5");
     expect(await page.locator(".tmo").isVisible()).toBe(false);
-    await page.locator('[data-act="tab-cut"]').click();
-    expect(await page.locator(".script-body").isVisible()).toBe(true);
+    await page.locator("[data-act=journey-step][data-step='3']").click();
+    await expect.poll(() => page.locator(".script-body").isVisible()).toBe(true);
   });
 
   it("Hide the cuts zooms the cuts made by text in one edit, and takes it away again", async () => {

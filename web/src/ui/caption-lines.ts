@@ -14,7 +14,7 @@ import { frameSize } from "../../../src/schema/project.js";
 import { captionMaxChars, captionShowTime } from "../../../src/core/captions.js";
 import { applyCaptionTranslation } from "../../../src/core/caption-translate.js";
 import { lengthOf, nextId, type Sources } from "../../../src/core/edit.js";
-import { captionsFromScript, correctWords, setCaptionBreak, type ScriptDoc, type ScriptToken } from "../../../src/core/script.js";
+import { captionsFromScript, correctWords, setCaptionBreak, type ScriptDoc, type ScriptSources, type ScriptToken } from "../../../src/core/script.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import { fmtNumber, getLocale, t } from "../../../src/i18n/index.js";
 import { api, textAiFailure } from "../api.js";
@@ -803,6 +803,83 @@ function languageName(code: string): string {
   }
 }
 
+/** The language spoken in the transcripts ("pt", "en"…; "" when unknown). */
+export function spokenLanguage(scripts: ScriptSources): string {
+  for (const s of scripts.values()) if (s.transcript.language) return s.transcript.language.split("-")[0].toLowerCase();
+  return "";
+}
+
+/** The label of a "Translate to" button: the language chosen, or "Translate". */
+export function translateLabel(language: string | undefined): string {
+  return language ? t("textCaptions.translatedTo", { language: languageName(language) }) : t("textCaptions.translate");
+}
+
+/**
+ * The "Translate" menu under `anchor` (the Captions tab, Sources, the Text step): the
+ * language spoken first ("Original"), then the others; `pick` gets the code ("" = original).
+ */
+export function openTranslateMenu(anchor: HTMLElement, o: { spoken: string; current: string; pick(code: string): void }): void {
+  const item = (code: string, label: string) => {
+    const on = code === o.current;
+    const b = h(
+      "button",
+      { type: "button", class: `ctx-item capl-lang${on ? " on" : ""}`, role: "menuitemradio", "aria-checked": String(on), "data-act": "capl-lang", "data-lang": code },
+      on ? inlineIcon("check", 14) : h("span", { class: "ii" }),
+      h("span", { class: "ctx-label" }, label),
+    );
+    b.onclick = () => {
+      close();
+      if (code !== o.current) o.pick(code);
+    };
+    return b;
+  };
+  const original = item("", o.spoken ? t("textCaptions.original", { language: languageName(o.spoken) }) : t("textCaptions.originalPlain"));
+  const others = CAPTION_LANGUAGES.filter((c) => c.split("-")[0] !== o.spoken).map((c) => item(c, languageName(c)));
+  const close = popover(anchor, [h("div", { class: "capl-pop-head" }, t("textCaptions.languages")), original, ...others]);
+}
+
+/**
+ * The captions in `language` ("" = as spoken), from Sources or the Text step. Without
+ * captions it is only remembered (`subtitles.language`, one undo step): the captions made
+ * later (the Captions step, the Captions tab) are translated. With captions they are
+ * translated now, from the text as spoken; `header` shows the progress and Cancel.
+ */
+export function setCaptionsLanguage(o: {
+  ctx: Pick<TextCtx, "onEvent" | "doc">;
+  store: EditorStore;
+  language: string;
+  header: HTMLElement;
+  onEnd?(): void;
+}): { cancel(): void } | null {
+  const p = o.store.project;
+  if ((p.subtitles.language ?? "") === o.language) return null;
+  if (!p.subtitles.items.length) {
+    const next = structuredClone(p);
+    if (o.language) next.subtitles.language = o.language;
+    else delete next.subtitles.language;
+    o.store.apply(next);
+    o.onEnd?.();
+    return null;
+  }
+  const base = () => originalCaptions(o.store.project, mediaSources(o.store), o.ctx.doc());
+  if (!o.language) {
+    const next = base();
+    if (next !== p) o.store.apply(next);
+    o.onEnd?.();
+    return null;
+  }
+  return runTranslate({
+    ctx: o.ctx,
+    store: o.store,
+    language: o.language,
+    base,
+    // No list on these screens: the rows only count the progress of the header.
+    rows: p.subtitles.items.map(() => h("div")),
+    header: o.header,
+    onEnd: () => o.onEnd?.(),
+  });
+}
+
 // ------------------------------------------------------------------ E2: the Captions tab
 
 interface Original {
@@ -1356,34 +1433,10 @@ export class CaptionLines {
 
   // ---------------------------------------------------------------- translate (subtitles.language)
 
-  /** The language spoken in the transcripts ("pt", "en"…; "" when unknown). */
-  private spokenLanguage(): string {
-    for (const s of this.env.scripts().values()) if (s.transcript.language) return s.transcript.language.split("-")[0].toLowerCase();
-    return "";
-  }
-
   /** "Translate": the captions' language (the original, or one to translate them into). */
   private translateMenu(): void {
     if (this.tr || this.kw) return;
-    const spoken = this.spokenLanguage();
-    const cur = this.project.subtitles.language ?? "";
-    const item = (code: string, label: string) => {
-      const on = code === cur;
-      const b = h(
-        "button",
-        { type: "button", class: `ctx-item capl-lang${on ? " on" : ""}`, role: "menuitemradio", "aria-checked": String(on), "data-act": "capl-lang", "data-lang": code },
-        on ? inlineIcon("check", 14) : h("span", { class: "ii" }),
-        h("span", { class: "ctx-label" }, label),
-      );
-      b.onclick = () => {
-        close();
-        if (code !== cur) this.translateTo(code);
-      };
-      return b;
-    };
-    const original = item("", spoken ? t("textCaptions.original", { language: languageName(spoken) }) : t("textCaptions.originalPlain"));
-    const others = CAPTION_LANGUAGES.filter((c) => c.split("-")[0] !== spoken).map((c) => item(c, languageName(c)));
-    const close = popover(this.trBtn, [h("div", { class: "capl-pop-head" }, t("textCaptions.languages")), original, ...others]);
+    openTranslateMenu(this.trBtn, { spoken: spokenLanguage(this.env.scripts()), current: this.project.subtitles.language ?? "", pick: (code) => this.translateTo(code) });
   }
 
   /**

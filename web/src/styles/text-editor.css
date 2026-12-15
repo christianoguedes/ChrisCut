@@ -200,3 +200,9 @@
 .tmo-back .ii, .tmo-finish .ii { display: inline-flex; }
 .tmo-finish { background: var(--audio); border-color: var(--audio); color: var(--text); }
 .tmo[hidden] { display: none; }
+
+/* "Translate" of the Text step: on while the captions have another language; the line of a translation running. */
+.te-btn[data-act="text-translate"].on { border-color: var(--accent-line); }
+.te-btn[data-act="text-translate"].on .ii { color: var(--accent); }
+.te-tr-busy[hidden] { display: none; }
+.te-tr-busy { padding: 8px 24px 0; }

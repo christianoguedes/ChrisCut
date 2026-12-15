@@ -22,7 +22,7 @@ import { player } from "../player.js";
 import { ScriptView, type ScriptMark } from "../script-view.js";
 import { chooseEngine, preferredEngine } from "../transcribe-engine.js";
 import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
-import { applyDraft, assetDuration, assetName, assetUrl, cancelTranscription, ensureDraft, loadJobs, noteEvent, startTranscriptions, transcribedSet, transcribeLanguage, watchDoc } from "./sources.js";
+import { applyDraft, assetDuration, assetName, assetUrl, cancelTranscription, ensureDraft, loadJobs, noteEvent, startTranscriptions, transcribedSet, watchDoc } from "./sources.js";
 import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 import { fileState } from "./transcribing.js";
 
@@ -350,7 +350,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
       engine = await chooseEngine(at, engines, { message: ctx.message, onSettingsClosed: () => !destroyed && void begin(true) });
       if (!engine || destroyed) return;
     }
-    await startTranscriptions([assetId], { engine: engine ?? undefined, language: transcribeLanguage() || undefined });
+    await startTranscriptions([assetId], { engine: engine ?? undefined });
     if (!destroyed) void showTranscribing();
   }
 

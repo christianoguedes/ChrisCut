@@ -11,41 +11,10 @@
   font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer;
 }
 .tsa-btn:hover:not(:disabled) { border-color: #47505c; }
-.tsa-btn:focus-visible, .tsa-card:focus-visible, .tsa-chip:focus-visible, .tsa-drag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tsa-btn:focus-visible, .tsa-drag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tsa .ii { display: inline-flex; }
 .tsa-bar { flex: 1 1 140px; height: 6px; border-radius: 3px; background: var(--panel-3); overflow: hidden; }
 .tsa-bar-fill { display: block; height: 100%; background: color-mix(in srgb, var(--accent) 75%, white); transition: width .3s; }
-
-/* ---- S0 Start */
-.tsa-start { align-items: center; justify-content: center; padding: 32px 24px; }
-.tsa-start-in { display: flex; flex-direction: column; align-items: center; gap: 24px; width: 100%; max-width: 720px; }
-.tsa-start-head { text-align: center; }
-.tsa-start-head p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
-.tsa-cards { display: flex; gap: 20px; width: 100%; }
-.tsa-card-wrap { flex: 1 1 280px; min-width: 0; display: flex; }
-.tsa-card {
-  flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 12px; text-align: left;
-  background: var(--panel-2); border: 2px solid var(--line); color: var(--text); cursor: pointer; font: inherit;
-}
-.tsa-card:hover:not(:disabled) { border-color: #47505c; }
-.tsa-card.on { border-color: color-mix(in srgb, var(--accent) 70%, white); }
-.tsa-card:disabled { opacity: .45; cursor: default; }
-.tsa-card-pic { display: flex; align-items: center; justify-content: center; gap: 10px; height: 110px; border-radius: 8px; background: var(--bg); }
-.tsa-pic-auto { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
-.tsa-pic-auto .ii:nth-child(2) { color: color-mix(in srgb, var(--accent) 70%, white); }
-.tsa-pic-steps { display: inline-flex; gap: 12px; }
-.tsa-circle { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 17px; background: var(--panel-3); font-weight: 700; }
-.tsa-card-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
-.tsa-card-title .ii { margin-left: auto; color: color-mix(in srgb, var(--accent) 70%, white); }
-.tsa-card-desc { font-size: 12px; line-height: 1.4; color: var(--muted); }
-.tsa-uses { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.tsa-uses-title { font-size: 12px; color: var(--muted); }
-.tsa-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-.tsa-chip {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 12px; border-radius: 16px; font-size: 12px;
-  border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font-family: inherit;
-}
-.tsa-chip:hover { border-color: #47505c; }
 
 /* ---- S1 Sources */
 .tsa-list { display: flex; flex-direction: column; gap: 6px; }
@@ -97,25 +66,15 @@
 .tsa-circle-sm { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--muted); box-sizing: border-box; }
 .tsa-trn-text { padding: 16px 20px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
 
-/* ---- S0b Automatic working */
-.tsa-auto { max-width: 780px; width: 100%; margin: 0 auto; }
-.tsa-stages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.tsa-stage { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 10px; background: var(--panel-2); border: 2px solid var(--line); min-width: 0; }
-.tsa-stage.running { border-color: color-mix(in srgb, var(--accent) 70%, white); }
-.tsa-stage-head { display: flex; align-items: center; gap: 10px; }
-.tsa-stage-title { font-size: 15px; font-weight: 700; }
-.tsa-stage.waiting .tsa-stage-title { color: var(--muted); }
-.tsa-stage-mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 15px; flex: none; }
-.tsa-stage-mark.done { background: var(--audio); color: #fff; }
-.tsa-stage-mark.wait { background: var(--panel-3); color: var(--muted); font-weight: 700; font-size: 13px; }
-.tsa-stage-detail { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tsa-stage .tsa-bar { flex: none; width: 100%; }
-.tsa-read-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.tsa-read-line:empty { display: none; }
-
 /* The hidden attribute wins over the display rules of these screens (the find field, a button turned into its busy pill). */
 .tsa [hidden] { display: none; }
 /* S1c: transcribed, but its AI pass failed (pattern 6) */
 .tsa-trn-row.pass-failed { background: color-mix(in srgb, var(--danger) 12%, var(--panel-2)); border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); }
 .tsa-trn-row.pass-failed .tsa-trn-mark { color: var(--danger); }
 .tsa-trn-row.pass-failed .tsa-trn-state { flex: 1; width: auto; color: var(--text); }
+
+/* "Translate to" (Sources): on while the captions have another language; the line of a translation running. */
+.tsa-btn.on { border-color: var(--accent-line); color: var(--text); }
+.tsa-btn.on .ii { color: var(--accent); }
+.tsa-tr-busy[hidden] { display: none; }
+.tsa-tr-busy { margin: -6px 0 12px; }

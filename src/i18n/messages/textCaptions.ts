@@ -19,7 +19,6 @@ export default {
   "textCaptions.editor": { en: "Editor", pt: "Editor", es: "Editor", zh: "编辑器" },
   "textCaptions.creates": { en: "creates the captions", pt: "cria as legendas", es: "crea los subtítulos", zh: "创建字幕" },
   "textCaptions.noCaptions": { en: "no captions", pt: "sem legendas", es: "sin subtítulos", zh: "不加字幕" },
-  "textCaptions.createAndFinish": { en: "Create captions and go to the timeline", pt: "Criar legendas e ir para a timeline", es: "Crear subtítulos e ir a la línea de tiempo", zh: "创建字幕并前往时间线" },
   "textCaptions.chipReels": { en: "Suggest a style for Reels", pt: "Sugira um estilo para Reels", es: "Sugiere un estilo para Reels", zh: "推荐一个适合 Reels 的样式" },
   "textCaptions.chipReelsPrompt": {
     en: "Suggest a caption style for Reels for this video (font, colours, lines and animation) and show it to me before changing anything.",
@@ -63,6 +62,9 @@ export default {
     es: "La IA deja solo las palabras que cuentan la historia, una a la vez (un deshacer)",
     zh: "AI 只保留承载内容的词，一次一个（可一次撤销）",
   },
+  "textCaptions.translateTo": { en: "Translate to…", pt: "Traduzir para…", es: "Traducir a…", zh: "翻译为…" },
+  "textCaptions.translatedTo": { en: "Translated: {language}", pt: "Traduzido: {language}", es: "Traducido: {language}", zh: "已翻译：{language}" },
+  "textCaptions.translateStepTip": { en: "The captions in another language: they are translated by the AI, the key words too. The cuts follow the speech.", pt: "As legendas em outro idioma: a IA traduz, palavras em destaque também. Os cortes seguem a fala.", es: "Los subtítulos en otro idioma: la IA los traduce, también las palabras clave. Los cortes siguen el habla.", zh: "将字幕换成另一种语言：由 AI 翻译，关键词也会翻译。剪切仍按原话进行。" },
   "textCaptions.translate": { en: "Translate", pt: "Traduzir", es: "Traducir", zh: "翻译" },
   "textCaptions.translateTip": {
     en: "Puts every caption in another language (one undo); fix any line here afterwards",

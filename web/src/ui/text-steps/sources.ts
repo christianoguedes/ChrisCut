@@ -18,12 +18,12 @@ import { getLocale, t, tn } from "../../../../src/i18n/index.js";
 import { api } from "../../api.js";
 import { h } from "../dom.js";
 import { iconButton, inlineIcon } from "../icons.js";
-import { openMenu } from "../menu.js";
 import { pickFiles } from "../filebrowser.js";
 import { player } from "../player.js";
 import { fmtClock } from "../script-view.js";
 import { engineChooser, openTranscriptionSettings, preferredEngine, rememberEngine } from "../transcribe-engine.js";
-import { registerTextScreen, setTextPrefs, textPrefs, type TextCtx, type TextScreenModule } from "../text-mode.js";
+import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
+import { openTranslateMenu, setCaptionsLanguage, spokenLanguage, translateLabel } from "../caption-lines.js";
 import type { JourneyState } from "../../../../src/core/text-journey.js";
 import { aloneBack, aloneOf, aloneParams, toEditor } from "./alone.js";
 
@@ -72,30 +72,6 @@ export function speechSeconds(p: Project, media: TextCtx["store"]["media"], only
     sum += lengthOf(c, media ?? {}, p.assets);
   }
   return sum;
-}
-
-/** The transcription language chosen in S1 ("" = automatic), remembered in the Text preferences. */
-export function transcribeLanguage(): string {
-  return textPrefs().language ?? "";
-}
-function setTranscribeLanguage(lang: string): void {
-  setTextPrefs({ language: lang });
-}
-
-/**
- * The languages offered by the Language menu: the common ones both engines
- * (ElevenLabs Scribe, Whisper) transcribe. Their names come from the browser
- * (`Intl.DisplayNames`) in the interface language.
- */
-const LANGUAGES = ["pt", "en", "es", "fr", "de", "it", "nl", "pl", "ru", "uk", "tr", "ar", "hi", "ja", "ko", "zh", "id", "vi", "sv", "da", "no", "fi", "cs", "el", "he", "ro", "hu"];
-export function languageName(code: string): string {
-  if (!code) return t("textStart.languageAuto");
-  try {
-    const n = new Intl.DisplayNames([getLocale()], { type: "language" }).of(code);
-    return n ? n.charAt(0).toLocaleUpperCase(getLocale()) + n.slice(1) : code;
-  } catch {
-    return code;
-  }
 }
 
 /** Every transcribe job this journey knows of, by asset (kept across screens: the job events go to the screen on show). */
@@ -296,25 +272,34 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   ctx.setStep(alone ? null : 1);
   ctx.timeline.setRows(["clips", "speech"]);
 
-  // Header: title and line, Language and Add files.
-  const langBtn = h("button", { type: "button", class: "tsa-btn", "data-act": "src-language" }, inlineIcon("globe", 15), h("span", {}));
-  const paintLang = () => (langBtn.querySelector("span:last-child")!.textContent = t("textStart.language", { name: languageName(transcribeLanguage()) }));
-  langBtn.onclick = () => {
-    const r = langBtn.getBoundingClientRect();
-    const cur = transcribeLanguage();
-    openMenu(r.left, r.bottom + 4, [
-      { label: t("textStart.languageAutoItem"), icon: cur === "" ? "check" : undefined, run: () => (setTranscribeLanguage(""), paintLang()) },
-      "-",
-      ...LANGUAGES.map((code) => ({ label: languageName(code), icon: cur === code ? "check" : undefined, run: () => (setTranscribeLanguage(code), paintLang()) })),
-    ]);
+  // Header: title and line, Translate to and Add files. The language spoken is detected by the
+  // transcription; "Translate to" chooses the captions' language (the AI translates them).
+  const trHead = h("div", { class: "tsa-tr-busy", hidden: true });
+  let trRun: { cancel(): void } | null = null;
+  const trBtn = h("button", { type: "button", class: "tsa-btn", "data-act": "src-translate", "data-tip": t("textCaptions.translateStepTip") }, inlineIcon("globe", 15), h("span", {}));
+  const paintTr = () => {
+    const lang = ctx.store.project?.subtitles.language;
+    trBtn.querySelector("span:last-child")!.textContent = lang ? translateLabel(lang) : t("textCaptions.translateTo");
+    trBtn.classList.toggle("on", !!lang);
+    trBtn.disabled = !!trRun;
   };
-  paintLang();
+  trBtn.onclick = () =>
+    openTranslateMenu(trBtn, {
+      spoken: spokenLanguage(ctx.scripts()),
+      current: ctx.store.project?.subtitles.language ?? "",
+      pick: (code) => {
+        trRun = setCaptionsLanguage({ ctx, store: ctx.store, language: code, header: trHead, onEnd: () => ((trRun = null), paintTr()) });
+        paintTr();
+      },
+    });
+  paintTr();
   const addBtn = h("button", { type: "button", class: "tsa-btn", "data-act": "src-add" }, inlineIcon("plus", 15), h("span", {}, t("textStart.add")));
   addBtn.onclick = () => void addFiles();
   const list = h("div", { class: "tsa-list", role: "list" });
   const engineHost = h("div", { class: "tsa-engines" });
   root.append(
-    h("div", { class: "tsa-head" }, h("div", { class: "tsa-titles" }, h("h1", {}, t("textStart.srcTitle")), h("p", {}, t("textStart.srcSub"))), langBtn, addBtn),
+    h("div", { class: "tsa-head" }, h("div", { class: "tsa-titles" }, h("h1", {}, t("textStart.srcTitle")), h("p", {}, t("textStart.srcSub"))), trBtn, addBtn),
+    trHead,
     list,
     h("h2", { class: "tsa-h2" }, t("textStart.howTranscribe")),
     engineHost,
@@ -472,7 +457,8 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     const need = toTranscribe(ctx, rs);
     const secs = need.reduce((a, r) => a + r.duration, 0);
     ctx.setFooter({
-      back: alone ? aloneBack(ctx, alone) : { label: t("textShell.back"), onClick: () => ctx.go("start") },
+      // The first step: nothing before it (the journey has no Start screen).
+      back: alone ? aloneBack(ctx, alone) : undefined,
       next: {
         step: need.length ? t("textStart.nextTranscription") : alone ? t("textStart.nextEditor") : t("textStart.nextCuts"),
         what: need.length ? tn("textStart.transcribesN", need.length, { time: mss(secs) }) : t("textStart.nothingToTranscribe"),
@@ -605,7 +591,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     if (engine) rememberEngine(engine);
     const ids = need.map((r) => r.assetId);
     if (!ids.length) return alone ? toEditor(ctx, alone) : ctx.go("cuts");
-    await startTranscriptions(ids, { engine: engine ?? undefined, language: transcribeLanguage() || undefined });
+    await startTranscriptions(ids, { engine: engine ?? undefined });
     ctx.go("transcribing", alone ? aloneParams(alone, { assetIds: ids }) : { assetIds: ids });
   }
 
@@ -614,6 +600,9 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     if (r === "project" || r === "media") paint();
   });
   ctx.onEvent((e) => {
+    // The jobs next starts: a pass that ends at once sends its end before the answer to its start,
+    // while this screen still waits for that answer (the job list must keep the end).
+    noteEvent(e);
     if (e.type === "transcript" && !e.partial) setTimeout(paint, 300);
   });
   const offDoc = watchDoc(ctx, () => paint());

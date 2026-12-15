@@ -37,8 +37,6 @@ import { KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleS
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t } from "../../src/i18n/index.js";
 // The screens of Text mode register themselves (web/src/ui/text-mode.ts).
-import "./ui/text-steps/start.js";
-import "./ui/text-steps/auto.js";
 import "./ui/text-steps/sources.js";
 import "./ui/text-steps/passages.js";
 import "./ui/text-steps/transcribing.js";
