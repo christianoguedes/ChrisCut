@@ -154,7 +154,7 @@ beforeAll(async () => {
     window.__tmc = () => (window.chrisCut as unknown as { textMode: TextModeHook }).textMode;
   });
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   await page.waitForFunction(() => document.getElementById("save")!.classList.contains("saved"), null, { timeout: 60_000 });
   await openTextMode(page);
   // Both files' transcripts are loaded by the shell.

@@ -39,6 +39,10 @@ export default defineConfig({
     // UI tests drive a real Chrome: on a loaded CI machine one may miss a
     // timing once. Retry there only (a real bug fails both times).
     retry: process.env.CI ? 1 : 0,
+    // expect.poll waits for what the page or the server does next. Its own default (1 s) is
+    // missed by a machine busy with the test files running beside it; a poll that passes
+    // returns as soon as it does, so only one that would fail waits the whole time.
+    expect: { poll: { timeout: 15_000, interval: 50 } },
     globalSetup: ["test/global-setup.ts"],
     setupFiles: ["test/setup-env.ts"],
     // Agent worktrees (.claude/worktrees) hold copies of the test files.

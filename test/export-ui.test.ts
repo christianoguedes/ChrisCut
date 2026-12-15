@@ -33,7 +33,7 @@ beforeAll(async () => {
   browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
   page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
 });
 
 afterAll(async () => {

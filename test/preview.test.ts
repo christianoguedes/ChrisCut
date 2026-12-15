@@ -44,7 +44,7 @@ beforeAll(async () => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
 });
 
 afterAll(async () => {
@@ -186,7 +186,7 @@ describe("preview matches the render: animation variables per clip", () => {
     vpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     vpage.on("pageerror", (e) => verrors.push(e.message));
     await vpage.goto(vsrv.url);
-    await vpage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await vpage.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 240_000);
 
   afterAll(async () => {
@@ -262,7 +262,7 @@ describe("preview matches the render: clip speed", () => {
     spage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     spage.on("pageerror", (e) => serrors.push(e.message));
     await spage.goto(ssrv.url);
-    await spage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await spage.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 240_000);
 
   afterAll(async () => {
@@ -345,7 +345,7 @@ describe("preview matches the render: a piece cut by text", () => {
     cpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     cpage.on("pageerror", (e) => cerrors.push(e.message));
     await cpage.goto(csrv.url);
-    await cpage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await cpage.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 240_000);
 
   afterAll(async () => {
@@ -416,7 +416,7 @@ describe("preview matches the render: animation at another speed", () => {
     apage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     apage.on("pageerror", (e) => aerrors.push(e.message));
     await apage.goto(asrv.url);
-    await apage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await apage.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 240_000);
 
   afterAll(async () => {
@@ -508,7 +508,7 @@ describe("preview matches the render: a camera that pans (auto reframe's keyfram
     rpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     rpage.on("pageerror", (e) => rerrors.push(e.message));
     await rpage.goto(rsrv.url);
-    await rpage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await rpage.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 240_000);
 
   afterAll(async () => {
@@ -595,7 +595,7 @@ describe("preview matches the render: a 29.97 fps video on a 30 fps timeline", (
     }
     fpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await fpage.goto(fsrv.url);
-    await fpage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await fpage.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 240_000);
 
   afterAll(async () => {
@@ -674,7 +674,7 @@ describe("preview matches the render: caption shadow color", () => {
     cpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     cpage.on("pageerror", (e) => cerrors.push(e.message));
     await cpage.goto(csrv.url);
-    await cpage.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await cpage.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 240_000);
 
   afterAll(async () => {

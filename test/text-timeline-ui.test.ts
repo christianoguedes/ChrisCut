@@ -68,7 +68,7 @@ async function openPage(url: string): Promise<Page> {
     window.__ttm = () => (window.chrisCut as unknown as { textMode: TextModeHook }).textMode;
   });
   await page.goto(url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   return page;
 }
 
@@ -231,7 +231,7 @@ describe("Text mode: the compact timeline", () => {
     // Play from here: the button plays and pauses; the playhead moves meanwhile.
     await page.locator("[data-act=tt-play]").click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.state().playing)).toBe(true);
-    await expect.poll(async () => (await frac(page, ".tt-head")).center, { timeout: 5000 }).toBeGreaterThan(0.25);
+    await expect.poll(async () => (await frac(page, ".tt-head")).center).toBeGreaterThan(0.25);
     await expect.poll(() => page.locator("[data-act=tt-play]").getAttribute("data-icon")).toBe("pause");
     await page.locator("[data-act=tt-play]").click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.state().playing)).toBe(false);

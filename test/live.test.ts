@@ -182,7 +182,7 @@ describe("live animations in the preview", () => {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 60_000);
 
   afterAll(async () => {
@@ -259,7 +259,7 @@ describe("live animations in the preview", () => {
       };
     });
     await p2.goto(srv.url);
-    await p2.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await p2.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await p2.evaluate(() => window.chrisCut.seek(2.0));
     await p2.evaluate(() => window.chrisCut.engine.ready());
     await expect.poll(async () => near(await previewPixel(p2, 250, 450), MAGENTA, 12), { timeout: 10_000 }).toBe(true);
@@ -276,7 +276,7 @@ describe("live animations in the preview", () => {
       delete (CanvasRenderingContext2D.prototype as unknown as Record<string, unknown>).drawElementImage;
     });
     await p2.goto(srv.url);
-    await p2.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await p2.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     expect(await p2.evaluate(() => window.chrisCut.engine.liveSupported)).toBe(false);
     await p2.evaluate(() => window.chrisCut.engine.seek(2.0));
     await p2.waitForTimeout(800);
@@ -303,7 +303,7 @@ describe("live animations in the preview", () => {
     // Still live meanwhile.
     expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
     // The mark next to "Saved" says what is being prepared.
-    await expect.poll(() => page.locator("#prep").isVisible(), { timeout: 5000 }).toBe(true);
+    await expect.poll(() => page.locator("#prep").isVisible()).toBe(true);
     expect(await page.locator("#prep").getAttribute("data-tip")).toContain("caixa");
     await expect.poll(async () => { const h = await hf(); return h.status === "error" ? `error: ${h.error}` : h.status; }, { timeout: 120000, interval: 500 }).toBe("ready");
     release();
@@ -361,13 +361,13 @@ describe("live animations in the preview", () => {
     // "Wait for the video" (slow computers): no live picture; the clip waits for its render.
     await page.evaluate(() => (window.chrisCut.engine.waitForVideo = true));
     await page.evaluate(() => window.chrisCut.seek(2.01));
-    await expect.poll(() => page.evaluate(() => window.chrisCut.engine.liveClips), { timeout: 5000 }).toEqual([]);
+    await expect.poll(() => page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([]);
     await page.evaluate(() => (window.chrisCut.engine.waitForVideo = false));
     await page.evaluate(() => window.chrisCut.seek(2.0));
     // Any file counts, not only the HTML.
     const k2 = st.key;
     await writeFile(path.join(dir, "animacoes", "caixa", "nota.txt"), "x");
-    await expect.poll(async () => (await hf()).key, { timeout: 3000 }).not.toBe(k2);
+    await expect.poll(async () => (await hf()).key, { timeout: 15_000 }).not.toBe(k2);
     release();
   });
 

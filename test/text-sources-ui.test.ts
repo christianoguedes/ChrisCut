@@ -157,7 +157,7 @@ beforeAll(async () => {
     return route.fallback();
   });
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   await page.waitForFunction(() => {
     const m = (window.chrisCut.store as unknown as { media?: Record<string, { duration?: number }> }).media ?? {};
     return ["fala", "outra", "extra", "mudo"].every((id) => (m[id]?.duration ?? 0) > 0);

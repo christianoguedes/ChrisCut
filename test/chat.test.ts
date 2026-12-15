@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
@@ -43,7 +43,7 @@ beforeAll(async () => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "1"));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
 });
 
 afterAll(async () => {
@@ -289,7 +289,16 @@ describe("chat in the editor", () => {
 
   it("an invalid edit comes back to the agent as an error and changes nothing", async () => {
     const before = await readFile(path.join(dir, "Exemplo.chris"), "utf8");
-    const errorsBefore = await page.locator(".msg.tool.error").count();
+    // Counted once the panel has drawn what came before (a busy page may draw an earlier error late).
+    await idle();
+    const toolErrors = page.locator(".msg.tool.error");
+    let errorsBefore = await toolErrors.count();
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(150);
+      const n = await toolErrors.count();
+      if (n === errorsBefore) break;
+      errorsBefore = n;
+    }
     agent.script.push([{ tools: [{ name: "patch_project", input: { ops: [{ op: "replace", path: "/clips/0/out", value: -3 }] } }] }, { text: "Ops, valor inválido." }]);
     await post("/api/chat", { text: "teste" });
     await idle();
@@ -434,8 +443,20 @@ describe("chat in the editor", () => {
     ];
     await writeFile(path.join(chats, "abc123-x.json"), JSON.stringify({ version: 2, id: "abc123-x", updated: 5, model: "sonnet", effort: "medium", items, sessionId: "old", agent: "claude" }));
     const index = path.join(path.dirname(process.env.CHRISCUT_SETTINGS!), "chat-projects.json");
-    const prev = JSON.parse(await readFile(index, "utf8")) as unknown[];
-    await writeFile(index, JSON.stringify([...prev, { dir: other, name: "Outro", updated: 5 }]));
+    // The last conversation may still be saving (the chat is no longer busy before its file and this
+    // index are written): the index is read once it stays the same, so the server does not write over the entry added here.
+    await idle();
+    const read = () => readFile(index, "utf8").catch(() => "");
+    let text = await read();
+    for (let i = 0; i < 50; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      const again = await read();
+      if (again === text && again) break;
+      text = again;
+    }
+    const prev = JSON.parse(text) as unknown[];
+    await writeFile(`${index}.test.tmp`, JSON.stringify([...prev, { dir: other, name: "Outro", updated: 5 }]));
+    await rename(`${index}.test.tmp`, index);
 
     expect(((await (await fetch(srv.url + "/api/chat/sessions")).json()) as ChatSessionInfo[]).some((s) => !s.project.here)).toBe(false);
     await page.click(".chat-history-btn");
@@ -474,7 +495,7 @@ describe("chat in the editor", () => {
     agent.script.push([{ text: "ok" }]);
     await post("/api/chat", { text: "oi" });
     await idle();
-    await expect.poll(async () => (await page.locator(".chat-model option").allTextContents()).join("|"), { timeout: 5000 }).not.toContain("Opus");
+    await expect.poll(async () => (await page.locator(".chat-model option").allTextContents()).join("|")).not.toContain("Opus");
     const opts = await page.locator(".chat-model option").allTextContents();
     expect(opts.some((o) => o.includes("Sonnet"))).toBe(true);
     expect(opts.some((o) => o.includes("Haiku"))).toBe(true);
@@ -502,7 +523,7 @@ describe("chat in the editor", () => {
     });
     try {
       await p2.goto(srv.url);
-      await p2.waitForFunction(() => window.chrisCut?.state().clips > 0);
+      await p2.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
       await expect.poll(() => !!held).toBe(true);
       agent.script.push([{ text: "primeira" }]);
       await post("/api/chat", { text: "enquanto carrega" });

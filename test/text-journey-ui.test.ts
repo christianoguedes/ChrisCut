@@ -157,7 +157,7 @@ async function openPage(url: string): Promise<void> {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => void d.accept());
   await page.goto(url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   // The light preview copies are ready, so nothing moves under the clicks.
   await page.waitForFunction(() => document.getElementById("prep")!.hidden, null, { timeout: 60_000 });
 }

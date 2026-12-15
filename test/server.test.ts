@@ -127,7 +127,7 @@ describe("project files (.chris and legacy project.json)", () => {
       const p = JSON.parse(await readFile(legacy, "utf8"));
       p.name = "Editado no disco";
       await writeFile(legacy, JSON.stringify(p, null, 2));
-      await expect.poll(() => msgs.some((m) => m.reason === "file-changed" && m.snapshot?.project.name === "Editado no disco"), { timeout: 5000 }).toBe(true);
+      await expect.poll(() => msgs.some((m) => m.reason === "file-changed" && m.snapshot?.project.name === "Editado no disco")).toBe(true);
     } finally {
       ws.close();
       // Back to the .chris project, by its folder.

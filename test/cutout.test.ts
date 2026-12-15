@@ -198,7 +198,7 @@ describe("remove background", () => {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "top" }));
     const insp = page.locator("#inspector");
     expect(await insp.locator('[data-act="cutout-toggle"]').isChecked()).toBe(true);

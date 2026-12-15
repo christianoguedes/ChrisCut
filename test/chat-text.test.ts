@@ -103,7 +103,7 @@ beforeAll(async () => {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "1"));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   // A stand-in for the Text screen's place for the assistant.
   await page.evaluate(() => {
     const host = document.createElement("div");

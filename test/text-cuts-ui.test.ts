@@ -195,7 +195,7 @@ const lengthAfter = async () => {
 /** Loads the page (a fresh journey), opens Text mode and waits for both transcripts. */
 async function boot(): Promise<void> {
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   // A stand-in for S3 (another package's screen): where "Captions" leads.
   await page.evaluate(() =>
     window.__tc().register({

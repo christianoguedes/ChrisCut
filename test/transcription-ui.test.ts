@@ -157,7 +157,7 @@ beforeAll(async () => {
   page.on("dialog", (d) => void d.accept());
   await mockRoutes(page);
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
 });
 
 afterAll(async () => {

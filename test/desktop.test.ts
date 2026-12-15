@@ -39,7 +39,14 @@ describe.skipIf(!canRun)("desktop app", () => {
     await w.waitForSelector("body.ob .ob-hero");
     expect(await w.textContent(".ob-body h1")).toContain(t("onboarding.h1b"));
     // Every step before the summary (one of them: Remotion animations).
-    for (let i = 0; i < 6; i++) await w.click("#next");
+    // Next until the summary, each click waiting for its step to show (a click on a busy machine may come
+    // before the window is ready for it: it is made again rather than counted).
+    const stepNow = () => w.evaluate(() => document.getElementById("body")?.dataset.step ?? "");
+    for (let i = 0; i < 20 && (await stepNow()) !== "pronto"; i++) {
+      const was = await stepNow();
+      await w.click("#next");
+      await w.waitForFunction((s) => (document.getElementById("body")?.dataset.step ?? "") !== s, was, { timeout: 5000 }).catch(() => {});
+    }
     await w.waitForSelector(".ob-summary");
     await w.click("#next");
     await w.waitForSelector("#new");

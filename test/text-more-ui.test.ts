@@ -111,7 +111,7 @@ beforeAll(async () => {
     if (localStorage.getItem("chrisCut.textPrefs") === null) localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ jumpZoom: false }));
   });
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   // The steps a More item opens are other packages' screens: stand-ins that record how they were opened.
   await page.evaluate(() => {
     window.__tmm = () => (window.chrisCut as unknown as { textMode: TextModeHook }).textMode;

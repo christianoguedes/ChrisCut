@@ -129,7 +129,7 @@ beforeAll(async () => {
     window.__tm = () => (window.chrisCut as unknown as { textMode: TextModeHook }).textMode;
   });
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   await page.evaluate(() => window.chrisCut.seek(1));
   // The light preview copies are ready (the top bar's "preparing" mark is gone), so the layout holds still.
   await page.waitForFunction(() => document.getElementById("prep")!.hidden && document.getElementById("save")!.classList.contains("saved"), null, { timeout: 60_000 });
@@ -210,7 +210,7 @@ describe("Text mode: the shell", () => {
     await page.mouse.move(700, 450);
     await expect.poll(layout).toEqual(before);
     // The same picture (the preview is fitted back to its place): no pixel off by more than anti-aliasing.
-    await expect.poll(async () => changedPixels(await page.screenshot(), shotBefore), { timeout: 5000 }).toBe(0);
+    await expect.poll(async () => changedPixels(await page.screenshot(), shotBefore)).toBe(0);
   });
 
   it("the three columns never wrap: side by side at 1360 and at 1100 px wide; nothing below them but the bottom rows", async () => {
@@ -426,7 +426,7 @@ describe("Text mode: the shell", () => {
     expect(JSON.parse((await page.evaluate(() => localStorage.getItem("chrisCut.textPrefs")))!).assistantOpen).toBe(false);
     // Remembered across a reload (and Text mode itself reopens: it is saved in the view).
     await page.reload();
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await openTextMode(page);
     expect(await visible(".tm-assist")).toBe(false);
     await toggle.click();
@@ -853,7 +853,7 @@ describe("Text mode from elsewhere: Open in Text and the desktop menu", () => {
     });
     try {
       await win.goto(srv.url);
-      await win.waitForFunction(() => window.chrisCut?.state().clips > 0);
+      await win.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
       const menu = (cmd: string) => win.evaluate((c) => (window as unknown as { __menu: (cmd: string) => void }).__menu(c), cmd);
       const textOpen = () => win.locator("#textMode").isVisible();
 

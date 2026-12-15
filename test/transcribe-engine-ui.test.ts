@@ -28,15 +28,19 @@ const MODEL = randomBytes(192 * 1024);
 /** A slow fake model server with Range requests (so the download can be watched and paused). */
 let modelSrv: http.Server;
 let modelUrl = "";
+/** While set, the server stops halfway through the file (the test pauses there however busy the machine is). */
+let holdHalf = false;
 function startModelServer(): Promise<void> {
   modelSrv = http.createServer((req, res) => {
     const m = /^bytes=(\d+)-$/.exec(req.headers.range ?? "");
-    const body = MODEL.subarray(m ? Number(m[1]) : 0);
+    const from = m ? Number(m[1]) : 0;
+    const body = MODEL.subarray(from);
     res.writeHead(m ? 206 : 200, { "content-length": String(body.length) });
     let at = 0;
     const tick = () => {
       if (res.destroyed) return;
       if (at >= body.length) return void res.end();
+      if (holdHalf && from + at >= MODEL.length / 2) return void setTimeout(tick, 30);
       res.write(body.subarray(at, at + 4096));
       at += 4096;
       setTimeout(tick, 30);
@@ -80,7 +84,7 @@ beforeAll(async () => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("dialog", (d) => void d.accept());
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
 });
 
 afterAll(async () => {
@@ -117,6 +121,7 @@ describe("local transcription engine (Whisper)", () => {
     expect(await download.textContent()).toBe("");
 
     // Download: a spinner with %, then pause; the part is kept.
+    holdHalf = true;
     await download.click();
     await expect.poll(() => state.getAttribute("data-state")).toBe("downloading");
     await expect.poll(async () => Number((await state.textContent())?.replace(/\D/g, "") || 0)).toBeGreaterThan(0);
@@ -129,6 +134,7 @@ describe("local transcription engine (Whisper)", () => {
     expect(await panel.locator('[data-act="whisper-download"]').getAttribute("data-tip")).toBe(t("whisper.resume"));
 
     // Resume to the end.
+    holdHalf = false;
     await panel.locator('[data-act="whisper-download"]').click();
     await expect.poll(() => state.getAttribute("data-state"), { timeout: 20_000 }).toBe("installed");
     expect(await panel.locator(".state-badge.ready").count()).toBe(1);

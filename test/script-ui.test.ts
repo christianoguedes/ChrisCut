@@ -106,7 +106,7 @@ beforeAll(async () => {
     if (localStorage.getItem("chrisCut.textPrefs") === null) localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ jumpZoom: false }));
   });
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   await openTextMode(page);
   await page.waitForFunction(() => document.querySelectorAll(".script-text .w").length > 10, null, { timeout: 15000 });
 });
@@ -453,7 +453,7 @@ describe("script panel", () => {
   it("follows the playhead while playing", async () => {
     await page.evaluate(() => window.chrisCut.seek(0.4));
     await page.evaluate(() => window.chrisCut.engine.play());
-    await expect.poll(() => page.locator(".script-text .w.now").textContent(), { timeout: 5000 }).toBe("pessoal");
+    await expect.poll(() => page.locator(".script-text .w.now").textContent()).toBe("pessoal");
     await page.evaluate(() => window.chrisCut.engine.pause());
   });
 
@@ -987,7 +987,7 @@ describe("Clean and As spoken on a take with a filler, a sound and a short pause
     const r = await fetch(srv.url + "/api/project/open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
     expect(r.status).toBe(200);
     await page.reload();
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await openTextMode(page);
     await page.waitForFunction(() => document.querySelectorAll('.script-text .w[data-k^="t1:"]').length > 5, null, { timeout: 15000 });
   });
@@ -1259,7 +1259,7 @@ describe("Captions made right after transcribing a file from the editor (D2)", (
     const s = await fetch(srv.url + "/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ captionStyleLast: last }) });
     expect(s.status).toBe(200);
     await page.reload();
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await openTextMode(page);
   });
 

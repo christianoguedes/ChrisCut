@@ -21,9 +21,14 @@ export function sampleFrames(w: Window, times: number[]): FrameSamples {
   const els = Array.from(win.document.body.querySelectorAll("*")).filter((e) => !/^(script|style|template)$/i.test(e.tagName));
   // The registered timelines themselves (GSAP renders at once); the runtime's player only when there are none.
   const tls = Object.values(win.__timelines ?? {}).filter((x): x is Tl => !!x && typeof x.seek === "function");
+  // CSS animations and transitions run on the clock, not on the timeline: paused and set to the
+  // sampled time, so both versions are compared at the same instant however long each took to load.
+  const anims = (win.document as Document & { getAnimations?(): Animation[] }).getAnimations?.() ?? [];
+  for (const a of anims) a.pause();
   const seek = (t: number) => {
     if (tls.length) for (const tl of tls) tl.seek(t, false);
     else win.__player?.seek?.(t);
+    for (const a of anims) a.currentTime = t * 1000;
   };
   return times.map((t) => {
     seek(t);

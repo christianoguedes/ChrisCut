@@ -49,3 +49,37 @@ export async function closeTextMode(page: Page): Promise<void> {
   if (await page.locator('#textMode [data-act="journey-next"]').isVisible()) await page.locator('#textMode [data-act="journey-next"]').evaluate((b: HTMLElement) => b.click());
   await page.locator("#textMode").waitFor({ state: "hidden" });
 }
+
+/**
+ * Opens a clip's sequence editor with a double click on the clip in the main timeline.
+ * A loaded machine may take the two clicks too far apart, or open the editor late: it
+ * clicks again only while the editor is still closed (a late one hides the clip, and a
+ * click on it would wait for nothing).
+ */
+export async function openSequence(page: Page, clipId: string): Promise<void> {
+  const isOpen = () => page.evaluate(() => window.chrisCut.sequence.isOpen);
+  for (let i = 0; i < 5 && !(await isOpen()); i++) {
+    await page
+      .locator(`[data-clip="${clipId}"]`)
+      .dblclick({ position: { x: 12, y: 10 }, timeout: 5000 })
+      .catch(() => {});
+    await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 6000 }).catch(() => {});
+  }
+  await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
+  await page.waitForSelector(".tl.seq .seq-el");
+}
+
+/**
+ * Bounding box of the first match, with a width. The timeline and the panels draw again
+ * (a save's echo, a resize) between two frames, so a match may be gone or empty for a
+ * moment: it asks again until `timeout` ms have passed (a loaded machine needs more than a few tries).
+ */
+export async function boxOf(page: Page, selector: string, timeout = 15_000): Promise<{ x: number; y: number; width: number; height: number }> {
+  const end = Date.now() + timeout;
+  do {
+    const b = await page.locator(selector).first().boundingBox({ timeout: 1000 }).catch(() => null);
+    if (b && b.width > 0) return b;
+    await page.waitForTimeout(50);
+  } while (Date.now() < end);
+  throw new Error(`no box for ${selector}`);
+}
