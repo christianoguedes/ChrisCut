@@ -232,7 +232,14 @@ export class TextScreen {
     moved: boolean;
     target?: { key: string; before: boolean };
     base?: Set<string>;
+    /** Pressed between words (no word under the pointer): a click there only clears the selection. */
+    gap?: boolean;
+    /** The pointer's last place (the edge scroll selects on from there). */
+    px?: number;
+    py?: number;
   } | null = null;
+  /** The scroll while a selection is dragged against the top or bottom edge of the text. */
+  private edgeScroll = 0;
   /** Dragging a paragraph by its handle or file tag: `to` is the paragraph it would go before. */
   private blockDrag: { from: number; x: number; y: number; moved: boolean; to?: number } | null = null;
 
@@ -1432,6 +1439,71 @@ export class TextScreen {
     return el?.dataset.k ?? null;
   }
 
+  /**
+   * The word nearest a point, for a selection being dragged: the word under it, else on its
+   * line the nearest one (between two words, past the end of a line), else the nearest line
+   * of the paragraph under it (or of the nearest paragraph: between two, above or below the text).
+   */
+  private keyNear(x: number, y: number): string | null {
+    const hit = document.elementFromPoint(x, y);
+    const direct = hit?.closest<HTMLElement>(".w[data-k]");
+    if (direct && this.body.contains(direct)) return direct.dataset.k ?? null;
+    const secs = this.sections();
+    if (!secs.length) return null;
+    let sec = hit?.closest<HTMLElement>("section.script-block:not(.pending)") ?? null;
+    if (!sec || !this.body.contains(sec)) {
+      let best = Infinity;
+      for (const s of secs) {
+        const r = s.getBoundingClientRect();
+        const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+        if (d < best) (best = d), (sec = s);
+      }
+    }
+    let key: string | null = null;
+    let best = Infinity;
+    for (const w of sec!.querySelectorAll<HTMLElement>(".script-text .w[data-k]")) {
+      const r = w.getBoundingClientRect();
+      if (!r.height) continue;
+      const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      // Same line first (any distance across), then the nearest line.
+      const score = dy * 10000 + dx;
+      if (score < best) (best = score), (key = w.dataset.k ?? null);
+    }
+    return key;
+  }
+
+  /** The scrolling box of the text. */
+  private scroller(): HTMLElement {
+    for (let el: HTMLElement | null = this.body; el; el = el.parentElement) {
+      const o = getComputedStyle(el).overflowY;
+      if ((o === "auto" || o === "scroll") && el.scrollHeight > el.clientHeight) return el;
+    }
+    return this.body;
+  }
+
+  /** While a selection is dragged near the text's top or bottom edge, the text scrolls and the selection follows. */
+  private edgeTick(): void {
+    this.edgeScroll = 0;
+    const d = this.drag;
+    if (!d || !d.moved || (d.mode !== "select" && d.mode !== "add") || d.py === undefined || d.px === undefined) return;
+    const box = this.scroller();
+    const r = box.getBoundingClientRect();
+    const EDGE = 36;
+    const v = d.py < r.top + EDGE ? -(r.top + EDGE - d.py) : d.py > r.bottom - EDGE ? d.py - (r.bottom - EDGE) : 0;
+    if (!v) return;
+    const before = box.scrollTop;
+    box.scrollTop += Math.sign(v) * Math.min(28, 4 + Math.abs(v) / 2);
+    if (box.scrollTop !== before) {
+      const key = this.keyNear(d.px, Math.min(r.bottom - 2, Math.max(r.top + 2, d.py)));
+      if (key) {
+        this.anchor = d.from;
+        this.selectRange(d.from, key, d.mode === "add" ? d.base : undefined);
+      }
+    }
+    this.edgeScroll = requestAnimationFrame(() => this.edgeTick());
+  }
+
   private onDown(e: MouseEvent): void {
     // A third click (the paragraph) or any new click: the double click's correction does not open.
     if (this.fixTimer) {
@@ -1469,6 +1541,12 @@ export class TextScreen {
     this.root.focus({ preventScroll: true });
     if (!key) {
       if (!e.shiftKey && !e.ctrlKey && !e.metaKey) this.clearSelection();
+      // Pressed between words, past a line's end or beside the text: a drag from there selects from the nearest word.
+      const near = target && this.body.contains(target) && !e.shiftKey && !e.ctrlKey && !e.metaKey ? this.keyNear(e.clientX, e.clientY) : null;
+      if (near) {
+        e.preventDefault();
+        this.drag = { mode: "select", from: near, x: e.clientX, y: e.clientY, moved: false, gap: true };
+      }
       return;
     }
     e.preventDefault();
@@ -1563,14 +1641,20 @@ export class TextScreen {
     if (!d) return;
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return;
     d.moved = true;
-    const key = this.keyAt(e);
     if (d.mode === "select" || d.mode === "add") {
+      // The nearest word, not only the one under the pointer: the gaps between words and
+      // lines, a line's end and the margins never stop the selection.
+      d.px = e.clientX;
+      d.py = e.clientY;
+      const key = this.keyNear(e.clientX, e.clientY);
       if (key) {
         this.anchor = d.from;
         this.selectRange(d.from, key, d.mode === "add" ? d.base : undefined);
       }
+      if (!this.edgeScroll) this.edgeScroll = requestAnimationFrame(() => this.edgeTick());
       return;
     }
+    const key = this.keyAt(e);
     this.root.classList.add("moving");
     for (const el of this.body.querySelectorAll(".drop-before, .drop-after")) el.classList.remove("drop-before", "drop-after");
     d.target = undefined;
@@ -1587,6 +1671,8 @@ export class TextScreen {
     const d = this.drag;
     if (!d) return;
     this.drag = null;
+    if (this.edgeScroll) cancelAnimationFrame(this.edgeScroll);
+    this.edgeScroll = 0;
     this.root.classList.remove("moving");
     for (const el of this.body.querySelectorAll(".drop-before, .drop-after")) el.classList.remove("drop-before", "drop-after");
     if (!d.moved && d.mode === "add") {
@@ -1597,6 +1683,8 @@ export class TextScreen {
       this.paintSelection();
       return;
     }
+    // A click between words only cleared the selection.
+    if (!d.moved && d.gap) return;
     if (!d.moved) return this.click(this.keyAt(e) ?? d.from);
     if (d.mode === "move") {
       if (!d.target) {

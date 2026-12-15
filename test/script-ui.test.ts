@@ -772,6 +772,42 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     expect(await page.locator(".script-text .w.sel").count()).toBe(0);
   });
 
+  it("a drag past a line's end, into the blank or below the text selects up to the nearest word; it can start in the blank; a click there only clears", async () => {
+    const sel = () => page.locator(".script-text .w.sel:not(.pause)").allTextContents();
+    const center = async (w: string) => {
+      const r = (await word(w).boundingBox())!;
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, right: r.x + r.width };
+    };
+    const body = (await page.locator(".script-body").boundingBox())!;
+    const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 6 });
+      await page.mouse.up();
+    };
+    const fala = ["hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
+    // From "hoje" to the blank right of "fácil", the last word of its paragraph.
+    const f = await center("fácil");
+    const blank = { x: Math.min(body.x + body.width - 30, f.right + 120), y: f.y };
+    await drag(await center("hoje"), blank);
+    expect(await sel()).toEqual(fala);
+    await page.keyboard.press("Escape");
+    // Started in that blank, back to "hoje": the same words.
+    await drag(blank, await center("hoje"));
+    expect(await sel()).toEqual(fala);
+    // From "um" to below the whole text: every word to the end, struck ones too.
+    const last = (await page.locator(".script-text .w:not(.pause)").last().textContent())!;
+    await drag(await center("um"), { x: body.x + body.width / 2, y: body.y + body.height - 6 });
+    const all = await sel();
+    expect(all[0]).toBe("um");
+    expect(all.at(-1)).toBe(last);
+    // A click in the blank: the selection goes, the playhead stays.
+    const at = await page.evaluate(() => window.chrisCut.state().time);
+    await page.mouse.click(blank.x, blank.y);
+    expect(await page.locator(".script-text .w.sel").count()).toBe(0);
+    expect(await page.evaluate(() => window.chrisCut.state().time)).toBe(at);
+  });
+
   it("As spoken changes only how the text is drawn: the project stays the same; the view is remembered", async () => {
     const before = await project();
     await page.locator('[data-act="view-spoken"]').click();
