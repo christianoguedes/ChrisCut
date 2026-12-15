@@ -227,6 +227,17 @@ export function captionPhraseLimits(project: Project): { words: number; chars: n
   return { words: s.wordsPerGroup, chars };
 }
 
+/**
+ * How much one caption made from a transcript holds for the look: a line's words
+ * (`wordsPerGroup`) and characters (`captionMaxChars`), twice that with two lines.
+ * Word by word splits a caption on screen, so its captions hold a line too.
+ */
+export function captionItemLimits(p: Project): { words: number; chars: number } {
+  const s = p.subtitles.style;
+  const chars = captionMaxChars(p);
+  return s.lines === "two" ? { words: s.wordsPerGroup * 2, chars: chars * 2 } : { words: s.wordsPerGroup, chars };
+}
+
 /** Every phrase of the project, in time order. */
 export function captionGroups(project: Project): CaptionGroup[] {
   const lim = captionPhraseLimits(project);

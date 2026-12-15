@@ -11,7 +11,8 @@ import type { ServerEvent } from "../../../src/server/types.js";
 import type { Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { TextTimeline, type TextTimelineRow } from "./text-timeline.js";
-import { buildScript } from "../../../src/core/script.js";
+import { buildScript, reflowCaptions } from "../../../src/core/script.js";
+import { captionItemLimits } from "../../../src/core/captions.js";
 import { applyJumpZoom, newJourney, PAUSE_CUT_DEFAULT, stepSuggestions } from "../../../src/core/text-journey.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import { t, tn } from "../../../src/i18n/index.js";
@@ -148,6 +149,13 @@ export function textPrefs(): TextPrefs {
  * it has no cut to zoom yet and the person did not turn it off (it is on by default). A
  * project whose cuts have no zoom had it turned off: the next cuts made by text follow that.
  */
+/** Two looks fit the same words in a caption made from the text. */
+function sameItemLimits(a: Project, b: Project): boolean {
+  const x = captionItemLimits(a);
+  const y = captionItemLimits(b);
+  return x.words === y.words && x.chars === y.chars;
+}
+
 export function cutsHidden(p: Project, sources: Map<string, SourceInfo>): boolean {
   if (p.clips.some((c) => c.autoZoom)) return true;
   return (textPrefs().jumpZoom ?? true) && applyJumpZoom(p, sources) === p;
@@ -300,6 +308,8 @@ export class TextMode {
       this.ttCall((tt) => tt.render());
     });
     this.assistantOpen = textPrefs().assistantOpen ?? true;
+    // A look that fits more or fewer words in a caption splits the captions again, from the text.
+    env.store.reflow = (prev, next) => this.reflow(prev, next);
 
     // The preview column: title, the moved stage, play + time.
     this.preview.append(h("div", { class: "tm-col-title" }, t("textShell.preview")), this.stageHost, this.playRow);
@@ -618,6 +628,26 @@ export class TextMode {
     const doc = buildScript(p, sources, this.cache.scripts);
     this.docCache = { project: p, media: store.media, scripts: this.scriptsVersion, doc };
     return doc;
+  }
+
+  /**
+   * The captions split again for a new look (`reflowCaptions`). Without the script yet
+   * (Text mode not opened since the app started), it is loaded and the captions are split
+   * as part of the same edit (`store.amend`), unless something changed them meanwhile.
+   */
+  private reflow(prev: Project, next: Project): Project {
+    if (!next.subtitles.items.length || sameItemLimits(prev, next)) return next;
+    const store = this.env.store;
+    const sources = (): Map<string, SourceInfo> => new Map(Object.entries(store.media ?? {})) as Map<string, SourceInfo>;
+    if (this.cache.ready) return reflowCaptions(prev, next, sources(), this.cache.scripts);
+    const base = prev;
+    void this.cache.load().then(() => {
+      const now = store.project;
+      if (!now || !sameItemLimits(now, next)) return;
+      const out = reflowCaptions(base, now, sources(), this.cache.scripts);
+      if (out !== now) store.amend(out);
+    });
+    return next;
   }
 
   /** GET /api/transcripts (main.ts loads it at boot and after every transcript). */

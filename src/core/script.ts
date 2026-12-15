@@ -21,7 +21,7 @@
 import { clipSpeed, type Clip, type Project, type SubtitleItem } from "../schema/project.js";
 import { idMaker, lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
-import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
+import { captionItemLimits, groupWords, type CaptionWord } from "./captions.js";
 
 /** Silences at least this long (s) get their own token, to read and delete. */
 export const PAUSE_MIN = 1;
@@ -1239,7 +1239,7 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
   next.subtitles.items = next.subtitles.items.filter((it) => !(it.clip && byClip.has(it.clip)) && !loose(it));
   // One set of the ids in use, built once (a set per caption made long videos slow).
   const freshId = idMaker("s", next.subtitles.items.map((it) => it.id ?? ""));
-  const maxChars = captionMaxChars(next);
+  const lim = captionItemLimits(next);
   for (const [clipId, list] of byClip) {
     const c = next.clips.find((x) => x.id === clipId);
     if (!c) continue;
@@ -1264,7 +1264,7 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
       }
       words.push({ text, start, end: round(Math.max(k.end, start + 1 / fps, start + 0.01)) });
     }
-    const groups = chunks.flatMap((ch) => (ch.length ? groupWords(ch, next.subtitles.style.wordsPerGroup, maxChars) : []));
+    const groups = chunks.flatMap((ch) => (ch.length ? groupWords(ch, lim.words, lim.chars) : []));
     groups.forEach((g, i) => {
       const lastEnd = g[g.length - 1].end;
       const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : clipEnd;
@@ -1284,6 +1284,57 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
   // Every speech caption made again: they are in the language spoken (not a translation any more).
   if (!want) delete next.subtitles.language;
   return next;
+}
+
+/** Normalized text of a list of words (to compare captions with the script). */
+const wordsKey = (ws: string[]) => ws.map((w) => w.trim()).filter(Boolean).join(" ");
+
+/**
+ * The captions split again for `next`'s look when it fits more or fewer words in
+ * a caption than `prev`'s (two lines, a smaller font, a narrower width...): the
+ * captions of each clip are made again from the text (`captionsFromScript`),
+ * with the person's corrections and phrase breaks, and a caption's own position
+ * goes to the new captions that start inside it.
+ * Only captions that are the script's words (full captions): key-word captions,
+ * captions whose text was changed elsewhere, translated captions (`subtitles.language`)
+ * and an edit that also changes the captions are left as they are. Returns `next`
+ * itself when nothing is split again.
+ */
+export function reflowCaptions(prev: Project, next: Project, sources: Sources, scripts: ScriptSources): Project {
+  if (next.subtitles.language || !next.subtitles.items.length) return next;
+  const a = captionItemLimits(prev);
+  const b = captionItemLimits(next);
+  if (a.words === b.words && a.chars === b.chars) return next;
+  if (JSON.stringify(prev.subtitles.items) !== JSON.stringify(next.subtitles.items)) return next;
+  const doc = buildScript(next, sources, scripts);
+  const said = new Map<string, string[]>();
+  for (const k of doc.tokens) {
+    if (k.cut || k.kind === "pause" || k.kind === "event" || !k.text.trim()) continue;
+    const list = said.get(k.clipId) ?? [];
+    list.push(k.text);
+    said.set(k.clipId, list);
+  }
+  const shown = new Map<string, string[]>();
+  for (const it of [...next.subtitles.items].sort((x, y) => x.start - y.start)) {
+    if (!it.clip || !said.has(it.clip)) continue;
+    const list = shown.get(it.clip) ?? [];
+    list.push(...(it.words?.length ? it.words.map((w) => w.text) : it.text.split(/\s+/)));
+    shown.set(it.clip, list);
+  }
+  const ids = new Set([...shown].filter(([id, ws]) => wordsKey(ws) === wordsKey(said.get(id)!)).map(([id]) => id));
+  if (!ids.size) return next;
+  const made = captionsFromScript(next, sources, doc, ids);
+  const old = next.subtitles.items.filter((it) => it.clip && ids.has(it.clip)).sort((x, y) => x.start - y.start);
+  const fresh = made.subtitles.items
+    .filter((it) => it.clip && ids.has(it.clip))
+    .map((it) => {
+      const from = old.find((o) => o.clip === it.clip && o.start <= it.start + 1e-6 && it.start < o.end && (o.x !== undefined || o.y !== undefined));
+      return from ? { ...it, ...(from.x !== undefined ? { x: from.x } : {}), ...(from.y !== undefined ? { y: from.y } : {}) } : it;
+    });
+  if (JSON.stringify(fresh.map((it) => [it.start, it.text])) === JSON.stringify(old.map((it) => [it.start, it.text]))) return next;
+  const out = structuredClone(next);
+  out.subtitles.items = [...out.subtitles.items.filter((it) => !(it.clip && ids.has(it.clip))), ...fresh].sort((x, y) => x.start - y.start);
+  return out;
 }
 
 /**

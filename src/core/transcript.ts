@@ -18,7 +18,7 @@
  * All times here are seconds in the SOURCE media unless the name says otherwise.
  */
 import { isAnimationAsset, type Clip, type Project, type SubtitleItem, type SubtitleStyle } from "../schema/project.js";
-import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
+import { captionItemLimits, groupWords, type CaptionWord } from "./captions.js";
 import { idMaker, nextId, snapFrame } from "./edit.js";
 import { t } from "../i18n/index.js";
 
@@ -411,6 +411,7 @@ export function insertTranscribed(
     }
     next.subtitles.items = next.subtitles.items.filter((it) => !(it.start < spanEnd - 1e-6 && it.end > at + 1e-6));
     const freshId = idMaker("s", next.subtitles.items.map((it) => it.id ?? ""));
+    const lim = captionItemLimits(next);
     const items: SubtitleItem[] = [];
     perPiece.forEach((words, pi) => {
       const pc = pieces[pi];
@@ -420,7 +421,7 @@ export function insertTranscribed(
         if (!chunks.length || starts.has(x)) chunks.push([]);
         chunks[chunks.length - 1].push(x);
       }
-      const groups = chunks.flatMap((ch) => groupWords(ch, next.subtitles.style.wordsPerGroup, captionMaxChars(next)));
+      const groups = chunks.flatMap((ch) => groupWords(ch, lim.words, lim.chars));
       groups.forEach((g, i) => {
         const lastEnd = g[g.length - 1].end;
         const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : pieceEnd;

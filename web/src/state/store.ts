@@ -173,11 +173,20 @@ export class EditorStore {
   }
 
   /** Commits a finished edit. Returns false (and keeps the old project) if it is invalid. */
+  /**
+   * Runs on every finished edit, after the linked captions followed their clips: Text
+   * mode sets it to split the captions again when the look fits more or fewer words
+   * (`reflowCaptions`). Returns `next` itself when it has nothing to do.
+   */
+  reflow: ((prev: Project, next: Project) => Project) | null = null;
+
   apply(next: Project): boolean {
     let valid: Project | null;
     try {
       // Captions linked to a clip follow it (move, trim, split, delete).
-      next = syncLinked(this.transientBase ?? this.project, next);
+      const prev = this.transientBase ?? this.project;
+      next = syncLinked(prev, next);
+      if (this.reflow) next = this.reflow(prev, next);
       valid = this.validate(next);
     } catch (e) {
       // Never fail in silence: the caller tells the person; nothing was changed.
@@ -189,6 +198,28 @@ export class EditorStore {
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
     this.future = [];
     this.transientBase = null;
+    this.project = valid;
+    this.fixSelection();
+    this.scheduleSave();
+    this.emit("project");
+    return true;
+  }
+
+  /**
+   * Changes the project as part of the last edit (no new undo step): what that edit
+   * brings once something it needed has arrived (the captions split again once the
+   * script is loaded). False (nothing changed) when it is invalid.
+   */
+  amend(next: Project): boolean {
+    if (this.transientBase) return false;
+    let valid: Project | null;
+    try {
+      valid = this.validate(syncLinked(this.project, next));
+    } catch (e) {
+      console.error("edit not applied:", e);
+      return false;
+    }
+    if (!valid) return false;
     this.project = valid;
     this.fixSelection();
     this.scheduleSave();

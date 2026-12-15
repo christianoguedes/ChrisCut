@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
 import { syncLinked } from "../src/core/edit.js";
 import {
-  buildScript, captionsFromScript, copyTokens, correctCaptions, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
+  buildScript, captionsFromScript, copyTokens, correctCaptions, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, reflowCaptions, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
   type ScriptDoc, type ScriptSources,
 } from "../src/core/script.js";
 import { moveStretch } from "../src/core/script.js";
@@ -806,5 +806,67 @@ describe("translated captions (subtitles.language)", () => {
     expect(again.subtitles.items.map((it) => it.text)).toEqual(["Olá pessoal hoje vamos falar", "de edição é muito fácil"]);
     // For some clips only (a file transcribed in place): the translation stays.
     expect(captionsFromScript(t, sources, buildScript(t, sources, scripts), ["c1"]).subtitles.language).toBe("en");
+  });
+});
+
+describe("captions split again for a new look (reflowCaptions)", () => {
+  const made = (words = 2) => {
+    const p0 = base();
+    p0.subtitles.style.fontSize = 40;
+    p0.subtitles.style.wordsPerGroup = words;
+    return captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+  };
+  const look = (p: Project, patch: Partial<Project["subtitles"]["style"]>): Project => {
+    const n = structuredClone(p);
+    Object.assign(n.subtitles.style, patch);
+    return n;
+  };
+  const texts = (p: Project) => p.subtitles.items.map((it) => it.text);
+
+  it("two lines hold twice the words: the captions are made again, each word keeping its time; back to one line splits them again", () => {
+    const p = made();
+    expect(texts(p)).toEqual(["Olá pessoal", "hoje vamos", "falar", "de edição", "é muito", "fácil"]);
+    const two = reflowCaptions(p, look(p, { lines: "two" }), sources, scripts);
+    expect(texts(two)).toEqual(["Olá pessoal hoje vamos", "falar", "de edição é muito", "fácil"]);
+    const words = (q: Project) => q.subtitles.items.flatMap((it) => it.words!.map((w) => [w.text, w.start]));
+    expect(words(two)).toEqual(words(p));
+    expect(two.subtitles.items.every((it) => it.clip)).toBe(true);
+    expect(texts(reflowCaptions(two, look(two, { lines: "one" }), sources, scripts))).toEqual(texts(p));
+  });
+
+  it("a smaller font fits more words in a line", () => {
+    const p = made(12);
+    const narrow = look(p, { fontSize: 200 });
+    const few = reflowCaptions(p, narrow, sources, scripts);
+    expect(few.subtitles.items.length).toBeGreaterThan(p.subtitles.items.length);
+    expect(texts(reflowCaptions(few, look(few, { fontSize: 40 }), sources, scripts))).toEqual(texts(p));
+  });
+
+  it("keeps the person's breaks and a caption's own position", () => {
+    const p0 = made();
+    const d = buildScript(p0, sources, scripts);
+    const p = setCaptionBreak(p0, d, keysOf(d, "pessoal")[0], true);
+    p.subtitles.items[0].y = 300;
+    const two = reflowCaptions(p, look(p, { lines: "two" }), sources, scripts);
+    expect(texts(two)).toEqual(["Olá", "pessoal hoje vamos falar", "de edição é muito", "fácil"]);
+    expect(two.subtitles.items[0].y).toBe(300);
+    expect(two.subtitles.items[1].y).toBeUndefined();
+  });
+
+  it("leaves alone: the same words per caption, an edit that also changes the captions, key words, captions changed elsewhere, a translation", () => {
+    const p = made();
+    const same = look(p, { color: "#FF0000" });
+    expect(reflowCaptions(p, same, sources, scripts)).toBe(same);
+    const both = look(p, { lines: "two" });
+    both.subtitles.items[0].text = "Olá";
+    expect(reflowCaptions(p, both, sources, scripts)).toBe(both);
+    // Key words: fewer words than said.
+    const kw = structuredClone(p);
+    kw.subtitles.items = [{ id: "k1", start: 1.5, end: 2.1, text: "hoje", words: [{ text: "hoje", start: 1.5, end: 1.9 }], clip: "c1" }];
+    const kwNext = look(kw, { lines: "two" });
+    expect(reflowCaptions(kw, kwNext, sources, scripts)).toBe(kwNext);
+    const tr = applyCaptionTranslation(p, texts(p).map((x) => `EN ${x}`), "en");
+    const trNext = look(tr, { lines: "two" });
+    expect(reflowCaptions(tr, trNext, sources, scripts)).toBe(trNext);
   });
 });

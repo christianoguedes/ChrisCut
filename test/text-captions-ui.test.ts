@@ -667,7 +667,18 @@ window.__capl = { CaptionLines, captionDraft, fullCaptions, keywordCaptions, med
       return 0;
     }, p);
     expect(size).toBeGreaterThan(0);
+    // A bigger font splits the captions again (reflow): long captions come from joining or typing.
+    // The split is held back here so the size alone makes some long.
+    await page.evaluate(() => {
+      const st = window.chrisCut.store as unknown as { reflow: unknown; __reflow?: unknown };
+      st.__reflow = st.reflow;
+      st.reflow = null;
+    });
     await applyProject({ ...p, subtitles: { ...p.subtitles, style: { ...p.subtitles.style, fontSize: size } } });
+    await page.evaluate(() => {
+      const st = window.chrisCut.store as unknown as { reflow: unknown; __reflow?: unknown };
+      st.reflow = st.__reflow;
+    });
     const long = (await page.evaluate(() => (window as unknown as { __capl: { longCaptions(p: unknown): number[] } }).__capl.longCaptions(window.chrisCut.store.project))) as number[];
     expect(long.length).toBeGreaterThan(0);
     expect(long.length).toBeLessThan((await project()).subtitles.items.length);
@@ -898,6 +909,26 @@ describe("The editor's Captions tab opened from elsewhere, and S3 alone (P13c)",
     await expect.poll(screen).toBe("editor");
     expect(await content()).toBe(before);
     expect(errors).toEqual([]);
+  });
+
+  it("two lines, or a smaller font, fit more words in a caption: the captions are split again from the text, in the same undo step", async () => {
+    await page.evaluate(() => window.__tmc().go("captions", { alone: true }));
+    await page.locator(".tm-screen-captions .s3 .csp").waitFor();
+    const before = await project();
+    expect(before.subtitles.style.lines).toBe("one");
+    const steps = await history();
+    const words = (p: Project) => p.subtitles.items.flatMap((it) => (it.words ?? []).map((w) => `${w.text}@${w.start}`));
+    await page.locator('.cs-line-card[data-lines="two"]').click();
+    await expect.poll(async () => (await project()).subtitles.style.lines).toBe("two");
+    const two = await project();
+    expect(two.subtitles.items.length).toBeLessThan(before.subtitles.items.length);
+    // The same words at the same times, fewer captions.
+    expect(words(two)).toEqual(words(before));
+    expect(await history()).toBe(steps + 1);
+    await undo();
+    await expect.poll(async () => (await project()).subtitles.items).toEqual(before.subtitles.items);
+    await page.locator("[data-act=journey-back]").click();
+    await expect.poll(screen).toBe("editor");
   });
 
   it("a caption row clicked shows the caption whole in the preview (not its empty first frame)", async () => {
