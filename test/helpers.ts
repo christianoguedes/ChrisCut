@@ -45,6 +45,7 @@ export async function openTextMode(page: Page): Promise<void> {
 export async function closeTextMode(page: Page): Promise<void> {
   if (await page.locator("#textMode").isVisible()) await page.locator('[data-act="text-finish"]').click();
   // Captions whose look was not shown yet: the look comes first, as the last step; its button finishes.
-  if (await page.locator('#textMode [data-act="journey-next"]').isVisible()) await page.locator('#textMode [data-act="journey-next"]').click();
+  // (Clicked in the page: a test's own fixed panels may cover the footer.)
+  if (await page.locator('#textMode [data-act="journey-next"]').isVisible()) await page.locator('#textMode [data-act="journey-next"]').evaluate((b: HTMLElement) => b.click());
   await page.locator("#textMode").waitFor({ state: "hidden" });
 }
