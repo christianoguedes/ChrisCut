@@ -59,6 +59,13 @@ Recommendation: **automatic by default once the model is downloaded**, as a low-
 - One job at a time, paused while playing or rendering, and on battery (Electron `powerMonitor`); cancellable; progress via `stateBadge`.
 - Keyed by `content-key.ts`: the same file is never indexed twice; a model change re-indexes.
 
+**Visual log (Claude) — recommended: on demand, not on import.** Unlike the local index it costs tokens (~100k input per hour of footage), sends frames out of the machine and needs a sign-in, and many imported files are never used. What runs on import is the local part only (cuts, embeddings, zero-shot tags), so marks on the ruler appear at once with tags; Claude's descriptions fill in later. Triggers:
+1. The assistant needs it (`read_visual_log` on a file without one): made there, with progress in the chat.
+2. The person asks (button on the media item, or the media window).
+3. Auto edit: for the files it will use.
+4. Optional setting "describe new media automatically": off by default; options "only media in the timeline" / "everything I import".
+The first time frames would be sent, ask once (like ElevenLabs). Cached by content: never made twice.
+
 ## 5. Architecture sketch
 
 - `src/core/visual-index.ts` (Node): frame sampling with ffmpeg, ONNX encoder (same providers as `cutout.ts`), cache in `.chris-cache/<index>` (a new `FolderKind` with its four names).
