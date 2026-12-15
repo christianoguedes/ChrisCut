@@ -39,7 +39,7 @@ export class ElevenLabsError extends Error {
 }
 
 /** Reads ElevenLabs' error body ({detail: {status, message}} or {detail: "..."}) into a short Portuguese reason. */
-export async function errorFrom(res: Response, feature: "stt" | "isolation" = "stt"): Promise<ElevenLabsError> {
+export async function errorFrom(res: Response, feature: "stt" | "isolation" | "tts" = "stt"): Promise<ElevenLabsError> {
   let status = "";
   let message = "";
   try {
@@ -56,7 +56,7 @@ export async function errorFrom(res: Response, feature: "stt" | "isolation" = "s
   const s = res.status;
   const quota = s === 402 || /quota|credit|insufficient|payment/i.test(status + " " + message);
   if (quota) return new ElevenLabsError(t("eleven.noCredits"), s, true);
-  if (s === 401 && /missing_permissions|permission/i.test(status + message)) return new ElevenLabsError(t(feature === "isolation" ? "eleven.noIsolation" : "eleven.noStt"), s, true);
+  if (s === 401 && /missing_permissions|permission/i.test(status + message)) return new ElevenLabsError(t(feature === "isolation" ? "eleven.noIsolation" : feature === "tts" ? "eleven.noTts" : "eleven.noStt"), s, true);
   if (s === 401) return new ElevenLabsError(t("eleven.invalid"), s, true);
   if (s === 403) return new ElevenLabsError(t("eleven.noPerm", { message: message ? `: ${message.slice(0, 120)}` : "" }), s, true);
   if (s === 429) return new ElevenLabsError(t("eleven.rate"), s, true);
@@ -69,7 +69,7 @@ export async function errorFrom(res: Response, feature: "stt" | "isolation" = "s
  * Throws the clear "no keys" message when the list is empty, and a summary of
  * every key's failure when none worked.
  */
-export async function withKeyFailover<T>(settings: UserSettings, call: (key: ElevenLabsKey) => Promise<T>, signal?: AbortSignal): Promise<T> {
+export async function withKeyFailover<T>(settings: UserSettings, call: (key: ElevenLabsKey) => Promise<T>, signal?: AbortSignal, feature: "stt" | "tts" = "stt"): Promise<T> {
   const keys = settings.elevenLabsKeys;
   if (!keys.length) throw new Error(noKeysMessage());
   const failures: string[] = [];
@@ -83,7 +83,7 @@ export async function withKeyFailover<T>(settings: UserSettings, call: (key: Ele
       } catch (e) {
         if (!(e instanceof ElevenLabsError)) throw e;
         if (e.status >= 500 && attempt === 0) continue; // once more with the same key
-        if (!e.nextKey && e.status < 500) throw new Error(t("eleven.error", { message: e.message }));
+        if (!e.nextKey && e.status < 500) throw new Error(t(feature === "tts" ? "eleven.ttsError" : "eleven.error", { message: e.message }));
         await settings.markElevenLabsKey(k.id, { error: e.message });
         failures.push(`${k.label ?? `…${k.key.slice(-4)}`}: ${e.message}`);
         break;
