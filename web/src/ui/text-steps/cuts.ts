@@ -526,7 +526,8 @@ export const cutsScreen: TextScreenModule = {
       // Ready and nothing to ask: the review opens straight away, no loading screen.
       if (lv !== "summary" && !j.instructions.trim() && passReady(ctx, running)) {
         startReview(ctx, lv);
-        ctx.go("review", alone ? aloneParams(alone) : undefined);
+        if (alone) toEditor(ctx, alone);
+        else ctx.go("editor");
       } else ctx.go("finding", alone ? aloneParams(alone) : undefined);
     }
 

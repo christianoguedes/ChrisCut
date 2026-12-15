@@ -1,4 +1,4 @@
-/* Text mode: Cuts, Finding cuts, Review (S2 to S2c). Package P9. */
+/* Text mode: Cuts and Finding cuts (S2, S2b); the popover of a proposed cut. Package P9. */
 
 /* The six kinds of cut (3.8): switches, marks, the popover. */
 .tc-screen {
@@ -60,41 +60,6 @@
 .tf-card [data-act="busy-cancel"] { display: none; }
 .tf-text { padding-top: 4px; }
 
-/* ---------- S2c: review */
-.tc-review { gap: 12px; padding: 18px 24px; }
-.rev-len { font-size: 15px; color: var(--muted); white-space: nowrap; }
-.rev-after { font-size: 20px; color: color-mix(in srgb, var(--audio) 55%, var(--text)); }
-
-.rev-kinds { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 8px; }
-.rev-kind {
-  --kc: var(--accent);
-  min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 10px; border-radius: 10px;
-  background: var(--panel-2); border: 1px solid var(--line);
-}
-.rev-kind.on { border-color: var(--kc); }
-.rev-switch {
-  position: relative; width: 36px; height: 22px; flex: none; padding: 0; border-radius: 11px;
-  border: 1px solid color-mix(in srgb, var(--muted) 60%, var(--panel-3)); background: var(--panel-3); cursor: pointer;
-}
-.rev-switch[aria-checked="true"] { border-color: var(--accent); background: var(--accent); }
-.rev-switch:disabled { opacity: .4; cursor: default; }
-.rev-switch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.rev-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 8px; background: #fff; transition: left .12s; }
-.rev-switch[aria-checked="true"] .rev-knob { left: 16px; }
-.rev-dot { width: 10px; height: 10px; border-radius: 5px; background: var(--kc); flex: none; }
-.rev-kname { flex: 1; min-width: 0; display: inline-flex; align-items: center; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--muted); overflow: hidden; }
-.rev-kind.on .rev-kname { color: var(--text); }
-.rev-pause { width: 56px; min-height: 28px; margin-left: 6px; padding: 0 4px; border-radius: 6px; background: var(--bg); font-size: 12px; text-align: center; }
-.rev-kcount { font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-
-.rev-nav { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
-.rev-nav .spacer { flex: 1; }
-.rev-file { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.rev-file .ii { display: inline-flex; }
-.rev-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rev-of { font-variant-numeric: tabular-nums; }
-.rev-arrow { width: 40px; height: 36px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); }
-
 /* the popover of one cut, right above the passage */
 .rev-pop {
   --kc: var(--accent);
@@ -102,6 +67,3 @@
   background: var(--panel-3); border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); box-shadow: 0 6px 18px rgba(0, 0, 0, .5);
   white-space: nowrap; line-height: 1; font-size: 12px; color: var(--text);
 }
-.rev-pop-text { padding-right: 4px; }
-.rev-pop-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.rev-pop-btn .ii { display: inline-flex; }

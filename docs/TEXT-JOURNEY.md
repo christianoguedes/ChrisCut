@@ -9,6 +9,14 @@ Status: **built** (with the December 2026 revision below). This document is the 
 
 Read sections 1 to 3 before anything else. Then read the screens of your package.
 
+> **Second revision of December 2026 (built; wins over everything below, the first revision included).** The owner found the separate review of the cuts a dead end (only the AI's cuts could be undone there, nothing could be cut by hand, and Back from the text went to the level choice), so:
+>
+> - **The review of the cuts is part of step 3, Text.** S2c as a screen is gone (`web/src/ui/text-steps/review.ts`, the screen id `review`; section S2c is kept below only as history). S2 with a level (the pass ready) and S2b when it ends call `startReview` and open **the editor's Cut tab**, where the person selects, removes, cuts to move, restores and fixes words as always, with the proposals struck (will be cut) or dotted (stays) in the text.
+> - **The cuts panel is always above the text** (`.te-sugs-top`, the old Suggestions tab E1.5, which is gone with the toolbar's "Suggestions · N" button): the six kinds, three per row, each with its switch and count (`data-act="sug-kind"`), the length before → after when something is struck, `cut i of N` with ◀ ▶ (`sug-prev`, `sug-next`), **Dismiss all** (`sug-dismiss-all`) and **Remove N** (`sug-apply`).
+> - **The next button applies what is struck** (one undo; small line "applies the N cuts"; with the journey's "Hide the cuts" choice) and goes to Captions; the step bar shows "N cuts" on step 3. Back → Cuts.
+> - **The shortest pause that is cut is a field with a list** (`web/src/ui/pause-combo.ts`, in the panel's Pauses row `data-act="sug-pause"` and in the "Cut pauses" popover `data-act="text-pause-min"`): pick `> 0.3 s` … `> 10 s` from the list or type seconds ("0,5", ".5"); 0.2 s to 600 s; saved on every change (D1). The text has pause tokens down to that threshold, so a value under 1 s marks the short pauses too. Without a journey review the pauses start switched off (the next button applies what is struck).
+> - **Local transcripts have pauses.** whisper.cpp's words run back to back (the silences inside them), so no pause was ever found: their words are trimmed to the speech a voice detector hears (`trimWordsToSpeech` in `src/core/transcript.ts`, the WebRTC VAD of `src/core/speech.ts`; `Transcript.trimmed`), at transcription and once for the transcripts stored before (`withPauses` in `src/server/transcribe.ts`).
+>
 > **Revision of December 2026 (built; wins over the older text below where they differ).** Editors found the journey confusing, so:
 >
 > - **No Automatic path.** S0 Start and S0b Automatic working are gone (sections S0 and S0b are kept below only as history). Text mode opens on **S1 Sources** when nothing on the timeline is transcribed, else on the editor.
@@ -529,7 +537,7 @@ Assistant chips: "What are you looking for? / O que você está procurando?", "T
 
 **Files:** `web/src/ui/text-steps/finding.ts`, `web/src/ui/ai-busy.ts`, `src/server/transcribe.ts`, `src/server/transcript-analysis.ts`.
 
-### S2c. Review of the cuts
+### S2c. Review of the cuts (merged into step 3, Text, in the second December 2026 revision; history only)
 
 ![Review of the cuts](text-journey/s2c-review.png)
 

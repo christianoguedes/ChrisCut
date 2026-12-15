@@ -21,8 +21,14 @@
  * Under the iframe the layer keeps the same phrases as plain DOM, made
  * transparent (class "ghost"), drawn by the same animation code
  * (`captionBlocksHtml`, `captionCss`, `CAPTION_RUNTIME`): they are what the
- * mouse hits (drag to move, double click to edit) and what shows while a
- * new version of the composition loads, so nothing blinks.
+ * mouse hits (drag to move, double click to edit) and what shows whenever
+ * the composition cannot answer: while a new version loads, and while the
+ * iframe loads its page again after the preview moved in the page (Text mode
+ * and back). The composition only takes over once its timeline is live, so a
+ * caption is on screen from the first frame however long the page takes
+ * (a long video's composition on a busy machine takes seconds). When that
+ * lasts, a small mark by the caption says the animated version is still
+ * coming (or why it never came).
  *
  * A custom caption animation (made by the assistant) runs only inside the
  * composition's iframe: its code comes from the server, already checked
@@ -45,7 +51,9 @@ import {
   type CaptionRuntimeData,
 } from "../../../src/core/captions.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
+import { t as tr } from "../../../src/i18n/index.js";
 import { frameSize, type Project, type SubtitleItem, type Subtitles } from "../../../src/schema/project.js";
+import { inlineIcon } from "../ui/icons.js";
 
 /** True when two subtitle lists hold the same items (compared field by field: edits clone the project). */
 function sameItems(a: SubtitleItem[], b: SubtitleItem[]): boolean {
@@ -140,6 +148,8 @@ type TimelineWindow = Window & { __timelines?: Record<string, { seek: (t: number
 
 /** How long after an edit the new captions composition starts loading (the DOM phrases show meanwhile). */
 const COMPOSITION_DELAY_MS = 150;
+/** How long the composition may take before the mark by the caption shows (an edit's reload is quicker: no blinking mark). */
+const STATE_MARK_DELAY_MS = 600;
 
 /** The export's captions composition in an iframe, seeked by the layer. */
 class CaptionsFrame {
@@ -147,6 +157,8 @@ class CaptionsFrame {
   /** The page without its look (`captionsHtmlParts().frame`): the same frame can be restyled in place. */
   frameKey = "";
   ready = false;
+  /** The page loaded and has no timeline (its script broke, or a file it needs did not come). */
+  failed = false;
   private tl: { seek: (t: number, suppress?: boolean) => unknown } | null = null;
   private last = NaN;
 
@@ -156,6 +168,8 @@ class CaptionsFrame {
     width: number,
     height: number,
     onReady: () => void,
+    /** The page answered again after loading a second time (moved in the page), or failed to. */
+    onChange: () => void = () => {},
   ) {
     const f = document.createElement("iframe");
     f.className = "captions-frame";
@@ -182,14 +196,18 @@ class CaptionsFrame {
       void (f.contentDocument?.fonts?.ready ?? Promise.resolve()).then(() => {
         if (f.contentWindow !== win || !f.isConnected) return;
         const tl = (win as TimelineWindow | null)?.__timelines?.[CAPTIONS_COMPOSITION] ?? null;
-        if (!tl) return;
+        this.failed = !tl;
+        if (!tl) return void onChange();
         this.tl = tl;
         this.win = win;
         this.last = NaN;
         if (!this.ready) {
           this.ready = true;
           onReady();
-        } else if (!Number.isNaN(this.want)) this.seek(this.want);
+        } else {
+          if (!Number.isNaN(this.want)) this.seek(this.want);
+          onChange();
+        }
       });
     });
     this.iframe = f;
@@ -200,6 +218,15 @@ class CaptionsFrame {
   private win: Window | null = null;
   /** The last time asked for (seeked again once a reload is over). */
   private want = NaN;
+
+  /**
+   * The composition can draw: its timeline belongs to the page the iframe shows now.
+   * False while the page loads, and again from the moment the iframe is moved in the
+   * page (it gets a new, empty window at once and loads its page from the start).
+   */
+  get live(): boolean {
+    return !!this.tl && this.iframe.contentWindow === this.win;
+  }
 
   seek(t: number): void {
     this.want = t;
@@ -262,6 +289,10 @@ export class SubtitleLayer {
   private blocks = "";
   /** Full rebuilds and in-place restyles (tests). */
   readonly stats = { builds: 0, restyles: 0 };
+  /** The mark by the caption while the composition is not drawing it (spinner, or a warning when it failed). */
+  private mark: HTMLElement | null = null;
+  /** Since when the composition has not been drawing (0: it is). */
+  private pendingSince = 0;
 
   constructor(private readonly host: HTMLElement) {
     this.box = document.createElement("div");
@@ -380,15 +411,11 @@ export class SubtitleLayer {
       // Back to the composition shown (an undo while the next one was loading).
       this.nextFrame?.dispose();
       this.nextFrame = null;
-      this.frame.show(true);
-      this.box.classList.add("ghost");
+      this.sync();
       return;
     }
     this.nextFrame?.dispose();
     this.nextFrame = null;
-    // While the new version loads, the DOM phrases (already the new text) show instead.
-    this.frame?.show(false);
-    this.box.classList.remove("ghost");
     if (!this.frame) {
       this.startFrame(html, parts.frame, width, height);
       return;
@@ -402,20 +429,93 @@ export class SubtitleLayer {
         this.startFrame(html, parts.frame, width, height);
       }, COMPOSITION_DELAY_MS),
     };
+    // While the new version loads, the DOM phrases (already the new text) show instead.
+    this.sync();
+  }
+
+  /** True when the composition shown is the project's and can draw (else the DOM phrases do). */
+  private get composed(): boolean {
+    return !!this.frame && !this.waiting && !this.nextFrame && this.frame.live;
+  }
+
+  /**
+   * Who draws the captions now: the composition when it is the current one and its page is
+   * alive, the DOM phrases otherwise. Checked every frame: an iframe moved in the page
+   * starts loading again without any event until it is done.
+   */
+  private sync(): void {
+    const on = this.composed;
+    // Negative time: outside the cut (transcription screen), nothing shows.
+    this.frame?.show(on && this.time >= 0);
+    this.box.classList.toggle("ghost", on);
+    this.syncMark(on);
+  }
+
+  /** The mark by the caption at the playhead: none while the composition draws, or when no caption is there. */
+  private syncMark(on: boolean): void {
+    if (on || !this.draw) {
+      this.pendingSince = 0;
+      this.mark?.remove();
+      this.mark = null;
+      return;
+    }
+    const now = performance.now();
+    this.pendingSince ||= now;
+    const failed = !!(this.nextFrame ?? this.frame)?.failed;
+    const phrase = now - this.pendingSince < STATE_MARK_DELAY_MS ? null : this.phraseOnScreen();
+    if (!phrase) {
+      if (this.mark) this.mark.hidden = true;
+      return;
+    }
+    const state = failed ? "error" : "working";
+    if (this.mark?.dataset.state !== state) {
+      this.mark?.remove();
+      const tip = failed ? tr("engine.captionsFailed") : tr("engine.captionsLoading");
+      const m = document.createElement("span");
+      m.className = `state-badge caption-state ${state}`;
+      m.dataset.state = state;
+      m.dataset.tip = tip;
+      m.setAttribute("aria-label", tip);
+      m.setAttribute("role", "status");
+      m.appendChild(inlineIcon(failed ? "warning" : "refresh", 13));
+      this.host.appendChild(m);
+      this.mark = m;
+    }
+    // At the phrase's top right corner, in the overlay's own pixels (the layer is scaled, the mark is not).
+    const hostBox = this.host.getBoundingClientRect();
+    const r = phrase.getBoundingClientRect();
+    const mark = this.mark!;
+    mark.hidden = false;
+    mark.style.left = `${Math.round(Math.min(r.right + 4, hostBox.right - 20) - hostBox.left)}px`;
+    mark.style.top = `${Math.round(Math.max(r.top - 8, hostBox.top + 2) - hostBox.top)}px`;
+  }
+
+  /** The DOM phrase drawn at the current time (the animation code sets its visibility). */
+  private phraseOnScreen(): HTMLElement | null {
+    if (this.time < 0) return null;
+    for (const g of this.groupHost?.querySelectorAll<HTMLElement>(".grp") ?? []) if (g.style.visibility === "visible") return g;
+    return null;
   }
 
   private startFrame(html: string, frameKey: string, width: number, height: number): void {
-    const next = new CaptionsFrame(this.box, html, width, height, () => {
-      if (this.nextFrame !== next) return;
-      this.frame?.dispose();
-      this.frame = next;
-      this.nextFrame = null;
-      next.seek(this.time);
-      next.show(true);
-      this.box.classList.add("ghost");
-    });
+    const next = new CaptionsFrame(
+      this.box,
+      html,
+      width,
+      height,
+      () => {
+        if (this.nextFrame !== next) return;
+        this.frame?.dispose();
+        this.frame = next;
+        this.nextFrame = null;
+        next.seek(this.time);
+        this.sync();
+      },
+      () => (this.frame === next || this.nextFrame === next) && this.sync(),
+    );
     next.frameKey = frameKey;
     this.nextFrame = next;
+    this.sync();
   }
 
   private dropFrames(): void {
@@ -424,11 +524,12 @@ export class SubtitleLayer {
     this.frame?.dispose();
     this.nextFrame?.dispose();
     this.frame = this.nextFrame = null;
-    this.box.classList.remove("ghost");
+    this.sync();
   }
 
   destroy(): void {
     this.dropFrames();
+    this.mark?.remove();
     this.box.remove();
     this.css.remove();
   }
@@ -450,11 +551,11 @@ export class SubtitleLayer {
     this.time = t;
     if (this.draw) {
       this.draw(t);
-      // Negative time: outside the cut (transcription screen), nothing shows.
-      this.frame?.show(t >= 0);
       if (t >= 0) this.frame?.seek(t);
+      this.sync();
       return;
     }
+    this.sync();
     const subs = p.subtitles;
     const active = subs.hidden ? [] : subs.items.filter((s) => t >= s.start && t < s.end);
     const key = active.map((a) => subs.items.indexOf(a)).join(",");

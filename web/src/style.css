@@ -238,6 +238,10 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 /* Not clipped: the selection box and its handles show outside the frame (over the stage); the subtitles stay clipped. */
 .overlay { position: absolute; inset: 0; overflow: visible; line-height: normal; }
 .overlay > .subtitle-layer { overflow: hidden; }
+/* The caption's state mark (web/src/engine/subtitles.ts): animated captions still loading, or failed. */
+.overlay > .caption-state { position: absolute; z-index: 3; padding: 2px; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; pointer-events: auto; }
+.overlay > .caption-state.error { color: #e0b060; }
+.overlay > .caption-state[hidden] { display: none; }
 .message {
   position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: min(520px, calc(100% - 32px));
   padding: 8px 30px 8px 12px; border-radius: 8px; cursor: pointer; font-size: 12.5px;

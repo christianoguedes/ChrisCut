@@ -206,3 +206,30 @@
 .te-btn[data-act="text-translate"].on .ii { color: var(--accent); }
 .te-tr-busy[hidden] { display: none; }
 .te-tr-busy { padding: 8px 24px 0; }
+
+/* The cuts panel above the text (Cut tab): three kinds per row, then length, ◀ ▶ and the actions. */
+.te-sugs-top { flex: none; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.te-sugs-top .te-sug-kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.te-sugs-top .te-sug-kind { flex-wrap: nowrap; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.te-sugs-top .te-sug-kind.on { border-color: var(--k); }
+.te-sugs-top .te-sug-name { flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.te-sugs-top .te-sug-count { margin-left: auto; white-space: nowrap; }
+.te-sugs-top .te-sug-pause { width: auto; padding-left: 0; }
+.te-sugs-top .te-sug-nav { gap: 6px; min-height: 30px; }
+.te-sugs-top .te-sug-nav .spacer { flex: 1; }
+.te-sugs-top .te-sug-of { flex: none; }
+.te-sugs-top .te-sug-nav .btn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; font-size: 12px; }
+.te-sug-len { font-variant-numeric: tabular-nums; }
+.te-sug-len strong { color: var(--text); }
+@media (max-width: 1250px) { .te-sugs-top .te-sug-kinds { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* The shortest pause that is cut: a value typed, or picked from its list. */
+.pause-combo { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 2px 0 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: 12px; cursor: text; }
+.pause-combo:focus-within { border-color: var(--accent); }
+.pause-combo .pc-input { width: 34px; min-height: 0; height: 22px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; text-align: right; font-variant-numeric: tabular-nums; }
+.pause-combo .pc-open { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.pause-combo .pc-open:hover { background: var(--panel-3); color: var(--text); }
+.ctx-menu.pc-menu { min-width: 110px; }
+.te-sugs-top .te-switch, .te-sugs-top .te-dot { flex: none; }
+.te-sugs-top .te-sug-kind.empty { opacity: 1; cursor: default; }
+.te-sugs-top .te-sug-kind.empty > :not(.te-sug-pause) { opacity: .5; }

@@ -42,7 +42,6 @@ import "./ui/text-steps/passages.js";
 import "./ui/text-steps/transcribing.js";
 import "./ui/text-steps/cuts.js";
 import "./ui/text-steps/finding.js";
-import "./ui/text-steps/review.js";
 import "./ui/text-steps/captions-step.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
