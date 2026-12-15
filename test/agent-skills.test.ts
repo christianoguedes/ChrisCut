@@ -99,7 +99,7 @@ describe("Agent Skills", () => {
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(md).toContain("## Ask before you cut");
-    for (const s of ["### Key-word captions", '`subtitles.style.lines = "word"`', "0.6 s", "Saved styles", "last look", "`shadowColor`", "## Hide the jumps", "autoZoom", String(JUMP_ZOOM), "<name>.<lang>.srt"]) expect(md).toContain(s);
+    for (const s of ["### Key-word captions", '`subtitles.style.lines = "word"`', "0.6 s", "Saved styles", "last look", "`shadowColor`", "## Hide the jumps", "autoZoom", String(JUMP_ZOOM), "`subtitles.language`"]) expect(md).toContain(s);
     // Nothing about the old floating window.
     expect(md).not.toMatch(/floating|window/i);
   });
