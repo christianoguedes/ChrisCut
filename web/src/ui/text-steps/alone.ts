@@ -17,6 +17,8 @@ export interface Alone {
   level?: string;
   /** S1b opened from S1 (alone): it goes back there instead of applying its marks itself. */
   from?: "sources";
+  /** S3 shown by "Finish and go to the timeline" (the last step): its next button finishes. */
+  finish?: boolean;
 }
 
 /** The step's params as an "alone" opening, or null when the step is part of the journey. */
@@ -26,12 +28,13 @@ export function aloneOf(params?: Record<string, unknown>): Alone | null {
   if (params.back === "captions") a.back = "captions";
   if (typeof params.level === "string") a.level = params.level;
   if (params.from === "sources") a.from = "sources";
+  if (params.finish === true) a.finish = true;
   return a;
 }
 
 /** The params that keep the next step alone (plus `extra`). */
 export function aloneParams(a: Alone, extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return { alone: true, ...(a.back ? { back: a.back } : {}), ...(a.level ? { level: a.level } : {}), ...extra };
+  return { alone: true, ...(a.back ? { back: a.back } : {}), ...(a.level ? { level: a.level } : {}), ...(a.finish ? { finish: true } : {}), ...extra };
 }
 
 /** Where the step goes when it is done (or left): the editor, on the tab it came from. */

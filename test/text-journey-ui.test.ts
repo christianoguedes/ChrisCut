@@ -430,9 +430,18 @@ describe("(b) Automatic and (c) a later visit", () => {
   });
 
   it("(c) a later visit opens on the editor; deleting the first sentence (clip at 0, with captions) keeps the captions in step", async () => {
-    // E4: Finish shows what the journey added in this visit.
+    // Automatic made the captions with the default look, never shown: Finish shows the look first,
+    // as the last step (no step bar, "Back to the text"); its button finishes.
     await page.locator("[data-act=text-finish]").click();
+    await page.locator(".tm-screen-captions .s3 .csp").waitFor();
+    expect(await page.locator("#textMode .tm-steps").isVisible()).toBe(false);
+    expect(await page.locator("[data-act=journey-back]").textContent()).toBe(t("textMore.back"));
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.finish"));
+    const look = await project();
+    // E4: Finish shows what the journey added in this visit.
+    await page.locator("[data-act=journey-next]").click();
     await page.locator("#textMode").waitFor({ state: "hidden" });
+    expect(content(await project())).toBe(content(look));
     await page.locator(".tm-toast").waitFor();
     expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-pressed")).toBe("true");
     await shot("e4-back-to-timeline");

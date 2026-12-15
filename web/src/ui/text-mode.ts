@@ -329,7 +329,8 @@ export class TextMode {
     this.root.append(this.bar, this.cols, this.foot, this.tlRow);
 
     // The top bar: the mode switch and the green Finish button.
-    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="mode-timeline"], [data-act="text-finish"]')) b.onclick = () => this.close();
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="mode-timeline"]')) b.onclick = () => this.close();
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="text-finish"]')) b.onclick = () => this.finishStep();
     document.querySelector<HTMLButtonElement>('[data-act="mode-text"]')!.onclick = () => this.open();
 
     // The compact timeline (empty until it is built: the stub throws).
@@ -433,6 +434,21 @@ export class TextMode {
     this.env.fit();
   }
 
+  /**
+   * The green "Finish and go to the timeline": from the editor, with captions whose look
+   * was not shown in this session (Automatic, or captions made in the editor), the
+   * caption look (S3) comes first, as the last step; its button finishes. Else it leaves.
+   */
+  finishStep(): void {
+    const p = this.env.store.project;
+    const j = this.journey;
+    if (this.open_ && this.current?.id === "editor" && p?.subtitles.items.length && !p.subtitles.hidden && !j.styleSeen) {
+      this.go("captions", { alone: true, finish: true });
+      return;
+    }
+    this.close();
+  }
+
   /** Leaves Text mode (E4): everything done stays; the Timeline layout comes back as it was. */
   close(): void {
     if (!this.open_) return;
@@ -492,8 +508,8 @@ export class TextMode {
     if (!m) return;
     this.unmount();
     const j = this.journey;
-    // A journey left half way reopens there; the editor ends it.
-    if (m.id === "editor") {
+    // A journey left half way reopens there; the editor ends it (and so does Finish's last step).
+    if (m.id === "editor" || params?.finish) {
       j.screen = null;
       j.params = undefined;
     } else {

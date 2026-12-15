@@ -757,6 +757,7 @@ Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototy
 
 
 - The green button (or the mode switch, or `T`) leaves Text mode. Everything already done stays; there is nothing to "save".
+- **The caption look comes first.** From the editor, when the project has captions on show whose look was not shown in this session (`journey.styleSeen`: Automatic, or captions made in the editor), the green button opens S3 alone as the last step (`{ alone: true, finish: true }`: no step bar, "Back to the text", the next button reads **Finish and go to the timeline** and leaves). Seen once (S3 opened in any way), the button leaves at once; the mode switch and `T` always leave at once. The step never reopens by itself on the next visit.
 - If the journey added something in this visit, a green toast appears for 6 s over the preview: check + `52 cuts applied · 41 captions created · alternating zoom on the cuts` / `52 cortes aplicados · 41 legendas criadas · zoom alternado nos cortes` (only the parts that happened).
 - In Timeline mode: the mode switch shows Timeline active; **Render** is back.
 - A selected caption shows, in the inspector, an outline button captions icon + **Open in Text / Abrir no Texto**: enters Text mode on E2 with that caption selected. (The existing `editTranscript` of the timeline does the same for a clip, opening E1 at that clip.)

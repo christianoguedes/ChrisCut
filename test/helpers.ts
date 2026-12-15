@@ -44,5 +44,7 @@ export async function openTextMode(page: Page): Promise<void> {
 /** Leaves Text mode with its green "Finish and go to the timeline" button (nothing happens when it is closed). */
 export async function closeTextMode(page: Page): Promise<void> {
   if (await page.locator("#textMode").isVisible()) await page.locator('[data-act="text-finish"]').click();
+  // Captions whose look was not shown yet: the look comes first, as the last step; its button finishes.
+  if (await page.locator('#textMode [data-act="journey-next"]').isVisible()) await page.locator('#textMode [data-act="journey-next"]').click();
   await page.locator("#textMode").waitFor({ state: "hidden" });
 }

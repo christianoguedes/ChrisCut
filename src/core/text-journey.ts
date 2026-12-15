@@ -348,6 +348,8 @@ export interface JourneyState {
   review: ReviewCut[] | null;
   /** What the journey added in this visit of Text mode (the E4 toast); reset on every entry. */
   added: { cuts: number; captions: number; jumpZoom: boolean };
+  /** The caption look (S3) was shown in this session: "Finish" leaves at once (else it shows it first). */
+  styleSeen?: boolean;
 }
 
 /** A fresh journey state (before S0). */

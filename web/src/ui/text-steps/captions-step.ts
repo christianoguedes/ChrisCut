@@ -59,6 +59,8 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   // Opened alone (More actions "Style and animation", the Captions tab's button): the panel, no step bar,
   // "Back to the text" (or "to the captions"); what to caption is asked only while there are no captions.
   const alone = aloneOf(params);
+  // The look was shown: "Finish and go to the timeline" leaves at once from now on.
+  journey.styleSeen = true;
   const hasCaptions = () => store.project.subtitles.items.length > 0;
   let what: CaptionWhat = alone ? "all" : (whatOf.get(journey) ?? "all");
   const setWhat = (w: CaptionWhat) => {
@@ -159,11 +161,16 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
       return ctx.setFooter({
         back: aloneBack(ctx, alone, () => run?.cancel()),
         next: {
-          step: t("textCaptions.editor"),
+          // Shown by "Finish and go to the timeline": the last step, its button finishes.
+          step: alone.finish ? t("textShell.finish") : t("textCaptions.editor"),
           what: !make ? undefined : what === "none" ? t("textCaptions.noCaptions") : t("textCaptions.creates"),
           busy: !!run,
           // With captions already, the panel changed them live: nothing more to create.
-          onClick: () => (make ? create(() => toEditor(ctx, alone)) : toEditor(ctx, alone)),
+          onClick: () => {
+            const then = alone.finish ? () => ctx.finish() : () => toEditor(ctx, alone);
+            if (make) create(then);
+            else then();
+          },
         },
       });
     }
