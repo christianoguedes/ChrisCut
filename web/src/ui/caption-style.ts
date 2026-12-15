@@ -785,7 +785,7 @@ function animationSection(st: SubtitleStyle, change: Change, o: CaptionPanelOpti
   );
 }
 
-/** S3.4 TEXT: the font menu and the weight on the left; size, spacing, colors and the four switches on the right. */
+/** S3.4 TEXT: the font menu, size and weight; height, spacing and colours; the alignment; then the four switches. */
 function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions): HTMLElement {
   const { width, height } = o.frame;
   const field = (label: string, el: HTMLElement, cls = "") => h("div", { class: `csp-field${cls ? ` ${cls}` : ""}` }, h("span", { class: "csp-flabel" }, label), el);
@@ -801,7 +801,8 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
   );
   // The menu opens right under the font field (over the rows under it).
   const fontAt = h("div", { class: "csp-fontat" }, field(t("captionStyle.font"), fontBtn));
-  const fontCol = h("div", { class: "csp-tx-row csp-tx-font" }, fontAt, field(t("captionStyle.weight"), captionWeightControl(st, change), "csp-weight"));
+  const sizeField = field(t("captionStyle.size"), scrub(st.fontSize, (v) => ({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, tip: t("captionStyle.sizeTip"), cls: "cs-size" }), "csp-size");
+  const fontCol = h("div", { class: "csp-tx-row csp-tx-font" }, fontAt, sizeField, field(t("captionStyle.weight"), captionWeightControl(st, change), "csp-weight"));
   let menu: HTMLElement | null = null;
   const closeFont = () => {
     menu?.remove();
@@ -843,16 +844,6 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
     document.addEventListener("mousedown", away, true);
     document.addEventListener("keydown", esc, true);
   });
-
-  const hlKey = st.animation === "caixa" ? "boxColor" : "highlightColor";
-  const fields = h(
-    "div",
-    { class: "csp-tx-row csp-fields" },
-    field(t("captionStyle.size"), scrub(st.fontSize, (v) => ({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, tip: t("captionStyle.sizeTip"), cls: "cs-size" })),
-    field(t("captionStyle.spacing"), scrub(st.letterSpacing ?? -0.5, (v) => ({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, tip: t("captionStyle.letterSpacingTip"), cls: "cs-spacing" })),
-    field(t("captionStyle.colorShort"), swatchField(st.color, (v) => change({ color: v }), t("captionStyle.color"), "cap-color"), "wide"),
-    field(t("captionStyle.highlight"), swatchField(st[hlKey], (v) => change({ [hlKey]: v }), t("captionStyle.highlightTip"), "cap-highlight"), "wide"),
-  );
 
   // Alignment and height: the caption box stays where it is (changing the alignment moves the
   // anchor `x` to the box's left, centre or right); the height is the baseline `y` as a % of the
@@ -904,12 +895,17 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
     b.addEventListener("mousedown", (e) => e.preventDefault());
     return b;
   };
-  const placeRow = h(
+  const hlKey = st.animation === "caixa" ? "boxColor" : "highlightColor";
+  const fields = h(
     "div",
-    { class: "csp-tx-row csp-place" },
-    field(t("captionStyle.align"), alignSeg),
+    { class: "csp-tx-row csp-fields" },
     field(t("captionStyle.position"), h("span", { class: "csp-height" }, heightIn, h("span", { class: "csp-nudges" }, nudge(1), nudge(-1)))),
+    field(t("captionStyle.spacing"), scrub(st.letterSpacing ?? -0.5, (v) => ({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, tip: t("captionStyle.letterSpacingTip"), cls: "cs-spacing" })),
+    field(t("captionStyle.colorShort"), swatchField(st.color, (v) => change({ color: v }), t("captionStyle.color"), "cap-color"), "wide"),
+    field(t("captionStyle.highlight"), swatchField(st[hlKey], (v) => change({ [hlKey]: v }), t("captionStyle.highlightTip"), "cap-highlight"), "wide"),
   );
+
+  const placeRow = h("div", { class: "csp-tx-row csp-place" }, field(t("captionStyle.align"), alignSeg));
 
   // Outline: on = a width; off stores 0 and remembers the width to restore it.
   const outlineOn = st.outlineWidth > 0;

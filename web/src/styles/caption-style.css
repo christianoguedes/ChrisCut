@@ -76,14 +76,14 @@
 /* Rows of one grid: font + weight; size, spacing and the two colors; then the effect tiles. */
 .csp-text { display: flex; flex-direction: column; gap: 14px; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); }
 .csp-tx-row { display: grid; gap: 10px; align-items: end; }
-.csp-tx-font { grid-template-columns: minmax(0, 1fr) auto; }
+.csp-tx-font { grid-template-columns: minmax(0, 1fr) minmax(84px, 120px) auto; }
 .csp-fontat { position: relative; min-width: 0; }
 .csp-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .csp-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
 .csp-weight .seg { display: inline-flex; min-height: 36px; }
 .csp-weight .seg button { min-height: 36px; padding: 0 12px; font-size: 12px; }
 /* Alignment (three icons) and height (a % field with up and down arrows). */
-.csp-place { grid-template-columns: auto minmax(0, 1fr); }
+.csp-place { grid-template-columns: auto; justify-content: start; }
 .csp-align { display: inline-flex; min-height: 36px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); overflow: hidden; }
 .csp-align-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .csp-align-btn + .csp-align-btn { border-left: 1px solid var(--line); }
