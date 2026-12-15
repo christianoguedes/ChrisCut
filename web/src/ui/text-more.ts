@@ -21,7 +21,7 @@ import { skeletonCards, topJobs, type SkeletonCards } from "./ai-busy.js";
 import { fmtDuration, h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
 import { openMenu } from "./menu.js";
-import type { FooterSpec, TextCtx, TextPlayback } from "./text-mode.js";
+import { cutsHidden, setTextPrefs, type FooterSpec, type TextCtx, type TextPlayback } from "./text-mode.js";
 
 /** What the panel needs from the editor around it. */
 export interface TextMoreEnv {
@@ -334,7 +334,8 @@ export class TextMore {
   }
 
   private paintMenu(): void {
-    const jumpsOn = this.ctx.store.project?.clips.some((c) => c.autoZoom) ?? false;
+    const proj = this.ctx.store.project;
+    const jumpsOn = !!proj && cutsHidden(proj, new Map(Object.entries(this.ctx.store.media ?? {})) as Map<string, SourceInfo>);
     this.menu.replaceChildren(
       ...groups().map((g) =>
         h(
@@ -405,13 +406,15 @@ export class TextMore {
     openMenu(r.left, r.bottom + 2, files.map((id) => ({ label: name(id), icon: "film", run: () => go(id) })));
   }
 
-  /** "Hide the jumps": on (alternating zoom on the cuts made by text) or off, one undo. */
+  /** "Hide the cuts": on (alternating zoom on the cuts made by text) or off, one undo. */
   private toggleJumps(): void {
     const store = this.ctx.store;
     const p = store.project;
     if (!p) return;
-    const on = p.clips.some((c) => c.autoZoom);
     const sources = new Map(Object.entries(store.media ?? {})) as Map<string, SourceInfo>;
+    const on = cutsHidden(p, sources);
+    // Kept for the next cuts made by text (the editor's cuts follow it).
+    setTextPrefs({ jumpZoom: !on });
     const next = on ? removeJumpZoom(p) : applyJumpZoom(p, sources);
     if (next !== p && !store.apply(next)) this.ctx.message(t("script.editFailed"), "error");
     this.paintMenu();

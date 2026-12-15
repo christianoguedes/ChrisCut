@@ -12,7 +12,7 @@ import type { Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { TextTimeline, type TextTimelineRow } from "./text-timeline.js";
 import { buildScript } from "../../../src/core/script.js";
-import { newJourney, PAUSE_CUT_DEFAULT, stepSuggestions } from "../../../src/core/text-journey.js";
+import { applyJumpZoom, newJourney, PAUSE_CUT_DEFAULT, stepSuggestions } from "../../../src/core/text-journey.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import { t, tn } from "../../../src/i18n/index.js";
 import { api, type TranscriptListItem } from "../api.js";
@@ -108,7 +108,7 @@ export interface TextPrefs {
   assistantOpen?: boolean;
   /** How the editor shows the text. */
   view?: "clean" | "spoken";
-  /** "Hide the jumps" (S2), default on. */
+  /** "Hide the cuts" (S2 and the editor), default on. */
   jumpZoom?: boolean;
   /** Shortest pause the pause cut removes (s), default PAUSE_CUT_DEFAULT. */
   pauseCut?: number;
@@ -143,6 +143,16 @@ export function textPrefs(): TextPrefs {
   if (migrated) localStorage.setItem(PREFS_KEY, JSON.stringify(p));
   return p;
 }
+/**
+ * "Hide the cuts" is on for this project: its cuts already have the alternating zoom, or
+ * it has no cut to zoom yet and the person did not turn it off (it is on by default). A
+ * project whose cuts have no zoom had it turned off: the next cuts made by text follow that.
+ */
+export function cutsHidden(p: Project, sources: Map<string, SourceInfo>): boolean {
+  if (p.clips.some((c) => c.autoZoom)) return true;
+  return (textPrefs().jumpZoom ?? true) && applyJumpZoom(p, sources) === p;
+}
+
 export function setTextPrefs(patch: Partial<TextPrefs>): void {
   localStorage.setItem(PREFS_KEY, JSON.stringify({ ...textPrefs(), ...patch }));
 }

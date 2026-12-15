@@ -27,7 +27,7 @@ export const LEVEL_KINDS: Record<Exclude<CutLevel, "manual">, CutKind[]> = {
 
 /** Default shortest pause the automatic pause cut removes (s). One place to change it. */
 export const PAUSE_CUT_DEFAULT = 10; // owner's instruction; see section 9, assumption A1
-/** Zoom factor of "Hide the jumps". */
+/** Zoom factor of "Hide the cuts". */
 export const JUMP_ZOOM = 1.08;
 
 /** The screens of Text mode (6.6). Shared by the shell (web/src/ui/text-mode.ts) and the chat context (src/server/types.ts). */
@@ -254,7 +254,7 @@ export function applyReview(p: Project, sources: Sources, doc: ScriptDoc, cuts: 
 }
 
 /**
- * "Hide the jumps": walking each track's speech clips in timeline order, a flag
+ * "Hide the cuts": walking each track's speech clips in timeline order, a flag
  * toggles at every jump (two touching clips of the same file, the second starting
  * later in the file than the first ended: a cut made by text) and goes back off
  * where a run of jumps ends; the clips with the flag on are zoomed by `JUMP_ZOOM`
@@ -290,7 +290,7 @@ export function applyJumpZoom(p: Project, sources: Sources): Project {
   return same ? p : work;
 }
 
-/** Takes the zoom of "Hide the jumps" away: `transform.scale` ÷ `autoZoom`, and the marker goes. */
+/** Takes the zoom of "Hide the cuts" away: `transform.scale` ÷ `autoZoom`, and the marker goes. */
 export function removeJumpZoom(p: Project): Project {
   if (!p.clips.some((c) => c.autoZoom !== undefined)) return p;
   const next = structuredClone(p);
@@ -342,7 +342,7 @@ export interface JourneyState {
   targetSeconds: number;
   /** Shortest pause cut in the review (s). */
   pauseMin: number;
-  /** "Hide the jumps" (S2). */
+  /** "Hide the cuts" (S2). */
   jumpZoom: boolean;
   /** The review's cuts with their enabled state (S2c); null = not built yet. */
   review: ReviewCut[] | null;

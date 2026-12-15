@@ -18,7 +18,12 @@
 .te-row1 { flex-wrap: wrap; }
 /* The selection row: always there, the same height and order; only enabled or not. */
 .te-selrow { height: 48px; box-sizing: border-box; flex-wrap: nowrap; overflow: hidden; background: var(--panel); }
-.te-sel-label { flex: none; margin-right: 4px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+/* Its actions are icons only (name and shortcut in the tooltip). */
+.te-btn.te-ico { justify-content: center; min-width: 36px; padding: 0 8px; }
+.te-btn.te-ico .ii { color: var(--text); }
+/* The Cut tab's tools (Suggest cuts, Fit, Hide the cuts, Key words): in view, as icons. */
+.te-tools-cut { display: inline-flex; flex: none; gap: 4px; }
+.te-btn.te-ico.on { background: var(--accent); border-color: var(--accent); }
 .te-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; white-space: nowrap; }
 .te-btn .ii { display: inline-flex; color: var(--muted); }
 .te-btn[hidden] { display: none; }

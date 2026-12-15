@@ -316,14 +316,14 @@ Content column, centred:
 |---|---|
 | film icon · **what is on the timeline / o que está na timeline** | S1 |
 | scissors icon · **cuts: Standard / cortes: Padrão** | S2 |
-| zoom icon · **hide the jumps / disfarçar pulos** | S2 |
+| zoom icon · **hide the cuts / disfarçar cortes** | S2 |
 | captions icon · **captions: default style / legendas: estilo padrão** | S3 |
 
 No step bar, no footer. Compact timeline: rows *clips* and *speech*.
 
 Assistant chips (fixed): "What will Automatic do? / O que o automático vai fazer?", "Which option suits this video? / Qual opção combina com este vídeo?", "I only want captions, no cuts / Só quero legendar, sem cortar".
 
-**Automatic means exactly:** sources = the speech clips already on the timeline (nothing added, nothing reordered); transcription engine = the remembered one (`preferredEngine`), language automatic; level = `standard`; "hide the jumps" on; captions = everything, with the default style (section S3.2). It still stops at the review (S2c): nothing is applied before the person presses the next button there.
+**Automatic means exactly:** sources = the speech clips already on the timeline (nothing added, nothing reordered); transcription engine = the remembered one (`preferredEngine`), language automatic; level = `standard`; "hide the cuts" on; captions = everything, with the default style (section S3.2). It still stops at the review (S2c): nothing is applied before the person presses the next button there.
 
 **Files:** `web/src/ui/text-steps/start.ts`.
 
@@ -482,7 +482,7 @@ Prototype of this screen (HTML, exact sizes and colours): [`text-journey/prototy
   - One of light / standard / tight carries a small badge **suggested / sugerido** (spark icon, outline `--accent`): the level `recommendLevel()` returns (section 6.1). Tooltip: why, e.g. "9 long pauses and 4 repeated lines". The badge does **not** select the card.
   - When a line was said more than once, Standard and above keep the best take and cut the others. The AI decides which take is best; there is no take picker.
 - Under the cards, two options that only apply with a level. With Manual selected they are dimmed (40% opacity) and disabled:
-  - a checkbox (`data-act="cut-zoom"`) with a zoom icon: **Hide the jumps: alternate a slight zoom at each cut / Disfarçar os pulos: alternar um leve zoom a cada corte**. Default on; remembered.
+  - a checkbox (`data-act="cut-zoom"`) with a zoom icon: **Hide the cuts: alternate a slight zoom at each cut / Disfarçar os cortes: alternar um leve zoom a cada corte**. Default on; remembered.
   - a text field (`data-act="cut-instructions"`) labelled **Instructions for the AI (optional) / Instruções para a IA (opcional)**, e.g. "remove the part where I talk about the sponsor".
 - Footer: 3.7. The next button changes with the selection: Manual → **Captions** ("no automatic cuts"); any level → **Review cuts** ("the AI looks for the cuts").
 
@@ -548,7 +548,7 @@ One rule to understand the whole screen: **what is struck through leaves the vid
   - a dot + the kind + the AI's reason in a few words (`CutSuggestion.note`), e.g. "Repeat · the AI kept the 2nd take";
   - **Listen without it / Ouvir sem o trecho** (`data-act="rev-listen"`, play icon): plays from 2 s before the passage, skips it, and plays 2 s after. For a dotted passage the button reads **Listen / Ouvir** and plays it.
   - **Keep in the video / Manter no vídeo** (`data-act="rev-keep"`, restore icon) on a struck passage; **Cut this too / Cortar também** (trash icon) on a dotted one. It toggles that one cut only. Key: `Space` toggles the current cut when the popover is open; `Enter` listens.
-- Footer: 3.7. **Cut nothing** goes on without cutting; the proposals stay available in the editor (Suggestions tab). The **next** button applies every struck cut in **one** `store.apply` (one undo): `deleteTokens(p, sources, doc, keys)` with the token keys of all enabled cuts, then, if "Hide the jumps" is on, `applyJumpZoom()` (section 6.1). Then it goes to S3 (Step by step) or, in Automatic, creates the captions with the default style and goes to E1.
+- Footer: 3.7. **Cut nothing** goes on without cutting; the proposals stay available in the editor (Suggestions tab). The **next** button applies every struck cut in **one** `store.apply` (one undo): `deleteTokens(p, sources, doc, keys)` with the token keys of all enabled cuts, then, if "Hide the cuts" is on, `applyJumpZoom()` (section 6.1). Then it goes to S3 (Step by step) or, in Automatic, creates the captions with the default style and goes to E1.
 - Cuts that were not applied (off) stay as pending suggestions in the editor.
 
 Compact timeline: *suggestions* (one tick per cut), *words* (struck cuts hatched), *speech*.
@@ -638,11 +638,12 @@ This is `TextScreen` (`web/src/ui/text-screen.ts`), reorganised. Every later vis
 | `view-clean` / `view-spoken` | segmented: **Clean / Limpa**, **As spoken / Como foi falado** | Only changes what the text shows. Clean: the tidied text (`analysis.display`), no fillers, no sounds, pauses of 1 s or more as pills. As spoken: every word as said, fillers and sounds (`(cough)`) included, every pause of 0.3 s or more as a pill. **It cuts nothing.** Remembered. |
 | `text-find` | magnifier + **Find / Localizar** | The existing find bar (`Ctrl+F`), with replace (text only) and "remove every match from the video". |
 | `text-pauses` | pause icon + **Cut pauses > N s / Cortar pausas > N s** | The existing pause cut. Click: a small popover with the threshold field and the button **Cut N pauses / Cortar N pausas**. One undo. The field opens with the last value the person chose (D1). |
+| `cut-suggest`, `cut-fit`, `cut-hide`, `cut-keywords` | icons only (wand, stopwatch, zoom, star), name and what each does in the tooltip | The Cut tab's tools, always in view (no menu): **Suggest cuts** (S2 alone), **Fit to a length** (S2 Summary alone), **Hide the cuts** (on/off, pressed while on; remembered and **on by default**: on while the project's cuts have the zoom, or while it has no cut yet and the person did not turn it off (`cutsHidden` in `text-mode.ts`); while on, every cut made in the editor gets the alternating zoom in the same undo step) and **Key words** (the Captions tab's Key words only). |
 | `text-suggestions` | **bulb** icon + **Suggestions · N / Sugestões · N** | Opens the Suggestions tab of the right column (E1.5). Hidden when N = 0. Not the assistant: bulb, never spark. |
 | `text-more` | chevron-down + **More actions / Mais ações** | Opens the More actions panel (E3). |
 | — (right aligned) | `length 7:45` / `duração 7:45` | The edit's current length. |
 
-**E1.2 Selection row** (second row, **always visible**). Starts with the small muted word **selection: / seleção:**. A button that does not apply right now is dimmed (40%) and disabled; it never disappears, so nothing jumps.
+**E1.2 Selection row** (second row, **always visible**). **Icons only**: the action's name, what it does and its key are in the tooltip (no text on the row; the assistant is already beside it, so there is no "Ask the AI" here). A button that does not apply right now is dimmed (40%) and disabled; it never disappears, so nothing jumps.
 
 | `data-act` | Look | Enabled when | Action |
 |---|---|---|---|
@@ -653,7 +654,6 @@ This is `TextScreen` (`web/src/ui/text-screen.ts`), reorganised. Every later vis
 | `script-cutsel` | **scissors** + **Cut to move / Recortar para mover** | played words are selected | `Ctrl+X`: takes them out and keeps them to paste elsewhere. |
 | `script-paste` | paste icon + **Paste here / Colar aqui** | something was copied or cut, and the cursor is placed | `Ctrl+V`: inserts before the cursor. |
 | `text-correct` | pencil + **Fix word / Corrigir palavra** | exactly one caption-able stretch is selected | Changes only the text of the captions (`correctWords`). The video is not cut. |
-| `sel-ask` | spark + **Ask the AI / Perguntar à IA** | something is selected | Puts the selection in the assistant's message field as context and focuses it. |
 
 Today's floating bar uses the scissors-like `razor` icon for delete, which reads as "cut to clipboard" and was reported as confusing. **Delete becomes trash; scissors is only "Cut to move".**
 
@@ -733,7 +733,7 @@ File: `web/src/ui/text-more.ts`.
 | | Passages of a file / Trechos de um arquivo | S1b (asks which file when there are several) |
 | **TRIM / ENXUGAR** | Suggest cuts / Sugerir cortes | S2 |
 | | Fit a length / Ajustar à duração | S2 with Summary selected |
-| | Hide the jumps / Disfarçar os pulos | Toggles the alternating zoom on the cuts of the edit now (`applyJumpZoom` / `removeJumpZoom`); a check shows when it is on |
+| | Hide the cuts / Disfarçar os cortes | Toggles the alternating zoom on the cuts of the edit now (`applyJumpZoom` / `removeJumpZoom`); a check shows when it is on |
 | **CAPTION / LEGENDAR** | Style and animation / Estilo e animação | S3 panel |
 | | Key words only / Só palavras-chave | E2 action |
 | | Translate captions / Traduzir legendas | E2 translate menu |
@@ -778,7 +778,7 @@ export const LEVEL_KINDS: Record<Exclude<CutLevel, "manual">, CutKind[]>;
 
 /** Default shortest pause the automatic pause cut removes (s). One place to change it. */
 export const PAUSE_CUT_DEFAULT = 10; // owner's instruction; see section 9, assumption A1
-/** Zoom factor of "Hide the jumps". */
+/** Zoom factor of "Hide the cuts". */
 export const JUMP_ZOOM = 1.08;
 
 export interface SourceRow { assetId: string; checked: boolean; onTimeline: boolean; transcribed: boolean; hasAudio: boolean; kind: "video" | "audio"; duration: number; movable: boolean; picks?: { from: number; to: number }[] }
@@ -853,7 +853,7 @@ Nothing in this pass changes the project. Suggestions are only chips; cuts are o
 | Field | Type | Meaning |
 |---|---|---|
 | `subtitles.style.shadowColor` | colour string, optional, default `#000000` | Colour of the caption shadow. Applies in the render (`src/render/ass.ts`: the ASS back colour; `src/core/captions.ts`: the `text-shadow` of animated captions, and add it to the preset key list near line 350) **and** in the preview (`web/src/engine/subtitles.ts`: the `drop-shadow`). `test/preview.test.ts` must stay green and gain a case with a coloured shadow. |
-| `clips[].autoZoom` | number > 1, optional | Set by "Hide the jumps": the factor already multiplied into `transform.scale` (6.1). Purely a marker; render and preview ignore it. |
+| `clips[].autoZoom` | number > 1, optional | Set by "Hide the cuts": the factor already multiplied into `transform.scale` (6.1). Purely a marker; render and preview ignore it. |
 
 "Words per line: Automatic" needs **no** format change: `wordsPerGroup` stays 1 to 12; Automatic is stored as `wordsPerGroup: 12` together with the width limit already applied by `groupWords` (`captionMaxChars`). The control shows "Automatic" when the value is 12.
 

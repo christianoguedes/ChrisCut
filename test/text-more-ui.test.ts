@@ -105,7 +105,11 @@ beforeAll(async () => {
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+  await page.addInitScript(() => {
+    localStorage.setItem("chrisCut.chatOpen", "0");
+    // "Hide the cuts" is on by default; these tests compare clips cut without the zoom.
+    if (localStorage.getItem("chrisCut.textPrefs") === null) localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ jumpZoom: false }));
+  });
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
   // The steps a More item opens are other packages' screens: stand-ins that record how they were opened.
@@ -180,7 +184,7 @@ describe("More actions (E3)", () => {
     expect(await page.locator(".script-body").isVisible()).toBe(true);
   });
 
-  it("Hide the jumps zooms the cuts made by text in one edit, and takes it away again", async () => {
+  it("Hide the cuts zooms the cuts made by text in one edit, and takes it away again", async () => {
     // A cut made by text: a jump between two pieces of the same file.
     await word("hoje").click();
     await page.keyboard.press("Shift+ArrowRight");

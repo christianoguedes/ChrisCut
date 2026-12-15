@@ -42,7 +42,7 @@ import {
   type ScriptToken,
 } from "../../../src/core/script.js";
 import { applyCaptionTranslation } from "../../../src/core/caption-translate.js";
-import { applyReview, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
+import { applyJumpZoom, applyReview, removeJumpZoom, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
 import { lengthOf } from "../../../src/core/edit.js";
 import { frameSize } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
@@ -54,12 +54,12 @@ import { fmtDuration, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { scrubInput } from "./inspector.js";
 import { chooseEngine } from "./transcribe-engine.js";
-import { askAssistant, type AssistantDock } from "./chat.js";
+import type { AssistantDock } from "./chat.js";
 import { CaptionLines, styledProject } from "./caption-lines.js";
 import { applyLastOrDefaultCaptionStyle } from "../caption-defaults.js";
 import { filePassages } from "./text-steps/sources.js";
 import { foundHighlights, onHighlights, playStretch, TextMore } from "./text-more.js";
-import { registerTextScreen, setTextPrefs, textPrefs, textScreen, type SidePanel, type TextCtx } from "./text-mode.js";
+import { cutsHidden, registerTextScreen, setTextPrefs, textPrefs, textScreen, type SidePanel, type TextCtx } from "./text-mode.js";
 
 /**
  * The assistant docked in this screen: the editor's own chat, moved into `host`
@@ -364,7 +364,12 @@ export class TextScreen {
     this.tools.append(this.row1, this.row2);
 
     const btn = (act: string, icon: string, label: string, tip: string, run: () => void, key?: string) => {
-      const b: HTMLButtonElement = h("button", { type: "button", class: "btn te-btn", "data-act": act, "data-tip": tip, disabled: true }, inlineIcon(icon, 14), h("span", {}, label), key ? h("kbd", { class: "te-key" }, key) : null);
+      // Icons only: the action's name and what it does in the tooltip (no text clutter on the row).
+      const b: HTMLButtonElement = h(
+        "button",
+        { type: "button", class: "btn te-btn te-ico", "data-act": act, "data-tip": `${label}\n${tip}`, "aria-label": label, ...(key ? { "data-key": key } : {}), disabled: true },
+        inlineIcon(icon, 16),
+      );
       b.onclick = () => {
         run();
         // Fix word puts its field in the text: the focus stays there.
@@ -374,15 +379,13 @@ export class TextScreen {
       return b;
     };
     this.row2.append(
-      h("span", { class: "te-sel-label" }, t("script.selection")),
       btn("sel-listen", "play", t("script.listen"), t("script.listenTip"), () => this.listenSel()),
       btn("script-delete", "trash", t("script.remove"), t("script.deleteTip"), () => this.deleteSel(), "Del"),
       btn("script-restore", "restore", t("script.restore"), t("script.restoreTip"), () => this.restoreSel()),
       btn("script-copy", "copy", t("script.copy"), t("script.copyTip"), () => this.copySel(false)),
       btn("script-cutsel", "razor", t("script.cutToMove"), t("script.cutToMoveTip"), () => this.copySel(true)),
       btn("script-paste", "paste", t("script.pasteHere"), t("script.pasteTip"), () => this.paste()),
-      btn("text-correct", "pencil", t("script.fixWord"), t("texto.correctTip"), () => this.fixWord()),
-      btn("sel-ask", "spark", t("script.askAi"), t("script.askAiTip"), () => this.askAi()),
+      btn("text-correct", "pencil", t("script.fixWord"), t("texto.correctTip"), () => this.fixWord(), "F2"),
     );
     this.paintRow1();
   }
@@ -415,6 +418,7 @@ export class TextScreen {
         ]),
         findBtn,
         this.pauseBtn,
+        this.cutTools(),
       );
     } else {
       const style = h("button", { type: "button", class: "btn te-btn", "data-act": "cap-style", "data-tip": t("script.capStyleTip") }, inlineIcon("pencil", 14), h("span", {}, t("script.capStyle")));
@@ -867,6 +871,13 @@ export class TextScreen {
     this.sugBtn.hidden = !n;
     this.sugBtn.replaceChildren(inlineIcon("bulb", 14), h("span", {}, t("script.suggestionsBtn", { n })));
     this.pauseBtn.replaceChildren(inlineIcon("pause", 14), h("span", {}, t("script.cutPausesOver", { n: fmtN(this.pauseCut()) })));
+    const hide = this.row1.querySelector<HTMLElement>('[data-act="cut-hide"]');
+    if (hide) {
+      const p = this.store.project;
+      const on = !!p && cutsHidden(p, this.sources);
+      hide.classList.toggle("on", on);
+      hide.setAttribute("aria-pressed", String(on));
+    }
     this.paintMoreBtn();
     const p = this.store.project;
     let len = p?.duration ?? 0;
@@ -882,6 +893,47 @@ export class TextScreen {
     }
     this.lengthEl.replaceChildren(`${t("script.length")} `, h("strong", {}, fmtDuration(len)));
     this.paintSide();
+  }
+
+  /**
+   * The Cut tab's tools, always in view (no menu): Suggest cuts, Fit to a length, Hide
+   * the cuts (on/off) and Key words. Icons; the name and what each does in its tooltip.
+   */
+  private cutTools(): HTMLElement {
+    const tool = (act: string, icon: string, label: string, tip: string, run: () => void, pressed?: boolean) => {
+      const b = h(
+        "button",
+        { type: "button", class: `btn te-btn te-ico${pressed ? " on" : ""}`, "data-act": act, "data-tip": `${label}\n${tip}`, "aria-label": label, ...(pressed !== undefined ? { "aria-pressed": String(pressed) } : {}) },
+        inlineIcon(icon, 16),
+      );
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.onclick = run;
+      return b;
+    };
+    const p = this.store.project;
+    const hidden = !!p && cutsHidden(p, this.sources);
+    return h(
+      "div",
+      { class: "te-tools-cut", role: "group" },
+      tool("cut-suggest", "wand", t("textMore.cuts"), t("textMore.cutsTip"), () => this.ctx?.go("cuts", { alone: true })),
+      tool("cut-fit", "stopwatch", t("textMore.fit"), t("textMore.fitTip"), () => this.ctx?.go("cuts", { alone: true, level: "summary" })),
+      tool("cut-hide", "zoomIn", t("textMore.jumps"), t("textMore.jumpsTip"), () => this.toggleHideCuts(), hidden),
+      tool("cut-keywords", "star", t("textMore.keywords"), t("textMore.keywordsTip"), () => {
+        this.setTab("captions");
+        this.capLines?.toolbar().querySelector<HTMLButtonElement>('[data-act="capl-keywords"]')?.click();
+      }),
+    );
+  }
+
+  /** "Hide the cuts": on (alternating zoom on the cuts made by text, kept on for the next cuts) or off, one undo. */
+  private toggleHideCuts(): void {
+    const p = this.store.project;
+    if (!p) return;
+    const on = cutsHidden(p, this.sources);
+    setTextPrefs({ jumpZoom: !on });
+    const next = on ? removeJumpZoom(p) : applyJumpZoom(p, this.sources);
+    if (next !== p && !this.store.apply(next)) this.env.message(t("script.editFailed"), "error");
+    this.paintRow1();
   }
 
   private paintMoreBtn(): void {
@@ -953,7 +1005,6 @@ export class TextScreen {
       "script-cutsel": played.length > 0,
       "script-paste": canPaste,
       "text-correct": this.fixable() !== null,
-      "sel-ask": n > 0,
     };
     for (const [act, b] of this.selBtns) b.disabled = !on[act];
     // The floating bar: only the two most used, right above the selection.
@@ -1700,8 +1751,9 @@ export class TextScreen {
   private edit(fn: (p: NonNullable<EditorStore["project"]>, s: Map<string, SourceInfo>) => NonNullable<EditorStore["project"]>): void {
     const p = this.store.project;
     if (!p) return;
-    const next = fn(p, this.sources);
+    let next = fn(p, this.sources);
     if (next === p) return;
+    if (cutsHidden(p, this.sources)) next = applyJumpZoom(next, this.sources);
     this.selected.clear();
     this.anchor = null;
     if (!this.store.apply(next)) this.env.message(t("script.editFailed"), "error");
@@ -1729,16 +1781,6 @@ export class TextScreen {
   private fixWord(): void {
     const key = this.fixable();
     if (key) this.startEditing(key);
-  }
-
-  /** "Ask the AI": the selection goes into the assistant's message field, as context. */
-  private askAi(): void {
-    const sel = this.selTokens().filter((k) => k.kind !== "pause");
-    if (!sel.length) return;
-    const words = sel.map((k) => k.text).filter((x) => x.trim());
-    const text = words.length > 40 ? `${words.slice(0, 20).join(" ")} … ${words.slice(-12).join(" ")}` : words.join(" ");
-    const at = sel.find((k) => !k.cut)?.start ?? sel[0].start;
-    askAssistant(t("script.askAbout", { text, time: fmtDuration(at) }));
   }
 
   private restoreSel(): void {

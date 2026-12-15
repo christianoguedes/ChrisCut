@@ -39,7 +39,7 @@ export default {
   "textCuts.why.fora.other": { en: "{n} off-topic passages", pt: "{n} trechos fora do assunto", es: "{n} pasajes fuera de tema", zh: "{n} 段离题内容" },
   "textCuts.in": { en: "In", pt: "Em", es: "En", zh: "目标" },
   "textCuts.target": { en: "Wanted length", pt: "Duração desejada", es: "Duración deseada", zh: "目标时长" },
-  "textCuts.zoom": { en: "Hide the jumps: alternate a slight zoom at each cut", pt: "Disfarçar os pulos: alternar um leve zoom a cada corte", es: "Disimular los saltos: alternar un leve zoom en cada corte", zh: "掩饰跳切：每个剪切处交替轻微缩放" },
+  "textCuts.zoom": { en: "Hide the cuts: alternate a slight zoom at each cut", pt: "Disfarçar os cortes: alternar um leve zoom a cada corte", es: "Disimular los cortes: alternar un leve zoom en cada corte", zh: "掩饰跳切：每个剪切处交替轻微缩放" },
   "textCuts.instructions": { en: "Instructions for the AI (optional)", pt: "Instruções para a IA (opcional)", es: "Instrucciones para la IA (opcional)", zh: "给 AI 的说明（可选）" },
   "textCuts.reviewCuts": { en: "Review cuts", pt: "Revisar cortes", es: "Revisar cortes", zh: "审阅剪切" },
   "textCuts.noAuto": { en: "no automatic cuts", pt: "sem cortes automáticos", es: "sin cortes automáticos", zh: "不自动剪切" },

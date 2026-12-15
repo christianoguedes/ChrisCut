@@ -100,7 +100,11 @@ beforeAll(async () => {
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+  await page.addInitScript(() => {
+    localStorage.setItem("chrisCut.chatOpen", "0");
+    // "Hide the cuts" is on by default; these tests compare clips cut without the zoom.
+    if (localStorage.getItem("chrisCut.textPrefs") === null) localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ jumpZoom: false }));
+  });
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
   await openTextMode(page);
@@ -612,18 +616,18 @@ describe("deleting the first words of a clip with captions", () => {
 });
 
 describe("the editor's toolbars (E1.1, E1.2) and views", () => {
-  const ROW1 = ["tab-cut", "tab-captions", "view-clean", "view-spoken", "text-find", "text-pauses", "text-more"];
-  const ROW2 = ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "script-paste", "text-correct", "sel-ask"];
+  const ROW1 = ["tab-cut", "tab-captions", "view-clean", "view-spoken", "text-find", "text-pauses", "cut-suggest", "cut-fit", "cut-hide", "cut-keywords", "text-more"];
+  const ROW2 = ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "script-paste", "text-correct"];
   const acts = (sel: string) => page.locator(sel).evaluateAll((els) => els.map((e) => e.getAttribute("data-act")));
   /** Whether the button's icon is that icon of icons.ts. */
-  const hasIcon = (act: string, name: string) =>
+  const hasIcon = (act: string, name: string, size = 14) =>
     page.evaluate(
       ([a, svg]) => {
         const s = document.createElement("span");
         s.innerHTML = svg;
         return document.querySelector(`.te-tools [data-act="${a}"] .ii`)?.innerHTML === s.innerHTML;
       },
-      [act, icon(name, 14)],
+      [act, icon(name, size)],
     );
   const prefs = () => page.evaluate(() => JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}") as { view?: string; pauseCut?: number });
   /** The word a toolbar button shows (its label span). */
@@ -655,8 +659,8 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     // "Cut pauses > N s", N the remembered threshold.
     expect(await wordOf("text-pauses")).toMatch(new RegExp(`^${escapeRe(t("script.cutPausesOver", { n: "@" })).replace("@", "[\\d.,]+")}$`));
     expect(await page.locator(".te-row1 .te-length").textContent()).toMatch(new RegExp(`^${escapeRe(t("script.length"))} \\d+:\\d\\d$`));
-    // E1.2: "selection:", then every button with its icon and its word; Remove shows its Del key.
-    expect(await page.locator(".te-selrow .te-sel-label").textContent()).toBe(t("script.selection"));
+    // E1.2: icons only (no text on the row, no "Ask the AI": the assistant is beside it); the name, what it does and the key in the tooltip.
+    expect(await page.locator(".te-selrow").textContent()).toBe("");
     const row2: [string, string, string][] = [
       ["sel-listen", "play", t("script.listen")],
       ["script-delete", "trash", t("script.remove")],
@@ -665,13 +669,15 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
       ["script-cutsel", "razor", t("script.cutToMove")],
       ["script-paste", "paste", t("script.pasteHere")],
       ["text-correct", "pencil", t("script.fixWord")],
-      ["sel-ask", "spark", t("script.askAi")],
     ];
     for (const [act, name, label] of row2) {
-      expect(await hasIcon(act, name), act).toBe(true);
-      expect(await wordOf(act), act).toBe(label);
+      expect(await hasIcon(act, name, 16), act).toBe(true);
+      const b = page.locator(`.te-selrow [data-act="${act}"]`);
+      expect(await b.getAttribute("aria-label"), act).toBe(label);
+      expect((await b.getAttribute("data-tip"))!.split("\n")[0], act).toBe(label);
     }
-    expect(await page.locator('.te-selrow [data-act="script-delete"] kbd').textContent()).toBe("Del");
+    expect(await page.locator('.te-selrow [data-act="script-delete"]').getAttribute("data-key")).toBe("Del");
+    expect(await page.locator('.te-selrow [data-act="text-correct"]').getAttribute("data-key")).toBe("F2");
     // The Captions tab: Style and animation (pencil) and Find in the same row; back to Cut.
     await page.locator('[data-act="tab-captions"]').click();
     expect(await hasIcon("cap-style", "pencil")).toBe(true);
@@ -680,8 +686,55 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     await page.locator('[data-act="tab-cut"]').click();
     await page.locator(".script-text .w").first().waitFor({ state: "visible" });
     // Nothing selected: the selection's actions are there, disabled.
-    for (const a of ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "text-correct", "sel-ask"])
+    for (const a of ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "text-correct"])
       expect(await page.locator(`.te-selrow [data-act="${a}"]`).isDisabled()).toBe(true);
+  });
+
+  it("the Cut tab's tools are in view, icons only (Suggest cuts, Fit, Hide the cuts, Key words); Hide the cuts is on by default", async () => {
+    const tools: [string, string, string][] = [
+      ["cut-suggest", "wand", t("textMore.cuts")],
+      ["cut-fit", "stopwatch", t("textMore.fit")],
+      ["cut-hide", "zoomIn", t("textMore.jumps")],
+      ["cut-keywords", "star", t("textMore.keywords")],
+    ];
+    expect(await page.locator(".te-tools-cut").textContent()).toBe("");
+    for (const [act, , label] of tools) {
+      const b = page.locator(`.te-row1 [data-act="${act}"]`);
+      expect(await b.getAttribute("aria-label"), act).toBe(label);
+      expect((await b.getAttribute("data-tip"))!.split("\n")[0], act).toBe(label);
+    }
+    expect(t("textMore.jumps")).toBe("Hide the cuts");
+    const hide = page.locator('.te-row1 [data-act="cut-hide"]');
+    // These tests turned it off; with the preference unset (the default) a project with no cut shows it on.
+    expect(await hide.getAttribute("aria-pressed")).toBe("false");
+    const keep = await page.evaluate(() => localStorage.getItem("chrisCut.textPrefs"));
+    await page.evaluate(() => {
+      const p = JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}");
+      delete p.jumpZoom;
+      localStorage.setItem("chrisCut.textPrefs", JSON.stringify(p));
+    });
+    await page.locator('[data-act="tab-captions"]').click();
+    await page.locator('[data-act="tab-cut"]').click();
+    await expect.poll(() => hide.getAttribute("aria-pressed")).toBe("true");
+    // The first cut made by text gets the alternating zoom in the same undo step.
+    const before = await project();
+    await select("hoje", "vamos");
+    await page.keyboard.press("Delete");
+    await expect.poll(async () => (await project()).clips.some((c) => c.autoZoom)).toBe(true);
+    await expect.poll(() => hide.getAttribute("aria-pressed")).toBe("true");
+    // Turned off: the zoom goes (one undo step) and the next cuts follow.
+    await hide.click();
+    await expect.poll(async () => (await project()).clips.some((c) => c.autoZoom)).toBe(false);
+    expect(await hide.getAttribute("aria-pressed")).toBe("false");
+    expect(JSON.parse((await page.evaluate(() => localStorage.getItem("chrisCut.textPrefs")))!).jumpZoom).toBe(false);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => (await project()).clips.some((c) => c.autoZoom)).toBe(true);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => (await project()).clips).toEqual(before.clips);
+    await page.evaluate((k) => localStorage.setItem("chrisCut.textPrefs", k ?? "{}"), keep);
+    await page.locator('[data-act="tab-captions"]').click();
+    await page.locator('[data-act="tab-cut"]').click();
+    await page.locator(".script-text .w").first().waitFor({ state: "visible" });
   });
 
   it("the selection row never changes height or order; the floating bar has two buttons; the timeline shows the selection", async () => {
@@ -690,7 +743,7 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     await select("hoje", "vamos");
     expect((await row.boundingBox())!.height).toBe(h0);
     expect(await acts(".te-selrow [data-act]")).toEqual(ROW2);
-    for (const a of ["sel-listen", "script-delete", "script-copy", "script-cutsel", "sel-ask"]) expect(await page.locator(`.te-selrow [data-act="${a}"]`).isEnabled()).toBe(true);
+    for (const a of ["sel-listen", "script-delete", "script-copy", "script-cutsel"]) expect(await page.locator(`.te-selrow [data-act="${a}"]`).isEnabled()).toBe(true);
     // Restore only with struck words in the selection.
     expect(await page.locator('.te-selrow [data-act="script-restore"]').isDisabled()).toBe(true);
     expect(await page.locator(".script-sel").isVisible()).toBe(true);

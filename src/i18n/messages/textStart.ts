@@ -30,7 +30,7 @@ export default {
   "textStart.uses": { en: "Automatic uses:", pt: "O automático usa:", es: "El automático usa:", zh: "自动模式使用：" },
   "textStart.useSources": { en: "what is on the timeline", pt: "o que está na timeline", es: "lo que está en la línea de tiempo", zh: "时间线上的内容" },
   "textStart.useCuts": { en: "cuts: Standard", pt: "cortes: Padrão", es: "cortes: Estándar", zh: "剪切：标准" },
-  "textStart.useZoom": { en: "hide the jumps", pt: "disfarçar pulos", es: "disimular los saltos", zh: "掩盖跳切" },
+  "textStart.useZoom": { en: "hide the cuts", pt: "disfarçar cortes", es: "disimular los cortes", zh: "掩盖跳切" },
   "textStart.useCaptions": { en: "captions: default style", pt: "legendas: estilo padrão", es: "subtítulos: estilo predeterminado", zh: "字幕：默认样式" },
   "textStart.useTip": { en: "Change it: opens this step", pt: "Mudar: abre este passo", es: "Cambiarlo: abre este paso", zh: "更改：打开这一步" },
   "textStart.chipAuto": { en: "What will Automatic do?", pt: "O que o automático vai fazer?", es: "¿Qué hará el automático?", zh: "自动模式会做什么？" },

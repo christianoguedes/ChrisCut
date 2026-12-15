@@ -71,10 +71,7 @@ body.texto .jobs > .job:is([data-type="proxy"], [data-type="voice"], [data-type=
 body.texto .bar > #aspect, body.texto .bar > .ib-toggle, body.texto .bar > .ib-sep, body.texto .bar > #driveImport,
 body.texto .bar > #exportProject, body.texto .bar > #settings, body.texto .bar > #about, body.texto .bar > #render { display: none; }
 body.texto .bar { gap: 12px; }
-body.texto #undo { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 10px; color: var(--text); font-size: 12px; font-weight: 600; }
-body.texto #undo .ib-label { display: inline; }
-body.texto #undo > span:first-child { display: inline-flex; }
-body.texto #undo .ico { width: 16px; height: 16px; }
+body.texto #undo { color: var(--text); }
 /* Assistant: filled while its column is open, outline while collapsed. */
 body.texto .claude-btn { margin-left: 0; border-radius: 7px; border-color: var(--accent); background: var(--accent); color: #fff; font-size: 12px; }
 body.texto .claude-btn .ico { color: currentColor; }

@@ -173,11 +173,12 @@ describe("Text mode: the shell", () => {
     expect(Math.round(tm.width)).toBe(1360);
     expect(Math.round(tm.y)).toBe(Math.round(bar.y + bar.height));
     expect(Math.round(tm.y + tm.height)).toBe(900);
-    // The left panel, the inspector and the full timeline are hidden; Render too. Finish and the undo label show.
+    // The left panel, the inspector and the full timeline are hidden; Render too. Finish shows; Undo is an icon, as on the timeline.
     for (const sel of ["#left", "#inspector", "#timeline", "#render", "#aspect", "#settings"]) expect(await visible(sel), sel).toBe(false);
     expect(await visible("[data-act=text-finish]")).toBe(true);
     expect(await page.locator("[data-act=text-finish]").textContent()).toBe(t("textShell.finish"));
-    expect(await page.locator("#undo").textContent()).toBe(t("shortcuts.undo"));
+    expect(await page.locator("#undo .ib-label").isVisible()).toBe(false);
+    expect(await page.locator("#undo").getAttribute("data-tip")).toBe(t("shortcuts.undo"));
     expect(await page.locator("[data-act=assistant-toggle] .chat-toggle-text").textContent()).toBe(t("textShell.assistant"));
     // The editor (the existing Text screen) in the content column; the preview and the assistant in their own.
     expect(await page.evaluate(() => window.__tm().screen)).toBe("editor");
