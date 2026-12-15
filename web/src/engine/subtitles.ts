@@ -175,24 +175,36 @@ class CaptionsFrame {
       colorScheme: "light",
     } as Partial<CSSStyleDeclaration>);
     f.srcdoc = html;
-    f.addEventListener(
-      "load",
-      () => {
-        const doc = f.contentDocument;
-        void (doc?.fonts?.ready ?? Promise.resolve()).then(() => {
-          this.tl = (f.contentWindow as TimelineWindow | null)?.__timelines?.[CAPTIONS_COMPOSITION] ?? null;
-          if (!this.tl || !f.isConnected) return;
+    // Every load, not only the first: an iframe moved in the page (Text mode moves the preview
+    // into its column and back) loads its page again, and the old page's timeline is dead.
+    f.addEventListener("load", () => {
+      const win = f.contentWindow;
+      void (f.contentDocument?.fonts?.ready ?? Promise.resolve()).then(() => {
+        if (f.contentWindow !== win || !f.isConnected) return;
+        const tl = (win as TimelineWindow | null)?.__timelines?.[CAPTIONS_COMPOSITION] ?? null;
+        if (!tl) return;
+        this.tl = tl;
+        this.win = win;
+        this.last = NaN;
+        if (!this.ready) {
           this.ready = true;
           onReady();
-        });
-      },
-      { once: true },
-    );
+        } else if (!Number.isNaN(this.want)) this.seek(this.want);
+      });
+    });
     this.iframe = f;
     host.appendChild(f);
   }
 
+  /** The window whose timeline `tl` is (a reload gives the iframe a new one). */
+  private win: Window | null = null;
+  /** The last time asked for (seeked again once a reload is over). */
+  private want = NaN;
+
   seek(t: number): void {
+    this.want = t;
+    // Reloading after a move: the old page's timeline is gone; the load seeks the new one.
+    if (this.tl && this.iframe.contentWindow !== this.win) this.tl = null;
     if (!this.tl || t === this.last) return;
     this.last = t;
     try {

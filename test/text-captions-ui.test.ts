@@ -22,7 +22,7 @@ import type { Project } from "../src/schema/project.js";
 import type { AgentQuery } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
-import { freshDir, openTextMode } from "./helpers.js";
+import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
 
 const FALA = ["Olá", "pessoal,", "hoje", "vamos", "falar", "de", "edição.", "É", "muito", "mais", "fácil", "do", "que", "parece."];
 const OUTRA = ["Depois", "vem", "a", "ordem", "e", "pronto."];
@@ -897,6 +897,41 @@ describe("The editor's Captions tab opened from elsewhere, and S3 alone (P13c)",
     await page.locator("[data-act=journey-back]").click();
     await expect.poll(screen).toBe("editor");
     expect(await content()).toBe(before);
+    expect(errors).toEqual([]);
+  });
+
+  it("a caption row clicked shows the caption whole in the preview (not its empty first frame)", async () => {
+    await page.evaluate(() => window.__tmc().go("editor", { tab: "captions" }));
+    await capRow(0).click();
+    await capRow(1).click();
+    const it1 = (await project()).subtitles.items[1];
+    const at = await page.evaluate(() => window.chrisCut.state().time as number);
+    expect(at).toBeGreaterThan(it1.words![it1.words!.length - 1].start);
+    expect(at).toBeLessThan(it1.end);
+  });
+
+  it("back on the timeline the captions show at once (the composition moved with the preview loads again)", async () => {
+    await closeTextMode(page);
+    const it1 = (await project()).subtitles.items[1];
+    await page.evaluate((t) => window.chrisCut.seek(t), (it1.start + it1.end) / 2);
+    // The composition's phrase on screen has its words drawn (the editor's own phrases are see-through).
+    const shown = () =>
+      page.evaluate(() => {
+        const doc = document.querySelector<HTMLIFrameElement>("#viewer .captions-frame, .captions-frame")?.contentDocument;
+        const ws = [...(doc?.querySelectorAll<HTMLElement>(".w") ?? [])];
+        return ws.some((w) => {
+          const r = w.getBoundingClientRect();
+          let o = 1;
+          for (let n: HTMLElement | null = w; n; n = n.parentElement) {
+            const cs = getComputedStyle(n);
+            if (cs.visibility === "hidden" || cs.display === "none") return false;
+            o *= Number(cs.opacity);
+          }
+          return r.width > 0 && o > 0.5;
+        });
+      });
+    await expect.poll(shown, { timeout: 10_000 }).toBe(true);
+    await openTextMode(page);
     expect(errors).toEqual([]);
   });
 });

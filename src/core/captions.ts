@@ -255,6 +255,23 @@ export function captionGroups(project: Project): CaptionGroup[] {
   return out;
 }
 
+/**
+ * A moment at which a caption shows whole: its first phrase with every word in and
+ * the entrance animations over (a click on a caption in a list shows it there, not
+ * its first frame, where a word-by-word look has nothing on screen yet).
+ */
+export function captionShowTime(project: Project, index: number): number | null {
+  const it = project.subtitles.items[index];
+  if (!it) return null;
+  const g = captionGroups(project).find((x) => x.item === index);
+  if (!g || !g.words.length) return it.start + Math.min(0.05, (it.end - it.start) / 2);
+  if (g.static) return it.start + Math.min(0.3, (it.end - it.start) / 2);
+  const first = g.words[0];
+  const last = g.words[g.words.length - 1];
+  const t = Math.max(last.start + 0.25, first.start + 0.35);
+  return Math.max(first.start, Math.min(t, g.end - 0.02));
+}
+
 export interface FontFace {
   family: string;
   url: string;

@@ -11,7 +11,7 @@
  */
 import type { Project, SubtitleStyle } from "../../../src/schema/project.js";
 import { frameSize } from "../../../src/schema/project.js";
-import { captionMaxChars } from "../../../src/core/captions.js";
+import { captionMaxChars, captionShowTime } from "../../../src/core/captions.js";
 import { applyCaptionTranslation } from "../../../src/core/caption-translate.js";
 import { lengthOf, nextId, type Sources } from "../../../src/core/edit.js";
 import { captionsFromScript, correctWords, setCaptionBreak, type ScriptDoc, type ScriptToken } from "../../../src/core/script.js";
@@ -1066,7 +1066,8 @@ export class CaptionLines {
     // The caption of the row is the selected one: the preview frames it, with its handles (E2).
     const sel = this.store.selection;
     if (sel?.kind !== "subtitle" || sel.index !== index) this.store.select({ kind: "subtitle", index });
-    if (o.seek && changed) this.env.playback.seek(it.start + Math.min(0.05, (it.end - it.start) / 2));
+    // A moment the caption shows whole (its first frame of a word-by-word look is nearly empty).
+    if (o.seek && changed) this.env.playback.seek(captionShowTime(this.project, index) ?? it.start);
   }
 
   /** A caption picked on the preview or the timeline: its row is the selected one (in view; the focus stays where it is). */

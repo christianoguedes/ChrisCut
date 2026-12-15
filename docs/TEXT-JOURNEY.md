@@ -706,7 +706,7 @@ New file: `web/src/ui/caption-lines.ts`.
 
 **The list:** one row per caption **as it will appear**: time on the left (`0:14,2`), the caption text large. Captions are the unit here, not words.
 
-- Clicking a row selects it (`--accent` outline), moves the playhead there, and places a text cursor: typing fixes the text (`correctWords`). **Nothing here cuts the video.**
+- Clicking a row selects it (`--accent` outline), moves the playhead to a moment the caption shows whole (`captionShowTime`: its first phrase with every word in; never its empty first frame), and places a text cursor: typing fixes the text (`correctWords`). **Nothing here cuts the video.**
 - A caption longer than the style allows shows, on the right, warning icon + **long line / linha longa** in amber.
 - A corrected word has the dotted green underline.
 - `↑` / `↓` move between rows.
