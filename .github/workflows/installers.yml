@@ -103,6 +103,28 @@ jobs:
       # HyperFrames CLI (run here with the app's Electron as Node), the model and the skills are there.
       - name: Check the app's content
         run: node scripts/check-package.mjs release\win-unpacked\resources release\win-unpacked\ChrisCut.exe
+      # The icon Windows itself reads from the .exe (what the taskbar and the shortcuts show) must be
+      # ChrisCut's, not the blank document nor Electron's; the window's icon ships as a real file.
+      - name: Check the app's icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          if (-not (Test-Path release\win-unpacked\resources\icon.ico)) { throw "icon.ico is not in the app's resources" }
+          $exe = (Resolve-Path release\win-unpacked\ChrisCut.exe).Path
+          $ico = (Resolve-Path build\icon.ico).Path
+          $got = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
+          $want = (New-Object System.Drawing.Icon($ico, $got.Width, $got.Height)).ToBitmap()
+          if ($want.Width -ne $got.Width -or $want.Height -ne $got.Height) { throw "icon sizes differ: $($got.Width)x$($got.Height) and $($want.Width)x$($want.Height)" }
+          $diff = 0
+          for ($y = 0; $y -lt $got.Height; $y++) {
+            for ($x = 0; $x -lt $got.Width; $x++) {
+              $a = $got.GetPixel($x, $y); $b = $want.GetPixel($x, $y)
+              $diff += [Math]::Abs($a.A - $b.A) + [Math]::Abs($a.R * $a.A - $b.R * $b.A) / 255 + [Math]::Abs($a.G * $a.A - $b.G * $b.A) / 255 + [Math]::Abs($a.B * $a.A - $b.B * $b.A) / 255
+            }
+          }
+          $mean = $diff / ($got.Width * $got.Height * 4)
+          "icon $($got.Width)x$($got.Height), mean difference $([Math]::Round($mean, 2))"
+          if ($mean -gt 6) { throw "the .exe does not show ChrisCut's icon" }
       - name: Check whisper-cli in the app (offline transcription)
         shell: pwsh
         run: |

@@ -155,6 +155,10 @@
         {
           "from": "build/file-icon.ico",
           "to": "file-icon.ico"
+        },
+        {
+          "from": "build/icon.ico",
+          "to": "icon.ico"
         }
       ],
       "target": [
