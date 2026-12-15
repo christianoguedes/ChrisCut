@@ -6,12 +6,16 @@
  *     upload) → ElevenLabs Scribe with key failover (elevenlabs.ts);
  *   - "local": ffmpeg → 16 kHz mono WAV → whisper.cpp on this computer
  *     (whisper.ts; the model is downloaded in Settings), offline;
- * then Claude's analysis (transcript-analysis.ts). The result is stored per asset in
+ * then Claude's analysis (transcript-analysis.ts: readable text, cut candidates and
+ * the suggestions for each step of the Text workspace, given the suggestions
+ * already cached for the project's other files). The result is stored per asset in
  * <project>/.chris-cache/transcricoes/<assetId>.json as a TranscriptBundle;
  * the media file's content key (path, size, mtime) is saved with it, so a
  * changed file is transcribed again. The engine is stored too
  * (`transcript.engine`): asking for the other engine transcribes again. Every store emits
- * ServerEvent {type: "transcript", assetId}.
+ * ServerEvent {type: "transcript", assetId}; while the analysis runs, after each chunk
+ * but the last, {type: "transcript", assetId, partial} carries the cuts found so far
+ * (nothing is stored for those).
  *
  * HTTP API (registered by registerTranscriptRoutes):
  *   GET  /api/transcripts                       [{assetId, hasAnalysis, createdAt}]
@@ -19,6 +23,8 @@
  *   POST /api/transcripts/:assetId {force?, language?, engine?}   → JobSummary
  *   GET  /api/transcribe/engines                TranscribeEngines (what can transcribe now)
  *   POST /api/transcripts/:assetId/analyze {instructions?} → JobSummary
+ *   DELETE /api/transcripts/:assetId/job        {canceled} (stops the file's transcription or analysis;
+ *                                               a transcript already stored stays)
  */
 import { localizedPath } from "./localized-paths.js";
 import type { Express, NextFunction, Request, Response } from "express";
@@ -36,7 +42,7 @@ import type { AgentQuery } from "./chat.js";
 import { noKeysMessage, scribe, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
 import type { Job, JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
-import { analyzeTranscript } from "./transcript-analysis.js";
+import { analyzeTranscript, titleKey, type EarlierSuggestion } from "./transcript-analysis.js";
 import type { JobSummary, ServerEvent, TranscribeEngine, TranscribeEngines } from "./types.js";
 import { whisperModelId, whisperPath, whisperTranscribe, type WhisperModel } from "./whisper.js";
 import { t } from "../i18n/index.js";
@@ -75,6 +81,14 @@ export function mediaKey(info: Pick<MediaInfo, "path" | "size" | "mtimeMs">): st
 export class Transcripts {
   /** Transcribe jobs per asset (only one at a time for each). */
   private running = new Map<string, Job>();
+  /** Jobs asked to stop whose work has not ended yet. */
+  private stopping = new Set<string>();
+  /**
+   * The post-transcription AI passes run one after the other (the transcriptions themselves
+   * still run side by side): from the second file on, a pass reads the suggestions the earlier
+   * ones made, so it only adds what is new (6.2). The tail of that line.
+   */
+  private passLine: Promise<void> = Promise.resolve();
 
   constructor(private readonly host: TranscriptHost) {}
 
@@ -137,15 +151,62 @@ export class Transcripts {
     this.host.emit({ type: "transcript", assetId: b.transcript.assetId });
   }
 
-  /** The transcribe job running for an asset. */
+  /**
+   * The transcribe job running for an asset. A job asked to stop is not one any more, even
+   * while its work winds down (it still reads "running" until then): a new start gets a new job.
+   */
   job(assetId: string): Job | undefined {
     const j = this.running.get(assetId);
-    return j && (j.status === "queued" || j.status === "running") ? j : undefined;
+    return j && (j.status === "queued" || j.status === "running") && !this.stopping.has(j.id) ? j : undefined;
   }
 
+  /**
+   * Stops the asset's running transcribe job (transcription or analysis). A transcript
+   * already stored stays; an analysis that was running leaves nothing behind. False: nothing ran.
+   */
+  cancel(assetId: string): boolean {
+    this.asset(assetId);
+    const j = this.job(assetId);
+    if (!j) return false;
+    const stopped = this.host.jobs.cancel(j.id);
+    if (stopped && (j.status === "queued" || j.status === "running")) {
+      this.stopping.add(j.id);
+      // Forgotten once the job has ended (it ends as "canceled" when its work stops).
+      const off = (x: Job) => {
+        if (x.id !== j.id || x.status === "queued" || x.status === "running") return;
+        this.stopping.delete(j.id);
+        this.host.jobs.off("job", off);
+      };
+      this.host.jobs.on("job", off);
+    }
+    return stopped;
+  }
+
+  /**
+   * The suggestions already cached for the project's other files, in the project's
+   * file order, without repeated titles: sent with the analysis so it only adds.
+   */
+  async earlierSuggestions(assetId: string): Promise<EarlierSuggestion[]> {
+    const out: EarlierSuggestion[] = [];
+    const seen = new Set<string>();
+    for (const a of this.host.project().assets) {
+      if (a.id === assetId || (a.type !== "video" && a.type !== "audio")) continue;
+      const b = await this.read(a.id).catch(() => null);
+      for (const s of b?.analysis?.suggestions ?? []) {
+        if (typeof s?.title !== "string" || typeof s.step !== "string") continue;
+        const key = titleKey(s.title);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push({ step: s.step, title: s.title });
+      }
+    }
+    return out;
+  }
+
+  /** The job's label: the file name alone; the job list adds "Transcription:" (as for every other job type). */
   private label(assetId: string): string {
     const a = this.asset(assetId);
-    return t("main.jobTranscribe", { label: a.name ?? path.basename(a.path) });
+    return a.name ?? path.basename(a.path);
   }
 
   private checkMedia(assetId: string): MediaInfo {
@@ -208,7 +269,10 @@ export class Transcripts {
         progress(1, t("agents.ready"));
         return { assetId, analysis: true };
       }
-      return this.runAnalysis(bundle, undefined, progress, signal);
+      // Transcribed: the AI pass's stage, also while it waits for the passes ahead of it.
+      progress(0.6, t("transcribeSrv.stageAnalysis"));
+      const ready = bundle;
+      return this.inLine(signal, () => this.runAnalysis(ready, undefined, progress, signal));
     }, { assetId });
     this.running.set(assetId, job);
     return job;
@@ -293,22 +357,60 @@ export class Transcripts {
     }
   }
 
+  /**
+   * Runs `fn` once every post-transcription pass started before it has ended. A stop ends the
+   * wait, and a stopped pass lets the next one go at once (its late answer is not stored).
+   */
+  private async inLine<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+    const before = this.passLine;
+    let release!: () => void;
+    const mine = new Promise<void>((res) => (release = res));
+    this.passLine = before.then(() => mine);
+    signal.addEventListener("abort", () => release(), { once: true });
+    try {
+      if (signal.aborted) throw new Error("cancelado");
+      await new Promise<void>((res, rej) => {
+        const stop = () => rej(new Error("cancelado"));
+        signal.addEventListener("abort", stop, { once: true });
+        void before.then(() => {
+          signal.removeEventListener("abort", stop);
+          res();
+        });
+      });
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
   private async runAnalysis(bundle: TranscriptBundle, instructions: string | undefined, progress: (f: number, stage?: string) => void, signal: AbortSignal) {
     progress(0.6, t("transcribeSrv.stageAnalysis"));
     const s = this.host.settings.value;
+    const assetId = bundle.transcript.assetId;
     const next: TranscriptBundle = { transcript: bundle.transcript, analysis: bundle.analysis };
     try {
+      const earlier = await this.earlierSuggestions(assetId);
       next.analysis = await analyzeTranscript(
         bundle.transcript,
         { ...this.host.agent, model: s.model, effort: s.effort, cwd: this.host.dir() },
-        { instructions, signal, onProgress: (f) => progress(0.6 + f * 0.4, t("transcribeSrv.stageAnalysis")) },
+        {
+          instructions,
+          signal,
+          earlier,
+          onProgress: (f) => progress(0.6 + f * 0.4, t("transcribeSrv.stageAnalysis")),
+          onPartial: (p) => {
+            if (!signal.aborted) this.host.emit({ type: "transcript", assetId, partial: { assetId, ...p } });
+          },
+        },
       );
     } catch (e) {
       if (signal.aborted) throw e;
       next.analysisError = (e as Error).message;
     }
+    // Stopped while it answered: a pass started after it may be writing its own answer.
+    if (signal.aborted) throw new Error("cancelado");
     await this.write(next);
-    return { assetId: bundle.transcript.assetId, analysis: !!next.analysis && !next.analysisError, analysisError: next.analysisError };
+    return { assetId, analysis: !!next.analysis && !next.analysisError, analysisError: next.analysisError };
   }
 }
 
@@ -342,6 +444,12 @@ export function registerTranscriptRoutes(app: Express, tt: Transcripts): void {
     wrap(async (req, res) => {
       const engine = req.body?.engine === "local" || req.body?.engine === "elevenlabs" ? (req.body.engine as TranscribeEngine) : undefined;
       res.status(202).json(await tt.start(String(req.params.assetId), { force: req.body?.force === true, language: lang(req.body?.language), engine }));
+    }),
+  );
+  app.delete(
+    "/api/transcripts/:assetId/job",
+    wrap(async (req, res) => {
+      res.json({ canceled: tt.cancel(String(req.params.assetId)) });
     }),
   );
   app.post(

@@ -5,20 +5,20 @@
  * encoding (with a fake GPU). The key check and Claude Code are
  * faked: no call to the real API or CLI.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { getProxyShortSide } from "../src/core/proxy.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
-import { UserSettings } from "../src/server/settings.js";
+import { captionStyleName, captionStylesOf, newProjectCaptionStyle, UserSettings, type Settings } from "../src/server/settings.js";
 import type { AccelerationView, SettingsView } from "../src/server/types.js";
 import { chooseEncoder, getAcceleration, setAcceleration, setEncoderProbe } from "../src/core/gpu.js";
 import { fakeAgent } from "./fake-agent.js";
 import { freshDir } from "./helpers.js";
-import { t } from "../src/i18n/index.js";
+import { getLocale, setLocale, t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const GOOD = "sk-ant-test-0000000000wxyz";
@@ -225,5 +225,133 @@ describe("settings", () => {
 
   it("no errors in the page", () => {
     expect(errors).toEqual([]);
+  });
+});
+
+describe("caption styles (docs/TEXT-JOURNEY.md 6.3, 9.1 D2)", () => {
+  const put = (body: unknown) => fetch(srv.url + "/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  type Stored = NonNullable<Settings["captionStyle"]>;
+  const look = (style: Record<string, string | number | boolean | null>, place?: Stored["place"]): Stored => ({ ref: 1080, style: { fontFamily: "Georgia", fontSize: 80, animation: "cor", ...style }, ...(place ? { place } : {}) });
+
+  it("older settings: the old 'my default' becomes 'My style' and the default, then the built-in styles (nothing written)", async () => {
+    const own = await new UserSettings(path.join(dir, "styles-old", "settings.json")).load();
+    await own.update({ captionStyle: look({ color: "#00FF00" }), captionFont: "Georgia" });
+    const { styles, defaultId } = captionStylesOf(own.value);
+    expect(styles.map((s) => s.id)).toEqual(["mine", "reels", "minimal", "box"]);
+    expect(styles.map((s) => s.name)).toEqual([t("captionStyle.builtin_mine"), t("captionStyle.builtin_reels"), t("captionStyle.builtin_minimal"), t("captionStyle.builtin_box")]);
+    expect(defaultId).toBe("mine");
+    expect(styles[0].style.style).toMatchObject({ color: "#00FF00" });
+    expect(JSON.parse(await readFile(own.file, "utf8"))).not.toHaveProperty("captionStyles");
+    // No old look: "My style" is the app's default look with the settings' font.
+    const fresh = await new UserSettings(path.join(dir, "styles-fresh", "settings.json")).load();
+    await fresh.update({ captionFont: "Arial" });
+    expect(captionStylesOf(fresh.value).styles[0].style.style).toMatchObject({ fontFamily: "Arial", animation: "palavra" });
+  });
+
+  it("the default style is the old 'my default' both ways; a new project starts from the last look, else the default", async () => {
+    const own = await new UserSettings(path.join(dir, "styles-sync", "settings.json")).load();
+    expect(newProjectCaptionStyle(own.value)).toBeUndefined();
+    const { styles } = captionStylesOf(own.value);
+    await own.update({ captionStyles: [...styles.map((x) => ({ id: x.id, name: x.name, style: x.style as Stored })), { id: "mine2", name: "Mine 2", style: look({ color: "#123456", fontFamily: "Verdana" }) }], captionStyleDefault: "mine2" });
+    expect(own.value.captionStyleDefault).toBe("mine2");
+    expect(own.value.captionStyle?.style).toMatchObject({ color: "#123456" });
+    expect(own.value.captionFont).toBe("Verdana");
+    expect(newProjectCaptionStyle(own.value)?.style).toMatchObject({ color: "#123456" });
+    // "Save as my default" (the inspector, or an older app): the default style's look changes.
+    await own.update({ captionStyle: look({ color: "#ABCDEF" }) });
+    expect(own.value.captionStyles?.find((s) => s.id === "mine2")?.style.style).toMatchObject({ color: "#ABCDEF" });
+    expect(own.value.captionStyles?.find((s) => s.id === "mine")?.style.style).not.toMatchObject({ color: "#ABCDEF" });
+    // An unknown default: the first one.
+    await own.update({ captionStyleDefault: "gone" });
+    expect(own.value.captionStyleDefault).toBe("mine");
+    // The last look wins (D2), with its position.
+    await own.update({ captionStyleLast: look({ color: "#FEDCBA" }, { w: 1080, h: 1920, y: 1500 }) });
+    expect(newProjectCaptionStyle(own.value)).toMatchObject({ style: { color: "#FEDCBA" }, place: { y: 1500 } });
+    const again = await new UserSettings(own.file).load();
+    expect(again.value.captionStyleLast?.place).toEqual({ w: 1080, h: 1920, y: 1500 });
+    expect(again.value.captionStyles).toHaveLength(5);
+  });
+
+  it("saving caption styles keeps the other settings (the chat's model, effort and the account's models)", async () => {
+    const own = await new UserSettings(path.join(dir, "styles-keep", "settings.json")).load();
+    await own.update({ model: "claude-opus-5-5", effort: "high", claudeModels: ["claude-sonnet-5-5", "claude-opus-5-5"], captionFont: "Georgia" });
+    const { styles } = captionStylesOf(own.value);
+    await own.update({ captionStyles: [...styles.map((x) => ({ id: x.id, name: x.name, style: x.style as Stored })), { id: "k1", name: "K1", style: look({ color: "#112233" }) }], captionStyleDefault: "k1" });
+    await own.update({ captionStyleLast: look({ color: "#445566" }) });
+    await own.update({ captionStyle: look({ color: "#778899" }) });
+    const onDisk = JSON.parse(await readFile(own.file, "utf8")) as Settings;
+    for (const v of [own.value, onDisk, (await new UserSettings(own.file).load()).value])
+      expect(v).toMatchObject({ model: "claude-opus-5-5", effort: "high", claudeModels: ["claude-sonnet-5-5", "claude-opus-5-5"], captionStyleDefault: "k1" });
+  });
+
+  it("the API: the styles always come in the view; only looks a project could hold are kept", async () => {
+    const v0 = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
+    expect(v0.captionStyles?.map((s) => s.id)).toEqual(["mine", "reels", "minimal", "box"]);
+    expect(v0.captionStyleDefault).toBe("mine");
+    const list = [...v0.captionStyles!, { id: "s1", name: "Reels pink", style: look({ color: "#FF00FF", shadowColor: "#00FF00" }, { w: 1080, h: 1920, x: 500, y: 1400, maxWidth: 900, align: "center" }) }];
+    let r = await put({ captionStyles: list, captionStyleDefault: "s1", captionStyleLast: list[4].style });
+    expect(r.status).toBe(200);
+    const v1 = (await r.json()) as SettingsView;
+    expect(v1.captionStyles).toHaveLength(5);
+    expect(v1.captionStyleDefault).toBe("s1");
+    expect(v1.captionStyle?.style).toMatchObject({ color: "#FF00FF", shadowColor: "#00FF00" });
+    expect(v1.captionStyleLast?.place).toMatchObject({ x: 500, y: 1400 });
+    const bad = [
+      { captionStyles: [] },
+      { captionStyles: [{ id: "a", name: "A", style: look({ animation: "nope" }) }] },
+      { captionStyles: [{ id: "a", name: "A", style: look({}) }, { id: "a", name: "B", style: look({}) }] },
+      { captionStyles: [{ id: "a", name: " ", style: look({}) }] },
+      { captionStyles: Array.from({ length: 25 }, (_, i) => ({ id: `s${i}`, name: `S${i}`, style: look({}) })) },
+      { captionStyleLast: look({}, { w: 0, h: 1920 }) },
+      { captionStyleLast: look({ shadowColor: "red" }) },
+      { captionStyleLast: { ...look({ animation: "custom" }), custom: { name: "x", code: "function draw(w){ return window; }" } } },
+    ];
+    for (const b of bad) expect((await put(b)).status).toBe(400);
+    // Nothing changed by the refused ones.
+    const v2 = (await (await fetch(srv.url + "/api/settings")).json()) as SettingsView;
+    expect(v2.captionStyles).toEqual(v1.captionStyles);
+  });
+
+  it("W6: the built-in styles' names follow the interface language until the person renames them", async () => {
+    const own = await new UserSettings(path.join(dir, "styles-lang", "settings.json")).load();
+    const names = () => captionStylesOf(own.value).styles.map((s) => s.name);
+    const before = getLocale();
+    try {
+      // The list is first written while the app is in Portuguese, with "Reels yellow" renamed.
+      setLocale("pt-BR");
+      const { styles } = captionStylesOf(own.value);
+      expect(styles.map((s) => s.name)).toEqual(["Meu estilo", "Reels amarelo", "Minimal", "Caixa preta"]);
+      await own.update({ captionStyles: styles.map((x) => ({ id: x.id, name: x.id === "reels" ? "Amarelão" : x.name, style: x.style as Stored })) });
+      expect((JSON.parse(await readFile(own.file, "utf8")) as Settings).captionStyles?.map((s) => s.name)).toEqual(["Meu estilo", "Amarelão", "Minimal", "Caixa preta"]);
+      // In English the names not renamed are English; the renamed one stays.
+      setLocale("en-US");
+      expect(names()).toEqual(["My style", "Amarelão", "Minimal", "Black box"]);
+      setLocale("es");
+      expect(names()).toEqual(["Mi estilo", "Amarelão", "Minimalista", "Caja negra"]);
+      // Renamed later, in Spanish: it keeps that name in every language.
+      await own.update({ captionStyles: captionStylesOf(own.value).styles.map((x) => ({ id: x.id, name: x.id === "box" ? "Caja de Ana" : x.name, style: x.style as Stored })) });
+      setLocale("zh-CN");
+      expect(names()).toEqual(["我的样式", "Amarelão", "极简", "Caja de Ana"]);
+      // A style of the person's own that happens to be called like a built-in one keeps its name.
+      expect(captionStyleName("s123", "Black box")).toBe("Black box");
+    } finally {
+      setLocale(before);
+    }
+    // The API view gives the names in the app's language too (the tests run in English).
+    const r = await put({ captionStyles: [{ id: "mine", name: "Meu estilo", style: look({}) }, { id: "box", name: "Caixa preta", style: look({}) }, { id: "x1", name: "Meu estilo", style: look({}) }] });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as SettingsView).captionStyles?.map((s) => s.name)).toEqual(["My style", "Black box", "Meu estilo"]);
+  });
+});
+
+describe("test isolation (test/setup-env.ts)", () => {
+  it("each test file starts with empty user settings: what an earlier file or run saved (e.g. the account's models) does not leak", async () => {
+    const file = process.env.CHRISCUT_SETTINGS!;
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ claudeModels: ["claude-sonnet-5-5"], effort: "low" }), "utf8");
+    vi.resetModules();
+    await import("./setup-env.js");
+    expect(existsSync(file)).toBe(false);
+    expect((await new UserSettings(file).load()).value.claudeModels).toBeUndefined();
   });
 });

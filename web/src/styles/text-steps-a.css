@@ -1,0 +1,121 @@
+/* Text mode: Start, Automatic, Sources, Passages, Transcribing (S0 to S1c). Package P8. */
+
+.tsa { flex: 1; display: flex; flex-direction: column; gap: 16px; padding: 22px 24px; box-sizing: border-box; min-width: 0; }
+.tsa h1 { margin: 0; font-size: 22px; font-weight: 700; color: var(--text); }
+.tsa-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.tsa-head.center { justify-content: center; text-align: center; }
+.tsa-titles { flex: 1 1 260px; min-width: 0; }
+.tsa-titles p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.tsa-btn {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 7px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer;
+}
+.tsa-btn:hover:not(:disabled) { border-color: #47505c; }
+.tsa-btn:focus-visible, .tsa-card:focus-visible, .tsa-chip:focus-visible, .tsa-drag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tsa .ii { display: inline-flex; }
+.tsa-bar { flex: 1 1 140px; height: 6px; border-radius: 3px; background: var(--panel-3); overflow: hidden; }
+.tsa-bar-fill { display: block; height: 100%; background: color-mix(in srgb, var(--accent) 75%, white); transition: width .3s; }
+
+/* ---- S0 Start */
+.tsa-start { align-items: center; justify-content: center; padding: 32px 24px; }
+.tsa-start-in { display: flex; flex-direction: column; align-items: center; gap: 24px; width: 100%; max-width: 720px; }
+.tsa-start-head { text-align: center; }
+.tsa-start-head p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.tsa-cards { display: flex; gap: 20px; width: 100%; }
+.tsa-card-wrap { flex: 1 1 280px; min-width: 0; display: flex; }
+.tsa-card {
+  flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 12px; text-align: left;
+  background: var(--panel-2); border: 2px solid var(--line); color: var(--text); cursor: pointer; font: inherit;
+}
+.tsa-card:hover:not(:disabled) { border-color: #47505c; }
+.tsa-card.on { border-color: color-mix(in srgb, var(--accent) 70%, white); }
+.tsa-card:disabled { opacity: .45; cursor: default; }
+.tsa-card-pic { display: flex; align-items: center; justify-content: center; gap: 10px; height: 110px; border-radius: 8px; background: var(--bg); }
+.tsa-pic-auto { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
+.tsa-pic-auto .ii:nth-child(2) { color: color-mix(in srgb, var(--accent) 70%, white); }
+.tsa-pic-steps { display: inline-flex; gap: 12px; }
+.tsa-circle { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 17px; background: var(--panel-3); font-weight: 700; }
+.tsa-card-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.tsa-card-title .ii { margin-left: auto; color: color-mix(in srgb, var(--accent) 70%, white); }
+.tsa-card-desc { font-size: 12px; line-height: 1.4; color: var(--muted); }
+.tsa-uses { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.tsa-uses-title { font-size: 12px; color: var(--muted); }
+.tsa-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.tsa-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 12px; border-radius: 16px; font-size: 12px;
+  border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; font-family: inherit;
+}
+.tsa-chip:hover { border-color: #47505c; }
+
+/* ---- S1 Sources */
+.tsa-list { display: flex; flex-direction: column; gap: 6px; }
+.tsa-row { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 5px 12px; border-radius: 8px; background: transparent; border: 1px solid var(--line); box-sizing: border-box; }
+.tsa-row.on { background: var(--panel-2); }
+.tsa-row.lifted { opacity: .55; }
+.tsa-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.tsa-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.tsa-list.dragging, .tsa-list.dragging * { cursor: grabbing; }
+.tsa-drag { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 36px; padding: 0; border: 0; background: none; color: var(--muted); cursor: grab; border-radius: 5px; }
+.tsa-drag:disabled { opacity: .35; cursor: not-allowed; }
+.tsa-drag.none { visibility: hidden; }
+.tsa-num { width: 16px; font-size: 13px; font-weight: 700; color: color-mix(in srgb, var(--accent) 70%, white); text-align: center; }
+.tsa-file { display: inline-flex; align-items: center; gap: 10px; flex: 1 1 160px; min-width: 0; min-height: 44px; cursor: pointer; }
+.tsa-check { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
+.tsa-check:disabled + .tsa-thumb { opacity: .6; }
+.tsa-thumb { display: inline-flex; align-items: center; justify-content: center; width: 60px; height: 38px; border-radius: 6px; background: #39424e; color: var(--text); flex: none; }
+.tsa-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsa-dur { flex: none; min-width: 40px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tsa-state { flex: 0 0 160px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; }
+.tsa-state > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsa-state.ok { color: color-mix(in srgb, var(--audio) 55%, white); }
+.tsa-state.new { color: color-mix(in srgb, var(--accent) 70%, white); }
+.tsa-picks { color: color-mix(in srgb, var(--accent) 70%, white); }
+.tsa-play.ib { width: 40px; height: 36px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); flex: none; }
+.tsa-pas-slot { width: 124px; flex: none; display: flex; justify-content: flex-end; }
+.tsa-h2 { margin: 4px 0 0; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tsa-engines .te-head, .tsa-engines .te-go { display: none; }
+.tsa-engines .te-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tsa-engine-line { font-size: 11px; color: var(--muted); }
+
+/* ---- S1b Passages */
+.tsa-find-row { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.tsa-find { flex: 1; min-height: 34px; padding: 0 10px; border-radius: 7px; }
+.tsa-pas-text { flex: 1; min-height: 0; }
+.tsa-pas-count { margin-top: auto; font-size: 12px; color: var(--muted); }
+
+/* ---- S1c Transcribing */
+.tsa-trn-rows { display: flex; flex-direction: column; gap: 6px; }
+.tsa-trn-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 4px 12px; border-radius: 8px; background: var(--panel-2); }
+.tsa-trn-mark { display: inline-flex; width: 16px; justify-content: center; color: var(--muted); }
+.tsa-trn-row.ready .tsa-trn-mark, .tsa-trn-row.ready .tsa-trn-state { color: color-mix(in srgb, var(--audio) 55%, white); }
+.tsa-trn-row.ready .tsa-bar-fill { background: var(--audio); }
+.tsa-trn-name { flex: 0 0 140px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsa-trn-state { width: 140px; font-size: 12px; color: var(--muted); }
+.tsa-trn-row.failed { background: color-mix(in srgb, var(--danger) 16%, var(--panel-2)); border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent); }
+.tsa-trn-row.failed .tsa-trn-mark { color: var(--danger); }
+.tsa-trn-row.failed .tsa-trn-state { flex: 1; width: auto; color: var(--text); }
+.tsa-circle-sm { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--muted); box-sizing: border-box; }
+.tsa-trn-text { padding: 16px 20px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
+
+/* ---- S0b Automatic working */
+.tsa-auto { max-width: 780px; width: 100%; margin: 0 auto; }
+.tsa-stages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.tsa-stage { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 10px; background: var(--panel-2); border: 2px solid var(--line); min-width: 0; }
+.tsa-stage.running { border-color: color-mix(in srgb, var(--accent) 70%, white); }
+.tsa-stage-head { display: flex; align-items: center; gap: 10px; }
+.tsa-stage-title { font-size: 15px; font-weight: 700; }
+.tsa-stage.waiting .tsa-stage-title { color: var(--muted); }
+.tsa-stage-mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 15px; flex: none; }
+.tsa-stage-mark.done { background: var(--audio); color: #fff; }
+.tsa-stage-mark.wait { background: var(--panel-3); color: var(--muted); font-weight: 700; font-size: 13px; }
+.tsa-stage-detail { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tsa-stage .tsa-bar { flex: none; width: 100%; }
+.tsa-read-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.tsa-read-line:empty { display: none; }
+
+/* The hidden attribute wins over the display rules of these screens (the find field, a button turned into its busy pill). */
+.tsa [hidden] { display: none; }
+/* S1c: transcribed, but its AI pass failed (pattern 6) */
+.tsa-trn-row.pass-failed { background: color-mix(in srgb, var(--danger) 12%, var(--panel-2)); border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); }
+.tsa-trn-row.pass-failed .tsa-trn-mark { color: var(--danger); }
+.tsa-trn-row.pass-failed .tsa-trn-state { flex: 1; width: auto; color: var(--text); }

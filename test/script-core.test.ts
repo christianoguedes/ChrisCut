@@ -4,10 +4,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
+import { syncLinked } from "../src/core/edit.js";
 import {
   buildScript, captionsFromScript, copyTokens, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
   type ScriptDoc, type ScriptSources,
 } from "../src/core/script.js";
+import { moveStretch } from "../src/core/script.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
@@ -445,5 +447,298 @@ describe("the text, apart from the cut", () => {
     expect(s.map((x) => [x.cut.id, x.keys.length])).toEqual([["c1", 2]]);
     const p = deleteTokens(p0, sources, d, s[0].keys);
     expect(suggestedCuts(buildScript(p, sources, withAnalysis), withAnalysis)).toEqual([]);
+  });
+});
+
+describe("captions from the text on a long video", () => {
+  it("makes thousands of captions quickly, with the lowest free ids in order", () => {
+    const n = 40000;
+    const texts = Array.from({ length: n }, (_, i) => `w${i}`);
+    const long: Transcript = {
+      assetId: "fala",
+      language: "pt",
+      duration: n * 0.5 + 1,
+      model: "test",
+      createdAt: "2026-01-01",
+      words: texts.map((text, i) => ({ id: i, text, start: 0.5 + i * 0.5, end: 0.9 + i * 0.5, type: "word" as const })),
+    };
+    const sc: ScriptSources = new Map([["fala", { transcript: long, analysis: null }]]);
+    const src = new Map(sources);
+    src.set("fala", { kind: "video", duration: long.duration, width: 1080, height: 1920, hasAudio: true });
+    const p0 = base();
+    p0.clips[0].out = long.duration;
+    p0.clips = p0.clips.filter((c) => c.id === "c1");
+    p0.subtitles.style.fontSize = 40;
+    // An id already taken past the clip's end stays, and is skipped.
+    p0.subtitles.items.push({ id: "s2", start: long.duration + 10, end: long.duration + 11, text: "depois" });
+    const d = buildScript(p0, src, sc);
+    const t0 = performance.now();
+    const items = captionsFromScript(p0, src, d).subtitles.items;
+    expect(performance.now() - t0).toBeLessThan(4000);
+    const made = items.filter((it) => it.clip === "c1");
+    expect(made.length).toBeGreaterThan(n / 6);
+    expect(made.flatMap((it) => it.words!.map((w) => w.text))).toEqual(texts);
+    const want = Array.from({ length: made.length + 1 }, (_, i) => `s${i + 1}`).filter((id) => id !== "s2");
+    expect(made.map((it) => it.id)).toEqual(want);
+    expect(new Set(items.map((it) => it.id)).size).toBe(items.length);
+  });
+});
+
+describe("deleting the first words of a clip with linked captions", () => {
+  it("a clip at 0: the store's second syncLinked does not throw nor move the clip; the captions stay with it", () => {
+    const p0 = base();
+    p0.subtitles.style.fontSize = 40;
+    const before = captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+    expect(before.subtitles.items.length).toBeGreaterThan(0);
+    const d = buildScript(before, sources, scripts);
+    const result = deleteTokens(before, sources, d, keysOf(d, "Olá", "pessoal"));
+    // What EditorStore.apply does with the result.
+    let stored!: Project;
+    expect(() => (stored = syncLinked(before, result))).not.toThrow();
+    expect(stored).toEqual(result);
+    const c1 = stored.clips.find((c) => c.id === "c1")!;
+    expect(c1.start).toBe(0);
+    expect(c1.in).toBeGreaterThan(0.9);
+    expect(words(buildScript(stored, sources, scripts))).toEqual(TEXTS.slice(2));
+    // The first remaining caption starts with "hoje", at the clip's start plus its offset in the clip.
+    const first = stored.subtitles.items[0];
+    expect(first.words![0].text).toBe("hoje");
+    expect(first.words![0].start).toBeCloseTo(c1.start + (1.5 - c1.in), 6);
+    expect(first.start).toBeGreaterThanOrEqual(c1.start);
+    expect(first.start).toBeLessThanOrEqual(first.words![0].start);
+    const ids = new Set(stored.clips.map((c) => c.id));
+    for (const it of stored.subtitles.items) expect(ids.has(it.clip!)).toBe(true);
+    expect(() => parseProject(stored)).not.toThrow();
+  });
+});
+
+describe("moving a stretch of the timeline (moveStretch, what moveBlock does)", () => {
+  // fala 0–4 s with a logo over it, outra 4–8 s, music across everything.
+  const p0 = (): Project =>
+    parseProject({
+      format: { fps: 30 },
+      assets: [
+        { id: "fala", type: "video", path: "fala.mp4" },
+        { id: "outra", type: "video", path: "outra.mp4" },
+        { id: "musica", type: "audio", path: "m.mp3" },
+      ],
+      tracks: [{ id: "g" }, { id: "v1" }, { id: "a1" }],
+      clips: [
+        { id: "f1", asset: "fala", track: "v1", start: 0, in: 0, out: 4 },
+        { id: "o1", asset: "outra", track: "v1", start: 4, in: 0, out: 4 },
+        { id: "logo", asset: "musica", track: "g", start: 1, in: 0, out: 1 },
+        { id: "m", asset: "musica", track: "a1", start: 0, in: 0, out: 12 },
+      ],
+      subtitles: { items: [{ id: "free", start: 2, end: 2.5, text: "solta" }] },
+    });
+  const at = (p: Project, id: string) => p.clips.find((c) => c.id === id)!;
+
+  it("moves the stretch with what lies inside it, the same as moving its paragraph", () => {
+    const p = moveStretch(p0(), sources, 0, 4, 8, ["f1"]);
+    expect([at(p, "o1").start, at(p, "f1").start, at(p, "logo").start, at(p, "m").start]).toEqual([0, 4, 5, 0]);
+    expect(p.subtitles.items[0].start).toBeCloseTo(6);
+    const viaBlock = moveBlock(p0(), sources, buildScript(p0(), sources, scripts), 0, 2);
+    expect(viaBlock).toEqual(p);
+  });
+
+  it("without own clips it carries only what lies entirely inside; a target inside the stretch does nothing", () => {
+    const q = p0();
+    expect(moveStretch(q, sources, 0, 4, 2)).toBe(q);
+    expect(moveStretch(q, sources, 0, 4, 4)).toBe(q);
+    expect(moveStretch(q, sources, 4, 4, 0)).toBe(q);
+    const p = moveStretch(q, sources, 4, 8, 0);
+    expect([at(p, "o1").start, at(p, "f1").start, at(p, "logo").start]).toEqual([0, 4, 5]);
+  });
+});
+
+describe("suggestedCuts with every cut", () => {
+  it("also lists the cuts the analysis left off when asked", () => {
+    const sc: ScriptSources = new Map(scripts);
+    sc.set("fala", {
+      transcript: transcript("fala"),
+      analysis: {
+        display: {},
+        createdAt: "",
+        cuts: [
+          { id: "c1", reason: "repeticao", from: 2, to: 3, start: 1.5, end: 2.4, enabled: true },
+          { id: "c2", reason: "hesitacao", from: 8, to: 8, start: 4.5, end: 4.9, enabled: false },
+          { id: "p4", reason: "pausa", from: 4, to: 5, start: 3, end: 4.9, enabled: true },
+        ],
+      },
+    });
+    const d = buildScript(base(), sources, sc);
+    expect(suggestedCuts(d, sc).map((x) => x.cut.id)).toEqual(["c1"]);
+    expect(suggestedCuts(d, sc, { all: true }).map((x) => x.cut.id)).toEqual(["c1", "c2"]);
+  });
+});
+
+describe("a clip with no transcription insert id (a whole file added from the library, or kept by Sources)", () => {
+  const plain = (): Project => {
+    const p = base();
+    delete p.clips[0].transcript;
+    return p;
+  };
+
+  it("deleting the first sentence shows it struck before the clip, and Restore brings it back", () => {
+    const p0 = plain();
+    const d = buildScript(p0, sources, scripts);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "Olá", "pessoal"));
+    expect(total(p)).toBeLessThan(total(p0) - 0.8);
+    const d2 = buildScript(p, sources, scripts);
+    expect(words(d2)).toEqual(TEXTS.slice(2));
+    expect(cut(d2)).toEqual(["Olá", "pessoal"]);
+    // In its place: before the first played word.
+    const texts = d2.tokens.filter((k) => k.kind !== "pause").map((k) => (k.cut ? `[${k.text}]` : k.text));
+    expect(texts.slice(0, 3)).toEqual(["[Olá]", "[pessoal]", "hoje"]);
+    const back = restoreTokens(p, sources, d2, d2.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+    expect(words(buildScript(back, sources, scripts))).toEqual(TEXTS);
+    expect(total(back)).toBeCloseTo(total(p0), 1);
+  });
+
+  it("deleting the last sentence shows it struck after the clip, and Restore brings it back", () => {
+    const p0 = plain();
+    // The clip ends with the last word (no silence after it): the cut takes the clip's tail.
+    p0.clips[0].out = 7.5;
+    const d = buildScript(p0, sources, scripts);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "é", "muito", "fácil"));
+    const d2 = buildScript(p, sources, scripts);
+    expect(words(d2)).toEqual(TEXTS.slice(0, 7));
+    expect(cut(d2)).toEqual(["é", "muito", "fácil"]);
+    const back = restoreTokens(p, sources, d2, d2.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+    expect(words(buildScript(back, sources, scripts))).toEqual(TEXTS);
+  });
+
+  it("the clip is marked once, and a clip that only uses part of a file does not list the rest", () => {
+    const p0 = plain();
+    const d = buildScript(p0, sources, scripts);
+    // Words in the middle: nothing to mark (the gap between the pieces shows anyway).
+    expect(deleteTokens(p0, sources, d, keysOf(d, "hoje")).clips.some((c) => c.transcript)).toBe(false);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "Olá"));
+    expect(p.clips.filter((c) => c.transcript)).toHaveLength(1);
+    const d2 = buildScript(p, sources, scripts);
+    expect(deleteTokens(p, sources, d2, keysOf(d2, "pessoal")).clips.filter((c) => c.transcript)).toHaveLength(1);
+    // A part of a file placed from the library: only what it plays.
+    const part = plain();
+    part.clips[0].in = 1.4;
+    part.clips[0].out = 3;
+    const dp = buildScript(part, sources, scripts);
+    expect(words(dp)).toEqual(["hoje", "vamos", "falar"]);
+    expect(cut(dp)).toEqual([]);
+  });
+
+  it("deleting the first or last word of a clip that plays part of a file does not list the rest of the file as cut", () => {
+    const part = plain();
+    part.clips[0].in = 1.4;
+    part.clips[0].out = 3;
+    const d = buildScript(part, sources, scripts);
+    for (const [gone, left] of [["hoje", ["vamos", "falar"]], ["falar", ["hoje", "vamos"]]] as const) {
+      const p = deleteTokens(part, sources, d, keysOf(d, gone));
+      expect(lengthOf(p.clips[0], sources, p.assets)).toBeLessThan(lengthOf(part.clips[0], sources, part.assets) - 0.3);
+      // Not marked: the words the clip never played stay out of the text.
+      expect(p.clips.some((c) => c.transcript)).toBe(false);
+      const d2 = buildScript(p, sources, scripts);
+      expect(words(d2)).toEqual(left);
+      expect(cut(d2)).toEqual([]);
+    }
+    // A whole file with its leading silence trimmed still plays every word: marked, only the deleted word struck.
+    const trimmed = plain();
+    trimmed.clips[0].in = 0.3;
+    const dt = buildScript(trimmed, sources, scripts);
+    const p = deleteTokens(trimmed, sources, dt, keysOf(dt, "Olá"));
+    expect(p.clips.filter((c) => c.transcript)).toHaveLength(1);
+    expect(cut(buildScript(p, sources, scripts))).toEqual(["Olá"]);
+  });
+
+  it("deleting the first sentence of a whole file placed after another clip: struck, the clip stays in its place", () => {
+    const p0 = plain();
+    p0.clips.push({ ...structuredClone(p0.clips[0]), id: "c2", asset: "outra", start: 10, in: 0, out: 10 });
+    p0.clips.find((c) => c.id === "m")!.out = 20;
+    p0.subtitles.style.fontSize = 40;
+    const before = captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+    const d = buildScript(before, sources, scripts);
+    const result = deleteTokens(before, sources, d, keysOf(d, "um", "dois"));
+    const stored = syncLinked(before, result);
+    expect(stored).toEqual(result);
+    expect(stored.clips.find((c) => c.id === "c2")!.start).toBe(10);
+    expect(stored.clips.find((c) => c.id === "c2")!.transcript).toBeTruthy();
+    const d2 = buildScript(stored, sources, scripts);
+    expect(cut(d2)).toEqual(["um", "dois"]);
+    expect(words(d2)).toEqual([...TEXTS, "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez"]);
+    const back = restoreTokens(stored, sources, d2, d2.tokens.filter((k) => k.cut).map((k) => k.key), scripts);
+    expect(words(buildScript(back, sources, scripts))).toEqual(words(d));
+  });
+});
+
+describe("captions are speech only", () => {
+  it("sounds kept in the edit are not captioned; a break on one starts the phrase at the next word", () => {
+    const tr = transcript("fala");
+    tr.words[2] = { ...tr.words[2], text: "[Música]", type: "event" };
+    const sc: ScriptSources = new Map([["fala", { transcript: tr, analysis: null }]]);
+    const p0 = base();
+    p0.subtitles.style.fontSize = 40;
+    p0.assets[0].transcriptEdits = { breaks: [2] };
+    const d = buildScript(p0, sources, sc);
+    // The sound is in the text (As spoken shows it), played…
+    expect(d.tokens.find((k) => k.text === "[Música]")).toMatchObject({ kind: "event", cut: false });
+    // …but never in a caption.
+    const items = captionsFromScript(p0, sources, d).subtitles.items;
+    const all = items.flatMap((it) => it.words!.map((w) => w.text));
+    expect(all).not.toContain("[Música]");
+    expect(items.map((it) => it.text).join(" ")).not.toContain("Música");
+    expect(all).toEqual(TEXTS.filter((_, i) => i !== 2));
+    expect(items[0].text).toBe("Olá pessoal");
+    expect(items[1].words![0].text).toBe("vamos");
+  });
+});
+
+describe("cut to move, then paste: the captions go with the words", () => {
+  const withCaptions = () => {
+    const p0 = base();
+    p0.subtitles.style.fontSize = 40;
+    return captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+  };
+  const captionWords = (p: Project) =>
+    p.subtitles.items
+      .slice()
+      .sort((a, b) => a.start - b.start)
+      .flatMap((it) => it.words!.map((w) => w.text));
+
+  it("the pasted piece gets its captions back, linked to it, at the words' new times", () => {
+    const p0 = withCaptions();
+    const d0 = buildScript(p0, sources, scripts);
+    const keys = keysOf(d0, "hoje", "vamos");
+    const segs = copyTokens(p0, sources, d0, keys);
+    const p1 = deleteTokens(p0, sources, d0, keys);
+    expect(captionWords(p1)).not.toContain("hoje");
+    const d1 = buildScript(p1, sources, scripts);
+    const p2 = pasteSegments(p1, sources, d1, segs, keysOf(d1, "Olá")[0], true);
+    const d2 = buildScript(p2, sources, scripts);
+    expect(words(d2)).toEqual(["hoje", "vamos", "Olá", "pessoal", ...TEXTS.slice(4)]);
+    expect(captionWords(p2)).toEqual(words(d2));
+    // Linked to the pasted clip, each word at the time it is now played.
+    const piece = p2.clips.find((c) => !p1.clips.some((x) => x.id === c.id))!;
+    const moved = p2.subtitles.items.filter((it) => it.clip === piece.id);
+    expect(moved.flatMap((it) => it.words!.map((w) => w.text))).toEqual(["hoje", "vamos"]);
+    const hoje = d2.tokens.find((k) => k.text === "hoje")!;
+    expect(moved[0].words![0].start).toBeCloseTo(hoje.start, 3);
+    // And they follow the next edit like any linked caption.
+    const d3 = buildScript(p2, sources, scripts);
+    const p3 = deleteTokens(p2, sources, d3, keysOf(d3, "Olá"));
+    expect(captionWords(p3)).toEqual(["hoje", "vamos", "pessoal", ...TEXTS.slice(4)]);
+  });
+
+  it("copy and paste: the words play twice and are captioned twice", () => {
+    const p0 = withCaptions();
+    const d0 = buildScript(p0, sources, scripts);
+    const segs = copyTokens(p0, sources, d0, keysOf(d0, "muito", "fácil"));
+    const p = pasteSegments(p0, sources, d0, segs, keysOf(d0, "Olá")[0], true);
+    expect(captionWords(p)).toEqual(["muito", "fácil", ...TEXTS]);
+  });
+
+  it("moving words by drag still carries their own captions once", () => {
+    const p0 = withCaptions();
+    const d = buildScript(p0, sources, scripts);
+    const p = moveTokens(p0, sources, d, keysOf(d, "Olá", "pessoal"), keysOf(d, "fácil")[0], false);
+    expect(captionWords(p)).toEqual([...TEXTS.slice(2), "Olá", "pessoal"]);
   });
 });

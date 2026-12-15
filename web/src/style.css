@@ -1484,46 +1484,8 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 /* Speed badge on a clip (slow motion in blue, faster in amber). */
 .tl-speed { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 14px; background: #f2c14e33; color: #f6d27a; vertical-align: 1px; }
 .tl-speed.slow { background: #5aa8ff33; color: #9ccaff; }
-/* ---------- the Text window: transcript + script, the preview with its caption look and the assistant, floating over the editor ---------- */
-.texto-win { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 18px; background: #000a; }
-.texto-win[hidden] { display: none; }
-.tw-frame { width: min(1680px, 100%); height: 100%; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 24px 64px #000c; overflow: hidden; }
-.tw-head { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
-.tw-title { font-weight: 600; font-size: 14px; }
-.tw-spacer { flex: 1; }
-.tw-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(360px, 1.15fr) minmax(320px, 1fr) auto; }
-.tw-doc { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); }
-.tw-doc > .tabpane { flex: 1; min-height: 0; }
-.tw-stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.tw-stage > .stage { flex: 1; min-height: 0; }
-.tw-assist { min-height: 0; display: flex; }
-/* The assistant docked in the window: the same chat, moved here while the window is open. */
-.panel.texto-assist { display: none; border-left: 1px solid var(--line); min-height: 0; overflow: hidden; }
-.tw-assist .panel.texto-assist:not(:empty) { display: block; width: 360px; }
-.tw-assist .panel.texto-assist.assistant-collapsed { width: 40px; }
-.cap-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
-.cap-bar[hidden] { display: none; }
-.cap-bar .font-input input { width: 130px; }
-.cap-bar .sc-in { width: 44px; }
-.cap-bar .cap-av { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
-.cap-bar .f { display: contents; }
-.cap-bar .f > span:first-child { display: none; }
-.cap-bar .cs-row { display: inline-flex; align-items: center; gap: 4px; }
-.cap-bar .cs-words .sc-in { width: 30px; }
-.cap-bar .cap-anim { max-width: 150px; }
-.cap-bar .ib.on { color: var(--accent); background: var(--accent-bg); }
-.cap-bar .cs-mine { display: inline-flex; margin-left: auto; }
-.cap-pop { position: fixed; z-index: 40; width: 260px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 12px 32px #0008; display: flex; flex-direction: column; gap: 6px; }
+/* ---------- Text mode: the editor of the text ---------- */
 .script { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; outline: none; }
-.script-top { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.script-top .spacer { flex: 1; }
-.script-top .ib:disabled { opacity: .35; }
-.script-follow.on { color: var(--accent); }
-.script-sug-btn { display: inline-flex; align-items: center; gap: 5px; background: #4a2f1f; color: #ffb98a; border-color: #6b3f22; }
-.script-sug-btn[hidden] { display: none; }
-.script-sug-btn .ii { display: inline-flex; color: #ffb070; }
-.script-pause-btn { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
-.script-pause-btn .ii { display: inline-flex; color: var(--muted); }
 .script-findbar { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
 .script-findbar[hidden], .script-replace[hidden] { display: none; }
 .script-findrow, .script-replace { display: flex; align-items: center; gap: 4px; }
@@ -1533,7 +1495,6 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 /* The selection's actions float over the text: they never push it. */
 .script-sel { position: absolute; z-index: 5; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px 6px 3px 10px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 8px 24px #0009; white-space: nowrap; }
 .script-sel[hidden] { display: none; }
-.script-n { color: var(--muted); font-size: 11px; margin-right: 6px; }
 .script-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 18px 56px; user-select: none; }
 .script-block { padding: 12px 0 4px; content-visibility: auto; contain-intrinsic-size: auto 240px; }
 .script-block + .script-block { border-top: 1px solid var(--line); margin-top: 8px; }
@@ -1582,7 +1543,6 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .script-todo .bar-bg { flex: 1; max-width: 220px; margin: 0; }
 .script-pct { font-variant-numeric: tabular-nums; }
 .script-error { color: #ff8a80; }
-.script-warn { display: inline-flex; align-items: center; gap: 5px; color: #e0b060; }
 .script-todo-go { display: inline-flex; align-items: center; gap: 5px; }
 .script-todo-go .ii { display: inline-flex; }
 .script-pop { position: fixed; z-index: 40; width: 240px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 12px 32px #0008; display: flex; flex-direction: column; gap: 8px; }
@@ -1653,14 +1613,7 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .wh-actions { display: inline-flex; gap: 2px; }
 .wh-actions .ib[hidden] { display: none; }
 
-/* Caption toolbar over the preview (Text window): chips that open a panel, as in the prototype. */
-.cap-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; max-width: 170px; }
-.cap-chip:hover { border-color: var(--accent-line); }
-.cap-chip .cap-caret { color: var(--muted); font-size: 9px; }
-.cap-chip .cap-font-name { overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
-.cap-chip.ai { border-style: dashed; border-color: #a78bfa; color: #d8c7ff; }
-.cap-pop.wide { width: min(560px, 92vw); }
-.cap-pop .cs-ph { font-size: 10px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+/* Caption style pieces: animation and line cards, the font menu. */
 .cs-anim-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .cs-anim-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 66px; padding: 8px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-3, #23262c); color: var(--text); cursor: pointer; font: inherit; }
 .cs-anim-card:hover { border-color: var(--accent-line); }
@@ -1670,12 +1623,6 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .cs-anim-name { font-size: 10.5px; color: var(--muted); }
 .cs-anim-txt { display: inline-flex; gap: 4px; font-size: 14px; line-height: 1.2; text-shadow: 0 1px 3px #0009; }
 .cs-anim-txt i { font-style: normal; }
-.cs-anim-extra { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
-.cs-anim-extra .f { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
-.cs-text-panel { display: flex; flex-direction: column; gap: 8px; }
-.cs-text-panel .seg { align-self: flex-start; }
-.cs-prow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
-.cs-prow input[type=color] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
 .fp { display: flex; flex-direction: column; gap: 6px; }
 .fp-search { height: 30px; padding: 0 10px; border-radius: 7px; }
 .fp-list { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; }
@@ -1686,13 +1633,6 @@ a.ib { display: inline-grid; place-items: center; color: inherit; text-decoratio
 .fp-sample { flex-shrink: 0; width: 56px; font-size: 20px; line-height: 1; text-align: right; white-space: nowrap; overflow: hidden; color: #e6e8ec; }
 .fp-item:hover { background: var(--panel-3, #2a2d33); }
 .fp-item.on { background: var(--accent-bg); color: var(--accent); }
-.cs-anim-extra .f > span:first-child { margin-right: 2px; }
-.cs-anim-extra .cs-words .sc-in { width: 34px; }
-.cs-anim-extra .cs-words { margin-left: 8px; }
-.cap-kv { display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
-.cap-kv small { font-size: 8.5px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
-.cap-kv .cap-v { font-size: 12px; }
-.cap-chip:has(.cap-kv) { height: 32px; }
 .cs-line-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .cs-line-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-3, #23262c); color: var(--text); cursor: pointer; font: inherit; }
 .cs-line-card:hover { border-color: var(--accent-line); }

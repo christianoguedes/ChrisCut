@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { run, ffmpegPath } from "../src/core/ffmpeg.js";
 import { spawn } from "node:child_process";
+import type { Page } from "playwright";
 
 export const TMP = path.join(path.dirname(fileURLToPath(import.meta.url)), ".tmp");
 
@@ -33,3 +34,15 @@ export function pixelAt(file: string, t: number, x: number, y: number): Promise<
 export const near = (a: number[], b: number[], tol = 40) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 
 export { run };
+
+/** Enters Text mode with the top bar's switch (Timeline | Text) and waits for its layout. */
+export async function openTextMode(page: Page): Promise<void> {
+  if (!(await page.locator("#textMode").isVisible())) await page.locator('[data-act="mode-text"]').click();
+  await page.locator("#textMode").waitFor({ state: "visible" });
+}
+
+/** Leaves Text mode with its green "Finish and go to the timeline" button (nothing happens when it is closed). */
+export async function closeTextMode(page: Page): Promise<void> {
+  if (await page.locator("#textMode").isVisible()) await page.locator('[data-act="text-finish"]').click();
+  await page.locator("#textMode").waitFor({ state: "hidden" });
+}

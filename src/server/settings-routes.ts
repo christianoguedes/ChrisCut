@@ -20,7 +20,8 @@ import type { Express, NextFunction, Request, Response } from "express";
 import { accelerationStatus, isAcceleration } from "../core/gpu.js";
 import { CHAT_EFFORTS, CHAT_MODELS } from "./chat.js";
 import { checkElevenLabsKey, ElevenLabsError, type ElevenFetch } from "./elevenlabs.js";
-import { checkApiKey, type SettingsPatch, type UserSettings } from "./settings.js";
+import { captionStylesOf, checkApiKey, type SettingsPatch, type UserSettings } from "./settings.js";
+import { MAX_CAPTION_STYLES } from "../core/captions.js";
 import type { AccelerationView, SettingsView } from "./types.js";
 import { APP_VERSION } from "./version.js";
 import { getLocale, isLocale } from "../i18n/index.js";
@@ -35,6 +36,56 @@ class RouteError extends Error {
   ) {
     super(message);
   }
+}
+
+type StoredPreset = NonNullable<SettingsPatch["captionStyle"]>;
+
+/** A caption look sent by the interface (`CaptionPreset`): only a look a project could hold is kept. Returns the error otherwise. */
+function checkPreset(v: unknown): StoredPreset | string {
+  const cs = v as { ref?: unknown; style?: unknown; custom?: unknown; place?: unknown } | null;
+  const ok =
+    !!cs &&
+    typeof cs.ref === "number" &&
+    cs.ref > 0 &&
+    !!cs.style &&
+    typeof cs.style === "object" &&
+    SubtitleStyleSchema.safeParse(Object.fromEntries(Object.entries(cs.style).filter(([, x]) => x !== null))).success;
+  if (!ok) return t("settingsSrv.badCaptionStyle");
+  // A custom animation travels with its code: checked like the file itself (never run).
+  const custom = cs.custom as { name?: unknown; code?: unknown; colors?: unknown; letters?: unknown } | undefined;
+  if (custom !== undefined) {
+    const bad =
+      !custom ||
+      typeof custom.name !== "string" ||
+      !custom.name.trim() ||
+      custom.name.length > 40 ||
+      typeof custom.code !== "string" ||
+      (custom.letters !== undefined && typeof custom.letters !== "boolean") ||
+      checkCustomCaptionCode(custom.code) ||
+      checkCustomCaptionColors(custom.colors);
+    if (bad) return typeof bad === "string" ? bad : t("settingsSrv.badCaptionStyle");
+  }
+  // Position and width: numbers in the frame the look was saved in.
+  const place = cs.place as Record<string, unknown> | undefined;
+  if (place !== undefined) {
+    const num = (x: unknown, positive = false) => typeof x === "number" && Number.isFinite(x) && (!positive || x > 0);
+    const good =
+      !!place &&
+      typeof place === "object" &&
+      num(place.w, true) &&
+      num(place.h, true) &&
+      (place.x === undefined || num(place.x)) &&
+      (place.y === undefined || num(place.y)) &&
+      (place.maxWidth === undefined || num(place.maxWidth, true)) &&
+      (place.align === undefined || ["left", "center", "right"].includes(place.align as string));
+    if (!good) return t("settingsSrv.badCaptionStyle");
+  }
+  return {
+    ref: cs.ref as number,
+    style: cs.style as Record<string, string | number | boolean | null>,
+    ...(custom ? { custom: custom as NonNullable<StoredPreset["custom"]> } : {}),
+    ...(place ? { place: place as NonNullable<StoredPreset["place"]> } : {}),
+  };
 }
 
 export interface SettingsRoutesOptions {
@@ -80,6 +131,12 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       locale: v.locale,
       captionFont: v.captionFont,
       captionStyle: v.captionStyle as SettingsView["captionStyle"],
+      ...(() => {
+        // Built from the old "my default" and the built-in styles when the settings have none yet.
+        const { styles, defaultId } = captionStylesOf(v);
+        return { captionStyles: styles.map((x) => ({ id: x.id, name: x.name, style: x.style as NonNullable<SettingsView["captionStyle"]> })), captionStyleDefault: defaultId };
+      })(),
+      captionStyleLast: v.captionStyleLast as SettingsView["captionStyleLast"],
       activeLocale: getLocale(),
       models: CHAT_MODELS,
       efforts: CHAT_EFFORTS,
@@ -141,35 +198,32 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (b.transcribeEngine === "elevenlabs" || b.transcribeEngine === "local") patch.transcribeEngine = b.transcribeEngine;
       if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();
       if (b.captionStyle !== undefined) {
-        const cs = b.captionStyle as { ref?: unknown; style?: unknown } | null;
-        // Only a look a project could hold is kept.
-        const ok =
-          !!cs &&
-          typeof cs.ref === "number" &&
-          cs.ref > 0 &&
-          !!cs.style &&
-          typeof cs.style === "object" &&
-          SubtitleStyleSchema.safeParse(Object.fromEntries(Object.entries(cs.style).filter(([, v]) => v !== null))).success;
-        if (!ok) return res.status(400).json({ error: t("settingsSrv.badCaptionStyle") });
-        // A custom animation travels with its code: checked like the file itself (never run).
-        const custom = (cs as { custom?: { name?: unknown; code?: unknown; colors?: unknown; letters?: unknown } }).custom;
-        if (custom !== undefined) {
-          const bad =
-            !custom ||
-            typeof custom.name !== "string" ||
-            !custom.name.trim() ||
-            custom.name.length > 40 ||
-            typeof custom.code !== "string" ||
-            (custom.letters !== undefined && typeof custom.letters !== "boolean") ||
-            checkCustomCaptionCode(custom.code) ||
-            checkCustomCaptionColors(custom.colors);
-          if (bad) return res.status(400).json({ error: typeof bad === "string" ? bad : t("settingsSrv.badCaptionStyle") });
+        const r = checkPreset(b.captionStyle);
+        if (typeof r === "string") return res.status(400).json({ error: r });
+        patch.captionStyle = r;
+      }
+      if (b.captionStyleLast !== undefined) {
+        const r = checkPreset(b.captionStyleLast);
+        if (typeof r === "string") return res.status(400).json({ error: r });
+        patch.captionStyleLast = r;
+      }
+      if (b.captionStyles !== undefined) {
+        const list = b.captionStyles;
+        if (!Array.isArray(list) || !list.length || list.length > MAX_CAPTION_STYLES) return res.status(400).json({ error: t("settingsSrv.badCaptionStyle") });
+        const out: NonNullable<SettingsPatch["captionStyles"]> = [];
+        for (const it of list as { id?: unknown; name?: unknown; style?: unknown }[]) {
+          const name = typeof it?.name === "string" ? it.name.trim() : "";
+          const ok = typeof it?.id === "string" && /^[\w-]{1,40}$/.test(it.id) && !out.some((x) => x.id === it.id) && name && name.length <= 60;
+          if (!ok) return res.status(400).json({ error: t("settingsSrv.badCaptionStyle") });
+          const r = checkPreset(it.style);
+          if (typeof r === "string") return res.status(400).json({ error: r });
+          out.push({ id: it.id as string, name, style: r });
         }
-        patch.captionStyle = {
-          ref: cs.ref as number,
-          style: cs.style as Record<string, string | number | boolean | null>,
-          ...(custom ? { custom: custom as NonNullable<SettingsPatch["captionStyle"]>["custom"] } : {}),
-        };
+        patch.captionStyles = out;
+      }
+      if (b.captionStyleDefault !== undefined) {
+        if (typeof b.captionStyleDefault !== "string" || !b.captionStyleDefault) return res.status(400).json({ error: t("settingsSrv.badCaptionStyle") });
+        patch.captionStyleDefault = b.captionStyleDefault;
       }
       try {
         await settings.update(patch);

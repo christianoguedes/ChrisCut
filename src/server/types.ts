@@ -2,6 +2,8 @@
 import type { CompositionSound } from "../core/composition-audio.js";
 import type { VariableDecl } from "../core/hf-variables.js";
 import type { Project } from "../schema/project.js";
+import type { TextScreenId } from "../core/text-journey.js";
+import type { CutSuggestion } from "../core/transcript.js";
 
 export interface MediaSummary {
   kind: "video" | "image" | "audio";
@@ -269,6 +271,8 @@ export interface ChatContext {
   sequence?: ChatSequenceContext;
   /** The screen the assistant is docked in: "text" = the Text screen (transcript, script and captions); absent = the timeline. */
   screen?: ChatScreen;
+  /** In Text mode: which screen of the Text workspace the person is on (docs/TEXT-JOURNEY.md, 6.6). */
+  textScreen?: TextScreenId;
 }
 
 /** Where the assistant panel is: the timeline (its usual column) or the Text screen. */
@@ -336,11 +340,28 @@ export type ServerEvent =
   | { type: "memory" }
   /** Google Drive connection changed (GET /api/drive/status to read it). */
   | { type: "drive" }
-  /** A transcript or its analysis was created/changed (GET /api/transcripts/:assetId to read it). */
-  | { type: "transcript"; assetId: string }
+  /**
+   * A transcript or its analysis was created/changed (GET /api/transcripts/:assetId to read it).
+   * `partial`: while the AI pass runs, the cuts found so far after each chunk (nothing is cached yet).
+   */
+  | { type: "transcript"; assetId: string; partial?: TranscriptPartial }
+  /** Progress of a job of the Text workspace's AI routes (src/server/text-ai.ts). */
+  | { type: "text-ai"; job: string; kind: TextAiKind; progress: number; state: TextAiState; error?: string }
   | { type: "error"; message: string }
   /** The project file on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
   | { type: "file-error"; message: string | null; code?: string };
+
+/** The cuts the AI pass found so far, sent after each chunk (docs/TEXT-JOURNEY.md, 6.2). */
+export interface TranscriptPartial {
+  assetId: string;
+  chunksDone: number;
+  chunksTotal: number;
+  cuts: CutSuggestion[];
+}
+
+/** The AI jobs of the Text workspace (POST /api/text-ai/<kind>, docs/TEXT-JOURNEY.md, 6.4). */
+export type TextAiKind = "passages" | "summary" | "keywords" | "highlights" | "translate";
+export type TextAiState = "running" | "done" | "error" | "canceled";
 
 /** User settings as the UI sees them (GET /api/settings). The key itself is never sent. */
 /**
@@ -428,7 +449,15 @@ export interface SettingsView {
     style: Record<string, string | number | boolean | null>;
     /** A custom caption animation, with its code (see CaptionPreset in src/core/captions.ts). */
     custom?: { name: string; code: string; colors?: Record<string, { label: string; value: string }>; letters?: boolean };
+    /** Position and width in the frame the look was saved in (saved styles and the last look). */
+    place?: { w: number; h: number; x?: number; y?: number; maxWidth?: number; align?: "left" | "center" | "right" };
   };
+  /** Saved caption styles (a `CaptionPreset` each, at most 24; docs/TEXT-JOURNEY.md, 6.3). */
+  captionStyles?: { id: string; name: string; style: NonNullable<SettingsView["captionStyle"]> }[];
+  /** Id of the default saved style (used by Automatic and by new projects). */
+  captionStyleDefault?: string;
+  /** The last caption look the person used, saved as a style or not (docs/TEXT-JOURNEY.md, 9.1 D2). */
+  captionStyleLast?: NonNullable<SettingsView["captionStyle"]>;
   /** ElevenLabs keys for transcription, in the order they are tried. */
   elevenLabsKeys: ElevenLabsKeySummary[];
   /** ELEVENLABS_API_KEY is set on this computer (offered in the setup). */

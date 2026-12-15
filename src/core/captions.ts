@@ -17,7 +17,7 @@
  *
  * Runs in the browser too: no Node imports.
  */
-import { frameSize, type Project, type SubtitleItem, type SubtitleStyle } from "../schema/project.js";
+import { frameSize, SubtitleStyleSchema, type Project, type SubtitleItem, type SubtitleStyle } from "../schema/project.js";
 import { t } from "../i18n/index.js";
 import { customCaptionColorValues, customCaptionScripts, type CustomCaptionPreset } from "./caption-custom.js";
 
@@ -312,6 +312,9 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 /** How much phrases move up while a tarja is on screen (UFCAT: from above y 1248 to above the bar at y 1010, in 1920). */
 export const TARJA_RAISE = 0.135;
 
+/** "Words per line: Automatic": as many as fit the width (`wordsPerGroup` at its maximum; `groupWords` still keeps to `captionMaxChars`). */
+export const WORDS_AUTO = 12;
+
 /** The default look ("Destaque") for a frame size (Work Sans, white with cinza noite outline, orange highlight, above y 1248 of 1920). */
 export function defaultCaptionStyle(width: number, height: number): Partial<SubtitleStyle> {
   return {
@@ -329,34 +332,53 @@ export function defaultCaptionStyle(width: number, height: number): Partial<Subt
     align: "center",
     animation: "palavra",
     highlightColor: "#FC831E",
-    wordsPerGroup: 5,
+    // Words per line: Automatic (S3.2), as many as fit the width.
+    wordsPerGroup: WORDS_AUTO,
   };
 }
 
 /**
- * A person's own default look ("save as my default"): the style without the
- * placement, sizes kept relative to the frame's short side (`ref`) so the same
- * look fits a 9:16 or a 16:9 project.
+ * A saved caption look: "my default", a saved style (S3 "My styles") or the
+ * last look the person used. Sizes are kept relative to the frame's short
+ * side (`ref`) so the same look fits a 9:16 or a 16:9 project.
  */
 export interface CaptionPreset {
   ref: number;
   style: Partial<SubtitleStyle>;
   /** A custom animation (animation "custom"): carried with its code, written into a project when the preset is applied there. */
   custom?: CustomCaptionPreset;
+  /**
+   * Position and width (saved styles and the last look): the frame they were
+   * saved in (`w` × `h`) and the style's placement there. Applied, scaled, only
+   * to a frame of the same orientation; otherwise the project keeps its own.
+   */
+  place?: CaptionPlace;
+}
+
+/** Placement of a saved look, in the pixels of the frame it was saved in. */
+export interface CaptionPlace {
+  w: number;
+  h: number;
+  x?: number;
+  y?: number;
+  maxWidth?: number;
+  align?: SubtitleStyle["align"];
 }
 
 const PRESET_KEYS = [
   "fontFamily", "fontSize", "bold", "italic", "color", "outlineColor", "outlineWidth", "backgroundColor", "backgroundOpacity",
-  "animation", "highlightColor", "boxColor", "dimOpacity", "emphasisScale", "wordsPerGroup", "letterSpacing", "lines", "uppercase", "shadow",
+  "animation", "highlightColor", "boxColor", "dimOpacity", "emphasisScale", "wordsPerGroup", "letterSpacing", "lines", "uppercase", "shadow", "shadowColor",
 ] as const satisfies readonly (keyof SubtitleStyle)[];
 const PRESET_PX = ["fontSize", "outlineWidth", "letterSpacing"] as const;
+
 
 /**
  * The preset of a style, for a frame size. A custom animation goes with its
  * code (`customCode`, the file's text); without the code it cannot travel, so
- * the preset keeps the default animation instead.
+ * the preset keeps the default animation instead. `o.place` keeps the
+ * position and width too (saved styles and the last look; "my default" does not).
  */
-export function captionPreset(style: SubtitleStyle, width: number, height: number, customCode?: string): CaptionPreset {
+export function captionPreset(style: SubtitleStyle, width: number, height: number, customCode?: string, o: { place?: boolean } = {}): CaptionPreset {
   const out: Record<string, unknown> = {};
   for (const k of PRESET_KEYS) if (style[k] !== undefined) out[k] = style[k];
   // A look without a box keeps "no box" when applied.
@@ -367,8 +389,17 @@ export function captionPreset(style: SubtitleStyle, width: number, height: numbe
       preset.custom = { name: style.custom.name, code: customCode, ...(style.custom.colors ? { colors: style.custom.colors } : {}), ...(style.custom.letters ? { letters: true } : {}) };
     } else out.animation = "palavra";
   }
+  if (o.place) {
+    const place: CaptionPlace = { w: width, h: height, align: style.align };
+    if (style.x !== undefined) place.x = style.x;
+    if (style.y !== undefined) place.y = style.y;
+    if (style.maxWidth !== undefined) place.maxWidth = style.maxWidth;
+    preset.place = place;
+  }
   return preset;
 }
+
+const orientation = (w: number, h: number) => Math.sign(Math.round((w - h) / Math.max(1, Math.min(w, h)) * 20));
 
 /** The style fields of a preset for a frame size (null fields: remove them). */
 export function applyCaptionPreset(preset: CaptionPreset, width: number, height: number): Record<string, unknown> {
@@ -379,7 +410,87 @@ export function applyCaptionPreset(preset: CaptionPreset, width: number, height:
     const v = (preset.style as Record<string, unknown>)[key];
     out[key] = typeof v === "number" && (PRESET_PX as readonly string[]).includes(key) ? Math.round(v * k * 10) / 10 : v;
   }
+  // A look from before shadowColor (or with a black shadow) has a black shadow: no key in the project.
+  if (!("shadowColor" in preset.style) || preset.style.shadowColor === "#000000") out.shadowColor = null;
+  const pl = preset.place;
+  // Position and width: only in a frame of the same orientation (a 9:16 place means nothing in 16:9).
+  if (pl && pl.w > 0 && pl.h > 0 && orientation(pl.w, pl.h) === orientation(width, height)) {
+    const kx = width / pl.w;
+    const ky = height / pl.h;
+    out.x = pl.x === undefined ? null : Math.round(pl.x * kx * 10) / 10;
+    out.y = pl.y === undefined ? null : Math.round(pl.y * ky * 10) / 10;
+    out.maxWidth = pl.maxWidth === undefined ? null : Math.round(pl.maxWidth * kx * 10) / 10;
+    if (pl.align) out.align = pl.align;
+  }
   return out;
+}
+
+/**
+ * True when a style is in a saved look (the look applied to this frame): every
+ * field the look holds is the same (sizes within a rounding), its placement
+ * when it holds one, and its custom animation (name and colors).
+ */
+export function captionPresetMatches(style: SubtitleStyle, preset: CaptionPreset, width: number, height: number): boolean {
+  const want = applyCaptionPreset(preset, width, height);
+  const same = (a: unknown, b: unknown) => (typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 0.6 : a === b);
+  // Unset fields count as what they draw (an unset shadow is on in animated captions…).
+  const effective: Record<string, unknown> = {
+    ...style,
+    shadow: style.shadow ?? style.animation !== "none",
+    shadowColor: style.shadowColor ?? "#000000",
+    letterSpacing: style.letterSpacing ?? (style.animation === "none" ? 0 : captionLetterSpacing(style)),
+  };
+  for (const [key, v] of Object.entries(want)) {
+    const cur = effective[key];
+    if (v === null) {
+      if (key === "shadowColor" ? cur !== "#000000" : (style as Record<string, unknown>)[key] !== undefined) return false;
+      continue;
+    }
+    // The animation "custom" falls back to the default animation without its code: compared below.
+    if (key === "animation" && preset.custom) continue;
+    if (!same(cur, v)) return false;
+  }
+  if (preset.custom) {
+    if (style.animation !== "custom" || style.custom?.name !== preset.custom.name) return false;
+    const colors = (c?: Record<string, { value: string }>) => JSON.stringify(Object.entries(c ?? {}).map(([id, x]) => [id, x.value.toUpperCase()]));
+    if (colors(style.custom.colors) !== colors(preset.custom.colors)) return false;
+  } else if (style.animation === "custom") return false;
+  return true;
+}
+
+/** Ids of the styles the app ships with (docs/TEXT-JOURNEY.md, 6.3). */
+export type BuiltinCaptionStyleId = "mine" | "reels" | "minimal" | "box";
+
+/** A named saved look (user settings `captionStyles`). */
+export interface SavedCaptionStyle {
+  id: string;
+  name: string;
+  style: CaptionPreset;
+}
+
+/** At most this many saved styles. */
+export const MAX_CAPTION_STYLES = 24;
+
+/**
+ * The styles the app ships with, named in the app's language: "My style"
+ * (the app's default look with Words per line on Automatic, or the old single
+ * "my default" when there is one, and the caption font of the settings),
+ * "Reels yellow", "Minimal" and "Black box".
+ */
+export function builtinCaptionStyles(o: { myStyle?: CaptionPreset; captionFont?: string } = {}): SavedCaptionStyle[] {
+  const W = 1080;
+  const H = 1920;
+  // Every look field, so applying one never keeps a part of the previous look.
+  const base = SubtitleStyleSchema.parse({ ...defaultCaptionStyle(W, H), ...(o.captionFont ? { fontFamily: o.captionFont } : {}) });
+  const look = captionPreset({ ...base, shadow: true, letterSpacing: -0.5 }, W, H).style;
+  const preset = (patch: Record<string, unknown>): CaptionPreset => ({ ref: Math.min(W, H), style: { ...look, ...patch } as Partial<SubtitleStyle> });
+  const mine = o.myStyle ?? preset({});
+  return [
+    { id: "mine", get name() { return t("captionStyle.builtin_mine"); }, style: mine },
+    { id: "reels", get name() { return t("captionStyle.builtin_reels"); }, style: preset({ uppercase: true, lines: "word", color: "#FFD400", animation: "subir", wordsPerGroup: WORDS_AUTO }) },
+    { id: "minimal", get name() { return t("captionStyle.builtin_minimal"); }, style: preset({ lines: "one", animation: "none", outlineWidth: 2, wordsPerGroup: WORDS_AUTO }) },
+    { id: "box", get name() { return t("captionStyle.builtin_box"); }, style: preset({ lines: "two", animation: "caixa", backgroundColor: "#000000", backgroundOpacity: 1, shadow: false, wordsPerGroup: WORDS_AUTO }) },
+  ];
 }
 
 /** What the animation code needs to draw the phrases (JSON-safe). */
@@ -762,7 +873,7 @@ export function captionCss(project: Project, k = 1, scope = ""): string {
   const fs = s.fontSize * k;
   const ow = s.outlineWidth * k;
   const box = s.backgroundColor;
-  const shadow = box || s.shadow === false ? "none" : `0 ${r3(6 * k)}px ${r3(18 * k)}px rgba(0,0,0,.45)`;
+  const shadow = box || s.shadow === false ? "none" : `0 ${r3(6 * k)}px ${r3(18 * k)}px ${hexA(s.shadowColor ?? "#000000", 0.45)}`;
   const sc = scope ? scope + " " : "";
   return `${sc}.grp{position:absolute;width:${r3(maxW)}px;text-align:${s.align};margin:0;padding:0;
   font-family:"${css(s.fontFamily)}",sans-serif;font-weight:${s.bold ? 800 : 500};font-style:${s.italic ? "italic" : "normal"};

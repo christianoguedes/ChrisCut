@@ -1,0 +1,100 @@
+/** Text mode: the Captions step and the Captions tab. Package P10. */
+import type { Msgs } from "./types.js";
+
+export default {
+  // ---- S3 Captions: what and how
+  "textCaptions.title": { en: "How to caption?", pt: "Como legendar?", es: "¿Cómo subtitular?", zh: "怎么加字幕？" },
+  "textCaptions.what": { en: "What to caption", pt: "O que legendar", es: "Qué subtitular", zh: "字幕内容" },
+  "textCaptions.all": { en: "Everything", pt: "Tudo", es: "Todo", zh: "全部" },
+  "textCaptions.allTip": { en: "Every spoken word is captioned", pt: "Toda palavra falada vira legenda", es: "Cada palabra hablada lleva subtítulo", zh: "每个说出的词都加字幕" },
+  "textCaptions.keywords": { en: "Key words only (AI)", pt: "Só palavras-chave (IA)", es: "Solo palabras clave (IA)", zh: "只显示关键词（AI）" },
+  "textCaptions.keywordsTip": {
+    en: "Only the words that carry the story appear, one at a time, animated. The AI chooses them.",
+    pt: "Só as palavras que contam a história aparecem, uma de cada vez, animadas. A IA escolhe.",
+    es: "Solo aparecen las palabras que cuentan la historia, una a la vez, animadas. La IA las elige.",
+    zh: "只显示承载内容的词，一次一个，带动画。由 AI 挑选。",
+  },
+  "textCaptions.none": { en: "No captions", pt: "Sem legenda", es: "Sin subtítulos", zh: "不加字幕" },
+  "textCaptions.noneTip": { en: "Go on without captions: nothing is created", pt: "Seguir sem legendas: nada é criado", es: "Seguir sin subtítulos: no se crea nada", zh: "不加字幕继续：不会创建任何字幕" },
+  "textCaptions.editor": { en: "Editor", pt: "Editor", es: "Editor", zh: "编辑器" },
+  "textCaptions.creates": { en: "creates the captions", pt: "cria as legendas", es: "crea los subtítulos", zh: "创建字幕" },
+  "textCaptions.noCaptions": { en: "no captions", pt: "sem legendas", es: "sin subtítulos", zh: "不加字幕" },
+  "textCaptions.createAndFinish": { en: "Create captions and go to the timeline", pt: "Criar legendas e ir para a timeline", es: "Crear subtítulos e ir a la línea de tiempo", zh: "创建字幕并前往时间线" },
+  "textCaptions.chipReels": { en: "Suggest a style for Reels", pt: "Sugira um estilo para Reels", es: "Sugiere un estilo para Reels", zh: "推荐一个适合 Reels 的样式" },
+  "textCaptions.chipReelsPrompt": {
+    en: "Suggest a caption style for Reels for this video (font, colours, lines and animation) and show it to me before changing anything.",
+    pt: "Sugira um estilo de legenda para Reels para este vídeo (fonte, cores, linhas e animação) e me mostre antes de mudar qualquer coisa.",
+    es: "Sugiere un estilo de subtítulos para Reels para este video (fuente, colores, líneas y animación) y muéstramelo antes de cambiar nada.",
+    zh: "为这个视频推荐一个适合 Reels 的字幕样式（字体、颜色、行数和动画），修改前先给我看看。",
+  },
+  "textCaptions.chipAnimation": { en: "Create a new animation", pt: "Crie uma animação nova", es: "Crea una animación nueva", zh: "创建一个新动画" },
+  "textCaptions.chipAnimationPrompt": {
+    en: "Create a new caption animation for this video and show it to me before using it.",
+    pt: "Crie uma animação de legenda nova para este vídeo e me mostre antes de usar.",
+    es: "Crea una animación de subtítulos nueva para este video y muéstramela antes de usarla.",
+    zh: "为这个视频创建一个新的字幕动画，使用前先给我看看。",
+  },
+  "textCaptions.chipNumbers": { en: "Highlight only numbers and names", pt: "Destaque só números e nomes", es: "Destaca solo números y nombres", zh: "只突出数字和名字" },
+  "textCaptions.chipNumbersPrompt": {
+    en: "In the captions, highlight only the numbers and the names. Show me the plan before changing anything.",
+    pt: "Nas legendas, destaque só os números e os nomes. Me mostre o plano antes de mudar qualquer coisa.",
+    es: "En los subtítulos, destaca solo los números y los nombres. Muéstrame el plan antes de cambiar nada.",
+    zh: "在字幕中只突出数字和名字。修改前先给我看计划。",
+  },
+
+  // ---- Key words (S3 and E2): row by row
+  "textCaptions.kwLooking": { en: "Choosing the key words…", pt: "Escolhendo as palavras-chave…", es: "Eligiendo las palabras clave…", zh: "正在挑选关键词…" },
+  "textCaptions.kwNone": { en: "The AI found no key words", pt: "A IA não encontrou palavras-chave", es: "La IA no encontró palabras clave", zh: "AI 没有找到关键词" },
+  "textCaptions.backToFull": { en: "Back to full captions", pt: "Voltar às legendas completas", es: "Volver a los subtítulos completos", zh: "恢复完整字幕" },
+
+  // ---- E2 Captions tab
+  "textCaptions.line": { en: "line:", pt: "linha:", es: "línea:", zh: "行：" },
+  "textCaptions.split": { en: "Split the line here", pt: "Dividir a linha aqui", es: "Dividir la línea aquí", zh: "在此拆分" },
+  "textCaptions.splitTip": { en: "Breaks the caption at the cursor", pt: "Quebra a legenda no cursor", es: "Corta el subtítulo en el cursor", zh: "在光标处拆分字幕" },
+  "textCaptions.join": { en: "Join with the previous", pt: "Juntar com a anterior", es: "Unir con la anterior", zh: "与上一条合并" },
+  "textCaptions.joinTip": { en: "Joins this caption with the one before it", pt: "Junta esta legenda com a de antes", es: "Une este subtítulo con el anterior", zh: "把这条字幕与上一条合并" },
+  "textCaptions.nextLong": { en: "Next long line · {n}", pt: "Próxima linha longa · {n}", es: "Siguiente línea larga · {n}", zh: "下一条长字幕 · {n}" },
+  "textCaptions.nextLongTip": { en: "Captions longer than the style allows", pt: "Legendas mais longas do que o estilo permite", es: "Subtítulos más largos de lo que permite el estilo", zh: "超出样式长度的字幕" },
+  "textCaptions.longLine": { en: "long line", pt: "linha longa", es: "línea larga", zh: "过长" },
+  "textCaptions.longLineTip": { en: "Longer than the style allows ({n} characters)", pt: "Mais longa do que o estilo permite ({n} caracteres)", es: "Más larga de lo que permite el estilo ({n} caracteres)", zh: "超出样式允许的长度（{n} 个字符）" },
+  "textCaptions.keywordsBtnTip": {
+    en: "The AI keeps only the words that carry the story, one at a time (one undo)",
+    pt: "A IA deixa só as palavras que contam a história, uma de cada vez (um desfazer)",
+    es: "La IA deja solo las palabras que cuentan la historia, una a la vez (un deshacer)",
+    zh: "AI 只保留承载内容的词，一次一个（可一次撤销）",
+  },
+  "textCaptions.translate": { en: "Also export in {languages}", pt: "Exportar também em {languages}", es: "Exportar también en {languages}", zh: "同时导出{languages}" },
+  "textCaptions.translateTip": {
+    en: "The export also writes translated captions (.srt) next to the video. The project's captions do not change.",
+    pt: "A exportação também grava legendas traduzidas (.srt) ao lado do vídeo. As legendas do projeto não mudam.",
+    es: "La exportación también escribe subtítulos traducidos (.srt) junto al video. Los subtítulos del proyecto no cambian.",
+    zh: "导出时会在视频旁另存翻译后的字幕（.srt）。项目里的字幕不变。",
+  },
+  "textCaptions.languages": { en: "Languages", pt: "Idiomas", es: "Idiomas", zh: "语言" },
+  "textCaptions.make": { en: "Create captions", pt: "Criar legendas", es: "Crear subtítulos", zh: "创建字幕" },
+  "textCaptions.makeTip": { en: "Captions from the text, in the last look you used", pt: "Legendas a partir do texto, no último visual que você usou", es: "Subtítulos a partir del texto, con el último estilo que usaste", zh: "用文字生成字幕，使用你上次的样式" },
+  "textCaptions.list": { en: "Captions", pt: "Legendas", es: "Subtítulos", zh: "字幕" },
+  "textCaptions.fixedTip": { en: "Corrected word", pt: "Palavra corrigida", es: "Palabra corregida", zh: "已更正的词" },
+  "textCaptions.backToCaptions": { en: "Back to the captions", pt: "Voltar às legendas", es: "Volver a los subtítulos", zh: "返回字幕" },
+  "textCaptions.chipSpelling": { en: "Check the spelling", pt: "Revise a ortografia", es: "Revisa la ortografía", zh: "检查拼写" },
+  "textCaptions.chipSpellingPrompt": {
+    en: "Check the spelling of the captions and list the corrections before changing anything.",
+    pt: "Revise a ortografia das legendas e liste as correções antes de mudar qualquer coisa.",
+    es: "Revisa la ortografía de los subtítulos y enumera las correcciones antes de cambiar nada.",
+    zh: "检查字幕的拼写，修改前先列出要更正的地方。",
+  },
+  "textCaptions.chipBreak": { en: "Break the long lines", pt: "Quebre as linhas longas", es: "Corta las líneas largas", zh: "拆分过长的字幕" },
+  "textCaptions.chipBreakPrompt": {
+    en: "Break the captions that are longer than the style allows, at natural places. Show me where before changing anything.",
+    pt: "Quebre as legendas mais longas do que o estilo permite, em lugares naturais. Me mostre onde antes de mudar qualquer coisa.",
+    es: "Corta los subtítulos más largos de lo que permite el estilo, en lugares naturales. Muéstrame dónde antes de cambiar nada.",
+    zh: "在自然的位置拆分超出样式长度的字幕，修改前先告诉我拆在哪里。",
+  },
+  "textCaptions.chipHighlight": { en: "Highlight the numbers", pt: "Destaque os números", es: "Destaca los números", zh: "突出数字" },
+  "textCaptions.chipHighlightPrompt": {
+    en: "Highlight the numbers in the captions. Show me the plan before changing anything.",
+    pt: "Destaque os números nas legendas. Me mostre o plano antes de mudar qualquer coisa.",
+    es: "Destaca los números en los subtítulos. Muéstrame el plan antes de cambiar nada.",
+    zh: "在字幕中突出数字，修改前先给我看计划。",
+  },
+} satisfies Msgs;

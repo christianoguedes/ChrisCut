@@ -482,6 +482,44 @@ describe("chat in the editor", () => {
     agent.models = undefined;
   });
 
+  it("a conversation that arrives older than the events after it (a slow answer at load) is fetched again, without errors", async () => {
+    // The page's first answer to /api/chat/screen is taken now and handed over only after a turn
+    // whose events the page received first (and dropped, having no conversation yet): the
+    // conversation it gets is older than the next turn's events, whose indices skip past its end.
+    const p2 = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const errs: string[] = [];
+    p2.on("pageerror", (e) => errs.push(e.message));
+    await p2.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "1"));
+    let held: { route: import("playwright").Route; body: string } | null = null;
+    let release: () => void = () => {};
+    const released = new Promise<void>((r) => (release = r));
+    await p2.route("**/api/chat/screen", async (route) => {
+      if (held) return route.continue();
+      const r = await route.fetch();
+      held = { route, body: await r.text() };
+      await released;
+      await route.fulfill({ status: 200, contentType: "application/json", body: held.body });
+    });
+    try {
+      await p2.goto(srv.url);
+      await p2.waitForFunction(() => window.chrisCut?.state().clips > 0);
+      await expect.poll(() => !!held).toBe(true);
+      agent.script.push([{ text: "primeira" }]);
+      await post("/api/chat", { text: "enquanto carrega" });
+      await idle();
+      release();
+      await expect.poll(() => p2.locator(".msg.user").count()).toBe((JSON.parse(held!.body) as ChatState).items.filter((i) => i.kind === "user").length);
+      agent.script.push([{ text: "segunda" }]);
+      await post("/api/chat", { text: "depois" });
+      await idle();
+      const users = (await chatState()).items.filter((i) => i.kind === "user").length;
+      await expect.poll(() => p2.locator(".msg.user").count()).toBe(users);
+      expect(errs).toEqual([]);
+    } finally {
+      await p2.close();
+    }
+  });
+
   it("no errors in the page", () => {
     expect(errors).toEqual([]);
   });

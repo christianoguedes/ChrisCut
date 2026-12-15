@@ -15,6 +15,10 @@ interface Window {
     store: {
       project: import("../src/schema/project.js").Project;
       apply(p: import("../src/schema/project.js").Project): boolean;
+      transient(p: import("../src/schema/project.js").Project): void;
+      commit(): void;
+      cancel(): void;
+      readonly canUndo: boolean;
       select(sel: unknown): void;
       undo(): void;
       redo(): void;
@@ -34,7 +38,9 @@ interface Window {
       run(ops: import("../src/core/hf-edit.js").SequenceOp[], label: string): Promise<boolean>;
       code: { state: { visible: boolean; file: string | null; dirty: boolean; text: string }; show(file?: string): Promise<void>; hide(): void };
     };
-    text: { text: string; isOpen: boolean; onJob(job: import("../src/server/types.js").JobSummary): void };
+    text: { text: string; isOpen: boolean; onJob(job: import("../src/server/types.js").JobSummary): void; makeCaptions(): void };
+    /** Text mode's shell (web/src/ui/text-mode.ts). */
+    textMode: { isOpen: boolean; screen: string | null; open(o?: { screen?: string; params?: Record<string, unknown> }): void; go(screen: string, params?: Record<string, unknown>): void; close(): void };
     /** The assistant panel docked in another screen (the Text screen) and back. */
     assistant: { enter(host: HTMLElement): void; leave(): void };
     seek(t: number): Promise<void>;

@@ -4,6 +4,7 @@ import {
   snapPoints, snapTo, splitClip, trimEnd, trimStart, updateClip,
   applyDissolve, defaultDissolveTarget, rippleDelete, rippleTrim, setAnimated, setPropAt, toggleKeyframe, setTransition,
 } from "../src/core/edit.js";
+import { syncLinked } from "../src/core/edit.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import { parseProject } from "../src/schema/project.js";
 
@@ -192,5 +193,72 @@ describe("Ctrl+D target with no clip selected (defaultDissolveTarget)", () => {
   it("skips locked tracks; no clip at all: undefined", () => {
     expect(at(2, "v1", p(true))).toEqual({ clipId: "L", side: "in" });
     expect(at(2, undefined, parseProject({ ...p(), clips: [] }))).toBeUndefined();
+  });
+});
+
+describe("syncLinked is idempotent after a cut (a second pass, as the store runs, changes nothing)", () => {
+  // Linked captions of 1 s, each with two words, over the clips of file "v".
+  const caps = (clip: string, from: number, n: number, first = 1) =>
+    Array.from({ length: n }, (_, i) => {
+      const s = from + i;
+      return {
+        id: `s${first + i}`,
+        clip,
+        start: s,
+        end: s + 1,
+        text: `w${2 * i} w${2 * i + 1}`,
+        words: [
+          { text: `w${2 * i}`, start: s, end: s + 0.5 },
+          { text: `w${2 * i + 1}`, start: s + 0.5, end: s + 1 },
+        ],
+      };
+    });
+  const project = (clips: unknown[], items: unknown[]) =>
+    parseProject({ format: { fps: 30 }, assets: [{ id: "v", type: "video", path: "v.mp4" }], tracks: [{ id: "v1" }], clips, subtitles: { items } });
+  const twice = (p: ReturnType<typeof project>, x: ReturnType<typeof project>) => {
+    const once = syncLinked(p, x);
+    expect(syncLinked(p, once)).toEqual(once);
+    return once;
+  };
+
+  it("a head cut of a clip at 0: the clip stays at 0, its captions move earlier", () => {
+    const p = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 6 }], caps("A", 0, 6));
+    // The first second is cut out (ripple): the clip keeps its id and start, plays from 1 s.
+    const x = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 1, out: 6 }], caps("A", 0, 6));
+    const once = twice(p, x);
+    expect(once.clips[0].start).toBe(0);
+    expect(once.subtitles.items.map((it) => it.start)).toEqual([0, 1, 2, 3, 4]);
+    expect(once.subtitles.items.every((it) => it.clip === "A")).toBe(true);
+  });
+
+  it("a head cut of a clip at 5 with a clip before it: the clip does not move over the previous one", () => {
+    const clips = (inB: number) => [
+      { id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 5 },
+      { id: "B", asset: "v", track: "v1", start: 5, in: inB, out: 10 },
+    ];
+    const items = [...caps("A", 0, 5), ...caps("B", 5, 5, 6)];
+    const p = project(clips(5), items);
+    const once = twice(p, project(clips(6), items));
+    expect(once.clips.find((c) => c.id === "B")!.start).toBe(5);
+    expect(once.subtitles.items.filter((it) => it.clip === "B").map((it) => it.start)).toEqual([5, 6, 7, 8]);
+  });
+
+  it("a middle cut (the clip split, the gap closed)", () => {
+    const p = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 6 }], caps("A", 0, 6));
+    const x = project(
+      [
+        { id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 2 },
+        { id: "A2", asset: "v", track: "v1", start: 2, in: 3, out: 6 },
+      ],
+      caps("A", 0, 6),
+    );
+    const once = twice(p, x);
+    expect(once.subtitles.items.map((it) => [it.clip, it.start])).toEqual([["A", 0], ["A", 1], ["A2", 2], ["A2", 3], ["A2", 4]]);
+  });
+
+  it("a tail cut", () => {
+    const p = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 6 }], caps("A", 0, 6));
+    const once = twice(p, project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 5 }], caps("A", 0, 6)));
+    expect(once.subtitles.items.map((it) => it.start)).toEqual([0, 1, 2, 3, 4]);
   });
 });

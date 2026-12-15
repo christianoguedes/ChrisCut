@@ -30,27 +30,35 @@ import {
   deleteTokens,
   moveBlock,
   moveTokens,
+  PAUSE_MIN,
   pasteSegments,
   restoreTokens,
   searchScript,
   setCaptionBreak,
-  suggestedCuts,
   tokenAt,
   type ScriptDoc,
   type ScriptSegment,
   type ScriptSources,
   type ScriptToken,
 } from "../../../src/core/script.js";
+import { applyReview, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
+import { lengthOf } from "../../../src/core/edit.js";
+import { frameSize } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import type { JobSummary } from "../../../src/server/types.js";
-import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
+import { fmtNumber, t, tn, type MessageKey } from "../../../src/i18n/index.js";
 import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { scrubInput } from "./inspector.js";
 import { chooseEngine } from "./transcribe-engine.js";
-import type { AssistantDock } from "./chat.js";
+import { askAssistant, type AssistantDock } from "./chat.js";
+import { CaptionLines, styledProject } from "./caption-lines.js";
+import { applyLastOrDefaultCaptionStyle } from "../caption-defaults.js";
+import { filePassages } from "./text-steps/sources.js";
+import { foundHighlights, onHighlights, playStretch, TextMore } from "./text-more.js";
+import { registerTextScreen, setTextPrefs, textPrefs, textScreen, type SidePanel, type TextCtx } from "./text-mode.js";
 
 /**
  * The assistant docked in this screen: the editor's own chat, moved into `host`
@@ -70,11 +78,29 @@ export interface TextScreenEnv {
   assistant?: TextAssistantHook;
 }
 
-const PAUSE_KEY = "chrisCut.textPause";
-const PAUSE_DEFAULT = 1;
+/** Shortest pause drawn as a pill in "As spoken" (s); "Clean" uses PAUSE_MIN. */
+const SPOKEN_PAUSE_MIN = 0.3;
+/** A struck stretch of at least this many words is collapsed into one pill ("✂ 12.4 s removed"). */
+const COLLAPSE_WORDS = 15;
+/** The six kinds of cut (3.8), in their order. */
+const KINDS: CutKind[] = ["pausa", "hesitacao", "som", "repeticao", "erro", "fora"];
+const KIND_LABEL: Record<CutKind, MessageKey> = {
+  pausa: "script.kindPausa",
+  hesitacao: "script.kindHesitacao",
+  som: "script.kindSom",
+  repeticao: "script.kindRepeticao",
+  erro: "script.kindErro",
+  fora: "script.kindFora",
+};
+const kindLabel = (k: CutKind) => t(KIND_LABEL[k]);
 
 /** "3.2 s" in the interface's language. */
 const fmtS = (s: number) => `${fmtNumber(s, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
+/** "10" or "2.5" (the pause threshold of the toolbar). */
+const fmtN = (s: number) => fmtNumber(s, { maximumFractionDigits: 1 });
+
+/** The Fix-word field grows by this many characters at a time. */
+const WIDTH_STEP = 8;
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -84,26 +110,57 @@ interface Memory {
   caret: string | null;
 }
 
+/**
+ * Words of one clip drawn together (a stretch of one clip, all played or all struck):
+ * its element, the keys of its word elements (none when collapsed into a pill), how
+ * it was drawn (`head`: view, collapsed, clip mark), its tokens and their suggestion marks.
+ */
+interface Run {
+  el: HTMLElement;
+  keys: string[];
+  head: string;
+  toks: ScriptToken[];
+  sugs: string[];
+}
+
+/** A pending suggestion on a token: its cut and whether it is struck (enabled) now. */
+interface SugMark {
+  cut: ReviewCut;
+  kind: CutKind;
+}
+
 export class TextScreen {
   private root = h("div", { class: "script texto", tabindex: "0" });
-  private top = h("div", { class: "script-top" });
+  /** The two toolbar rows (E1.1, E1.2): in the shell's bar while the editor shows. */
+  private tools = h("div", { class: "te-tools" });
+  private row1 = h("div", { class: "te-row te-row1", role: "toolbar" });
+  private row2 = h("div", { class: "te-row te-selrow", role: "toolbar", "aria-label": t("script.selection") });
   private findBar = h("div", { class: "script-findbar", hidden: true });
   private find = h("input", { type: "search", class: "script-find", placeholder: t("script.find") });
   private replaceRow = h("div", { class: "script-replace", hidden: true });
   private replaceIn = h("input", { type: "text", class: "script-replace-in", placeholder: t("texto.replaceWith") });
   private replaceBtn = h("button", { class: "btn sm", "data-act": "text-replace-all", disabled: true });
   private count = h("span", { class: "script-count" });
+  /** The floating bar over the selection: Remove from the video and Listen. */
   private bar = h("div", { class: "script-sel", hidden: true });
   private body = h("div", { class: "script-body" });
-  private followBtn: HTMLButtonElement;
-  private sugBtn = h("button", { class: "btn sm script-sug-btn", "data-act": "text-accept", hidden: true });
-  private pauseBtn = h("button", { class: "btn sm flat script-pause-btn", "data-act": "text-pauses" });
-  private captionsBtn: HTMLButtonElement;
-  private redoBtn: HTMLButtonElement;
+  /** E2: the captions list (P10's CaptionLines) lives here. */
+  private capHost = h("div", { class: "te-captions", hidden: true });
+  /** E1.4: at most two contextual offers, bottom left. */
+  private offers = h("div", { class: "te-offers", hidden: true });
+  /** E3: the More actions panel covers the text. */
+  private moreHost = h("div", { class: "te-more-host" });
+  private sugBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-suggestions", hidden: true, "data-tip": t("script.suggestionsTip") });
+  private pauseBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-pauses", "data-tip": t("script.cutPausesTip") });
+  private moreBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-more", "aria-expanded": "false" });
+  private lengthEl = h("span", { class: "te-length" });
+  private selBtns = new Map<string, HTMLButtonElement>();
 
   private scripts: ScriptSources = new Map();
   /** Transcripts we have (asset id → createdAt) and the ones being fetched. */
   private have = new Map<string, string>();
+  /** How many times each bundle changed on the server (a fetch already on its way may hold the older one). */
+  private gen = new Map<string, number>();
   private transcribed = new Map<string, string>();
   private pending = new Set<string>();
   /** Transcription jobs started here, by asset (a job event has no asset id). */
@@ -117,12 +174,36 @@ export class TextScreen {
   private doc: ScriptDoc = { blocks: [], tokens: [], untranscribed: [] };
   private index = new Map<string, number>();
   private els = new Map<string, HTMLElement>();
-  /** The drawn runs (a clip's words in a row), by what they show: an edit redraws only what changed. */
-  private runs = new Map<string, { el: HTMLElement; keys: string[] }>();
-  /** Suggested cuts still in the edit: key → its note. */
-  private sugs = new Map<string, string>();
-  private sugKeys: string[] = [];
-  private pauseMin = Number(localStorage.getItem(PAUSE_KEY)) || PAUSE_DEFAULT;
+  /** The runs drawn, by their first token: one that is the same is kept; one whose words only changed text is patched in place. */
+  private runs = new Map<string, Run>();
+  /** The words that carry the selection or the cursor mark now. */
+  private marked = new Set<HTMLElement>();
+  /** Pending suggestions (E1.3, E1.5) on their tokens, and the list in reading order. */
+  private sugs = new Map<string, SugMark>();
+  private sugList: ReviewCut[] = [];
+  /** The local pause cut this editor built (when the journey left no review), with the person's choices. */
+  private ownReview: ReviewCut[] | null = null;
+  private dismissed = new Set<string>();
+  private enabledBy = new Map<string, boolean>();
+  /** The Suggestions tab of the right column shows: the text shows the review's marks (struck / dotted). */
+  private sugOpen = false;
+  private sugCurrent = 0;
+  private sugPanel: { el: HTMLElement; paint: () => void } | null = null;
+  private sidePanel: SidePanel | null = null;
+  /** Struck stretches the person opened (by their first key): shown word by word instead of a pill. */
+  private expanded = new Set<string>();
+  /** How the text is drawn (E1.1); remembered. */
+  private view: "clean" | "spoken" = textPrefs().view ?? "clean";
+  /** While the "Cut pauses" popover is open: its threshold (the text shows only those pauses). */
+  private pausePreview: number | null = null;
+  /** The editor's tab (E1 Cut, E2 Captions). */
+  private tab: "cut" | "captions" = "cut";
+  private capLines: CaptionLines | null = null;
+  private more: TextMore | null = null;
+  /** The shell's context while the editor screen is on show (null otherwise). */
+  private ctx: TextCtx | null = null;
+  private chipKey = "";
+  private tlSel = "";
 
   private selected = new Set<string>();
   private anchor: string | null = null;
@@ -135,7 +216,7 @@ export class TextScreen {
   private visible = false;
   private dirty = true;
   private restoreMemory: Memory | null = null;
-  /** The word being corrected (double click), in place. */
+  /** The word being corrected, in place. */
   private editing: { key: string; input: HTMLInputElement } | null = null;
   /** Mouse gesture in progress. */
   private drag: {
@@ -147,7 +228,7 @@ export class TextScreen {
     target?: { key: string; before: boolean };
     base?: Set<string>;
   } | null = null;
-  /** Dragging a paragraph by its file tag: `to` is the paragraph it would go before. */
+  /** Dragging a paragraph by its handle or file tag: `to` is the paragraph it would go before. */
   private blockDrag: { from: number; x: number; y: number; moved: boolean; to?: number } | null = null;
 
   constructor(
@@ -155,20 +236,7 @@ export class TextScreen {
     private readonly store: EditorStore,
     private readonly env: TextScreenEnv,
   ) {
-    this.followBtn = iconButton("play", t("script.follow"), () => this.setFollow(!this.follow), { cls: "sm flat on script-follow" });
-    this.captionsBtn = iconButton("caption", t("texto.makeCaptions"), () => this.makeCaptions(), { cls: "sm flat", data: { act: "text-captions" } });
-    this.redoBtn = iconButton("refresh", t("texto.retranscribe"), () => this.retranscribe(), { cls: "sm flat", data: { act: "text-retranscribe" } });
-    this.top.append(
-      this.redoBtn,
-      iconButton("search", t("texto.findTip"), () => this.openFind(false), { cls: "sm flat", key: "Ctrl+F", data: { act: "text-find" } }),
-      this.followBtn,
-      this.captionsBtn,
-      h("span", { class: "spacer" }),
-      this.sugBtn,
-      this.pauseBtn,
-    );
-    this.sugBtn.onclick = () => this.acceptSuggestions();
-    this.pauseBtn.onclick = (e) => this.pauseMenu(e);
+    this.buildTools();
     this.findBar.append(
       h(
         "div",
@@ -184,7 +252,9 @@ export class TextScreen {
     );
     this.replaceRow.append(this.replaceIn, this.replaceBtn);
     this.replaceBtn.onclick = () => this.replaceAll();
-    this.root.append(this.top, this.findBar, this.body, this.bar);
+    // The toolbars start inside the screen; the shell's bar takes them while the editor shows.
+    this.root.append(this.tools, this.findBar, this.body, this.capHost, this.offers, this.bar, this.moreHost);
+    this.root.classList.add(`view-${this.view}`);
     host.append(this.root);
 
     this.find.addEventListener("input", () => this.runFind(true));
@@ -202,14 +272,154 @@ export class TextScreen {
     });
     this.body.addEventListener("mousedown", (e) => this.onDown(e));
     this.body.addEventListener("dblclick", (e) => this.onDouble(e));
+    this.body.addEventListener("scroll", () => this.placeBar(), { passive: true });
+    this.bar.addEventListener("mousedown", (e) => e.preventDefault());
     window.addEventListener("mousemove", (e) => this.onMove(e));
     window.addEventListener("mouseup", (e) => this.onUp(e));
     this.store.on((r) => {
       if (r === "project" || r === "history" || r === "media") this.changed();
       else if (r === "selection") this.followSelection();
     });
+    onHighlights(() => this.paintOffers());
+    // The shell (text-mode.ts) registers the editor screen when it is built, right after this
+    // screen (main.ts): wrap it once that ran, so this screen gets the shell's context.
+    queueMicrotask(() => this.registerScreen());
   }
 
+  /**
+   * The editor screen of Text mode: the shell's own (which moves this screen into the
+   * content column), plus this screen's toolbars, side tab, chips and timeline selection.
+   */
+  private registerScreen(): void {
+    const shell = textScreen("editor");
+    if (!shell || (shell as { owner?: unknown }).owner === this) return;
+    registerTextScreen({
+      id: "editor",
+      owner: this,
+      mount: (host, ctx, params) => {
+        const off = shell.mount(host, ctx, params);
+        this.attach(ctx, params);
+        return () => {
+          this.detach();
+          off();
+        };
+      },
+    } as Parameters<typeof registerTextScreen>[0] & { owner: TextScreen });
+  }
+
+  /** The editor screen is mounted: the toolbars go to the shell's bar; params `{ tab: "captions", caption?, more? }`. */
+  private attach(ctx: TextCtx, params?: Record<string, unknown>): void {
+    this.ctx = ctx;
+    ctx.setToolbar(this.tools);
+    this.chipKey = "";
+    this.tlSel = "";
+    this.more = new TextMore(this.moreHost, ctx, {
+      captions: (act) => {
+        this.setTab("captions");
+        if (act) this.capLines?.toolbar().querySelector<HTMLButtonElement>(`[data-act="${act}"]`)?.click();
+      },
+      closed: () => this.moreClosed(),
+      viewChanged: () => this.paintChips(),
+    });
+    // show(true) ran before this context existed, so its suggestions could not read the
+    // journey's review (S2c's cuts left pending, X8): draw them again now that they can.
+    if (this.dirty || ctx.journey.review) this.render();
+    this.setTab(params?.tab === "captions" ? "captions" : "cut", typeof params?.caption === "number" ? { index: params.caption } : undefined);
+    this.paintSide();
+    this.paintOffers();
+    if (params?.more === "highlights") this.openMore("highlights");
+  }
+
+  private detach(): void {
+    this.closePops();
+    this.more?.destroy();
+    this.more = null;
+    this.root.classList.remove("more-open");
+    this.tools.classList.remove("more-open");
+    this.paintMoreBtn();
+    this.capLines?.hide();
+    this.sidePanel = null;
+    this.sugOpen = false;
+    this.sugPanel = null;
+    this.ctx = null;
+    this.root.prepend(this.tools);
+  }
+
+  /** The toolbars: E1.1 (row 1) and E1.2 (the selection row, always there). */
+  private buildTools(): void {
+    const keep = <E extends HTMLElement>(b: E): E => {
+      // The text keeps the focus (its keys keep working).
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      return b;
+    };
+    this.sugBtn.onclick = () => this.openSuggestions();
+    this.pauseBtn.onclick = (e) => this.pauseMenu(e);
+    this.moreBtn.onclick = () => (this.more?.isOpen ? this.more.close() : this.openMore("menu"));
+    for (const b of [this.sugBtn, this.pauseBtn, this.moreBtn]) keep(b);
+    this.tools.append(this.row1, this.row2);
+
+    const btn = (act: string, icon: string, label: string, tip: string, run: () => void, key?: string) => {
+      const b: HTMLButtonElement = h("button", { type: "button", class: "btn te-btn", "data-act": act, "data-tip": tip, disabled: true }, inlineIcon(icon, 14), h("span", {}, label), key ? h("kbd", { class: "te-key" }, key) : null);
+      b.onclick = () => {
+        run();
+        // Fix word puts its field in the text: the focus stays there.
+        if (!this.editing) this.root.focus({ preventScroll: true });
+      };
+      this.selBtns.set(act, keep(b));
+      return b;
+    };
+    this.row2.append(
+      h("span", { class: "te-sel-label" }, t("script.selection")),
+      btn("sel-listen", "play", t("script.listen"), t("script.listenTip"), () => this.listenSel()),
+      btn("script-delete", "trash", t("script.remove"), t("script.deleteTip"), () => this.deleteSel(), "Del"),
+      btn("script-restore", "restore", t("script.restore"), t("script.restoreTip"), () => this.restoreSel()),
+      btn("script-copy", "copy", t("script.copy"), t("script.copyTip"), () => this.copySel(false)),
+      btn("script-cutsel", "razor", t("script.cutToMove"), t("script.cutToMoveTip"), () => this.copySel(true)),
+      btn("script-paste", "paste", t("script.pasteHere"), t("script.pasteTip"), () => this.paste()),
+      btn("text-correct", "pencil", t("script.fixWord"), t("texto.correctTip"), () => this.fixWord()),
+      btn("sel-ask", "spark", t("script.askAi"), t("script.askAiTip"), () => this.askAi()),
+    );
+    this.paintRow1();
+  }
+
+  /** Row 1: Cut | Captions, then the tab's own buttons, More actions and the length. */
+  private paintRow1(): void {
+    const seg = (items: { act: string; icon?: string; label: string; tip: string; on: boolean; run: () => void }[]) =>
+      h(
+        "div",
+        { class: "te-seg", role: "group" },
+        ...items.map((it) => {
+          const b = h("button", { type: "button", class: `te-seg-btn${it.on ? " on" : ""}`, "data-act": it.act, "data-tip": it.tip, "aria-pressed": String(it.on) }, it.icon ? inlineIcon(it.icon, 14) : null, h("span", {}, it.label));
+          b.addEventListener("mousedown", (e) => e.preventDefault());
+          b.onclick = it.run;
+          return b;
+        }),
+      );
+    const findBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-find", "data-tip": t("texto.findTip"), "data-key": "Ctrl+F" }, inlineIcon("search", 14), h("span", {}, t("script.findBtn")));
+    findBtn.onclick = () => this.openFind(false);
+    const tabs = seg([
+      { act: "tab-cut", icon: "razor", label: t("script.tabCut"), tip: t("script.tabCutTip"), on: this.tab === "cut", run: () => this.setTab("cut") },
+      { act: "tab-captions", icon: "caption", label: t("script.tabCaptions"), tip: t("script.tabCaptionsTip"), on: this.tab === "captions", run: () => this.setTab("captions") },
+    ]);
+    const items: Node[] = [tabs];
+    if (this.tab === "cut") {
+      items.push(
+        seg([
+          { act: "view-clean", label: t("script.viewClean"), tip: t("script.viewCleanTip"), on: this.view === "clean", run: () => this.setView("clean") },
+          { act: "view-spoken", label: t("script.viewSpoken"), tip: t("script.viewSpokenTip"), on: this.view === "spoken", run: () => this.setView("spoken") },
+        ]),
+        findBtn,
+        this.pauseBtn,
+      );
+    } else {
+      const style = h("button", { type: "button", class: "btn te-btn", "data-act": "cap-style", "data-tip": t("script.capStyleTip") }, inlineIcon("pencil", 14), h("span", {}, t("script.capStyle")));
+      style.onclick = () => this.ctx?.go("captions", { alone: true, back: "captions" });
+      items.push(style, findBtn);
+    }
+    items.push(this.sugBtn, this.moreBtn, h("span", { class: "spacer" }), this.lengthEl);
+    this.row1.replaceChildren(...items);
+    this.paintTop();
+  }
   get isOpen(): boolean {
     return this.visible;
   }
@@ -219,6 +429,8 @@ export class TextScreen {
     if (on === this.visible) return;
     this.visible = on;
     if (on) {
+      // Idempotent: if the shell (re)registered its editor screen after the first wrap, the next mount gets the toolbars.
+      this.registerScreen();
       if (this.env.assistantHost) this.env.assistant?.enter(this.env.assistantHost);
       this.restoreMemory ??= this.recall();
       void this.load();
@@ -294,6 +506,7 @@ export class TextScreen {
 
   /** A transcript was made or changed: fetch it again. */
   onTranscript(assetId: string): void {
+    this.gen.set(assetId, (this.gen.get(assetId) ?? 0) + 1);
     this.have.delete(assetId);
     if (!this.transcribed.has(assetId)) this.transcribed.set(assetId, "");
     void this.load(true);
@@ -321,14 +534,19 @@ export class TextScreen {
     const used = new Set(p.clips.map((c) => c.asset));
     const want = [...this.transcribed.keys()].filter((id) => used.has(id) && !this.have.has(id) && !this.pending.has(id));
     if (!want.length) return;
+    let again = false;
     await Promise.all(
       want.map(async (id) => {
         this.pending.add(id);
+        const gen = this.gen.get(id) ?? 0;
         try {
           const b = await api.transcript(id);
           if (b) {
             this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
-            this.have.set(id, this.transcribed.get(id) ?? "");
+            // Changed again while this one was on its way (the AI pass stored its analysis right after the
+            // transcript): this answer may be the older bundle, so it is fetched again.
+            if ((this.gen.get(id) ?? 0) === gen) this.have.set(id, this.transcribed.get(id) ?? "");
+            else again = true;
           }
         } catch {
           /* shown as untranscribed */
@@ -339,6 +557,7 @@ export class TextScreen {
     );
     this.changed();
     this.captionNew();
+    if (again) void this.load(true);
   }
 
   /** Transcribed from here: its captions come right away (one undo step), unless it has some already. */
@@ -349,8 +568,17 @@ export class TextScreen {
     const p = this.store.project;
     const clips = p.clips.filter((c) => ready.includes(c.asset) && !p.subtitles.items.some((it) => it.clip === c.id)).map((c) => c.id);
     if (!clips.length) return;
-    const doc = buildScript(p, this.sources, this.scripts, { pauseMin: this.pauseMin });
-    this.applyCaptions(captionsFromScript(p, this.sources, doc, clips));
+    const doc = buildScript(p, this.sources, this.scripts);
+    if (p.subtitles.items.length) return this.applyCaptions(captionsFromScript(p, this.sources, doc, clips));
+    // The project's first captions start from the last look used, else the default style (D2):
+    // the look and the captions in one undo step (a custom animation's file is written first).
+    const { width, height } = frameSize(p);
+    void applyLastOrDefaultCaptionStyle(width, height, (look) => {
+      const now = this.store.project;
+      if (now.subtitles.items.length) return;
+      const next = captionsFromScript(styledProject(now, look), this.sources, buildScript(now, this.sources, this.scripts), clips);
+      if (next.subtitles.items.length) this.applyCaptions(next, { keepLook: true });
+    }).catch((e: Error) => this.env.message(e.message, "error"));
   }
 
   private get sources(): Map<string, SourceInfo> {
@@ -367,20 +595,29 @@ export class TextScreen {
 
   // ------------------------------------------------------------ drawing
 
+  /** Shortest pause in the doc: the popover's threshold while it is open, else the view's. */
+  private docPauseMin(): number {
+    if (this.pausePreview !== null) return this.pausePreview;
+    return this.view === "spoken" ? SPOKEN_PAUSE_MIN : PAUSE_MIN;
+  }
+
+  /** The pause cut's threshold: the last value chosen anywhere (D1), else PAUSE_CUT_DEFAULT. */
+  private pauseCut(): number {
+    return textPrefs().pauseCut ?? PAUSE_CUT_DEFAULT;
+  }
+
   private render(): void {
     const p = this.store.project;
     if (!p) return;
     this.dirty = false;
-    this.stopEditing(false);
-    this.doc = buildScript(p, this.sources, this.scripts, { pauseMin: this.pauseMin });
-    this.index = new Map(this.doc.tokens.map((k, i) => [k.key, i]));
-    this.sugs.clear();
-    this.sugKeys = [];
-    for (const s of suggestedCuts(this.doc, this.scripts)) {
-      for (const k of s.keys) this.sugs.set(k, s.cut.note ?? "");
-      this.sugKeys.push(...s.keys);
-    }
+    // Read before anything changes (a read after a change lays the whole text out again).
     const scroll = this.body.scrollTop;
+    /** Paragraphs or runs were added, removed or moved (a text patched in place keeps the scroll as it is). */
+    let moved = false;
+    this.stopEditing(false);
+    this.doc = buildScript(p, this.sources, this.scripts, { pauseMin: this.docPauseMin() });
+    this.index = new Map(this.doc.tokens.map((k, i) => [k.key, i]));
+    this.computeSugs();
     if (this.now) this.els.get(this.now)?.classList.remove("now");
     for (const ks of this.hits) for (const k of ks) this.els.get(k)?.classList.remove("hit", "cur");
     this.els.clear();
@@ -398,16 +635,20 @@ export class TextScreen {
       const at = parts.findIndex((x) => x.start > start + 1e-6);
       parts.splice(at < 0 ? parts.length : at, 0, { todo: id, start });
     }
-    const runs = new Map<string, { el: HTMLElement; keys: string[] }>();
+    const runs = new Map<string, Run>();
     const sections = [...this.body.querySelectorAll<HTMLElement>(":scope > section.script-block")];
-    this.body.querySelector(":scope > .script-empty")?.remove();
+    const emptyHint = this.body.querySelector(":scope > .script-empty");
+    if (emptyHint) (emptyHint.remove(), (moved = true));
     const fileTag = (assetId: string, tip: string) =>
       h(
         "span",
         { class: "script-tag", title: tip },
-        inlineIcon(kinds.get(assetId) === "audio" ? "audio" : "video", 13),
+        inlineIcon(kinds.get(assetId) === "audio" ? "audio" : "film", 13),
         h("span", { class: "script-file" }, names.get(assetId) ?? assetId),
       );
+    // How every token is drawn depends on these too.
+    const look = `${this.view}${this.sugOpen ? "+" : "-"}`;
+    const headed = new Set<string>();
     parts.forEach((part, si) => {
       let sec = sections[si];
       if ("todo" in part) {
@@ -415,6 +656,7 @@ export class TextScreen {
           const fresh = h("section", { class: "script-block pending", "data-asset": part.todo, "data-todo": part.todo }, h("header", { class: "script-head" }), h("div", { class: "script-todo" }));
           if (sec) sec.replaceWith(fresh);
           else this.body.append(fresh);
+          moved = true;
           sec = fresh;
         }
         sec.querySelector("header")!.replaceChildren(fileTag(part.todo, names.get(part.todo) ?? part.todo), h("span", { class: "script-at" }, fmtDuration(part.start)));
@@ -432,61 +674,149 @@ export class TextScreen {
         const list = b.tokens.slice(i, j);
         const mark = !k0.cut && lastClip !== null && k0.clipId !== lastClip;
         if (!k0.cut) lastClip = k0.clipId;
-        const sig = `${mark ? "|" : ""}${list.map((k) => `${k.key}\u0001${k.kind}\u0001${k.cut ? 1 : 0}\u0001${k.text}\u0001${k.br ? 1 : 0}${k.edited ? 1 : 0}\u0001${this.sugs.get(k.key) ?? "-"}`).join("\u0002")}`;
-        let run = this.runs.get(sig) ?? runs.get(sig);
+        // A long struck stretch is one pill ("✂ 12.4 s removed"); a click shows its words.
+        const collapse = k0.cut && !this.expanded.has(k0.key) && list.filter((k) => k.kind === "word").length >= COLLAPSE_WORDS;
+        // How the run is drawn (the view, collapsed, the clip mark) and the suggestion marks of its words.
+        const drawn = `${look}${collapse ? "#" : ""}${mark ? "|" : ""}`;
+        const sugs = list.map((k) => this.sugSig(k.key));
+        let run = this.reuseRun(this.runs.get(k0.key), drawn, list, sugs);
         if (!run) {
           const el = h("span", { class: "script-run" });
           if (mark) el.append(h("span", { class: "script-cutmark", "aria-hidden": "true" }, "|"));
-          for (const k of list) {
-            if (k.br) el.append(this.breakEl(k));
-            el.append(this.tokenEl(k), " ");
-          }
-          run = { el, keys: list.map((k) => k.key) };
+          if (collapse) {
+            const secs = Math.max(0, list[list.length - 1].srcEnd - list[0].srcStart);
+            const pill = h("span", { class: "script-cutpill", "data-run": k0.key, "data-tip": t("script.removedTip") }, inlineIcon("razor", 11), t("script.removed", { s: fmtS(secs) }));
+            el.append(pill, " ");
+          } else
+            for (const k of list) {
+              if (k.br) el.append(this.breakEl(k));
+              el.append(this.tokenEl(k), " ");
+            }
+          run = { el, keys: collapse ? [] : list.map((k) => k.key), head: drawn, toks: list, sugs };
+          moved = true;
         }
-        runs.set(sig, run);
+        runs.set(k0.key, run);
         const { el: runEl, keys } = run;
         runEl.querySelectorAll<HTMLElement>(":scope > .w").forEach((el, n) => this.els.set(keys[n], el));
         want.push(run.el);
         i = j;
       }
       if (!sec || sec.dataset.asset !== b.assetId || sec.dataset.todo) {
-        const fresh = h("section", { class: "script-block", "data-asset": b.assetId }, h("header", { class: "script-head" }), h("p", { class: "script-text" }));
+        const fresh = h(
+          "section",
+          { class: "script-block", "data-asset": b.assetId },
+          h("header", { class: "script-head" }),
+          h("div", { class: "script-para" }, h("div", { class: "script-margin" }, h("span", { class: "script-grip", "aria-hidden": "true" }, inlineIcon("grip", 13)), h("span", { class: "script-at" })), h("p", { class: "script-text" })),
+        );
         if (sec) sec.replaceWith(fresh);
         else this.body.append(fresh);
+        moved = true;
         sec = fresh;
       }
       sec.dataset.block = String(part.block);
-      const head: Node[] = [fileTag(b.assetId, t("script.dragBlock", { name: names.get(b.assetId) ?? b.assetId })), h("span", { class: "script-at" }, fmtDuration(b.start))];
+      const name = names.get(b.assetId) ?? b.assetId;
+      const head: Node[] = [fileTag(b.assetId, t("script.dragBlock", { name }))];
       if (b.speaker) head.push(h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")));
+      if (!headed.has(b.assetId)) {
+        headed.add(b.assetId);
+        // "· 3 passages" when only some passages of the file were chosen (S1b): the draft's, or the ones S1 applied (X15).
+        const picks = this.ctx ? filePassages(this.ctx.journey, b.assetId) : 0;
+        if (picks) head.push(h("span", { class: "script-passages" }, tn("script.filePassages", picks)));
+        const redo = iconButton("refresh", t("script.retranscribeFile"), (e) => this.retranscribe(b.assetId, e.currentTarget as HTMLElement), { cls: "sm flat script-redo", data: { act: "text-retranscribe" } });
+        redo.addEventListener("mousedown", (e) => e.stopPropagation());
+        head.push(redo);
+      }
       sec.querySelector("header")!.replaceChildren(...head);
-      patchChildren(sec.querySelector("p")!, want);
+      const grip = sec.querySelector<HTMLElement>(".script-grip")!;
+      grip.dataset.tip = t("script.dragBlock", { name });
+      sec.querySelector(".script-margin .script-at")!.textContent = fmtDuration(b.start);
+      if (patchChildren(sec.querySelector("p")!, want)) moved = true;
     });
-    for (const sec of sections.slice(parts.length)) sec.remove();
+    for (const sec of sections.slice(parts.length)) (sec.remove(), (moved = true));
     this.runs = runs;
     if (!parts.length) this.body.append(h("p", { class: "hint script-empty" }, t("script.empty")));
-    this.renderTop();
-    this.body.scrollTop = scroll;
+    this.paintTop();
+    if (moved) this.body.scrollTop = scroll;
     this.paintSelection();
     this.runFind(false);
     this.now = null;
     this.onTime();
     this.applyMemory();
+    this.paintOffers();
+    this.sugPanel?.paint();
+  }
+
+  /**
+   * The run drawn before from the same first token, when it shows the same words
+   * (keys, kinds, cut, breaks, suggestion marks, drawn the same way): kept as it is,
+   * or, when only some texts changed (a correction, find and replace), with those
+   * words drawn again in place; the other words stay the same elements (quick on
+   * long texts). Null when it must be drawn again.
+   */
+  private reuseRun(run: Run | undefined, head: string, list: ScriptToken[], sugs: string[]): Run | null {
+    if (!run || run.head !== head || run.toks.length !== list.length) return null;
+    const changed: number[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const a = run.toks[i];
+      const b = list[i];
+      if (a.key !== b.key || a.kind !== b.kind || !!a.cut !== !!b.cut || !!a.br !== !!b.br || run.sugs[i] !== sugs[i]) return null;
+      if (a.text !== b.text || !!a.edited !== !!b.edited || a.said !== b.said) changed.push(i);
+    }
+    if (!run.keys.length) {
+      // Collapsed into a pill: it shows the length of the stretch, not its words.
+      const n = list.length - 1;
+      if (changed.length || run.toks[0].srcStart !== list[0].srcStart || run.toks[n].srcEnd !== list[n].srcEnd) return null;
+    } else if (changed.length) {
+      const els = run.el.querySelectorAll<HTMLElement>(":scope > .w");
+      if (els.length !== list.length) return null;
+      for (const i of changed) els[i].replaceWith(this.tokenEl(list[i]));
+    }
+    run.toks = list;
+    run.sugs = sugs;
+    return run;
+  }
+
+  /** What a token's suggestion mark looks like now (part of its run's signature). */
+  private sugSig(key: string): string {
+    const m = this.sugs.get(key);
+    return m ? `${m.kind}:${m.cut.id}:${m.cut.enabled ? 1 : 0}:${m.cut.note ?? ""}` : "-";
   }
 
   private tokenEl(k: ScriptToken): HTMLElement {
-    const sug = !k.cut && this.sugs.has(k.key);
+    const sug = !k.cut ? this.sugs.get(k.key) : undefined;
     const empty = k.kind !== "pause" && !k.text.trim();
-    const cls = ["w", k.kind === "pause" ? "pause" : k.kind === "event" ? "event" : "", k.cut ? "cut" : "", k.edited ? "edited" : "", sug ? "sug" : "", empty ? "hidden-word" : ""].filter(Boolean).join(" ");
+    const spoken = this.view === "spoken";
+    // "As spoken": the word as transcribed where the tidy-up rewrote or blanked it (not the person's own fixes).
+    const said = spoken && k.kind !== "pause" && k.said !== undefined && !k.edited ? k.said : null;
+    const cls = [
+      "w",
+      k.kind === "pause" ? "pause" : k.kind === "event" ? "event" : "",
+      k.cut ? "cut" : "",
+      k.edited ? "edited" : "",
+      sug && k.kind !== "pause" ? "sug" : "",
+      empty ? "hidden-word" : "",
+      said !== null ? "said" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     const el = h("span", { class: cls, "data-k": k.key });
+    if (sug) {
+      // Pause pills keep their own classes: the mark is in data attributes.
+      el.dataset.sug = sug.kind;
+      if (this.sugOpen) el.dataset.sugOn = sug.cut.enabled ? "1" : "0";
+    }
     if (k.kind === "pause") {
       el.append(inlineIcon("pause", 11), fmtS(Number.parseFloat(k.text)));
       el.dataset.tip = k.cut ? t("texto.pauseCut") : t("texto.pauseKept");
     } else {
-      el.textContent = empty ? "·" : k.text;
+      const text = said ?? k.text;
+      const shown = k.kind === "event" && spoken && !/^[([]/.test(text.trim()) ? `(${text})` : text;
+      el.textContent = shown.trim() ? shown : "·";
       if (k.cut) el.dataset.tip = t("texto.cutWord");
-      else if (sug) el.dataset.tip = `${t("texto.suggested")}${this.sugs.get(k.key) ? `: ${this.sugs.get(k.key)}` : ""}`;
+      else if (sug) el.dataset.tip = `${kindLabel(sug.kind)}${sug.cut.note ? ` · ${sug.cut.note}` : ""}`;
       else if (empty) el.dataset.tip = t("texto.hiddenWord");
     }
+    if (sug && k.kind === "pause") el.dataset.tip = `${kindLabel(sug.kind)}${sug.cut.note ? ` · ${sug.cut.note}` : ""}`;
     return el;
   }
 
@@ -497,19 +827,34 @@ export class TextScreen {
     return el;
   }
 
-  /** The toolbar: suggestions to accept, the pause threshold, what can be done now. */
-  private renderTop(): void {
-    const n = this.sugKeys.length;
+  /** Row 1's state: the pause threshold, the suggestions count and the length. */
+  private paintTop(): void {
+    const n = this.sugList.length;
     this.sugBtn.hidden = !n;
-    if (n) {
-      const cuts = new Set(suggestedCuts(this.doc, this.scripts).map((s) => s.cut.id + s.keys[0])).size;
-      this.sugBtn.replaceChildren(inlineIcon("spark", 12), tn("texto.suggestions", cuts));
-      this.sugBtn.dataset.tip = t("texto.acceptTip");
+    this.sugBtn.replaceChildren(inlineIcon("bulb", 14), h("span", {}, t("script.suggestionsBtn", { n })));
+    this.pauseBtn.replaceChildren(inlineIcon("pause", 14), h("span", {}, t("script.cutPausesOver", { n: fmtN(this.pauseCut()) })));
+    this.paintMoreBtn();
+    const p = this.store.project;
+    let len = p?.duration ?? 0;
+    if (p) {
+      for (const c of p.clips) {
+        try {
+          len = Math.max(len, c.start + lengthOf(c, this.sources, p.assets));
+        } catch {
+          /* a clip whose file is not known yet */
+        }
+      }
+      for (const it of p.subtitles.items) len = Math.max(len, it.end);
     }
-    this.pauseBtn.replaceChildren(inlineIcon("pause", 12), `> ${fmtS(this.pauseMin)}`);
-    this.pauseBtn.dataset.tip = t("texto.pausesTip");
-    this.captionsBtn.disabled = !this.doc.tokens.some((k) => !k.cut && k.kind !== "pause");
-    this.redoBtn.disabled = !this.doc.blocks.length;
+    this.lengthEl.replaceChildren(`${t("script.length")} `, h("strong", {}, fmtDuration(len)));
+    this.paintSide();
+  }
+
+  private paintMoreBtn(): void {
+    const on = !!this.more?.isOpen;
+    this.moreBtn.classList.toggle("on", on);
+    this.moreBtn.setAttribute("aria-expanded", String(on));
+    this.moreBtn.replaceChildren(inlineIcon("chevronDown", 14), h("span", {}, t("script.more")));
   }
 
   /** The places of the files without a transcript: "Transcribe", its progress, or what is missing. */
@@ -540,32 +885,96 @@ export class TextScreen {
   }
 
   private paintSelection(): void {
-    for (const [k, el] of this.els) {
-      el.classList.toggle("sel", this.selected.has(k));
-      el.classList.toggle("caret", this.caret === k && !this.selected.size);
+    // The cursor never sits on what the view does not draw (Clean hides sound events and blanked words).
+    if (this.caret) this.caret = this.drawnKey(this.caret);
+    // Only the words that had a mark or get one (not every word of a long text).
+    const marked = new Set<HTMLElement>();
+    for (const k of this.selected) {
+      const el = this.els.get(k);
+      if (el) marked.add(el);
+    }
+    const caretEl = this.caret && !this.selected.size ? this.els.get(this.caret) : undefined;
+    if (caretEl) marked.add(caretEl);
+    for (const el of this.marked) if (!marked.has(el)) el.classList.remove("sel", "caret");
+    for (const el of marked) {
+      el.classList.toggle("sel", this.selected.has(el.dataset.k!));
+      el.classList.toggle("caret", el === caretEl);
+    }
+    this.marked = marked;
+    for (const pill of this.body.querySelectorAll<HTMLElement>(".script-cutpill")) {
+      const i = this.index.get(pill.dataset.run!);
+      pill.classList.toggle("sel", i !== undefined && this.selected.has(pill.dataset.run!));
     }
     const n = this.selected.size;
-    // Floats over the text (never pushes it), only while something is selected (or ready to paste).
-    this.bar.replaceChildren();
-    const canPaste = this.clipboard.length > 0 && !!(this.caret ?? [...this.selected][0]);
-    this.bar.hidden = !n && !canPaste;
-    if (this.bar.hidden) return;
-    const tokens = [...this.selected].map((k) => this.token(k)).filter((x): x is ScriptToken => !!x);
+    const tokens = this.selTokens();
     const played = tokens.filter((x) => !x.cut);
     const cut = tokens.filter((x) => x.cut);
-    const words = tokens.filter((x) => x.wordId !== undefined);
-    const btn = (act: string, icon: string, tip: string, key: string | undefined, run: () => void, on = true) =>
-      on ? iconButton(icon, tip, run, { cls: "sm flat", key, data: { act } }) : null;
-    const items = [
-      n ? h("span", { class: "script-n" }, tn("script.selected", n)) : null,
-      btn("script-delete", "razor", t("script.deleteTip"), "Del", () => this.deleteSel(), played.length > 0),
-      btn("script-restore", "refresh", t("script.restoreTip"), cut.length && !played.length ? "Del" : undefined, () => this.restoreSel(), cut.length > 0),
-      btn("script-copy", "copy", t("script.copy"), "Ctrl+C", () => this.copySel(false), played.length > 0),
-      btn("script-cutsel", "split", t("script.cut"), "Ctrl+X", () => this.copySel(true), played.length > 0),
-      btn("script-paste", "paste", t("script.pasteTip"), "Ctrl+V", () => this.paste(), canPaste),
-      btn("text-correct", "pencil", t("texto.correctTip"), undefined, () => this.startEditing(words[0].key), words.length > 0),
-    ];
-    this.bar.append(...items.filter((x): x is HTMLElement => !!x));
+    const canPaste = this.clipboard.length > 0 && !!(this.caret ?? tokens[0]?.key);
+    // E1.2: the row never changes; what does not apply now is dimmed.
+    const on: Record<string, boolean> = {
+      "sel-listen": n > 0,
+      "script-delete": played.length > 0,
+      "script-restore": cut.length > 0,
+      "script-copy": played.length > 0,
+      "script-cutsel": played.length > 0,
+      "script-paste": canPaste,
+      "text-correct": this.fixable() !== null,
+      "sel-ask": n > 0,
+    };
+    for (const [act, b] of this.selBtns) b.disabled = !on[act];
+    // The floating bar: only the two most used, right above the selection.
+    this.bar.hidden = !n;
+    if (n) {
+      const remove = h("button", { type: "button", class: "btn sm primary te-float-remove", "data-act": "sel-float-delete", "data-tip": t("script.deleteTip"), disabled: played.length ? undefined : true }, inlineIcon("trash", 14), h("span", {}, t("script.remove")), h("kbd", { class: "te-key" }, "Del"));
+      remove.onclick = () => (this.deleteSel(), this.root.focus({ preventScroll: true }));
+      const listen = h("button", { type: "button", class: "btn sm te-float-listen", "data-act": "sel-float-listen", "data-tip": t("script.listenTip") }, inlineIcon("play", 14), h("span", {}, t("script.listen")));
+      listen.onclick = () => (this.listenSel(), this.root.focus({ preventScroll: true }));
+      this.bar.replaceChildren(remove, listen);
+      this.placeBar();
+    } else this.bar.replaceChildren();
+    this.paintChips();
+    this.syncTimelineSelection(played);
+  }
+
+  /** The floating bar sits right above the first selected word (below it when that is off the top). */
+  private placeBar(): void {
+    if (this.bar.hidden) return;
+    const sel = this.selTokens();
+    const first = sel.map((k) => this.els.get(k.key)).find((el) => el && el.offsetParent);
+    const last = [...sel].reverse().map((k) => this.els.get(k.key)).find((el) => el && el.offsetParent);
+    if (!first || !last) {
+      this.bar.style.visibility = "hidden";
+      return;
+    }
+    const root = this.root.getBoundingClientRect();
+    const body = this.body.getBoundingClientRect();
+    const r = first.getBoundingClientRect();
+    const bh = this.bar.offsetHeight || 36;
+    const bw = this.bar.offsetWidth || 200;
+    let top = r.top - bh - 6;
+    if (top < body.top + 2) top = last.getBoundingClientRect().bottom + 6;
+    const left = Math.max(root.left + 8, Math.min(r.left, root.right - bw - 8));
+    this.bar.style.visibility = r.bottom < body.top || r.top > body.bottom ? "hidden" : "";
+    this.bar.style.left = `${left - root.left}px`;
+    this.bar.style.top = `${top - root.top}px`;
+  }
+
+  /** The selected tokens in reading order. */
+  private selTokens(): ScriptToken[] {
+    return [...this.selected]
+      .map((k) => this.token(k))
+      .filter((x): x is ScriptToken => !!x)
+      .sort((a, b) => this.index.get(a.key)! - this.index.get(b.key)!);
+  }
+
+  /** "Fix word": the first word of one unbroken selected stretch that has words (null when it does not apply). */
+  private fixable(): string | null {
+    const sel = this.selTokens();
+    const words = sel.filter((k) => k.wordId !== undefined && k.kind !== "pause");
+    if (!words.length) return null;
+    const i = this.index.get(sel[0].key)!;
+    const j = this.index.get(sel[sel.length - 1].key)!;
+    return j - i + 1 === sel.length ? words[0].key : null;
   }
 
   private token(key: string): ScriptToken | undefined {
@@ -581,7 +990,7 @@ export class TextScreen {
    * local Whisper, `chooseEngine`): its cards show in the file's place, or under
    * the toolbar for a file already transcribed (transcribe again).
    */
-  async transcribe(ids: string[], force = false): Promise<void> {
+  async transcribe(ids: string[], force = false, anchor?: HTMLElement): Promise<void> {
     if (!ids.length) return;
     const first = ids[0];
     const inPlace = !!this.body.querySelector(`section.pending[data-todo="${CSS.escape(first)}"]`);
@@ -594,8 +1003,8 @@ export class TextScreen {
       document.querySelector(".script-pop")?.remove();
       pop = h("div", { class: "script-pop script-engine-pop", role: "dialog" }, iconButton("close", t("common.cancel"), () => pop?.remove(), { cls: "sm flat script-pop-x" }), host);
       document.body.append(pop);
-      const r = this.redoBtn.getBoundingClientRect();
-      Object.assign(pop.style, { left: `${Math.max(8, r.left)}px`, top: `${r.bottom + 4}px` });
+      const r = (anchor ?? this.root).getBoundingClientRect();
+      Object.assign(pop.style, { left: `${Math.max(8, Math.min(r.left, window.innerWidth - 370))}px`, top: `${anchor ? r.bottom + 4 : r.top + 8}px` });
     }
     const done = () => {
       this.choosing.delete(first);
@@ -634,77 +1043,92 @@ export class TextScreen {
     });
   }
 
-  /** "Transcribe again": the file at the cursor (or the first one). */
-  private retranscribe(): void {
-    const k = (this.caret && this.token(this.caret)) || this.doc.tokens[0];
-    if (!k) return;
-    const name = this.store.project.assets.find((a) => a.id === k.assetId)?.name ?? k.assetId;
+  /** "Transcribe again" (the button on a file's header). */
+  private retranscribe(assetId: string, anchor: HTMLElement): void {
+    const name = this.store.project.assets.find((a) => a.id === assetId)?.name ?? assetId;
     if (!confirm(t("texto.retranscribeConfirm", { name }))) return;
-    void this.transcribe([k.assetId], true);
+    void this.transcribe([assetId], true, anchor);
   }
 
-  /** The look of captions made here: animated ("Highlight") unless the project already chose one. */
-  private applyCaptions(next: ReturnType<typeof captionsFromScript>): void {
+  /**
+   * The look of captions made here: animated ("Highlight") unless the project already chose one;
+   * `keepLook` when the look is the person's (D2), which may be "no animation".
+   */
+  private applyCaptions(next: ReturnType<typeof captionsFromScript>, o: { keepLook?: boolean } = {}): void {
     if (next === this.store.project) return;
-    if (next.subtitles.style.animation === "none") next.subtitles.style.animation = "palavra";
+    if (!o.keepLook && next.subtitles.style.animation === "none") next.subtitles.style.animation = "palavra";
     next.subtitles.hidden = false;
     if (this.store.apply(next)) this.env.message(t("texto.captionsMade"), "info");
   }
 
-  private makeCaptions(): void {
+  /** Captions from the text of every speech clip (one undo). The journey's Captions step makes them; tests and automation call this. */
+  makeCaptions(): void {
     const p = this.store.project;
-    this.applyCaptions(captionsFromScript(p, this.sources, this.doc));
+    this.applyCaptions(captionsFromScript(p, this.sources, buildScript(p, this.sources, this.scripts)));
   }
 
-  private acceptSuggestions(): void {
-    if (!this.sugKeys.length) return;
-    const keys = [...this.sugKeys];
-    this.edit((p, s) => deleteTokens(p, s, this.doc, keys));
-  }
-
+  /** "Cut pauses > N s": the threshold (the last one chosen anywhere, D1) and "Cut N pauses", one undo. */
   private pauseMenu(e: MouseEvent): void {
-    document.querySelector(".script-pop")?.remove();
-    const pauses = () => this.doc.tokens.filter((k) => k.kind === "pause" && !k.cut).map((k) => k.key);
+    if (document.querySelector(".script-pop.te-pause-pop")) return this.closePops();
+    this.closePops();
+    const anchor = e.currentTarget as HTMLElement;
+    const pauses = () => this.doc.tokens.filter((k) => k.kind === "pause" && !k.cut && k.end - k.start >= this.pauseCut() - 1e-6).map((k) => k.key);
     const cutAll = h("button", { class: "btn sm primary", "data-act": "text-cut-pauses" });
     const paint = () => {
       const n = pauses().length;
       cutAll.textContent = tn("texto.cutPauses", n);
       cutAll.disabled = !n;
     };
+    const set = (v: number, save: boolean) => {
+      const next = Math.max(0.3, Math.min(60, Math.round(v * 10) / 10));
+      if (save) setTextPrefs({ pauseCut: next });
+      if (next === this.pausePreview) return;
+      this.pausePreview = next;
+      this.render();
+    };
+    // While it is open the text shows the pauses the button would cut.
+    this.pausePreview = this.pauseCut();
+    this.render();
     const scrub = scrubInput(
-      this.pauseMin,
+      this.pausePreview,
       {
-        drag: (v) => this.setPauseMin(v, false),
-        dragEnd: () => paint(),
-        set: (v) => (this.setPauseMin(v, true), paint()),
+        drag: (v) => set(v, false),
+        dragEnd: () => (set(this.pausePreview ?? this.pauseCut(), true), paint()),
+        set: (v) => (set(v, true), paint()),
       },
-      { min: 0.3, max: 10, step: 0.1, digits: 1, suffix: "s", perPx: 0.02, tip: t("texto.pausesTip") },
+      { min: 0.3, max: 60, step: 0.1, digits: 1, suffix: "s", perPx: 0.02, tip: t("script.pauseCutTip") },
     );
     cutAll.onclick = () => {
       const keys = pauses();
-      pop.remove();
+      this.closePops();
       if (keys.length) this.edit((p, s) => deleteTokens(p, s, this.doc, keys));
     };
     paint();
-    const pop = h("div", { class: "script-pop", role: "dialog" }, h("label", { class: "f" }, h("span", {}, t("texto.pausesOver")), scrub), cutAll);
+    const pop = h("div", { class: "script-pop te-pause-pop", role: "dialog" }, h("label", { class: "f" }, h("span", {}, t("texto.pausesOver")), scrub), cutAll);
     document.body.append(pop);
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    Object.assign(pop.style, { left: `${Math.max(8, r.right - 240)}px`, top: `${r.bottom + 4}px` });
+    const r = anchor.getBoundingClientRect();
+    Object.assign(pop.style, { left: `${Math.max(8, r.left)}px`, top: `${r.bottom + 4}px` });
     const off = (ev: MouseEvent) => {
-      if (pop.contains(ev.target as Node) || (e.currentTarget as HTMLElement | null)?.contains?.(ev.target as Node)) return;
-      pop.remove();
-      document.removeEventListener("mousedown", off, true);
+      if (pop.contains(ev.target as Node) || anchor.contains(ev.target as Node)) return;
+      this.closePops();
     };
     setTimeout(() => document.addEventListener("mousedown", off, true));
+    this.popOff = () => {
+      document.removeEventListener("mousedown", off, true);
+      pop.remove();
+      this.pausePreview = null;
+      this.render();
+      this.paintTop();
+    };
   }
 
-  private setPauseMin(v: number, save: boolean): void {
-    const next = Math.max(0.3, Math.min(10, Math.round(v * 10) / 10));
-    if (next === this.pauseMin && !save) return;
-    this.pauseMin = next;
-    if (save) localStorage.setItem(PAUSE_KEY, String(next));
-    this.render();
+  /** Closes the open popover (pause threshold, suggestion), if any. */
+  private closePops(): void {
+    const off = this.popOff;
+    this.popOff = null;
+    off?.();
   }
+  private popOff: (() => void) | null = null;
 
   // ------------------------------------------------------------ playhead
 
@@ -726,15 +1150,6 @@ export class TextScreen {
     const b = this.body.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     if (center || r.top < b.top + 8 || r.bottom > b.bottom - 8) this.body.scrollTop += r.top - b.top - b.height / 3;
-  }
-
-  private setFollow(on: boolean): void {
-    this.follow = on;
-    this.followBtn.classList.toggle("on", on);
-    if (on) {
-      this.now = null;
-      this.onTime();
-    }
   }
 
   /** A caption picked on the timeline (or the preview): its words come into view. */
@@ -842,8 +1257,18 @@ export class TextScreen {
     if (!k || !el || k.wordId === undefined) return;
     this.stopEditing(false);
     const input = h("input", { class: "script-edit", value: k.text, spellcheck: true, "data-tip": t("texto.correctHint") });
-    input.style.width = `${Math.max(3, k.text.length + 1)}ch`;
-    input.addEventListener("input", () => (input.style.width = `${Math.max(3, input.value.length + 1)}ch`));
+    // The width grows in steps of a few characters, at the next frame: a long text is not laid out again on every key.
+    const width = (n: number) => `${Math.ceil((n + 2) / WIDTH_STEP) * WIDTH_STEP}ch`;
+    input.style.width = width(k.text.length);
+    let frame = 0;
+    input.addEventListener("input", () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const w = width(input.value.length);
+        if (input.style.width !== w) input.style.width = w;
+      });
+    });
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
       if (e.key === "Enter") {
@@ -869,6 +1294,13 @@ export class TextScreen {
     input.addEventListener("blur", () => setTimeout(() => this.editing?.input === input && this.stopEditing(true)));
     el.replaceChildren(input);
     el.classList.add("editing");
+    // Its own layout and paint (a fixed height): a key typed in it does not lay out the whole text again.
+    // Contained, it has no baseline of its own: it is put back where it sat on the line.
+    const top = input.getBoundingClientRect().top;
+    input.style.height = `${input.offsetHeight}px`;
+    input.style.contain = "strict";
+    const shift = input.getBoundingClientRect().top - top;
+    if (Math.abs(shift) > 0.5) input.style.verticalAlign = `${shift}px`;
     this.editing = { key, input };
     input.focus();
     input.select();
@@ -880,14 +1312,19 @@ export class TextScreen {
     this.editing = null;
     const k = this.token(ed.key);
     const el = this.els.get(ed.key);
-    if (el && k) {
+    const restore = () => {
+      if (!el || !k || !el.contains(ed.input)) return;
       el.classList.remove("editing");
       el.textContent = k.text.trim() ? k.text : "·";
-    }
-    if (!save || !k || ed.input.value.trim() === k.text.trim()) return;
+    };
+    if (!save || !k || ed.input.value.trim() === k.text.trim()) return restore();
+    // The render the correction brings draws the word again (only that word); nothing is
+    // changed before it, so the long text is laid out once.
     const p = this.store.project;
     const next = correctWords(p, this.doc, this.scripts, [[ed.key, ed.input.value]]);
     if (next !== p) this.store.apply(next);
+    // Not drawn again (refused, or the screen is hidden): the word as it was until the next render.
+    restore();
   }
 
   /** Enter: a caption phrase starts at the cursor (again: it no longer does). */
@@ -913,11 +1350,11 @@ export class TextScreen {
   private onDown(e: MouseEvent): void {
     if (e.button !== 0) return;
     const target = e.target as Element | null;
-    if (target?.closest?.(".script-edit, .script-todo")) return;
-    const tag = target?.closest?.(".script-tag");
-    if (tag) {
+    if (target?.closest?.(".script-edit, .script-todo, .script-redo")) return;
+    const handle = target?.closest?.(".script-tag, .script-grip");
+    if (handle) {
       e.preventDefault();
-      const sec = tag.closest<HTMLElement>("section.script-block");
+      const sec = handle.closest<HTMLElement>("section.script-block");
       if (sec?.dataset.block !== undefined) this.blockDrag = { from: Number(sec.dataset.block), x: e.clientX, y: e.clientY, moved: false };
       return;
     }
@@ -929,6 +1366,15 @@ export class TextScreen {
       if (next !== p) this.store.apply(next);
       return;
     }
+    const pill = target?.closest?.<HTMLElement>(".script-cutpill");
+    if (pill && !e.shiftKey) {
+      // A collapsed struck stretch: its words show (and can be selected to restore).
+      e.preventDefault();
+      this.root.focus({ preventScroll: true });
+      this.expanded.add(pill.dataset.run!);
+      this.render();
+      return;
+    }
     const key = this.keyAt(e);
     this.root.focus({ preventScroll: true });
     if (!key) {
@@ -936,6 +1382,17 @@ export class TextScreen {
       return;
     }
     e.preventDefault();
+    // Triple click: the paragraph.
+    if (e.detail >= 3) {
+      const k = this.token(key);
+      const b = k && this.doc.blocks.find((x) => x.tokens.includes(k));
+      if (b?.tokens.length) {
+        this.anchor = b.tokens[0].key;
+        this.selectRange(b.tokens[0].key, b.tokens[b.tokens.length - 1].key);
+      }
+      this.drag = null;
+      return;
+    }
     if (e.shiftKey && (this.anchor ?? this.caret)) {
       this.selectRange((this.anchor ?? this.caret)!, key);
       return;
@@ -948,12 +1405,14 @@ export class TextScreen {
     this.drag = { mode: move ? "move" : "select", from: key, x: e.clientX, y: e.clientY, moved: false };
   }
 
+  /** Double click: the word (as in any text). "Fix word" or F2 corrects it. */
   private onDouble(e: MouseEvent): void {
     const key = this.keyAt(e);
     const k = key ? this.token(key) : undefined;
-    if (!k || k.cut || k.wordId === undefined) return;
+    if (!k) return;
     e.preventDefault();
-    this.startEditing(k.key);
+    this.anchor = k.key;
+    this.selectRange(k.key, k.key);
   }
 
   private sections(): HTMLElement[] {
@@ -1058,8 +1517,10 @@ export class TextScreen {
   private click(key: string): void {
     const k = this.token(key);
     if (!k) return;
+    const sug = !k.cut ? this.sugs.get(key) : undefined;
     if (k.kind === "pause") {
       this.selected.clear();
+      if (sug) return this.sugPop(sug.cut, this.els.get(key));
       if (k.cut) this.edit((p, s) => restoreTokens(p, s, this.doc, [key], this.scripts));
       else this.edit((p, s) => deleteTokens(p, s, this.doc, [key]));
       return;
@@ -1081,6 +1542,8 @@ export class TextScreen {
     this.caret = key;
     this.paintSelection();
     this.env.seek(k.start);
+    // A pending suggestion: the same popover as the review (reason, listen, remove or dismiss).
+    if (sug) this.sugPop(sug.cut, this.els.get(key));
   }
 
   private selectRange(a: string, b: string, keep?: Set<string>): void {
@@ -1105,14 +1568,19 @@ export class TextScreen {
     const i = this.index.get(key);
     if (i === undefined) return null;
     const tokens = this.doc.tokens;
-    if (dir === "left") return tokens[Math.max(0, i - 1)].key;
-    if (dir === "right") return tokens[Math.min(tokens.length - 1, i + 1)].key;
+    if (dir === "left" || dir === "right") {
+      // The next token the view draws (Clean hides sound events and blanked words); none: stay.
+      const d = dir === "left" ? -1 : 1;
+      for (let j = i + d; j >= 0 && j < tokens.length; j += d) if (this.drawn(tokens[j])) return tokens[j].key;
+      return key;
+    }
     const from = this.els.get(key)?.getBoundingClientRect();
     if (!from) return null;
     const d = dir === "up" ? -1 : 1;
     let best: { key: string; dy: number; dx: number } | null = null;
     // Neighbours only: lines hold far fewer than this many words.
     for (let j = i + d, n = 0; j >= 0 && j < tokens.length && n < 400; j += d, n++) {
+      if (!this.drawn(tokens[j])) continue;
       const r = this.els.get(tokens[j].key)?.getBoundingClientRect();
       if (!r) continue;
       const dy = (r.top - from.top) * d;
@@ -1122,6 +1590,22 @@ export class TextScreen {
       if (!best || dy < best.dy - 2 || dx < best.dx) best = { key: tokens[j].key, dy, dx };
     }
     return best?.key ?? null;
+  }
+
+  /** `key`, or the nearest token after it the view draws (else before it): where the cursor may sit. */
+  private drawnKey(key: string): string {
+    const i = this.index.get(key);
+    const tokens = this.doc.tokens;
+    if (i === undefined || this.drawn(tokens[i])) return key;
+    for (let j = i + 1; j < tokens.length; j++) if (this.drawn(tokens[j])) return tokens[j].key;
+    for (let j = i - 1; j >= 0; j--) if (this.drawn(tokens[j])) return tokens[j].key;
+    return key;
+  }
+
+  /** Whether the current view draws this token (Clean hides sound events and blanked words with CSS). */
+  private drawn(k: ScriptToken): boolean {
+    if (this.view === "spoken" || k.kind === "pause") return true;
+    return k.kind !== "event" && !!k.text.trim();
   }
 
   private arrow(e: KeyboardEvent): void {
@@ -1142,7 +1626,7 @@ export class TextScreen {
       return;
     }
     const from = keys.length ? (dir === "left" || dir === "up" ? keys[0] : keys[keys.length - 1]) : this.caret;
-    const to = from ? (keys.length && (dir === "left" || dir === "right") ? from : this.stepFrom(from, dir)) : this.doc.tokens.find((k) => !k.cut)?.key;
+    const to = from ? (keys.length && (dir === "left" || dir === "right") ? from : this.stepFrom(from, dir)) : this.doc.tokens.find((k) => !k.cut && this.drawn(k))?.key;
     if (!to) return;
     this.selected.clear();
     this.caret = this.anchor = to;
@@ -1174,7 +1658,7 @@ export class TextScreen {
     if (next === p) return;
     this.selected.clear();
     this.anchor = null;
-    this.store.apply(next);
+    if (!this.store.apply(next)) this.env.message(t("script.editFailed"), "error");
   }
 
   private deleteSel(): void {
@@ -1184,6 +1668,31 @@ export class TextScreen {
     const at = this.token(keys.sort((a, b) => this.index.get(a)! - this.index.get(b)!)[0])?.start;
     this.edit((p, s) => deleteTokens(p, s, this.doc, keys));
     if (at !== undefined) this.env.seek(at);
+  }
+
+  /** "Listen": plays the selection and stops at its end (struck words alone: around where they were). */
+  private listenSel(): void {
+    const sel = this.selTokens();
+    if (!sel.length || !this.ctx) return;
+    const played = sel.filter((k) => !k.cut);
+    if (played.length) playStretch(this.ctx.playback, played[0].start, played[played.length - 1].end);
+    else playStretch(this.ctx.playback, Math.max(0, sel[0].start - 1), sel[0].start + 1);
+  }
+
+  /** "Fix word": the first word of the selection, corrected in place. */
+  private fixWord(): void {
+    const key = this.fixable();
+    if (key) this.startEditing(key);
+  }
+
+  /** "Ask the AI": the selection goes into the assistant's message field, as context. */
+  private askAi(): void {
+    const sel = this.selTokens().filter((k) => k.kind !== "pause");
+    if (!sel.length) return;
+    const words = sel.map((k) => k.text).filter((x) => x.trim());
+    const text = words.length > 40 ? `${words.slice(0, 20).join(" ")} … ${words.slice(-12).join(" ")}` : words.join(" ");
+    const at = sel.find((k) => !k.cut)?.start ?? sel[0].start;
+    askAssistant(t("script.askAbout", { text, time: fmtDuration(at) }));
   }
 
   private restoreSel(): void {
@@ -1210,6 +1719,381 @@ export class TextScreen {
     this.edit((p, s) => pasteSegments(p, s, this.doc, segs, target, true));
   }
 
+  // ------------------------------------------------------------ tabs, view, More actions
+
+  /** E1 Cut | E2 Captions. `at` selects a caption of the list (E4 "Open in Text"). */
+  private setTab(tab: "cut" | "captions", at?: { index?: number }): void {
+    this.tab = tab;
+    const caps = tab === "captions";
+    this.root.classList.toggle("tab-captions", caps);
+    this.body.hidden = caps;
+    this.capHost.hidden = !caps;
+    if (caps) {
+      this.closePops();
+      this.clearSelection();
+      if (!this.capLines && this.ctx) {
+        try {
+          this.capLines = new CaptionLines(this.capHost, this.store, this.ctx);
+        } catch (e) {
+          console.warn(e);
+          this.capLines = null;
+        }
+      }
+      let row: HTMLElement | null = null;
+      try {
+        row = this.capLines?.toolbar() ?? null;
+      } catch {
+        row = null;
+      }
+      this.tools.replaceChildren(this.row1, h("div", { class: "te-row te-caprow", role: "toolbar" }, row ?? ""));
+      try {
+        this.capLines?.show(at);
+      } catch (e) {
+        console.warn(e);
+      }
+    } else {
+      try {
+        this.capLines?.hide();
+      } catch {
+        /* not built yet */
+      }
+      this.tools.replaceChildren(this.row1, this.row2);
+    }
+    this.paintRow1();
+    this.paintChips();
+    this.paintOffers();
+  }
+
+  /** Clean | As spoken: only how the text is drawn; the project does not change. Remembered. */
+  private setView(view: "clean" | "spoken"): void {
+    if (view === this.view) return;
+    this.view = view;
+    setTextPrefs({ view });
+    this.root.classList.remove("view-clean", "view-spoken");
+    this.root.classList.add(`view-${view}`);
+    this.render();
+    this.paintRow1();
+  }
+
+  private openMore(view: "menu" | "highlights"): void {
+    const more = this.more;
+    if (!more) return;
+    this.closePops();
+    if (view === "highlights") more.highlights();
+    else more.open();
+    this.root.classList.add("more-open");
+    this.tools.classList.add("more-open");
+    this.bar.hidden = true;
+    this.paintMoreBtn();
+    this.paintChips();
+  }
+
+  private moreClosed(): void {
+    this.root.classList.remove("more-open");
+    this.tools.classList.remove("more-open");
+    this.paintMoreBtn();
+    this.paintSelection();
+    this.root.focus({ preventScroll: true });
+  }
+
+  // ------------------------------------------------------------ suggestions (E1.3, E1.5)
+
+  /**
+   * The pending suggestions: what the journey's review (S2c) left pending when there is one
+   * (the cuts it did not apply), else only the local pause cut (pauses at or over the
+   * threshold, no AI). The editor never proposes AI cuts by itself (spec rule 2, section 8)
+   * and never writes `journey.review`; only what still plays and was not dismissed.
+   * The pauses are always the ones at or over the current threshold (D1: the Pauses field
+   * re-marks them at once, also over a review; a pause the review already had keeps its cut).
+   */
+  private computeSugs(): void {
+    const review = this.ctx?.journey.review;
+    let built: ReviewCut[] = [];
+    try {
+      // No transcripts given: only the pauses of the doc, never the analysis' cuts.
+      built = reviewCuts(this.doc, new Map(), { level: "light", pauseMin: this.pauseCut() }).filter((c) => c.kind === "pausa");
+    } catch {
+      built = [];
+    }
+    let list: ReviewCut[];
+    if (review) {
+      const had = new Map(review.filter((c) => c.kind === "pausa").map((c) => [c.id, c]));
+      // A pause the review did not have follows the review's pauses (on unless they were all off).
+      const on = had.size ? [...had.values()].some((c) => c.enabled) : true;
+      const own = built.filter((c) => !had.has(c.id));
+      for (const c of own) c.enabled = this.enabledBy.get(c.id) ?? on;
+      this.ownReview = own;
+      const pauses = built.map((c) => had.get(c.id) ?? c);
+      const at = (c: ReviewCut) => this.index.get(c.keys[0]) ?? Number.MAX_SAFE_INTEGER;
+      list = [...review.filter((c) => c.kind !== "pausa"), ...pauses].sort((a, b) => at(a) - at(b));
+    } else {
+      for (const c of built) c.enabled = this.enabledBy.get(c.id) ?? true;
+      this.ownReview = built;
+      list = built;
+    }
+    const played = new Set(this.doc.tokens.filter((k) => !k.cut).map((k) => k.key));
+    this.sugList = list.filter((c) => !this.dismissed.has(c.id) && c.keys.some((k) => played.has(k)));
+    this.sugs.clear();
+    for (const c of this.sugList) for (const k of c.keys) if (played.has(k) && !this.sugs.has(k)) this.sugs.set(k, { cut: c, kind: c.kind });
+    if (this.sugCurrent >= this.sugList.length) this.sugCurrent = Math.max(0, this.sugList.length - 1);
+  }
+
+  private setEnabled(c: ReviewCut, on: boolean): void {
+    c.enabled = on;
+    if (this.ownReview?.includes(c)) this.enabledBy.set(c.id, on);
+  }
+
+  /** "Suggestions · N" of the toolbar: the right column's Suggestions tab. */
+  private openSuggestions(): void {
+    if (document.body.classList.contains("tm-assist-off")) document.querySelector<HTMLElement>('[data-act="assistant-toggle"]')?.click();
+    document.querySelector<HTMLElement>('.tm-assist [data-act="side-tab"]:not([aria-selected="true"])')?.click();
+  }
+
+  /** The right column's second tab (E1.5), while there are suggestions. */
+  private paintSide(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const n = this.sugList.length;
+    if (!n) {
+      if (this.sidePanel) {
+        this.sidePanel = null;
+        ctx.setSidePanel(null);
+      }
+      return;
+    }
+    if (!this.sidePanel) {
+      this.sidePanel = { label: t("script.suggestionsTab"), count: n, mount: (host) => this.mountSugPanel(host) };
+      ctx.setSidePanel(this.sidePanel);
+    } else if (this.sidePanel.count !== n) {
+      // The shell paints the count when the tab is set; setting it again would close it.
+      this.sidePanel.count = n;
+      const tab = document.querySelector<HTMLElement>('.tm-assist [data-act="side-tab"]');
+      if (tab) tab.textContent = `${this.sidePanel.label} · ${n}`;
+    }
+  }
+
+  private mountSugPanel(host: HTMLElement): () => void {
+    const el = h("div", { class: "te-sugs" });
+    host.append(el);
+    this.sugOpen = true;
+    this.sugPanel = { el, paint: () => this.paintSugPanel(el) };
+    this.render();
+    return () => {
+      this.sugOpen = false;
+      this.sugPanel = null;
+      el.remove();
+      queueMicrotask(() => this.visible && this.render());
+    };
+  }
+
+  /** E1.5: the six switches with counts, `cut 3 of 12` with ◀ ▶, Remove N and Dismiss all. */
+  private paintSugPanel(el: HTMLElement): void {
+    const list = this.sugList;
+    const rows = KINDS.map((kind) => {
+      const cuts = list.filter((c) => c.kind === kind);
+      const on = cuts.length > 0 && cuts.some((c) => c.enabled);
+      const sw = h("input", { type: "checkbox", class: "te-switch", checked: on ? true : undefined, disabled: cuts.length ? undefined : true, "aria-label": kindLabel(kind) });
+      sw.onchange = () => {
+        for (const c of cuts) this.setEnabled(c, sw.checked);
+        this.render();
+      };
+      const enabled = cuts.filter((c) => c.enabled);
+      const count = !cuts.length ? "0" : on ? `${enabled.length} · −${fmtDuration(this.savings(enabled))}` : t("script.kindStays", { n: cuts.length });
+      const row = h(
+        "label",
+        { class: `te-sug-kind k-${kind}${on ? " on" : ""}${cuts.length ? "" : " empty"}`, "data-act": "sug-kind", "data-kind": kind },
+        sw,
+        h("span", { class: "te-dot" }),
+        h("span", { class: "te-sug-name" }, kindLabel(kind)),
+        h("span", { class: "te-sug-count" }, count),
+      );
+      if (kind === "pausa") {
+        // D1: every change is kept, typed or dragged (the drag is saved when it ends).
+        const keep = (v: number) => {
+          setTextPrefs({ pauseCut: Math.max(0.3, Math.min(60, Math.round(v * 10) / 10)) });
+          this.render();
+          this.paintTop();
+        };
+        let dragged: number | null = null;
+        const field = scrubInput(
+          this.pauseCut(),
+          {
+            drag: (v) => (dragged = v),
+            dragEnd: () => {
+              if (dragged !== null) keep(dragged);
+              dragged = null;
+            },
+            set: keep,
+          },
+          { min: 0.3, max: 60, step: 0.1, digits: 1, suffix: "s", perPx: 0.02, tip: t("script.pauseCutTip") },
+        );
+        row.append(h("span", { class: "te-sug-pause", "data-act": "sug-pause" }, ">", field));
+      }
+      return row;
+    });
+    const n = list.length;
+    const i = Math.min(this.sugCurrent, Math.max(0, n - 1));
+    const prev = iconButton("left", t("script.prevCut"), () => this.gotoSug(-1), { cls: "sm", data: { act: "sug-prev" } });
+    const next = iconButton("right", t("script.nextCut"), () => this.gotoSug(1), { cls: "sm", data: { act: "sug-next" } });
+    const struck = list.filter((c) => c.enabled);
+    const apply = h("button", { type: "button", class: "btn primary te-sug-apply", "data-act": "sug-apply", "data-tip": t("script.removeNTip"), disabled: struck.length ? undefined : true }, inlineIcon("trash", 14), h("span", {}, tn("script.removeN", struck.length)));
+    apply.onclick = () => this.applySugs();
+    const dismiss = h("button", { type: "button", class: "btn te-sug-dismiss", "data-act": "sug-dismiss-all" }, h("span", {}, t("script.dismissAll")));
+    dismiss.onclick = () => this.dismissAll();
+    el.replaceChildren(
+      h("div", { class: "te-sug-kinds" }, ...rows),
+      h("div", { class: "te-sug-nav" }, h("span", { class: "te-sug-of" }, n ? t("script.cutOf", { i: i + 1, n }) : ""), prev, next),
+      h("div", { class: "te-sug-acts" }, apply, dismiss),
+    );
+  }
+
+  /** Seconds the cuts remove together (estimate, as the review shows it). */
+  private savings(cuts: ReviewCut[]): number {
+    const keys = new Set(cuts.flatMap((c) => c.keys));
+    let s = 0;
+    for (const k of this.doc.tokens) if (!k.cut && keys.has(k.key)) s += Math.max(0, k.end - k.start);
+    return s;
+  }
+
+  /** ◀ ▶: the previous / next suggestion, into view, with the playhead there. */
+  private gotoSug(d: number): void {
+    const n = this.sugList.length;
+    if (!n) return;
+    this.sugCurrent = (this.sugCurrent + d + n) % n;
+    const cut = this.sugList[this.sugCurrent];
+    for (const el of this.body.querySelectorAll(".w.sug-cur")) el.classList.remove("sug-cur");
+    const keys = cut.keys.filter((k) => this.token(k) && !this.token(k)!.cut);
+    for (const k of keys) this.els.get(k)?.classList.add("sug-cur");
+    const first = keys[0] ? this.els.get(keys[0]) : undefined;
+    if (first) this.keepInView(first, true);
+    const tok = keys[0] ? this.token(keys[0]) : undefined;
+    if (tok) this.env.seek(tok.start);
+    this.sugPanel?.paint();
+  }
+
+  /** Remove N from the video: every struck suggestion, one undo. */
+  private applySugs(): void {
+    const cuts = this.sugList.filter((c) => c.enabled);
+    if (!cuts.length) return;
+    // An edit with "Hide the jumps" on keeps it in step with the new cuts.
+    const zoom = this.store.project?.clips.some((c) => c.autoZoom) ?? false;
+    this.edit((p, s) => applyReview(p, s, this.doc, cuts, { jumpZoom: zoom }));
+  }
+
+  private dismissAll(): void {
+    for (const c of this.sugList) this.dismissed.add(c.id);
+    this.render();
+  }
+
+  /** The popover of a pending suggestion (the review's look): reason, Listen without it, Remove or Dismiss. */
+  private sugPop(cut: ReviewCut, anchor?: HTMLElement): void {
+    this.closePops();
+    if (!anchor) return;
+    const keys = cut.keys.filter((k) => this.token(k) && !this.token(k)!.cut);
+    if (!keys.length) return;
+    const toks = keys.map((k) => this.token(k)!);
+    const a = Math.min(...toks.map((k) => k.start));
+    const b = Math.max(...toks.map((k) => k.end));
+    const listen = h("button", { type: "button", class: "btn sm", "data-act": "rev-listen" }, inlineIcon("play", 14), h("span", {}, t("script.listenWithout")));
+    listen.onclick = () => this.ctx && playStretch(this.ctx.playback, Math.max(0, a - 2), b + 2, [a, b]);
+    const remove = h("button", { type: "button", class: "btn sm primary", "data-act": "sug-cut" }, inlineIcon("trash", 14), h("span", {}, t("script.remove")));
+    remove.onclick = () => {
+      this.closePops();
+      this.edit((p, s) => deleteTokens(p, s, this.doc, keys));
+    };
+    const dismiss = h("button", { type: "button", class: "btn sm", "data-act": "sug-dismiss" }, h("span", {}, t("script.dismiss")));
+    dismiss.onclick = () => {
+      this.closePops();
+      this.dismissed.add(cut.id);
+      this.render();
+    };
+    const pop = h(
+      "div",
+      { class: `rev-pop te-sugpop k-${cut.kind}`, role: "dialog" },
+      h("div", { class: "te-pop-head" }, h("span", { class: "te-dot" }), h("strong", {}, kindLabel(cut.kind)), cut.note ? h("span", { class: "te-pop-note" }, ` · ${cut.note}`) : null),
+      h("div", { class: "te-pop-acts" }, listen, remove, dismiss),
+    );
+    pop.addEventListener("mousedown", (e) => e.preventDefault());
+    document.body.append(pop);
+    const r = anchor.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    const top = r.top - pop.offsetHeight - 8;
+    Object.assign(pop.style, { left: `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`, top: `${top < 8 ? r.bottom + 8 : top}px` });
+    const off = (ev: MouseEvent) => {
+      if (pop.contains(ev.target as Node) || anchor.contains(ev.target as Node)) return;
+      this.closePops();
+    };
+    setTimeout(() => document.addEventListener("mousedown", off, true));
+    this.popOff = () => {
+      document.removeEventListener("mousedown", off, true);
+      pop.remove();
+    };
+  }
+
+  // ------------------------------------------------------------ offers, chips, compact timeline
+
+  /** E1.4: at most two outline chips, only when they apply. */
+  private paintOffers(): void {
+    const chips: HTMLElement[] = [];
+    if (this.ctx && this.tab === "cut") {
+      const n = foundHighlights(this.store.snapshot?.file ?? "");
+      if (n) {
+        const b = h("button", { type: "button", class: "btn te-offer", "data-act": "offer-highlights" }, inlineIcon("star", 14), h("span", {}, tn("textMore.title", n)));
+        b.onclick = () => this.openMore("highlights");
+        chips.push(b);
+      }
+      const id = this.doc.untranscribed[0];
+      if (id) {
+        const a = this.store.project?.assets.find((x) => x.id === id);
+        const name = a?.name ?? a?.path.split(/[\\/]/).pop() ?? id;
+        const b = h("button", { type: "button", class: "btn te-offer", "data-act": "offer-transcribe", "data-asset": id }, inlineIcon("caption", 14), h("span", {}, t("script.offerTranscribe", { name })));
+        b.onclick = () => void this.transcribe([id]);
+        chips.push(b);
+      }
+    }
+    this.offers.replaceChildren(...chips.slice(0, 2));
+    this.offers.hidden = !chips.length;
+  }
+
+  /** The assistant's chips for what is on screen (3.5). */
+  private paintChips(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const chip = (key: MessageKey, prompt?: string) => ({ title: t(key), prompt: prompt ?? t(key) });
+    let fixed: { title: string; prompt: string }[] = [];
+    let step: "text" | "captions" | undefined = "text";
+    let selection = false;
+    if (this.more?.current === "highlights") {
+      fixed = [chip("textMore.chipTitles"), chip("textMore.chipOneMore"), chip("textMore.chipHook")];
+      step = undefined;
+    } else if (this.tab === "captions") {
+      fixed = [chip("script.chipSpelling"), chip("script.chipBreak"), chip("script.chipNumbers")];
+      step = "captions";
+    } else if (this.selected.size) {
+      const words = this.selTokens().filter((k) => k.kind !== "pause" && k.text.trim()).map((k) => k.text);
+      const quote = words.length > 24 ? `${words.slice(0, 12).join(" ")} … ${words.slice(-8).join(" ")}` : words.join(" ");
+      fixed = [chip("script.chipDirect", `${t("script.chipDirect")}: “${quote}”`), chip("script.chipFind"), chip("script.chipMove")];
+      selection = true;
+    }
+    const key = JSON.stringify([fixed, step, selection]);
+    if (key === this.chipKey) return;
+    this.chipKey = key;
+    ctx.setChips(fixed, step, selection ? { selection: true } : undefined);
+  }
+
+  /** The selected stretch on the compact timeline. */
+  private syncTimelineSelection(played: ScriptToken[]): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const a = played.length ? Math.min(...played.map((k) => k.start)) : 0;
+    const b = played.length ? Math.max(...played.map((k) => k.end)) : 0;
+    const key = played.length ? `${a}-${b}` : "";
+    if (key === this.tlSel) return;
+    this.tlSel = key;
+    if (played.length) ctx.timeline.setSelection(a, b);
+    else ctx.timeline.clearSelection();
+  }
+
   /**
    * Keys while the screen has the focus (not in a field): Delete / Backspace,
    * arrows (Shift: select), Ctrl+A / C / X / V / F / H, Enter (caption break),
@@ -1218,9 +2102,16 @@ export class TextScreen {
   handleKey(e: KeyboardEvent): boolean {
     if (!this.visible || !this.root.contains(document.activeElement)) return false;
     if ((document.activeElement as HTMLElement).closest("input, textarea")) return false;
+    // A caption being typed in (the Captions tab's list): its keys are its own, never the hidden text's.
+    if ((document.activeElement as HTMLElement).closest(".capl, [contenteditable]")) return false;
+    // The Captions tab handles its own keys.
+    if (this.tab === "captions" && !this.more?.isOpen) return false;
     const mod = e.ctrlKey || e.metaKey;
     let done = true;
-    if ((e.key === "Delete" || e.key === "Backspace") && !mod) {
+    if (e.key === "Escape" && this.popOff) this.closePops();
+    else if (e.key === "Escape" && this.more?.isOpen) this.more.close();
+    else if (this.more?.isOpen) done = false;
+    else if ((e.key === "Delete" || e.key === "Backspace") && !mod) {
       if (this.played().length) this.deleteSel();
       else if (this.selected.size) this.restoreSel();
       // Nothing selected here: Delete must not fall through to the timeline's selection.
@@ -1237,7 +2128,7 @@ export class TextScreen {
     else if (mod && e.code === "KeyH") this.openFind(true);
     else if (e.key === "Enter" && !mod) this.toggleBreak();
     else if (e.key === "F2") {
-      const key = this.caret ?? [...this.selected][0];
+      const key = this.caret ?? this.fixable() ?? [...this.selected][0];
       if (key) this.startEditing(key);
     } else if (e.key === "Escape" && this.blockDrag) {
       this.blockDrag = null;
@@ -1261,12 +2152,14 @@ export class TextScreen {
  * is gone is removed first, then what is new goes in at its place (nodes that
  * stay keep their place, so the browser does not lay them out again).
  */
-function patchChildren(parent: HTMLElement, want: Node[]): void {
+function patchChildren(parent: HTMLElement, want: Node[]): boolean {
   const keep = new Set(want);
-  for (const n of [...parent.childNodes]) if (!keep.has(n)) n.remove();
+  let changed = false;
+  for (const n of [...parent.childNodes]) if (!keep.has(n)) (n.remove(), (changed = true));
   let cur = parent.firstChild;
   for (const n of want) {
     if (n === cur) cur = cur.nextSibling;
-    else parent.insertBefore(n, cur);
+    else (parent.insertBefore(n, cur), (changed = true));
   }
+  return changed;
 }

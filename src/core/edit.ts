@@ -46,6 +46,23 @@ export function nextId(prefix: string, taken: Iterable<string>): string {
   for (let i = 1; ; i++) if (!set.has(`${prefix}${i}`)) return `${prefix}${i}`;
 }
 
+/**
+ * Hands out the same ids as calling nextId again and again (the lowest free
+ * `<prefix>N`, in order), each counted as taken, without building the set each
+ * time: for loops that make many (one caption per phrase of a long video).
+ */
+export function idMaker(prefix: string, taken: Iterable<string>): () => string {
+  const set = new Set(taken);
+  let i = 0;
+  return () => {
+    do i++;
+    while (set.has(`${prefix}${i}`));
+    const id = `${prefix}${i}`;
+    set.add(id);
+    return id;
+  };
+}
+
 /** Effective playback speed of a clip: its own for video/audio, 1 for images and animations. */
 export function speedOf(c: Clip, assets: Asset[]): number {
   return speedApplies(assets.find((a) => a.id === c.asset)?.type) ? clipSpeed(c) : 1;
@@ -413,9 +430,18 @@ const fallbackValue = (c: Clip, prop: Animatable, frameW: number, frameH: number
 
 /** Sets the static (not animated) value of a property. */
 function setStatic(c: Clip, prop: Animatable, value: number): void {
+  scaleEdited(c, prop);
   if (prop === "volume") c.audio.volume = value;
   else if (isCrop(prop)) c.crop = { left: 0, top: 0, right: 0, bottom: 0, feather: 0, ...c.crop, [CROP_FIELD[prop]]: Math.max(0, Math.min(1, value)) };
   else c.transform[prop] = value;
+}
+
+/**
+ * The person set the zoom by hand: "Hide the jumps" no longer owns a factor of it, so its
+ * marker goes (taking the jumps' zoom away later would otherwise divide the person's value).
+ */
+function scaleEdited(c: Clip, prop: string): void {
+  if (prop === "scale") delete c.autoZoom;
 }
 
 /** Current value of a property at local time t (keyframes or static). */
@@ -437,6 +463,7 @@ export function setPropAt(p: Project, id: string, prop: Animatable, time: number
     setStatic(c, prop, value);
     return next;
   }
+  scaleEdited(c, prop);
   const tt = snapFrame(time, next.format.fps);
   const half = 0.5 / next.format.fps;
   const hit = list.find((k) => Math.abs(k.t - tt) <= half);
@@ -462,6 +489,7 @@ export function setAnimated(p: Project, id: string, prop: Animatable, tt: number
   const next = clone(p);
   const c = findClip(next, id);
   const value = propValue(c, prop, tt, frame);
+  scaleEdited(c, prop);
   if (on) {
     c.keyframes = { ...c.keyframes, [prop]: [{ t: snapFrame(tt, next.format.fps), v: value, ease: "linear" }] };
   } else {
@@ -487,6 +515,7 @@ export function toggleKeyframe(p: Project, id: string, prop: Animatable, tt: num
   const nl = nc.keyframes![prop]!;
   if (nl.length === 1) return setAnimated(p, id, prop, tt, false, frame);
   nl.splice(i, 1);
+  scaleEdited(nc, prop);
   return next;
 }
 
@@ -544,6 +573,10 @@ export function moveKeyframe(p: Project, id: string, prop: Animatable, from: num
 export function updateClip(p: Project, id: string, patch: Partial<Clip>): Project {
   const next = clone(p);
   const c = findClip(next, id);
+  // A new zoom (or zoom keyframes) set by hand: the jumps' zoom marker goes, unless the patch sets it.
+  const touchesScale =
+    (patch.transform && "scale" in patch.transform) || ("keyframes" in patch && JSON.stringify(patch.keyframes?.scale) !== JSON.stringify(c.keyframes?.scale));
+  if (touchesScale && !("autoZoom" in patch)) delete c.autoZoom;
   for (const [k, v] of Object.entries(patch) as [keyof Clip, unknown][]) {
     if (v === undefined) delete (c as Record<string, unknown>)[k];
     else if ((k === "transform" || k === "chromaKey" || k === "audio") && v && typeof v === "object") {
@@ -805,9 +838,15 @@ export function syncLinked(before: Project, after: Project): Project {
     const bc = beforeClips.get(it.clip);
     const ac = after.clips.find((c) => c.id === it.clip);
     if (!bc || !ac || Math.abs(ac.start - bc.start) > eps) continue;
+    // Only a drag when the clip plays the same stretch: a head cut changes its `in`
+    // and moves its captions earlier, which is not a drag of the caption.
+    if (ac.in !== bc.in || ac.out !== bc.out || speedOf(ac, after.assets) !== speedOf(bc, before.assets)) continue;
+    const start = round(Math.max(0, ac.start + d));
+    // The clip cannot move (already at 0): nothing to follow, and no endless recursion.
+    if (start === ac.start) continue;
     const p = work();
     const clip = p.clips.find((c) => c.id === it.clip)!;
-    clip.start = round(Math.max(0, clip.start + d));
+    clip.start = start;
     for (const other of p.subtitles.items) {
       if (other.clip !== it.clip || other.id === it.id) continue;
       other.start = round(other.start + d);

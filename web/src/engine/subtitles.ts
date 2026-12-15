@@ -515,7 +515,7 @@ export class SubtitleLayer {
         } as Partial<CSSStyleDeclaration>);
       // libass draws the shadow as a hard copy of the outlined text, moved down.
       // (a filter, not text-shadow: the outline must cast it too).
-      if (s.shadow === true) block.style.filter = `drop-shadow(0 ${Math.max(1, Math.round(s.fontSize * STATIC_SHADOW))}px 0 ${rgba("#000000", STATIC_SHADOW_OPACITY)})`;
+      if (s.shadow === true) block.style.filter = `drop-shadow(0 ${Math.max(1, Math.round(s.fontSize * STATIC_SHADOW))}px 0 ${rgba(s.shadowColor ?? "#000000", STATIC_SHADOW_OPACITY)})`;
     }
     block.appendChild(span);
     return block;

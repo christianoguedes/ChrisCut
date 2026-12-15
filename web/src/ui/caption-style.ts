@@ -12,15 +12,31 @@
  * show (font, size, text color and the colors it declares); its movement and
  * lines are changed by asking the assistant (the 💬 icon).
  */
-import { CAPTION_ANIMATIONS, CAPTION_PARAM_LABEL, type CaptionParam } from "../../../src/core/captions.js";
+import { CAPTION_ANIMATIONS, CAPTION_PARAM_LABEL, defaultCaptionStyle, MAX_CAPTION_STYLES, WORDS_AUTO, type CaptionParam, type CaptionPreset } from "../../../src/core/captions.js";
 import { CAPTION_LOOKS, captionLookStyle, currentCaptionLook, type CaptionLook } from "../../../src/core/caption-looks.js";
 import type { SubtitleStyle } from "../../../src/schema/project.js";
-import { fontInput } from "../system-fonts.js";
-import { applyMyCaptionStyle, hasMyCaptionStyle, saveMyCaptionStyle } from "../caption-defaults.js";
+import { fontInput, fontPicker } from "../system-fonts.js";
+import {
+  addCaptionStyle,
+  applyCaptionLook,
+  applyMyCaptionStyle,
+  captionPresetFields,
+  defaultCaptionStyleId,
+  deleteCaptionStyle,
+  hasMyCaptionStyle,
+  makeDefaultCaptionStyle,
+  matchingCaptionStyle,
+  onCaptionDefaults,
+  renameCaptionStyle,
+  saveMyCaptionStyle,
+  savedCaptionStyles,
+} from "../caption-defaults.js";
+import { openMenu } from "./menu.js";
+import "../styles/caption-style.css";
 import { customCaptionState } from "../engine/subtitles.js";
 import { askAssistant } from "./chat.js";
 import { h } from "./dom.js";
-import { iconButton } from "./icons.js";
+import { iconButton, inlineIcon } from "./icons.js";
 import { scrubInput, stateBadge } from "./inspector.js";
 import { t } from "../../../src/i18n/index.js";
 
@@ -334,7 +350,7 @@ export function customStateMark(): HTMLElement | null {
 /** "a gente edita" written as an animation shows it, with the spoken word in the middle. */
 function animationSample(id: SubtitleStyle["animation"], st: SubtitleStyle): HTMLElement {
   const words = st.lines === "word" ? [t("captionBar.sampleWord")] : t("captionBar.sample").split(" ");
-  const spans = words.map((w) => h("i", {}, w));
+  const spans = words.map((w, i) => h("i", { style: `--i:${i}` }, w));
   const said = spans[Math.min(1, spans.length - 1)];
   const hl = st.highlightColor ?? "#FC831E";
   if (id === "palavra" || id === "cor") said.style.color = hl;
@@ -360,6 +376,12 @@ function animationSample(id: SubtitleStyle["animation"], st: SubtitleStyle): HTM
   }
   const box = h("span", { class: "cs-anim-txt" }, ...spans);
   Object.assign(box.style, { fontFamily: `"${st.fontFamily}", sans-serif`, fontWeight: st.bold ? "800" : "500", color: st.color, textTransform: st.uppercase ? "uppercase" : "none" });
+  // What the hover animation of the panel's cards (caption-style.css) moves between.
+  box.style.setProperty("--base", st.color);
+  box.style.setProperty("--hl", hl);
+  box.style.setProperty("--bx", st.boxColor ?? "#3B82F6");
+  box.style.setProperty("--dim", String(st.dimOpacity ?? 0.45));
+  box.dataset.play = id;
   return box;
 }
 
@@ -367,7 +389,7 @@ function animationSample(id: SubtitleStyle["animation"], st: SubtitleStyle): HTM
  * The animations as cards, each showing how it moves the spoken word; the
  * project's ✦ animation made by the AI, and "+ ask the AI" for a new one.
  */
-export function captionAnimationCards(st: SubtitleStyle, change: Change, done?: () => void): HTMLElement {
+export function captionAnimationCards(st: SubtitleStyle, change: Change, o: { hover?: (id: SubtitleStyle["animation"] | null) => void } = {}): HTMLElement {
   const card = (a: { id: SubtitleStyle["animation"]; label: string; hint: string }) =>
     h(
       "button",
@@ -376,9 +398,12 @@ export function captionAnimationCards(st: SubtitleStyle, change: Change, done?: 
         class: `cs-anim-card${st.animation === a.id ? " on" : ""}${a.id === "custom" ? " ai" : ""}`,
         "data-anim": a.id,
         "data-tip": a.hint,
+        "aria-pressed": st.animation === a.id ? "true" : "false",
+        // Hovering plays the animation (in the card, and on the preview through `o.hover`); nothing changes in the project.
+        onmouseenter: o.hover ? () => o.hover?.(a.id) : undefined,
+        onmouseleave: o.hover ? () => o.hover?.(null) : undefined,
         onclick: () => {
           if (st.animation !== a.id) change({ animation: a.id });
-          done?.();
         },
       },
       h("span", { class: "cs-anim-name" }, a.label),
@@ -391,13 +416,10 @@ export function captionAnimationCards(st: SubtitleStyle, change: Change, done?: 
       class: "cs-anim-card ask",
       "data-anim": "ask",
       "data-tip": t("captionCustom.askNew"),
-      onclick: () => {
-        done?.();
-        askNewCaptionAnimation();
-      },
+      onclick: () => askNewCaptionAnimation(),
     },
-    h("span", { class: "cs-anim-name" }, "✦"),
-    h("span", { class: "cs-anim-txt" }, `＋ ${t("captionCustom.askNew")}`),
+    inlineIcon("plus", 16),
+    h("span", { class: "cs-anim-name" }, t("captionCustom.askNew")),
   );
   return h("div", { class: "cs-anim-cards", role: "listbox" }, ...captionAnimationChoices(st).map(card), ask);
 }
@@ -408,7 +430,7 @@ export function captionLineCards(st: SubtitleStyle, change: Change): HTMLElement
   const modes = [
     { id: "one", label: t("captionBar.oneLine"), tip: t("captionStyle.lineOne"), lines: [words.join(" ")] },
     { id: "two", label: t("captionBar.twoLines"), tip: t("captionStyle.lineTwo"), lines: [words.slice(0, 2).join(" "), words.slice(2).join(" ") || words.join(" ")] },
-    { id: "word", label: t("captionBar.word"), tip: t("captionStyle.lineWord"), lines: [words[Math.min(1, words.length - 1)]] },
+    { id: "word", label: t("captionStyle.wordByWord"), tip: t("captionStyle.lineWord"), lines: [words[Math.min(1, words.length - 1)]] },
   ] as const;
   return h(
     "div",
@@ -416,36 +438,469 @@ export function captionLineCards(st: SubtitleStyle, change: Change): HTMLElement
     ...modes.map((m) =>
       h(
         "button",
-        { type: "button", class: `cs-line-card${st.lines === m.id ? " on" : ""}`, "data-lines": m.id, "data-tip": m.tip, onclick: () => change({ lines: m.id }) },
+        { type: "button", class: `cs-line-card${st.lines === m.id ? " on" : ""}`, "data-lines": m.id, "data-tip": m.tip, "aria-pressed": st.lines === m.id ? "true" : "false", onclick: () => change({ lines: m.id }) },
         h("span", { class: `cs-phone${m.id === "word" ? " big" : ""}` }, ...m.lines.map((l) => h("span", {}, l))),
-        h("span", { class: "cs-anim-name" }, m.label),
+        h("span", { class: "cs-anim-name" }, m.label, st.lines === m.id ? inlineIcon("check", 14) : null),
       ),
     ),
   );
 }
 
-/** The text panel: weight, italic and capitals, color, outline (color and px), shadow, letter spacing, box. */
-export function captionTextPanel(st: SubtitleStyle, change: Change, spacing: HTMLElement): HTMLElement {
-  const weight = h(
-    "span",
-    { class: "seg cs-weight" },
-    h("button", { type: "button", class: `sm${!st.bold ? " on" : ""}`, "data-weight": "regular", onclick: () => change({ bold: false }) }, t("captionBar.regular")),
-    h("button", { type: "button", class: `sm${st.bold ? " on" : ""}`, "data-weight": "bold", style: { fontWeight: "800" }, onclick: () => change({ bold: true }) }, t("captionBar.extraBold")),
+/** The weight: Regular or Extra bold (`bold`), a segmented control. */
+function captionWeightControl(st: SubtitleStyle, change: Change): HTMLElement {
+  const btn = (bold: boolean) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: `sm${st.bold === bold ? " on" : ""}`,
+        "data-weight": bold ? "bold" : "regular",
+        "aria-pressed": st.bold === bold ? "true" : "false",
+        style: bold ? { fontWeight: "800" } : undefined,
+        onclick: () => st.bold === bold || change({ bold }),
+      },
+      bold ? t("captionBar.extraBold") : t("captionBar.regular"),
+    );
+  return h("span", { class: "seg cs-weight", role: "group", "data-act": "cap-weight", "aria-label": t("captionStyle.weight") }, btn(false), btn(true));
+}
+
+// ---------------------------------------------------------------------------
+// The caption style panel of the Text workspace (docs/TEXT-JOURNEY.md S3):
+// MY STYLES, LINES, ANIMATION, TEXT. Mounted by the Captions step (S3) and by
+// the editor's "Style and animation" (E2).
+
+/** What the panel needs from the screen that mounts it. */
+export interface CaptionPanelOptions {
+  /** The project's frame (sizes of saved looks are relative to it). */
+  frame: { width: number; height: number };
+  /** Errors and short confirmations. */
+  message: (msg: string) => void;
+  /** Hovering an animation card: play it on the preview (`null` when the pointer leaves). Never changes the project. */
+  previewAnimation?: (id: SubtitleStyle["animation"] | null) => void;
+  /** Hovering a font of the font menu: show it on the preview (`null` when the pointer leaves). */
+  previewFont?: (family: string | null) => void;
+  /** Live feedback while a value is dragged (e.g. `store.transient`); the value is committed with `change` on release. */
+  live?: (patch: Partial<SubtitleStyle>) => void;
+  /** The caption's own text, written in each font of the font menu. */
+  sample?: () => string;
+  /** The style now (the panel redraws itself after the saved styles change). Default: the `st` it was built with. */
+  style?: () => SubtitleStyle;
+}
+
+/** What the panel keeps while it is drawn again (a name being typed, the last outline and box). */
+const panelState: { naming: boolean; renaming: string | null; outlineWidth?: number; backgroundColor?: string } = { naming: false, renaming: null };
+
+const COLOR_NAMES = ["white", "black", "gray", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "brown"] as const;
+
+/** A short name for a color ("white", "yellow"…), in the interface's language. */
+export function colorName(hex: string): string {
+  const n = parseInt(hex.replace("#", "").slice(0, 6), 16);
+  if (!Number.isFinite(n)) return hex;
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  let hue = 0;
+  if (d) hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hue = (hue * 60 + 360) % 360;
+  let name: (typeof COLOR_NAMES)[number];
+  if (l > 0.92) name = "white";
+  else if (l < 0.16) name = "black";
+  else if (sat < 0.15) name = "gray";
+  else if ((hue < 15 || hue >= 345) && l >= 0.3) name = "red";
+  else if (hue < 45) name = l < 0.35 ? "brown" : "orange";
+  else if (hue < 70) name = "yellow";
+  else if (hue < 165) name = "green";
+  else if (hue < 200) name = "cyan";
+  else if (hue < 255) name = "blue";
+  else if (hue < 290) name = "purple";
+  else if (hue < 345) name = "pink";
+  else name = "brown";
+  return t(`captionStyle.c_${name}`);
+}
+
+/** A swatch with the color's name that opens the color picker (commits on change). */
+function swatchField(value: string, set: (v: string) => void, tip: string, act?: string): HTMLElement {
+  const input = h("input", { type: "color", value: value.toLowerCase(), class: "csp-color-in", "aria-label": tip });
+  const sw = h("span", { class: "csp-sw", style: { background: value } });
+  const name = h("span", { class: "csp-cname" }, colorName(value));
+  input.addEventListener("input", () => {
+    sw.style.background = input.value;
+    name.textContent = colorName(input.value);
+  });
+  input.addEventListener("change", () => set(input.value.toUpperCase()));
+  return h("label", { class: "csp-box csp-swatch", "data-tip": tip, ...(act ? { "data-act": act } : {}) }, input, sw, name);
+}
+
+/** An on/off switch with its name; `options` show on the same row while it is on. */
+function switchRow(act: string, label: string, on: boolean, toggle: () => void, options: (HTMLElement | null)[] = [], o: { disabled?: boolean; tip?: string } = {}): HTMLElement {
+  const sw = h(
+    "button",
+    {
+      type: "button",
+      role: "switch",
+      class: `csp-switch${on ? " on" : ""}`,
+      "aria-checked": on ? "true" : "false",
+      "aria-label": label,
+      "data-act": act,
+      disabled: !!o.disabled,
+      ...(o.tip ? { "data-tip": o.tip } : {}),
+      onclick: toggle,
+    },
+    h("span", { class: "csp-knob" }),
   );
-  const row = (label: string, ...els: (HTMLElement | null)[]) => h("div", { class: "cs-prow" }, h("span", {}, label), h("span", { class: "cs-row" }, ...els));
+  return h("div", { class: `csp-swrow${on ? " on" : ""}`, "data-switch": act }, sw, h("span", { class: "csp-swname" }, label), ...(on ? options : []));
+}
+
+/** The muted line of a style card: its lines and its animation ("2 lines · Highlight"). */
+function styleMeta(st: Partial<SubtitleStyle>, custom?: CaptionPreset["custom"]): string {
+  const lines = st.lines === "two" ? t("captionBar.twoLines") : st.lines === "word" ? t("captionStyle.wordByWord") : t("captionBar.oneLine");
+  const anim =
+    st.animation === "custom" && custom
+      ? t("captionCustom.label", { name: custom.name })
+      : st.animation === "none"
+        ? t("captionStyle.noAnimation")
+        : (CAPTION_ANIMATIONS.find((a) => a.id === st.animation)?.label ?? "");
+  return `${lines} · ${anim}`;
+}
+
+/** The mini caption of a style card: the sample written in the look, on a dark tile. */
+function styleTile(st: SubtitleStyle): HTMLElement {
+  const txt = animationSample(st.animation, st);
+  const box = !!st.backgroundColor;
+  Object.assign(txt.style, {
+    ...(st.outlineWidth > 0 && !box ? { webkitTextStroke: `${st.outlineWidth > 5 ? 2 : 1}px ${st.outlineColor}`, paintOrder: "stroke fill" } : {}),
+    textShadow: !box && (st.shadow ?? st.animation !== "none") ? `0 1px 3px ${st.shadowColor ?? "#000000"}` : "none",
+    ...(box ? { background: st.backgroundColor, padding: "1px 5px", borderRadius: "3px" } : {}),
+  } as Partial<CSSStyleDeclaration>);
+  if (box) txt.style.backgroundColor = `color-mix(in srgb, ${st.backgroundColor} ${Math.round(st.backgroundOpacity * 100)}%, transparent)`;
+  return h("span", { class: "csp-tile" }, txt);
+}
+
+/**
+ * The caption style panel (S3.1 to S3.4): saved styles (with a Custom card
+ * when the look in use matches none), lines and words per line, animation
+ * cards (hovering plays one), and the text: font menu, size, spacing, colors
+ * and four switches. `change` gets only the fields that change (one undo step each).
+ */
+export function captionStylePanel(st: SubtitleStyle, change: Change, o: CaptionPanelOptions): HTMLElement {
+  const root = h("div", { class: "csp", "data-panel": "caption-style" });
+  const draw = () => {
+    const cur = o.style?.() ?? st;
+    root.replaceChildren(stylesSection(cur, change, o, draw), linesSection(cur, change), animationSection(cur, change, o), textSection(cur, change, o));
+  };
+  draw();
+  // Saved styles changed (saved, renamed, deleted, default): drawn again while on screen.
+  let seen = false;
+  const off = onCaptionDefaults(() => {
+    if (root.isConnected) {
+      seen = true;
+      draw();
+    } else if (seen) off();
+  });
+  return root;
+}
+
+function head(title: string, ...right: (HTMLElement | null)[]): HTMLElement {
+  return h("div", { class: "csp-head" }, h("h2", { class: "csp-h" }, title), ...(right.length ? [h("div", { class: "csp-acts" }, ...right)] : []));
+}
+
+/** An outline button with an icon and a word. */
+function actButton(icon: string, label: string, act: string, onclick: (e: MouseEvent) => void, o: { tip?: string; disabled?: boolean } = {}): HTMLButtonElement {
+  return h("button", { type: "button", class: "csp-btn", "data-act": act, "data-tip": o.tip, disabled: !!o.disabled, onclick }, inlineIcon(icon, 15), h("span", {}, label));
+}
+
+/** S3.1 MY STYLES. */
+function stylesSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions, redraw: () => void): HTMLElement {
+  const { width, height } = o.frame;
+  const styles = savedCaptionStyles();
+  const applied = matchingCaptionStyle(st, width, height);
+  const def = defaultCaptionStyleId();
+  const fail = (e: unknown) => o.message((e as Error).message);
+  const nameField = (value: string, done: (name: string | null) => void) => {
+    const input = h("input", { type: "text", class: "csp-name-in", value, placeholder: t("captionStyle.styleName"), "aria-label": t("captionStyle.styleName"), maxlength: 60 });
+    let over = false;
+    const finish = (name: string | null) => {
+      if (over) return;
+      over = true;
+      done(name);
+    };
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") finish(input.value.trim() || null);
+      else if (e.key === "Escape") finish(null);
+    });
+    input.addEventListener("blur", () => finish(input.value.trim() || null));
+    setTimeout(() => (input.focus(), input.select()));
+    return input;
+  };
+
+  const card = (id: string, name: string, look: SubtitleStyle, meta: string, on: boolean, isDefault: boolean, onclick?: () => void) => {
+    const renaming = panelState.renaming === id;
+    return h(
+      renaming ? "div" : "button",
+      {
+        ...(renaming ? {} : { type: "button" }),
+        class: `csp-style${on ? " on" : ""}${id === "custom" ? " custom" : ""}`,
+        "data-act": "cap-preset",
+        "data-id": id,
+        "aria-pressed": on ? "true" : "false",
+        "data-tip": id === "custom" ? t("captionStyle.customTip") : name,
+        onclick: renaming ? undefined : onclick,
+      },
+      styleTile(look),
+      h(
+        "span",
+        { class: "csp-sname" },
+        renaming
+          ? nameField(name, (v) => {
+              panelState.renaming = null;
+              if (v && v !== name) void renameCaptionStyle(id, v).catch(fail);
+              else redraw();
+            })
+          : h("span", { class: "csp-sname-t" }, name),
+        isDefault ? h("span", { class: "csp-badge" }, inlineIcon("star", 11), t("captionStyle.defaultBadge")) : null,
+      ),
+      h("span", { class: "csp-meta" }, meta),
+    );
+  };
+  const lookOf = (p: CaptionPreset): SubtitleStyle => ({ ...st, ...(captionPresetFields(p, width, height) as Partial<SubtitleStyle>), custom: p.custom ? { name: p.custom.name, path: "", colors: p.custom.colors } : st.custom }) as SubtitleStyle;
+
+  const cards: HTMLElement[] = [];
+  // The look in use matches no saved style: it is "Custom", first and applied (D2).
+  if (!applied) cards.push(card("custom", t("captionStyle.custom"), st, styleMeta(st, st.custom ? { name: st.custom.name, code: "" } : undefined), true, false));
+  for (const s of styles) {
+    cards.push(
+      card(s.id, s.name, lookOf(s.style), styleMeta(captionPresetFields(s.style, width, height) as Partial<SubtitleStyle>, s.style.custom), s.id === applied, s.id === def, () => {
+        if (s.id === applied) return;
+        void applyCaptionLook(s.style, width, height, change).catch(fail);
+      }),
+    );
+  }
+  if (panelState.naming)
+    cards.push(
+      h(
+        "div",
+        { class: "csp-style naming" },
+        styleTile(st),
+        h(
+          "span",
+          { class: "csp-sname" },
+          nameField("", (v) => {
+            panelState.naming = false;
+            if (v) void addCaptionStyle(v, st, width, height).catch(fail);
+            else redraw();
+          }),
+        ),
+        h("span", { class: "csp-meta" }, styleMeta(st, st.custom ? { name: st.custom.name, code: "" } : undefined)),
+      ),
+    );
+
+  const full = styles.length >= MAX_CAPTION_STYLES;
+  const save = actButton("plus", t("captionStyle.save"), "cap-save", () => ((panelState.naming = true), redraw()), {
+    tip: full ? t("captionStyle.tooMany", { n: MAX_CAPTION_STYLES }) : t("captionStyle.saveTip"),
+    disabled: full || panelState.naming,
+  });
+  const makeDef = actButton("star", t("captionStyle.makeDefault"), "cap-default", () => applied && void makeDefaultCaptionStyle(applied).catch(fail), {
+    tip: applied ? t("captionStyle.makeDefaultTip") : t("captionStyle.saveFirstTip"),
+    disabled: !applied || applied === def,
+  });
+  const manage = actButton(
+    "pencil",
+    t("captionStyle.manage"),
+    "cap-manage",
+    (e) => {
+      if (!applied) return;
+      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const s = styles.find((x) => x.id === applied)!;
+      openMenu(r.left, r.bottom + 4, [
+        { label: t("captionStyle.rename"), icon: "pencil", run: () => ((panelState.renaming = applied), redraw()) },
+        {
+          label: styles.length > 1 ? t("captionStyle.delete") : t("captionStyle.lastStyleTip"),
+          icon: "trash",
+          danger: true,
+          disabled: styles.length <= 1,
+          run: () => {
+            if (confirm(t("captionStyle.deleteConfirm", { name: s.name }))) void deleteCaptionStyle(applied).catch(fail);
+          },
+        },
+      ]);
+    },
+    { tip: applied ? t("captionStyle.manage") : t("captionStyle.saveFirstTip"), disabled: !applied },
+  );
+  return h("section", { class: "csp-sec", "data-sec": "styles" }, head(t("captionStyle.myStyles"), save, makeDef, manage), h("div", { class: "csp-styles" }, ...cards));
+}
+
+/** S3.2 LINES: the three cards and "Words per line" (Automatic = `WORDS_AUTO`). */
+function linesSection(st: SubtitleStyle, change: Change): HTMLElement {
+  const values = ["auto", 2, 3, 4, 5] as const;
+  const words =
+    st.lines === "word"
+      ? null
+      : h(
+          "span",
+          { class: "csp-words" },
+          h("span", {}, t("captionStyle.wordsPerLineHead")),
+          h(
+            "span",
+            { class: "csp-seg", role: "group", "data-act": "cap-words", "aria-label": t("captionStyle.wordsPerLineHead") },
+            ...values.map((v) => {
+              const n = v === "auto" ? WORDS_AUTO : v;
+              const on = st.wordsPerGroup === n;
+              return h(
+                "button",
+                {
+                  type: "button",
+                  class: on ? "on" : "",
+                  "data-words": String(v),
+                  "aria-pressed": on ? "true" : "false",
+                  "data-tip": v === "auto" ? t("captionStyle.wordsAutoTip") : t("captionStyle.wordsMaxTip", { n: v }),
+                  onclick: () => on || change({ wordsPerGroup: n }),
+                },
+                v === "auto" ? t("captionStyle.wordsAuto") : String(v),
+              );
+            }),
+          ),
+        );
+  return h("section", { class: "csp-sec", "data-sec": "lines" }, head(t("captionStyle.linesHead"), words), captionLineCards(st, change));
+}
+
+/** S3.3 ANIMATION: one card per animation (hover plays it), the project's AI one, and "Ask the AI". */
+function animationSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions): HTMLElement {
+  const custom = isCustomCaption(st);
+  const extra = custom ? customColorControls(st, change) : [];
   return h(
+    "section",
+    { class: "csp-sec", "data-sec": "animation" },
+    head(t("captionStyle.animation"), ...(custom ? [customStateMark(), askCaptionAdjustButton(st)] : [])),
+    captionAnimationCards(st, change, { hover: o.previewAnimation }),
+    extra.length ? h("div", { class: "cs-params csp-params" }, ...extra) : null,
+  );
+}
+
+/** S3.4 TEXT: the font menu and the weight on the left; size, spacing, colors and the four switches on the right. */
+function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions): HTMLElement {
+  const { width, height } = o.frame;
+  const field = (label: string, el: HTMLElement, cls = "") => h("div", { class: `csp-field${cls ? ` ${cls}` : ""}` }, h("span", { class: "csp-flabel" }, label), el);
+  const scrub = (value: number, patch: (v: number) => Partial<SubtitleStyle>, opts: { min: number; max: number; step?: number; digits?: number; tip: string; cls: string }) =>
+    pxScrub(value, (v) => change(patch(v)), { ...opts, live: o.live ? (v) => o.live?.(patch(v)) : undefined });
+
+  // Font: a select-like field written in its own font; the app's font menu under it.
+  const fontBtn = h(
+    "button",
+    { type: "button", class: "csp-box csp-font", "data-act": "cap-font", "aria-haspopup": "listbox", "aria-expanded": "false", "data-tip": t("captionStyle.font") },
+    h("span", { class: "csp-font-name", style: { fontFamily: `"${st.fontFamily}", sans-serif` } }, st.fontFamily),
+    inlineIcon("chevronDown", 14),
+  );
+  // The menu opens right under the font field (over the weight under it).
+  const fontAt = h("div", { style: { position: "relative" } }, field(t("captionStyle.font"), fontBtn));
+  const fontCol = h("div", { class: "csp-fontcol" }, fontAt, field(t("captionStyle.weight"), captionWeightControl(st, change)));
+  let menu: HTMLElement | null = null;
+  const closeFont = () => {
+    menu?.remove();
+    menu = null;
+    fontBtn.setAttribute("aria-expanded", "false");
+    fontBtn.classList.remove("open");
+    document.removeEventListener("mousedown", away, true);
+    document.removeEventListener("keydown", esc, true);
+  };
+  const away = (e: MouseEvent) => {
+    if (!fontCol.contains(e.target as Node)) closeFont();
+  };
+  const esc = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    o.previewFont?.(null);
+    closeFont();
+  };
+  fontBtn.addEventListener("click", () => {
+    if (menu) return closeFont();
+    menu = h(
+      "div",
+      { class: "csp-fontpop" },
+      fontPicker(
+        st.fontFamily,
+        (f) => {
+          closeFont();
+          o.previewFont?.(null);
+          if (f !== st.fontFamily) change({ fontFamily: f });
+        },
+        { search: t("captionBar.fontSearch"), recent: t("captionBar.fontRecent"), system: t("captionBar.fontSystem"), bundled: t("captionBar.fontBundled") },
+        { sample: o.sample?.() || t("captionBar.sample"), preview: o.previewFont },
+      ),
+    );
+    fontAt.append(menu);
+    fontBtn.setAttribute("aria-expanded", "true");
+    fontBtn.classList.add("open");
+    document.addEventListener("mousedown", away, true);
+    document.addEventListener("keydown", esc, true);
+  });
+
+  const hlKey = st.animation === "caixa" ? "boxColor" : "highlightColor";
+  const fields = h(
     "div",
-    { class: "cs-text-panel" },
-    h("div", { class: "cs-ph" }, t("captionStyle.text")),
-    weight,
-    (() => {
-      const toggles = captionTextToggles(st, change);
-      toggles.querySelector('[data-toggle="bold"]')?.remove();
-      return toggles;
-    })(),
-    row(t("captionStyle.color"), colorWell(st.color, (v) => change({ color: v }), t("captionStyle.color"))),
-    row(t("captionStyle.outline"), colorWell(st.outlineColor, (v) => change({ outlineColor: v }), t("captionStyle.outline")), outlineScrub(st, change)),
-    row(t("captionBar.spacing"), spacing),
-    row(t("captionBar.box"), captionBoxControls(st, change)),
+    { class: "csp-fields" },
+    field(t("captionStyle.size"), scrub(st.fontSize, (v) => ({ fontSize: Math.max(8, Math.round(v)) }), { min: 8, max: 600, tip: t("captionStyle.sizeTip"), cls: "cs-size" })),
+    field(t("captionStyle.spacing"), scrub(st.letterSpacing ?? -0.5, (v) => ({ letterSpacing: Math.round(v * 10) / 10 }), { min: -20, max: 100, step: 0.5, digits: 1, tip: t("captionStyle.letterSpacingTip"), cls: "cs-spacing" })),
+    field(t("captionStyle.colorShort"), swatchField(st.color, (v) => change({ color: v }), t("captionStyle.color"), "cap-color"), "wide"),
+    field(t("captionStyle.highlight"), swatchField(st[hlKey], (v) => change({ [hlKey]: v }), t("captionStyle.highlightTip"), "cap-highlight"), "wide"),
+  );
+
+  // Outline: on = a width; off stores 0 and remembers the width to restore it.
+  const outlineOn = st.outlineWidth > 0;
+  const outline = switchRow(
+    "cap-outline",
+    t("captionStyle.outline"),
+    outlineOn,
+    () => {
+      if (outlineOn) {
+        panelState.outlineWidth = st.outlineWidth;
+        change({ outlineWidth: 0 });
+      } else change({ outlineWidth: panelState.outlineWidth ?? (defaultCaptionStyle(width, height).outlineWidth as number) });
+    },
+    [
+      swatchField(st.outlineColor, (v) => change({ outlineColor: v }), t("captionStyle.outlineColorTip")),
+      scrub(st.outlineWidth, (v) => ({ outlineWidth: Math.max(0.5, Math.round(v * 10) / 10) }), { min: 0.5, max: 40, step: 0.5, digits: 1, tip: t("captionStyle.outlineWidthTip"), cls: "cs-outline-w" }),
+    ],
+  );
+  // Shadow: on/off and its color (a box draws no shadow).
+  const box = !!st.backgroundColor;
+  const shadowOn = !box && (st.shadow ?? st.animation !== "none");
+  const shadow = switchRow("cap-shadow", t("captionStyle.shadowSwitch"), shadowOn, () => change({ shadow: !shadowOn }), [swatchField(st.shadowColor ?? "#000000", (v) => change({ shadowColor: v }), t("captionStyle.shadowColorTip"))], {
+    disabled: box,
+    tip: box ? t("captionStyle.shadowBoxTip") : t("captionStyle.shadow"),
+  });
+  // Background box: on = a color; off removes it and remembers the color.
+  const opacity = h("input", { type: "range", min: "0", max: "100", step: "5", value: String(Math.round(st.backgroundOpacity * 100)), class: "csp-range", "aria-label": t("captionStyle.opacity") });
+  const pct = h("span", { class: "csp-pct" }, `${Math.round(st.backgroundOpacity * 100)}%`);
+  opacity.addEventListener("input", () => {
+    pct.textContent = `${opacity.value}%`;
+    o.live?.({ backgroundOpacity: Number(opacity.value) / 100 });
+  });
+  opacity.addEventListener("change", () => change({ backgroundOpacity: Number(opacity.value) / 100 }));
+  const boxRow = switchRow(
+    "cap-box",
+    t("captionStyle.boxSwitch"),
+    box,
+    () => {
+      if (box) {
+        panelState.backgroundColor = st.backgroundColor;
+        change({ backgroundColor: undefined });
+      } else change({ backgroundColor: panelState.backgroundColor ?? "#000000" });
+    },
+    [swatchField(st.backgroundColor ?? "#000000", (v) => change({ backgroundColor: v }), t("captionStyle.boxColorTip")), h("span", { class: "csp-opacity" }, t("captionStyle.opacity"), opacity, pct)],
+  );
+  const upper = switchRow("cap-upper", t("captionStyle.upperSwitch"), st.uppercase, () => change({ uppercase: !st.uppercase }));
+
+  return h(
+    "section",
+    { class: "csp-sec", "data-sec": "text" },
+    head(t("captionStyle.text")),
+    h("div", { class: "csp-text" }, fontCol, h("div", { class: "csp-right" }, fields, outline, shadow, boxRow, upper)),
   );
 }
