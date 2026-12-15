@@ -42,7 +42,7 @@ interface SourcesHook {
   screen: string | null;
   go(screen: string, params?: Record<string, unknown>): void;
   onEvent(ev: ServerEvent): void;
-  journey: { mode: string | null; sources: { assetId: string; picks?: { from: number; to: number }[] }[] | null };
+  journey: { sources: { assetId: string; picks?: { from: number; to: number }[] }[] | null };
 }
 declare global {
   interface Window {

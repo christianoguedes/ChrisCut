@@ -18,7 +18,7 @@ import { folderName } from "../src/core/folder-names.js";
 import { CACHE_DIR } from "../src/core/proxy.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { t } from "../src/i18n/index.js";
-import type { Project } from "../src/schema/project.js";
+import { frameSize, type Project } from "../src/schema/project.js";
 import type { AgentQuery } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
@@ -275,6 +275,63 @@ describe("S3 Captions: what and how", () => {
     expect((await project()).subtitles.items).toEqual([]);
     await undo();
     await expect.poll(async () => JSON.stringify((await project()).subtitles.style)).toBe(JSON.stringify(before.subtitles.style));
+    expect(errors).toEqual([]);
+  });
+
+  it("the caption on screen is framed with its handles at once, with no click; alignment keeps the box in place; Height and ↑/↓ move it by 1% of the frame (one undo each)", async () => {
+    // At 0 s no caption shows (the first word starts at 0.3 s): the step moves to one and frames its draft.
+    await page.evaluate(() => window.chrisCut.store.select(null));
+    await page.evaluate(() => window.chrisCut.seek(0));
+    await openCaptions();
+    await expect.poll(() => page.locator(".sub-box").isVisible()).toBe(true);
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { selection: unknown }).selection)).toBeNull();
+    expect((await project()).subtitles.items).toEqual([]);
+
+    const before = await project();
+    const st = before.subtitles.style;
+    const { width, height } = frameSize(before);
+    expect(st.align).toBe("center");
+    if (shotDir) {
+      await page.locator(".s3 .csp-place").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(shotDir, "s3-captions-place.png") });
+    }
+    expect(await page.locator(".s3 [data-act=cap-align]").evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.align, e.getAttribute("aria-checked")]))).toEqual([
+      ["left", "false"],
+      ["center", "true"],
+      ["right", "false"],
+    ]);
+    // Left: the anchor goes to the box's left edge, so the lines do not jump.
+    const maxW = st.maxWidth ?? width * 0.85;
+    const cx = st.x ?? width / 2;
+    await page.locator(".s3 [data-act=cap-align][data-align=left]").click();
+    await expect.poll(async () => (await project()).subtitles.style.align).toBe("left");
+    expect((await project()).subtitles.style.x).toBe(Math.round(cx - maxW / 2));
+    await expect.poll(() => page.locator(".s3 [data-act=cap-align][data-align=left]").getAttribute("aria-checked")).toBe("true");
+    await undo();
+    await expect.poll(async () => JSON.stringify((await project()).subtitles.style)).toBe(JSON.stringify(st));
+
+    // Height: the baseline as a % of the frame from the bottom; ↑ raises it by 1%, ↓ lowers it.
+    const pct = (y: number) => Math.round(((height - y) / height) * 1000) / 10;
+    const yOf = (p: number) => Math.round(height - (p / 100) * height);
+    const y0 = st.y ?? height * 0.8;
+    await expect.poll(() => page.locator(".s3 .cs-height .sc-in").first().inputValue()).toBe(String(pct(y0)));
+    await page.locator(".s3 [data-act=cap-up]").click();
+    await expect.poll(async () => (await project()).subtitles.style.y).toBe(yOf(pct(y0) + 1));
+    const y1 = (await project()).subtitles.style.y!;
+    await expect.poll(() => page.locator(".s3 .cs-height .sc-in").first().inputValue()).toBe(String(pct(y1)));
+    await page.locator(".s3 [data-act=cap-down]").click();
+    await expect.poll(async () => (await project()).subtitles.style.y).toBe(yOf(pct(y1) - 1));
+    // A number typed in the field puts the captions there.
+    const field = page.locator(".s3 .cs-height .sc-in").first();
+    await field.fill("50");
+    await field.press("Enter");
+    await expect.poll(async () => (await project()).subtitles.style.y).toBe(yOf(50));
+    await undo();
+    await undo();
+    await undo();
+    await expect.poll(async () => JSON.stringify((await project()).subtitles.style)).toBe(JSON.stringify(st));
+    expect((await project()).subtitles.items).toEqual([]);
+    await lastLookIsTheDefault();
     expect(errors).toEqual([]);
   });
 

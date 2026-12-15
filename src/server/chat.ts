@@ -934,7 +934,7 @@ const TEXT_SCREENS: Record<TextScreenId, string> = {
   finding: "step 2, Finding cuts: the AI is reading the transcript for cuts",
   review: "step 2, Review of the cuts: struck-through passages leave the video only when the person presses the next button; they keep or cut each one",
   captions: "step 4, Captions: what to caption (everything, key words or nothing) and the caption style",
-  editor: "step 3, Text: the text of the edit (cut, move, restore and fix words); its captions tab is step 5, Review: the captions' lines before the edit goes to the timeline",
+  editor: "Editor (step 3, Text): the text of the edit (cut, move, restore and fix words); its captions tab is step 5, Review: the captions' lines before the edit goes to the timeline",
 };
 
 /** The screen the person is talking from: on the Text screen, "this text", "here" and "the captions" refer to the script and its captions. */

@@ -82,6 +82,19 @@
 .csp-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
 .csp-weight .seg { display: inline-flex; min-height: 36px; }
 .csp-weight .seg button { min-height: 36px; padding: 0 12px; font-size: 12px; }
+/* Alignment (three icons) and height (a % field with up and down arrows). */
+.csp-place { grid-template-columns: auto minmax(0, 1fr); }
+.csp-align { display: inline-flex; min-height: 36px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); overflow: hidden; }
+.csp-align-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.csp-align-btn + .csp-align-btn { border-left: 1px solid var(--line); }
+.csp-align-btn:hover { color: var(--text); }
+.csp-align-btn.on { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.csp-align-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.csp-height { display: flex; align-items: stretch; gap: 6px; }
+.csp-height .sc { flex: 1; }
+.csp-nudges { display: flex; flex-direction: column; gap: 2px; }
+.csp-nudge { display: inline-flex; align-items: center; justify-content: center; width: 28px; flex: 1; padding: 0; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); cursor: pointer; }
+.csp-nudge:hover { color: var(--text); border-color: #47505c; }
 .csp-effects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
 .csp-box { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; box-sizing: border-box; }
 /* A value dragged sideways (scrubInput) drawn as a field: "64 px". */

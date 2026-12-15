@@ -148,6 +148,9 @@ const PATHS: Record<string, string> = {
   balance: `<path d="M12 4.5v14.5M8 19h8M5.5 7.5h13"/><path d="M5.5 7.5 3 13h5ZM18.5 7.5 16 13h5Z"/>`,
   // ----- Text mode (docs/TEXT-JOURNEY.md)
   layers: `<path d="M12 4.5 20 8.8l-8 4.3-8-4.3Z"/><path d="m4 13.2 8 4.3 8-4.3"/>`,
+  alignLeft: `<path d="M4.5 6.5h15M4.5 10.5h9M4.5 14.5h15M4.5 18.5h9"/>`,
+  alignCenter: `<path d="M4.5 6.5h15M7.5 10.5h9M4.5 14.5h15M7.5 18.5h9"/>`,
+  alignRight: `<path d="M4.5 6.5h15M10.5 10.5h9M4.5 14.5h15M10.5 18.5h9"/>`,
   textLines: `<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 9.5h10M7 12.5h10M7 15.5h6"/>`,
   arrowLeft: `<path d="M19 12H5.5"/><path d="m11 6.5-5.5 5.5 5.5 5.5"/>`,
   arrowRight: `<path d="M5 12h13.5"/><path d="m13 6.5 5.5 5.5-5.5 5.5"/>`,

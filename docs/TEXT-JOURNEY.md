@@ -16,7 +16,8 @@ Read sections 1 to 3 before anything else. Then read the screens of your package
 > - **Every step has the footer** (3.7). The review of the cuts (S2c), "Cut nothing" and S2b's "go on without waiting" go to **3 Text**. The editor's text: Back → Cuts, next → **Captions**. S3: Back → Text; next → **Review** (creating the captions first, one undo, translated when a language was chosen); with "No captions" and no captions the next button is the green **Finish the edit / Concluir a edição** and leaves. With captions already, S3 shows the look alone (nothing to choose). The final review: Back → Captions; next is the green **Finish the edit / Concluir a edição** (small line "goes to the timeline") and leaves (E4).
 > - **Translate to / Traduzir para…** replaces the transcription language in S1 (`data-act="src-translate"`; the engine detects the spoken language): it sets the captions' language (`subtitles.language`), so captions are made and kept in it (keywords too). The editor's text (step 3) has the same button (`data-act="text-translate"`); the Captions tab keeps its own.
 > - **Summary** starts from a target shorter than the video (half its length, in steps of 5 s, when the remembered target would cut nothing); a target as long as the video disables the next button, with the reason as its tooltip.
-> - **The caption look's Text section** is one card: font and weight on a row, then size, spacing, colour and highlight in a four-column grid, then the effects (outline, shadow, box, upper case) as a 2×2 grid of switch tiles.
+> - **The caption look's Text section** is one card: font and weight on a row, then size, spacing, colour and highlight in a four-column grid, then **Alignment / Alinhamento** (left, centre, right icons; the box stays where it is: the anchor `x` moves to its left edge, centre or right edge) and **Height / Altura** (the baseline `y` as a % of the frame from the bottom: type it, scrub it, or nudge it by 1% with the ↑ / ↓ buttons), then the effects (outline, shadow, box, upper case) as a 2×2 grid of switch tiles.
+> - **Step 4 frames a caption at once:** opening Captions moves the preview to a caption (the next one when none shows) and the caption has its dashed frame and corner handles with no click, so it is clear it can be moved and resized. Elsewhere (the timeline, the review) the person still clicks the caption first.
 
 ---
 
@@ -614,7 +615,7 @@ Then four **switches** (`data-act="cap-outline"`, `cap-shadow`, `cap-box`, `cap-
 | **Background box / Caixa de fundo** | colour swatch, opacity slider (`70%`) | on = `backgroundColor` set; `backgroundOpacity`. Off = `backgroundColor` removed. |
 | **Upper case / Maiúsculas** | — | `uppercase` |
 
-**Position and size:** there are no fields. On the preview at the side the caption has a dashed frame with four corner handles: drag the caption to move it, drag a corner to make it bigger or smaller (`subtitles.style.x`, `y`, `fontSize`, `maxWidth`). The handles carry the tooltip **Drag to move · pull a corner to resize / Arraste para mover · puxe um canto para mudar o tamanho**; no fixed text.
+**Position and size:** besides Alignment and Height (revision of December 2026), there are no fields. On the preview at the side the caption has a dashed frame with four corner handles: drag the caption to move it, drag a corner to make it bigger or smaller (`subtitles.style.x`, `y`, `fontSize`, `maxWidth`). The handles carry the tooltip **Drag to move · pull a corner to resize / Arraste para mover · puxe um canto para mudar o tamanho**; no fixed text.
 
 Every change shows at once on the preview and is one undo step.
 
@@ -1003,7 +1004,7 @@ Both are the same defect: **`syncLinked` is not idempotent after a head cut.**
 | Animations play on hover, no note on screen | S3.3 |
 | Font menu like Photoshop, the one the app has | S3.4 |
 | Outline, shadow, box, upper case as switches | S3.4 |
-| Words per line "Automatic"; no position field | S3.2, S3.4 |
+| Words per line "Automatic"; no position field (later: Alignment and Height, revision of December 2026) | S3.2, S3.4 |
 | Remove the topic outline, "Guided journey", "Redo the journey" | E1 "Not here", E3 |
 | Play icon only, all-tracks button beside it | 3.9 |
 | **Round 4:** ask for the suggestions of every step right after transcribing; with a second video send the previous suggestions and only complement | S1c, 6.2 |

@@ -28,9 +28,11 @@ import {
   type PendingLook,
 } from "../caption-lines.js";
 import { stableJson } from "../../../../src/core/content-key.js";
+import { captionShowTime } from "../../../../src/core/captions.js";
 import { h } from "../dom.js";
 import { registerTextScreen, type FooterSpec, type TextCtx, type TextScreenModule } from "../text-mode.js";
 import { aloneBack, aloneOf, toEditor } from "./alone.js";
+import { watchDoc } from "./sources.js";
 
 /** What the captions show (S3 header). */
 export type CaptionWhat = "all" | "keywords" | "none";
@@ -101,6 +103,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
         if (!alive) return;
         style.refresh();
         preview();
+        showCaption();
       },
       (e: Error) => ctx.message(e.message, "error"),
     );
@@ -293,10 +296,30 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     paint();
   };
 
+  // This step frames a caption on the preview with its handles at once (no click), so it is clear
+  // that it can be dragged and resized there: when none shows at the playhead, the playhead goes
+  // to a moment the first caption from there shows whole. Once per visit (the person may move it).
+  let shown = false;
+  function showCaption(): void {
+    if (shown || !alive || what === "none") return;
+    const p = hasCaptions() ? store.project : captionDraft(store.project, pending.get(), mediaSources(store), ctx.doc());
+    const items = p.subtitles.items;
+    if (!items.length) return;
+    shown = true;
+    const now = ctx.playback.time();
+    if (items.some((it) => now >= it.start && now < it.end)) return;
+    const next = items.findIndex((it) => it.start >= now);
+    const i = next < 0 ? 0 : next;
+    ctx.playback.seek(captionShowTime(p, i) ?? items[i].start);
+  }
+  const offDoc = watchDoc(ctx, () => showCaption());
+
   paint();
+  showCaption();
   return () => {
     run?.cancel();
     style.destroy();
+    offDoc();
     alive = false;
     hook?.(null);
   };

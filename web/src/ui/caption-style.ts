@@ -854,6 +854,63 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
     field(t("captionStyle.highlight"), swatchField(st[hlKey], (v) => change({ [hlKey]: v }), t("captionStyle.highlightTip"), "cap-highlight"), "wide"),
   );
 
+  // Alignment and height: the caption box stays where it is (changing the alignment moves the
+  // anchor `x` to the box's left, centre or right); the height is the baseline `y` as a % of the
+  // frame from the bottom, so ↑ and the up arrow raise the captions.
+  const maxW = st.maxWidth ?? width * 0.85;
+  const cx = st.x ?? width / 2;
+  const boxLeft = st.align === "left" ? cx : st.align === "right" ? cx - maxW : cx - maxW / 2;
+  const aligns: [SubtitleStyle["align"], string, string][] = [
+    ["left", "alignLeft", t("captionStyle.alignLeft")],
+    ["center", "alignCenter", t("captionStyle.alignCenter")],
+    ["right", "alignRight", t("captionStyle.alignRight")],
+  ];
+  const alignSeg = h(
+    "div",
+    { class: "csp-align", role: "radiogroup", "aria-label": t("captionStyle.align") },
+    ...aligns.map(([a, icon, tip]) => {
+      const on = st.align === a;
+      const b = h("button", { type: "button", role: "radio", class: `csp-align-btn${on ? " on" : ""}`, "data-act": "cap-align", "data-align": a, "aria-checked": String(on), "aria-label": tip, "data-tip": tip }, inlineIcon(icon, 16));
+      b.onclick = () => {
+        if (on) return;
+        const x = Math.round(a === "left" ? boxLeft : a === "right" ? boxLeft + maxW : boxLeft + maxW / 2);
+        change({ align: a, x });
+      };
+      return b;
+    }),
+  );
+  const yNow = st.y ?? height * 0.8;
+  const pctOf = (y: number) => Math.round(((height - y) / height) * 1000) / 10;
+  const yOf = (pct: number) => Math.round(height - (Math.min(100, Math.max(0, pct)) / 100) * height);
+  let heightLast: number | null = null;
+  const heightIn = scrubInput(
+    pctOf(yNow),
+    {
+      drag: (v) => {
+        heightLast = v;
+        o.live?.({ y: yOf(v) });
+      },
+      dragEnd: () => {
+        if (heightLast !== null && yOf(heightLast) !== yNow) change({ y: yOf(heightLast) });
+        heightLast = null;
+      },
+      set: (v) => change({ y: yOf(v) }),
+    },
+    { min: 0, max: 100, step: 1, digits: 1, suffix: "%", tip: t("captionStyle.positionTip") },
+  );
+  heightIn.classList.add("cs-height");
+  const nudge = (dir: 1 | -1) => {
+    const b = iconButton(dir > 0 ? "up" : "down", dir > 0 ? t("captionStyle.moveUp") : t("captionStyle.moveDown"), () => change({ y: yOf(pctOf(yNow) + dir) }), { cls: "csp-nudge", data: { act: dir > 0 ? "cap-up" : "cap-down" } });
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    return b;
+  };
+  const placeRow = h(
+    "div",
+    { class: "csp-tx-row csp-place" },
+    field(t("captionStyle.align"), alignSeg),
+    field(t("captionStyle.position"), h("span", { class: "csp-height" }, heightIn, h("span", { class: "csp-nudges" }, nudge(1), nudge(-1)))),
+  );
+
   // Outline: on = a width; off stores 0 and remembers the width to restore it.
   const outlineOn = st.outlineWidth > 0;
   const outline = switchRow(
@@ -906,6 +963,6 @@ function textSection(st: SubtitleStyle, change: Change, o: CaptionPanelOptions):
     "section",
     { class: "csp-sec", "data-sec": "text" },
     head(t("captionStyle.text")),
-    h("div", { class: "csp-text" }, fontCol, fields, h("div", { class: "csp-effects" }, outline, shadow, boxRow, upper)),
+    h("div", { class: "csp-text" }, fontCol, fields, placeRow, h("div", { class: "csp-effects" }, outline, shadow, boxRow, upper)),
   );
 }

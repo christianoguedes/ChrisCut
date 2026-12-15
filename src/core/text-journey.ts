@@ -330,8 +330,6 @@ export interface JourneyState {
   screen: TextScreenId | null;
   /** Parameters the screen was opened with (reopened with them). */
   params?: Record<string, unknown>;
-  /** Automatic or Step by step; null before S0's choice. */
-  mode: "auto" | "steps" | null;
   /** The Sources draft (S1, S1b): null until S1 builds it from the timeline. */
   sources: SourceRow[] | null;
   /** The level chosen in S2 (S2 always opens on "manual"). */
@@ -352,11 +350,10 @@ export interface JourneyState {
   styleSeen?: boolean;
 }
 
-/** A fresh journey state (before S0). */
+/** A fresh journey state (before the first step). */
 export function newJourney(o: { pauseMin?: number; jumpZoom?: boolean; targetSeconds?: number } = {}): JourneyState {
   return {
     screen: null,
-    mode: null,
     sources: null,
     level: "manual",
     instructions: "",
