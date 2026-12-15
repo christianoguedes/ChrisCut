@@ -17,7 +17,7 @@
  *   POST   /api/text-ai/summary    {targetSeconds, instructions?, revision?, pauseMin?, job?} → {job, revision, cuts: [{from, to, note}]}  (script indices to remove)
  *   POST   /api/text-ai/keywords   {revision?, job?}                         → {job, revision, words: number[]}  (script indices)
  *   POST   /api/text-ai/highlights {revision?, count?, job?}                 → {job, revision, items: [{title, from, to, quote}]}
- *   POST   /api/text-ai/translate  {language, job?}                          → {job, language, srt}  (the project's captions, same timings)
+ *   POST   /api/text-ai/translate  {language, items?: [{text, context?}], job?} → {job, language, texts}  (one text per caption: `items`, else the project's captions)
  *   GET    /api/text-ai/revision                                             → {revision}  (of the script as it is now)
  *   GET    /api/text-ai/:job                                                 → {job, kind, state, progress, error?, result?}
  *   DELETE /api/text-ai/:job                                                 → {canceled: n}  (`:job` is a job id, or a kind: every running job of it; an unknown id is {canceled: 0})
@@ -41,7 +41,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Sources } from "../core/edit.js";
 import { buildScript, type ScriptDoc, type ScriptSources } from "../core/script.js";
-import { toSrt } from "../core/srt.js";
+import type { CaptionToTranslate } from "../core/caption-translate.js";
 import { PAUSE_CUT_DEFAULT, reviewCuts, reviewSavings } from "../core/text-journey.js";
 import type { Transcript, TranscriptBundle } from "../core/transcript.js";
 import type { Project } from "../schema/project.js";
@@ -579,12 +579,13 @@ async function highlights(host: TextAiHost, rt: Runtime, body: Record<string, un
 
 // ------------------------------------------------------------------ translated captions
 
-export const TRANSLATE_SYSTEM = `You are a professional subtitle translator. You receive the numbered captions of a video, one per entry ("i: text"; a caption can have line breaks, written as \\n).
+export const TRANSLATE_SYSTEM = `You are a professional subtitle translator. You receive the numbered captions of a video, one per entry ("i: text"; a caption can have line breaks, written as \\n). The translation replaces the captions on the video.
 
 Translate each caption into the target language given in the request:
 - keep the meaning, the tone and the register of the speech; natural, idiomatic captions, short enough to read in the same time;
 - names, brands and numbers as they are written in the target language;
-- one item per caption, with the same i: never merge, split, skip or reorder captions; keep a line break where the caption has one when it still reads well.
+- one item per caption, with the same i: never merge, split, skip or reorder captions; keep a line break where the caption has one when it still reads well;
+- an entry followed by «in: …» is a single key word shown alone, taken from that sentence: answer with the word or short expression (at most three words) that carries its meaning there, in the target language, without the rest of the sentence.
 
 Answer only with the requested JSON.`;
 
@@ -624,17 +625,33 @@ function languageName(tag: string): string {
   }
 }
 
+/** Most captions one translate request may send (`items`). */
+const MAX_TRANSLATE_ITEMS = 20_000;
+
+/** The captions to translate: the request's `items` ({text, context?}), else the project's captions. */
+function captionsToTranslate(host: TextAiHost, body: Record<string, unknown>): CaptionToTranslate[] {
+  if (body.items === undefined) return host.project().subtitles.items.map((it) => ({ text: it.text }));
+  const bad = () => new TextAiError(400, t("textAi.badCaptions"));
+  if (!Array.isArray(body.items) || body.items.length > MAX_TRANSLATE_ITEMS) throw bad();
+  return body.items.map((x: unknown) => {
+    const o = x as { text?: unknown; context?: unknown };
+    if (!o || typeof o.text !== "string" || o.text.length > 2000 || (o.context !== undefined && (typeof o.context !== "string" || o.context.length > 2000))) throw bad();
+    return { text: o.text, ...(typeof o.context === "string" && o.context.trim() ? { context: o.context } : {}) };
+  });
+}
+
 async function translate(host: TextAiHost, rt: Runtime, body: Record<string, unknown>, signal: AbortSignal, progress: (f: number) => void) {
   const language = languageTag(body.language);
   if (!language) throw new TextAiError(400, t("textAi.badLanguage", { language: String(body.language ?? "") }));
-  const items = host.project().subtitles.items;
+  const items = captionsToTranslate(host, body);
   if (!items.length) throw new TextAiError(404, t("textAi.noCaptions"));
-  const out = items.map((it) => ({ ...it }));
+  const texts = items.map((it) => it.text);
+  const flat = (s: string) => s.replace(/\r?\n/g, "\\n");
   const chunks = Math.ceil(items.length / TRANSLATE_CHUNK);
   for (let c = 0; c < chunks; c++) {
     const lo = c * TRANSLATE_CHUNK;
     const hi = Math.min(items.length - 1, lo + TRANSLATE_CHUNK - 1);
-    const lines = items.slice(lo, hi + 1).map((it, k) => `${lo + k}: ${it.text.replace(/\r?\n/g, "\\n")}`);
+    const lines = items.slice(lo, hi + 1).map((it, k) => `${lo + k}: ${flat(it.text)}${it.context ? `  «in: ${flat(it.context)}»` : ""}`);
     const part = chunks > 1 ? `These are captions ${lo} to ${hi} of ${items.length}.\n` : "";
     const prompt = `${part}Target language: ${languageName(language)}.\n<captions>\n${lines.join("\n")}\n</captions>`;
     const schema = z.object({ items: z.array(z.object({ i: intIn(lo, hi), text: z.string() })) });
@@ -645,10 +662,10 @@ async function translate(host: TextAiHost, rt: Runtime, body: Record<string, unk
       return problems;
     };
     const a = await askValid(rt, TRANSLATE_SYSTEM, TRANSLATE_SCHEMA, schema, prompt, signal, { check });
-    for (const x of a.items) out[x.i].text = x.text.replace(/\\n/g, "\n").trim() || items[x.i].text;
+    for (const x of a.items) texts[x.i] = x.text.replace(/\\n/g, "\n").trim() || items[x.i].text;
     progress((c + 1) / chunks);
   }
-  return { language, srt: toSrt(out) };
+  return { language, texts };
 }
 
 // ------------------------------------------------------------------ jobs and routes

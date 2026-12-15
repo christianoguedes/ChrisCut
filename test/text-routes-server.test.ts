@@ -5,9 +5,6 @@
  *
  * - `POST /api/project/derive { name, project }` writes a new project file next
  *   to the open one (unique name, validated, not opened);
- * - `POST /api/jobs/:id/srt { language, srt }` writes `<video>.<lang>.srt` next
- *   to a finished final render, never for a draft, and never takes a path from
- *   the browser;
  * - the "text too long" error of the text AI jobs shows its numbers in the
  *   interface's language.
  *
@@ -15,14 +12,12 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { folderName } from "../src/core/folder-names.js";
 import { CACHE_DIR } from "../src/core/proxy.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
-import { languageTag, srtFileFor } from "../src/server/render-srt.js";
 import { MAX_WORDS } from "../src/server/text-ai.js";
 import { t, tIn } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
@@ -35,16 +30,6 @@ const api = async <T = Record<string, unknown>>(method: string, route: string, b
   const r = await fetch(srv.url + route, { method, headers: body !== undefined ? { "content-type": "application/json" } : {}, body: body !== undefined ? JSON.stringify(body) : undefined });
   return { status: r.status, json: (await r.json().catch(() => ({}))) as T };
 };
-
-async function waitJob(id: string): Promise<{ status: string; error?: string; result?: { output: string } }> {
-  for (;;) {
-    const j = (await api<{ status: string; error?: string; result?: { output: string } }>("GET", `/api/jobs/${id}`)).json;
-    if (!["queued", "running"].includes(j.status)) return j;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-}
-
-const SRT = "1\n00:00:00,000 --> 00:00:00,800\nHello there\n\n2\n00:00:00,800 --> 00:00:01,500\nSecond line\n";
 
 beforeAll(async () => {
   dir = await freshDir("text-routes-server");
@@ -148,58 +133,6 @@ describe("POST /api/project/derive", () => {
     expect(none.status).toBe(400);
     expect(none.json.error).toBe(t("server.deriveNoProject"));
     expect(await readdir(dir)).toEqual(files);
-  });
-});
-
-describe("POST /api/jobs/:id/srt (translated captions next to the video)", () => {
-  it("writes <video>.<lang>.srt next to a final render; refuses bad languages, drafts and unknown jobs", async () => {
-    const output = path.join(dir, "out", "final.mp4");
-    const job = await api<{ id: string }>("POST", "/api/render", { output, range: { start: 0, end: 1 } });
-    expect(job.status).toBe(202);
-    const done = await waitJob(job.json.id);
-    expect(done.status, done.error).toBe("done");
-    expect(done.result?.output).toBe(output);
-
-    const r = await api<{ file: string }>("POST", `/api/jobs/${job.json.id}/srt`, { language: "pt-br", srt: SRT });
-    expect(r.status).toBe(200);
-    expect(r.json.file).toBe(path.join(dir, "out", "final.pt-BR.srt"));
-    expect(await readFile(r.json.file, "utf8")).toBe(SRT);
-    // Again: the file is replaced, as the video is.
-    const again = await api<{ file: string }>("POST", `/api/jobs/${job.json.id}/srt`, { language: "pt-BR", srt: "1\n00:00:00,000 --> 00:00:01,000\nOther\n" });
-    expect(again.json.file).toBe(r.json.file);
-    expect(await readFile(r.json.file, "utf8")).toContain("Other");
-
-    // The browser never gives a path: a language that is not a BCP 47 tag is refused, nothing is written.
-    const before = (await readdir(path.join(dir, "out"))).sort();
-    for (const language of ["../../evil", "en/../x", "", "e", "en_US", "x".repeat(40), 42])
-      expect((await api("POST", `/api/jobs/${job.json.id}/srt`, { language, srt: SRT })).status, String(language)).toBe(400);
-    expect((await api("POST", `/api/jobs/${job.json.id}/srt`, { language: "en", srt: 5 })).status).toBe(400);
-    expect((await readdir(path.join(dir, "out"))).sort()).toEqual(before);
-    const badLang = await api<{ error: string }>("POST", `/api/jobs/${job.json.id}/srt`, { language: "../x", srt: SRT });
-    expect(badLang.json.error).toBe(t("server.srtBadLanguage", { language: "../x" }));
-
-    // Unknown job: 404.
-    const unknown = await api<{ error: string }>("POST", "/api/jobs/nope/srt", { language: "en", srt: SRT });
-    expect(unknown.status).toBe(404);
-    expect(unknown.json.error).toBe(t("server.srtNoOutput"));
-
-    // A draft (9.3 X19): refused.
-    const draft = await api<{ id: string }>("POST", "/api/render", { draft: true, range: { start: 0, end: 0.5 } });
-    const dd = await waitJob(draft.json.id);
-    expect(dd.status, dd.error).toBe("done");
-    const refused = await api<{ error: string }>("POST", `/api/jobs/${draft.json.id}/srt`, { language: "en", srt: SRT });
-    expect(refused.status).toBe(409);
-    expect(refused.json.error).toBe(t("server.srtDraft"));
-    expect(existsSync(srtFileFor(dd.result!.output, "en"))).toBe(false);
-  }, 120_000);
-
-  it("languageTag keeps BCP 47 tags in their canonical form", () => {
-    expect(languageTag("en")).toBe("en");
-    expect(languageTag("pt-br")).toBe("pt-BR");
-    expect(languageTag("zh-hans")).toBe("zh-Hans");
-    expect(languageTag("../en")).toBeNull();
-    expect(languageTag("en/x")).toBeNull();
-    expect(srtFileFor(path.join("a", "b", "final.cut.mp4"), "es")).toBe(path.join("a", "b", "final.cut.es.srt"));
   });
 });
 

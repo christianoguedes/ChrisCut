@@ -29,9 +29,4 @@ export default {
   "server.deriveNoProject": { en: "No project was sent to write.", pt: "Nenhum projeto foi enviado para gravar.", es: "No se envió ningún proyecto para guardar.", zh: "没有收到要写入的项目。" },
   "server.deriveInvalid": { en: "The new project is not valid: {reason}", pt: "O novo projeto não é válido: {reason}", es: "El proyecto nuevo no es válido: {reason}", zh: "新项目无效：{reason}" },
   "server.deriveFailed": { en: "Could not write the new project file: {reason}", pt: "Não foi possível gravar o novo arquivo de projeto: {reason}", es: "No se pudo guardar el nuevo archivo de proyecto: {reason}", zh: "无法写入新的项目文件：{reason}" },
-  "server.srtNoOutput": { en: "That render has no video to put the captions next to.", pt: "Essa renderização não tem um vídeo para pôr as legendas ao lado.", es: "Ese render no tiene un video junto al que guardar los subtítulos.", zh: "该渲染没有可放置字幕的视频。" },
-  "server.srtDraft": { en: "Translated captions are written only next to a final render, not a draft.", pt: "As legendas traduzidas só são gravadas ao lado de uma renderização final, não de um rascunho.", es: "Los subtítulos traducidos solo se guardan junto a un render final, no a un borrador.", zh: "翻译字幕只会写在正式渲染的视频旁，草稿不会。" },
-  "server.srtBadLanguage": { en: "Unknown language: {language}", pt: "Idioma desconhecido: {language}", es: "Idioma desconocido: {language}", zh: "未知语言：{language}" },
-  "server.srtBadText": { en: "The captions to write are missing or too long.", pt: "As legendas a gravar estão faltando ou são longas demais.", es: "Faltan los subtítulos que guardar o son demasiado largos.", zh: "要写入的字幕缺失或过长。" },
-  "server.srtFailed": { en: "Could not write {file}: {reason}", pt: "Não foi possível gravar {file}: {reason}", es: "No se pudo guardar {file}: {reason}", zh: "无法写入 {file}：{reason}" },
 } satisfies Msgs;

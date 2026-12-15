@@ -34,6 +34,12 @@ export default {
     es: "El proyecto no tiene subtítulos para traducir.",
     zh: "项目中没有可翻译的字幕。",
   },
+  "textAi.badCaptions": {
+    en: "The captions to translate must be a list of texts.",
+    pt: "As legendas a traduzir devem ser uma lista de textos.",
+    es: "Los subtítulos a traducir deben ser una lista de textos.",
+    zh: "要翻译的字幕必须是文本列表。",
+  },
   "textAi.badLanguage": {
     en: "Unknown language: \"{language}\".",
     pt: "Idioma desconhecido: \"{language}\".",

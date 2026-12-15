@@ -5,8 +5,8 @@
  * every speech clip in one undo, "No captions" creating none, key words row by row
  * (with Cancel) from a fake model, and the Captions tab: the list as captions appear,
  * typing that fixes the text without touching a clip, Enter / Backspace to split and
- * join, "Next long line", key words and back to full captions, and the translate
- * menu that only stores languages. The model is always a fake `agentQuery`.
+ * join, "Next long line", key words and back to full captions, and Translate
+ * (the captions in another language, key words included). The model is always a fake `agentQuery`.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -42,10 +42,26 @@ let kwWords: number[] = [];
 let release: (() => void) | null = null;
 let aborted = 0;
 let asked = 0;
+/** The translator's answer: "EN " before each caption (a key word without its «in: …» sentence). */
+function translated(prompt: string): { items: { i: number; text: string }[] } {
+  const body = /<captions>\n([\s\S]*?)\n<\/captions>/.exec(prompt)![1];
+  return {
+    items: body.split("\n").map((l) => {
+      const m = /^(\d+): (.*?)(?:  «in: .*»)?$/.exec(l)!;
+      return { i: Number(m[1]), text: `EN ${m[2]}` };
+    }),
+  };
+}
+let translatePrompts: string[] = [];
 const model: AgentQuery = (params) =>
   (async function* () {
     asked++;
     yield { type: "system", subtype: "init", session_id: "s" } as unknown as SDKMessage;
+    if (typeof params.prompt === "string" && params.prompt.includes("<captions>")) {
+      translatePrompts.push(params.prompt);
+      yield { type: "result", subtype: "success", is_error: false, result: "", structured_output: translated(params.prompt), session_id: "s" } as unknown as SDKMessage;
+      return;
+    }
     const signal = params.options.abortController?.signal;
     const ok = await new Promise<boolean>((r) => {
       release = () => r(true);
@@ -699,24 +715,68 @@ window.__capl = { CaptionLines, captionDraft, fullCaptions, keywordCaptions, med
     expect(await btn("capl-keywords").getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("the translate menu only stores languages for the export: the captions never change", async () => {
-    const before = JSON.stringify((await project()).subtitles);
-    expect(await btn("capl-translate").textContent()).toBe(t("textCaptions.translate", { languages: "English" }));
+  it("Translate: every caption in the chosen language (one undo step); key words and full captions follow it; Original brings the text back", async () => {
+    const before = await project();
+    expect(before.subtitles.language).toBeUndefined();
+    expect(await btn("capl-translate").textContent()).toBe(t("textCaptions.translate"));
     await btn("capl-translate").click();
-    // The speech is Portuguese: it is not offered.
+    // The speech is Portuguese: it is the original, not offered as a translation.
     expect(await page.locator("[data-act=capl-lang][data-lang=pt-BR]").count()).toBe(0);
-    await page.locator("[data-act=capl-lang][data-lang=es]").click();
+    expect(await page.locator("[data-act=capl-lang][data-lang='']").getAttribute("aria-checked")).toBe("true");
+    expect(await page.locator("[data-act=capl-lang][data-lang='']").textContent()).toBe(t("textCaptions.original", { language: "Portuguese" }));
+    translatePrompts = [];
     await page.locator("[data-act=capl-lang][data-lang=en]").click();
-    expect(await page.locator("[data-act=capl-lang][data-lang=es]").getAttribute("aria-checked")).toBe("true");
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("chrisCut.textPrefs")!).exportLanguages)).toEqual(["es", "en"]);
-    await page.keyboard.press("Escape");
-    expect(await btn("capl-translate").textContent()).toBe(t("textCaptions.translate", { languages: "Spanish, English" }));
-    expect(JSON.stringify((await project()).subtitles)).toBe(before);
+    await expect.poll(async () => (await project()).subtitles.language).toBe("en");
+    const tr = await project();
+    expect(tr.clips).toEqual(before.clips);
+    expect(tr.subtitles.items.map((it) => it.text)).toEqual(before.subtitles.items.map((it) => `EN ${it.text}`));
+    tr.subtitles.items.forEach((it, i) => {
+      const was = before.subtitles.items[i];
+      expect([it.start, it.end, it.clip]).toEqual([was.start, was.end, was.clip]);
+      // Words of its own, timed over the time the original words were said: the highlight follows them.
+      expect(it.words!.map((w) => w.text).join(" ")).toBe(it.text);
+      expect(it.words![0].start).toBeCloseTo(was.words![0].start, 5);
+      expect(it.words!.at(-1)!.end).toBeCloseTo(was.words!.at(-1)!.end, 5);
+    });
+    expect(translatePrompts).toHaveLength(1);
+    expect(translatePrompts[0]).toContain("Target language: English (en).");
+    // The rows show the translation, to read and fix; the button says the language.
+    await expect.poll(() => row(0).locator(".capl-text").textContent()).toBe(tr.subtitles.items[0].text);
+    expect(await row(0).locator(".capl-w[data-k]").count()).toBe(0);
+    expect(await btn("capl-translate").textContent()).toBe("English");
+    expect(await btn("capl-translate").getAttribute("aria-pressed")).toBe("true");
+    // One undo step.
+    await undo();
+    await expect.poll(async () => JSON.stringify((await project()).subtitles)).toBe(JSON.stringify(before.subtitles));
+    await page.evaluate(() => window.chrisCut.store.redo());
+    await expect.poll(async () => (await project()).subtitles.language).toBe("en");
+
+    // Key words while translated: the key words in English, each sent with the sentence it was said in.
+    const ws = await words();
+    kwWords = [ws[0].i, ws[8].i, ws[17].i];
+    translatePrompts = [];
+    await btn("capl-keywords").click();
+    await expect.poll(() => release !== null).toBe(true);
+    release!();
+    await expect.poll(async () => (await project()).subtitles.items.map((it) => it.text)).toEqual(["EN Olá", "EN muito", "EN ordem"]);
+    const kw = await project();
+    expect(kw.subtitles.language).toBe("en");
+    expect(kw.subtitles.style.lines).toBe("word");
+    expect(kw.subtitles.items.map((it) => it.words)).toEqual(kw.subtitles.items.map((it) => [{ text: it.text, start: it.words![0].start, end: it.words![0].end }]));
+    expect(translatePrompts[0]).toContain("0: Olá  «in: Olá pessoal, hoje vamos falar de edição.");
+    await expect.poll(() => btn("capl-keywords").getAttribute("aria-pressed")).toBe("true");
+    // Back to full captions: in English again.
+    await btn("capl-keywords").click();
+    await btn("capl-full").click();
+    await expect.poll(async () => (await project()).subtitles.items.length).toBe(before.subtitles.items.length);
+    expect((await project()).subtitles.items.map((it) => it.text)).toEqual(before.subtitles.items.map((it) => `EN ${it.text}`));
+
+    // Original: the captions made again from the text, in Portuguese.
     await btn("capl-translate").click();
-    await page.locator("[data-act=capl-lang][data-lang=es]").click();
-    await page.keyboard.press("Escape");
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("chrisCut.textPrefs")!).exportLanguages)).toEqual(["en"]);
-    expect(JSON.stringify((await project()).subtitles)).toBe(before);
+    await page.locator("[data-act=capl-lang][data-lang='']").click();
+    await expect.poll(async () => (await project()).subtitles.language).toBeUndefined();
+    expect((await project()).subtitles.items.map((it) => [it.text, it.start, it.clip])).toEqual(before.subtitles.items.map((it) => [it.text, it.start, it.clip]));
+    expect(await btn("capl-translate").textContent()).toBe(t("textCaptions.translate"));
   });
 
   it("'Style and animation' shows the S3 panel with 'Back to the captions' in place of the list", async () => {

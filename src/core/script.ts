@@ -1007,9 +1007,11 @@ export function correctCaptions(
   doc: ScriptDoc,
   corrections: { key: string; text: string }[],
 ): { project: Project; changed: { key: string; item: number; from: string; to: string }[]; missing: string[] } {
-  const next = structuredClone(p);
   const changed: { key: string; item: number; from: string; to: string }[] = [];
   const missing: string[] = [];
+  // Translated captions do not show the transcript's words.
+  if (p.subtitles.language) return { project: p, changed, missing: corrections.map((c) => c.key) };
+  const next = structuredClone(p);
   const byKey = new Map(doc.tokens.map((k) => [k.key, k]));
   for (const c of corrections) {
     const tok = byKey.get(c.key);
@@ -1133,13 +1135,18 @@ export function correctWords(p: Project, doc: ScriptDoc, scripts: ScriptSources,
     if (text === base) delete e.text[id];
     else e.text[id] = text;
     changed = true;
-    if (k.cut) continue;
+    // Translated captions (`subtitles.language`) have words of their own: only the transcript changes.
+    if (k.cut || next.subtitles.language) continue;
     const at = captionWordOf(next, k);
     if (!at) continue;
     if (text) next.subtitles.items[at.item].words![at.word].text = text;
     else dropped.push(at);
   }
   if (!changed) return p;
+  if (next.subtitles.language) {
+    tidyEdits(next);
+    return next;
+  }
   // Hidden words leave their captions (last first: indexes stay right); an empty caption goes.
   dropped.sort((a, b) => b.item - a.item || b.word - a.word);
   for (const d of dropped) next.subtitles.items[d.item].words!.splice(d.word, 1);
@@ -1167,7 +1174,7 @@ export function setCaptionBreak(p: Project, doc: ScriptDoc, key: string, on: boo
   else set.delete(k.wordId);
   e.breaks = [...set].sort((a, b) => a - b);
   tidyEdits(next);
-  if (k.cut) return next;
+  if (k.cut || next.subtitles.language) return next;
   const at = captionWordOf(next, k);
   if (!at) return next;
   const items = next.subtitles.items;
@@ -1203,7 +1210,8 @@ export function setCaptionBreak(p: Project, doc: ScriptDoc, key: string, on: boo
  * timing, linked to its clip, with the person's corrections and phrase breaks.
  * Only spoken words: sounds (`event` tokens) are left out.
  * Captions already linked to those clips, and loose captions (linked to no clip) over
- * them, are replaced.
+ * them, are replaced. Made for every clip, they are in the language spoken again:
+ * `subtitles.language` (a translation) is removed.
  */
 export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc, clipIds?: Iterable<string>): Project {
   const want = clipIds ? new Set(clipIds) : null;
@@ -1273,6 +1281,8 @@ export function captionsFromScript(p: Project, sources: Sources, doc: ScriptDoc,
     });
   }
   next.subtitles.items.sort((a, b) => a.start - b.start);
+  // Every speech caption made again: they are in the language spoken (not a translation any more).
+  if (!want) delete next.subtitles.language;
   return next;
 }
 

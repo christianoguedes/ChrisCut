@@ -114,8 +114,6 @@ export interface TextPrefs {
   pauseCut?: number;
   /** Summary target length (s). */
   summaryTarget?: number;
-  /** Languages the export also writes translated captions in (E2). */
-  exportLanguages?: string[];
   /** The transcription language chosen in S1 (a BCP 47 tag; unset = automatic). */
   language?: string;
 }

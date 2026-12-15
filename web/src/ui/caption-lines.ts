@@ -12,6 +12,7 @@
 import type { Project, SubtitleStyle } from "../../../src/schema/project.js";
 import { frameSize } from "../../../src/schema/project.js";
 import { captionMaxChars } from "../../../src/core/captions.js";
+import { applyCaptionTranslation } from "../../../src/core/caption-translate.js";
 import { lengthOf, nextId, type Sources } from "../../../src/core/edit.js";
 import { captionsFromScript, correctWords, setCaptionBreak, type ScriptDoc, type ScriptToken } from "../../../src/core/script.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
@@ -23,7 +24,7 @@ import { busyCard, rowBusy, rowsHeader, type BusyAction, type RowBusy } from "./
 import { captionStylePanel } from "./caption-style.js";
 import { h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
-import { setTextPrefs, textPrefs, type TextCtx } from "./text-mode.js";
+import type { TextCtx } from "./text-mode.js";
 
 /** What the Captions tab gets: the shell's context of the editor screen (playback, scripts, doc, message, timeline, events). */
 export type CaptionLinesEnv = TextCtx;
@@ -167,6 +168,8 @@ export function keywordCaptions(p: Project, sources: Sources, doc: ScriptDoc, wo
   next.subtitles.items.sort((a, b) => a.start - b.start);
   next.subtitles.style.lines = "word";
   next.subtitles.hidden = false;
+  // The words of the script: in the language spoken.
+  delete next.subtitles.language;
   return next;
 }
 
@@ -232,6 +235,11 @@ export function longCaptions(p: Project): number[] {
  */
 export function captionWordKeys(p: Project, doc: ScriptDoc): Map<number, (string | undefined)[]> {
   const out = new Map<number, (string | undefined)[]>();
+  // Translated captions: their words are their own (typing changes the caption, never the transcript).
+  if (p.subtitles.language) {
+    p.subtitles.items.forEach((it, i) => it.words?.length && out.set(i, new Array(it.words.length).fill(undefined)));
+    return out;
+  }
   const byClip = new Map<string, { item: number; word: number; mid: number }[]>();
   p.subtitles.items.forEach((it, i) => {
     if (!it.words?.length) return;
@@ -263,6 +271,56 @@ export function captionWordKeys(p: Project, doc: ScriptDoc): Map<number, (string
     }
   }
   return out;
+}
+
+// ------------------------------------------------------------------ translated captions (subtitles.language)
+
+/** The script token a key-word caption was made from (same clip, same start). */
+function keywordToken(doc: ScriptDoc, it: Item): number {
+  return doc.tokens.findIndex((k) => !k.cut && k.kind !== "pause" && k.clipId === it.clip && Math.abs(round(k.start) - it.start) < 0.02);
+}
+
+/**
+ * The project with its captions in the language spoken (`subtitles.language`
+ * removed): the captions themselves when they are not translated; else made again
+ * from the text: key-word captions from the same words, full captions otherwise.
+ */
+export function originalCaptions(p: Project, sources: Sources, doc: ScriptDoc): Project {
+  if (!p.subtitles.language) return p;
+  if (isKeywordCaptions(p, doc)) {
+    const words = p.subtitles.items.filter((it) => it.clip).map((it) => keywordToken(doc, it)).filter((i) => i >= 0);
+    if (words.length) return keywordCaptions(p, sources, doc, words);
+  }
+  const full = captionsFromScript(p, sources, doc);
+  if (full !== p) return full;
+  const plain = structuredClone(p);
+  delete plain.subtitles.language;
+  return plain;
+}
+
+/** Words of the same clip around a key word (the sentence it was said in), for its translation. */
+function keywordContext(doc: ScriptDoc, at: number): string {
+  const clip = doc.tokens[at].clipId;
+  const near = (from: number, step: number) => {
+    const out: string[] = [];
+    for (let i = from; i >= 0 && i < doc.tokens.length && out.length < 8; i += step) {
+      const k = doc.tokens[i];
+      if (k.clipId !== clip) break;
+      if (!k.cut && k.kind === "word" && k.text.trim()) out.push(k.text.trim());
+    }
+    return step < 0 ? out.reverse() : out;
+  };
+  return [...near(at - 1, -1), doc.tokens[at].text.trim(), ...near(at + 1, 1)].join(" ");
+}
+
+/** What the translator gets: each caption's text (key words with the sentence they were said in). */
+export function captionsToTranslate(p: Project, doc: ScriptDoc): { items: { text: string; context?: string }[]; keyword: boolean } {
+  const keyword = isKeywordCaptions(p, doc);
+  const items = p.subtitles.items.map((it) => {
+    const at = keyword && it.clip && it.words?.length === 1 ? keywordToken(doc, it) : -1;
+    return at >= 0 ? { text: it.text, context: keywordContext(doc, at) } : { text: it.text };
+  });
+  return { items, keyword };
 }
 
 /** Splits a caption before its word `w` (the words after it become a new caption). */
@@ -583,6 +641,127 @@ export function runKeywords(o: KeywordRunOptions): KeywordRun {
   return run;
 }
 
+// ------------------------------------------------------------------ the translate job (loading pattern 4)
+
+export interface TranslateRunOptions {
+  ctx: Pick<TextCtx, "onEvent" | "doc">;
+  store: Pick<EditorStore, "apply" | "project">;
+  /** Captions language wanted (BCP 47). */
+  language: string;
+  /**
+   * The project to translate: its captions in the language spoken. Asked at the start
+   * and again with the answer: the translation goes in only if they are the same captions.
+   */
+  base(): Project;
+  /** The rows to mark busy (one spinner each until its part is translated). */
+  rows: HTMLElement[];
+  /** Where the header line ("Translating the captions… 12 of 41", Cancel) or the failure goes. */
+  header: HTMLElement;
+  /** The run is over (`applied`: the translated captions went in, one undo step). */
+  onEnd(applied: boolean): void;
+}
+
+/** What makes two caption lists the same for a translation (texts, times and clips). */
+function captionsKey(p: Project): string {
+  return JSON.stringify(p.subtitles.items.map((it) => [it.text, it.start, it.end, it.clip ?? "", it.words?.length ?? 0]));
+}
+
+/**
+ * Runs `POST /api/text-ai/translate` over the captions of `o.base()` with the row-by-row
+ * loading; Cancel aborts it on the server. The answer replaces the captions' text in
+ * `o.language` (`applyCaptionTranslation`: words timed over the time they were said) in
+ * one undo step.
+ */
+export function runTranslate(o: TranslateRunOptions): { cancel(): void } {
+  let job = "";
+  let over = false;
+  let off: (() => void) | null = null;
+  let busy: RowBusy[] = [];
+  let head: ReturnType<typeof rowsHeader> | null = null;
+  let card: ReturnType<typeof busyCard> | null = null;
+  const clear = () => {
+    off?.();
+    off = null;
+    head?.destroy();
+    head = null;
+    for (const b of busy) b.done();
+    busy = [];
+  };
+  let ended = false;
+  const end = (applied: boolean) => {
+    if (ended) return;
+    ended = true;
+    o.header.hidden = true;
+    o.header.replaceChildren();
+    o.onEnd(applied);
+  };
+  const fail = (reason: string) => {
+    const c = busyCard({ title: t("textCaptions.translating"), onCancel: () => {} });
+    card = c;
+    c.fail({
+      reason,
+      retry: () => (c.destroy(), start()),
+      forward: { label: t("textCaptions.backToCaptions"), icon: "caption", act: "capl-tr-keep", onClick: () => (c.destroy(), end(false)) },
+    });
+    o.header.replaceChildren(c.el);
+    o.header.hidden = false;
+  };
+  const start = () => {
+    card = null;
+    over = false;
+    const base = o.base();
+    const { items, keyword } = captionsToTranslate(base, o.ctx.doc());
+    if (!items.length) return end(false);
+    const key = captionsKey(base);
+    job = `tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const mine = job;
+    const total = o.rows.length;
+    head = rowsHeader({ total, label: t("textCaptions.translating"), onCancel: () => run.cancel() });
+    o.header.replaceChildren(head.el);
+    o.header.hidden = false;
+    busy = o.rows.map((r) => rowBusy(r));
+    let done = 0;
+    off = o.ctx.onEvent((e) => {
+      if (e.type !== "text-ai" || e.job !== mine || e.state !== "running") return;
+      const n = Math.min(total, Math.floor(e.progress * total));
+      for (; done < n; done++) busy[done]?.done();
+      head?.update(done);
+    });
+    api.textAiTranslate({ language: o.language, items, job: mine }).then(
+      (a) => {
+        if (over || job !== mine) return;
+        over = true;
+        clear();
+        // The captions changed while they were translated: their texts would land on other captions.
+        const now = o.base();
+        if (captionsKey(now) !== key || a.texts.length !== now.subtitles.items.length) return fail(t("textCaptions.translateStale"));
+        const applied = o.store.apply(applyCaptionTranslation(now, a.texts, a.language, { keyword }));
+        end(applied);
+      },
+      (e: Error) => {
+        if (over || job !== mine) return;
+        over = true;
+        clear();
+        if (textAiFailure(e) === "canceled") return end(false);
+        fail(e.message);
+      },
+    );
+  };
+  const run = {
+    cancel() {
+      card?.destroy();
+      card = null;
+      if (over) return end(false);
+      over = true;
+      clear();
+      void api.textAiCancel(job).catch(() => {});
+      end(false);
+    },
+  };
+  start();
+  return run;
+}
+
 // ------------------------------------------------------------------ small popover (language menu, back to full captions)
 
 function popover(anchor: HTMLElement, items: HTMLElement[]): () => void {
@@ -613,8 +792,8 @@ function popover(anchor: HTMLElement, items: HTMLElement[]): () => void {
   return close;
 }
 
-/** Languages the export can also write (E2 translate menu). */
-const EXPORT_LANGUAGES = ["en", "pt-BR", "es", "fr", "de", "it", "zh-CN", "ja", "ko", "ru", "ar", "hi"];
+/** Languages the captions can be translated into (E2 translate menu). */
+const CAPTION_LANGUAGES = ["pt-BR", "en", "es", "fr", "de", "it", "zh-CN", "ja", "ko", "ru", "ar", "hi"];
 
 function languageName(code: string): string {
   try {
@@ -650,6 +829,7 @@ export class CaptionLines {
   private visible = false;
   private sel = -1;
   private kw: KeywordRun | null = null;
+  private tr: { cancel(): void } | null = null;
   private style: { el: HTMLElement; destroy(): void } | null = null;
   private offStore: () => void;
 
@@ -664,7 +844,7 @@ export class CaptionLines {
     this.joinBtn = btn("join", t("textCaptions.join"), "capl-join", t("textCaptions.joinTip"), "Backspace");
     this.longBtn = btn("warning", t("textCaptions.nextLong", { n: 0 }), "capl-long", t("textCaptions.nextLongTip"));
     this.kwBtn = btn("star", t("textCaptions.keywords"), "capl-keywords", t("textCaptions.keywordsBtnTip"));
-    this.trBtn = btn("globe", t("textCaptions.translate", { languages: "" }), "capl-translate", t("textCaptions.translateTip"));
+    this.trBtn = btn("globe", t("textCaptions.translate"), "capl-translate", t("textCaptions.translateTip"));
     this.trBtn.setAttribute("aria-haspopup", "menu");
     // Split and join act at the text cursor: the buttons never take the focus from the row.
     for (const b of [this.splitBtn, this.joinBtn]) b.addEventListener("mousedown", (e) => e.preventDefault());
@@ -758,6 +938,7 @@ export class CaptionLines {
   /** Takes the tab down (the store subscription, a running job, the style page). */
   destroy(): void {
     this.kw?.cancel();
+    this.tr?.cancel();
     this.closeStyle();
     this.offStore();
     this.root.remove();
@@ -856,12 +1037,13 @@ export class CaptionLines {
     const kw = isKeywordCaptions(this.project, doc);
     this.kwBtn.setAttribute("aria-pressed", String(kw));
     this.kwBtn.classList.toggle("on", kw);
-    this.kwBtn.disabled = !!this.kw;
-    const chosen = textPrefs().exportLanguages ?? [];
-    (this.trBtn.querySelector(".capl-btn-label") as HTMLElement).textContent = t("textCaptions.translate", {
-      languages: (chosen.length ? chosen : [this.suggestedLanguage()]).map(languageName).join(", "),
-    });
-    this.trBtn.classList.toggle("on", chosen.length > 0);
+    this.kwBtn.disabled = !!this.kw || !!this.tr;
+    const lang = this.project.subtitles.language;
+    (this.trBtn.querySelector(".capl-btn-label") as HTMLElement).textContent = lang ? languageName(lang) : t("textCaptions.translate");
+    this.trBtn.dataset.tip = lang ? t("textCaptions.translatedTip", { language: languageName(lang) }) : t("textCaptions.translateTip");
+    this.trBtn.classList.toggle("on", !!lang);
+    this.trBtn.setAttribute("aria-pressed", String(!!lang));
+    this.trBtn.disabled = !!this.kw || !!this.tr || !this.project.subtitles.items.length;
     const editable = this.sel >= 0 && !!this.project.subtitles.items[this.sel];
     this.splitBtn.disabled = !editable;
     this.joinBtn.disabled = !editable;
@@ -1101,9 +1283,13 @@ export class CaptionLines {
     const { width, height } = frameSize(p);
     const sources = mediaSources(this.store);
     // The look first (D2), then the captions: one undo step.
+    const lang = p.subtitles.language;
     void applyLastOrDefaultCaptionStyle(width, height, (patch) => {
       const next = fullCaptions(styledProject(this.project, patch), sources, this.env.doc());
-      this.store.apply(next);
+      if (!lang) return void this.store.apply(next);
+      // The captions were in another language: the new ones are translated too.
+      const look = styledProject(this.project, patch).subtitles.style;
+      this.translateTo(lang, () => fullCaptions(styledProject(this.project, look), sources, this.env.doc()));
     }).catch((e: Error) => this.env.message(e.message, "error"));
   }
 
@@ -1131,8 +1317,15 @@ export class CaptionLines {
       header: this.busy,
       onWords: (words) => {
         this.kw = null;
-        applyKeywordCaptions(this.store, this.env.doc(), words);
-        this.render();
+        const lang = this.project.subtitles.language;
+        if (!lang) {
+          applyKeywordCaptions(this.store, this.env.doc(), words);
+          return this.render();
+        }
+        // Translated captions: the key words are translated too (each with the sentence it was said in).
+        const lines = this.project.subtitles.style.lines;
+        const file = this.store.snapshot?.file ?? "";
+        this.translateTo(lang, () => keywordCaptions(this.project, mediaSources(this.store), this.env.doc(), words), () => linesBefore.set(file, lines));
       },
       onCancel: () => {
         this.kw = null;
@@ -1154,45 +1347,72 @@ export class CaptionLines {
   }
 
   private backToFull(): void {
-    applyFullCaptions(this.store, this.env.doc());
+    const lang = this.project.subtitles.language;
+    if (!lang) return void applyFullCaptions(this.store, this.env.doc());
+    const lines = linesBefore.get(this.store.snapshot?.file ?? "") ?? (defaultCaptionPreset()?.style.lines as SubtitleStyle["lines"] | undefined) ?? "one";
+    this.translateTo(lang, () => fullCaptions(styledProject(this.project, { lines }), mediaSources(this.store), this.env.doc()));
   }
 
-  // ---------------------------------------------------------------- translate (export only)
+  // ---------------------------------------------------------------- translate (subtitles.language)
 
-  /** The language offered first: English, unless the speech is in English. */
-  private suggestedLanguage(): string {
-    const spoken = this.spokenLanguage();
-    return EXPORT_LANGUAGES.find((c) => c.split("-")[0] !== spoken) ?? "en";
-  }
-
+  /** The language spoken in the transcripts ("pt", "en"…; "" when unknown). */
   private spokenLanguage(): string {
     for (const s of this.env.scripts().values()) if (s.transcript.language) return s.transcript.language.split("-")[0].toLowerCase();
     return "";
   }
 
-  /** The languages the export also writes (only `textPrefs().exportLanguages`: the project's captions never change). */
+  /** "Translate": the captions' language (the original, or one to translate them into). */
   private translateMenu(): void {
+    if (this.tr || this.kw) return;
     const spoken = this.spokenLanguage();
-    const items = EXPORT_LANGUAGES.filter((c) => c.split("-")[0] !== spoken).map((code) => {
-      const on = (textPrefs().exportLanguages ?? []).includes(code);
+    const cur = this.project.subtitles.language ?? "";
+    const item = (code: string, label: string) => {
+      const on = code === cur;
       const b = h(
         "button",
-        { type: "button", class: `ctx-item capl-lang${on ? " on" : ""}`, role: "menuitemcheckbox", "aria-checked": String(on), "data-act": "capl-lang", "data-lang": code },
+        { type: "button", class: `ctx-item capl-lang${on ? " on" : ""}`, role: "menuitemradio", "aria-checked": String(on), "data-act": "capl-lang", "data-lang": code },
         on ? inlineIcon("check", 14) : h("span", { class: "ii" }),
-        h("span", { class: "ctx-label" }, languageName(code)),
+        h("span", { class: "ctx-label" }, label),
       );
       b.onclick = () => {
-        const now = textPrefs().exportLanguages ?? [];
-        const add = !now.includes(code);
-        setTextPrefs({ exportLanguages: add ? [...now, code] : now.filter((c) => c !== code) });
-        b.classList.toggle("on", add);
-        b.setAttribute("aria-checked", String(add));
-        b.firstElementChild!.replaceWith(add ? inlineIcon("check", 14) : h("span", { class: "ii" }));
-        this.paintBar(longCaptions(this.project).length, this.env.doc());
+        close();
+        if (code !== cur) this.translateTo(code);
       };
       return b;
+    };
+    const original = item("", spoken ? t("textCaptions.original", { language: languageName(spoken) }) : t("textCaptions.originalPlain"));
+    const others = CAPTION_LANGUAGES.filter((c) => c.split("-")[0] !== spoken).map((c) => item(c, languageName(c)));
+    const close = popover(this.trBtn, [h("div", { class: "capl-pop-head" }, t("textCaptions.languages")), original, ...others]);
+  }
+
+  /**
+   * The captions in `language` (one undo step): `base` gives them in the language
+   * spoken (default: the captions as they are, made again from the text when they
+   * are a translation), then the AI translates them row by row. "" goes back to the
+   * original language without the AI.
+   */
+  private translateTo(language: string, base?: () => Project, onApplied?: () => void): void {
+    if (this.tr) return;
+    const make = base ?? (() => originalCaptions(this.project, mediaSources(this.store), this.env.doc()));
+    if (!language) {
+      const next = make();
+      if (next !== this.project && this.store.apply(next)) onApplied?.();
+      return;
+    }
+    this.trBtn.disabled = this.kwBtn.disabled = true;
+    this.tr = runTranslate({
+      ctx: this.env,
+      store: this.store,
+      language,
+      base: make,
+      rows: [...this.list.querySelectorAll<HTMLElement>(".capl-row")],
+      header: this.busy,
+      onEnd: (applied) => {
+        this.tr = null;
+        if (applied) onApplied?.();
+        this.render();
+      },
     });
-    popover(this.trBtn, [h("div", { class: "capl-pop-head" }, t("textCaptions.languages")), ...items]);
   }
 }
 

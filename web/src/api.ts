@@ -118,11 +118,11 @@ export interface TextAiHighlightsAnswer {
   revision: string;
   items: { title: string; from: number; to: number; quote: string }[];
 }
-/** `srt`: the project's captions in stored order, same timings, text translated; `language` canonical BCP 47. */
+/** `texts`: one translated text per caption sent (or per project caption, in stored order); `language` canonical BCP 47. */
 export interface TextAiTranslateAnswer {
   job: string;
   language: string;
-  srt: string;
+  texts: string[];
 }
 /** GET /api/text-ai/:job (the last 20 finished jobs are kept in memory). */
 export interface TextAiJobView {
@@ -212,8 +212,6 @@ export const api = {
   openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
   /** Writes `project` as a new project file next to the open one ("<name>.chris", " 2"… when taken); does not open it. */
   deriveProject: (name: string, project: Project | ProjectInput) => req<{ file: string }>("POST", "/api/project/derive", { name, project }),
-  /** Writes "<video>.<language>.srt" next to the video of a finished render (not a draft); answers the file written. */
-  renderSrt: (jobId: string, b: { language: string; srt: string }) => req<{ file: string }>("POST", `/api/jobs/${encodeURIComponent(jobId)}/srt`, b),
   /** Writes a custom caption animation's file into the project; the value for subtitles.style.custom comes back. */
   writeCaptionAnimation: (b: { name: string; code?: string; colors?: Record<string, { label: string; value: string }>; letters?: boolean }) =>
     req<{ custom: NonNullable<SubtitleStyle["custom"]> }>("POST", "/api/caption-animation", b),
@@ -263,8 +261,8 @@ export const api = {
   textAiKeywords: (b: { revision?: string } & TextAiJobOption = {}) => req<TextAiKeywordsAnswer>("POST", "/api/text-ai/keywords", b),
   /** Highlights for short videos; `count` 1–5, default 3. */
   textAiHighlights: (b: { revision?: string; count?: number } & TextAiJobOption = {}) => req<TextAiHighlightsAnswer>("POST", "/api/text-ai/highlights", b),
-  /** The project's captions translated to `language` (BCP 47) as SRT; the project is not changed. */
-  textAiTranslate: (b: { language: string } & TextAiJobOption) => req<TextAiTranslateAnswer>("POST", "/api/text-ai/translate", b),
+  /** Captions (`items`, else the project's) translated to `language` (BCP 47); the project is not changed. */
+  textAiTranslate: (b: { language: string; items?: { text: string; context?: string }[] } & TextAiJobOption) => req<TextAiTranslateAnswer>("POST", "/api/text-ai/translate", b),
   /** Cancels a job by its id, or every running job of a kind; answers how many were running. */
   textAiCancel: (jobOrKind: string) => req<{ canceled: number }>("DELETE", `/api/text-ai/${encodeURIComponent(jobOrKind)}`),
   /** The current `scriptRevision` of the edit (the browser cannot compute it), to pass as `revision`. */

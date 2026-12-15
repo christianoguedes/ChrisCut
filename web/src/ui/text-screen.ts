@@ -41,13 +41,14 @@ import {
   type ScriptSources,
   type ScriptToken,
 } from "../../../src/core/script.js";
+import { applyCaptionTranslation } from "../../../src/core/caption-translate.js";
 import { applyReview, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
 import { lengthOf } from "../../../src/core/edit.js";
 import { frameSize } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import type { JobSummary } from "../../../src/server/types.js";
 import { fmtNumber, t, tn, type MessageKey } from "../../../src/i18n/index.js";
-import { api } from "../api.js";
+import { api, textAiFailure } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
@@ -99,6 +100,8 @@ const fmtS = (s: number) => `${fmtNumber(s, { minimumFractionDigits: 1, maximumF
 /** "10" or "2.5" (the pause threshold of the toolbar). */
 const fmtN = (s: number) => fmtNumber(s, { maximumFractionDigits: 1 });
 
+/** How long after a double click the word opens for correcting (a third click selects the paragraph instead), ms. */
+const DOUBLE_FIX_DELAY = 300;
 /** The Fix-word field grows by this many characters at a time. */
 const WIDTH_STEP = 8;
 
@@ -216,6 +219,8 @@ export class TextScreen {
   private visible = false;
   private dirty = true;
   private restoreMemory: Memory | null = null;
+  /** A double click's correction waiting for a possible third click (the paragraph). */
+  private fixTimer = 0;
   /** The word being corrected, in place. */
   private editing: { key: string; input: HTMLInputElement } | null = null;
   /** Mouse gesture in progress. */
@@ -569,7 +574,12 @@ export class TextScreen {
     const clips = p.clips.filter((c) => ready.includes(c.asset) && !p.subtitles.items.some((it) => it.clip === c.id)).map((c) => c.id);
     if (!clips.length) return;
     const doc = buildScript(p, this.sources, this.scripts);
-    if (p.subtitles.items.length) return this.applyCaptions(captionsFromScript(p, this.sources, doc, clips));
+    if (p.subtitles.items.length) {
+      const before = new Set(p.subtitles.items.map((it) => it.id ?? ""));
+      this.applyCaptions(captionsFromScript(p, this.sources, doc, clips));
+      if (p.subtitles.language) void this.translateNew(p.subtitles.language, before);
+      return;
+    }
     // The project's first captions start from the last look used, else the default style (D2):
     // the look and the captions in one undo step (a custom animation's file is written first).
     const { width, height } = frameSize(p);
@@ -579,6 +589,30 @@ export class TextScreen {
       const next = captionsFromScript(styledProject(now, look), this.sources, buildScript(now, this.sources, this.scripts), clips);
       if (next.subtitles.items.length) this.applyCaptions(next, { keepLook: true });
     }).catch((e: Error) => this.env.message(e.message, "error"));
+  }
+
+  /**
+   * The captions are a translation (`subtitles.language`): the ones just made from
+   * the text (ids not in `before`) are translated too, in a second undo step, if
+   * they are still there as they were made.
+   */
+  private async translateNew(language: string, before: Set<string>): Promise<void> {
+    const made = this.store.project;
+    const fresh = made.subtitles.items.map((it, i) => (before.has(it.id ?? "") ? -1 : i)).filter((i) => i >= 0);
+    if (!fresh.length) return;
+    try {
+      const a = await api.textAiTranslate({ language, items: fresh.map((i) => ({ text: made.subtitles.items[i].text })) });
+      const now = this.store.project;
+      const texts = now.subtitles.items.map(() => "");
+      for (const [n, i] of fresh.entries()) {
+        const it = made.subtitles.items[i];
+        const j = now.subtitles.items.findIndex((x) => x.id === it.id && x.text === it.text);
+        if (j >= 0) texts[j] = a.texts[n] ?? "";
+      }
+      if (texts.some(Boolean)) this.store.apply(applyCaptionTranslation(now, texts, a.language));
+    } catch (e) {
+      if (textAiFailure(e as Error) !== "canceled") this.env.message((e as Error).message, "error");
+    }
   }
 
   private get sources(): Map<string, SourceInfo> {
@@ -1348,6 +1382,11 @@ export class TextScreen {
   }
 
   private onDown(e: MouseEvent): void {
+    // A third click (the paragraph) or any new click: the double click's correction does not open.
+    if (this.fixTimer) {
+      clearTimeout(this.fixTimer);
+      this.fixTimer = 0;
+    }
     if (e.button !== 0) return;
     const target = e.target as Element | null;
     if (target?.closest?.(".script-edit, .script-todo, .script-redo")) return;
@@ -1405,7 +1444,7 @@ export class TextScreen {
     this.drag = { mode: move ? "move" : "select", from: key, x: e.clientX, y: e.clientY, moved: false };
   }
 
-  /** Double click: the word (as in any text). "Fix word" or F2 corrects it. */
+  /** Double click: the word is selected and opens for correcting its text in place (as "Fix word" or F2). */
   private onDouble(e: MouseEvent): void {
     const key = this.keyAt(e);
     const k = key ? this.token(key) : undefined;
@@ -1413,6 +1452,13 @@ export class TextScreen {
     e.preventDefault();
     this.anchor = k.key;
     this.selectRange(k.key, k.key);
+    if (k.kind === "pause" || k.wordId === undefined) return;
+    // Opened once a third click (the paragraph) can no longer come.
+    if (this.fixTimer) clearTimeout(this.fixTimer);
+    this.fixTimer = window.setTimeout(() => {
+      this.fixTimer = 0;
+      if (this.selected.size === 1 && this.selected.has(k.key)) this.startEditing(k.key);
+    }, DOUBLE_FIX_DELAY);
   }
 
   private sections(): HTMLElement[] {

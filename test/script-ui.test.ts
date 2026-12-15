@@ -274,14 +274,14 @@ describe("script panel", () => {
     await expect.poll(() => page.locator(".script-text .w.edited").count()).toBe(0);
   });
 
-  it("Fix word (a double click selects the word) corrects its text (Tab to the next one); the cut and the captions' timing stay", async () => {
+  it("a double click on a word opens it for correcting (as Fix word); Tab goes to the next one; the cut and the captions' timing stay", async () => {
     // Captions from the text first: the correction shows in them.
     await makeCaptions();
     await expect.poll(async () => (await project()).subtitles.items.filter((it) => it.clip === "c1").length).toBeGreaterThan(0);
     const before = await project();
     await word("muito").dblclick();
-    await page.locator('[data-act="text-correct"]').click();
     const input = page.locator(".script-edit");
+    await expect.poll(() => input.inputValue()).toBe("muito");
     await input.fill("bem");
     await input.press("Tab");
     // On to "fácil", corrected too.
@@ -308,7 +308,6 @@ describe("script panel", () => {
       (window as unknown as { keep: HTMLElement[] }).keep = ["Olá", "hoje", "vamos", "um"].map((x) => w.find((e) => e.textContent === x)!);
     });
     await word("pessoal").dblclick();
-    await page.locator('[data-act="text-correct"]').click();
     const input = page.locator(".script-edit");
     await expect.poll(() => input.isVisible()).toBe(true);
     // A key typed lays out only the field (not the whole text), and its width does not follow every letter.

@@ -6,10 +6,11 @@ import { describe, expect, it } from "vitest";
 import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
 import { syncLinked } from "../src/core/edit.js";
 import {
-  buildScript, captionsFromScript, copyTokens, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
+  buildScript, captionsFromScript, copyTokens, correctCaptions, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
   type ScriptDoc, type ScriptSources,
 } from "../src/core/script.js";
 import { moveStretch } from "../src/core/script.js";
+import { applyCaptionTranslation, spreadWords } from "../src/core/caption-translate.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
@@ -740,5 +741,70 @@ describe("cut to move, then paste: the captions go with the words", () => {
     const d = buildScript(p0, sources, scripts);
     const p = moveTokens(p0, sources, d, keysOf(d, "Olá", "pessoal"), keysOf(d, "fácil")[0], false);
     expect(captionWords(p)).toEqual([...TEXTS.slice(2), "Olá", "pessoal"]);
+  });
+});
+
+describe("translated captions (subtitles.language)", () => {
+  const made = () => {
+    const p0 = base();
+    p0.subtitles.style.fontSize = 40;
+    return captionsFromScript(p0, sources, buildScript(p0, sources, scripts));
+  };
+  const translated = () => applyCaptionTranslation(made(), ["Hello everyone today we will talk", "about editing it is very easy"], "en");
+
+  it("each caption keeps its times and clip; its words are the translation, timed over the original speech by length", () => {
+    const p = made();
+    const t = translated();
+    expect(t.subtitles.language).toBe("en");
+    t.subtitles.items.forEach((it, i) => {
+      const was = p.subtitles.items[i];
+      expect([it.start, it.end, it.clip]).toEqual([was.start, was.end, was.clip]);
+      expect(it.words!.map((w) => w.text).join(" ")).toBe(it.text);
+      // From the first original word's start to the last one's end, in order, without overlaps.
+      expect(it.words![0].start).toBeCloseTo(was.words![0].start, 6);
+      expect(it.words!.at(-1)!.end).toBeCloseTo(was.words!.at(-1)!.end, 6);
+      for (let j = 1; j < it.words!.length; j++) expect(it.words![j].start).toBeCloseTo(it.words![j - 1].end, 6);
+    });
+    // A longer word gets more of the time.
+    const w = t.subtitles.items[0].words!;
+    expect(w[1].end - w[1].start).toBeGreaterThan(w[0].end - w[0].start);
+    expect(spreadWords("a bb", 0, 5)).toEqual([
+      { text: "a", start: 0, end: 2 },
+      { text: "bb", start: 2, end: 5 },
+    ]);
+    // An empty translation keeps the caption.
+    expect(applyCaptionTranslation(made(), ["", "x"], "en").subtitles.items[0].text).toBe("Olá pessoal hoje vamos falar");
+  });
+
+  it("a key-word caption stays one word entry, at the original word's time", () => {
+    const p = made();
+    p.subtitles.items = [{ id: "k1", start: 1.5, end: 2.1, text: "hoje", words: [{ text: "hoje", start: 1.5, end: 1.9 }], clip: "c1" }];
+    p.subtitles.style.lines = "word";
+    const t = applyCaptionTranslation(p, ["this  day"], "en", { keyword: true });
+    expect(t.subtitles.items[0]).toMatchObject({ text: "this day", start: 1.5, end: 2.1, words: [{ text: "this day", start: 1.5, end: 1.9 }] });
+  });
+
+  it("correcting the transcript does not touch translated captions, nor does a caption break; a cut still trims them", () => {
+    const t = translated();
+    const d = buildScript(t, sources, scripts);
+    const fixed = correctWords(t, d, scripts, new Map([[keysOf(d, "hoje")[0], "Hoje!"]]));
+    expect(fixed.subtitles.items).toEqual(t.subtitles.items);
+    expect(fixed.assets.find((a) => a.id === "fala")!.transcriptEdits?.text?.["2"]).toBe("Hoje!");
+    const broken = setCaptionBreak(t, d, keysOf(d, "vamos")[0], true);
+    expect(broken.subtitles.items).toEqual(t.subtitles.items);
+    expect(correctCaptions(t, d, [{ key: keysOf(d, "hoje")[0], text: "x" }]).changed).toEqual([]);
+    // Cutting the first two seconds of speech takes the translated words said there.
+    const cutP = deleteTokens(t, sources, d, keysOf(d, "Olá", "pessoal"));
+    expect(cutP.subtitles.language).toBe("en");
+    expect(cutP.subtitles.items[0].text.startsWith("Hello")).toBe(false);
+  });
+
+  it("captions made again from the text for every clip are in the language spoken again", () => {
+    const t = translated();
+    const again = captionsFromScript(t, sources, buildScript(t, sources, scripts));
+    expect(again.subtitles.language).toBeUndefined();
+    expect(again.subtitles.items.map((it) => it.text)).toEqual(["Olá pessoal hoje vamos falar", "de edição é muito fácil"]);
+    // For some clips only (a file transcribed in place): the translation stays.
+    expect(captionsFromScript(t, sources, buildScript(t, sources, scripts), ["c1"]).subtitles.language).toBe("en");
   });
 });

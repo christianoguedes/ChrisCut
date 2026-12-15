@@ -3,7 +3,8 @@
  * passages, summary, key words, highlights and translated captions. Every route
  * gets a fake answer, an invalid answer (a clear localised error, nothing
  * crashes) and a cancel; summary and key words refuse an old revision; translate
- * keeps the number of cues and their timings. The model is always a fake
+ * answers one text per caption (the project's, or the ones sent, key words with
+ * their sentence). The model is always a fake
  * `agentQuery`: no test touches the network.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -14,7 +15,6 @@ import path from "node:path";
 import { WebSocket } from "ws";
 import { makeSample } from "../examples/make-sample.js";
 import { buildScript, type ScriptSources } from "../src/core/script.js";
-import { parseSrt } from "../src/core/srt.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
@@ -406,28 +406,42 @@ const translator = answering((prompt) => {
 });
 
 describe("POST /api/text-ai/translate", () => {
-  it("answers valid SRT with the same number of cues and the same timings, in chunks with progress", async () => {
+  it("answers one text per project caption, in order, in chunks with progress", async () => {
     project = baseProject(TRANSLATE_CHUNK + 10);
     model = translator;
-    const r = await api<{ job: string; language: string; srt: string }>("POST", "/api/text-ai/translate", { language: "en-us" });
+    const r = await api<{ job: string; language: string; texts: string[] }>("POST", "/api/text-ai/translate", { language: "en-us" });
     expect(r.status).toBe(200);
     expect(r.json.language).toBe("en-US");
-    const cues = parseSrt(r.json.srt);
     const items = project.subtitles.items;
-    expect(cues).toHaveLength(items.length);
-    for (const [i, c] of cues.entries()) {
-      expect(c.start).toBeCloseTo(items[i].start, 3);
-      expect(c.end).toBeCloseTo(items[i].end, 3);
-      expect(c.text).toBe(`EN ${items[i].text}`);
-    }
+    expect(r.json.texts).toHaveLength(items.length);
+    for (const [i, text] of r.json.texts.entries()) expect(text).toBe(`EN ${items[i].text}`);
     // Line breaks of a caption survive the round trip.
-    expect(cues[3].text).toBe("EN linha 3\nsegunda");
+    expect(r.json.texts[3]).toBe("EN linha 3\nsegunda");
     expect(calls).toHaveLength(2);
     expect(calls[0].prompt).toContain("Target language: American English (en-US).");
     const progress = jobEvents(r.json.job).map((e) => e.progress);
     expect(progress).toContain(0.5);
-    // The project's captions are never touched.
+    // The project's captions are never touched: the browser applies the answer.
     expect(project.subtitles.items[0].text).toBe("legenda 0");
+  });
+
+  it("translates the captions the browser sends; a key word goes with the sentence it was said in", async () => {
+    model = translator;
+    const r = await api<{ texts: string[] }>("POST", "/api/text-ai/translate", {
+      language: "pt-BR",
+      items: [{ text: "Hello there" }, { text: "Christmas", context: "are you all set for Christmas this year" }],
+    });
+    expect(r.status).toBe(200);
+    expect(r.json.texts).toEqual(["EN Hello there", "EN Christmas  «in: are you all set for Christmas this year»"]);
+    expect(calls[0].prompt).toContain("0: Hello there\n1: Christmas  «in: are you all set for Christmas this year»");
+    expect(calls[0].prompt).toContain("Target language: Brazilian Portuguese (pt-BR).");
+    expect(calls[0].options.systemPrompt).toContain("single key word");
+    for (const items of ["x", [{ text: 3 }], [{ text: "a", context: 5 }], [null]]) {
+      const bad = await api<{ error: string }>("POST", "/api/text-ai/translate", { language: "es", items });
+      expect(bad.status, JSON.stringify(items)).toBe(400);
+      expect(bad.json.error).toBe(t("textAi.badCaptions"));
+    }
+    expect((await api("POST", "/api/text-ai/translate", { language: "es", items: [] })).status).toBe(404);
   });
 
   it("an answer with a caption missing is sent back once, then refused", async () => {
@@ -644,12 +658,11 @@ describe("text-ai in the editor's server", () => {
     model = translator;
     const r = await fetch(`${srv.url}/api/text-ai/translate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ language: "en", job: "srv-1" }) });
     expect(r.status).toBe(200);
-    const { srt } = (await r.json()) as { srt: string };
+    const { texts } = (await r.json()) as { texts: string[] };
     const { project } = (await (await fetch(`${srv.url}/api/project`)).json()) as { project: Project };
-    const cues = parseSrt(srt);
-    expect(cues.length).toBe(project.subtitles.items.length);
-    expect(cues.length).toBeGreaterThan(0);
-    expect(cues.map((c) => [c.start, c.end])).toEqual(project.subtitles.items.map((it) => [it.start, it.end]));
+    expect(texts.length).toBe(project.subtitles.items.length);
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts).toEqual(project.subtitles.items.map((it) => `EN ${it.text}`));
     await until(() => seen.some((e) => e.type === "text-ai" && e.job === "srv-1" && e.state === "done"));
     expect(seen.find((e) => e.type === "text-ai" && e.job === "srv-1")).toMatchObject({ kind: "translate", state: "running" });
   });

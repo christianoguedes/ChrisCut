@@ -106,7 +106,9 @@ Asked for a level, read the script and the transcripts' suggested cuts, keep onl
 
 ### Translated captions
 
-The Captions tab's language menu ("Also export in English") only chooses languages for the export: the export writes a translated `.srt` per language (`<name>.<lang>.srt`) with the same timings. It never changes the project's captions. If the person asks you to translate the captions shown in the video, that is a text change of every item: confirm they want the video's captions replaced, not an extra file.
+The Captions tab's **Translate** button (globe) puts every caption of the project in another language: the person picks the language, the AI translates, and the captions on the video are replaced (one undo). `subtitles.language` records the language (BCP 47, e.g. `"pt-BR"`); unset means the language spoken. Each caption keeps its `start`/`end` and `clip`; its `words` are the translated words, timed over the time the original words were said (by length), so the word animations keep working. Key-word captions keep one word each (the translated word, at the original word's time). The menu's "Original" makes the captions again from the transcript.
+
+When the person asks you to translate the captions, point them to Translate (they can read and fix each line in the Captions tab afterwards), or do it yourself: write every item's `text` and `words` (same `start`/`end`/`clip`; spread the words over the time of the original ones) and set `/subtitles/language`, in one `patch_project`. While `subtitles.language` is set, the captions are not the transcript's words: `correct_script_words` changes the transcript only, so fix a translated caption by editing its item. There is no separate translated `.srt` export.
 
 ### Style or text?
 

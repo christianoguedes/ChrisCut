@@ -487,6 +487,17 @@ export const SubtitlesSchema = z
     /** SRT file the items came from (informational; use `chriscut srt` to (re)import). */
     source: z.string().optional(),
     hidden: z.boolean().default(false),
+    /**
+     * The language the captions were translated into (BCP 47, e.g. "pt-BR";
+     * the Text screen's "Translate"). Unset: the language spoken. While set, the
+     * captions' words are their own (timed over each caption, not tied to the
+     * transcript): correcting a word of the transcript does not change them.
+     */
+    language: z
+      .string()
+      .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}$/)
+      .optional()
+      .describe("Language the captions were translated into (BCP 47); unset: the language spoken"),
     style: SubtitleStyleSchema.prefault({}),
     items: z.array(SubtitleItemSchema).default([]),
   })

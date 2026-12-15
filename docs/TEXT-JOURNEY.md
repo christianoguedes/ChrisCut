@@ -660,7 +660,7 @@ Today's floating bar uses the scissors-like `razor` icon for delete, which reads
 **E1.3 The text.**
 
 - Paragraphs, each with a drag handle (six dots) and its time in the left margin. A file header (film icon + file name, and `· 3 passages` when applicable) separates files.
-- **Selecting is click and drag, like any text.** No Ctrl, no Shift needed. The cursor over the text is the I-beam. `Shift+click` extends, double click selects the word, triple click the paragraph, `Ctrl+A` everything (kept from today).
+- **Selecting is click and drag, like any text.** No Ctrl, no Shift needed. The cursor over the text is the I-beam. `Shift+click` extends, double click selects the word and opens it for correcting its text in place (as **Fix word**), triple click the paragraph, `Ctrl+A` everything (kept from today).
 - A plain click places the **cursor**: a thin `--accent` vertical bar between two words, and moves the playhead (and the preview) there. The word being played is highlighted while playing.
 - When something is selected, a small floating bar appears right above the selection with **only the two most used**: **Remove from the video** (filled `--accent`, trash, `Del`) and **Listen** (play). Everything else is in the selection row.
 - Cuts already made: the removed words are shown struck through in a muted `--accent`, or collapsed as a pill `✂ 2.1 s removed / 2,1 s removidos` when long. Selecting them enables Restore. On the compact timeline each is an orange tick.
@@ -702,7 +702,7 @@ New file: `web/src/ui/caption-lines.ts`.
 | `capl-join` | join icon + **Join with the previous / Juntar com a anterior** + `Backspace` hint | Removes the break before this line (`setCaptionBreak(…, false)`). Works with the cursor at the start of the line. |
 | `capl-long` | warning icon + **Next long line · N / Próxima linha longa · N** | Jumps to the next caption longer than the style allows (`captionMaxChars`). Hidden when N = 0. |
 | `capl-keywords` | star + **Key words only (AI) / Só palavras-chave (IA)** | Same as S3 `keywords`; loading pattern 4; one undo; pressing it again offers **Back to full captions / Voltar às legendas completas**. |
-| `capl-translate` | globe + **Also export in English / Exportar também em inglês** | A menu of languages. It only sets what the export will also write: a translated `.srt` next to the video. **It never changes the project's captions.** (section 6.4) |
+| `capl-translate` | globe + **Translate / Traduzir** (once translated: the language's name, pressed) | A menu with the captions' language: **Original (<language spoken>)** and the other languages. Choosing one translates **every caption of the project** into it (loading pattern 4, one undo; `subtitles.language`); the rows then show the translation, to read and fix line by line. Original makes the captions again from the text. (section 6.4) |
 
 **The list:** one row per caption **as it will appear**: time on the left (`0:14,2`), the caption text large. Captions are the unit here, not words.
 
@@ -736,7 +736,7 @@ File: `web/src/ui/text-more.ts`.
 | | Hide the jumps / Disfarçar os pulos | Toggles the alternating zoom on the cuts of the edit now (`applyJumpZoom` / `removeJumpZoom`); a check shows when it is on |
 | **CAPTION / LEGENDAR** | Style and animation / Estilo e animação | S3 panel |
 | | Key words only / Só palavras-chave | E2 action |
-| | Other languages / Outros idiomas | E2 translate menu |
+| | Translate captions / Traduzir legendas | E2 translate menu |
 | **AFTER / DEPOIS** | Highlights for shorts / Destaques para curtos | Highlights (below) |
 | | Export captions (.srt) / Exportar legendas (.srt) | The existing subtitle export |
 
@@ -883,11 +883,11 @@ Same pattern as `transcript-analysis.ts`: a one-shot Agent SDK query with no too
 | `POST /api/text-ai/summary` | `{ targetSeconds, instructions?, revision }` | `{ cuts: [{ from, to, note }] }` (script word indices to **remove** so that what stays is about `targetSeconds`) | S2 Summary |
 | `POST /api/text-ai/keywords` | `{ revision }` | `{ words: number[] }` (script indices of the key words, about one every 2 to 4 s of speech) | S3, E2 |
 | `POST /api/text-ai/highlights` | `{ revision, count: 3 }` | `{ items: [{ title, from, to, quote }] }` (15 to 60 s each) | E3 |
-| `POST /api/text-ai/translate` | `{ language }` | `{ srt: string }` (the project's captions, same timings, translated) | export only |
+| `POST /api/text-ai/translate` | `{ language, items?: [{ text, context? }] }` | `{ texts: string[] }` (one per caption sent, else per project caption; a key word carries the sentence it was said in as `context`) | E2 Translate |
 | `DELETE /api/text-ai/:job` | — | aborts | every pattern's Cancel |
 
 - **Key-word captions** are created in the browser from the answer: one caption per key word (`text` = the word, `start`/`end` = the word's time extended to at least 0.6 s, `clip` = its clip, `words` = that one word), `subtitles.style.lines = "word"`. The full captions can come back at any time with `captionsFromScript`.
-- **Translated captions are export only.** The chosen languages are kept in `chrisCut.textPrefs`; the export dialog (`web/src/ui/export.ts` / `render.ts`) writes `<name>.<lang>.srt` next to the video using `/api/text-ai/translate`. The project's captions are never replaced.
+- **Translated captions replace the project's captions** (`subtitles.language`, `src/core/caption-translate.ts`): each caption keeps its times and clip; its words are the translated ones, timed over the time the original words were said, so the word animations (Highlight, karaoke…) keep working. Key-word captions are translated word by word with the sentence each was said in, and keep the original word's time. While the captions are translated, Key words only and Back to full captions translate their result too; correcting the transcript does not change them; Original makes them again from the text. Nothing is exported apart from the video.
 - The summary level must be taught to the assistants too: `assets/agent-skills/chriscut-subtitles/SKILL.md` gains "Summarise to a target length" (wanted length → `get_script` → choose what to remove → `cut_script_ranges`, always after showing the plan), and the five levels with what each cuts.
 
 ### 6.5 `ScriptView`: read-only text of a script doc (`web/src/ui/script-view.ts`, new)
@@ -1072,8 +1072,8 @@ The agents of Wave 2 raised these questions. The orchestrator applied the defaul
 | X15 | E1 "· N passages" in the file header. | Only from the S1 draft of this visit. No format change. |
 | X16 | E1.5 Pauses over a review: a newly marked pause. | Starts "will be cut" unless every pause of the review was switched off. |
 | X17 | E1 with no review: local suggestions. | Only the pauses ≥ `pauseCut` (no AI). The AI cuts appear only when asked (rule 2). |
-| X18 | Translated captions on export. | Written **next to the rendered video** as `<name>.<lang>.srt` through a server route. Download only as a fallback when there is no output path. |
-| X19 | Translated captions for drafts / Export project. | Only after a render that is not a draft. Not in Export project. |
+| X18 | Translated captions on export. | Replaced: the captions themselves are translated in the project (E2 Translate); no separate `.srt` is written. |
+| X19 | Translated captions for drafts / Export project. | Nothing special: the project's captions are the translated ones. |
 | X20 | The skill's "show the plan before cuts it chooses itself". | Everywhere, not only in Text mode. |
 | X21 | W4 discount. | Computed on the server from the review cuts that are on by default (as built). |
 | X22 | W9 job ids. | Refuse only the ids of jobs still running (as built). |
