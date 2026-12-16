@@ -18,6 +18,12 @@ rmSync(path.dirname(process.env.CHRISCUT_SETTINGS), { recursive: true, force: tr
 process.env.CHRISCUT_AGENTS_SYSTEM = "0";
 // Never download a real model (e.g. finishing the first-run setup starts the auto reframe model's download).
 process.env.CHRISCUT_MODEL_DOWNLOADS = "off";
+// A real footage search model on this machine (CHRIS_SIGLIP) is for the real-model test blocks only, which read
+// CHRIS_SIGLIP_REAL: no test server may find it and start indexing its media with it in the background.
+if (process.env.CHRIS_SIGLIP) {
+  process.env.CHRIS_SIGLIP_REAL = process.env.CHRIS_SIGLIP;
+  delete process.env.CHRIS_SIGLIP;
+}
 // The interface (server, editor and app) in American English: tests compare
 // texts through the same messages (t()) the app shows.
 process.env.CHRISCUT_LOCALE = "en-US";

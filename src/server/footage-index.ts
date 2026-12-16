@@ -32,12 +32,12 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { ffmpegPath } from "../core/ffmpeg.js";
-import { appendSamples, decodeIndex, emptyIndex, encodeIndex, FOOTAGE_INTERVAL, type FootageIndex } from "../core/footage-search.js";
+import { appendSamples, decodeIndex, decodeIndexHeader, emptyIndex, encodeIndex, FOOTAGE_INTERVAL, type FootageIndex, type FootageIndexHeader } from "../core/footage-search.js";
 import { cpuCount, lowerPriority } from "../core/performance.js";
 import type { MediaInfo } from "../core/probe.js";
 import { CACHE_DIR, proxyPath } from "../core/proxy.js";
@@ -97,6 +97,20 @@ export async function readFootageIndex(file: string): Promise<FootageIndex | nul
   const bytes = await readFile(file).catch(() => null);
   const index = bytes && decodeIndex(bytes);
   return index && index.model === FOOTAGE_MODEL_VERSION ? index : null;
+}
+
+/** What a stored index holds, from its first bytes only (null: none, or not made with today's model, or cut short). */
+export async function readFootageHeader(file: string): Promise<FootageIndexHeader | null> {
+  const fh = await open(file, "r").catch(() => null);
+  if (!fh) return null;
+  try {
+    const buf = Buffer.alloc(4096);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const head = decodeIndexHeader(buf.subarray(0, bytesRead));
+    return head && head.model === FOOTAGE_MODEL_VERSION && (await fh.stat()).size === head.bytes ? head : null;
+  } finally {
+    await fh.close();
+  }
 }
 
 async function writeFootageIndex(file: string, index: FootageIndex): Promise<void> {

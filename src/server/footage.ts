@@ -40,6 +40,7 @@ import {
   usedRanges,
   vectorAt,
   type FootageIndex,
+  type FootageIndexHeader,
   type SearchFile,
   type TextSource,
   type TimeRange,
@@ -55,9 +56,9 @@ import {
   canIndex,
   expectedSamples,
   footageFolder,
-  footageIndexFile,
   frameSource,
   indexMedia,
+  readFootageHeader,
   readFootageIndex,
   readModelFrame,
   siglipEmbedder,
@@ -81,6 +82,8 @@ const LIKE_SKIP = 2;
 const LIMIT_DEFAULT = 8;
 const LIMIT_MAX = 50;
 const THUMBS = 200;
+/** Indexes kept in memory between searches (bytes of their files; 5.5 MB per hour of footage). The least recently searched go first. */
+const INDEX_MEMORY = 256 << 20;
 const QUERIES = 32;
 
 export class FootageError extends Error {
@@ -116,11 +119,12 @@ interface FileEntry {
   info: MediaInfo;
 }
 
-/** What is stored for a fingerprint, as of the index file's last change. */
+/** What is stored for a fingerprint, as of the index file's last change: its header always, its vectors once a search read them. */
 interface Stored {
   mtimeMs: number;
   size: number;
-  index: FootageIndex | null;
+  head: FootageIndexHeader | null;
+  index?: FootageIndex | null;
 }
 
 interface Task {
@@ -136,6 +140,8 @@ const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
 export class Footage {
   private dir = "";
+  /** `.chris-cache/<footage index>` of the project, as of the last look. */
+  private folder = "";
   /** Asset id → the file it is, for the files the index covers. */
   private files = new Map<string, FileEntry>();
   private stored = new Map<string, Stored>();
@@ -192,15 +198,15 @@ export class Footage {
   // What is stored
 
   private indexFile(fingerprint: string): string {
-    return footageIndexFile(this.dir, fingerprint);
+    return path.join(this.folder, `${fingerprint}.ccfi`);
   }
 
   private offFile(fingerprint: string): string {
-    return path.join(footageFolder(this.dir), `${fingerprint}.off`);
+    return path.join(this.folder, `${fingerprint}.off`);
   }
 
-  /** The stored index of a fingerprint (complete or partial), read again only when its file changed. */
-  private async index(fingerprint: string): Promise<FootageIndex | null> {
+  /** What is stored for a fingerprint (its header: a few bytes), read again only when its file changed. */
+  private async look(fingerprint: string): Promise<Stored | null> {
     const file = this.indexFile(fingerprint);
     const st = await stat(file).catch(() => null);
     if (!st) {
@@ -208,14 +214,33 @@ export class Footage {
       return null;
     }
     const have = this.stored.get(fingerprint);
-    if (have && have.mtimeMs === st.mtimeMs && have.size === st.size) return have.index;
-    const index = await readFootageIndex(file);
-    this.stored.set(fingerprint, { mtimeMs: st.mtimeMs, size: st.size, index });
-    return index;
+    if (have && have.mtimeMs === st.mtimeMs && have.size === st.size) return have;
+    const now: Stored = { mtimeMs: st.mtimeMs, size: st.size, head: await readFootageHeader(file).catch(() => null) };
+    this.stored.set(fingerprint, now);
+    return now;
   }
 
-  private known(fingerprint: string): FootageIndex | null {
-    return this.stored.get(fingerprint)?.index ?? null;
+  /** The stored index of a fingerprint (complete or partial) with its vectors, for a search. */
+  private async index(fingerprint: string): Promise<FootageIndex | null> {
+    const have = await this.look(fingerprint);
+    if (!have?.head) return null;
+    if (have.index === undefined) have.index = await readFootageIndex(this.indexFile(fingerprint));
+    // Most recently used last; the oldest vectors are let go when there are too many.
+    this.stored.delete(fingerprint);
+    this.stored.set(fingerprint, have);
+    let bytes = 0;
+    for (const s of this.stored.values()) if (s.index) bytes += s.size;
+    for (const [fp, s] of this.stored) {
+      if (bytes <= INDEX_MEMORY) break;
+      if (!s.index || fp === fingerprint) continue;
+      bytes -= s.size;
+      delete s.index;
+    }
+    return have.index;
+  }
+
+  private known(fingerprint: string): FootageIndexHeader | null {
+    return this.stored.get(fingerprint)?.head ?? null;
   }
 
   // ---------------------------------------------------------------------------
@@ -245,6 +270,7 @@ export class Footage {
       this.off.clear();
       this.thumbs.clear();
     }
+    this.folder = footageFolder(dir);
     const media = this.host.media();
     const files = new Map<string, FileEntry>();
     for (const a of this.host.project().assets) {
@@ -256,7 +282,7 @@ export class Footage {
     this.files = files;
     const prints = new Set([...files.values()].map((f) => f.fingerprint));
     for (const fp of prints) {
-      await this.index(fp);
+      await this.look(fp);
       if (existsSync(this.offFile(fp))) this.off.add(fp);
       else this.off.delete(fp);
     }
@@ -321,11 +347,12 @@ export class Footage {
       key: `footage:${fingerprint}`,
       front,
       started: false,
-      progress: have ? Math.min(1, have.times.length / expected) : 0,
-      seconds: have ? Math.min(info.duration, have.times.length * have.interval) : 0,
+      progress: have ? Math.min(1, have.count / expected) : 0,
+      seconds: have ? Math.min(info.duration, have.count * have.interval) : 0,
     };
     this.task = task;
     const dir = this.dir;
+    const file = this.indexFile(fingerprint);
     const run = this.host.lane.add(
       task.key,
       "footage",
@@ -334,7 +361,7 @@ export class Footage {
         task.started = true;
         this.emit();
         return indexMedia({
-          file: footageIndexFile(dir, fingerprint),
+          file,
           source: frameSource(dir, info),
           embedder,
           signal: ctx.signal,
@@ -385,7 +412,7 @@ export class Footage {
       else if (task?.started) out[id] = { state: "running", progress: r3(task.progress), seconds: r3(task.seconds) };
       else if (this.errors.has(fp)) out[id] = { state: "error", error: this.errors.get(fp) };
       else if (queued.has(fp)) {
-        const count = have?.times.length ?? 0;
+        const count = have?.count ?? 0;
         out[id] = count
           ? { state: "queued", progress: r3(Math.min(1, count / expectedSamples(f.info.duration))), seconds: r3(Math.min(f.info.duration, count * have!.interval)) }
           : { state: "queued" };
@@ -441,7 +468,7 @@ export class Footage {
     this.wanted.delete(fp);
     this.errors.delete(fp);
     this.off.add(fp);
-    await mkdir(footageFolder(this.dir), { recursive: true });
+    await mkdir(this.folder, { recursive: true });
     await writeFile(this.offFile(fp), "");
     const running = this.task?.fingerprint === fp ? this.task : null;
     if (running) {

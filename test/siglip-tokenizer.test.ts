@@ -167,7 +167,8 @@ describe("BPE encoding", () => {
 });
 
 // ----- the real tokenizer (only with CHRIS_SIGLIP: a folder with tokenizer.model)
-const realFile = process.env.CHRIS_SIGLIP ? path.join(process.env.CHRIS_SIGLIP, "tokenizer.model") : "";
+// (test/setup-env.ts hands it over as CHRIS_SIGLIP_REAL, so that no test server finds the real model.)
+const realFile = process.env.CHRIS_SIGLIP_REAL ? path.join(process.env.CHRIS_SIGLIP_REAL, "tokenizer.model") : "";
 const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, "fixtures", "siglip-tokens.json"), "utf8")) as { sha256: string; cases: [string, number[]][] };
 
 describe("the reference strings", () => {

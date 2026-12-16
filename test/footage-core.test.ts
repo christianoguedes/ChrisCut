@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  appendSamples, decodeIndex, emptyIndex, encodeIndex, fileTimeToTimeline, float16Table, foldText, mergeHits, queryWords, scoreIndex, searchIndex, searchIndexes, searchText,
+  appendSamples, decodeIndex, decodeIndexHeader, emptyIndex, encodeIndex, fileTimeToTimeline, float16Table, foldText, mergeHits, queryWords, scoreIndex, searchIndex, searchIndexes, searchText,
   timelineToFileTime, toFloat16, unit, usedRanges, vectorAt, WEAK_LIFT, type FootageIndex, type TextSource,
 } from "../src/core/footage-search.js";
 import type { SourceInfo } from "../src/core/timeline.js";
@@ -83,6 +83,10 @@ describe("the index file", () => {
   it("refuses what is not an index: another version, cut short, damaged", () => {
     const bytes = encodeIndex(indexOf([vec(0), vec(1)]));
     expect(decodeIndex(new Uint8Array())).toBeNull();
+    // The header alone says what the file holds, from its first bytes.
+    expect(decodeIndexHeader(bytes.subarray(0, 200))).toMatchObject({ model: "test-model", dim: DIM, count: 2, interval: 1, duration: 2, complete: true, bytes: bytes.length });
+    expect(decodeIndexHeader(bytes.subarray(0, 20))).toBeNull();
+    expect(decodeIndexHeader(new Uint8Array(64))).toBeNull();
     expect(decodeIndex(bytes.subarray(0, bytes.length - 2))).toBeNull();
     const other = Uint8Array.from(bytes);
     other[4] = 99;

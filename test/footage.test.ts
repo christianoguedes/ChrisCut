@@ -579,7 +579,9 @@ describe("with footageIndexAuto off", () => {
 // ---------------------------------------------------------------------------
 // The real model: only when CHRIS_SIGLIP names a folder with its three files (never in CI).
 
-const REAL = process.env.CHRIS_SIGLIP && FOOTAGE_MODEL.files.every((f) => existsSync(path.join(process.env.CHRIS_SIGLIP!, path.basename(f.path)))) ? process.env.CHRIS_SIGLIP : "";
+// (test/setup-env.ts keeps it away from every test server, as CHRIS_SIGLIP_REAL.)
+const REAL_DIR = process.env.CHRIS_SIGLIP_REAL ?? "";
+const REAL = REAL_DIR && FOOTAGE_MODEL.files.every((f) => existsSync(path.join(REAL_DIR, path.basename(f.path)))) ? REAL_DIR : "";
 
 describe.skipIf(!REAL)("with the real SigLIP 2 model (CHRIS_SIGLIP)", () => {
   it("indexes a generated video and ranks the matching picture first", async () => {

@@ -172,8 +172,26 @@ export function encodeIndex(index: FootageIndex): Uint8Array {
   return out;
 }
 
-/** Reads an index file; null when it is not one (another version, cut short, damaged). */
-export function decodeIndex(bytes: Uint8Array): FootageIndex | null {
+/** What the start of an index file says about it. */
+export interface FootageIndexHeader {
+  model: string;
+  dim: number;
+  /** Samples in the file. */
+  count: number;
+  interval: number;
+  duration: number;
+  complete: boolean;
+  /** Where the samples start, and the size the whole file must have. */
+  offset: number;
+  bytes: number;
+}
+
+/**
+ * Reads the header from the first bytes of an index file (a few hundred are
+ * enough): what a file holds without reading its vectors. Null when it is not
+ * an index, is of another version, or the bytes given stop before the header ends.
+ */
+export function decodeIndexHeader(bytes: Uint8Array): FootageIndexHeader | null {
   if (bytes.length < 12 || MAGIC.some((b, i) => bytes[i] !== b)) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(4, true) !== FOOTAGE_INDEX_VERSION) return null;
@@ -188,13 +206,31 @@ export function decodeIndex(bytes: Uint8Array): FootageIndex | null {
   const dim = Number(h.dim);
   const count = Number(h.count);
   if (typeof h.model !== "string" || !Number.isInteger(dim) || dim <= 0 || !Number.isInteger(count) || count < 0) return null;
-  let at = 12 + headLen;
-  if (bytes.length !== at + count * 4 + count * dim * 2) return null;
+  const offset = 12 + headLen;
+  return {
+    model: h.model,
+    dim,
+    count,
+    interval: Number(h.interval) > 0 ? Number(h.interval) : FOOTAGE_INTERVAL,
+    duration: Number(h.duration) || 0,
+    complete: h.complete === true,
+    offset,
+    bytes: offset + count * 4 + count * dim * 2,
+  };
+}
+
+/** Reads an index file; null when it is not one (another version, cut short, damaged). */
+export function decodeIndex(bytes: Uint8Array): FootageIndex | null {
+  const h = decodeIndexHeader(bytes);
+  if (!h || bytes.length !== h.bytes) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const { dim, count } = h;
+  let at = h.offset;
   const times = new Float32Array(count);
   for (let i = 0; i < count; i++, at += 4) times[i] = view.getFloat32(at, true);
   const vectors = new Uint16Array(count * dim);
   for (let i = 0; i < vectors.length; i++, at += 2) vectors[i] = view.getUint16(at, true);
-  return { model: h.model, dim, interval: Number(h.interval) > 0 ? Number(h.interval) : FOOTAGE_INTERVAL, duration: Number(h.duration) || 0, complete: h.complete === true, times, vectors };
+  return { model: h.model, dim, interval: h.interval, duration: h.duration, complete: h.complete, times, vectors };
 }
 
 // ---------------------------------------------------------------------------
