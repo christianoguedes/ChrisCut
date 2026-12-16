@@ -62,7 +62,7 @@ export interface AutoEditHost {
   /** The transcripts (src/server/transcribe.ts). */
   transcripts: {
     read(assetId: string): Promise<TranscriptBundle | null>;
-    start(assetId: string, o: { analysis?: boolean }): Promise<JobSummary>;
+    start(assetId: string, o: { analysis?: boolean; engine?: "elevenlabs" | "local" }): Promise<JobSummary>;
     engines(): TranscribeEngines;
   };
   /** The live state of a job (the transcriptions this waits for). */
@@ -111,15 +111,19 @@ export interface EnsuredTranscript {
 
 export class AutoEdit {
   private current: AutoEditRun | null = null;
-  /** The project folder `current` was read for (another project: read again). */
+  /** The project file `current` was read for (another project, even in the same folder: read again). */
   private loadedFor: string | null = null;
   /** Ends the waits of the turn in course (the person stopped the assistant). */
   private turn = new AbortController();
 
   constructor(private readonly host: AutoEditHost) {}
 
+  /**
+   * One folder per project file: a folder can hold several projects, and the
+   * checkpoint of one must never be restored over another.
+   */
   private folder(): string {
-    return localizedPath(path.join(this.host.dir(), CACHE_DIR), "autoEdit");
+    return path.join(localizedPath(path.join(this.host.dir(), CACHE_DIR), "autoEdit"), path.basename(this.host.file()));
   }
   private runFile(): string {
     return path.join(this.folder(), "run.json");
@@ -128,11 +132,11 @@ export class AutoEdit {
     return path.join(this.folder(), `checkpoint-${id}.json`);
   }
 
-  /** Reads the project's last run (once per project folder). A run left "running" by a closed app is over. */
+  /** Reads the project's last run (once per project file). A run left "running" by a closed app is over. */
   private async ready(): Promise<void> {
-    const dir = this.host.dir();
-    if (this.loadedFor === dir) return;
-    this.loadedFor = dir;
+    const file = this.host.file();
+    if (this.loadedFor === file) return;
+    this.loadedFor = file;
     this.current = null;
     try {
       const run = JSON.parse(await readFile(this.runFile(), "utf8")) as AutoEditRun;
@@ -153,10 +157,22 @@ export class AutoEdit {
     this.host.emit({ type: "auto-edit", run });
   }
 
+  /** An auto edit is being made now (its checkpoint must stay). */
+  get running(): boolean {
+    return this.loadedFor === this.host.file() && this.current?.state === "running";
+  }
+
   /** The current or last run of the open project. */
   async run(): Promise<AutoEditRun | null> {
     await this.ready();
     return this.current;
+  }
+
+  /** Another project was opened, or the cache was cleaned: reads the run again and tells the page. */
+  async reload(): Promise<void> {
+    this.loadedFor = null;
+    await this.ready();
+    this.host.emit({ type: "auto-edit", run: this.current });
   }
 
   /** Does this editor have a visual log (another feature's)? */
@@ -238,7 +254,7 @@ export class AutoEdit {
   async turnEnded(): Promise<void> {
     this.turn.abort();
     this.turn = new AbortController();
-    if (this.loadedFor !== this.host.dir() || this.current?.state !== "running") return;
+    if (this.loadedFor !== this.host.file() || this.current?.state !== "running") return;
     this.current = { ...this.current, state: "stopped" };
     await this.save();
   }
@@ -265,8 +281,12 @@ export class AutoEdit {
    * Transcribes the assets that have no transcript yet (default: the video and audio files
    * on the timeline, music left out), side by side, with the engine of the settings and
    * without the cut-suggestion pass; waits for them up to `wait` seconds.
+   *
+   * The engine: the one of the settings; when that is ElevenLabs and it has no key, the
+   * local one (free). Never the other way by itself: with "local" chosen and no model
+   * here, nothing is sent to ElevenLabs (paid) unless `engine` asks for it.
    */
-  async ensureTranscripts(o: { assets?: string[]; wait?: number } = {}): Promise<{ engine: "elevenlabs" | "local" | "none"; assets: EnsuredTranscript[] }> {
+  async ensureTranscripts(o: { assets?: string[]; wait?: number; engine?: "elevenlabs" | "local" } = {}): Promise<{ engine: "elevenlabs" | "local" | "none"; assets: EnsuredTranscript[] }> {
     await this.ready();
     const p = this.host.project();
     const sources = this.host.sources();
@@ -277,8 +297,9 @@ export class AutoEdit {
       return a?.type === "video" || a?.type === "audio";
     });
     const eng = this.host.transcripts.engines();
-    const other = eng.default === "local" ? "elevenlabs" : "local";
-    const engine = eng[eng.default] ? eng.default : eng[other] ? other : "none";
+    const engine = o.engine ?? (eng[eng.default] ? eng.default : eng.default === "elevenlabs" && eng.local ? "local" : "none");
+    // "Local" is what the person chose and it is not ready, while ElevenLabs is: their credits are not spent without asking.
+    const paidOnly = engine === "none" && eng.default === "local" && eng.elevenlabs;
 
     const out: EnsuredTranscript[] = [];
     const waiting: { entry: EnsuredTranscript; job: JobSummary }[] = [];
@@ -293,9 +314,15 @@ export class AutoEdit {
       else if (!info.hasAudio) Object.assign(entry, { status: "skipped", reason: "no sound" });
       else if (!named && likelyMusic(p, id)) Object.assign(entry, { status: "skipped", reason: "looks like background music (name it in `assets` to transcribe it anyway)" });
       else if (await this.host.transcripts.read(id).catch(() => null)) continue;
+      else if (paidOnly)
+        Object.assign(entry, {
+          status: "failed",
+          reason:
+            'Settings choose local transcription and it is not ready on this computer (its model is not downloaded). ElevenLabs is set up but spends the person\'s credits, so it was not used: ask the person, then call again with engine: "elevenlabs", or they download the local model in Settings › Transcription.',
+        });
       else {
         try {
-          waiting.push({ entry, job: await this.host.transcripts.start(id, { analysis: false }) });
+          waiting.push({ entry, job: await this.host.transcripts.start(id, { analysis: false, ...(engine !== "none" ? { engine } : {}) }) });
           Object.assign(entry, { status: "running", new: true });
         } catch (e) {
           Object.assign(entry, { status: "failed", reason: (e as Error).message });
@@ -374,12 +401,13 @@ export class AutoEdit {
         },
         ensure_transcripts: {
           description:
-            'Makes sure the files have a transcript: starts a transcription for each one that has none (side by side, with the engine chosen in Settings: ElevenLabs or the local whisper; no cut suggestions are made, read the words yourself with read_transcript / get_script) and waits for them. assets: asset ids (default: every video and audio file on the timeline; audio that looks like background music is left out unless named). wait_seconds: how long to wait at most (default 600). Returns { engine, assets: [{ asset, name, status, new?, reason?, progress? }] } with status "ready" (has a transcript; new: made now), "failed" (reason: no ElevenLabs key, the local model is not downloaded, the file is missing…), "skipped" (no sound, not a video or audio file, music) or "running" (still transcribing when the wait ended: call again to keep waiting). A failed file is not fatal: go on without speech-based cuts for it and say so in the report.',
+            'Makes sure the files have a transcript: starts a transcription for each one that has none (side by side, with the engine chosen in Settings: ElevenLabs or the local whisper; when Settings say ElevenLabs and it has no key, the local one, which is free; never ElevenLabs by itself when Settings say local; no cut suggestions are made, read the words yourself with read_transcript / get_script) and waits for them. assets: asset ids (default: every video and audio file on the timeline; audio that looks like background music is left out unless named). wait_seconds: how long to wait at most (default 600). Returns { engine, assets: [{ asset, name, status, new?, reason?, progress? }] } with status "ready" (has a transcript; new: made now), "failed" (reason: no ElevenLabs key, the local model is not downloaded, the file is missing…), "skipped" (no sound, not a video or audio file, music) or "running" (still transcribing when the wait ended: call again to keep waiting). A failed file is not fatal: go on without speech-based cuts for it and say so in the report.',
           shape: {
             assets: z.array(z.string()).max(200).optional().describe("Asset ids (default: the video and audio files on the timeline)"),
             wait_seconds: z.number().min(1).max(WAIT_MAX).optional().describe("Longest wait in seconds (default 600)"),
+            engine: z.enum(["elevenlabs", "local"]).optional().describe('Only when the person asked for this engine (default: the one of Settings). "elevenlabs" spends their credits.'),
           },
-          run: async (i) => textResult(await this.ensureTranscripts({ assets: i.assets as string[] | undefined, wait: i.wait_seconds as number | undefined })),
+          run: async (i) => textResult(await this.ensureTranscripts({ assets: i.assets as string[] | undefined, wait: i.wait_seconds as number | undefined, engine: i.engine as "elevenlabs" | "local" | undefined })),
         },
       },
       label: (name, input) =>

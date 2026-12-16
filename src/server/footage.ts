@@ -257,6 +257,22 @@ export class Footage {
     return run;
   }
 
+  /**
+   * The cache folder was cleaned (Settings › Performance): looks again, and
+   * writes back the marks of the files the person took out of the search, so
+   * they are not indexed again by themselves.
+   */
+  async forget(): Promise<void> {
+    await this.syncing;
+    if (this.off.size) {
+      await mkdir(this.folder, { recursive: true }).catch(() => {});
+      for (const fp of this.off) await writeFile(this.offFile(fp), "").catch(() => {});
+    }
+    this.stored.clear();
+    this.thumbs.clear();
+    await this.sync();
+  }
+
   private async syncNow(): Promise<void> {
     if (this.disposed) return;
     const dir = this.host.dir();

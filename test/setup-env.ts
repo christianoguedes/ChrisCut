@@ -20,6 +20,8 @@ process.env.CHRISCUT_AGENTS_SYSTEM = "0";
 process.env.CHRISCUT_MODEL_DOWNLOADS = "off";
 // Never make a visual log on its own with a real assistant (a test gives its own scripted one: the `visualLog` server option).
 process.env.CHRISCUT_VISUAL_LOG_AUTO = "off";
+// The background lane does not wait for a quiet moment in tests (test/background-lane.test.ts covers the holds).
+process.env.CHRISCUT_BACKGROUND_IDLE_MS = "0";
 // A real footage search model on this machine (CHRIS_SIGLIP) is for the real-model test blocks only, which read
 // CHRIS_SIGLIP_REAL: no test server may find it and start indexing its media with it in the background.
 if (process.env.CHRIS_SIGLIP) {

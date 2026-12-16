@@ -150,7 +150,7 @@ interface Running {
   agent: FakeAgent;
 }
 
-async function start(name: string, o: { model?: boolean; auto?: boolean; reuse?: Running } = {}): Promise<Running> {
+async function start(name: string, o: { model?: boolean; auto?: boolean; reuse?: Running; idleMs?: number } = {}): Promise<Running> {
   const { root, file } = o.reuse ?? (await makeProject(name));
   // Own settings: nothing saved here reaches another test file.
   const settings = await new UserSettings(path.join(root, "user", "settings.json")).load();
@@ -174,6 +174,7 @@ async function start(name: string, o: { model?: boolean; auto?: boolean; reuse?:
       return fakeEmbedder(log);
     },
     footageTuning: { batch: 2, saveEvery: 1, textIdleMs: 300 },
+    ...(o.idleMs !== undefined ? { backgroundIdleMs: o.idleMs } : {}),
   });
   return { srv, root, file, log, model, agent };
 }
@@ -573,6 +574,34 @@ describe("with footageIndexAuto off", () => {
     expect((await call(r, "PUT", "/api/settings", { footageIndexAuto: true })).status).toBe(200);
     await expect.poll(() => states(r), { timeout: 60_000 }).toEqual(ALL_READY);
     expect(r.log.frames).toBe(33);
+  });
+});
+
+describe("while the person is working", () => {
+  let r: Running;
+  let busy: ReturnType<typeof setInterval>;
+  beforeAll(async () => {
+    r = await start("quiet", { idleMs: 1500 });
+  }, 60_000);
+  afterAll(async () => {
+    clearInterval(busy);
+    await r?.srv.close();
+  });
+
+  it("the index waits for a quiet moment: nothing runs while the interface reports activity, then it goes on", async () => {
+    // The page reports activity (playback, edits, clicks) again and again.
+    const act = () => call(r, "POST", "/api/activity", {}).catch(() => {});
+    await act();
+    busy = setInterval(() => void act(), 300);
+    await expect.poll(async () => (await lane(r)).hold).toBe("busy");
+    const frames = r.log.frames;
+    // Three times the quiet moment it waits for, and still nothing.
+    await new Promise((res) => setTimeout(res, 4500));
+    expect(r.log.frames).toBe(frames);
+    expect((await lane(r)).hold).toBe("busy");
+    // The person stops: the work goes on by itself.
+    clearInterval(busy);
+    await expect.poll(() => states(r), { timeout: 60_000 }).toEqual(ALL_READY);
   });
 });
 

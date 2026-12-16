@@ -155,6 +155,7 @@ describe("the run and its checkpoint (AutoEdit with a fake host)", () => {
   let jobs: Map<string, JobSummary>;
   let transcribed: Set<string>;
   let started: string[];
+  let engines: (string | undefined)[];
   let host: AutoEditHost;
 
   beforeAll(async () => {
@@ -186,6 +187,7 @@ describe("the run and its checkpoint (AutoEdit with a fake host)", () => {
     jobs = new Map();
     transcribed = new Set();
     started = [];
+    engines = [];
     host = {
       dir: () => d,
       file: () => path.join(d, "p.chris"),
@@ -195,12 +197,13 @@ describe("the run and its checkpoint (AutoEdit with a fake host)", () => {
         read: async (id) => (transcribed.has(id) ? ({ transcript: { assetId: id } } as TranscriptBundle) : null),
         start: async (id, o) => {
           expect(o.analysis).toBe(false);
+          engines.push(o.engine);
           started.push(id);
           const job = { id: `job-${id}`, type: "transcribe", label: id, status: "running", progress: 0.25, createdAt: Date.now() } as JobSummary;
           jobs.set(job.id, job);
           return job;
         },
-        engines: () => ({ elevenlabs: true, local: false, default: "local", localModel: false, localBinary: false }),
+        engines: () => ({ elevenlabs: true, local: false, default: "elevenlabs", localModel: false, localBinary: false }),
       },
       job: (id) => jobs.get(id),
       restore: async (doc) => void restored.push(doc),
@@ -218,7 +221,8 @@ describe("the run and its checkpoint (AutoEdit with a fake host)", () => {
 
     const run = await ae.begin({ options: parseAutoEditOptions({}) });
     expect(run).toMatchObject({ state: "running", steps: [] });
-    const folder = path.join(host.dir(), ".chris-cache", folderName("autoEdit"));
+    // One folder per project file: another project of the same folder has its own.
+    const folder = path.join(host.dir(), ".chris-cache", folderName("autoEdit"), "p.chris");
     expect((await readdir(folder)).sort()).toEqual([`checkpoint-${run.id}.json`, "run.json"]);
     expect(await readFile(path.join(folder, `checkpoint-${run.id}.json`), "utf8")).toBe(before);
     // The assistant's own begin_auto_edit is this same run: no second checkpoint (the project changed meanwhile).
@@ -259,6 +263,51 @@ describe("the run and its checkpoint (AutoEdit with a fake host)", () => {
     expect(await reopened.run()).toMatchObject({ id: next.id, state: "stopped" });
     await reopened.undo();
     expect((restored.at(-1) as { name: string }).name).toBe("edited");
+  });
+
+  it("ensure_transcripts never spends ElevenLabs credits by itself when Settings say local", async () => {
+    const ae = await setup("paid");
+    // Local is chosen and its model is not here; ElevenLabs has a key.
+    host.transcripts.engines = () => ({ elevenlabs: true, local: false, default: "local", localModel: false, localBinary: true });
+    let r = await ae.ensureTranscripts({ assets: ["a"], wait: 1 });
+    expect(r.engine).toBe("none");
+    expect(r.assets[0]).toMatchObject({ asset: "a", status: "failed" });
+    expect(r.assets[0].reason).toMatch(/local transcription.*not ready.*ElevenLabs.*credits.*engine: "elevenlabs"/s);
+    expect(started).toEqual([]);
+    // The person agreed: the assistant names the engine.
+    r = await ae.ensureTranscripts({ assets: ["a"], wait: 1, engine: "elevenlabs" });
+    expect(r.engine).toBe("elevenlabs");
+    expect(started).toEqual(["a"]);
+    expect(engines).toEqual(["elevenlabs"]);
+    // The other way is free, so it happens by itself: ElevenLabs chosen without a key, the local one ready.
+    host.transcripts.engines = () => ({ elevenlabs: false, local: true, default: "elevenlabs", localModel: true, localBinary: true });
+    r = await ae.ensureTranscripts({ assets: ["b"], wait: 1 });
+    expect(r.engine).toBe("local");
+    expect(engines).toEqual(["elevenlabs", "local"]);
+  });
+
+  it("another project of the same folder never gets this one's run: nothing to undo there, and the page is told", async () => {
+    const ae = await setup("two");
+    const d = host.dir();
+    const run = await ae.begin({});
+    await ae.progress([], "Done.");
+    // A second project file in the folder is opened (a highlight made into its own project).
+    await writeFile(path.join(d, "other.chris"), JSON.stringify({ ...project, name: "other" }));
+    host.file = () => path.join(d, "other.chris");
+    await ae.reload();
+    expect(events.at(-1)).toBeNull();
+    expect(await ae.run()).toBeNull();
+    await expect(ae.undo()).rejects.toMatchObject({ status: 404 });
+    expect(restored).toEqual([]);
+    // Its own run has its own checkpoint; the first project's is still there when it opens again.
+    const mine = await ae.begin({});
+    expect(mine.id).not.toBe(run.id);
+    expect(JSON.parse(await readFile(path.join(d, ".chris-cache", folderName("autoEdit"), "other.chris", `checkpoint-${mine.id}.json`), "utf8")).name).toBe("other");
+    host.file = () => path.join(d, "p.chris");
+    await ae.reload();
+    expect(await ae.run()).toMatchObject({ id: run.id, state: "done" });
+    await ae.undo();
+    expect((restored.at(-1) as { name: string }).name).toBe("p");
   });
 
   it("ensure_transcripts starts only what is missing, follows the jobs and stops waiting at its limit", async () => {
@@ -427,7 +476,7 @@ describe("auto edit through the chat", () => {
     expect(edited.name).toBe("Editado");
     expect(edited.clips.map((c) => c.id)).toEqual(["c1", "c2", "t1", "logo1"]);
     // …and one undo brings the project file back exactly, through the editor's own save path (the interface is told).
-    const cache = path.join(dir, "proj", ".chris-cache", folderName("autoEdit"));
+    const cache = path.join(dir, "proj", ".chris-cache", folderName("autoEdit"), path.basename(file));
     expect((await readdir(cache)).sort()).toEqual([`checkpoint-${run.id}.json`, "run.json"]);
     const undo = await post("/api/auto-edit/undo");
     expect(undo.status).toBe(200);

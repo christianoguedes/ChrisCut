@@ -148,6 +148,9 @@ import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
 import { t } from "../i18n/index.js";
 
+/** The background lane works once the person has been quiet this long (ms). */
+const BACKGROUND_IDLE_MS = 4000;
+
 /** Built browser UI (vite build → dist/web). */
 const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "web");
 const FONT_EXT = /\.(ttf|otf)$/i;
@@ -217,6 +220,8 @@ export interface ServerOptions {
   maxWaitRenderMs?: number;
   /** Quiet time (ms) before animations are rendered in the background (default IDLE_RENDER_MS). */
   idleRenderMs?: number;
+  /** How long after the person's last action the background lane waits before working (ms; default 4 s). */
+  backgroundIdleMs?: number;
   /** Replaces the graphics card's test encode (tests: a fake GPU; see core/gpu.ts). */
   encoderProbe?: EncoderProbe;
   /**
@@ -316,8 +321,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The background lane (background-lane.ts): work the app does on its own (the footage
   // index, the automatic visual log) gives way to the person's jobs, to battery and to a pause.
   let onBattery = false;
+  /** Last user activity (UI playback, edits, clicks: POST /api/activity, PUT /api/project). */
+  let lastActivity = Date.now();
+  const touch = () => (lastActivity = Date.now());
+  // The lane also waits for a quiet moment: its heaviest work (the footage index) runs a model on this
+  // thread, a frame at a time, and each frame is a moment the app does not answer.
+  const backgroundIdleMs = opts.backgroundIdleMs ?? (Number(process.env.CHRISCUT_BACKGROUND_IDLE_MS) >= 0 ? Number(process.env.CHRISCUT_BACKGROUND_IDLE_MS) : BACKGROUND_IDLE_MS);
   const lane = new BackgroundLane({
-    busy: () => jobs.list().some((j) => !j.quiet && (j.status === "running" || j.status === "queued")),
+    busy: () => jobs.list().some((j) => !j.quiet && (j.status === "running" || j.status === "queued")) || Date.now() - lastActivity < backgroundIdleMs,
     onBattery: () => onBattery,
     allowBattery: () => settings.value.backgroundOnBattery,
     changed: () => broadcast({ type: "background", state: lane.state() }),
@@ -488,9 +499,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // ---------------------------------------------------------------- animations: render when idle
 
   const idleMs = opts.idleRenderMs ?? IDLE_RENDER_MS;
-  /** Last user activity (UI playback, edits, clicks: POST /api/activity, PUT /api/project). */
-  let lastActivity = Date.now();
-  const touch = () => (lastActivity = Date.now());
   /** Animation whose sequence is open for editing (not rendered meanwhile): POST /api/activity {editing}. */
   let editingAnimation: { assetId: string; at: number } | null = null;
   /** When each missing render was first seen (the longest wait counts from there). */
@@ -1000,6 +1008,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       void chat.reopen();
       watchFile();
       broadcast({ type: "project", reason: "open", snapshot: snapshot() });
+      // The auto edit card shows this project's last run, not the one of the project before.
+      void autoEdit.reload().catch(() => {});
       res.json(snapshot());
     }),
   );
@@ -1302,13 +1312,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     dir: () => lp.dir,
     project: () => lp.project,
     media: () => media,
-    active: () => [...jobs.list().filter((j) => j.status === "running" || j.status === "queued").map((j) => j.type as string), ...(lane.state().running ? [lane.state().running!.kind] : [])],
+    active: () => [
+      ...jobs.list().filter((j) => j.status === "running" || j.status === "queued").map((j) => j.type as string),
+      ...(lane.state().running ? [lane.state().running!.kind] : []),
+      // An auto edit in course keeps its checkpoint.
+      ...(autoEdit.running ? ["auto-edit"] : []),
+    ],
     // What the app still needs comes back: proxies are queued, voice/cutout/speech are made again for the clips that use them.
     cleaned: async (kinds) => {
       await refreshMedia();
       broadcast({ type: "project", reason: "cache", snapshot: snapshot() });
       // The pages read the list of transcripts again (the library's marks).
       if (kinds.includes("transcripts")) for (const a of lp.project.assets) broadcast({ type: "transcript", assetId: a.id });
+      // What these keep in memory is read again from the (now empty) folders: no log, index or undo that is no longer there.
+      if (kinds.includes("visualLog")) await visualLogs.forget();
+      if (kinds.includes("footageIndex")) await footage?.forget();
+      if (kinds.includes("autoEdit")) await autoEdit.reload();
     },
   });
   app.get("/api/jobs/:id", (req, res) => {

@@ -140,8 +140,11 @@ export async function ensureProxy(
     onProgress?.(1);
     return out;
   }
+  await mkdir(path.dirname(out), { recursive: true });
   // Two callers may want the same proxy at once (the queued job and a draft render or a
   // screenshot): the second waits for the first's encode instead of writing the same file.
+  // Nothing is awaited between the last look at `encoding` and `encoding.set` below, so two
+  // callers woken together never both start.
   for (let running = encoding.get(out); running; running = encoding.get(out)) {
     await running;
     if (existsSync(out)) {
@@ -150,7 +153,6 @@ export async function ensureProxy(
     }
     signal?.throwIfAborted();
   }
-  await mkdir(path.dirname(out), { recursive: true });
   const tmp = out.replace(/\.mp4$/, `.part-${process.pid}.mp4`);
   const work = (async () => {
     try {

@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { folderName } from "../src/core/folder-names.js";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import type { MediaInfo } from "../src/core/probe.js";
 import { voiceTagFor } from "../src/core/voice.js";
@@ -61,7 +62,12 @@ async function fabricate(name: string): Promise<string> {
   // …and a frame the assistant is looking at right now (rendered outside the job queue): in use.
   await put(dir, "render-1800000000-1-ffff/graph.txt", 77);
   // A folder this version does not know (another feature's, a newer app's).
-  await put(dir, "visual-log/talk.json", 222);
+  await put(dir, "future-thing/talk.json", 222);
+  // The beats of a song, the visual logs, the footage index and the auto edit checkpoint.
+  await put(dir, "beats/song.json", 60);
+  await put(dir, `${folderName("visualLog")}/abcd/log.json`, 333);
+  await put(dir, `${folderName("footageIndex")}/abcd.ccfi`, 444);
+  await put(dir, `${folderName("autoEdit")}/p.chris/run.json`, 111);
   // Not cache: the conversations with the assistant.
   await put(dir, "chats/c1.json", 5000);
   await put(dir, "chat.json", 100);
@@ -102,6 +108,10 @@ describe("project cache: sizes by kind", () => {
       reframe: 80,
       tts: 500,
       waveforms: 40,
+      beats: 60,
+      visualLog: 333,
+      footageIndex: 444,
+      autoEdit: 111,
       captions: 120,
       temp: 830,
       other: 222,
@@ -109,7 +119,7 @@ describe("project cache: sizes by kind", () => {
     expect(u.bytes).toBe(Object.values(sizes(u)).reduce((a, b) => a + b, 0));
     expect(u.kinds.find((k) => k.id === "proxies")).toMatchObject({ files: 2 });
     // What cost money or long work is marked, and only that.
-    expect(u.kinds.filter((k) => k.costly).map((k) => k.id)).toEqual(["transcripts", "voiceIsolator", "tts", "other"]);
+    expect(u.kinds.filter((k) => k.costly).map((k) => k.id)).toEqual(["transcripts", "voiceIsolator", "tts", "visualLog", "footageIndex", "autoEdit", "other"]);
     expect(u.kinds.some((k) => k.busy)).toBe(false);
   });
 
@@ -147,14 +157,18 @@ describe("project cache: cleaning", () => {
   it("“everything” leaves what cost money or long work, and the conversations", async () => {
     const dir = await fabricate("all");
     const r = await cleanCache(hostFor(dir), { all: true });
-    expect(r.cleaned.map((c) => c.id)).toEqual(["proxies", "animations", "speech", "voice", "cutout", "reframe", "waveforms", "captions", "temp"]);
-    expect(sizes(r.usage)).toEqual({ proxies: 0, animations: 0, transcripts: 900, speech: 0, voice: 0, voiceIsolator: 600, cutout: 0, reframe: 0, tts: 500, waveforms: 0, captions: 0, temp: 0, other: 222 });
+    expect(r.cleaned.map((c) => c.id)).toEqual(["proxies", "animations", "speech", "voice", "cutout", "reframe", "waveforms", "beats", "captions", "temp"]);
+    expect(sizes(r.usage)).toEqual({ proxies: 0, animations: 0, transcripts: 900, speech: 0, voice: 0, voiceIsolator: 600, cutout: 0, reframe: 0, tts: 500, waveforms: 0, beats: 0, visualLog: 333, footageIndex: 444, autoEdit: 111, captions: 0, temp: 0, other: 222 });
     const cache = path.join(dir, ".chris-cache");
     // The isolator's file stays in the voice folder; the local one beside it is gone.
     expect(await readdir(path.join(cache, "voice"))).toEqual([`${PAID_TAG}_0_4000.flac`]);
     expect(existsSync(path.join(cache, "transcricoes", "talk.json"))).toBe(true);
     expect(existsSync(path.join(cache, "tts", "1a2b.mp3"))).toBe(true);
-    expect(existsSync(path.join(cache, "visual-log", "talk.json"))).toBe(true);
+    expect(existsSync(path.join(cache, "future-thing", "talk.json"))).toBe(true);
+    // What the assistant described, the search index and the auto edit's restore point stay too.
+    expect(existsSync(path.join(cache, folderName("visualLog"), "abcd", "log.json"))).toBe(true);
+    expect(existsSync(path.join(cache, folderName("footageIndex"), "abcd.ccfi"))).toBe(true);
+    expect(existsSync(path.join(cache, folderName("autoEdit"), "p.chris", "run.json"))).toBe(true);
     expect(existsSync(path.join(cache, "chats", "c1.json"))).toBe(true);
     expect(existsSync(path.join(cache, "chat.json"))).toBe(true);
     // The old temporary files went; the one made a moment ago was neither counted nor touched.
@@ -175,11 +189,27 @@ describe("project cache: cleaning", () => {
     const cache = path.join(dir, ".chris-cache");
     expect(await readdir(path.join(cache, "voice"))).toEqual([`${LOCAL_TAG}_0_4000.flac`]);
     expect(existsSync(path.join(cache, "transcricoes"))).toBe(false);
-    expect(existsSync(path.join(cache, "visual-log"))).toBe(false);
+    expect(existsSync(path.join(cache, "future-thing"))).toBe(false);
+    // "other" is only what no kind names: the visual logs are their own kind, and stay.
+    expect(existsSync(path.join(cache, folderName("visualLog"), "abcd", "log.json"))).toBe(true);
     // Even named "other" never reaches the conversations.
     expect(existsSync(path.join(cache, "chats", "c1.json"))).toBe(true);
     expect(existsSync(path.join(cache, "chat.json"))).toBe(true);
     expect(sizes(r.usage).proxies).toBe(5000);
+  });
+
+  it("the visual logs, the footage index and the auto edit's restore point go when named; a running auto edit keeps its own", async () => {
+    const dir = await fabricate("new-kinds");
+    const cleaned: string[][] = [];
+    const busy = await cleanCache(hostFor(dir, { active: ["auto-edit"], cleaned }), { kinds: ["visualLog", "footageIndex", "autoEdit", "beats"] });
+    expect(busy.cleaned.map((c) => c.id)).toEqual(["beats", "visualLog", "footageIndex"]);
+    expect(busy.skipped).toEqual([{ id: "autoEdit", reason: "busy" }]);
+    expect(cleaned).toEqual([["beats", "visualLog", "footageIndex"]]);
+    const cache = path.join(dir, ".chris-cache");
+    expect(existsSync(path.join(cache, folderName("autoEdit"), "p.chris", "run.json"))).toBe(true);
+    const r = await cleanCache(hostFor(dir, { cleaned }), { kinds: ["autoEdit"] });
+    expect(r.cleaned).toEqual([{ id: "autoEdit", bytes: 111 }]);
+    expect(existsSync(path.join(cache, folderName("autoEdit")))).toBe(false);
   });
 
   it("leaves alone what a job is writing, and says so", async () => {

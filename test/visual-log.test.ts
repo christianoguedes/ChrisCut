@@ -567,4 +567,21 @@ describe("visual log: made automatically for the media on the timeline", () => {
     expect(await api("POST", "/api/visual-log/y", {})).toMatchObject({ status: 409, json: { code: "no-assistant" } });
     expect((await api<SettingsView>("PUT", "/api/settings", { agent: "claude" })).json.agent).toBe("claude");
   });
+
+  it("after the cache is cleaned no file says it has a log it lost, and a log the person removed stays removed", async () => {
+    expect((await api("DELETE", "/api/visual-log/img")).status).toBe(200);
+    await expect.poll(() => state("img")).toBeUndefined();
+    expect(await state("g")).toMatchObject({ state: "ready" });
+    const calls = vision.calls.length;
+    const r = await api<{ cleaned: { id: string }[] }>("POST", "/api/cache/clean", { kinds: ["visualLog"] });
+    expect(r.json.cleaned.map((c) => c.id)).toEqual(["visualLog"]);
+    // "ready" only with a log that can be read (it may already be on its way again, by itself).
+    const g = await state("g");
+    if (g?.state === "ready") expect((await api("GET", "/api/visual-log/g")).status).toBe(200);
+    else expect((await api("GET", "/api/visual-log/g")).status).toBe(404);
+    // The removed one: its mark was written back, so nothing describes it again.
+    await wouldHaveStarted();
+    expect(await state("img")).toBeUndefined();
+    expect(vision.calls.slice(calls).some((c) => c.text.includes("File: still.png"))).toBe(false);
+  });
 });

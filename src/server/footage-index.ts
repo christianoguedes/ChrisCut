@@ -51,10 +51,15 @@ export const FOOTAGE_MODEL_VERSION = "siglip2-base-patch16-256-fp16/1";
 /** The model's input side (px) and its embedding's length. */
 export const FOOTAGE_SIZE = 256;
 export const FOOTAGE_DIM = 768;
-/** Frames per run of the vision tower (4 is as fast per frame as 8 and takes less memory). */
-export const FOOTAGE_BATCH = 4;
+/**
+ * Frames per run of the vision tower. One: onnxruntime-node runs a batch on the
+ * thread that called it (the server's, which is the desktop app's main process),
+ * so a run is as long as the app stops answering; a frame is a few tenths of a
+ * second, a batch of 4 was over a second. Per frame it costs about the same.
+ */
+export const FOOTAGE_BATCH = 1;
 /** A partial index is written every this many batches. */
-export const FOOTAGE_SAVE_EVERY = 8;
+export const FOOTAGE_SAVE_EVERY = 32;
 /** A lane that holds longer than this (ms) gets its reader closed. */
 const HOLD_MS = 1500;
 

@@ -188,6 +188,8 @@ export class VisualLogs {
   /** Fingerprints waiting in the background lane. */
   private queued = new Set<string>();
   private failed = new Map<string, string>();
+  /** Fingerprints the person asked for (with "make again" or not): a task already waiting for the automatic log does what they asked. */
+  private asked = new Map<string, { redo: boolean }>();
   /** Plans being made, so two requests for one file run ffmpeg once. */
   private planning = new Map<string, Promise<StoredPlan>>();
   private generation = 0;
@@ -272,11 +274,30 @@ export class VisualLogs {
   private async check(fp: string): Promise<void> {
     const dir = this.fileDir(fp);
     const log = await readJson<VisualLog>(path.join(dir, "log.json"));
-    if (isComplete(log) && log.version === VISUAL_LOG_VERSION) this.ready.set(fp, log.scenes.length);
+    // The version first: a log of another shape (a newer app's) is not read at all.
+    if (log?.version === VISUAL_LOG_VERSION && isComplete(log)) this.ready.set(fp, log.scenes.length);
     else this.ready.delete(fp);
     if (existsSync(path.join(dir, "removed"))) this.dismissed.add(fp);
     else this.dismissed.delete(fp);
     this.checked.add(fp);
+  }
+
+  /**
+   * The cache folder was cleaned (Settings › Performance): what was read from it
+   * is read again, so no file is said to have a log it no longer has. The files
+   * whose log the person removed stay removed: their marks are written back, so
+   * the automatic path does not send them to the assistant again.
+   */
+  async forget(): Promise<void> {
+    for (const fp of this.dismissed) {
+      const dir = this.fileDir(fp);
+      await mkdir(dir, { recursive: true }).catch(() => {});
+      await writeFile(path.join(dir, "removed"), "").catch(() => {});
+    }
+    this.checked.clear();
+    this.ready.clear();
+    this.failed.clear();
+    await this.sync();
   }
 
   /**
@@ -457,6 +478,9 @@ export class VisualLogs {
     const info = this.host.media().get(assetId);
     // The project or the file changed while this waited, or the setting was turned off: nothing to do.
     if (this.closed || dir !== this.host.dir() || !this.eligible(info, assetId) || this.fps.get(assetId) !== fp) return;
+    const mine = this.asked.get(fp);
+    this.asked.delete(fp);
+    if (mine) o = { redo: o.redo || mine.redo, auto: false };
     if (o.auto && (!this.host.settings.value.visualLogAuto || this.ready.has(fp) || this.dismissed.has(fp))) return;
     const describer = await this.host.describer?.().catch(() => null);
     if (!describer) {
@@ -589,6 +613,8 @@ export class VisualLogs {
     // The person asked: a removal no longer holds.
     await rm(path.join(this.fileDir(fp), "removed"), { force: true });
     this.dismissed.delete(fp);
+    // The lane keeps one task per file: one already waiting as an automatic log reads this when it runs.
+    this.asked.set(fp, { redo: !!o.redo || !!this.asked.get(fp)?.redo });
     this.enqueue(assetId, fp, { redo: !!o.redo, front: true });
     this.emit();
     return this.snapshot()[assetId] ?? { state: "queued" };
