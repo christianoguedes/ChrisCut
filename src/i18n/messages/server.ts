@@ -26,4 +26,7 @@ export default {
   "server.chatBusy": { en: "Claude is still answering", pt: "o Claude ainda está respondendo", es: "Claude todavía está respondiendo", zh: "Claude 仍在回答" },
   "server.badName": { en: "invalid file name: {raw}", pt: "nome de arquivo inválido: {raw}", es: "nombre de archivo no válido: {raw}", zh: "无效的文件名：{raw}" },
   "server.jobNotFound": { en: "job not found", pt: "job não encontrado", es: "tarea no encontrada", zh: "找不到任务" },
+  "server.deriveNoProject": { en: "No project was sent to write.", pt: "Nenhum projeto foi enviado para gravar.", es: "No se envió ningún proyecto para guardar.", zh: "没有收到要写入的项目。" },
+  "server.deriveInvalid": { en: "The new project is not valid: {reason}", pt: "O novo projeto não é válido: {reason}", es: "El proyecto nuevo no es válido: {reason}", zh: "新项目无效：{reason}" },
+  "server.deriveFailed": { en: "Could not write the new project file: {reason}", pt: "Não foi possível gravar o novo arquivo de projeto: {reason}", es: "No se pudo guardar el nuevo archivo de proyecto: {reason}", zh: "无法写入新的项目文件：{reason}" },
 } satisfies Msgs;

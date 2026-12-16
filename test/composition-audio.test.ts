@@ -218,7 +218,7 @@ describe("animation clip: trimming, moving and the clip's own sound settings", (
     // atempo 2 and the 0.5 s fade in lasting 0.25 s on the timeline.
     expect(plan.filterGraph).toMatch(/\[1:a\][^\n]*atempo=2,volume='1\*clip\(\(\(t\+10\.5\)-10\.5\)\/0\.25,0,1\)'/);
     // The picture is retimed like a video.
-    expect(plan.filterGraph).toContain("setpts=(PTS-STARTPTS)/2");
+    expect(plan.filterGraph).toContain("setpts=(PTS-0.0001/TB)/2,fps=30:start_time=0:round=up");
   });
 });
 
@@ -317,7 +317,7 @@ describe("animation with sound (real render, server and preview)", () => {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     const audio = page.locator('#media audio[data-sound="A#0"]');
     // After the beep: nothing loaded. Shortly before it: loaded and waiting at its start.
     await page.evaluate(() => window.chrisCut.engine.seek(3.5));
@@ -330,7 +330,7 @@ describe("animation with sound (real render, server and preview)", () => {
     // Paused at 2 s: the element is there, half a second into the beep.
     await page.evaluate(() => window.chrisCut.engine.seek(2));
     await expect.poll(() => audio.count()).toBe(1);
-    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime), { timeout: 5000 }).toBeCloseTo(0.5, 1);
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeCloseTo(0.5, 1);
     expect(await audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
     // Muting the clip silences it (the clip is no longer audible: the source goes away).
     await page.evaluate(() => {
@@ -350,7 +350,7 @@ describe("animation with sound (real render, server and preview)", () => {
       window.chrisCut.engine.seek(1.4);
       window.chrisCut.engine.play();
     });
-    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => !el.paused && el.currentTime > 0.1), { timeout: 5000 }).toBe(true);
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => !el.paused && el.currentTime > 0.1)).toBe(true);
     expect(await audio.evaluate((el: HTMLAudioElement) => el.volume)).toBeCloseTo(0.5, 2);
     expect(errors).toEqual([]);
   });
@@ -381,12 +381,12 @@ describe("animation with sound (real render, server and preview)", () => {
     });
     const audio = page.locator('#media audio[data-sound="A#0"]');
     await expect.poll(() => audio.count()).toBe(1);
-    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime), { timeout: 5000 }).toBeCloseTo(0.5, 1);
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeCloseTo(0.5, 1);
     await page.evaluate(() => {
       window.chrisCut.engine.seek(1.2);
       window.chrisCut.engine.play();
     });
-    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => !el.paused && el.currentTime > 0.05), { timeout: 5000 }).toBe(true);
+    await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => !el.paused && el.currentTime > 0.05)).toBe(true);
     expect(await audio.evaluate((el: HTMLAudioElement) => el.playbackRate)).toBeGreaterThan(1.8);
     await page.evaluate(() => window.chrisCut.engine.pause());
     expect(errors).toEqual([]);

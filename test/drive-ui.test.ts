@@ -47,7 +47,7 @@ beforeAll(async () => {
   await context.route("https://apis.google.com/**", (r) => r.fulfill({ contentType: "text/javascript", body: "" }));
   page = await context.newPage();
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
 });
 
 // A failed test (or its retry) must not leave a dialog open over the next one.
@@ -176,7 +176,7 @@ describe("Google Drive UI", () => {
     const dest = dlg.locator(".drive-dest");
     await expect.poll(() => dest.inputValue()).toBe(path.join(dir, "importados", "Para o cliente"));
     await Promise.all([page.waitForEvent("load", { timeout: 60_000 }), dlg.locator(".drive-go").click()]);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     const snap = (await (await fetch(`${srv.url}/api/project`)).json()) as { file: string };
     expect(snap.file).toBe(path.join(dir, "importados", "Para o cliente", "Exemplo.chris"));
   });

@@ -255,6 +255,11 @@
             },
             "description": "Position/size of the clip in the output frame."
           },
+          "autoZoom": {
+            "description": "Zoom factor (> 1) that \"Hide the jumps\" multiplied into transform.scale; a marker only, ignored by render and preview",
+            "type": "number",
+            "exclusiveMinimum": 1
+          },
           "chromaKey": {
             "type": "object",
             "properties": {
@@ -787,6 +792,68 @@
             "type": "object",
             "properties": {}
           },
+          "reframe": {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "object",
+                "properties": {
+                  "t": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "box": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 4,
+                    "maxItems": 4
+                  }
+                },
+                "required": [
+                  "t",
+                  "box"
+                ]
+              },
+              "smoothness": {
+                "default": 0.5,
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "framing": {
+                "default": "medium",
+                "type": "string",
+                "enum": [
+                  "tight",
+                  "medium",
+                  "wide"
+                ]
+              }
+            },
+            "description": "Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing"
+          },
           "role": {
             "type": "string",
             "enum": [
@@ -834,6 +901,11 @@
         "hidden": {
           "default": false,
           "type": "boolean"
+        },
+        "language": {
+          "description": "Language the captions were translated into (BCP 47); unset: the language spoken",
+          "type": "string",
+          "pattern": "^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}$"
         },
         "style": {
           "default": {},
@@ -1012,6 +1084,11 @@
             },
             "shadow": {
               "type": "boolean"
+            },
+            "shadowColor": {
+              "description": "Color of the caption drop shadow; default #000000",
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$"
             }
           },
           "description": "Look of the subtitles. Applies to every item unless an item overrides x/y."

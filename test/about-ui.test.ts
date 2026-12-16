@@ -26,7 +26,7 @@ beforeAll(async () => {
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
 });
 
 afterAll(async () => {
@@ -62,7 +62,7 @@ describe("about dialog", () => {
     await page.keyboard.press("Escape");
     expect(await dlg.locator('input[type="search"]').inputValue()).toBe("");
     await page.keyboard.press("Escape");
-    await page.locator("dialog.about").waitFor({ state: "detached", timeout: 2000 });
+    await page.locator("dialog.about").waitFor({ state: "detached", timeout: 10_000 });
     expect(errors).toEqual([]);
   });
 

@@ -11,7 +11,8 @@
  * moves this very DOM there and back (same input, history and state). Docked,
  * it tells the server which screen it is in (each screen keeps its last
  * conversation; the first visit to the Text screen starts an empty one)
- * and sends that screen with every message.
+ * and sends that screen with every message, with the Text workspace's screen
+ * (`textScreen`, from the env's context) so the model knows the step.
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
@@ -197,10 +198,10 @@ export class ChatPanel {
     if (!on && remember) this.input.focus();
   }
 
-  /** The editor context of a message, plus the screen when docked. */
+  /** The editor context of a message, plus the screen when docked (and which Text screen; only there). */
   private context(): ChatContext {
-    const c = this.env.context();
-    return this.screen === "timeline" ? c : { ...c, screen: this.screen };
+    const { textScreen, ...c } = this.env.context();
+    return this.screen === "timeline" ? c : { ...c, screen: this.screen, ...(this.screen === "text" && textScreen ? { textScreen } : {}) };
   }
 
   // ------------------------------------------------------------ history
@@ -409,13 +410,38 @@ export class ChatPanel {
       this.state.busy = ev.busy;
       this.updateBusy();
     } else if (ev.op === "set") {
+      // Past the end: the conversation we have is older than this event (its answer came after
+      // events it did not hold yet): fetch it again rather than leave a gap in the list.
+      if (ev.index > this.state.items.length) return this.resync();
       this.state.items[ev.index] = ev.item;
       this.renderItem(ev.index);
     } else if (ev.op === "append") {
+      if (ev.index >= this.state.items.length) return this.resync();
       const it = this.state.items[ev.index] as { text?: string } | undefined;
       if (it && typeof it.text === "string") it.text += ev.text;
       this.renderItem(ev.index);
     }
+  }
+
+  private resyncing = false;
+  private resyncAgain = false;
+  /** Fetches the whole conversation again (once at a time; again after it if another gap showed meanwhile). */
+  private resync(): void {
+    if (this.resyncing) {
+      this.resyncAgain = true;
+      return;
+    }
+    this.resyncing = true;
+    api.chat().then(
+      (s) => this.setState(s),
+      () => {},
+    ).finally(() => {
+      this.resyncing = false;
+      if (this.resyncAgain) {
+        this.resyncAgain = false;
+        this.resync();
+      }
+    });
   }
 
   private openSettings(): void {
@@ -575,13 +601,13 @@ export class ChatPanel {
     for (const b of this.list.querySelectorAll(":scope > .tool-run-toggle")) b.remove();
     let i = 0;
     while (i < items.length) {
-      if (!isStep(items[i]!)) {
+      if (!isStep(items[i])) {
         this.els[i]?.classList.remove("run-hidden");
         i++;
         continue;
       }
       let end = i;
-      while (end + 1 < items.length && isStep(items[end + 1]!)) end++;
+      while (end + 1 < items.length && isStep(items[end + 1])) end++;
       const tools = items.slice(i, end + 1).filter((x) => x.kind === "tool").length;
       const start = i;
       const fold = tools >= 2;
@@ -865,6 +891,6 @@ export function markdown(src: string): string {
 }
 
 /** A step of the assistant's work (a tool call or its reasoning): runs of them fold. */
-function isStep(item: ChatItem): boolean {
-  return item.kind === "tool" || item.kind === "thinking";
+function isStep(item: ChatItem | undefined): boolean {
+  return item?.kind === "tool" || item?.kind === "thinking";
 }

@@ -56,8 +56,57 @@ describe("project schema", () => {
     expect(() => parseProject({ ...base, clips: [{ id: "c", asset: "v", track: "t1", start: 0, chromaKey: { color: "red" } }] })).toThrow();
   });
 
+  it("caption shadow color and clip autoZoom are optional: a project without them stays without them", () => {
+    const p = parseProject({ ...base, clips: [{ id: "c", asset: "v", track: "t1", start: 0 }], subtitles: { style: { shadow: true } } });
+    expect(p.subtitles.style.shadowColor).toBeUndefined();
+    expect("shadowColor" in p.subtitles.style).toBe(false);
+    expect(p.clips[0].autoZoom).toBeUndefined();
+    expect("autoZoom" in p.clips[0]).toBe(false);
+    // Parsing again (what a save and a reopen do) adds nothing.
+    expect(parseProject(JSON.parse(JSON.stringify(p)))).toEqual(p);
+  });
+
+  it("caption shadow color and clip autoZoom round-trip", () => {
+    const p = parseProject({
+      ...base,
+      clips: [{ id: "c", asset: "v", track: "t1", start: 0, transform: { scale: 1.08 }, autoZoom: 1.08 }],
+      subtitles: { style: { shadow: true, shadowColor: "#3366ff" } },
+    });
+    expect(p.subtitles.style.shadowColor).toBe("#3366ff");
+    expect(p.clips[0].autoZoom).toBe(1.08);
+    expect(p.clips[0].transform.scale).toBe(1.08);
+    const again = parseProject(JSON.parse(JSON.stringify(p)));
+    expect(again).toEqual(p);
+    expect(again.subtitles.style.shadowColor).toBe("#3366ff");
+    expect(again.clips[0].autoZoom).toBe(1.08);
+  });
+
+  it("rejects a bad shadow color and an autoZoom that is not greater than 1", () => {
+    const clip = { id: "c", asset: "v", track: "t1", start: 0 };
+    for (const shadowColor of ["black", "#000", "#00000000", 0]) {
+      expect(() => parseProject({ ...base, subtitles: { style: { shadowColor } } })).toThrow(ProjectValidationError);
+    }
+    for (const autoZoom of [1, 0.9, 0, -2, "1.08", Number.POSITIVE_INFINITY]) {
+      expect(() => parseProject({ ...base, clips: [{ ...clip, autoZoom }] })).toThrow(ProjectValidationError);
+    }
+    try {
+      parseProject({ ...base, clips: [{ ...clip, autoZoom: 1 }] });
+      expect.unreachable();
+    } catch (e) {
+      expect((e as ProjectValidationError).issues.map((i) => i.path)).toContain("clips.0.autoZoom");
+    }
+  });
+
   it("exports a JSON Schema", () => {
     const s = projectJsonSchema() as { properties: Record<string, unknown> };
     expect(Object.keys(s.properties)).toEqual(expect.arrayContaining(["format", "assets", "tracks", "clips", "subtitles"]));
+    const props = s.properties as {
+      clips: { items: { properties: Record<string, { type?: string; exclusiveMinimum?: number }>; required?: string[] } };
+      subtitles: { properties: { style: { properties: Record<string, { type?: string; pattern?: string }>; required?: string[] } } };
+    };
+    expect(props.clips.items.properties.autoZoom).toMatchObject({ type: "number", exclusiveMinimum: 1 });
+    expect(props.clips.items.required ?? []).not.toContain("autoZoom");
+    expect(props.subtitles.properties.style.properties.shadowColor).toMatchObject({ type: "string" });
+    expect(props.subtitles.properties.style.required ?? []).not.toContain("shadowColor");
   });
 });

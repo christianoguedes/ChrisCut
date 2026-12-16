@@ -9,6 +9,8 @@
  *   GET  /api/project                     { file, project, timeline, media }
  *   PUT  /api/project                     replace the whole project (validated, saved)
  *   POST /api/project/open   {file}       open another project (.chris, legacy project.json, or its folder)
+ *   POST /api/project/derive {name, project}   write a new project file next to this one ("<name>.chris", " 2"… when taken),
+ *                                         validated, not opened → {file} (see project-derive.ts)
  *   POST /api/caption-animation {name, code?, colors?, letters?}   write a custom caption animation's file → {custom} (the editor sets the style)
  *   POST /api/assets         {path|paths, id?}  import media files by path (probe + proxy)
  *   POST /api/upload?name=   raw bytes    copy an uploaded file to <project>/media and import it
@@ -46,10 +48,16 @@
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
  *   GET  /api/transcripts | /api/transcripts/:assetId · POST /api/transcripts/:assetId {force?, language?}
  *   POST /api/transcripts/:assetId/analyze {instructions?}   (see transcribe.ts)
+ *   DELETE /api/transcripts/:assetId/job  {canceled} stop the file's transcription or analysis
+ *   POST /api/text-ai/passages {assetId, instructions?, job?} | /summary {targetSeconds, instructions?, revision?, job?}
+ *        | /keywords {revision?, job?} | /highlights {revision?, count?, job?} | /translate {language, items?, job?}
+ *                                         the Text workspace's AI jobs; each answers when its job ends (see text-ai.ts)
+ *   GET  /api/text-ai/revision            {revision} of the script · GET /api/text-ai/:job  a job's state and result
+ *   DELETE /api/text-ai/:job              {canceled: n} by job id or by kind
  *   GET  /api/sequence/:assetId · POST /api/sequence/:assetId/op {hash, op} · PUT /api/sequence/:assetId {hash, text}
  *                                         HyperFrames composition as a sequence: read the model, edit the HTML (see sequence.ts)
  *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
- *   WS   /api/events                      {type: "project"|"job", ...}
+ *   WS   /api/events                      {type: "project"|"job"|"transcript"|"text-ai", ...}
  */
 import { localizedPath } from "./localized-paths.js";
 import { customCaptionFile, CustomCaptionError, readCustomCaption, writeCustomCaption } from "../core/caption-custom-file.js";
@@ -92,9 +100,13 @@ import { EDITING_TTL_MS, IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem
 import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
+import { registerTextAiRoutes } from "./text-ai.js";
+import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
+import { Reframes, registerReframeRoutes } from "./reframe.js";
+import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
@@ -105,6 +117,7 @@ import { registerAboutRoutes } from "./about.js";
 import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
+import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
@@ -160,6 +173,10 @@ export interface ServerOptions {
   elevenLabsFetch?: ElevenFetch;
   /** Local transcription model: overrides for tests (fake model server, small fake model; never the real one). */
   whisper?: Partial<WhisperModelOptions>;
+  /** Auto reframe detector model: overrides for tests (fake model server, small fake model; never the real one). */
+  reframeModel?: Partial<ReframeModelOptions>;
+  /** Auto reframe: a fake detector instead of YOLOX (tests; the model file must still be there). */
+  reframeDetector?: (modelPath: string) => ReframeDetector;
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -288,6 +305,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "cutout", snapshot: snapshot() }),
   });
   registerCutoutRoutes(app, cutouts, () => lp.dir);
+  // Auto reframe: the analysis of a clip, then its keyframes (reframe.ts). The model is created with the settings below.
+  const reframes = new Reframes({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    modelPath: () => reframeModel.file(),
+    detector: opts.reframeDetector,
+    updateProject: (fn, reason) => updateProject(fn, reason),
+    changed: () => broadcast({ type: "project", reason: "reframe", snapshot: snapshot() }),
+  });
+  registerReframeRoutes(app, reframes, () => lp.dir);
   // Automatic ducking: speech of the files that speak (speech.ts).
   const speechIndex = new SpeechIndex({
     dir: () => lp.dir,
@@ -320,6 +349,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const info of media.values()) queueProxy(info);
     await voices.sync().catch(() => {});
     await cutouts.sync().catch(() => {});
+    await reframes.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
   }
 
@@ -549,6 +579,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const errs = Object.fromEntries([...mediaErrors].filter(([id]) => missing.includes(id)));
     const voice = voices.snapshot();
     const cutout = cutouts.snapshot();
+    const reframe = reframes.snapshot();
     return {
       file: lp.file,
       project: lp.project,
@@ -559,6 +590,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       error,
       ...(Object.keys(voice).length ? { voice } : {}),
       ...(Object.keys(cutout).length ? { cutout } : {}),
+      ...(Object.keys(reframe).length ? { reframe } : {}),
       ...speechIndex.snapshot(),
       ...captionAnimationSnapshot(),
       fonts: fontUrls(),
@@ -886,6 +918,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
+  registerDeriveRoute(app, { dir: () => lp.dir });
+
   /** Adds files (already on disk) as assets. Returns their ids. */
   async function importFiles(files: string[]): Promise<string[]> {
     const infos: MediaInfo[] = [];
@@ -1180,7 +1214,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode; advanced?: RenderAdvanced }): JobSummary {
     const snap = lp;
-    return jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
+    const job = jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
         voiceFile: (c, info, signal) => voices.ensure(c, info, signal),
         cutoutFile: (c, info, signal) => cutouts.ensure(c, info, signal),
@@ -1195,6 +1229,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         onProgress: (f, stage) => progress(f, stage),
       }),
     );
+    return job;
   }
 
   app.post("/api/render", (req, res) => {
@@ -1361,8 +1396,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // ---------- user settings ----------
 
   const elevenFetch = opts.elevenLabsFetch ?? netFetch;
+  // The auto reframe's detector, downloaded on demand into the settings folder (Settings, first-run setup).
+  const reframeModel = reframeModelFor({ dir: reframeModelDir(settings.file), ...opts.reframeModel });
+  registerReframeModelRoutes(app, reframeModel);
   registerSettingsRoutes(app, {
     settings,
+    reframeModel,
     recursosDir: () => recursos.dir,
     recursosDirIsDefault: () => !settings.value.recursosDir && !opts.recursosDir,
     desktop: opts.desktop,
@@ -1390,11 +1429,33 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
     emit: (ev) => {
       broadcast(ev);
-      // A new transcript is better speech for the ducking.
-      if (ev.type === "transcript") void speechIndex.sync().then(() => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }));
+      // A new transcript is better speech for the ducking. A `partial` event (cuts found so far while
+      // the analysis runs) stores nothing: it is only forwarded to the clients.
+      if (ev.type === "transcript" && !ev.partial) void speechIndex.sync().then(() => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }));
     },
   });
   registerTranscriptRoutes(app, transcripts);
+
+  // ---------- the Text workspace's AI jobs (passages, summary, key words, highlights, translation) ----------
+
+  const textAiRoutes = registerTextAiRoutes(app, {
+    dir: () => lp.dir,
+    project: () => lp.project,
+    sources: () => media,
+    scripts: async () => {
+      const scripts: ScriptSources = new Map();
+      for (const id of new Set(lp.project.clips.map((c) => c.asset))) {
+        const b = await transcripts.read(id).catch(() => null);
+        if (b) scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
+      }
+      return scripts;
+    },
+    transcript: (assetId) => transcripts.read(assetId).catch(() => null),
+    settings,
+    jobs,
+    agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
+    emit: (ev) => broadcast(ev),
+  });
 
   // ---------- chat with Claude ----------
 
@@ -1749,6 +1810,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       captionWatch?.w.close();
       driveSvc.auth.cancel();
       agentRoutes.close();
+      textAiRoutes.close();
       chat.dispose();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);

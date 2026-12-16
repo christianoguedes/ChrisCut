@@ -1,0 +1,333 @@
+/**
+ * Auto reframe outside the dialog, driven in headless Chrome:
+ *  - Settings › Performance › Local models: the detector model's row (a FAKE
+ *    download: progress, pause, resume, downloaded);
+ *  - the inspector's "Auto reframe" section (web/src/ui/inspector.ts): the
+ *    analysis running (spinner with %, stop), done (check with the number of
+ *    keyframes, the chosen person, smoothness and framing), framing and
+ *    smoothness recomputed in the browser from the cached analysis (no new
+ *    detection, one undo step each, live while the slider is dragged), a
+ *    clip that changed (analysed again), a failed analysis (retry) and
+ *    removing it;
+ *  - the first-run setup's step 3: "Local models" checked by default, the
+ *    choice saved, and finishing the setup starts the download.
+ * A FAKE detector and a FAKE model server: never YOLOX.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { runFfmpeg } from "../src/core/ffmpeg.js";
+import type { ReframeDetector } from "../src/core/reframe-analyze.js";
+import { t, tn } from "../src/i18n/index.js";
+import type { ModelSpec } from "../src/server/model-download.js";
+import { startServer, type RunningServer } from "../src/server/server.js";
+import { UserSettings } from "../src/server/settings.js";
+import { startSetupServer } from "../src/server/setup-server.js";
+import type { ReframeModelStatus } from "../src/server/types.js";
+import { freshDir } from "./helpers.js";
+
+let srv: RunningServer;
+let browser: Browser;
+let page: Page;
+let dir: string;
+const errors: string[] = [];
+
+/** Person A walks to the right over the 4 s clip; person B stands at the right. */
+const personA = (time: number) => {
+  const cx = 0.25 + 0.1 * time;
+  return [cx - 0.06, 0.25, cx + 0.06, 0.95, 0.9];
+};
+const PERSON_B = [0.8, 0.4, 0.9, 0.8, 0.6];
+const detectedAt: number[] = [];
+let slow = false;
+let fail = false;
+const fakeDetector: ReframeDetector = async (_rgb, _w, _h, time) => {
+  if (fail) throw new Error("detector broke");
+  detectedAt.push(time);
+  if (slow) await new Promise((r) => setTimeout(r, 60));
+  return [personA(time), PERSON_B];
+};
+
+// The fake model: 1.5 MB served in small pieces, so the progress shows; a Range request resumes.
+const MODEL = Buffer.alloc(1_500_000, 3);
+const spec: ModelSpec = { name: "yolox_test", file: "yolox_test.onnx", url: "http://fake.invalid/yolox.onnx", sha256: createHash("sha256").update(MODEL).digest("hex"), size: MODEL.length };
+function modelFetch(calls: (string | undefined)[]) {
+  return async (_url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => {
+    const range = init?.headers?.range ?? init?.headers?.Range;
+    calls.push(range);
+    const from = Number(/^bytes=(\d+)-$/.exec(range ?? "")?.[1] ?? 0);
+    let at = from;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        await new Promise((r) => setTimeout(r, 40));
+        if (init?.signal?.aborted) return c.error(new Error("aborted"));
+        if (at >= MODEL.length) return c.close();
+        const n = Math.min(50_000, MODEL.length - at);
+        c.enqueue(new Uint8Array(MODEL.subarray(at, at + n)));
+        at += n;
+      },
+    });
+    return new Response(body, {
+      status: from ? 206 : 200,
+      headers: { "content-length": String(MODEL.length - from), ...(from ? { "content-range": `bytes ${from}-${MODEL.length - 1}/${MODEL.length}` } : {}) },
+    });
+  };
+}
+const ranges: (string | undefined)[] = [];
+
+const TARGET = { t: 1, box: personA(1).slice(0, 4) };
+
+beforeAll(async () => {
+  dir = await freshDir("reframe-inspector");
+  const media = path.join(dir, "proj", "media");
+  await mkdir(media, { recursive: true });
+  await runFfmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path.join(media, "walk.mp4")]);
+  const file = path.join(dir, "proj", "seguir.chris");
+  await writeFile(
+    file,
+    JSON.stringify({
+      format: { aspect: "9:16", width: 180, height: 320, fps: 30 },
+      assets: [{ id: "v", type: "video", path: "media/walk.mp4" }],
+      tracks: [{ id: "v1" }],
+      clips: [{ id: "c", asset: "v", track: "v1", start: 0, in: 0, out: 3, keyframes: { opacity: [{ t: 0, v: 1 }, { t: 2, v: 0.5 }] } }],
+      editor: { playhead: 1, selection: { kind: "clip", id: "c" } },
+    }),
+  );
+  srv = await startServer({
+    projectFile: file,
+    port: 0,
+    log: false,
+    renderHyperframes: false,
+    encoderProbe: async () => false,
+    reframeModel: { dir: path.join(dir, "model"), spec, fetch: modelFetch(ranges), override: () => null },
+    reframeDetector: () => fakeDetector,
+  });
+  browser = await chromium.launch();
+  page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+  await page.goto(srv.url);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+});
+
+const sec = () => page.locator(".insp .rf-sec");
+const clipC = () => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "c")!);
+const keyX = async () => JSON.stringify((await clipC()).keyframes?.x);
+const post = (body: unknown) =>
+  page.evaluate(async (b) => (await fetch("/api/reframe/c", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) })).status, body);
+const undo = async () => {
+  const before = await page.evaluate(() => JSON.stringify(window.chrisCut.store.project));
+  await page.evaluate(() => window.chrisCut.store.undo());
+  await page.waitForFunction((b) => JSON.stringify(window.chrisCut.store.project) !== b, before);
+};
+
+describe("Settings › Local models", () => {
+  it("downloads the auto reframe model: progress, pause, resume, downloaded", async () => {
+    await page.locator("#settings").click();
+    const panel = page.locator("dialog.settings .rfm-panel");
+    await panel.locator(".wh-state[data-state=none]").waitFor();
+    expect(await panel.locator(".set-label").textContent()).toBe(t("reframe.localModels"));
+    expect(await panel.locator(".wh-none").textContent()).toBe(t("reframe.stateNone"));
+    // In the Performance section.
+    expect(await page.locator('dialog.settings .set-sec[data-sec="desempenho"] .rfm-panel').count()).toBe(1);
+    const get = panel.locator('[data-act="reframe-model-download"]');
+    expect(await get.getAttribute("data-tip")).toBe(t("reframe.modelDownload", { size: "2 MB" }));
+    await get.click();
+    await panel.locator(".wh-state[data-state=downloading]").waitFor();
+    await expect.poll(() => panel.locator(".wh-bar > i").evaluate((e) => parseFloat((e as HTMLElement).style.width) || 0)).toBeGreaterThan(0);
+    await panel.locator('[data-act="reframe-model-cancel"]').click();
+    await panel.locator(".wh-state[data-state=partial]").waitFor();
+    expect(await get.getAttribute("data-tip")).toMatch(/\d+%/);
+    expect(await panel.locator('[data-act="reframe-model-remove"]').isVisible()).toBe(true);
+    await get.click();
+    await panel.locator(".wh-state[data-state=installed]").waitFor({ timeout: 20_000 });
+    expect(ranges[0]).toBeUndefined();
+    expect(ranges.at(-1)).toMatch(/^bytes=\d+-$/);
+    expect(await panel.locator(".state-badge.ready").getAttribute("data-tip")).toBe(t("reframe.stateInstalled", { size: "2 MB" }));
+    expect(await get.isHidden()).toBe(true);
+    await page.locator("dialog.settings header .ib").click();
+    await page.locator("dialog.settings").waitFor({ state: "detached" });
+  });
+});
+
+describe("the inspector's auto reframe section", () => {
+  it("is not there before a reframe", async () => {
+    await page.locator(".insp .insp-name").waitFor();
+    expect(await sec().count()).toBe(0);
+  });
+
+  it("while analysing: spinner with %, the chosen person, stop; then done: check, smoothness, framing", async () => {
+    slow = true;
+    expect(await post({ target: TARGET, smoothness: 0.5, framing: "medium" })).toBe(202);
+    await page.locator('.insp .rf-sec[data-reframe="working"]').waitFor({ timeout: 10_000 });
+    // Above "Motion".
+    const titles = await page.locator(".insp section h3").evaluateAll((hs) => hs.map((h) => h.firstChild?.textContent));
+    expect(titles.indexOf(t("reframe.title"))).toBe(titles.indexOf(t("inspector.motion")) - 1);
+    await expect.poll(async () => (await sec().locator(".rf-state small").textContent()) ?? "", { timeout: 10_000 }).toMatch(/^[1-9]\d*%$/);
+    expect(await sec().locator(".rf-state").getAttribute("data-tip")).toMatch(new RegExp(t("reframe.working", { pct: 999 }).replace("999", "\\d+")));
+    expect(await sec().locator('[data-act="reframe-cancel"]').getAttribute("data-tip")).toBe(t("reframe.cancel"));
+    expect(await sec().locator(".rf-chip").textContent()).toBe(t("reframe.chosen"));
+    expect(await sec().locator('[data-act="reframe-smooth"]').count()).toBe(0);
+    slow = false;
+    await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 30_000 });
+    const c = await clipC();
+    expect(c.reframe).toMatchObject({ smoothness: 0.5, framing: "medium" });
+    const times = new Set([...(c.keyframes?.x ?? []), ...(c.keyframes?.y ?? [])].map((k) => k.t));
+    expect(times.size).toBeGreaterThan(1);
+    expect(await sec().locator(".rf-state.ready small").textContent()).toBe(String(times.size));
+    expect(await sec().locator(".rf-state").getAttribute("data-tip")).toBe(tn("reframe.ready", times.size));
+    // The chosen person's head, cut from the frame they were picked on.
+    expect(await sec().locator(".rf-face").evaluate((e) => (e as HTMLElement).style.backgroundImage)).toContain("/api/reframe/c/frame?t=1");
+    expect(await sec().locator('[data-act="reframe-smooth"]').inputValue()).toBe("50");
+    expect(await sec().locator(".rf-val").textContent()).toBe("50%");
+    expect(await sec().locator(".rf-framing button.on").getAttribute("data-framing")).toBe("medium");
+    expect(await sec().locator(".rf-framing button").allTextContents()).toEqual([t("reframe.tight"), t("reframe.medium"), t("reframe.wide")]);
+    expect(await sec().locator('[data-act="reframe-change"]').getAttribute("data-tip")).toBe(t("reframe.change"));
+    expect(await sec().locator('[data-act="reframe-remove"]').getAttribute("data-tip")).toBe(t("reframe.remove"));
+  });
+
+  it("framing: recomputed in the browser from the cached analysis, one undo step", async () => {
+    const before = await keyX();
+    const calls = detectedAt.length;
+    await sec().locator('.rf-framing button[data-framing="tight"]').click();
+    await expect.poll(async () => (await clipC()).reframe?.framing).toBe("tight");
+    const c = await clipC();
+    expect(c.transform.scale).toBe(1.75);
+    expect(await keyX()).not.toBe(before);
+    // The other keyframes stay; the target too.
+    expect(c.keyframes?.opacity).toHaveLength(2);
+    expect(c.reframe?.target?.t).toBe(1);
+    expect(detectedAt.length).toBe(calls);
+    await sec().locator('.rf-framing button.on[data-framing="tight"]').waitFor();
+    await undo();
+    expect((await clipC()).reframe?.framing).toBe("medium");
+    expect(await keyX()).toBe(before);
+    expect((await clipC()).transform.scale).toBe(1.3);
+  });
+
+  it("smoothness: live while dragged, one undo step on release, no new analysis", async () => {
+    const before = await keyX();
+    const calls = detectedAt.length;
+    const r = (await sec().locator('[data-act="reframe-smooth"]').boundingBox())!;
+    const y = r.y + r.height / 2;
+    await page.mouse.move(r.x + r.width / 2, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(r.x + r.width / 2 + (r.width / 2) * (i / 8), y, { steps: 2 });
+    // Live: the keyframes follow while the slider is held (and the slider is still the same element).
+    expect((await clipC()).reframe?.smoothness).toBeGreaterThan(0.9);
+    expect(await keyX()).not.toBe(before);
+    await page.mouse.up();
+    await expect.poll(async () => sec().locator(".rf-val").textContent()).toBe("100%");
+    const c = await clipC();
+    expect(c.reframe?.smoothness).toBe(1);
+    expect(detectedAt.length).toBe(calls);
+    await undo();
+    expect((await clipC()).reframe?.smoothness).toBe(0.5);
+    expect(await keyX()).toBe(before);
+    await expect.poll(async () => sec().locator(".rf-val").textContent()).toBe("50%");
+  });
+
+  it("a clip that changed is analysed again when a setting changes", async () => {
+    // Longer than what was analysed (0–3 s): no cached track covers it.
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, clips: s.project.clips.map((c) => (c.id === "c" ? { ...c, out: 4 } : c)) });
+    });
+    await page.locator('.insp .rf-sec[data-reframe="stale"]').waitFor({ timeout: 10_000 });
+    expect(await sec().locator(".rf-state.error").getAttribute("data-tip")).toBe(t("reframe.stale"));
+    const calls = detectedAt.length;
+    await sec().locator('.rf-framing button[data-framing="wide"]').click();
+    await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 30_000 });
+    expect(detectedAt.length).toBeGreaterThan(calls);
+    expect(Math.max(...detectedAt.slice(calls))).toBeGreaterThan(3);
+    await expect.poll(async () => (await clipC()).reframe?.framing).toBe("wide");
+    expect((await clipC()).reframe?.target?.t).toBe(1);
+  });
+
+  it("a failed analysis shows a warning with retry; stop cancels a running one", async () => {
+    fail = true;
+    // Another target: not in the cache, so the (broken) detector runs.
+    expect(await post({ target: { t: 2, box: personA(2).slice(0, 4) }, smoothness: 0.3, framing: "medium" })).toBe(202);
+    await page.locator('.insp .rf-sec[data-reframe="error"]').waitFor({ timeout: 20_000 });
+    expect(await sec().locator(".rf-state.error").getAttribute("data-tip")).toContain("detector broke");
+    fail = false;
+    // Retry with the clip's own settings: it was reframed before (wide), so the cached track is reused.
+    await sec().locator('[data-act="reframe-retry"]').click();
+    await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 20_000 });
+    expect((await clipC()).reframe?.framing).toBe("wide");
+
+    // A new analysis (another target), stopped from the section.
+    slow = true;
+    expect(await post({ target: { t: 1, box: PERSON_B.slice(0, 4) }, smoothness: 0.5, framing: "tight" })).toBe(202);
+    await page.locator('.insp .rf-sec[data-reframe="working"]').waitFor({ timeout: 10_000 });
+    await sec().locator('[data-act="reframe-cancel"]').click();
+    await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 20_000 });
+    slow = false;
+    expect((await clipC()).reframe?.framing).toBe("wide");
+  });
+
+  it("remove: no reframe, no position keyframes, a plain cover; undo brings it back", async () => {
+    await sec().locator('[data-act="reframe-remove"]').click();
+    await expect.poll(() => sec().count()).toBe(0);
+    const c = await clipC();
+    expect(c.reframe).toBeUndefined();
+    expect(c.keyframes?.x).toBeUndefined();
+    expect(c.keyframes?.y).toBeUndefined();
+    expect(c.keyframes?.opacity).toHaveLength(2);
+    expect(c.transform).toMatchObject({ fit: "cover", scale: 1 });
+    expect(c.transform.x).toBeUndefined();
+    await undo();
+    await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 10_000 });
+    expect((await clipC()).reframe?.framing).toBe("wide");
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("first-run setup, step 3", () => {
+  it("'Local models': auto reframe checked by default, the choice saved, finishing starts the download", async () => {
+    const root = path.join(dir, "setup");
+    const settings = await new UserSettings(path.join(root, "settings", "settings.json")).load();
+    const calls: (string | undefined)[] = [];
+    const setup = await startSetupServer({
+      settings,
+      agents: { dir: path.join(root, "agentes"), searchSystem: false, env: {}, home: path.join(root, "home") },
+      agentAuthStatus: async () => ({ loggedIn: false }),
+      reframeModel: { spec, fetch: modelFetch(calls), override: () => null },
+    });
+    const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errs: string[] = [];
+    p.on("pageerror", (e) => errs.push(e.message));
+    try {
+      await p.goto(`${setup.url}/onboarding.html?passo=desempenho`);
+      const box = p.locator('[data-act="ob-reframe-model"]');
+      await box.waitFor();
+      expect(await box.isChecked()).toBe(true);
+      expect(await p.locator(".ob-models h3").textContent()).toBe(t("reframe.localModels"));
+      expect(await p.locator(".ob-model-name").textContent()).toBe(t("reframe.title"));
+      expect(await p.locator(".ob-models .ii.info").getAttribute("data-tip")).toBe(t("onboarding.reframeTip"));
+      await expect.poll(() => p.locator(".ob-model-size").textContent()).toBe("2 MB");
+      // Unchecked: saved at once.
+      await box.uncheck();
+      await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadReframeModel).toBe(false);
+      await box.check();
+      await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadReframeModel).toBe(true);
+      expect(calls).toHaveLength(0);
+      // Skipping the rest finishes the setup: the model download starts.
+      p.on("dialog", (d) => void d.accept());
+      await p.locator("#skip").click();
+      await expect.poll(async () => ((await (await fetch(`${setup.url}/api/settings/reframe-model`)).json()) as ReframeModelStatus).installed, { timeout: 20_000 }).toBe(true);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(errs).toEqual([]);
+    } finally {
+      await p.close();
+      await setup.close();
+    }
+  });
+});

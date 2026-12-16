@@ -6,7 +6,8 @@
  *                      `commit()` turns it into one history step, `cancel()` reverts.
  * - `pushExternal(step)` an edit outside the project file (a sequence's HTML) as
  *                      a step of the same history; undo/redo replay it (async).
- * - Saves are debounced and sent as PUT /api/project. The server echoes every
+ * - Saves are debounced and sent as PUT /api/project, always with the committed
+ *   project (never a `transient` one still on show). The server echoes every
  *   save to all open windows; an echo equal to what we have is ignored, a
  *   different project (an agent edited the project file) replaces ours and can
  *   be undone like any other step. Echoes of our own earlier saves can
@@ -48,7 +49,7 @@ const HISTORY_LIMIT = 200;
 
 /** What of a snapshot, besides the project, the views draw. */
 function mediaKey(s: ProjectSnapshot): string {
-  return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout]);
+  return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout, s.reframe]);
 }
 
 /** Drops undefined keys so equal states compare equal. */
@@ -172,15 +173,53 @@ export class EditorStore {
   }
 
   /** Commits a finished edit. Returns false (and keeps the old project) if it is invalid. */
+  /**
+   * Runs on every finished edit, after the linked captions followed their clips: Text
+   * mode sets it to split the captions again when the look fits more or fewer words
+   * (`reflowCaptions`). Returns `next` itself when it has nothing to do.
+   */
+  reflow: ((prev: Project, next: Project) => Project) | null = null;
+
   apply(next: Project): boolean {
-    // Captions linked to a clip follow it (move, trim, split, delete).
-    next = syncLinked(this.transientBase ?? this.project, next);
-    const valid = this.validate(next);
+    let valid: Project | null;
+    try {
+      // Captions linked to a clip follow it (move, trim, split, delete).
+      const prev = this.transientBase ?? this.project;
+      next = syncLinked(prev, next);
+      if (this.reflow) next = this.reflow(prev, next);
+      valid = this.validate(next);
+    } catch (e) {
+      // Never fail in silence: the caller tells the person; nothing was changed.
+      console.error("edit not applied:", e);
+      return false;
+    }
     if (!valid) return false;
     this.past.push(this.transientBase ?? this.project);
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
     this.future = [];
     this.transientBase = null;
+    this.project = valid;
+    this.fixSelection();
+    this.scheduleSave();
+    this.emit("project");
+    return true;
+  }
+
+  /**
+   * Changes the project as part of the last edit (no new undo step): what that edit
+   * brings once something it needed has arrived (the captions split again once the
+   * script is loaded). False (nothing changed) when it is invalid.
+   */
+  amend(next: Project): boolean {
+    if (this.transientBase) return false;
+    let valid: Project | null;
+    try {
+      valid = this.validate(syncLinked(this.project, next));
+    } catch (e) {
+      console.error("edit not applied:", e);
+      return false;
+    }
+    if (!valid) return false;
     this.project = valid;
     this.fixSelection();
     this.scheduleSave();
@@ -319,11 +358,17 @@ export class EditorStore {
     return this.saving;
   }
 
+  /** The project as committed: while a `transient` preview shows, the state it started from (what saves and undo know). */
+  private get committed(): Project {
+    return this.transientBase ?? this.project;
+  }
+
   private async doSave(): Promise<void> {
     if (this.saveState !== "pending") return;
     clearTimeout(this.saveTimer);
     const gen = this.received;
-    const body = this.project;
+    // Never the transient preview (a drag, a hovered style): only what was committed.
+    const body = this.committed;
     const json = stableJson(body);
     const edits = this.unsavedEdits;
     this.unsavedEdits = false;
@@ -346,7 +391,7 @@ export class EditorStore {
         if (mediaChanged) this.emit("media");
       }
       // Another edit may have happened while saving.
-      this.saveState = stableJson(this.project) === json ? "saved" : "pending";
+      this.saveState = stableJson(this.committed) === json ? "saved" : "pending";
       if (this.saveState === "pending") this.scheduleSave();
     } catch (e) {
       const conflict = (e as SaveConflict).conflict;

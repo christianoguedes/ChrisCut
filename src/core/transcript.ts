@@ -18,8 +18,8 @@
  * All times here are seconds in the SOURCE media unless the name says otherwise.
  */
 import { isAnimationAsset, type Clip, type Project, type SubtitleItem, type SubtitleStyle } from "../schema/project.js";
-import { captionMaxChars, groupWords, type CaptionWord } from "./captions.js";
-import { nextId, snapFrame } from "./edit.js";
+import { captionItemLimits, groupWords, type CaptionWord } from "./captions.js";
+import { idMaker, nextId, snapFrame } from "./edit.js";
 import { t } from "../i18n/index.js";
 
 /** One token of the verbatim transcript. */
@@ -102,6 +102,21 @@ export interface TranscriptAnalysis {
   createdAt: string;
   /** Extra instructions the user gave for this analysis ("seja mais agressivo"). */
   instructions?: string;
+  /**
+   * Suggestions for the steps of the Text workspace's journey, prepared in the same
+   * pass (docs/TEXT-JOURNEY.md, 6.2): shown as chips in the assistant column. Ids are
+   * unique inside the file ("g1", "g2", …). Bundles cached before this field existed
+   * simply do not have it.
+   */
+  suggestions?: StepSuggestion[];
+}
+
+/** One suggestion of the AI pass for a step of the Text workspace (a chip; its prompt goes to the assistant). */
+export interface StepSuggestion {
+  id: string;
+  step: "sources" | "text" | "cuts" | "captions";
+  title: string;
+  prompt: string;
 }
 
 /** Options of the cut screen. */
@@ -395,7 +410,8 @@ export function insertTranscribed(
       words.push(cw);
     }
     next.subtitles.items = next.subtitles.items.filter((it) => !(it.start < spanEnd - 1e-6 && it.end > at + 1e-6));
-    const ids = next.subtitles.items.map((it) => it.id ?? "");
+    const freshId = idMaker("s", next.subtitles.items.map((it) => it.id ?? ""));
+    const lim = captionItemLimits(next);
     const items: SubtitleItem[] = [];
     perPiece.forEach((words, pi) => {
       const pc = pieces[pi];
@@ -405,13 +421,12 @@ export function insertTranscribed(
         if (!chunks.length || starts.has(x)) chunks.push([]);
         chunks[chunks.length - 1].push(x);
       }
-      const groups = chunks.flatMap((ch) => groupWords(ch, next.subtitles.style.wordsPerGroup, captionMaxChars(next)));
+      const groups = chunks.flatMap((ch) => groupWords(ch, lim.words, lim.chars));
       groups.forEach((g, i) => {
         const lastEnd = g[g.length - 1].end;
         const nextStart = i + 1 < groups.length ? groups[i + 1][0].start : pieceEnd;
         const end = Math.min(pieceEnd, Math.max(lastEnd, Math.min(lastEnd + CAPTION_HOLD, nextStart)));
-        const id = nextId("s", ids);
-        ids.push(id);
+        const id = freshId();
         items.push({
           id,
           start: g[0].start,

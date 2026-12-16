@@ -115,7 +115,7 @@ describe("4:5 with a blurred backdrop: preview matches the render", () => {
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   });
 
   afterAll(async () => {

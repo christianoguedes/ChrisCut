@@ -1,0 +1,55 @@
+/* Text mode: ScriptView, the read-only text of a script doc (6.5). Package P7. */
+
+/* The played word: the editor's blue (`.script-text .w.now` in style.css; W16). --accent is for the cursor and the playhead. */
+.sv { --sv-now: #3b6fe0; display: flex; flex-direction: column; gap: 22px; color: var(--text); }
+.sv-para { display: flex; flex-direction: column; gap: 10px; }
+.sv-file { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); min-width: 0; }
+.sv-file .ii { display: inline-flex; flex: none; }
+.sv-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-row { display: flex; gap: 12px; align-items: flex-start; }
+.sv-time { width: 58px; flex: none; padding-top: 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; }
+.sv-text { margin: 0; flex: 1; min-width: 0; font-size: 16px; line-height: 2.1; cursor: text; overflow-wrap: anywhere; }
+.sv.dragging .sv-text { user-select: none; }
+
+/* words */
+.sv-w { border-radius: 3px; }
+.sv-w:hover { background: var(--panel-3); }
+.sv-w.sv-event { color: var(--muted); font-style: italic; }
+.sv-w.sv-hidden { color: var(--muted); }
+.sv-w.cut { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.sv-w.sv-pause {
+  display: inline-flex; align-items: center; gap: 3px; padding: 0 8px; margin: 0 2px; border-radius: 10px;
+  font-size: 11px; line-height: 20px; vertical-align: 2px; white-space: nowrap;
+  background: var(--panel-3); color: var(--text); border: 1px solid transparent;
+}
+.sv-w.sv-pause .ii { display: inline-flex; }
+.sv-w.sv-pause.cut { text-decoration: line-through; }
+.sv-w.now, .sv-w.now:hover { background: var(--sv-now); color: #fff; }
+.sv-w.sel, .sv-w.sel:hover { background: color-mix(in srgb, var(--video) 55%, transparent); color: var(--text); }
+
+/* marks: one element per marked stretch, in the colour --mk (the kind's colour, 3.8) */
+.sv-mark { --mk: var(--accent); border-radius: 3px; padding: 1px 3px; }
+.sv-mark .sv-w:not(.now):hover { background: transparent; }
+.sv-mark[data-mark] { cursor: pointer; }
+.sv-mark.cur { outline: 2px solid var(--text); outline-offset: 1px; }
+
+/* will be cut: struck through, the text in the kind's colour dimmed, light background of the kind's colour */
+.sv-struck {
+  color: color-mix(in srgb, var(--mk) 40%, var(--muted)); background: color-mix(in srgb, var(--mk) 15%, transparent);
+  text-decoration: line-through; text-decoration-color: var(--mk); text-decoration-thickness: 2px;
+}
+.sv-struck .sv-w.sv-pause { color: inherit; border-color: var(--mk); background: color-mix(in srgb, var(--mk) 15%, transparent); text-decoration: line-through; }
+/* a cut that stays: dotted underline in the kind's colour */
+.sv-dotted { text-decoration: underline dotted var(--mk); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.sv-dotted .sv-w.sv-pause { border-color: var(--mk); }
+/* found by the AI while it reads: wavy underline in the kind's colour */
+.sv-wavy { background: color-mix(in srgb, var(--mk) 20%, transparent); text-decoration: underline wavy var(--mk); text-underline-offset: 5px; }
+.sv-wavy .sv-w.sv-pause { border-color: var(--mk); background: color-mix(in srgb, var(--mk) 20%, transparent); }
+/* a passage that goes in (S1b): green background */
+.sv-pick { --mk: var(--audio); background: color-mix(in srgb, var(--mk) 35%, transparent); padding: 2px 0; border-radius: 2px; }
+/* not read yet */
+.sv-dim { color: var(--muted); }
+/* being read now: the stretch pulses */
+.sv-reading { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 8px; padding: 4px 8px; animation: sv-pulse 1.6s ease-in-out infinite; }
+@keyframes sv-pulse { 0%, 100% { opacity: .35; } 50% { opacity: .85; } }
+@media (prefers-reduced-motion: reduce) { .sv-reading { animation: none; opacity: .6; } }

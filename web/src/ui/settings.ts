@@ -3,7 +3,8 @@
  * AI assistants (download, sign-in, keys, the chat's default; see
  * agents-panel.ts), Claude's default model and effort, the agent's memories (global and of this project), the
  * recursos folder, the preview quality, the graphics card or processor for
- * video encoding, and transcription: the ElevenLabs keys, the local Whisper
+ * video encoding and the auto reframe model (reframe-model-panel.ts), and
+ * transcription: the ElevenLabs keys, the local Whisper
  * model (whisper-panel.ts) and the default engine.
  *
  * Layout: a navigation column (General, Performance, AI assistants, Memories,
@@ -21,6 +22,7 @@ import { driveSettingsSection } from "./drive.js";
 import { openAbout } from "./about.js";
 import { remotionPanel } from "./remotion-panel.js";
 import { whisperPanel } from "./whisper-panel.js";
+import { reframeModelPanel } from "./reframe-model-panel.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
 import { secretField } from "./secret-field.js";
 
@@ -266,6 +268,9 @@ export async function openSettings(
     message: (text, kind) => showStatus(text, kind ?? ""),
   });
 
+  // ---- Performance › Local models: the auto reframe model, downloaded on demand.
+  const reframeModel = reframeModelPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
+
   // ---- Performance: graphics card or processor
   const accelBox = h("div", { class: "set-choices", role: "radiogroup", "aria-label": t("settings.encodeWith") });
   const accelFound = h("p", { class: "set-detect" }, t("settings.gpuSearching"));
@@ -354,6 +359,7 @@ export async function openSettings(
       ),
       group(row(t("settings.proxy"), proxy), h("p", { class: "hint" }, t("settings.proxyHint"))),
       group(row(t("settings.animPreview"), animPreview)),
+      reframeModel.el,
     ),
     section(
       "assistentes",
@@ -464,6 +470,7 @@ export async function openSettings(
     agents.dispose();
     remotion.dispose();
     whisper.dispose();
+    reframeModel.dispose();
     memoryListener = null;
     dlg.remove();
     opts.onClose?.();

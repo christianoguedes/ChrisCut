@@ -312,7 +312,7 @@ describe("ducking in the render and the editor", () => {
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     const s = (await snap()).speech!.fala!;
     const mid = s[0]![0] + 0.5;
 

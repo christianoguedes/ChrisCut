@@ -203,7 +203,7 @@ describe("resources and music in the editor", () => {
     page.on("dialog", (d) => void d.accept());
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   });
 
   afterAll(async () => {

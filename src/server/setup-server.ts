@@ -9,6 +9,8 @@
  *   /api/settings…                see settings-routes.ts
  *   /api/agents…, /api/agent…     see agents-routes.ts
  *   /api/remotion…                see remotion-routes.ts
+ *   /api/settings/reframe-model…  see reframe-model.ts (finishing the setup with
+ *                                 `downloadReframeModel` on starts the download)
  */
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
@@ -24,6 +26,7 @@ import type { ElevenFetch } from "./elevenlabs.js";
 import { netFetch } from "./net.js";
 import { defaultRecursosDir } from "./recursos.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
+import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { followLocaleSetting } from "./locale.js";
 import type { UserSettings } from "./settings.js";
 
@@ -41,6 +44,8 @@ export interface SetupServerOptions {
   port?: number;
   /** Remotion install: overrides for tests. */
   remotionKit?: Partial<RemotionKitOptions>;
+  /** Auto reframe detector model: overrides for tests (fake model server; never the real one). */
+  reframeModel?: Partial<ReframeModelOptions>;
 }
 
 export async function startSetupServer(o: SetupServerOptions): Promise<{ url: string; agents: AgentManager; close: () => Promise<void> }> {
@@ -56,8 +61,11 @@ export async function startSetupServer(o: SetupServerOptions): Promise<{ url: st
     ...o.agents,
   });
   const recursosDir = () => path.resolve(settings.value.recursosDir || defaultRecursosDir());
+  const reframeModel = reframeModelFor({ dir: reframeModelDir(settings.file), ...o.reframeModel });
+  registerReframeModelRoutes(app, reframeModel);
   registerSettingsRoutes(app, {
     settings,
+    reframeModel,
     recursosDir,
     recursosDirIsDefault: () => !settings.value.recursosDir,
     desktop: o.desktop,

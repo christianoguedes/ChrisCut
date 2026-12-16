@@ -41,7 +41,7 @@ beforeAll(async () => {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
 });
 
 afterAll(async () => {
@@ -76,7 +76,7 @@ describe("editor → project file", () => {
 
   it("reopening the page restores it", async () => {
     await page.reload();
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await expect.poll(() => page.evaluate(() => window.chrisCut.state().time)).toBeCloseTo(2.5, 2);
     expect(await page.evaluate(() => window.chrisCut.state().selection)).toEqual({ kind: "clip", id: "c3" });
     expect(await page.locator("#recursos").isHidden()).toBe(false);

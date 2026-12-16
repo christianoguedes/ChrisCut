@@ -15,7 +15,7 @@ import { ffmpegPath, run } from "../src/core/ffmpeg.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
 import { TARJA } from "./fixtures/hf-sequences.js";
-import { freshDir } from "./helpers.js";
+import { boxOf, freshDir, openSequence } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
 
 const require = createRequire(import.meta.url);
@@ -41,14 +41,7 @@ const liveValue = (selector: string, prop: string) =>
     },
     [selector, prop] as const,
   );
-async function box(selector: string) {
-  for (let i = 0; i < 60; i++) {
-    const b = await page.locator(selector).first().boundingBox({ timeout: 1000 }).catch(() => null);
-    if (b && b.width > 0) return b;
-    await page.waitForTimeout(50);
-  }
-  throw new Error(`no box for ${selector}`);
-}
+const box = (selector: string) => boxOf(page, selector);
 async function drag(from: { x: number; y: number }, to: { x: number; y: number }, steps = 8) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
@@ -57,18 +50,7 @@ async function drag(from: { x: number; y: number }, to: { x: number; y: number }
 }
 /** Opens the sequence of a clip with a double click on it in the main timeline. */
 async function openByDoubleClick(clipId: string) {
-  const b = await box(`[data-clip="${clipId}"]`);
-  // A loaded machine may take the two clicks too far apart once: try again.
-  for (let i = 0; i < 3; i++) {
-    await page.mouse.dblclick(b.x + 12, b.y + b.height / 2);
-    const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
-      () => true,
-      () => false,
-    );
-    if (open) break;
-  }
-  await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
-  await page.waitForSelector(".tl.seq .seq-el");
+  await openSequence(page, clipId);
   // The live page is up (HyperFrames runtime started).
   await page.waitForFunction(() => !!(document.querySelector<HTMLIFrameElement>(".live-comp")?.contentWindow as unknown as { __player?: unknown })?.__player);
 }
@@ -99,7 +81,7 @@ beforeAll(async () => {
   page.on("dialog", (d) => void d.accept());
   await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   await page.waitForSelector('[data-clip="hf1"]');
   await page.waitForTimeout(300);
 });

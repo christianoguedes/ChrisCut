@@ -1,5 +1,6 @@
 /** Talks to the local server (HTTP + WebSocket). */
-import type { ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
+import type { Project, ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
+import type { CaptionPreset, SavedCaptionStyle } from "../../src/core/captions.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -10,6 +11,7 @@ import type {
   JobSummary,
   ProjectSnapshot,
   RecursoCategory,
+  ReframeModelStatus,
   RecursosState,
   ServerEvent,
   SettingsView,
@@ -23,6 +25,8 @@ import type {
   RenderDefaults,
   RenderRequest,
   RemotionStatus,
+  TextAiKind,
+  TextAiState,
   TranscribeEngine,
   TranscribeEngines,
   WhisperModelStatus,
@@ -44,7 +48,20 @@ export interface SaveConflict extends Error {
 
 export interface ApiError {
   error: string;
+  code?: string;
+  job?: string;
   issues?: { path: string; message: string }[];
+}
+
+/**
+ * What every call made through `req` throws on an HTTP error: `message` is the
+ * server's `error` (already in the interface language), with the status and the
+ * body's `code` / `job` when it sent them.
+ */
+export interface ApiFailure extends Error {
+  status?: number;
+  code?: string;
+  job?: string;
 }
 
 async function req<T>(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
@@ -57,12 +74,108 @@ async function req<T>(method: string, url: string, body?: unknown, headers: Reco
   if (!r.ok) {
     const e = data as ApiError;
     const msg = e.issues?.length ? e.issues.map((i) => `${i.path}: ${i.message}`).join("\n") : e.error;
-    const err: SaveConflict = new Error(msg || `HTTP ${r.status}`);
+    const err: SaveConflict & ApiFailure = new Error(msg || `HTTP ${r.status}`);
+    err.status = r.status;
+    if (typeof e.code === "string") err.code = e.code;
+    if (typeof e.job === "string") err.job = e.job;
     if (r.status === 409) err.conflict = (data as { details?: SaveConflict["conflict"] }).details;
     throw err;
   }
   return data as T;
 }
+
+// ---------- the Text workspace's AI jobs (src/server/text-ai.ts, docs/TEXT-JOURNEY.md 6.4)
+
+/**
+ * Optional on every text-ai POST: the browser's own job id (letters, digits,
+ * `-`, `_`, at most 64; not a kind name, not "revision"), so a Cancel can call
+ * `api.textAiCancel(job)` while the POST is still waiting for its answer.
+ */
+export interface TextAiJobOption {
+  job?: string;
+}
+
+/** `ranges`: word ids of the file's transcript, sorted, overlapping or touching ranges joined. */
+export interface TextAiPassagesAnswer {
+  job: string;
+  ranges: { from: number; to: number; why: string }[];
+}
+/** `cuts`: script indices (buildScript with default options) to remove, sorted and joined. */
+export interface TextAiSummaryAnswer {
+  job: string;
+  revision: string;
+  cuts: { from: number; to: number; note: string }[];
+}
+/** `words`: script indices of played words, sorted, no repeats. */
+export interface TextAiKeywordsAnswer {
+  job: string;
+  revision: string;
+  words: number[];
+}
+/** `items`: 15–60 s each, not overlapping, best first; `from`/`to` are script indices. */
+export interface TextAiHighlightsAnswer {
+  job: string;
+  revision: string;
+  items: { title: string; from: number; to: number; quote: string }[];
+}
+/** `texts`: one translated text per caption sent (or per project caption, in stored order); `language` canonical BCP 47. */
+export interface TextAiTranslateAnswer {
+  job: string;
+  language: string;
+  texts: string[];
+}
+/** GET /api/text-ai/:job (the last 20 finished jobs are kept in memory). */
+export interface TextAiJobView {
+  job: string;
+  kind: TextAiKind;
+  state: TextAiState;
+  progress: number;
+  error?: string;
+  result?: TextAiPassagesAnswer | TextAiSummaryAnswer | TextAiKeywordsAnswer | TextAiHighlightsAnswer | TextAiTranslateAnswer;
+}
+
+/**
+ * Why a text-ai call failed, from the error it threw: "stale" (409, the script
+ * changed: read the doc again and offer Try again), "canceled" (409), "running"
+ * (409, that job id is still running), "bad_answer" (502, the AI answered badly
+ * twice), "ai" (any other 502: the AI failed), or "other". Show `e.message` as is
+ * in every failed state: it is already in the interface language.
+ */
+export type TextAiFailureKind = "stale" | "canceled" | "running" | "bad_answer" | "ai" | "other";
+export function textAiFailure(e: unknown): TextAiFailureKind {
+  const f = e as ApiFailure | null;
+  if (f?.code === "stale" || f?.code === "canceled" || f?.code === "running" || f?.code === "bad_answer") return f.code;
+  return f?.status === 502 ? "ai" : "other";
+}
+
+/**
+ * What `PUT /api/settings` takes. The caption looks may be sent as the
+ * `CaptionPreset`s the interface works with (src/core/captions.ts).
+ */
+export type SettingsPatch = Partial<
+  Pick<
+    SettingsView,
+    | "model"
+    | "effort"
+    | "recursosDir"
+    | "proxySize"
+    | "animationPreview"
+    | "agentAuth"
+    | "acceleration"
+    | "agent"
+    | "onboarded"
+    | "locale"
+    | "captionFont"
+    | "captionStyleDefault"
+    | "transcribeEngine"
+    | "downloadReframeModel"
+  >
+> & {
+  apiKey?: string | null;
+  captionStyle?: SettingsView["captionStyle"] | CaptionPreset;
+  captionStyles?: NonNullable<SettingsView["captionStyles"]> | SavedCaptionStyle[];
+  captionStyleLast?: SettingsView["captionStyleLast"] | CaptionPreset;
+};
 
 export const api = {
   project: () => req<ProjectSnapshot & { fonts: string[] }>("GET", "/api/project"),
@@ -97,6 +210,8 @@ export const api = {
   catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
   catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
   openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
+  /** Writes `project` as a new project file next to the open one ("<name>.chris", " 2"… when taken); does not open it. */
+  deriveProject: (name: string, project: Project | ProjectInput) => req<{ file: string }>("POST", "/api/project/derive", { name, project }),
   /** Writes a custom caption animation's file into the project; the value for subtitles.style.custom comes back. */
   writeCaptionAnimation: (b: { name: string; code?: string; colors?: Record<string, { label: string; value: string }>; letters?: boolean }) =>
     req<{ custom: NonNullable<SubtitleStyle["custom"]> }>("POST", "/api/caption-animation", b),
@@ -104,8 +219,7 @@ export const api = {
   acceleration: () => req<AccelerationView>("GET", "/api/settings/acceleration"),
   about: () => req<AboutView>("GET", "/api/about"),
   licenses: () => req<LicensesView>("GET", "/api/about/licenses"),
-  saveSettings: (patch: Partial<Pick<SettingsView, "model" | "effort" | "recursosDir" | "proxySize" | "animationPreview" | "agentAuth" | "acceleration" | "agent" | "onboarded" | "locale" | "captionFont" | "captionStyle" | "transcribeEngine">> & { apiKey?: string | null }) =>
-    req<SettingsView>("PUT", "/api/settings", patch),
+  saveSettings: (patch: SettingsPatch) => req<SettingsView>("PUT", "/api/settings", patch),
   addElevenLabsKey: (key: string, label?: string) => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { key, label }),
   /** Keeps the key of the ELEVENLABS_API_KEY variable. */
   addElevenLabsEnvKey: () => req<SettingsView>("POST", "/api/settings/elevenlabs-keys", { fromEnv: true }),
@@ -122,14 +236,39 @@ export const api = {
     return data as TranscriptBundle;
   },
   transcribe: (assetId: string, o: { force?: boolean; language?: string; engine?: TranscribeEngine } = {}) => req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}`, o),
+  /** Stops the file's running or queued transcription or analysis; `canceled: false` when nothing was running. */
+  cancelTranscribe: (assetId: string) => req<{ canceled: boolean }>("DELETE", `/api/transcripts/${encodeURIComponent(assetId)}/job`),
   /** Which transcription engines can work right now (ElevenLabs key saved, Whisper model downloaded). */
   transcribeEngines: () => req<TranscribeEngines>("GET", "/api/transcribe/engines"),
   whisper: () => req<WhisperModelStatus>("GET", "/api/settings/whisper"),
   whisperDownload: () => req<WhisperModelStatus>("POST", "/api/settings/whisper/download", {}),
   whisperCancel: () => req<WhisperModelStatus>("DELETE", "/api/settings/whisper/download"),
   whisperRemove: () => req<WhisperModelStatus>("DELETE", "/api/settings/whisper"),
+  /** The auto reframe model (the YOLOX person detector), downloaded on demand. */
+  reframeModel: () => req<ReframeModelStatus>("GET", "/api/settings/reframe-model"),
+  reframeModelDownload: () => req<ReframeModelStatus>("POST", "/api/settings/reframe-model/download", {}),
+  reframeModelCancel: () => req<ReframeModelStatus>("DELETE", "/api/settings/reframe-model/download"),
+  reframeModelRemove: () => req<ReframeModelStatus>("DELETE", "/api/settings/reframe-model"),
   analyzeTranscript: (assetId: string, instructions?: string) =>
     req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
+  // The Text workspace's AI jobs: each POST answers when its job ends; progress comes as `text-ai` events.
+  // Errors throw an ApiFailure: tell them apart with textAiFailure(e).
+  /** Passages worth keeping in one transcribed file (S1b). */
+  textAiPassages: (b: { assetId: string; instructions?: string } & TextAiJobOption) => req<TextAiPassagesAnswer>("POST", "/api/text-ai/passages", b),
+  /** Cuts that bring the edit to about `targetSeconds`. */
+  textAiSummary: (b: { targetSeconds: number; instructions?: string; revision?: string } & TextAiJobOption) => req<TextAiSummaryAnswer>("POST", "/api/text-ai/summary", b),
+  /** Key words of the edit (for key-word captions). */
+  textAiKeywords: (b: { revision?: string } & TextAiJobOption = {}) => req<TextAiKeywordsAnswer>("POST", "/api/text-ai/keywords", b),
+  /** Highlights for short videos; `count` 1–5, default 3. */
+  textAiHighlights: (b: { revision?: string; count?: number } & TextAiJobOption = {}) => req<TextAiHighlightsAnswer>("POST", "/api/text-ai/highlights", b),
+  /** Captions (`items`, else the project's) translated to `language` (BCP 47); the project is not changed. */
+  textAiTranslate: (b: { language: string; items?: { text: string; context?: string }[] } & TextAiJobOption) => req<TextAiTranslateAnswer>("POST", "/api/text-ai/translate", b),
+  /** Cancels a job by its id, or every running job of a kind; answers how many were running. */
+  textAiCancel: (jobOrKind: string) => req<{ canceled: number }>("DELETE", `/api/text-ai/${encodeURIComponent(jobOrKind)}`),
+  /** The current `scriptRevision` of the edit (the browser cannot compute it), to pass as `revision`. */
+  textAiRevision: () => req<{ revision: string }>("GET", "/api/text-ai/revision"),
+  /** A job's state and, once done, its result (after the person left the screen). */
+  textAiJob: (job: string) => req<TextAiJobView>("GET", `/api/text-ai/${encodeURIComponent(job)}`),
   checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),
   chat: () => req<ChatState>("GET", "/api/chat"),
   chatPermission: (id: string, allow: boolean) => req<{ ok: true }>("POST", "/api/chat/permission", { id, allow }),

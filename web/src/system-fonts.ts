@@ -6,6 +6,7 @@
  * the same there.
  */
 import { h } from "./ui/dom.js";
+import { inlineIcon } from "./ui/icons.js";
 
 const BUNDLED = ["Work Sans"];
 const COMMON = ["Inter", "Arial", "Helvetica", "Roboto", "Montserrat", "Open Sans", "Poppins", "Segoe UI", "Verdana", "Impact"];
@@ -86,8 +87,16 @@ function rememberFont(family: string): void {
  * editor's own. Like Photoshop, each row has its name in the interface's font and a
  * sample in the font itself, loaded only when the row scrolls into view (hundreds
  * of fonts at once would stall and draw half-loaded glyphs). `pick` gets the family.
+ * `o.sample`: the text each row shows in its font (the caption's own text;
+ * default "Abc"), with a check on the current font; `o.preview(family | null)`
+ * while the pointer is over a row (null when it leaves the list).
  */
-export function fontPicker(current: string, pick: (family: string) => void, labels: { search: string; recent: string; system: string; bundled: string }): HTMLElement {
+export function fontPicker(
+  current: string,
+  pick: (family: string) => void,
+  labels: { search: string; recent: string; system: string; bundled: string },
+  o: { sample?: string; preview?: (family: string | null) => void } = {},
+): HTMLElement {
   const search = h("input", { type: "search", class: "fp-search", placeholder: labels.search, spellcheck: false, autocomplete: "off" });
   const list = h("div", { class: "fp-list", role: "listbox" });
   let all: string[] = [];
@@ -103,7 +112,7 @@ export function fontPicker(current: string, pick: (family: string) => void, labe
     { root: list, rootMargin: "120px 0px" },
   );
   const item = (f: string) => {
-    const sample = h("span", { class: "fp-sample", "aria-hidden": "true", "data-sample": f }, "Abc");
+    const sample = h("span", { class: `fp-sample${o.sample ? " text" : ""}`, "aria-hidden": "true", "data-sample": f }, o.sample ?? "Abc");
     seen.observe(sample);
     return h(
       "button",
@@ -111,13 +120,16 @@ export function fontPicker(current: string, pick: (family: string) => void, labe
         type: "button",
         class: `fp-item${f === current ? " on" : ""}`,
         role: "option",
+        "aria-selected": f === current ? "true" : "false",
         "data-font": f,
         title: f,
+        onmouseenter: () => o.preview?.(f),
         onclick: () => {
           rememberFont(f);
           pick(f);
         },
       },
+      o.sample ? h("span", { class: "fp-check" }, f === current ? inlineIcon("check", 12) : null) : null,
       h("span", { class: "fp-name" }, f),
       sample,
     );
@@ -134,6 +146,7 @@ export function fontPicker(current: string, pick: (family: string) => void, labe
     list.replaceChildren(...section(labels.recent, recent), ...section(labels.system, [...typed, ...system]), ...section(labels.bundled, own));
   };
   search.addEventListener("input", draw);
+  if (o.preview) list.addEventListener("mouseleave", () => o.preview?.(null));
   search.addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
     e.preventDefault();

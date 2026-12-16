@@ -1,0 +1,208 @@
+/* Text mode: the editor (E1), More actions and Highlights (E3). Package P11. */
+
+/* The six kinds of cut (3.8), where the editor shows them. */
+.script.texto, .te-tools, .te-sugs, .te-sugpop, .tmo {
+  --k-pausa: #6ea8ff;
+  --k-hesitacao: #f0a23a;
+  --k-som: #5fd0a0;
+  --k-repeticao: #c58af9;
+  --k-erro: #f08a82;
+  --k-fora: #e8c84a;
+}
+
+/* ------------------------------------------------------------ toolbars (E1.1, E1.2) */
+.te-tools { display: flex; flex-direction: column; min-width: 0; }
+.te-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 16px; }
+.te-row + .te-row { border-top: 1px solid var(--line); }
+.te-row .spacer { flex: 1; }
+.te-row1 { flex-wrap: wrap; }
+/* The selection row: always there, the same height and order; only enabled or not. */
+.te-selrow { height: 48px; box-sizing: border-box; flex-wrap: nowrap; overflow: hidden; background: var(--panel); }
+/* Its actions are icons only (name and shortcut in the tooltip). */
+.te-btn.te-ico { justify-content: center; min-width: 36px; padding: 0 8px; }
+.te-btn.te-ico .ii { color: var(--text); }
+/* The Cut tab's tools (Suggest cuts, Fit, Hide the cuts, Key words): in view, as icons. */
+.te-tools-cut { display: inline-flex; flex: none; gap: 4px; }
+.te-btn.te-ico.on { background: var(--accent); border-color: var(--accent); }
+.te-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; white-space: nowrap; }
+.te-btn .ii { display: inline-flex; color: var(--muted); }
+.te-btn[hidden] { display: none; }
+.te-btn:disabled { opacity: .4; cursor: default; }
+.te-btn[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--text); }
+.te-btn[aria-expanded="true"] .ii { color: var(--text); }
+.te-key { margin-left: 2px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); font: inherit; font-size: 10px; line-height: 16px; }
+.te-btn[data-act="text-pauses"] { font-variant-numeric: tabular-nums; }
+.te-seg { display: inline-flex; flex: none; padding: 2px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); }
+.te-seg-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; white-space: nowrap; }
+.te-seg-btn .ii { display: inline-flex; }
+.te-seg-btn:hover { color: var(--text); }
+.te-seg-btn.on { background: var(--accent); color: var(--text); }
+.te-length { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.te-caprow { min-height: 48px; box-sizing: border-box; }
+/* More actions covers the text: its selection row goes too (E3). */
+.te-tools.more-open .te-selrow, .te-tools.more-open .te-caprow { display: none; }
+.te-caprow:empty { display: none; }
+
+/* ------------------------------------------------------------ the text (E1.3) */
+.script.texto { min-height: 0; height: 100%; }
+.script.texto .script-body { cursor: text; padding: 8px 32px 72px; }
+.script.texto .script-head { gap: 6px; }
+.script.texto .script-passages { color: var(--accent); font-size: 11.5px; white-space: nowrap; }
+.script.texto .script-redo { opacity: 0; transition: opacity .12s; }
+.script.texto .script-block:hover .script-redo, .script.texto .script-redo:focus-visible { opacity: 1; }
+.script-para { display: flex; gap: 12px; align-items: flex-start; }
+.script-margin { flex: none; width: 58px; display: flex; align-items: center; gap: 4px; padding-top: 6px; color: var(--muted); user-select: none; }
+.script-margin .script-at { font-size: 11px; font-variant-numeric: tabular-nums; }
+.script-grip { display: inline-flex; opacity: 0; cursor: grab; color: var(--muted); }
+.script-block:hover .script-grip { opacity: 1; }
+.script-para .script-text { flex: 1; min-width: 0; font-size: 16px; line-height: 2.1; overflow-wrap: anywhere; }
+.script.texto .script-text .w { cursor: text; }
+.script.texto .script-text .w.caret { box-shadow: inset 2px 0 0 var(--accent); }
+
+/* The floating bar: two buttons over the first selected word. */
+.script.texto .script-sel { bottom: auto; transform: none; padding: 3px; gap: 4px; }
+.script.texto .script-sel .btn { display: inline-flex; align-items: center; gap: 5px; }
+.script.texto .script-sel .ii { display: inline-flex; }
+.script.texto .script-sel .te-float-remove { background: var(--accent); border-color: var(--accent); color: var(--text); }
+.script.texto .script-sel .te-float-remove .te-key { background: transparent; border-color: var(--accent-line); color: var(--text); }
+
+/* Clean: the sounds and blanked words are not drawn (they stay in the document). */
+.script.texto.view-clean .script-text .w.event,
+.script.texto.view-clean .script-text .w.hidden-word { display: none; }
+/* As spoken: what the transcript heard, where the tidy-up changed it. */
+.script.texto.view-spoken .script-text .w.said { color: var(--muted); }
+
+/* A long removed stretch: one pill; a click shows its words. */
+.script-cutpill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; margin: 0 2px; border-radius: 10px;
+  font-size: 11px; line-height: 20px; vertical-align: 1px; white-space: nowrap; cursor: pointer;
+  background: var(--panel-3); color: var(--muted); text-decoration: line-through; text-decoration-color: var(--accent);
+}
+.script-cutpill .ii { display: inline-flex; }
+.script-cutpill:hover, .script-cutpill.sel { color: var(--text); background: var(--accent-bg); }
+
+/* Pending suggestions: a wavy underline in the kind's colour; with the Suggestions tab open,
+   struck (will be removed) or dotted (stays). */
+.script.texto .script-text .w.sug { border-bottom: 0; border-radius: 3px; }
+.script.texto .script-text .w[data-sug] { --k: var(--k-fora); }
+.script.texto .script-text .w[data-sug="pausa"] { --k: var(--k-pausa); }
+.script.texto .script-text .w[data-sug="hesitacao"] { --k: var(--k-hesitacao); }
+.script.texto .script-text .w[data-sug="som"] { --k: var(--k-som); }
+.script.texto .script-text .w[data-sug="repeticao"] { --k: var(--k-repeticao); }
+.script.texto .script-text .w[data-sug="erro"] { --k: var(--k-erro); }
+.script.texto .script-text .w[data-sug] { cursor: pointer; text-decoration: underline wavy var(--k); text-underline-offset: 5px; text-decoration-thickness: 1.5px; }
+.script.texto .script-text .w.pause[data-sug] { text-decoration: none; box-shadow: inset 0 0 0 1px var(--k); }
+.script.texto .script-text .w[data-sug-on="1"] {
+  color: color-mix(in srgb, var(--k) 40%, var(--muted)); background: color-mix(in srgb, var(--k) 15%, transparent);
+  text-decoration: line-through var(--k); text-decoration-thickness: 2px;
+}
+.script.texto .script-text .w[data-sug-on="0"] { text-decoration: underline dotted var(--k); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.script.texto .script-text .w.sug-cur { outline: 2px solid var(--text); outline-offset: 1px; }
+
+/* E1.4: the offers, bottom left over the text. */
+.te-offers { position: absolute; z-index: 4; left: 16px; bottom: 14px; display: flex; gap: 8px; }
+.te-offers[hidden] { display: none; }
+.te-offer { display: inline-flex; align-items: center; gap: 6px; border-radius: 16px; background: var(--panel); border-color: var(--line); }
+.te-offer .ii { display: inline-flex; color: var(--muted); }
+.te-offer[data-act="offer-highlights"] { border-color: var(--accent); }
+
+/* E2: the captions list in place of the text. */
+.te-captions { flex: 1; min-height: 0; overflow-y: auto; }
+.te-captions[hidden] { display: none; }
+
+/* E3: More actions covers the text. */
+.te-more-host:empty { display: none; }
+.script.texto.more-open > .script-body,
+.script.texto.more-open > .te-captions,
+.script.texto.more-open > .te-offers,
+.script.texto.more-open > .script-findbar { display: none; }
+.script.texto.more-open > .te-more-host { flex: 1; min-height: 0; display: flex; }
+
+/* The "Cut pauses" popover. */
+.te-pause-pop { width: 260px; }
+
+/* ------------------------------------------------------------ Suggestions tab (E1.5) */
+.te-sugs { display: flex; flex-direction: column; gap: 14px; padding: 14px; color: var(--text); }
+.te-sug-kinds { display: flex; flex-direction: column; gap: 4px; }
+.te-sug-kind { --k: var(--muted); display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border-radius: 8px; cursor: pointer; flex-wrap: wrap; }
+.te-sug-kind.k-pausa { --k: var(--k-pausa); }
+.te-sug-kind.k-hesitacao { --k: var(--k-hesitacao); }
+.te-sug-kind.k-som { --k: var(--k-som); }
+.te-sug-kind.k-repeticao { --k: var(--k-repeticao); }
+.te-sug-kind.k-erro { --k: var(--k-erro); }
+.te-sug-kind.k-fora { --k: var(--k-fora); }
+.te-sug-kind:hover { background: var(--panel-2); }
+.te-sug-kind.empty { opacity: .5; cursor: default; }
+.te-switch { accent-color: var(--k); }
+.te-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--k); }
+.te-sug-name { flex: 1; min-width: 0; }
+.te-sug-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.te-sug-kind.on .te-sug-count { color: var(--text); }
+.te-sug-pause { display: inline-flex; align-items: center; gap: 4px; width: 100%; padding-left: 40px; color: var(--muted); font-size: 12px; }
+.te-sug-nav { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+.te-sug-of { flex: 1; font-variant-numeric: tabular-nums; }
+.te-sug-acts { display: flex; flex-direction: column; gap: 8px; }
+.te-sug-acts .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; }
+.te-sug-acts .ii { display: inline-flex; }
+
+/* The popover of a pending suggestion. */
+.te-sugpop { --k: var(--muted); position: fixed; z-index: 40; display: flex; flex-direction: column; gap: 8px; max-width: 360px; padding: 10px 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 85%, transparent); }
+.te-sugpop.k-pausa { --k: var(--k-pausa); }
+.te-sugpop.k-hesitacao { --k: var(--k-hesitacao); }
+.te-sugpop.k-som { --k: var(--k-som); }
+.te-sugpop.k-repeticao { --k: var(--k-repeticao); }
+.te-sugpop.k-erro { --k: var(--k-erro); }
+.te-sugpop.k-fora { --k: var(--k-fora); }
+.te-pop-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.te-pop-note { color: var(--muted); }
+.te-pop-acts { display: flex; gap: 6px; }
+.te-pop-acts .btn { display: inline-flex; align-items: center; gap: 5px; }
+.te-pop-acts .ii { display: inline-flex; }
+
+/* ------------------------------------------------------------ More actions, Highlights (E3) */
+.tmo { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.tmo-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.tmo-groups[hidden], .tmo-hl[hidden] { display: none; }
+/* The four groups: a card dropped from the toolbar. */
+.tmo-groups {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 12px 20px 0; padding: 16px 20px;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 70%, transparent);
+}
+.tmo-group { --k: var(--muted); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tmo-group:has(.k-pausa) { --k: var(--k-pausa); }
+.tmo-group:has(.k-hesitacao) { --k: var(--k-hesitacao); }
+.tmo-group:has(.k-som) { --k: var(--k-som); }
+.tmo-group:has(.k-repeticao) { --k: var(--k-repeticao); }
+.tmo-head { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--k); text-transform: uppercase; letter-spacing: .05em; }
+.tmo-item { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.tmo-item:hover, .tmo-item:focus-visible, .tmo-item.on { background: var(--panel-2); }
+.tmo-item .ii { display: inline-flex; flex: none; color: var(--k); }
+.tmo-item .tmo-label { flex: 1; min-width: 0; }
+.tmo-item .ii:last-child:not(:first-child) { color: var(--audio); }
+.tmo-hl { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+.tmo-hl-head { display: flex; flex-direction: column; gap: 2px; }
+.tmo-title { margin: 0; font-size: 18px; font-weight: 600; }
+.tmo-sub { margin: 0; color: var(--muted); font-size: 12px; }
+.tmo-none { margin: 0; }
+.tmo-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.tmo-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
+.tmo-card:hover { border-color: var(--accent-line); }
+.tmo-card-head { display: flex; align-items: baseline; gap: 8px; }
+.tmo-card-title { flex: 1; min-width: 0; font-weight: 600; }
+.tmo-card-dur { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tmo-quote { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.tmo-card-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.tmo-btn { display: inline-flex; align-items: center; gap: 5px; }
+.tmo-btn .ii { display: inline-flex; }
+.tmo-foot { display: flex; align-items: center; gap: 10px; margin: 0 20px; padding: 14px 0; border-top: 1px solid var(--line); }
+.tmo-foot .spacer { flex: 1; }
+.tmo-back, .tmo-finish { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
+.tmo-back .ii, .tmo-finish .ii { display: inline-flex; }
+.tmo-finish { background: var(--audio); border-color: var(--audio); color: var(--text); }
+.tmo[hidden] { display: none; }
+
+/* "Translate" of the Text step: on while the captions have another language; the line of a translation running. */
+.te-btn[data-act="text-translate"].on { border-color: var(--accent-line); }
+.te-btn[data-act="text-translate"].on .ii { color: var(--accent); }
+.te-tr-busy[hidden] { display: none; }
+.te-tr-busy { padding: 8px 24px 0; }

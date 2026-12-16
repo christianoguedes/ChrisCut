@@ -25,16 +25,15 @@
  * server: never the real model.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createReadStream, existsSync, statSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Express, NextFunction, Request as HttpRequest, Response as HttpResponse } from "express";
 import type { TranscriptWord } from "../core/transcript.js";
 import { t } from "../i18n/index.js";
-import { netFetch } from "./net.js";
+import { ModelDownload, type ModelFetch } from "./model-download.js";
 import type { WhisperModelStatus } from "./types.js";
 
 export interface WhisperModelSpec {
@@ -85,7 +84,7 @@ export function whisperPath(): string | null {
   return null;
 }
 
-export type ModelFetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>;
+export type { ModelFetch };
 
 export interface WhisperModelOptions {
   /** <settings folder>/whisper */
@@ -96,151 +95,22 @@ export interface WhisperModelOptions {
   spec?: WhisperModelSpec;
 }
 
-/** The downloadable model: state, download (resumable, cancellable, checked), removal. */
-export class WhisperModel {
-  readonly spec: WhisperModelSpec;
-  private readonly fetchFn: ModelFetch;
-  private progress: { received: number; total: number } | null = null;
-  private error: string | undefined;
-  private abort: AbortController | null = null;
-  private job: Promise<void> | null = null;
-  private listeners = new Set<() => void>();
+/** The downloadable model: state, download (resumable, cancellable, checked), removal (see model-download.ts). */
+export class WhisperModel extends ModelDownload {
+  declare readonly spec: WhisperModelSpec;
 
-  constructor(private readonly o: WhisperModelOptions) {
-    this.spec = o.spec ?? WHISPER_MODEL;
-    this.fetchFn = o.fetch ?? ((url, init) => netFetch(url, init));
-  }
-
-  onChange(fn: () => void): () => void {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
-  }
-  private changed(): void {
-    for (const l of this.listeners) l();
-  }
-
-  private get final(): string {
-    return path.join(this.o.dir, this.spec.file);
-  }
-  private get part(): string {
-    return `${this.final}.part`;
-  }
-
-  /** The model file, when it is downloaded (and was checked). */
-  file(): string | null {
-    return existsSync(this.final) ? this.final : null;
+  constructor(o: WhisperModelOptions) {
+    super({
+      dir: o.dir,
+      spec: o.spec ?? WHISPER_MODEL,
+      fetch: o.fetch,
+      messages: { downloadFailed: (status) => t("whisper.downloadFailed", { status }), badChecksum: () => t("whisper.badChecksum") },
+    });
   }
 
   status(): WhisperModelStatus {
-    const size = (f: string) => {
-      try {
-        return statSync(f).size;
-      } catch {
-        return 0;
-      }
-    };
-    const installed = !!this.file();
-    const partial = !installed && !this.progress ? size(this.part) : 0;
-    return {
-      model: this.spec.name,
-      installed,
-      size: installed ? size(this.final) : this.progress?.total || this.spec.size,
-      binary: !!whisperPath(),
-      ...(this.progress ? { downloading: { ...this.progress } } : {}),
-      ...(partial ? { partial } : {}),
-      ...(this.error && !this.progress ? { error: this.error } : {}),
-    };
+    return { ...super.status(), binary: !!whisperPath() };
   }
-
-  /** Starts (or resumes) the download in the background; resolves when it is over (also on failure). */
-  download(): Promise<void> {
-    if (this.file()) return Promise.resolve();
-    this.job ??= this.run().finally(() => {
-      this.job = null;
-    });
-    return this.job;
-  }
-
-  /** Stops a running download; its part stays, for the next one to resume. */
-  async cancel(): Promise<void> {
-    this.abort?.abort();
-    await this.job;
-  }
-
-  /** Removes the model and any part. */
-  async remove(): Promise<void> {
-    await this.cancel();
-    await rm(this.final, { force: true });
-    await rm(this.part, { force: true });
-    this.error = undefined;
-    this.changed();
-  }
-
-  private async run(): Promise<void> {
-    const ac = new AbortController();
-    this.abort = ac;
-    this.error = undefined;
-    this.progress = { received: 0, total: this.spec.size };
-    this.changed();
-    try {
-      await mkdir(this.o.dir, { recursive: true });
-      let have = (await stat(this.part).catch(() => null))?.size ?? 0;
-      let res = await this.fetchFn(this.spec.url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: ac.signal });
-      if (res.status === 416 && have) {
-        // The part is already whole (or the server forgot it): start again.
-        await res.body?.cancel().catch(() => {});
-        await rm(this.part, { force: true });
-        have = 0;
-        res = await this.fetchFn(this.spec.url, { signal: ac.signal });
-      }
-      if (!res.ok || !res.body) throw new Error(t("whisper.downloadFailed", { status: res.status }));
-      // 200 to a Range request: the server sends the whole file again.
-      if (res.status !== 206) have = 0;
-      const length = Number(res.headers.get("content-length")) || 0;
-      this.progress = { received: have, total: length ? have + length : this.spec.size };
-      this.changed();
-      const fh = await open(this.part, have ? "a" : "w");
-      let last = 0;
-      try {
-        const reader = res.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          await fh.write(value);
-          this.progress.received += value.length;
-          if (Date.now() - last > 250) {
-            last = Date.now();
-            this.changed();
-          }
-        }
-      } finally {
-        await fh.close();
-      }
-      const sum = await sha1(this.part);
-      if (sum !== this.spec.sha1) {
-        await rm(this.part, { force: true });
-        throw new Error(t("whisper.badChecksum"));
-      }
-      await rename(this.part, this.final);
-    } catch (e) {
-      // Cancelled: no error, the part stays.
-      if (!ac.signal.aborted) this.error = (e as Error).message;
-    } finally {
-      this.abort = null;
-      this.progress = null;
-      this.changed();
-    }
-  }
-}
-
-function sha1(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const h = createHash("sha1");
-    createReadStream(file)
-      .on("data", (d) => h.update(d))
-      .on("error", reject)
-      .on("end", () => resolve(h.digest("hex")));
-  });
 }
 
 /** ISO 639-1 code whisper.cpp understands ("pt-br" → "pt", "por" → "pt"); undefined: detect. */

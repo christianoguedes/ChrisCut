@@ -10,7 +10,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { CAPTION_LOOKS, captionLookStyle, currentCaptionLook } from "../src/core/caption-looks.js";
-import { alignWords, CAPTION_RUNTIME, captionBlocksHtml, captionCss, captionGroups, captionRuntimeData, defaultCaptionStyle, itemWords } from "../src/core/captions.js";
+import { alignWords, CAPTION_RUNTIME, captionShowTime, captionBlocksHtml, captionCss, captionGroups, captionRuntimeData, defaultCaptionStyle, itemWords } from "../src/core/captions.js";
 import { setLocale, t } from "../src/i18n/index.js";
 import { buildAss } from "../src/render/ass.js";
 import { parseProject, type Project } from "../src/schema/project.js";
@@ -21,6 +21,22 @@ const timed = (text: string, from = 0, step = 0.3) => text.split(" ").map((w, i)
 const project = (style: Record<string, unknown> = {}, text = "Universidade Federal de Catalão", words = timed(text)): Project =>
   parseProject({ format: { aspect: "9:16" }, subtitles: { style: { ...defaultCaptionStyle(1080, 1920), ...style }, items: [{ start: 0, end: 4, text, words }] } });
 const phrases = (p: Project) => captionGroups(p).map((g) => g.words.map((w) => w.text).join(" "));
+
+describe("the moment a caption shows whole (a click on it in the Captions tab seeks there)", () => {
+  it("a word-by-word caption: after its first phrase's last word came in, never past the phrase", () => {
+    const p = project();
+    const g = captionGroups(p)[0];
+    const at = captionShowTime(p, 0)!;
+    expect(at).toBeGreaterThan(g.words[g.words.length - 1].start);
+    expect(at).toBeLessThan(g.end);
+  });
+
+  it("a caption without word timings: a little after it starts; no caption: null", () => {
+    const p = parseProject({ format: { aspect: "9:16" }, subtitles: { items: [{ start: 2, end: 4, text: "Olá" }] } });
+    expect(captionShowTime(p, 0)).toBeCloseTo(2.3);
+    expect(captionShowTime(p, 5)).toBeNull();
+  });
+});
 
 describe("an edited subtitle keeps its word timings", () => {
   const own = timed("hoje eu vou mostrar o editor");
@@ -84,6 +100,23 @@ describe("capitals and shadow", () => {
     expect(ass).toContain("\\xshad0\\yshad6}OLÁ, VOCÊ");
     // With a box there is no shadow.
     expect(style(project({ animation: "none", shadow: true, backgroundColor: "#000000" }))[17]).toBe("0");
+  });
+});
+
+describe("shadow color", () => {
+  it("animated: the CSS shadow takes shadowColor (black when unset)", () => {
+    expect(captionCss(project())).toMatch(/text-shadow:0 6px 18px rgba\(0,0,0,0\.45\)/);
+    expect(captionCss(project({ shadowColor: "#FF0000" }))).toMatch(/text-shadow:0 6px 18px rgba\(255,0,0,0\.45\)/);
+    // No shadow: the color changes nothing.
+    expect(captionCss(project({ shadow: false, shadowColor: "#FF0000" }))).toContain("text-shadow:none");
+  });
+
+  it("static (ASS): the back colour is the shadow color, half transparent; a box keeps its own", () => {
+    const style = (p: Project) => buildAss(p, 1080, 1920).split("\n").find((l) => l.startsWith("Style:"))!.split(",");
+    expect(style(project({ animation: "none", shadow: true }))[6]).toBe("&H80000000");
+    // #FF8800 → &H AA BB GG RR
+    expect(style(project({ animation: "none", shadow: true, shadowColor: "#FF8800" }))[6]).toBe("&H800088FF");
+    expect(style(project({ animation: "none", shadow: true, shadowColor: "#FF8800", backgroundColor: "#102030", backgroundOpacity: 1 }))[6]).toBe("&H00302010");
   });
 });
 
@@ -193,7 +226,7 @@ describe("subtitles inspector: looks, text toggles, box and the text box", () =>
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await page.evaluate(() => window.chrisCut.store.select({ kind: "subtitles" }));
     await page.waitForSelector(".insp .cs-looks .cs-look");
   });

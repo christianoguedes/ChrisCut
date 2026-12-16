@@ -50,10 +50,11 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function frames(html: string, times: number[]): Promise<FrameSamples> {
+async function frames(html: string, times: number[], delay = 0): Promise<FrameSamples> {
   const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
   try {
     await page.setContent(html.replace(`<script src="gsap.min.js"></script>`, () => `<script>${gsap}</script>`));
+    if (delay) await page.waitForTimeout(delay);
     return await page.evaluate(([src, ts]) => (new Function(`return (${src})`)() as typeof sampleFrames)(window, ts), [sampleFrames.toString(), times] as const);
   } finally {
     await page.close();
@@ -84,6 +85,17 @@ describe("make editable: the pieces", () => {
     expect(staggerOffsets(5, { each: 0.1, from: "edges" })).toEqual([0, 0.2, 0.4, 0.2, 0]);
     expect(staggerOffsets(4, { amount: 1 })).toEqual([0, 0.3333333, 0.6666667, 1]);
     expect(staggerOffsets(1, { each: 0.5 })).toEqual([0]);
+  });
+});
+
+describe("comparing two versions", () => {
+  it("a CSS animation on the clock (the pulsing dot) samples the same however late each page is read", async () => {
+    const m = readSequence(BASE);
+    const times = sampleTimes(m.composition.duration!, m.composition.fps);
+    const first = await frames(BASE, times);
+    // The second page read 0.35 s later in its own clock: without the CSS animations set to the sampled time, the dot differs.
+    const later = await frames(BASE, times, 350);
+    expect(compareFrames(first, later, times)).toBeNull();
   });
 });
 

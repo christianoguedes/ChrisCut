@@ -1,0 +1,205 @@
+/* Text mode: the shell (top bar in Text mode, the three columns, step bar, footer, assistant column). Package P1. */
+
+/* ---------- the top bar: Timeline | Text, in both modes ---------- */
+.mode-switch { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.mode-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0;
+  background: var(--panel); color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.mode-btn + .mode-btn { border-left: 1px solid var(--line); }
+.mode-btn .ico { width: 16px; height: 16px; display: block; }
+.mode-btn:hover:not(.on) { color: var(--text); background: var(--panel-2); }
+.mode-btn.on { background: var(--accent); color: #fff; }
+.mode-btn:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -2px; }
+
+/* A narrow window (Timeline mode, the fullest bar). The switch keeps its names (icon + word) down to 1100 px
+   (W17, spec 9.2); other things give way first: the project name shrinks to a short chip with an ellipsis; below
+   1280 px the bar's gaps narrow and the "Saved" and "preparing" marks become icons (their words stay in the
+   tooltip and for screen readers); below 1200 px the brand keeps only its mark. Below 1100 px the switch drops
+   its names (icons, with the name as tooltip and aria-label). */
+.bar > .project-name { flex: 0 1000 auto; min-width: 64px; }
+@media (max-width: 1279px) {
+  body:not(.texto) .bar { gap: 8px; }
+  body:not(.texto) .bar > .save { display: inline-flex; align-items: center; flex: none; width: 16px; height: 16px; font-size: 0; }
+  body:not(.texto) .bar > .save::before {
+    content: ""; width: 16px; height: 16px; background: currentColor;
+    -webkit-mask: var(--save-ico) center / 16px no-repeat; mask: var(--save-ico) center / 16px no-repeat;
+  }
+  body:not(.texto) .bar > .prep .prep-n { display: none; }
+}
+@media (max-width: 1199px) {
+  body:not(.texto) .bar > .brand { font-size: 0; }
+  body:not(.texto) .bar > .brand > span { display: none; }
+  body:not(.texto) .bar > .brand .brand-mark { margin-right: 0; }
+}
+/* The "Saved" mark's icons (drawings of icons.ts: check, dot, warning), by state. */
+.bar > .save {
+  --save-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+.bar > .save.pending, .bar > .save.saving {
+  --save-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='4' fill='black'/%3E%3C/svg%3E");
+}
+.bar > .save.error {
+  --save-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.3 4.6 2.9 17.5a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0Z'/%3E%3Cpath d='M12 9.5v4M12 17h.01'/%3E%3C/svg%3E");
+}
+@media (max-width: 1099px) {
+  body:not(.texto) .mode-btn { padding: 0 10px; }
+  body:not(.texto) .mode-btn .mode-label { display: none; }
+}
+
+/* Only in Text mode: the undo label, the Assistant name, the green Finish button. */
+.ib .ib-label, .claude-btn .chat-toggle-text, .tm-finish { display: none; }
+.top-jobs { display: inline-flex; align-items: center; gap: 6px; }
+.top-jobs:empty { display: none; }
+
+/* ---------- Text mode: the page ---------- */
+body.texto {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "bar" "tm";
+}
+body.texto > .panel.left, body.texto > .collapse, body.texto > .center, body.texto > .panel.right,
+body.texto > .panel.chatcol, body.texto > .chat-resize, body.texto > .tl-resize, body.texto > .timeline { display: none !important; }
+/* The Timeline's job cards: the screens show their own work where it happens (patterns 2 and 5), so the
+   background ones stay out of sight (a failure still shows, except a transcription's: its screen says it);
+   a render or export card goes to the bottom left, clear of the assistant column. */
+body.texto .jobs { top: auto; right: auto; left: 12px; bottom: 12px; }
+body.texto .jobs > .job[data-type="transcribe"],
+body.texto .jobs > .job:is([data-type="proxy"], [data-type="voice"], [data-type="speech"], [data-type="cutout"]):not(.error) { display: none; }
+
+/* The top bar in Text mode: no format, original-when-paused, Drive, export, settings, about or Render. */
+body.texto .bar > #aspect, body.texto .bar > .ib-toggle, body.texto .bar > .ib-sep, body.texto .bar > #driveImport,
+body.texto .bar > #exportProject, body.texto .bar > #settings, body.texto .bar > #about, body.texto .bar > #render { display: none; }
+body.texto .bar { gap: 12px; }
+body.texto #undo { color: var(--text); }
+/* Assistant: filled while its column is open, outline while collapsed. */
+body.texto .claude-btn { margin-left: 0; border-radius: 7px; border-color: var(--accent); background: var(--accent); color: #fff; font-size: 12px; }
+body.texto .claude-btn .ico { color: currentColor; }
+body.texto.tm-assist-off .claude-btn { background: transparent; border-color: var(--line); color: var(--text); }
+body.texto.tm-assist-off .claude-btn .ico { color: var(--accent); }
+body.texto .claude-btn .chat-toggle-name { display: none; }
+body.texto .claude-btn .chat-toggle-text { display: inline; }
+body.texto .tm-finish {
+  display: inline-flex; align-items: center; gap: 8px; flex: none; height: 32px; padding: 0 16px; border: 0; border-radius: 8px;
+  background: var(--audio); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+body.texto .tm-finish .ico { width: 16px; height: 16px; display: block; }
+.tm-finish:hover { filter: brightness(1.1); }
+.tm-finish:focus-visible, .tm-next:focus-visible, .tm-back:focus-visible, .tm-secondary:focus-visible, .tm-chip:focus-visible,
+.tm-step:focus-visible, .tm-tab:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- the layout: bar, three columns, footer, compact timeline ---------- */
+.tm { grid-area: tm; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; background: var(--bg); }
+.tm[hidden] { display: none; }
+/* Fixed rows: a hidden step bar or footer must not hand its row to the next one (the columns keep the 1fr row). */
+.tm > .tm-bar { grid-row: 1; }
+.tm > .tm-cols { grid-row: 2; }
+.tm > .tm-foot { grid-row: 3; }
+.tm > .tm-tl { grid-row: 4; }
+.tm-cols { display: grid; grid-template-columns: minmax(0, 1fr) 270px 290px; min-width: 0; min-height: 0; }
+body.tm-assist-off .tm-cols { grid-template-columns: minmax(0, 1fr) 270px 0; }
+body.tm-assist-off .tm-assist { display: none; }
+
+/* The content column scrolls on its own (sideways too, below its minimum); the preview and the assistant stay. */
+.tm-content { min-width: 0; min-height: 0; overflow: auto; }
+.tm-screen { min-width: 520px; min-height: 100%; display: flex; flex-direction: column; }
+.tm-content:has(> .tm-screen-editor) { overflow-y: hidden; }
+.tm-screen-editor { height: 100%; }
+.tm-screen-editor > .tabpane { flex: 1; min-height: 0; background: var(--panel); }
+
+/* ---------- the preview column ---------- */
+.tm-preview { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; padding: 14px 12px 10px; border-left: 1px solid var(--line); background: var(--panel); }
+.tm-col-title { font-size: 13px; font-weight: 700; }
+.tm-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.tm-stage > .stage { flex: 1; min-height: 0; padding: 0; border-radius: 10px; }
+.tm-play { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tm-play > .transport { padding: 0; gap: 0; border: 0; background: none; overflow: visible; }
+.tm-play > .transport > :not(#play):not(#status) { display: none !important; }
+.tm-play #play { width: 40px; height: 36px; border-radius: 7px; border-color: var(--line); background: var(--panel-2); }
+
+/* E4: what the journey added, for a few seconds over the preview. */
+.tm-toast {
+  position: absolute; left: 50%; top: 16px; transform: translateX(-50%); z-index: 11; display: flex; align-items: center; gap: 8px;
+  width: max-content; max-width: calc(100% - 32px); padding: 8px 14px; border-radius: 8px; background: var(--audio); color: #fff;
+  font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px #0007; pointer-events: none;
+}
+
+/* ---------- the assistant column ---------- */
+.tm-assist { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--line); background: var(--panel); }
+.tm-assist-tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); flex: none; }
+.tm-assist-tabs[hidden] { display: none; }
+.tm-tab { min-height: 40px; padding: 0 8px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.tm-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.tm-assist-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 14px 12px 0; }
+.tm-assist-pane[hidden], .tm-side-pane[hidden] { display: none; }
+.tm-side-pane { flex: 1; min-height: 0; overflow: auto; }
+.tm-assist-head { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
+.tm-assist-head > .ii { color: var(--accent); }
+.tm-assist-title { flex: 1; }
+.tm-collapse { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.tm-chips-line { font-size: 11px; color: var(--muted); }
+.tm-chips-line[hidden] { display: none; }
+.tm-chips { display: flex; flex-direction: column; gap: 6px; }
+.tm-chips:empty { display: none; }
+.tm-chip {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel-2); color: var(--text); font-size: 12px; text-align: left; cursor: pointer;
+}
+.tm-chip:hover { border-color: #47505c; }
+.tm-chip > .ii { flex: none; color: var(--accent); }
+/* The editor's chat panel, docked: it fills the rest of the column. Its own collapse is the column's. */
+.tm-chat { flex: 1; min-height: 0; display: flex; margin: 0 -12px; }
+.tm-chat > .chat { flex: 1; min-width: 0; border-left: 0; border-top: 1px solid var(--line); }
+.tm-chat .chat-collapse { display: none !important; }
+/* 3.5: the column's own header and chips are the only ones; the chat keeps its history and new-chat
+   icons, and an empty conversation is empty (no lead text, credits note or example prompts). */
+.tm-chat .chat-head { padding-top: 4px; padding-bottom: 4px; border-bottom: 0; }
+.tm-chat .chat-head .chat-title, .tm-chat .chat-head .chat-screen-chip { display: none; }
+.tm-chat .chat-empty { display: none; }
+
+/* ---------- step bar (journey) or the editor's toolbars ---------- */
+.tm-bar { display: flex; flex-direction: column; min-width: 0; border-bottom: 1px solid var(--line); background: var(--bg); }
+.tm-bar[hidden] { display: none; }
+.tm-bar-steps { display: flex; align-items: center; min-width: 0; padding: 4px 24px; overflow-x: auto; }
+.tm-bar.tools > .tm-bar-steps { border-bottom: 1px solid var(--line); }
+.tm-bar.tools > :not(.tm-bar-steps) { min-width: 0; }
+.tm-steps { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tm-step { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.tm-step:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.tm-step:disabled { cursor: default; opacity: 1; }
+.tm-step.todo:disabled { opacity: .45; }
+.tm-step.current { color: var(--text); font-weight: 700; }
+.tm-step.done { color: var(--text); }
+.tm-step-mark { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 12px; background: var(--panel-3); color: #fff; font-size: 12px; font-weight: 700; }
+.tm-step.current .tm-step-mark { background: var(--accent); }
+.tm-step.done .tm-step-mark { background: var(--audio); }
+.tm-step-note { color: var(--accent); font-size: 12px; font-weight: 600; }
+.tm-step-line { flex: 0 1 32px; min-width: 8px; height: 1px; background: var(--line); }
+
+/* ---------- footer (journey) ---------- */
+.tm-foot { display: flex; align-items: center; gap: 14px; padding: 12px 24px; border-top: 2px solid var(--line); background: var(--panel); }
+.tm-foot[hidden] { display: none; }
+.tm-back, .tm-secondary {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel-2); color: var(--text); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.tm-back:hover, .tm-secondary:hover { border-color: #47505c; }
+.tm-next {
+  display: inline-flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 22px; border: 0; border-radius: 8px;
+  background: var(--accent); color: #fff; font-size: 15px; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer;
+}
+.tm-next:hover:not(:disabled) { filter: brightness(1.08); }
+.tm-next-lines { display: flex; flex-direction: column; line-height: 1.2; }
+.tm-next-what { font-size: 11px; font-weight: 500; opacity: .9; }
+.tm-next.finish { background: var(--audio); }
+.tm-next:disabled:not(.busy) { opacity: .5; cursor: default; }
+.tm-next.busy, .tm-next.busy:disabled { opacity: 1; background: var(--panel-3); color: var(--muted); cursor: default; }
+.tm-spinner { flex: none; width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .tm-spinner { animation: none; } }
+
+/* ---------- the compact timeline row (and the full timeline in its place) ---------- */
+.tm-tl { min-width: 0; border-top: 1px solid var(--line); background: var(--panel); }
+.tm-tl.empty:not(:has(.tm-tl-full:not([hidden]))) { border-top: 0; }
+.tm-tl-compact[hidden], .tm-tl-full[hidden] { display: none; }
+.tm-tl-full { height: 40vh; display: flex; flex-direction: column; }
+.tm-tl-full > .timeline { flex: 1; min-height: 0; }

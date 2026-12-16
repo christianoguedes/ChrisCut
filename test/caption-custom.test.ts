@@ -29,7 +29,7 @@ import { UserSettings } from "../src/server/settings.js";
 import type { ProjectSnapshot, SettingsView } from "../src/server/types.js";
 import { t } from "../src/i18n/index.js";
 import { fakeAgent } from "./fake-agent.js";
-import { freshDir, near } from "./helpers.js";
+import { freshDir, near, openTextMode } from "./helpers.js";
 
 const require = createRequire(import.meta.url);
 
@@ -296,7 +296,7 @@ describe("in the editor: the assistant's tool, the inspector, export == preview"
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await page.evaluate(async (style) => {
       const p = structuredClone(window.chrisCut.store.project);
       p.subtitles.style = { ...p.subtitles.style, ...style };
@@ -414,24 +414,32 @@ describe("in the editor: the assistant's tool, the inspector, export == preview"
     expect((await snap()).captionAnimation?.code).toBe(LIFT);
   });
 
-  it("the Text screen's caption bar: the ✦ entry, only font, size, color and the declared colors, 💬", async () => {
-    await page.click('#leftTabs [data-tab="script"]');
-    const chip = page.locator('#captionBar [data-act="cap-anim"]');
-    await chip.waitFor();
-    expect(await chip.textContent()).toContain(t("captionCustom.label", { name: "Pink lift" }));
-    for (const sel of ['[data-act="cap-text"]', ".cs-lines", ".cs-spacing"]) expect(await page.locator(`#captionBar ${sel}`).count(), sel).toBe(0);
-    expect(await page.locator("#captionBar .cs-size").count()).toBe(1);
-    expect(await page.locator("#captionBar .cs-ask-adjust").count()).toBe(1);
-    // Its declared colors right in the bar.
-    expect(await page.locator('#captionBar [data-custom-color="mark"]').count()).toBe(1);
-    // A built-in animation brings the other controls back; the ✦ card is among the cards.
-    await chip.click();
-    expect(await page.locator('.cap-pop .cs-anim-card.ai[data-anim="custom"]').count()).toBe(1);
-    await page.locator('.cap-pop .cs-anim-card[data-anim="cor"]').click();
-    await expect.poll(() => page.locator('#captionBar [data-act="cap-text"]').count()).toBe(1);
-    await chip.click();
-    await page.locator('.cap-pop .cs-anim-card[data-anim="custom"]').click();
+  it("Text mode's caption style panel (S3, E2; no caption bar over the preview): the ✦ entry, size, the declared colors, 💬", async () => {
+    await openTextMode(page);
+    expect(await page.locator("#textMode #captionBar").isVisible()).toBe(false);
+    await page.evaluate(() => window.chrisCut.textMode.go("captions", { alone: true, back: "captions" }));
+    const panel = page.locator('#textMode [data-panel="caption-style"]');
+    const anim = panel.locator('[data-sec="animation"]');
+    await anim.waitFor();
+    expect(await anim.locator(".csp-head").textContent()).toContain(t("captionStyle.animation"));
+    // The ✦ card names the project's animation and is the one in use.
+    const ai = anim.locator('.cs-anim-card.ai[data-anim="custom"]');
+    expect(await ai.count()).toBe(1);
+    expect(await ai.textContent()).toContain(t("captionCustom.label", { name: "Pink lift" }));
+    expect(await ai.getAttribute("aria-pressed")).toBe("true");
+    expect(await panel.locator(".cs-size").count()).toBe(1);
+    expect(await anim.locator(".cs-ask-adjust").count()).toBe(1);
+    // Its declared colors right in the panel.
+    expect(await anim.locator('[data-custom-color="mark"]').count()).toBe(1);
+    // A built-in animation hides the custom one's controls; the ✦ card stays among the cards.
+    await anim.locator('.cs-anim-card[data-anim="cor"]').click();
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.subtitles.style.animation)).toBe("cor");
+    await expect.poll(() => anim.locator('[data-custom-color="mark"]').count()).toBe(0);
+    expect(await anim.locator(".cs-ask-adjust").count()).toBe(0);
+    expect(await anim.locator('.cs-anim-card.ai[data-anim="custom"]').count()).toBe(1);
+    await anim.locator('.cs-anim-card[data-anim="custom"]').click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.subtitles.style.animation)).toBe("custom");
+    await expect.poll(() => anim.locator('[data-custom-color="mark"]').count()).toBe(1);
   });
 
   it("no errors in the page", () => {

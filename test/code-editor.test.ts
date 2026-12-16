@@ -150,7 +150,7 @@ describe("code editor: panel in the sequence editor", () => {
     // The code beside the preview (these tests use it with the timeline); the floating window has its own test.
     await page.addInitScript(() => (localStorage.setItem("chrisCut.chatOpen", "0"), localStorage.getItem("chrisCut.codeFloating") ?? localStorage.setItem("chrisCut.codeFloating", "0")));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await page.evaluate(() => window.chrisCut.sequence.open("hf1"));
     await page.waitForFunction(() => !!(document.querySelector<HTMLIFrameElement>(".live-comp")?.contentWindow as unknown as { __player?: unknown })?.__player);
   });

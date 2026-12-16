@@ -9,7 +9,7 @@ import { api, connectEvents } from "./api.js";
 import { PreviewEngine } from "./engine/engine.js";
 import { watchUserActivity } from "./activity.js";
 import { loadProjectFonts } from "./fonts.js";
-import { setCaptionDefaults } from "./caption-defaults.js";
+import { rememberCaptionStyle, setCaptionDefaults } from "./caption-defaults.js";
 import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
@@ -17,7 +17,7 @@ import { Library } from "./ui/library.js";
 import { ChatPanel, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
-import { CaptionBar } from "./ui/caption-bar.js";
+import { TextMode, type PreviewMap } from "./ui/text-mode.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
@@ -30,10 +30,20 @@ import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { SequenceEditor } from "./ui/sequence.js";
+import { openReframeDialog } from "./ui/reframe-dialog.js";
+import type { ReframeSettings } from "../../src/core/reframe.js";
 import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
-import { KEYFRAME_PROPS as ANIMATABLE, type Aspect } from "../../src/schema/project.js";
+import { KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t } from "../../src/i18n/index.js";
+// The screens of Text mode register themselves (web/src/ui/text-mode.ts).
+import "./ui/text-steps/sources.js";
+import "./ui/text-steps/passages.js";
+import "./ui/text-steps/transcribing.js";
+import "./ui/text-steps/cuts.js";
+import "./ui/text-steps/finding.js";
+import "./ui/text-steps/review.js";
+import "./ui/text-steps/captions-step.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 applyIcons();
@@ -63,8 +73,48 @@ const timeline = new TimelineView($("timeline"), store, {
   editTranscript: (clipId, time) => openText({ clipId, time }),
   openSequence: (clipId) => void openSequence(clipId),
   message: (text) => showMessage(text, "info"),
+  reframe: (clipId) => reframeDialog(clipId),
 });
-const handles = new PreviewHandles($("overlay"), engine, store);
+// ---------- the preview's own project (Text mode, S3: TextCtx.previewProject, 9.3 X10) ----------
+
+/** While set, the preview draws `previewMap(store.project)`; saves and undo never see it. */
+let previewMap: PreviewMap | null = null;
+/** The caption style when the map was set: what the person changes on the project since then shows over the map. */
+let previewBase: SubtitleStyle | null = null;
+let previewMemo: { real: Project; map: PreviewMap; out: Project } | null = null;
+/** Where a drag or a corner on the preview moves a caption: these win over the map once changed on the project. */
+const PREVIEW_GEOMETRY = ["x", "y", "fontSize", "maxWidth"] as const;
+/** The project the preview (engine and handles) draws: the store's, or the map of it (drawn again on every change). */
+function shownProject(): Project {
+  const real = store.project;
+  const map = previewMap;
+  if (!map || !real) return real;
+  if (previewMemo?.real === real && previewMemo.map === map) return previewMemo.out;
+  let out = real;
+  try {
+    out = map(real);
+  } catch (e) {
+    console.error(e);
+  }
+  // A drag or a corner changed the project's style meanwhile: the preview shows it, whatever the map's look says.
+  const base = previewBase;
+  if (out !== real && base) {
+    const st = real.subtitles.style;
+    const moved = PREVIEW_GEOMETRY.filter((k) => st[k] !== base[k]);
+    if (moved.length) out = { ...out, subtitles: { ...out.subtitles, style: { ...out.subtitles.style, ...Object.fromEntries(moved.map((k) => [k, st[k]])) } } };
+  }
+  previewMemo = { real, map, out };
+  return out;
+}
+function setPreviewProject(map: PreviewMap | null): void {
+  if (map && !previewMap) previewBase = store.project?.subtitles.style ?? null;
+  if (!map) previewBase = null;
+  previewMap = map;
+  previewMemo = null;
+  if (store.project) engine.setSnapshot({ ...store.snapshot, project: shownProject() });
+}
+
+const handles = new PreviewHandles($("overlay"), engine, store, { shown: shownProject });
 function applySettings(v: SettingsView): void {
   // The caption font and "my default" look ("Default style" and new projects use them).
   setCaptionDefaults(v);
@@ -84,6 +134,8 @@ const inspector = new Inspector($("inspector"), store, {
   dragDissolve: (e) => timeline.beginDissolveDrag(e),
   cropOnPreview: (clipId) => handles.startCrop(clipId),
   timelineNow: () => engine.timeline,
+  // E4 "Open in Text": the editor on its Captions tab, at that caption.
+  openInText: (index) => textMode.open({ screen: "editor", params: { tab: "captions", caption: index } }),
 });
 // Sequence editor: an animation clip opened in the timeline area (double click).
 const sequence = new SequenceEditor(store, { timeline: $("timeline"), stage: $("stage"), inspector: $("inspector") }, {
@@ -118,6 +170,7 @@ function loadTranscripts(): void {
     (list) => {
       library.setTranscribed(list.map((t) => t.assetId));
       text.setTranscripts(list);
+      textMode.setTranscripts(list);
     },
     () => {}, // older server without transcripts
   );
@@ -125,26 +178,19 @@ function loadTranscripts(): void {
 const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage };
 const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
 const music = new MusicPanel($("musicas"), store, recursosEnv);
-// The Text screen (tab "script"): the transcript as the edit, the preview with the caption
-// look over it, the timeline below and the assistant docked on the right.
+// The editor of the text (Text mode's E1 screen): the transcript as the edit. Text mode
+// (web/src/ui/text-mode.ts) moves it, the preview and the assistant into its columns.
 const text = new TextScreen($("script"), store, {
   time: () => engine.time,
   playing: () => engine.playing,
   seek: (t) => seek(t),
   message: showMessage,
   openSettings: (closed) => void openSettings(showMessage, undefined, { section: "transcricao", onClose: closed }),
-  assistantHost: $("textoAssistant"),
-  // The same chat panel docks here (ChatPanel.dock through the AssistantDock below).
-  assistant: { enter: (host) => assistant.enter(host), leave: () => assistant.leave() },
 });
-const captionBar = new CaptionBar($("captionBar"), store, (m) => showMessage(m, "info"));
-/** The tab open before the Text screen (T goes back to it). */
-let tabBeforeText = "library";
 
-/** Opens the Text screen, at a clip's words or at the word said at a timeline time. */
+/** Opens Text mode on the editor, at a clip's words or at the word said at a timeline time. */
 function openText(at?: { clipId?: string; time?: number }): void {
-  if (!textWin.open) showTab("script");
-  if (at) text.goTo(at);
+  textMode.open({ screen: "editor", params: at ? { at } : undefined });
 }
 
 /**
@@ -172,67 +218,20 @@ function transcribeAsset(assetId: string): void {
   if (!library.isTranscribed(assetId)) void text.transcribe([assetId]);
 }
 
-// Left panel tabs: Media | Resources | Music | Text.
-/**
- * The Text window floats over the editor (like the old transcription window): the
- * document, the preview with its caption bar and transport, and the assistant are
- * moved into it while it is open, and back to their places when it closes. The
- * timeline stays underneath and takes every cut at once.
- */
-const textWin = {
-  el: $("textoWin"),
-  /** Where each moved part lives in the editor: parent and the node after it. */
-  homes: [] as { node: HTMLElement; parent: Node; next: Node | null }[],
-  get open(): boolean {
-    return !this.el.hidden;
-  },
-  move(node: HTMLElement, into: HTMLElement): void {
-    this.homes.push({ node, parent: node.parentNode!, next: node.nextSibling });
-    into.append(node);
-  },
-  show(on: boolean): void {
-    if (on === this.open) return;
-    if (on) {
-      this.move($("script"), $("textoWinDoc"));
-      this.move($("captionBar"), $("textoWinStage"));
-      this.move($("stage"), $("textoWinStage"));
-      this.move(document.querySelector<HTMLElement>(".center > .transport")!, $("textoWinStage"));
-      this.move($("textoAssistant"), $("textoWinAssist"));
-      $("script").hidden = false;
-      this.el.hidden = false;
-    } else {
-      this.el.hidden = true;
-      for (const h of this.homes.reverse()) h.parent.insertBefore(h.node, h.next);
-      this.homes = [];
-      $("script").hidden = true;
-    }
-    document.body.classList.toggle("texto", on);
-    fit();
-  },
-};
-$("textoWinClose").onclick = () => showTab(tabBeforeText);
-// A click on the dimmed editor around the window closes it too.
-textWin.el.addEventListener("mousedown", (e) => {
-  if (e.target === textWin.el) showTab(tabBeforeText);
-});
-
+// Left panel tabs: Media | Resources | Music.
+/** The left panel's tab on show. */
+let leftTab = "library";
 function showTab(tab: string): void {
-  const isText = tab === "script";
-  if (!isText) {
-    tabBeforeText = tab;
-    for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
-    for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
-  }
-  textWin.show(isText);
-  text.show(isText);
-  captionBar.show(isText);
-  if (store.project) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas" | "script") });
+  leftTab = tab;
+  for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.classList.toggle("on", b.dataset.tab === tab);
+  for (const id of ["library", "recursos", "musicas"]) $(id).hidden = id !== tab;
+  if (store.project && !textMode.isOpen) store.setView({ panel: tab === "library" ? undefined : (tab as "recursos" | "musicas") });
   if (tab === "recursos") void recursos.load();
   if (tab === "musicas") music.show();
 }
 for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.onclick = () => showTab(b.dataset.tab!);
 const chat = new ChatPanel($("chat"), {
-  context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext }),
+  context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext, textScreen: textMode.screen ?? undefined }),
   message: showMessage,
   openSettings: (section) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section }),
 });
@@ -246,6 +245,29 @@ const assistant: AssistantDock = {
   leave: () => void chat.dock(null),
 };
 
+// Text mode: the full-screen workspace (Timeline | Text in the top bar, T). It moves the
+// editor of the text, the preview and the assistant into its columns and back.
+const textMode = new TextMode({
+  store,
+  editor: text,
+  assistant,
+  playback: {
+    time: () => engine.time,
+    seek: (t) => seek(t),
+    play: () => (stopShuttle(), engine.play()),
+    pause: () => stop(),
+    toggle: () => (shuttleRate ? stop() : engine.toggle()),
+    playing: () => engine.playing,
+  },
+  message: showMessage,
+  fit: () => fit(),
+  timeline: { render: () => (timeline.render(), timeline.fit()) },
+  changed: (open) => {
+    if (store.project) store.setView({ panel: open ? "script" : leftTab === "library" ? undefined : (leftTab as "recursos" | "musicas") });
+  },
+  previewProject: setPreviewProject,
+});
+
 // The chat column: open by default on wide screens; the choice is remembered.
 function setChatOpen(open: boolean): void {
   document.body.classList.toggle("chat-open", open);
@@ -257,7 +279,8 @@ function setChatOpen(open: boolean): void {
   const saved = localStorage.getItem("chrisCut.chatOpen");
   document.body.classList.toggle("chat-open", saved ? saved === "1" : window.innerWidth >= 1500);
 }
-$("chatToggle").onclick = () => setChatOpen(!document.body.classList.contains("chat-open"));
+// In Text mode the same button shows or collapses the assistant column instead.
+$("chatToggle").onclick = () => (textMode.isOpen ? textMode.toggleAssistant() : setChatOpen(!document.body.classList.contains("chat-open")));
 
 // Side panels (left: Media/Resources/Music; right: inspector) collapse to a thin strip
 // at the window edge. A screen layout choice, remembered in this browser (not in the project).
@@ -392,12 +415,14 @@ $("projectName").addEventListener("click", () => {
 // ---------- store → views ----------
 
 let fontsLoaded = "";
+// The last caption look used, saved as a style or not (docs/TEXT-JOURNEY.md 9.1 D2).
+store.on((reason) => (reason === "project" || reason === "history") && rememberCaptionStyle(store.project));
 store.on((reason) => {
   switch (reason) {
     case "project":
     case "transient":
       // The snapshot may carry media info for assets added outside the UI (agent, chat, recursos).
-      engine.setSnapshot({ ...store.snapshot, project: store.project });
+      engine.setSnapshot({ ...store.snapshot, project: shownProject() });
       timeline.render();
       inspector.render();
       if (reason === "project") library.render();
@@ -408,7 +433,7 @@ store.on((reason) => {
       inspector.render(true);
       break;
     case "media":
-      engine.setSnapshot({ ...store.snapshot, project: store.project });
+      engine.setSnapshot({ ...store.snapshot, project: shownProject() });
       library.render();
       timeline.render();
       // "Improve voice" shows its state there.
@@ -427,7 +452,7 @@ store.on((reason) => {
   const fonts = store.snapshot?.fonts ?? [];
   if (fonts.join() !== fontsLoaded) {
     fontsLoaded = fonts.join();
-    void loadProjectFonts(fonts).then(() => engine.setProject(store.project));
+    void loadProjectFonts(fonts).then(() => engine.setProject(shownProject()));
   }
 });
 
@@ -444,7 +469,12 @@ function applyView(): void {
   $<HTMLInputElement>("hq").checked = hq;
   engine.hqWhenPaused = hq;
   const tab = v.panel ?? "library";
-  if (tab === "script" ? !textWin.open : $(tab).hidden || textWin.open) showTab(tab);
+  if (tab === "script") {
+    if (!textMode.isOpen) textMode.open();
+  } else {
+    if (textMode.isOpen) textMode.close();
+    if ($(tab).hidden) showTab(tab);
+  }
   if (v.chatOpen !== undefined && v.chatOpen !== document.body.classList.contains("chat-open")) setChatOpen(v.chatOpen);
 }
 
@@ -528,6 +558,7 @@ engine.on("time", (t) => {
   timeline.setTime(t, engine.playing || shuttleRate !== 0);
   inspector.onTime();
   text.onTime();
+  textMode.onTime(t);
   savePlayhead();
 });
 engine.on("state", ({ playing }) => {
@@ -669,16 +700,13 @@ function pageTextSelected(): boolean {
 }
 
 window.addEventListener("keydown", (e) => {
+  const el = e.target as HTMLElement;
+  // Text mode is worked with the keyboard (Tab, arrows, Space, Enter): a focused control keeps its keys
+  // (the text's toolbar buttons too, before the text takes Enter and the arrows for its words).
+  if (textMode.isOpen && textControlKey(e, el)) return;
   // Text screen focused: Delete, arrows, copy / cut / paste, find / replace and Enter act on its words.
   if (text.handleKey(e)) return;
-  const el = e.target as HTMLElement;
   if (el.closest(`${EDITABLE}, dialog`)) return;
-  // The Text window: Esc (nothing left to cancel in it) goes back to the timeline.
-  if (textWin.open && e.key === "Escape" && !document.querySelector(".script-pop, .cap-pop")) {
-    e.preventDefault();
-    showTab(tabBeforeText);
-    return;
-  }
   // A sequence is open: its own playback, keyframes and Esc (back to the project).
   if (sequence.handleKey(e)) return;
   // A focused button or checkbox would also take Space / Enter as a click.
@@ -701,6 +729,9 @@ window.addEventListener("keydown", (e) => {
   // The D key by position (any layout, CapsLock); by its letter when the event has no key position
   // (some remote desktops, virtual keyboards and key remappers on Windows send an empty code).
   const keyD = code === "KeyD" || (!code.startsWith("Key") && k === "d");
+  // Text mode: Esc only closes menus and popovers (they handle it themselves), never the mode; and the
+  // timeline's editing keys wait for the full timeline (all tracks) to be on screen.
+  if (textMode.isOpen && !textMode.fullTimeline && !textModeKey(e)) return;
 
   if (mod) {
     if (k === "z" && !e.shiftKey) store.undo();
@@ -748,7 +779,7 @@ window.addEventListener("keydown", (e) => {
   else if (code === "KeyV") timeline.setTool("select");
   else if (code === "KeyC") timeline.setTool("razor");
   else if (code === "KeyS") timeline.toggleMagnet();
-  else if (code === "KeyT") showTab(textWin.open ? tabBeforeText : "script");
+  else if (code === "KeyT") textMode.toggle();
   else if (code === "KeyQ") timeline.rippleTrimAtPlayhead("start");
   else if (code === "KeyW") timeline.rippleTrimAtPlayhead("end");
   else if (e.key === "=" || e.key === "+") timeline.zoomIn();
@@ -769,8 +800,11 @@ window.addEventListener("keydown", (e) => {
 $("help").onclick = () => toggleShortcutsHelp();
 $("settings").onclick = () => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()));
 $("about").onclick = () => void openAbout(showMessage);
-// Desktop app menu (File › Settings, Help › Shortcuts, Help › About).
+// Desktop app menu (File › Settings, Help › Shortcuts, Help › About). Render, Export project and
+// Drive import belong to the Timeline mode (spec 3.2): from Text mode they switch to the Timeline first.
+// Settings, About and Shortcuts are dialogs and open over either mode.
 desktop?.onMenu((cmd) => {
+  if ((cmd === "render" || cmd === "export-project" || cmd === "drive-import") && textMode.isOpen) textMode.close();
   if (cmd === "settings") $("settings").click();
   else if (cmd === "about") $("about").click();
   else if (cmd === "export-project") void exportDialog.open();
@@ -779,7 +813,61 @@ desktop?.onMenu((cmd) => {
   else if (cmd === "shortcuts") toggleShortcutsHelp();
 });
 
+/** The keys Text mode takes while the full timeline is hidden: playback, undo, save, help, the assistant and T. */
+function textModeKey(e: KeyboardEvent): boolean {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod) return !e.altKey && ["KeyZ", "KeyY", "KeyS"].includes(e.code) || e.key === ".";
+  if (e.altKey) return false;
+  return [" ", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || ["KeyJ", "KeyK", "KeyL", "KeyT"].includes(e.code);
+}
+
+/** The element that got the focus from a pointer press (a click), until the focus moves again. */
+let pointerFocused: Element | null = null;
+let pointerIsDown = false;
+document.addEventListener("pointerdown", () => (pointerIsDown = true), true);
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => (pointerIsDown = false), true);
+window.addEventListener("blur", () => (pointerIsDown = false));
+document.addEventListener("focusin", (e) => (pointerFocused = pointerIsDown ? (e.target as Element) : null), true);
+/** Controls that Space and Enter activate (a click), as the browser and the ARIA roles define them. */
+const ACTIVATABLE = "button, a[href], summary, label, input[type=checkbox], input[type=radio], [role=button], [role=switch], [role=radio], [role=checkbox], [role=tab], [role=menuitem], [role=option]";
+/**
+ * Text mode: the keys a focused control takes for itself. Space and Enter press the focused
+ * button, switch or radio (Space plays from the text, the page, the transport or a control
+ * clicked with the mouse), and the arrows move between the radios of a radio group instead of
+ * stepping frames. True when the key belongs to the control (the window's shortcuts leave it alone).
+ */
+function textControlKey(e: KeyboardEvent, el: HTMLElement): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  // The transport and the full timeline keep the Timeline's keys.
+  if (el.closest(".transport, #timeline")) return false;
+  // A control that handles its own keys (S2's level cards) already did.
+  if ((e.key === " " || e.key === "Enter") && e.defaultPrevented && el.closest(ACTIVATABLE)) return true;
+  if (e.key === "Enter") return !!el.closest(ACTIVATABLE);
+  // Space presses a control reached with the keyboard; one that only kept the focus after a
+  // mouse click lets Space play, as everywhere else.
+  if (e.key === " ") return !!el.closest(ACTIVATABLE) && el !== pointerFocused;
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return false;
+  const group = el.closest<HTMLElement>("[role=radiogroup]");
+  if (!group) return false;
+  // A group that moves its own selection (S2's level cards) already did.
+  if (e.defaultPrevented) return true;
+  const radio = el.closest<HTMLElement>("[role=radio]");
+  const radios = [...group.querySelectorAll<HTMLElement>("[role=radio]")].filter((r) => !(r as HTMLButtonElement).disabled && r.getAttribute("aria-disabled") !== "true");
+  const i = radio ? radios.indexOf(radio) : -1;
+  if (i < 0 || radios.length < 2) return true;
+  e.preventDefault();
+  const next = radios[(i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length];
+  next.click();
+  // The group may draw its radios again on a change: focus the one now at that place.
+  const at = radios.indexOf(next);
+  const now = [...group.querySelectorAll<HTMLElement>("[role=radio]")].filter((r) => !(r as HTMLButtonElement).disabled);
+  (next.isConnected ? next : now[at])?.focus();
+  return true;
+}
+
 function focusChat(): void {
+  // Text mode: the assistant column opens.
+  if (textMode.isOpen && !textMode.assistantIsOpen) textMode.setAssistantOpen(true);
   // Docked in another screen: it is already there, not in the column.
   if (chat.where === "timeline" && !document.body.classList.contains("chat-open")) setChatOpen(true);
   chat.focus();
@@ -853,10 +941,11 @@ function showJob(job: JobSummary): void {
   }
   const pct = Math.round(job.progress * 100);
   const stage =
-    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" ? "" : "render";
+    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" ? "" : "render";
   el.className = `job ${job.status}`;
+  el.dataset.type = job.type;
   const title =
-    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
+    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "reframe" ? t("reframe.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
   let body = "";
   if (job.status === "done" && job.type === "render") {
     const out = (job.result as { output?: string })?.output ?? "";
@@ -888,7 +977,7 @@ function scheduleDismiss(job: JobSummary, el: HTMLDivElement): void {
   clearTimeout(dismissTimers.get(job.id));
   dismissTimers.delete(job.id);
   if (job.status === "running" || job.status === "queued") return;
-  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout";
+  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe";
   // A background job canceled because a newer one replaced it is not news.
   const ms = job.status === "done" ? (background ? 1500 : 15000) : job.status === "canceled" ? (background ? 800 : 4000) : 12000;
   const remove = () => {
@@ -921,7 +1010,7 @@ connectEvents(
       text.onJob(ev.job);
       exportDialog.onJob(ev.job);
       renderDialog.onJob(ev.job);
-    } else if (ev.type === "transcript") {
+    } else if (ev.type === "transcript" && !ev.partial) {
       loadTranscripts();
       text.onTranscript(ev.assetId);
     }
@@ -941,6 +1030,8 @@ connectEvents(
       fileErrorCode = (ev.message && ev.code) || "";
       updateHeader();
     }
+    // The screen on show in Text mode gets every event (transcripts, jobs, the AI jobs' progress).
+    textMode.onEvent(ev);
   },
   (on) => {
     // Nothing to show while connected: only a lost connection is news.
@@ -974,6 +1065,11 @@ window.addEventListener("beforeunload", (e) => {
   }
 });
 
+/** Auto reframe: the person-choice dialog of a clip (timeline menu; `initial` when reopened with the clip's settings). */
+function reframeDialog(clipId: string, initial?: Partial<ReframeSettings>): void {
+  openReframeDialog({ store, time: () => engine.time, message: (text, kind) => showMessage(text, kind ?? "error") }, clipId, initial);
+}
+
 // Automation hook for agents and tests (Playwright): window.chrisCut.
 declare global {
   interface Window {
@@ -983,10 +1079,14 @@ declare global {
       booted: Promise<void>;
       sequence: SequenceEditor;
       text: TextScreen;
+      textMode: TextMode;
       chat: ChatPanel;
       assistant: AssistantDock;
+      /** A job event as the events socket delivers it (the job cards). */
+      showJob: (job: JobSummary) => void;
       seek: (t: number) => Promise<void>;
       state: () => { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
+      reframe: (clipId: string, initial?: Partial<ReframeSettings>) => void;
     };
   }
 }
@@ -996,8 +1096,10 @@ window.chrisCut = {
   booted,
   sequence,
   text,
+  textMode,
   chat,
   assistant,
+  showJob,
   seek: async (t) => {
     await booted;
     engine.pause();
@@ -1012,4 +1114,5 @@ window.chrisCut = {
     saveState: store.saveState,
     selection: store.selection,
   }),
+  reframe: reframeDialog,
 };

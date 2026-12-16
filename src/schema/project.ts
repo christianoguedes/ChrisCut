@@ -242,6 +242,19 @@ export const ClipAudioSchema = z.object({
     .optional(),
 });
 
+const unit = z.number().min(0).max(1);
+
+export const ReframeSchema = z
+  .object({
+    /** The person followed: their box `[x1, y1, x2, y2]` (fractions of the source frame) at source time `t` (s). */
+    target: z.object({ t: seconds, box: z.tuple([unit, unit, unit, unit]) }).optional(),
+    /** 0 = responsive, 1 = smooth. */
+    smoothness: unit.default(0.5),
+    /** How close the camera frames the person: tight (zoom 1.75), medium (1.3) or wide (1). */
+    framing: z.enum(["tight", "medium", "wide"]).default("medium"),
+  })
+  .describe("Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing");
+
 export const ClipSchema = z
   .object({
     id,
@@ -263,6 +276,12 @@ export const ClipSchema = z
      */
     speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe("Playback speed (video, audio, animations; not images): 0.5 = slow motion, 2 = twice as fast; default 1"),
     transform: TransformSchema.prefault({}),
+    /**
+     * Set by "Hide the jumps" on the Text screen: the zoom factor already
+     * multiplied into `transform.scale` (so it can be taken out again by
+     * dividing). Only a marker: the render and the preview ignore it.
+     */
+    autoZoom: z.number().gt(1).optional().describe("Zoom factor (> 1) that \"Hide the jumps\" multiplied into transform.scale; a marker only, ignored by render and preview"),
     chromaKey: ChromaKeySchema.optional(),
     audio: ClipAudioSchema.prefault({}),
     keyframes: KeyframesSchema.optional(),
@@ -314,11 +333,26 @@ export const ClipSchema = z
      * The source file is never changed.
      */
     cutout: z.object({}).optional().describe("Remove the background around the person (AI mask, video and image clips)"),
+    /**
+     * "Auto reframe": what made the clip's position keyframes when the editor
+     * followed a person (a small AI model finds the people on this computer;
+     * the camera, i.e. the clip's `x`/`y` keyframes with `fit` "cover" and the
+     * framing's `scale`, follows the chosen one). A record: the keyframes are
+     * what plays; nothing runs again by itself because of it. Video clips only.
+     * `target`: the person chosen (a box at a source time; absent: the most
+     * prominent person of each shot). `smoothness` 0 (responsive) – 1 (smooth),
+     * default 0.5. `framing`: "tight", "medium" (default) or "wide".
+     */
+    reframe: ReframeSchema.optional(),
     /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */
     role: z.enum(["tarja"]).optional(),
     /**
      * Id of the transcription insert this clip came from (every piece of one
-     * cut video shares it): "Edit transcript" replaces them all.
+     * cut video shares it): "Edit transcript" replaces them all. The Text
+     * screen shows a marked file's opening and tail (the words no clip plays)
+     * struck. Deleting by text the first or last words of a file whose clips
+     * played all of its words also sets it (deleteTokens), so they stay struck;
+     * a clip playing only part of its file is not marked.
      */
     transcript: id.optional(),
     /**
@@ -421,6 +455,8 @@ export const SubtitleStyleSchema = z
      * subtitles have one, the static ones do not.
      */
     shadow: z.boolean().optional(),
+    /** Color of the drop shadow (`shadow`). Unset: black (#000000). */
+    shadowColor: hexColor.optional().describe("Color of the caption drop shadow; default #000000"),
   })
   .describe("Look of the subtitles. Applies to every item unless an item overrides x/y.");
 
@@ -451,6 +487,17 @@ export const SubtitlesSchema = z
     /** SRT file the items came from (informational; use `chriscut srt` to (re)import). */
     source: z.string().optional(),
     hidden: z.boolean().default(false),
+    /**
+     * The language the captions were translated into (BCP 47, e.g. "pt-BR";
+     * the Text screen's "Translate"). Unset: the language spoken. While set, the
+     * captions' words are their own (timed over each caption, not tied to the
+     * transcript): correcting a word of the transcript does not change them.
+     */
+    language: z
+      .string()
+      .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}$/)
+      .optional()
+      .describe("Language the captions were translated into (BCP 47); unset: the language spoken"),
     style: SubtitleStyleSchema.prefault({}),
     items: z.array(SubtitleItemSchema).default([]),
   })
@@ -575,6 +622,9 @@ export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
     if (asset && asset.type !== "video" && asset.type !== "image" && c.cutout) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "cutout"], message: "only video and image clips can remove their background" });
     }
+    if (asset && asset.type !== "video" && c.reframe) {
+      ctx.addIssue({ code: "custom", path: ["clips", i, "reframe"], message: "only video clips can be reframed automatically" });
+    }
     if (c.variables && asset && !isAnimationAsset(asset)) {
       ctx.addIssue({ code: "custom", path: ["clips", i, "variables"], message: "only animation clips have variables" });
     }
@@ -602,6 +652,7 @@ export type ChromaKey = NonNullable<Clip["chromaKey"]>;
 export type Keyframe = z.output<typeof KeyframeSchema>;
 export type Keyframes = NonNullable<Clip["keyframes"]>;
 export type Transition = NonNullable<Clip["transitionIn"]>;
+export type Reframe = NonNullable<Clip["reframe"]>;
 export type Ease = Keyframe["ease"];
 export type Subtitles = Project["subtitles"];
 export type SubtitleItem = Subtitles["items"][number];

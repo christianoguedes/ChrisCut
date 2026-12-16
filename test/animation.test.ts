@@ -53,6 +53,25 @@ describe("keyframes", () => {
       expect(Math.abs(gray - valueAt(kf, t) * 10)).toBeLessThanOrEqual(1);
     }
   });
+
+  it("ffmpeg accepts hundreds of keyframes (auto reframe writes that many)", async () => {
+    // A chain of ifs stops at ~96 keys (ffmpeg's parser refuses deeper nesting); the tree does not.
+    const eases = ["linear", "ease", "hold", "easeIn", "easeOut"] as const;
+    const many = Array.from({ length: 600 }, (_, i) => ({ t: i * 0.01 + 0.005, v: (i * 37) % 200, ease: eases[i % eases.length] }));
+    const expr = keyframeExpr(many, "t");
+    // aevalsrc evaluates it at every sample (t = i/100): one value per sample, as doubles.
+    const out = await new Promise<Buffer>((resolve, reject) => {
+      const p = spawn(ffmpegPath(), ["-v", "error", "-f", "lavfi", "-i", `aevalsrc='${expr}':s=100:d=6.1`, "-f", "f64le", "-"]);
+      const chunks: Buffer[] = [];
+      let err = "";
+      p.stdout.on("data", (d: Buffer) => chunks.push(d));
+      p.stderr.on("data", (d: Buffer) => (err += d));
+      p.on("close", (code) => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`ffmpeg ${code}: ${err.slice(0, 300)}`))));
+    });
+    const values = new Float64Array(out.buffer, out.byteOffset, out.length / 8);
+    expect(values.length).toBe(610);
+    for (let i = 0; i < values.length; i++) expect(values[i]).toBeCloseTo(valueAt(many, i / 100), 6);
+  });
 });
 
 describe("transitions on the timeline", () => {
@@ -127,7 +146,7 @@ describe("animated render and preview", () => {
     page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   });
 
   afterAll(async () => {

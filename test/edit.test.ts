@@ -3,7 +3,9 @@ import {
   addClip, addSubtitle, addTrack, deleteClip, moveClip, moveSubtitle, moveTrack, removeTrack,
   snapPoints, snapTo, splitClip, trimEnd, trimStart, updateClip,
   applyDissolve, defaultDissolveTarget, rippleDelete, rippleTrim, setAnimated, setPropAt, toggleKeyframe, setTransition,
+  shownKeyframes,
 } from "../src/core/edit.js";
+import { syncLinked } from "../src/core/edit.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import { parseProject } from "../src/schema/project.js";
 
@@ -192,5 +194,129 @@ describe("Ctrl+D target with no clip selected (defaultDissolveTarget)", () => {
   it("skips locked tracks; no clip at all: undefined", () => {
     expect(at(2, "v1", p(true))).toEqual({ clipId: "L", side: "in" });
     expect(at(2, undefined, parseProject({ ...p(), clips: [] }))).toBeUndefined();
+  });
+});
+
+describe("syncLinked is idempotent after a cut (a second pass, as the store runs, changes nothing)", () => {
+  // Linked captions of 1 s, each with two words, over the clips of file "v".
+  const caps = (clip: string, from: number, n: number, first = 1) =>
+    Array.from({ length: n }, (_, i) => {
+      const s = from + i;
+      return {
+        id: `s${first + i}`,
+        clip,
+        start: s,
+        end: s + 1,
+        text: `w${2 * i} w${2 * i + 1}`,
+        words: [
+          { text: `w${2 * i}`, start: s, end: s + 0.5 },
+          { text: `w${2 * i + 1}`, start: s + 0.5, end: s + 1 },
+        ],
+      };
+    });
+  const project = (clips: unknown[], items: unknown[]) =>
+    parseProject({ format: { fps: 30 }, assets: [{ id: "v", type: "video", path: "v.mp4" }], tracks: [{ id: "v1" }], clips, subtitles: { items } });
+  const twice = (p: ReturnType<typeof project>, x: ReturnType<typeof project>) => {
+    const once = syncLinked(p, x);
+    expect(syncLinked(p, once)).toEqual(once);
+    return once;
+  };
+
+  it("a head cut of a clip at 0: the clip stays at 0, its captions move earlier", () => {
+    const p = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 6 }], caps("A", 0, 6));
+    // The first second is cut out (ripple): the clip keeps its id and start, plays from 1 s.
+    const x = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 1, out: 6 }], caps("A", 0, 6));
+    const once = twice(p, x);
+    expect(once.clips[0].start).toBe(0);
+    expect(once.subtitles.items.map((it) => it.start)).toEqual([0, 1, 2, 3, 4]);
+    expect(once.subtitles.items.every((it) => it.clip === "A")).toBe(true);
+  });
+
+  it("a head cut of a clip at 5 with a clip before it: the clip does not move over the previous one", () => {
+    const clips = (inB: number) => [
+      { id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 5 },
+      { id: "B", asset: "v", track: "v1", start: 5, in: inB, out: 10 },
+    ];
+    const items = [...caps("A", 0, 5), ...caps("B", 5, 5, 6)];
+    const p = project(clips(5), items);
+    const once = twice(p, project(clips(6), items));
+    expect(once.clips.find((c) => c.id === "B")!.start).toBe(5);
+    expect(once.subtitles.items.filter((it) => it.clip === "B").map((it) => it.start)).toEqual([5, 6, 7, 8]);
+  });
+
+  it("a middle cut (the clip split, the gap closed)", () => {
+    const p = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 6 }], caps("A", 0, 6));
+    const x = project(
+      [
+        { id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 2 },
+        { id: "A2", asset: "v", track: "v1", start: 2, in: 3, out: 6 },
+      ],
+      caps("A", 0, 6),
+    );
+    const once = twice(p, x);
+    expect(once.subtitles.items.map((it) => [it.clip, it.start])).toEqual([["A", 0], ["A", 1], ["A2", 2], ["A2", 3], ["A2", 4]]);
+  });
+
+  it("a tail cut", () => {
+    const p = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 6 }], caps("A", 0, 6));
+    const once = twice(p, project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 5 }], caps("A", 0, 6)));
+    expect(once.subtitles.items.map((it) => it.start)).toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe("keyframe diamonds on the timeline: level of detail (shownKeyframes)", () => {
+  // An auto reframe: a key every 1/30 s over 20 s (600 keys), plus a few irregular ones.
+  const times = [...new Set([...Array.from({ length: 600 }, (_, i) => Math.round((i / 30) * 10000) / 10000), 3.05, 7.75, 12.35])].sort((a, b) => a - b);
+  const MIN = 12;
+  const gaps = (shown: { t: number }[], pps: number) => shown.slice(1).map((k, i) => (k.t - shown[i].t) * pps);
+
+  it("zoomed out: a few diamonds, never closer than the minimum, each standing for the hidden ones", () => {
+    for (const pps of [2, 10, 40, 100]) {
+      const shown = shownKeyframes(times, pps, MIN);
+      expect(shown.length).toBeLessThan(times.length);
+      expect(shown.length).toBeGreaterThan(0);
+      expect(Math.min(...gaps(shown, pps))).toBeGreaterThanOrEqual(MIN - 1e-6);
+      // Sorted, real keyframes, and every key is either shown or counted once.
+      expect(shown.map((k) => k.t)).toEqual([...shown.map((k) => k.t)].sort((a, b) => a - b));
+      for (const k of shown) expect(times).toContain(k.t);
+      expect(shown.reduce((n, k) => n + 1 + k.hidden, 0)).toBe(times.length);
+      // The clip's width holds about as many as fit.
+      expect(shown.length).toBeGreaterThanOrEqual(Math.floor((20 * pps) / (2 * MIN)));
+    }
+  });
+
+  it("all of them once there is room (the maximum zoom)", () => {
+    const shown = shownKeyframes(times, 2000, MIN);
+    expect(shown.map((k) => k.t)).toEqual(times);
+    expect(shown.every((k) => k.hidden === 0)).toBe(true);
+    // Few keys far apart: all, at any zoom.
+    expect(shownKeyframes([0, 5, 10], 5, MIN).map((k) => k.t)).toEqual([0, 5, 10]);
+  });
+
+  it("stable: the diamonds shown zoomed out stay as the zoom grows (more appear between them)", () => {
+    let prev = shownKeyframes(times, 4, MIN).map((k) => k.t);
+    let kept = 0;
+    let total = 0;
+    for (let pps = 6; pps <= 2000; pps *= 1.5) {
+      const now = new Set(shownKeyframes(times, pps, MIN).map((k) => k.t));
+      expect(now.size).toBeGreaterThanOrEqual(prev.length);
+      kept += prev.filter((tt) => now.has(tt)).length;
+      total += prev.length;
+      prev = [...now];
+    }
+    expect(kept / total).toBeGreaterThan(0.9);
+    // The same answer every time (no flicker on a re-render).
+    expect(shownKeyframes(times, 37, MIN)).toEqual(shownKeyframes([...times].reverse(), 37, MIN));
+  });
+
+  it("pinned keys (the one dragged, the one at the playhead) always show", () => {
+    const shown = shownKeyframes(times, 10, MIN).map((k) => k.t);
+    const hidden = times.find((tt) => !shown.includes(tt))!;
+    const pinned = shownKeyframes(times, 10, MIN, [hidden]);
+    expect(pinned.map((k) => k.t)).toContain(hidden);
+    // The others keep their distance from it.
+    const others = pinned.filter((k) => k.t !== hidden);
+    expect(Math.min(...others.map((k) => Math.abs(k.t - hidden) * 10))).toBeGreaterThanOrEqual(MIN - 1e-6);
+    expect(shownKeyframes([], 10, MIN)).toEqual([]);
   });
 });

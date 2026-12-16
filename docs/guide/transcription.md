@@ -1,50 +1,142 @@
-# Transcription and automatic cuts
+# Transcription and editing by text
 
 [← Guide](README.md) · [README](../../README.md)
 
-One screen does it all: **Text** (the tab next to Media, Resources and Music, or **T**). It shows everything said on the timeline as a document, with the preview and its captions on the right and the timeline below, and editing the text edits the video **live**: every cut goes to the timeline at once, with ripple, and **Ctrl+Z** undoes it. There is no "approve" step and no separate window.
+ChrisCut has two modes, switched at the top bar, right after Undo: **Timeline** and **Text** (or **T**). Text mode is a full-screen workspace for spoken videos: it transcribes, lets you cut the video by deleting words, and makes the captions. The preview and the assistant stay in their own columns at the side, and a compact timeline runs along the bottom. Everything happens on the same project and the same undo history: switching modes never loses anything, and **Ctrl+Z** undoes a whole decision in one step (applying 52 cuts is one undo).
+
+The rule of the whole mode: **nothing is cut by the AI without your review.** The AI only proposes; you see every proposal struck through and press one button to apply it.
 
 ## Getting there
 
-1. Import a video and put it on the timeline.
-2. Open **Text** (or right-click the clip › **Edit transcript**, which opens it at that clip's words, or the library's **📝** on the file: it goes on the timeline if it is not there yet).
-3. A clip with no transcript shows in its place with **Transcribe**. Choose the engine right there, in one of two cards: **☁ Online · ElevenLabs** (very accurate, tags laughter and noises, uses your keys' credits) or **💻 Local · Whisper** (on your computer: offline and free, slower on older machines); the choice is remembered. The card of an engine that is not set up yet takes you to **Settings › Transcription**, and when Settings close the choice shows again. The progress shows in the same place, in the document; the words take its place when it is done, and the captions are made from them (one undo step).
+- **Text** in the mode switch (or **T**, when you are not typing in a field).
+- On the timeline, right-click a clip › **Edit transcript**: Text mode opens at that clip's words.
+- In the library, **📝** on a file: it goes on the timeline if it is not there yet, and Text mode opens at it, transcribing it in place.
+- A selected caption shows **Open in Text** in the inspector: Text mode opens on the captions, at that one.
 
-The Text screen is a large window floating over the editor (like the old transcription window): the document on the left, the preview with the caption look and the playback controls in the middle, the assistant on the right. Every cut lands on the timeline underneath at once. **Esc**, the **✕** or a click outside the window go back to the timeline. Coming back is easy: the **Text** tab opens it again, **T** toggles it, the clip's menu opens it at the clip, picking a caption on the timeline brings its words into view, and the screen remembers its scroll and cursor.
+The first time (nothing on the timeline is transcribed yet) Text mode opens on **1 Sources**, the first of five steps. Every later visit opens the **editor** (step 3, Text). A journey left half way in the same session reopens where you left it.
 
-## The document
+![Back in Timeline mode: the note of what the journey added](../screenshots/text-e4-back-to-timeline.png)
 
-Every transcribed clip in timeline order, one paragraph per file (its name, start time and speaker), several files in a row. Struck words are parts of the file that are not on the timeline: cut here, trimmed on the timeline or never used.
+To go back, press the green **Finish and go to the timeline** (always at the top right in Text mode), the **Timeline** switch or **T**. Everything you did stays; there is nothing to save. If the journey added something in this visit, a short green note over the preview says what (`52 cuts applied · 41 captions created · alternating zoom on the cuts`). **Esc** only closes a menu or a popover; it never leaves Text mode. **Render** is only in Timeline mode.
 
-- **Click a word** and the playhead goes there; it is also the cursor (for pasting and for caption breaks). The word being played is blue; **▶** keeps it in view while playing.
-- **Select like in a word processor**: drag over words, Shift + click, **Shift + arrows**, **Ctrl + A**; Ctrl + click adds words or stretches apart from each other. A small bar with the actions floats over the text only while something is selected.
-- **Delete** (or Backspace) cuts the selection from the video: the clip is split and everything after moves left (all tracks), linked captions follow. The words stay in the text, **struck in orange**: a click on them brings that stretch back (the clip grows again); selected struck words come back with Delete or the bar's ↺.
-- **Pauses** show as chips ("⏸ 2.1 s"): a click cuts the silence (a little air stays on each side) and another click puts it back. The **⏸ > 1.0 s** button sets which pauses show and has **Cut all N pauses**.
-- **Suggestions**: right after transcribing, the AI reads the speech and suggests cuts (repeated takes, hesitations, slips, odd sounds). They show **underlined**, with the reason in the tooltip; **✦ N suggestions · accept** cuts them all at once (Ctrl+Z undoes).
-- **Move and copy**: drag a selection onto another word to move that sentence there; **Ctrl+C / Ctrl+X / Ctrl+V** copy, cut and paste pieces of the video (before the cursor). Drag a file's tag onto another paragraph to move the whole paragraph (its stretch of the timeline, with the b-roll, titles and captions inside it; clips crossing its edges, like a music bed, are neither cut nor moved).
-- **Several tracks:** the text shows the transcribed clips of every track that is not muted, in timeline order (at the same instant, the upper track first). Mute a track (or a clip's audio) to leave it out.
-- The timeline and the text are the same edit: a trim or split on the timeline shows in the text right away, and Ctrl+Z undoes either.
+## The screen
 
-## Fixing the text (never the cut)
+![Text mode: step bar, content, preview and assistant columns, footer and compact timeline](../screenshots/text-s1-sources.png)
 
-Fixing what a caption **says** is apart from cutting what the video **plays**: these never cut anything.
+- **Top bar:** Undo (with its name) and Redo, the mode switch, the jobs that are still running (a small chip per job with its progress and a ×; a click opens its screen), **Assistant** (shows or hides the assistant column; remembered) and the green **Finish**.
+- **Step bar:** **1 Sources · 2 Cuts · 3 Text · 4 Captions · 5 Review**. Every step is a button: click one to go back or ahead to it (before any file is transcribed only Sources opens). The editor's two tabs are steps 3 (the text) and 5 (the captions, the final review).
+- **Content** in the middle, the **preview** (with one play button and the time) and the **assistant** on the right. The columns never wrap; in a narrow window the content scrolls sideways.
+- **Footer** (every step): **Back** on the left, the big button on the right names the **next step** ("Text"), with a small line saying what happens on the way ("Next step · applies the 52 cuts"). While a step is still working and the next screen will open by itself, the button is grey with a spinner. On the last step it is the green **Finish the edit**.
+- **Compact timeline** at the bottom: the whole video always fits the width. Its rows show the pending cut suggestions (a tick per cut, in the colour of its kind), the files or the sentences, the speech waveform and the captions. Click or drag on it to move the playhead; the words selected in the text are highlighted there. Its two square buttons play from the playhead (**Space**) and swap the rows for the full timeline with every track, and back.
 
-- **Double-click a word** (or F2) to correct it: a misheard word, a name. Enter saves, Esc cancels, Tab goes on to the next word. The word shows with a green dotted underline; its captions change, their timing does not. Clearing it leaves the word out of the captions (it is still said).
-- **Find and replace** (Ctrl+F, Ctrl+H): find ignores case and accents ("edicao" finds "edição"); **Replace all** corrects every match at once, e.g. "chris cut" → "ChrisCut".
-- **Enter** starts a new caption phrase at the cursor (a **↵** shows there); a click on the ↵ takes it away.
-- The **CC** button makes the captions again from the text (replacing those linked to these clips), with your corrections and breaks.
+## 1 · Sources
+
+**What goes into the edit?** One row per video or audio file of the project: first the files on the timeline (checked, in timeline order), then the others (unchecked). **The order of the list is the order of the edit.**
+
+- Check or uncheck a file; drag the six dots (or **Alt+↑/↓**) to reorder. A file that sits in more than one place on the timeline cannot be reordered here (move it in the editor). An audio-only file that is not transcribed starts unchecked, even on the timeline (it is usually music): check it if it is narration.
+- Each row shows the duration, its state (on the timeline, transcribed, new, audio, no audio), a play button and **Only passages**.
+- **Add files** imports more, **Translate to…** picks a language for the captions (they are made in it, key words too; the transcription itself detects the spoken language), and **How to transcribe** picks the engine (below).
+- **Nothing changes in the project until you press the next button.** Then the whole list is applied as **one** undo step: new files are inserted where the list puts them, unchecked files leave the timeline (the gap closes), moved files take along everything inside their stretch (b-roll, titles, captions). Files without a transcript are then transcribed.
+
+![Passages of one file: a marked passage in green](../screenshots/text-s1b-passages.png)
+
+**Only passages** opens one file's whole transcript: drag over the words to mark only the passages that go in (green), click a mark to remove it, click a word to listen. **Suggest the best passages** asks the AI to mark them for you; **Find** searches the text. **Use the whole file** forgets the marks. Back in Sources, the row shows `0:47 of 6:40 · 3 passages`.
+
+### Transcribing
+
+![Transcribing: one row per file with its progress](../screenshots/text-s1c-transcribing.png)
+
+One row per file with its progress, time left and a × to cancel it; after the words come in, the row reads **tidying the text** while the AI fixes words and punctuation and prepares its suggestions for the next steps (one request per file; with several files, it only adds what is new). The text appears as each file is ready; click a word to listen from there. You can go on to the next step while it transcribes. A file that fails shows the reason and **Try again**; the others continue.
+
+**Engines.** Two cards: **☁ Online · ElevenLabs** (very accurate, keeps fillers and sounds such as laughter, uses your keys' credits) or **💻 Local · Whisper** (on your computer: offline and free, slower on older machines); the choice is remembered. An engine that is not set up yet takes you to **Settings › Transcription**.
+
+## 2 · Cuts
+
+**How much to cut?** Five cards. The step **always opens on Manual**: automatic cuts happen only when you ask.
+
+| Level | What the AI proposes to cut |
+|---|---|
+| **Manual** | nothing: you cut by hand |
+| **Light** | long pauses, fillers ("um", "uh") and sounds |
+| **Standard** | + mistakes and repeated lines (the best take stays) |
+| **Tight** | + digressions, off-topic and weak passages |
+| **Summary** | the AI summarises to fit a length (**In 60 s**; on a shorter video it starts at about half its length, and a length as long as the video cannot be chosen) |
+
+![Cuts: the step opens on Manual](../screenshots/text-s2-cuts-manual.png)
+
+Each card shows how much it would remove (`−1:38`) once the AI pass is ready, and one of them carries **suggested**, with the reason in its tooltip. With a level chosen, two options: **Hide the jumps** (alternates a slight zoom at each cut, so a jump cut reads as a camera change; on by default, remembered) and **Instructions for the AI** ("keep the part about the sponsor"). The next button reads **Text** with Manual and **Review cuts** with a level.
+
+![Cuts with Standard chosen: the next button reads Review cuts](../screenshots/text-s2-cuts-level.png)
+
+When the AI pass already ran after the transcription and there are no instructions, the review opens at once. Otherwise **Finding cuts** shows the AI reading: pauses are found at once, the other kinds grow as each part of the transcript is read, the marks appear in the text, and the review opens by itself. **Cancel** goes back (what was found stays); **Go on without waiting** lets it finish in the background (a chip in the top bar) and its result shows later in the editor's suggestions.
+
+![Finding cuts: the AI reads the transcript, the counts grow](../screenshots/text-s2b-finding-cuts.png)
+
+### Review the cuts
+
+![Review the cuts: the six switches, struck passages and the length after the cuts](../screenshots/text-s2c-review.png)
+
+**Struck through leaves the video. Click a struck passage to listen or keep it.** At the top, the length now and after the cuts (`10:52 → 7:45`).
+
+- Six switches, one per kind, each in its colour: **Pauses** (blue), **Fillers** (orange), **Sounds** (green), **Repeats** (purple), **Mistakes** (red), **Off topic** (yellow), with how many and how much time. Turn a kind off and none of its cuts is made. **Pauses** has its own field: the shortest pause that is cut. It starts at **10 s** and then keeps the last value you chose (here or in the editor).
+- Click a passage: a small popover gives the AI's reason, **Listen without it** (plays from 2 s before, skips it, plays 2 s after) and **Keep in the video** (or **Cut this too** on one that is off). Cuts the AI was not sure about show dotted, not struck.
+- ◀ ▶ (or **Tab** / **Shift+Tab**, **←** / **→**) walk through every cut.
+- The next button applies every struck cut in **one** undo step (and the alternating zoom, if on) and opens **3 · Text**. **Cut nothing** goes on without cutting: the proposals stay in the editor's suggestions.
+
+## 3 · Text
+
+The editor's text (see **The editor** below): cut by hand, fix words, move paragraphs. **Translate** sets the captions' language here too. Its next button opens **4 · Captions**.
+
+## 4 · Captions
+
+![Captions: styles, lines, animation and text](../screenshots/text-s3-captions.png)
+
+**How to caption?** **Everything**, **Key words only (AI)** (only the words that carry the story, one at a time) or **No captions**. Below, the whole caption look:
+
+- **My styles:** cards of your saved styles (the app comes with My style, Reels yellow, Minimal and Black box). A style holds everything: font, sizes, colours, outline, shadow, box, capitals, lines, words per line, animation (also one made by the AI) and the position. Click a card to apply it; **Save as style**, **Make default** (used by new projects) and **Rename or delete**. When the look in use matches no saved style it shows as **Custom**: the last look you used is kept, saved or not, and new projects and new captions start from it.
+- **Lines:** 1 line, 2 lines or word by word, and **Words per line** (Automatic = as many as fit the width).
+- **Animation:** hover a card to see it play, in the card and on the preview; click to choose it. **Ask the AI** describes a new one to the assistant.
+- **Text:** one card: the font (the menu shows your caption's own text in each font; hover to preview), its size, weight and **Alignment** (left, centre, right); **Height** (a % of the frame from the bottom; the arrows raise or lower it 1% at a time), spacing, colour and highlight colour side by side; and four effect tiles: **Outline**, **Shadow** (with its colour), **Background box**, **Upper case** (click the name or the switch).
+- On the preview a caption already shows with its frame and corner handles: drag it to move it and pull a corner to resize it.
+
+The next button creates the captions for every clip (one undo step; translated when a language was chosen) and opens **5 · Review**. With **No captions** it is the green **Finish the edit**. When the captions already exist, this step shows only their look.
+
+## 5 · Review
+
+The editor's **Captions** tab (below): read the captions one by one and fix them. The green **Finish the edit** goes back to the timeline.
+
+## The editor
+
+Every later visit opens here. It has two tabs, which are steps of the bar: **3 Text** (the text of the edit) and **5 Review** (the captions).
+
+### Cut
+
+![The editor, Cut tab: toolbar, selection row and the text with cuts and suggestions](../screenshots/text-e1-editor-cut.png)
+
+Every transcribed clip in timeline order, a paragraph at a time, with its time in the margin and the file's name where a new file starts. Cut words stay in the text, struck through (or as a small pill when long), so you can bring them back.
+
+- **Select like any text:** click and drag (no key needed), **Shift+click** extends, double-click a word, triple-click a paragraph, **Ctrl+A**. A click places the cursor and moves the playhead there; the word being played is highlighted.
+- The row under the toolbar is always there, so nothing jumps: **Listen**, **Remove from the video** (trash, **Del**), **Restore**, **Copy**, **Cut to move** (scissors, **Ctrl+X**), **Paste here** (**Ctrl+V**, before the cursor), **Fix word** and **Ask the AI**. Over a selection, a small bar offers the two most used: **Remove from the video** and **Listen**. Removing cuts the clip and pulls everything after it to the left, on every track; linked captions follow.
+- Drag a paragraph by its six dots to move it with everything inside its stretch.
+- **Clean / As spoken** only changes what the text shows: the tidied text, or every word as said with fillers, sounds and short pauses. It cuts nothing.
+- **Find** (Ctrl+F) ignores case and accents; replace changes only the text of the captions. **Cut pauses > N s** cuts every pause longer than N seconds at once (one undo; N starts at 10 s and then keeps your last value).
+- **Suggestions · N** (bulb) opens the pending cut suggestions in the right column: the same six switches as the review, ◀ ▶, **Remove N from the video** and **Dismiss all**. In the text they show with a wavy underline in their colour.
+- **More actions** reopens one step on its own, with **Back to the text**: Sources and order, Passages of a file, Suggest cuts, Fit a length, **Hide the jumps** (on or off for the cuts as they are now), Style and animation, Key words only, Other languages, **Highlights for shorts** (the AI finds up to three 15–60 s stretches; **New project** writes a project file next to this one with only that stretch, its cuts and its captions, named after the highlight; it then offers to open it) and Export captions (.srt).
+- The timeline and the text are the same edit: a trim or a split on the timeline shows in the text right away. The text shows the transcribed clips of every track that is not muted (mute a track or a clip's audio to leave it out).
+
+![More actions](../screenshots/text-e3-more-actions.png)
+
+### Captions
+
+![The editor, Captions tab: one row per caption as it will appear](../screenshots/text-e2-editor-captions.png)
+
+The captions **as they will appear**, one row each, with its time. Click a row to select it (the playhead goes there) and type to fix its text: the video is never cut here. **Split the line here** (**Enter**) and **Join with the previous** (**Backspace** at the start of a line) change where a caption breaks; **Next long line** finds captions longer than the style allows. **Key words only (AI)** turns the captions into key words (and back to full captions). **Translate** puts every caption in another language (and **Original** brings the spoken text back). The caption look is step 4 (**Back**, or the step bar).
 
 The corrections are saved in the project (`transcriptEdits` on the file), so they come back whenever the captions are made again.
 
-## Caption look and the preview
-
-Above the preview, the caption look in one row: font (the computer's fonts too), size and letter spacing (**AV**) dragged sideways in px (click to type), **B**old, color, **one line / two lines / only the word being said**, the animation (its settings, like the highlight color, under the sliders icon) and **☆** to save the look as your default (**↺** applies it). It is the same look the inspector shows for captions on the timeline.
-
-In the preview, drag a caption to move every caption; select it and drag a **corner** to change the text size, a **side** to change the width (the px show while dragging). Double-click it to edit its text there.
-
 ## The assistant
 
-The editor's assistant docks on the right of the Text window (the same chat as next to the timeline): ask it to summarize the video to 30 seconds, remove filler words or fix names; its cuts are live too, and its Undo brings them back.
+The editor's assistant sits in the right column of Text mode (the same chat as next to the timeline, with its own conversation for the Text screen). Above the conversation, up to three suggestions for the step you are on, some prepared by the AI right after the transcription; a click sends one. Ask it to summarise the video to 30 seconds, remove filler words, cut at a level or fix names: it knows which screen you are on and **always shows its plan before changing the video**. Its cuts follow the same rules (pauses from 10 s unless you say otherwise) and undo with Ctrl+Z.
 
 The chat assistant can also transcribe and insert a video already cut ("transcribe the raw footage and suggest cuts"); it asks for your approval before inserting. Transcripts are kept in `.chris-cache/transcripts/` (named in the app's language) in the project folder; transcribing the same file again costs no credits unless you ask.
 

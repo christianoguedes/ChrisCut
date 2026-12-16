@@ -44,7 +44,7 @@ export function buildAss(project: Project, W: number, H: number, k = 1): string 
   const an = s.align === "left" ? 1 : s.align === "right" ? 3 : 2;
   const box = !!s.backgroundColor;
   const fontSize = Math.round(s.fontSize * k);
-  // Drop shadow (static subtitles: only when asked): straight down, like the animated ones.
+  // Drop shadow (static subtitles: only when asked): straight down, like the animated ones, in `shadowColor` (BackColour).
   const shadow = !box && s.shadow === true ? Math.max(1, Math.round(s.fontSize * STATIC_SHADOW * k)) : 0;
 
   const style = [
@@ -54,7 +54,7 @@ export function buildAss(project: Project, W: number, H: number, k = 1): string 
     assColor(s.color),
     assColor(s.color),
     box ? assColor(s.backgroundColor!, s.backgroundOpacity) : assColor(s.outlineColor),
-    box ? assColor(s.backgroundColor!, s.backgroundOpacity) : assColor("#000000", STATIC_SHADOW_OPACITY),
+    box ? assColor(s.backgroundColor!, s.backgroundOpacity) : assColor(s.shadowColor ?? "#000000", STATIC_SHADOW_OPACITY),
     s.bold ? -1 : 0,
     s.italic ? -1 : 0,
     0,

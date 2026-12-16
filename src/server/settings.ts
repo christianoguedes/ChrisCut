@@ -29,7 +29,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChatEffort, ElevenLabsKeySummary } from "./types.js";
-import { t } from "../i18n/index.js";
+import { LOCALES, t, tIn, type MessageKey } from "../i18n/index.js";
+import { builtinCaptionStyles, MAX_CAPTION_STYLES, type CaptionPreset, type SavedCaptionStyle } from "../core/captions.js";
 
 /** "free": the user declared Remotion's free license (individual, company of up to 3 people, non-profit); "company": their Company License key. */
 export interface RemotionLicense {
@@ -43,6 +44,32 @@ export interface SecretStore {
 }
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const satisfies readonly ChatEffort[];
+
+/** A `CaptionPreset` (src/core/captions.ts) as stored in the settings. */
+const CaptionPresetSchema = z.object({
+  ref: z.number().positive(),
+  style: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+  /** A custom caption animation (animation "custom"), with its code: written into a project when applied. */
+  custom: z
+    .object({
+      name: z.string().min(1).max(40),
+      code: z.string().max(64 * 1024),
+      colors: z.record(z.string(), z.object({ label: z.string(), value: z.string() })).optional(),
+      letters: z.boolean().optional(),
+    })
+    .optional(),
+  /** Position and width in the frame the look was saved in. */
+  place: z
+    .object({
+      w: z.number().positive(),
+      h: z.number().positive(),
+      x: z.number().finite().optional(),
+      y: z.number().finite().optional(),
+      maxWidth: z.number().positive().optional(),
+      align: z.enum(["left", "center", "right"]).optional(),
+    })
+    .optional(),
+});
 
 export const SettingsSchema = z.object({
   model: z.string().min(1).default("claude-sonnet-5-5"),
@@ -69,28 +96,25 @@ export const SettingsSchema = z.object({
   agentModels: z.record(z.string(), z.string()).default({}),
   /** Transcription engine used when the person does not choose one: ElevenLabs (online) or Whisper on this computer. */
   transcribeEngine: z.enum(["elevenlabs", "local"]).default("elevenlabs"),
+  /** First-run setup choice: download the auto reframe model (YOLOX) when the setup is finished. */
+  downloadReframeModel: z.boolean().default(true),
   /** Language of the app: "auto" follows the system's. */
   locale: z.enum(["auto", "en-US", "pt-BR", "es", "zh-CN"]).default("auto"),
   /** Animations in the preview: live while their video is prepared, or wait for the video (slow computers). */
   animationPreview: z.enum(["live", "wait"]).default("live"),
   /** Caption font for new projects and the "default style" button (a family installed on this computer). */
   captionFont: z.string().min(1).max(200).optional(),
-  /** "Save as my default" caption look (`CaptionPreset` of src/core/captions.ts): new projects start with it. */
-  captionStyle: z
-    .object({
-      ref: z.number().positive(),
-      style: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
-      /** A custom caption animation (animation "custom"), with its code: written into a project when applied. */
-      custom: z
-        .object({
-          name: z.string().min(1).max(40),
-          code: z.string().max(64 * 1024),
-          colors: z.record(z.string(), z.object({ label: z.string(), value: z.string() })).optional(),
-          letters: z.boolean().optional(),
-        })
-        .optional(),
-    })
+  /** "Save as my default" caption look (`CaptionPreset` of src/core/captions.ts): kept as the look of the default saved style, so an older app still finds it. */
+  captionStyle: CaptionPresetSchema.optional(),
+  /** Saved caption styles (S3 "My styles"), at most 24; built from `captionStyle` and the built-in ones when missing (`captionStylesOf`). */
+  captionStyles: z
+    .array(z.object({ id: z.string().min(1).max(40), name: z.string().min(1).max(60), style: CaptionPresetSchema }))
+    .max(MAX_CAPTION_STYLES)
     .optional(),
+  /** Id of the default saved style: used by Automatic and by new projects. */
+  captionStyleDefault: z.string().min(1).max(40).optional(),
+  /** The last caption look the person used, saved as a style or not (D2): new projects and the Text workspace start from it. */
+  captionStyleLast: CaptionPresetSchema.optional(),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };
@@ -362,6 +386,7 @@ export class UserSettings {
     if (next.googleClientId === "") delete next.googleClientId;
     if (next.googleAppId !== undefined) next.googleAppId = next.googleAppId.trim();
     if (next.googleAppId === "") delete next.googleAppId;
+    syncCaptionStyles(this.data, rest, next);
     await mkdir(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
@@ -389,5 +414,70 @@ export async function checkApiKey(key: string, model: string): Promise<void> {
     if (status === 401 || status === 403) throw new Error(t("settingsSrv.badKey"));
     if (status === 404) return; // valid key, model not visible to it
     throw new Error(t("settingsSrv.cantTestKey", { message: (e as Error).message }));
+  }
+}
+
+/** The message of each built-in style's name (`builtinCaptionStyles` ids). */
+const BUILTIN_NAMES = {
+  mine: "captionStyle.builtin_mine",
+  reels: "captionStyle.builtin_reels",
+  minimal: "captionStyle.builtin_minimal",
+  box: "captionStyle.builtin_box",
+} as const satisfies Record<string, MessageKey>;
+
+/**
+ * The name a saved style shows (W6, spec 9.2): a built-in style whose name is still
+ * its shipped name, in any of the app's languages, follows the app's language; once
+ * the person renames it, their name stays.
+ */
+export function captionStyleName(id: string, name: string): string {
+  const key = (BUILTIN_NAMES as Record<string, MessageKey>)[id];
+  if (!key) return name;
+  const n = name.trim();
+  return LOCALES.some((l) => tIn(l.id, key) === n) ? t(key) : name;
+}
+
+/**
+ * The saved caption styles and the default one. When the settings have none
+ * yet (older settings), they are built: the old single "my default"
+ * (`captionStyle`, with `captionFont`) becomes "My style" and the default,
+ * then the other built-in styles. Names in the app's language: a built-in
+ * style the person never renamed follows it (`captionStyleName`). Nothing is
+ * written: the list is stored the first time the person changes it.
+ */
+export function captionStylesOf(s: Pick<Settings, "captionStyles" | "captionStyleDefault" | "captionStyle" | "captionFont">): { styles: SavedCaptionStyle[]; defaultId: string } {
+  const styles: SavedCaptionStyle[] = s.captionStyles?.length
+    ? (s.captionStyles as SavedCaptionStyle[]).map((x) => ({ ...x, name: captionStyleName(x.id, x.name) }))
+    : builtinCaptionStyles({ myStyle: s.captionStyle as CaptionPreset | undefined, captionFont: s.captionFont }).map((x) => ({ id: x.id, name: x.name, style: x.style }));
+  const defaultId = styles.some((x) => x.id === s.captionStyleDefault) ? s.captionStyleDefault! : styles[0].id;
+  return { styles, defaultId };
+}
+
+/** The look a new project starts with: the last one used (D2), else the default style. */
+export function newProjectCaptionStyle(s: Pick<Settings, "captionStyles" | "captionStyleDefault" | "captionStyle" | "captionFont" | "captionStyleLast">): CaptionPreset | undefined {
+  if (s.captionStyleLast) return s.captionStyleLast as CaptionPreset;
+  if (!s.captionStyles?.length) return s.captionStyle as CaptionPreset | undefined;
+  const { styles, defaultId } = captionStylesOf(s);
+  return styles.find((x) => x.id === defaultId)?.style;
+}
+
+/**
+ * Keeps the old single "my default" (`captionStyle` and `captionFont`) the
+ * look of the default saved style, both ways: a new list or default writes
+ * it; an old-style save ("save as my default", or an older app) changes the
+ * default style's look.
+ */
+function syncCaptionStyles(before: Settings, patch: Partial<Settings>, next: Settings): void {
+  if (patch.captionStyles !== undefined || patch.captionStyleDefault !== undefined) {
+    const { styles, defaultId } = captionStylesOf(next);
+    next.captionStyles = styles.map((x) => ({ id: x.id, name: x.name, style: x.style as NonNullable<Settings["captionStyle"]> }));
+    next.captionStyleDefault = defaultId;
+    const def = styles.find((x) => x.id === defaultId)!.style;
+    next.captionStyle = def as NonNullable<Settings["captionStyle"]>;
+    if (typeof def.style.fontFamily === "string" && def.style.fontFamily) next.captionFont = def.style.fontFamily;
+  } else if (patch.captionStyle !== undefined && before.captionStyles?.length) {
+    const { defaultId } = captionStylesOf(before);
+    next.captionStyles = before.captionStyles.map((x) => (x.id === defaultId ? { ...x, style: patch.captionStyle! } : x));
+    next.captionStyleDefault = defaultId;
   }
 }

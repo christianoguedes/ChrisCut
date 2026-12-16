@@ -13,7 +13,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
-import { freshDir } from "./helpers.js";
+import { boxOf, freshDir } from "./helpers.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SHOTS = process.env.UI_SHOTS_DIR;
@@ -25,14 +25,7 @@ const errors: string[] = [];
 
 const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 const clip = async (id: string) => (await project()).clips.find((c) => c.id === id)!;
-async function box(selector: string) {
-  for (let i = 0; i < 50; i++) {
-    const b = await page.locator(selector).first().boundingBox({ timeout: 1000 }).catch(() => null);
-    if (b && b.width > 0) return b;
-    await page.waitForTimeout(50);
-  }
-  throw new Error(`no box for ${selector}`);
-}
+const box = (selector: string) => boxOf(page, selector);
 const center = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
 async function moveTo(from: { x: number; y: number }, to: { x: number; y: number }, steps = 10) {
   for (let i = 1; i <= steps; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
@@ -75,7 +68,7 @@ beforeAll(async () => {
   page.on("crash", () => errors.push("the page crashed"));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   original = await project();
   await page.waitForTimeout(500);
 });
@@ -368,7 +361,7 @@ describe("side panels", () => {
 
     // Remembered after a reload.
     await page.reload();
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     expect(await page.evaluate(() => [document.body.classList.contains("left-collapsed"), document.body.classList.contains("right-collapsed")])).toEqual([true, true]);
 
     await page.click("#leftCollapse");

@@ -17,7 +17,7 @@
  */
 import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span as TimeSpan } from "../core/ducking.js";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
-import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, propExpr, valueRange, volumeExpr } from "../core/animation.js";
+import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, valueRange, volumeExpr } from "../core/animation.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
@@ -101,6 +101,16 @@ export interface RenderPlan {
 
 const f = (n: number, d = 6) => Number(n.toFixed(d)).toString();
 
+/**
+ * Seconds a video input is opened before its clip's source time. At the clip's start the
+ * preview shows the frame under `in` (the browser's `currentTime`), which began up to one
+ * frame earlier; an exact `-ss in` would drop it and play one frame ahead (a piece cut by
+ * text often starts mid-frame). The frames are then placed by their own times (`videoTiming`).
+ */
+const SEEK_LEAD = 0.5;
+/** Frames are taken as starting this much earlier: an `in` rounded a hair past a frame's start still shows that frame. */
+const FRAME_SLACK = 1e-4;
+
 /** "#RRGGBB" → "0xRRGGBB" (ffmpeg color syntax). */
 const ffColor = (hex: string) => "0x" + hex.slice(1).toUpperCase();
 
@@ -134,6 +144,8 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   graph.push(`color=c=${ffColor(project.format.background)}:s=${W}x${H}:r=${f(fps)}:d=${f(D)},format=yuv420p,setsar=1[base]`);
   let last = "base";
 
+  /** Source seconds each input was opened before its clip's time (SEEK_LEAD, less at the file's start). */
+  const leads = new Map<number, number>();
   const addInput = (c: ResolvedClip, sp: Span, picture = false): number => {
     const file = (picture && c.source.kind === "image" && opts.cutoutImage?.(c.clip.id)) || opts.inputFor(c.asset.id, c.clip.id);
     if (c.source.kind === "image") {
@@ -141,7 +153,10 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     } else {
       // VP9 with alpha (HyperFrames): only libvpx keeps the transparency.
       // Speed: the input covers take × speed seconds of the file (setpts/atempo bring it back to `take`).
-      inputs.push(...(c.source.alpha ? ["-c:v", "libvpx-vp9"] : []), "-ss", f(c.srcIn + sp.skip * c.speed), "-t", f(sp.take * c.speed), "-i", file);
+      const from = c.srcIn + sp.skip * c.speed;
+      const ss = c.source.kind === "video" ? Math.max(0, from - SEEK_LEAD) : from;
+      inputs.push(...(c.source.alpha ? ["-c:v", "libvpx-vp9"] : []), "-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", file);
+      leads.set(inputs.filter((a) => a === "-i").length - 1, from - ss);
     }
     return inputs.filter((a) => a === "-i").length - 1;
   };
@@ -161,7 +176,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     if (c.visible && c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
       // Blurred copy filling the frame, just under the clip (its own input: a filter input is used once).
       const m = addInput(c, sp);
-      graph.push(`${backdropChain(c, m, tl, k, fps, sp, vi, files, !opts.proxyInputs)}[bd${vi}]`);
+      graph.push(`${backdropChain(c, m, leads.get(m) ?? 0, tl, k, fps, sp, vi, files, !opts.proxyInputs)}[bd${vi}]`);
       graph.push(`[${last}][bd${vi}]overlay=x=0:y=0:eof_action=pass[bv${vi}]`);
       last = `bv${vi}`;
     }
@@ -170,10 +185,13 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       let matte: Matte | undefined;
       if (cut) {
         // The mask is intra-only (FFV1): an exact seek to the same source time as the picture.
-        inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip * c.speed - cut.start)), "-t", f(sp.take * c.speed), "-i", cut.file);
-        matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height) };
+        // Opened early like the picture, its frames placed by their times the same way.
+        const from = Math.max(0, c.srcIn + sp.skip * c.speed - cut.start);
+        const ss = Math.max(0, from - SEEK_LEAD);
+        inputs.push("-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", cut.file);
+        matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height), lead: from - ss };
       }
-      const chain = buildVideoChain(c, n, tl, k, fps, sp, vi, files, !opts.proxyInputs, matte);
+      const chain = buildVideoChain(c, n, leads.get(n) ?? 0, tl, k, fps, sp, vi, files, !opts.proxyInputs, matte);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -240,8 +258,10 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       const ds = ducking(c.clip) ? duckSettings(c.clip.audio.duck) : undefined;
       const duck = ds ? duckExpr(duckSpans(speechTl, ds), tt, ds, c.start + sp.skip, c.start + sp.skip + sp.take) : "";
       const vol = clipVolumeFilter(c, tt, undefined, duck ? [duck] : []);
+      // The picture's input was opened early: its sound starts at the clip's own time.
+      const lead = an === n ? (leads.get(n) ?? 0) : 0;
       graph.push(
-        `[${an}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+        `[${an}:a]${lead > 0 ? `atrim=start=${f(lead)},` : ""}asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
           // Speed: atempo keeps the pitch; after it, t is timeline seconds again (volume, fades, ducking).
           (c.speed !== 1 ? `${atempoChain(c.speed)},` : "") +
           vol +
@@ -327,6 +347,24 @@ function ptsExpr(c: ResolvedClip): string {
   return c.speed !== 1 ? `(PTS-STARTPTS)/${f(c.speed)}` : "PTS-STARTPTS";
 }
 
+/**
+ * A video picture on the output's frame grid, as the preview shows it: output frame k (time k/fps
+ * after the clip's first rendered instant) is the source frame under that instant, the last one that
+ * started at or before it. The input was opened `lead` source seconds early (SEEK_LEAD), so every
+ * frame keeps its own time: setpts puts the clip's instant at 0 (divided by the speed), `fps` with
+ * round=up gives each slot the last frame not after it, from 0, and trim ends it on the clip's last slot.
+ */
+function videoTiming(c: ResolvedClip, lead: number, fps: number, take: number): string {
+  const shift = `PTS-${f(lead + FRAME_SLACK)}/TB`;
+  return [
+    `setpts=${c.speed !== 1 ? `(${shift})/${f(c.speed)}` : shift}`,
+    `fps=${f(fps)}:start_time=0:round=up`,
+    // In whole frames (an end in seconds is rounded to the frame and could drop the last one).
+    `trim=end_frame=${Math.max(1, Math.ceil(take * fps - 1e-3))}`,
+    "setpts=PTS-STARTPTS",
+  ].join(",");
+}
+
 /** atempo filters for a speed (each atempo takes 0.5 to 2). */
 function atempoChain(rate: number): string {
   const parts: string[] = [];
@@ -371,11 +409,14 @@ interface Matte {
   n: number;
   width: number;
   height: number;
+  /** Source seconds the mask was opened before the clip's time. */
+  lead: number;
 }
 
 function buildVideoChain(
   c: ResolvedClip,
   n: number,
+  lead: number,
   tl: ResolvedTimeline,
   k: number,
   fps: number,
@@ -386,14 +427,14 @@ function buildVideoChain(
   matte?: Matte,
 ): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
-  const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=${ptsExpr(c)}`];
-  if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
-  if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
+  const video = c.source.kind === "video";
+  const parts: string[] = [`[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
+  if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (matte) {
     // "Remove background": the mask, at the picture's size and frame rate, becomes its alpha.
     const head = parts.splice(0).join(",");
     parts.push(
-      `${head}[cm${vi}];[${matte.n}:v]setpts=${ptsExpr(c)},fps=${f(fps)},scale=${matte.width}:${matte.height}:flags=bilinear,format=gray[mm${vi}];` +
+      `${head}[cm${vi}];[${matte.n}:v]${videoTiming(c, matte.lead, fps, sp.take)},scale=${matte.width}:${matte.height}:flags=bilinear,format=gray[mm${vi}];` +
         `[cm${vi}]scale=${matte.width}:${matte.height}[cs${vi}];[cs${vi}][mm${vi}]alphamerge`,
     );
   }
@@ -441,7 +482,7 @@ function buildVideoChain(
   if (hasAnimatedGeometry(c.clip)) {
     const base = placeClip({ width: c.source.width, height: c.source.height }, frame, { ...c.clip.transform, scale: 1 });
     parts.push(...featherAt(croppedPlacement(base, crop).width));
-    parts.push(...animatedGeometry(c, frame, k, fps, sp, matrix, crop));
+    parts.push(...(animCrop ? null : coveringPan(c, frame, k, fps, sp, matrix, crop)) ?? animatedGeometry(c, frame, k, fps, sp, matrix, crop));
     x = 0;
     y = 0;
   } else {
@@ -517,6 +558,7 @@ function opacityFilters(c: ResolvedClip, sp: Span, fps: number, name: string, fi
 function backdropChain(
   c: ResolvedClip,
   n: number,
+  lead: number,
   tl: ResolvedTimeline,
   k: number,
   fps: number,
@@ -529,9 +571,9 @@ function backdropChain(
   const W = even(frame.width * k);
   const H = even(frame.height * k);
   const p = backdropPlacement({ width: c.source.width, height: c.source.height }, frame);
-  const parts: string[] = [`[${n}:v]${c.source.kind === "video" ? untaggedAsBt709(c.source.colorSpace) : ""}setpts=${ptsExpr(c)}`];
-  if (toneMap && c.source.kind === "video" && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
-  if (c.source.kind === "video") parts.push(`fps=${f(fps)}`);
+  const video = c.source.kind === "video";
+  const parts: string[] = [`[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
+  if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
   parts.push(
     `scale=${even(p.width * k)}:${even(p.height * k)}:flags=bilinear${matrix}`,
@@ -543,6 +585,69 @@ function backdropChain(
   parts.push("format=yuva420p", ...opacityFilters(c, sp, fps, `bd${vi}op`, files));
   if (sp.at > 0) parts.push(`setpts=PTS+${f(sp.at)}/TB`);
   return parts.join(",");
+}
+
+/**
+ * A picture that only moves (x/y keyframes; size and rotation fixed, no
+ * rotation) and covers the whole frame all the time: what auto reframe
+ * writes. Much cheaper than animatedGeometry, which works on a canvas up to
+ * 3× the frame: per frame, the part of the source under the frame (plus a
+ * margin for the scaler) is cut out at whole source pixels, scaled, and the
+ * frame cut from it at the right output pixel. Null when it does not apply.
+ */
+function coveringPan(c: ResolvedClip, frame: { width: number; height: number }, k: number, fps: number, sp: Span, matrix: string, crop: CropRect | null): string[] | null {
+  if (isAnimatedProp(c.clip, "scale") || isAnimatedProp(c.clip, "rotation")) return null;
+  const tr = { ...c.clip.transform };
+  for (const prop of ["scale", "rotation"] as const) {
+    const kf = c.clip.keyframes?.[prop];
+    if (kf?.length) tr[prop] = kf[0].v;
+  }
+  if (tr.rotation % 360 !== 0) return null;
+  // The placed picture (after the crop) with the clip's position at 0, 0: its size and where its centre sits from x, y.
+  const p = croppedPlacement(placeClip({ width: c.source.width, height: c.source.height }, frame, { ...tr, x: 0, y: 0 }), crop);
+  const [x0, x1] = valueRange(c.clip, "x", frame.width / 2);
+  const [y0, y1] = valueRange(c.clip, "y", frame.height / 2);
+  // It covers the frame at both ends of the moves, so in between too (no ease overshoots).
+  const tol = 0.25;
+  if (x1 + p.cx - p.width / 2 > tol || x0 + p.cx + p.width / 2 < frame.width - tol) return null;
+  if (y1 + p.cy - p.height / 2 > tol || y0 + p.cy + p.height / 2 < frame.height - tol) return null;
+
+  const OW = even(frame.width * k);
+  const OH = even(frame.height * k);
+  // The source (after the crop) at a known size: a no-op unless the crop rounded it or the pixels are not square.
+  const SW = Math.max(2, Math.round(c.source.width * (crop ? 1 - crop.left - crop.right : 1)));
+  const SH = Math.max(2, Math.round(c.source.height * (crop ? 1 - crop.top - crop.bottom : 1)));
+  // Output px per source px.
+  const sx = (p.width * k) / SW;
+  const sy = (p.height * k) / SH;
+  // Source px kept around the frame, so the scaler's kernel never reaches the cut edge.
+  const mx = 2 * Math.ceil(2 / Math.min(1, sx)) + 2;
+  const my = 2 * Math.ceil(2 / Math.min(1, sy)) + 2;
+  const evenUp = (v: number) => 2 * Math.ceil(v / 2);
+  const WW = Math.min(SW, evenUp(OW / sx + 2 * mx + 2));
+  const WH = Math.min(SH, evenUp(OH / sy + 2 * my + 2));
+  const SWW = Math.max(OW, Math.round(WW * sx));
+  const SWH = Math.max(OH, Math.round(WH * sy));
+  const ax = SWW / WW;
+  const ay = SWH / WH;
+
+  // Local time (s from clip.start) of the frame: `n` counts the chain's frames from 0.
+  const T = `(n/${f(fps)}+${f(c.start + sp.skip - c.clip.start)})`;
+  // Source px from the picture's left (top) edge to the frame's left (top) edge.
+  const srcX = `((${f(p.width / 2 - p.cx)}-(${propExpr(c.clip, "x", T, frame.width / 2)}))*${f(k / sx, 9)})`;
+  const srcY = `((${f(p.height / 2 - p.cy)}-(${propExpr(c.clip, "y", T, frame.height / 2)}))*${f(k / sy, 9)})`;
+  // The window's corner, on even source px (chroma), and the frame's corner inside the scaled window.
+  const win = (src: string, m: number, max: number) => `clip(2*floor((${src}-${m})/2),0,${max})`;
+  const inner = (src: string, m: number, max: number, a: number, room: number) =>
+    `st(0,${src});clip(round((ld(0)-${win("ld(0)", m, max)})*${f(a, 9)}),0,${room})`;
+  return [
+    `scale=${SW}:${SH}:flags=lanczos`,
+    `crop=w=${WW}:h=${WH}:x='${win(srcX, mx, SW - WW)}':y='${win(srcY, my, SH - WH)}':exact=1`,
+    `scale=${SWW}:${SWH}:flags=lanczos${matrix}`,
+    `crop=w=${OW}:h=${OH}:x='${inner(srcX, mx, SW - WW, ax, SWW - OW)}':y='${inner(srcY, my, SH - WH, ay, SWH - OH)}':exact=1`,
+    "setsar=1",
+    "format=yuva420p",
+  ];
 }
 
 /**
@@ -565,8 +670,8 @@ function animatedGeometry(c: ResolvedClip, frame: { width: number; height: numbe
   const bu = 2 / (CW - 4);
   const bv = 2 / (CH - 4);
 
-  // Local time (s from clip.start) of the frame being drawn: `in` counts frames from 0.
-  const T = `(in/${f(fps)}+${f(c.start + sp.skip - c.clip.start)})`;
+  // Local time (s from clip.start) of the frame being drawn: perspective's `in` counts frames from 1.
+  const T = `((in-1)/${f(fps)}+${f(c.start + sp.skip - c.clip.start)})`;
   const S = propExpr(c.clip, "scale", T, 1);
   const R = `(${propExpr(c.clip, "rotation", T, 0)})*PI/180`;
   const CX = propExpr(c.clip, "x", T, frame.width / 2);

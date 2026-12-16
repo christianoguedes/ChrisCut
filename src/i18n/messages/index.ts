@@ -29,6 +29,7 @@ import elevenMsgs from "./eleven.js";
 import voiceMsgs from "./voice.js";
 import whisperMsgs from "./whisper.js";
 import cutoutMsgs from "./cutout.js";
+import reframeMsgs from "./reframe.js";
 import scriptMsgs from "./script.js";
 import transcribeSrvMsgs from "./transcribeSrv.js";
 import claudeCodeMsgs from "./claudeCode.js";
@@ -63,6 +64,15 @@ import aboutMsgs from "./about.js";
 import mainMsgs from "./main.js";
 import apiMsgs from "./api.js";
 import chatMsgs from "./chat.js";
+import textShellMsgs from "./textShell.js";
+import textTimelineMsgs from "./textTimeline.js";
+import scriptViewMsgs from "./scriptView.js";
+import aiBusyMsgs from "./aiBusy.js";
+import textStartMsgs from "./textStart.js";
+import textCutsMsgs from "./textCuts.js";
+import textCaptionsMsgs from "./textCaptions.js";
+import textMoreMsgs from "./textMore.js";
+import textAiMsgs from "./textAi.js";
 
 export const MESSAGES = {
   ...commonMsgs,
@@ -95,6 +105,7 @@ export const MESSAGES = {
   ...voiceMsgs,
   ...whisperMsgs,
   ...cutoutMsgs,
+  ...reframeMsgs,
   ...scriptMsgs,
   ...transcribeSrvMsgs,
   ...claudeCodeMsgs,
@@ -129,6 +140,15 @@ export const MESSAGES = {
   ...mainMsgs,
   ...apiMsgs,
   ...chatMsgs,
+  ...textShellMsgs,
+  ...textTimelineMsgs,
+  ...scriptViewMsgs,
+  ...aiBusyMsgs,
+  ...textStartMsgs,
+  ...textCutsMsgs,
+  ...textCaptionsMsgs,
+  ...textMoreMsgs,
+  ...textAiMsgs,
 };
 
 export type MessageKey = keyof typeof MESSAGES;

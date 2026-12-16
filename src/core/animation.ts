@@ -100,17 +100,30 @@ function easeExpr(e: Ease, u: string): string {
 /**
  * ffmpeg expression for a keyframed value, with `T` the expression of the
  * local time (e.g. "(in/30+0.5)"). Use inside single quotes in a filter graph.
+ *
+ * The pieces (before the first key, each segment, after the last key) are
+ * picked by a balanced tree of `if(lt(T,t),…,…)`: ffmpeg's parser refuses
+ * expressions nested about 100 deep, so a chain would stop at ~96 keyframes
+ * (auto reframe writes hundreds); the tree's depth grows with log2(keys).
  */
 export function keyframeExpr(kfs: readonly Keyframe[], T: string): string {
-  let expr = n(kfs[kfs.length - 1].v);
-  for (let i = kfs.length - 2; i >= 0; i--) {
+  // pieces[0] before kfs[0].t, pieces[i] from kfs[i-1].t to kfs[i].t, the last one after the last key;
+  // kfs[i].t is the boundary between pieces[i] and pieces[i + 1].
+  const pieces: string[] = [n(kfs[0].v)];
+  for (let i = 0; i < kfs.length - 1; i++) {
     const a = kfs[i];
     const b = kfs[i + 1];
     const u = `(${T}-${n(a.t)})/${n(b.t - a.t)}`;
-    const seg = a.v === b.v ? n(a.v) : `${n(a.v)}+${n(b.v - a.v)}*${easeExpr(a.ease, u)}`;
-    expr = `if(lt(${T},${n(b.t)}),${seg},${expr})`;
+    pieces.push(a.v === b.v || a.ease === "hold" ? n(a.v) : `${n(a.v)}+${n(b.v - a.v)}*${easeExpr(a.ease, u)}`);
   }
-  return `if(lt(${T},${n(kfs[0].t)}),${n(kfs[0].v)},${expr})`;
+  pieces.push(n(kfs[kfs.length - 1].v));
+  // Times never decrease, so "the first piece whose end is after T" is a binary search.
+  const build = (lo: number, hi: number): string => {
+    if (lo === hi) return pieces[lo];
+    const mid = (lo + hi) >> 1;
+    return `if(lt(${T},${n(kfs[mid].t)}),${build(lo, mid)},${build(mid + 1, hi)})`;
+  };
+  return build(0, pieces.length - 1);
 }
 
 /** ffmpeg expression for a property: keyframes or the static value. */

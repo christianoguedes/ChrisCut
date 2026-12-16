@@ -23,7 +23,7 @@ import { startDriveServer } from "../server/google-drive.js";
 import { startSetupServer } from "../server/setup-server.js";
 import { netFetch } from "../server/net.js";
 import { followLocaleSetting } from "../server/locale.js";
-import { defaultSettingsDir, fileSecretStore, UserSettings, type SecretStore } from "../server/settings.js";
+import { defaultSettingsDir, fileSecretStore, newProjectCaptionStyle, UserSettings, type SecretStore } from "../server/settings.js";
 import { getLocale, onLocaleChange, t } from "../i18n/index.js";
 import { MESSAGES, type MessageKey } from "../i18n/messages/index.js";
 
@@ -341,7 +341,7 @@ async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?
   if (!name) return { error: t("start.npNeedName") };
   if (!parent || !path.isAbsolute(parent)) return { error: t("start.npNeedFolder") };
   try {
-    const r = await createProjectFolder(parent, name, aspect, { captionFont: settings.value.captionFont, captionStyle: settings.value.captionStyle, size });
+    const r = await createProjectFolder(parent, name, aspect, { captionFont: settings.value.captionFont, captionStyle: newProjectCaptionStyle(settings.value), size });
     if ("existing" in r) return { existing: r.existing, error: t("start.npExists", { name }) };
     state.projectsDir = parent;
     await saveState();

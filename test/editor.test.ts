@@ -11,7 +11,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { frameSize, type Project } from "../src/schema/project.js";
-import { freshDir } from "./helpers.js";
+import { boxOf, freshDir } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -31,14 +31,7 @@ async function saved(): Promise<Project> {
   return JSON.parse(await readFile(file, "utf8"));
 }
 /** Bounding box of the first match; retries because the timeline may re-render (save echo) between frames. */
-async function box(selector: string) {
-  for (let i = 0; i < 50; i++) {
-    const b = await page.locator(selector).first().boundingBox({ timeout: 1000 }).catch(() => null);
-    if (b && b.width > 0) return b;
-    await page.waitForTimeout(50);
-  }
-  throw new Error(`no box for ${selector}`);
-}
+const box = (selector: string) => boxOf(page, selector);
 /** A point on clip c3 that is not covered by t1 (same track, 1.5–2.5 s, drawn above). */
 const grab = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width * 0.15, y: b.y + b.height / 2 });
 let original: Project;
@@ -76,7 +69,7 @@ beforeAll(async () => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("dialog", (d) => void d.accept());
   await page.goto(srv.url);
-  await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+  await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   original = await project();
   await page.waitForTimeout(500); // let panels settle (fonts, library) before measuring boxes
 });

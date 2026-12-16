@@ -1,0 +1,79 @@
+/* Text mode: the compact timeline (docs/TEXT-JOURNEY.md, 3.9). Package P6. */
+
+.tt {
+  /* The six kinds of cut (3.8). */
+  --k-pausa: #6ea8ff;
+  --k-hesitacao: #f0a23a;
+  --k-som: #5fd0a0;
+  --k-repeticao: #c58af9;
+  --k-erro: #f08a82;
+  --k-fora: #e8c84a;
+  --tt-label: 72px; /* the prototype's 62 px clip "suggestions" in English and Spanish */
+  --tt-gap: 8px;
+  display: flex; flex-direction: column; padding: 10px 16px 12px; background: var(--panel); user-select: none;
+}
+
+/* Controls row: play and all tracks (icon only, together), then the time. */
+.tt-ctrl { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.tt-ctrl .tt-btn { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 36px; padding: 0; border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); }
+.tt-ctrl .tt-btn .ico { width: 16px; height: 16px; }
+.tt-ctrl .tt-btn:hover { background: var(--panel-3); }
+.tt-ctrl .tt-btn.on { border-color: var(--accent); color: var(--accent); }
+.tt-ctrl .tt-btn:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+.tt-time { margin-left: 4px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+
+/* Rows: a label column, then the lane; everything placed in % of the duration. */
+.tt-rows { position: relative; display: flex; flex-direction: column; gap: 5px; padding-top: 10px; cursor: pointer; }
+.tt-rows[hidden] { display: none; }
+.tt-rows.dragging { cursor: ew-resize; }
+.tt-row { display: flex; align-items: center; gap: var(--tt-gap); }
+.tt-label { width: var(--tt-label); flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tt-lane { position: relative; flex: 1; min-width: 0; height: 22px; overflow: hidden; }
+.tt-row-suggestions .tt-lane { height: 10px; }
+.tt-row-speech .tt-lane { height: 26px; }
+
+/* Blocks: sentences, files, captions. */
+.tt-blk {
+  position: absolute; top: 0; height: 22px; box-sizing: border-box; padding: 0 5px; border-radius: 3px; border-right: 2px solid var(--panel);
+  font-size: 11px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: clip; color: var(--text); background: var(--panel-3);
+}
+.tt-sent.pend {
+  background: repeating-linear-gradient(135deg, var(--panel-3) 0 4px, var(--panel-2) 4px 8px);
+  outline: 1.5px solid var(--k-fora); outline-offset: -1.5px; color: var(--muted); text-decoration: line-through;
+}
+.tt-clip { background: var(--video); color: #fff; }
+.tt-clip.fresh { background: none; border: 1px dashed var(--muted); color: var(--text); line-height: 20px; }
+.tt-cap { background: var(--sub); color: #1b1205; font-weight: 600; }
+
+/* A cut already made: an orange tick between two blocks. */
+.tt-made { position: absolute; top: 0; width: 4px; height: 22px; margin-left: -2px; border-radius: 2px; background: var(--accent); z-index: 1; }
+
+/* A pending cut: a tick in its kind's colour. */
+.tt-tick { position: absolute; top: 0; width: 4px; height: 8px; margin-left: -2px; border-radius: 2px; background: var(--k-fora); }
+.tt-tick.off { opacity: .45; }
+.k-pausa { --k: var(--k-pausa); }
+.k-hesitacao { --k: var(--k-hesitacao); }
+.k-som { --k: var(--k-som); }
+.k-repeticao { --k: var(--k-repeticao); }
+.k-erro { --k: var(--k-erro); }
+.k-fora { --k: var(--k-fora); }
+.tt-tick[class*="k-"] { background: var(--k); }
+.tt-sent.pend[class*="k-"] { outline-color: var(--k); }
+
+/* The speech: the waveform, green. */
+.tt-wave { position: absolute; top: 0; height: 26px; }
+.tt-wave .tl-wave { width: 100%; height: 26px; }
+.tt-wave .tl-wave path { fill: var(--audio); }
+
+/* Overlays over the lanes (not the labels): selection, scan dimming, playhead. */
+.tt-over { position: absolute; top: 0; bottom: 0; left: calc(var(--tt-label) + var(--tt-gap)); right: 0; pointer-events: none; }
+.tt-over [hidden] { display: none; }
+.tt-sel { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: color-mix(in srgb, var(--video) 40%, transparent); }
+.tt-scan { position: absolute; top: 10px; bottom: 0; right: 0; background: rgba(0, 0, 0, .5); }
+.tt-scan-line { position: absolute; top: 10px; bottom: 0; width: 2px; margin-left: -1px; background: var(--muted); }
+.tt-head { position: absolute; top: 4px; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); z-index: 2; }
+.tt-knob { position: absolute; top: -6px; left: -5px; width: 12px; height: 12px; border-radius: 3px 3px 6px 6px; background: var(--accent); }
+
+/* "All tracks": the shell shows the full timeline under the controls row and hides the rows. */
+.tt-rows[hidden] { display: none; }
+.tt.rows-off { padding-bottom: 8px; }

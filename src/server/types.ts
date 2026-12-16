@@ -2,6 +2,8 @@
 import type { CompositionSound } from "../core/composition-audio.js";
 import type { VariableDecl } from "../core/hf-variables.js";
 import type { Project } from "../schema/project.js";
+import type { TextScreenId } from "../core/text-journey.js";
+import type { CutSuggestion } from "../core/transcript.js";
 
 export interface MediaSummary {
   kind: "video" | "image" | "audio";
@@ -63,6 +65,8 @@ export interface ProjectSnapshot {
   speechPending?: string[];
   /** "Remove background": state of each clip with `cutout` (clip id → state). */
   cutout?: Record<string, CutoutStatus>;
+  /** Auto reframe: state of each clip being analysed, analysed (with `reframe`) or whose analysis failed (clip id → state). */
+  reframe?: Record<string, ReframeStatus>;
   /**
    * The custom caption animation in use (subtitles.style.animation "custom"):
    * its code, checked by the server (the preview runs it only inside the
@@ -76,6 +80,15 @@ export interface ProjectSnapshot {
  * mask as alpha, starting at `start` seconds of the source) instead of the
  * proxy; while `working` or after an `error` the clip shows its whole picture.
  */
+/**
+ * A clip's auto reframe: `working` while its analysis runs; `ready` when the
+ * clip has `reframe` and its analysed track is cached (`track`: the URL of the
+ * `ReframeTrack` JSON, from which the interface works the keyframes out again
+ * when the smoothness or framing change); `error` until it is retried or
+ * cleared.
+ */
+export type ReframeStatus = { state: "ready"; track: string } | { state: "working"; progress: number } | { state: "error"; error: string };
+
 export type CutoutStatus = { state: "ready"; url: string; start: number } | { state: "working"; progress: number } | { state: "error"; error: string };
 
 /**
@@ -90,7 +103,7 @@ export type VoiceStatus =
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;
@@ -258,6 +271,8 @@ export interface ChatContext {
   sequence?: ChatSequenceContext;
   /** The screen the assistant is docked in: "text" = the Text screen (transcript, script and captions); absent = the timeline. */
   screen?: ChatScreen;
+  /** In Text mode: which screen of the Text workspace the person is on (docs/TEXT-JOURNEY.md, 6.6). */
+  textScreen?: TextScreenId;
 }
 
 /** Where the assistant panel is: the timeline (its usual column) or the Text screen. */
@@ -325,11 +340,28 @@ export type ServerEvent =
   | { type: "memory" }
   /** Google Drive connection changed (GET /api/drive/status to read it). */
   | { type: "drive" }
-  /** A transcript or its analysis was created/changed (GET /api/transcripts/:assetId to read it). */
-  | { type: "transcript"; assetId: string }
+  /**
+   * A transcript or its analysis was created/changed (GET /api/transcripts/:assetId to read it).
+   * `partial`: while the AI pass runs, the cuts found so far after each chunk (nothing is cached yet).
+   */
+  | { type: "transcript"; assetId: string; partial?: TranscriptPartial }
+  /** Progress of a job of the Text workspace's AI routes (src/server/text-ai.ts). */
+  | { type: "text-ai"; job: string; kind: TextAiKind; progress: number; state: TextAiState; error?: string }
   | { type: "error"; message: string }
   /** The project file on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
   | { type: "file-error"; message: string | null; code?: string };
+
+/** The cuts the AI pass found so far, sent after each chunk (docs/TEXT-JOURNEY.md, 6.2). */
+export interface TranscriptPartial {
+  assetId: string;
+  chunksDone: number;
+  chunksTotal: number;
+  cuts: CutSuggestion[];
+}
+
+/** The AI jobs of the Text workspace (POST /api/text-ai/<kind>, docs/TEXT-JOURNEY.md, 6.4). */
+export type TextAiKind = "passages" | "summary" | "keywords" | "highlights" | "translate";
+export type TextAiState = "running" | "done" | "error" | "canceled";
 
 /** User settings as the UI sees them (GET /api/settings). The key itself is never sent. */
 /**
@@ -417,13 +449,23 @@ export interface SettingsView {
     style: Record<string, string | number | boolean | null>;
     /** A custom caption animation, with its code (see CaptionPreset in src/core/captions.ts). */
     custom?: { name: string; code: string; colors?: Record<string, { label: string; value: string }>; letters?: boolean };
+    /** Position and width in the frame the look was saved in (saved styles and the last look). */
+    place?: { w: number; h: number; x?: number; y?: number; maxWidth?: number; align?: "left" | "center" | "right" };
   };
+  /** Saved caption styles (a `CaptionPreset` each, at most 24; docs/TEXT-JOURNEY.md, 6.3). */
+  captionStyles?: { id: string; name: string; style: NonNullable<SettingsView["captionStyle"]> }[];
+  /** Id of the default saved style (used by Automatic and by new projects). */
+  captionStyleDefault?: string;
+  /** The last caption look the person used, saved as a style or not (docs/TEXT-JOURNEY.md, 9.1 D2). */
+  captionStyleLast?: NonNullable<SettingsView["captionStyle"]>;
   /** ElevenLabs keys for transcription, in the order they are tried. */
   elevenLabsKeys: ElevenLabsKeySummary[];
   /** ELEVENLABS_API_KEY is set on this computer (offered in the setup). */
   elevenLabsEnv: boolean;
   /** Transcription engine used when the person does not choose one. */
   transcribeEngine: TranscribeEngine;
+  /** First-run setup choice: download the auto reframe model when the setup is finished (default true). */
+  downloadReframeModel: boolean;
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */
@@ -446,15 +488,13 @@ export interface TranscribeEngines {
   localBinary: boolean;
 }
 
-/** GET /api/settings/whisper: the local transcription model (downloaded on demand). */
-export interface WhisperModelStatus {
-  /** e.g. "large-v3-turbo-q5_0". */
+/** A model downloaded on demand into the settings folder (src/server/model-download.ts). */
+export interface ModelDownloadStatus {
+  /** e.g. "large-v3-turbo-q5_0", "yolox_s". */
   model: string;
   installed: boolean;
   /** Bytes: of the downloaded file, else the expected size. */
   size: number;
-  /** whisper-cli was found (it ships with the app). */
-  binary: boolean;
   /** A download is running. */
   downloading?: { received: number; total: number };
   /** Bytes of an interrupted download that the next one resumes from. */
@@ -462,6 +502,15 @@ export interface WhisperModelStatus {
   /** Why the last download failed. */
   error?: string;
 }
+
+/** GET /api/settings/whisper: the local transcription model (downloaded on demand). */
+export interface WhisperModelStatus extends ModelDownloadStatus {
+  /** whisper-cli was found (it ships with the app). */
+  binary: boolean;
+}
+
+/** GET /api/settings/reframe-model: the auto reframe's person detector (YOLOX-s, downloaded on demand). */
+export type ReframeModelStatus = ModelDownloadStatus;
 
 /** GET /api/about: "Sobre o ChrisCut". */
 export interface AboutView {

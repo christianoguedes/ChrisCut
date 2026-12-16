@@ -28,7 +28,11 @@ const FAKE_WHISPER = path.join(path.dirname(fileURLToPath(import.meta.url)), "fa
 const MODEL = randomBytes(256 * 1024);
 const SHA1 = createHash("sha1").update(MODEL).digest("hex");
 
-/** A fake model server: Range requests, and slow on /slow so a download can be paused. */
+/**
+ * A fake model server: Range requests, and slow on /slow so a download can be paused: there the
+ * first request (no Range) stops halfway and waits to be paused, so the pause always comes in
+ * time however busy the machine; the resume (with a Range) goes to the end.
+ */
 const ranges: (string | undefined)[] = [];
 let modelSrv: http.Server;
 let modelUrl = "";
@@ -53,6 +57,7 @@ function startModelServer(): Promise<void> {
     const tick = () => {
       if (res.destroyed) return;
       if (at >= body.length) return void res.end();
+      if (slow && !m && at >= MODEL.length / 2) return void setTimeout(tick, 25);
       res.write(body.subarray(at, at + chunk));
       at += chunk;
       setTimeout(tick, slow ? 25 : 15);

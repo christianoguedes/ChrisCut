@@ -144,16 +144,18 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   // or "duration": 6.5      // instead of "out"; required for images
   "speed": 0.5,              // optional, not for images: 0.5 = slow motion, 2 = twice as fast (0.1 to 10, default 1)
   "transform": { ... },
+  "autoZoom": 1.08,          // optional, > 1: the zoom "Hide the cuts" multiplied into transform.scale (a marker only)
   "chromaKey": { ... },      // optional
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
   "cutout": {},              // optional: remove the background around the person (AI mask; video and image clips)
+  "reframe": { "smoothness": 0.5, "framing": "medium" }, // optional: auto reframe settings (video clips; the keyframes are what plays)
   "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity and volume
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // optional
   "audio": { "volume": 1, "muted": false, "fadeIn": 0.5, "fadeOut": 1 },  // sound fades: optional
   "role": "tarja",           // optional: a name lower third (animated subtitles move up while it shows)
-  "transcript": "tr1",       // optional: the transcript insert the clip came from (every piece of the same cut video has the same id)
+  "transcript": "tr1",       // optional: the transcript insert the clip came from (every piece of the same cut video has the same id), or a mark that its file's first or last words were deleted by text
   "variables": { "name": "João Lima" } // optional, animations only: the values of the animation's variables on this clip
 }
 ```
@@ -163,7 +165,8 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 - Without `out` or `duration`, a video runs to the end of the file.
 - Several clips can use the same asset, e.g. several cuts of the same raw video.
 - Asking for more time than the file has gives a warning, and the clip is shortened.
-- `transcript`: marks the pieces of one transcribed insert (every piece of the same cut video has the same id). "Edit transcript" (right click on a clip) opens the Text screen at the clip's words; edits there are live cuts on the timeline.
+- `autoZoom`: set by "Hide the cuts" on the Text screen. The zoom factor (greater than 1) it already multiplied into `transform.scale`, so it can be taken out again (divide `scale` by it and delete the field). Only a marker: the render and the preview ignore it and draw `transform.scale` as it is. Setting the clip's zoom by hand (a new `transform.scale`, or scale keyframes) removes it: that zoom is the person's and stays when the jumps' zoom is taken away.
+- `transcript`: marks the pieces of one transcribed insert (every piece of the same cut video has the same id). "Edit transcript" (right click on a clip) opens the Text screen at the clip's words; edits there are live cuts on the timeline. In the Text screen, a file with a marked clip shows its whole opening and tail (the words no clip plays) struck through, ready to restore; a file without one shows only what its clips play and the gaps between them. Deleting by text the first or last words of a file whose clips played all of its words also sets the id (a new `tr<N>` on one of its clips), so the deleted words stay struck; a clip that plays only part of its file (placed from the library) is not marked, and its deleted edge words leave the text like a trim on the timeline.
 - `variables`: only on animation clips. The values, by id, of the variables the animation declares (see "Animation variables" above<!-- engine:remotion -->; in Remotion, the composition's props<!-- /engine:remotion -->); string, number or true/false. A missing id uses the animation's default. This is how two clips of the same lower third show different names.
 
 ### `audio`: the clip's sound
@@ -265,6 +268,20 @@ Fills the whole frame behind the clip with the same picture, scaled to cover the
 
 Removes the background around the people in a video clip, without a green screen: a small AI model (MODNet, Apache-2.0, shipped with the app) runs on the computer, offline, and finds the person in every frame; everything else becomes transparent, so the tracks below (or the clip's own `backdrop`, which still shows the whole picture, blurred: a portrait look) show through. Works best with one or a few people in front of the camera. The mask is made once per clip range, in the background, and cached in `.chris-cache/cutout/` (`<file>_<startMs>_<endMs>.mkv`, the mask at the model's size, and `.webm`, the picture with transparency the preview plays); until it is ready the preview plays the clip as it is, and an export waits for it. Trimming inside the range reuses it. The original file is not changed. Photos (image clips) work too: the model runs once on the photo (short side 512) and the result is a PNG at the photo's own size and bit depth (16-bit stays 16-bit), its pixels untouched, with the mask scaled up smoothly as its alpha channel (`.chris-cache/cutout/<tag>.png`); the preview and the export show it, and the inspector offers it as a download ("Save PNG without background"). Not for audio or animations. Works with position, zoom, rotation, crop, keyframes and dissolves.
 
+### `reframe`
+
+```json
+"reframe": { "target": { "t": 12.4, "box": [0.41, 0.18, 0.55, 0.97] }, "smoothness": 0.5, "framing": "medium" }
+```
+
+"Auto reframe": the camera follows a person, e.g. a horizontal video in a vertical edit. A small AI model (YOLOX-s, Apache-2.0, downloaded on demand in Settings, ~36 MB) finds the people in the clip's frames on the computer, offline; a tracker follows the chosen one, and the result is written as **ordinary keyframes on the clip**: `transform.fit` becomes `"cover"`, `transform.scale` the framing's zoom (`wide` 1, `medium` 1.3, `tight` 1.75; more if the clip's `crop` would not cover the frame), and `keyframes.x` (plus `keyframes.y` when the zoom leaves room to move vertically) the camera path, replacing earlier `x`, `y` and `scale` keyframes; `transform.x`/`y` hold the first value. The path is smoothed within each shot, never across a shot cut (the camera jumps exactly at the cut: a `"hold"` key on the last frame before it and a key at it), stays inside the source and its crop, and a nearly still shot gets a fixed camera. The keyframes are what plays: `reframe` only records what made them, nothing runs again by itself because of it (the editor recomputes the keyframes from the cached analysis, `.chris-cache/reframe/`, when smoothness or framing change). Video clips only.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `target` | — | The person followed: `box` `[x1, y1, x2, y2]` in fractions (0–1) of the source frame, at source time `t` (s). When that person is lost (hidden, out of frame) a person reappearing nearby within ~1.5 s is taken as them; otherwise, and after a shot cut, the most prominent person. Absent: the most prominent person of each shot. |
+| `smoothness` | `0.5` | 0 (responsive) to 1 (smooth): how slowly the camera follows. |
+| `framing` | `"medium"` | `"tight"`, `"medium"` or `"wide"`: how close the person is framed. |
+
 ### `chromaKey`
 
 ```json
@@ -290,6 +307,7 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
 {
   "source": "media/subtitles.srt", // informative; import with `chriscut srt`
   "hidden": false,
+  "language": "pt-BR", // optional: the captions were translated into this language (unset: the language spoken)
   "style": {
     "fontFamily": "Inter", "fontSize": 64, "bold": true, "italic": false,
     "color": "#FFFFFF", "outlineColor": "#000000", "outlineWidth": 4,
@@ -304,11 +322,12 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
     "boxColor": "#FC831E",       // box color (Box on word)
     "dimOpacity": 0.45,          // opacity of words not spoken yet (Bold on speech, Karaoke)
     "emphasisScale": 1.3,        // size of the spoken word (Word in focus; 1 to 2.5)
-    "wordsPerGroup": 5,          // most words on one line
+    "wordsPerGroup": 5,          // most words on one line (1 to 12; unset: 5). 12 = "Automatic": as many as fit maxWidth (new projects and "My style")
     "lines": "one",              // animated: "one" line, "two" lines or only the spoken "word"
     "letterSpacing": 1.5,        // optional: space between letters in px (unset: -0.5 animated, 0 static)
     "uppercase": false,          // capital letters on screen (the text stays as typed)
     "shadow": true,              // optional: drop shadow, not drawn with a box (unset: on animated, off static)
+    "shadowColor": "#000000",    // optional: color of the drop shadow (unset: black)
     "custom": {                  // optional: a caption animation made by the AI assistant (animation "custom")
       "name": "Neon",
       "path": "animations/captions/neon.js",
@@ -344,6 +363,7 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
 
 Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the characters that fit follow `fontSize` and `letterSpacing`, so a bigger size re-splits them) and never end on an article or a preposition. `lines` changes that: `"two"` allows two lines (twice the words), `"word"` shows only the word being said. The line mode is exact on screen: a phrase that would take more lines than that with the real font (or a word wider than `maxWidth`) is scaled down to fit, the same in the editor and in the render. A line break in `text` starts a new phrase. When the text of a subtitle with `words` is edited, the words of the new text take the timing of the words they match (the same count: one to one; new words share the time of the words they replace), so the animation follows the edit without a new transcription. While a clip with `"role": "tarja"` is on screen, the phrases move up 13.5% of the height so they do not cover the lower third. The editor, the drafts and the frames (`snapshot`) show the same animation; in the final render it is made with HyperFrames (a transparent WebM on top of everything, kept in `.chris-cache/legendas/`).
 - `words` (optional): the timing of each word, in timeline time.
+- `language` (optional, on `subtitles`): the captions are a **translation** into this language (BCP 47: `"pt-BR"`, `"en"`, `"es"`…), made by the Text screen's **Translate** (Captions tab). Each caption keeps its times and its clip; its `words` are the translated words, timed over the time the original words were said (by their length), so the animations that follow the spoken word keep working. Key-word captions (`lines: "word"`) keep one word entry: the translated word or short expression, at the time the original word is said. While it is set, correcting a word of the transcript no longer changes the captions (they are not the transcript's words); captions made again from the text for every clip are in the language spoken, and the field goes away. Unset: the captions are in the language spoken.
 - `clip` (optional): the clip the subtitle is **linked** to (the Transcription screen links each subtitle to the piece of video the speech came from). Moving, splitting or deleting the clip does the same to its subtitles, and dragging a linked subtitle moves the clip. "Unlink" (right click) removes `clip`: then each moves on its own and the animation can drift from the speech.
 - The **default style** (the "Default style" button in the inspector) is: Work Sans ExtraBold (ships with the editor), white text with a night-gray outline `#0D2428`, orange highlight `#FC831E`, base at 65% of the height (y 1248 of 1920) in vertical.
 
@@ -406,7 +426,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase` and `shadow`. |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `subtitles.language` (captions translated by the Text screen). |
 
 ## Full example
 

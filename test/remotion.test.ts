@@ -58,7 +58,7 @@ import { RemotionKit } from "../src/server/remotion-kit.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ProjectSnapshot } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
-import { freshDir, near, pixelAt } from "./helpers.js";
+import { freshDir, near, openSequence, pixelAt } from "./helpers.js";
 
 const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "remotion-tarja");
 /** The box of the fixture: #e85d04. */
@@ -481,7 +481,7 @@ describe("a Remotion clip in the editor", () => {
     // The code beside the preview (these tests use it with the timeline); the floating window has its own test.
     await page.addInitScript(() => (localStorage.setItem("chrisCut.chatOpen", "0"), localStorage.getItem("chrisCut.codeFloating") ?? localStorage.setItem("chrisCut.codeFloating", "0")));
     await page.goto(srv.url);
-    await page.waitForFunction(() => window.chrisCut?.state().clips > 0);
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   }, 120_000);
 
   afterAll(async () => {
@@ -621,17 +621,7 @@ describe("a Remotion clip in the editor", () => {
     expect(files.files.map((f) => f.path)).toEqual(expect.arrayContaining(["src/index.ts", "src/Tarja.tsx", "src/Root.tsx", "remotion.chris.json"]));
 
     await page.evaluate(() => window.chrisCut.seek(0));
-    const b = await page.locator(`[data-clip="${clipId}"]`).boundingBox();
-    for (let i = 0; i < 3; i++) {
-      await page.mouse.dblclick(b!.x + 12, b!.y + b!.height / 2);
-      const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
-        () => true,
-        () => false,
-      );
-      if (open) break;
-    }
-    await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
-    await page.waitForSelector(".tl.seq .seq-el");
+    await openSequence(page, clipId);
     expect(await page.locator(".tl.seq .seq-el.seq-audio").count()).toBe(1);
     await page.waitForSelector(".seq-audio .tl-wave", { timeout: 15000 });
     const kfs = page.locator(".seq-tween:not(.ro) .seq-kf");
@@ -1095,15 +1085,7 @@ describe("a Remotion clip in the editor", () => {
     page.on("dialog", (d) => void d.accept());
     try {
       await page.evaluate(() => window.chrisCut.seek(0.6));
-      for (let i = 0; i < 3; i++) {
-        await page.locator(`[data-clip="${clipId}"]`).dblclick({ position: { x: 12, y: 10 } });
-        const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
-          () => true,
-          () => false,
-        );
-        if (open) break;
-      }
-      await page.waitForSelector(".tl.seq .seq-el");
+      await openSequence(page, clipId);
       await expect.poll(async () => (await seq()).model.elements.some((e) => e.label === "Caixa"), { timeout: 20000 }).toBe(true);
       const caixa = (await seq()).model.elements.find((e) => e.label === "Caixa")!;
       expect(caixa.pageNode).toBeTruthy();
@@ -1205,15 +1187,7 @@ describe("a Remotion clip in the editor", () => {
     const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
     const original = await readFile(tsx, "utf8");
     await page.evaluate(() => window.chrisCut.seek(0));
-    for (let i = 0; i < 3; i++) {
-      await page.locator(`[data-clip="${clipId}"]`).dblclick({ position: { x: 12, y: 10 } });
-      const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
-        () => true,
-        () => false,
-      );
-      if (open) break;
-    }
-    await page.waitForSelector(".tl.seq .seq-el");
+    await openSequence(page, clipId);
     // The element the interpolate() runs in.
     const owner = await page.evaluate(() => {
       const m = (window.chrisCut.sequence as unknown as { cur: { model: SequenceModel } }).cur.model;
@@ -1238,15 +1212,7 @@ describe("a Remotion clip in the editor", () => {
     const tsx = path.join(dir, "animacoes", "tarja-rm", "src", "Tarja.tsx");
     const original = await readFile(tsx, "utf8");
     await page.evaluate(() => window.chrisCut.seek(1));
-    for (let i = 0; i < 3; i++) {
-      await page.locator(`[data-clip="${clipId}"]`).dblclick({ position: { x: 12, y: 10 } });
-      const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
-        () => true,
-        () => false,
-      );
-      if (open) break;
-    }
-    await page.waitForSelector(".tl.seq .seq-el");
+    await openSequence(page, clipId);
     const id = await page.evaluate(() => {
       const m = (window.chrisCut.sequence as unknown as { cur: { model: SequenceModel } }).cur.model;
       return m.elements.find((e) => e.codeStyle && e.pageNode && e.start <= 1 && 1 < e.start + (e.duration ?? 99))!.id;
@@ -1300,15 +1266,7 @@ describe("a Remotion clip in the editor", () => {
     }
     try {
       await page.evaluate(() => window.chrisCut.seek(0.6));
-      for (let i = 0; i < 3; i++) {
-        await page.locator(`[data-clip="${clipId}"]`).dblclick({ position: { x: 12, y: 10 } });
-        const open = await page.waitForFunction(() => window.chrisCut.sequence.isOpen, null, { timeout: 4000 }).then(
-          () => true,
-          () => false,
-        );
-        if (open) break;
-      }
-      await page.waitForSelector(".tl.seq .seq-el");
+      await openSequence(page, clipId);
       await expect.poll(boxWidth, { timeout: 15000 }).toBe("320px");
       await page.evaluate(() => {
         ((document.querySelector(".live-comp") as HTMLIFrameElement).contentWindow as unknown as { __same: string }).__same = "same-page";
@@ -1328,7 +1286,7 @@ describe("a Remotion clip in the editor", () => {
       await replaceInEditor("useCurrentFrame();", "useCurrentFrame(;");
       await expect.poll(() => readFile(tsx, "utf8"), { timeout: 15000 }).toContain("useCurrentFrame(;");
       await page.waitForSelector(".code-compile", { timeout: 15000 });
-      await page.waitForSelector(".code-pane .cm-lint-marker-error", { timeout: 5000 });
+      await page.waitForSelector(".code-pane .cm-lint-marker-error");
       expect(await boxWidth()).toBe("321px");
       expect(await sameFrame()).toBe("same-page");
       await replaceInEditor("useCurrentFrame(;", "useCurrentFrame();");

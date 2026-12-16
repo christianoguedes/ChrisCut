@@ -13,6 +13,7 @@
 | 9:16, 4:5, 1:1, 16:9 and custom sizes | ✅ |
 | Blurred background (fills the frame with a blurred copy of the clip) | ✅ |
 | **Remove background without a green screen** per video or photo clip (AI person mask on your computer, offline; preview and export; a photo can be saved as a full-size transparent PNG) | ✅ |
+| **Auto reframe**: a horizontal video in a vertical edit follows the person you click on (AI person detection on your computer, offline; the result is ordinary keyframes; smoothness and tight/medium/wide framing changed instantly in the inspector; the camera jumps at each shot cut) | ✅ |
 | Crop of the clip edges with feather | ✅ |
 | Crop on the preview with handles (Canva style), keyframes per edge | ✅ |
 | Crop of elements inside HyperFrames and Remotion animations (written in their code, keyframes per edge) | ✅ |
@@ -55,7 +56,10 @@
 | Background music from public catalogs (Kevin MacLeod, Openverse): search, listen first, download only the chosen one, automatic credit | ✅ |
 | `snapshot` (image of a frame) and range render (`--from/--to`, or the I/O marks) | ✅ |
 | Animated word-by-word subtitles in 7 styles, made with HyperFrames; the preview shows the real composition | ✅ |
-| Transcription with ElevenLabs (a list of keys with automatic rotation) or offline with Whisper on the computer (whisper.cpp; the model downloaded once in Settings), and automatic cuts suggested by the AI, underlined in the text and accepted with a click | ✅ |
-| Edit by text (Text screen): the whole timeline as a document next to the preview; delete, restore, move, copy and paste words to edit the video live, pause chips, find and replace, caption corrections and breaks that never touch the cut, the caption look over the preview, and a cursor that follows the playhead; text and timeline always in step | ✅ |
+| Transcription with ElevenLabs (a list of keys with automatic rotation) or offline with Whisper on the computer (whisper.cpp; the model downloaded once in Settings), and cuts suggested by the AI at five levels (Manual, Light, Standard, Tight, Summary to a length), always shown struck through for review and applied in one undo step | ✅ |
+| Text mode, a full-screen workspace next to the Timeline mode (switch at the top bar or **T**), with the preview and the assistant in columns at the side and a compact timeline below: a short guided journey the first time (Automatic or Step by step: sources and their order, passages of a file, transcription, how much to cut, the review of the cuts, captions) and the editor afterwards | ✅ |
+| Edit by text (Text mode's editor): the whole timeline as a document; select like any text, remove from the video, restore, cut to move, copy and paste words to edit the video live, pause pills, find and replace, the cut suggestions with their six kinds and colours, a Captions tab to fix the captions' text and line breaks without touching the cut; text and timeline always in step | ✅ |
+| Captions in Text mode: everything, key words only (AI) or none; saved caption styles (with a default one, and the last look you used remembered), lines, words per line, animation, font, shadow colour; translated `.srt` files written next to the rendered video | ✅ |
+| More actions in Text mode: any step on its own, "hide the jumps" (alternating zoom on the cuts) and highlights for shorts (the AI finds up to three 15–60 s stretches; each can become a new project file next to this one) | ✅ |
 | Export project: choose what to take, the whole files or only the parts used, as a folder or `.zip` | ✅ |
 | Google Drive: export the project to a Drive folder and open a project (folder or `.zip`) from there, with OAuth sign-in | ✅ |
