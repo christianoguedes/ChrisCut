@@ -103,3 +103,27 @@ Each package owns its files; the shared ones (`server.ts`, `types.ts`, `settings
 - The memory rule "do not load the text side (1.2 GB) while a render or a local transcription runs" is not enforced: the text side loads at the first query and is released after 5 idle minutes.
 - Speed on Apple Silicon and on Windows with a GPU was not measured (only 4 x86 cores: about 7 minutes per hour of footage with all four, 12 with two). The product uses at most half the cores (two there), and on that machine shared with other work it took 290 to 470 ms per frame (17 to 28 minutes per hour). The model runs on the processor: the Core ML and DirectML providers were not tried with it.
 - The installers' license page was compiled but not seen on a real Windows or Mac install.
+- **The footage model runs on the server's thread** (onnxruntime-node runs a model on the thread that calls it, and the server is the desktop app's main process). What was done: one frame per run and the background lane waits for a quiet moment, so the app stops for a few tenths of a second at a time and only while nobody is working. The first text query still loads the text side (565 MB, about 2 s) on that thread. The real fix is a worker thread or a child process for the model; it needs its own packaging work (`app.asar`).
+- Auto reframe has no tool for the assistant: the person starts it (the catalog says so), and the auto edit's "Reframe" option makes the assistant frame by hand.
+- An ElevenLabs failure text names an unlabeled key by its last four characters (older wording, in `elevenlabs.ts`); through the narration and transcription tools that text now reaches the assistant's provider.
+- `tts.ts` writes a speech and its word timings as two files, not atomically, and two identical requests at the same moment are both paid.
+- A search that arrives at the very moment its model side is being released (five idle minutes, or the index finishing) can fail once; asked again it works.
+
+## 7. What was delivered
+
+Everything of section 4, on `main` together with the Animation guide that landed meanwhile (section 2).
+
+| Part | What the person gets | Where |
+|---|---|---|
+| Capability catalog | The assistant is told in every message what this editor can do on this computer, what each thing needs and costs; `get_capabilities` for the details | `src/core/capabilities.ts`, `src/server/capabilities.ts` |
+| Narration on the timeline | "Narrate this over the b-roll": a clip with a transcript, so captions, the script and the ducking work on it | `src/server/narration.ts` |
+| Beats | Cuts and b-roll on the beat of a song | `src/core/beats.ts`, `src/server/beats.ts` |
+| Auto edit | The green wand on the timeline, the card with its options, the steps while it works, the report, the follow-ups and "Undo auto edit" | `src/core/auto-edit.ts`, `src/server/auto-edit.ts`, `web/src/ui/auto-edit.ts`, the `chriscut-auto-edit` skill |
+| Visual log | What is seen in each video and image, written by the assistant in use, by itself for the media on the timeline; a mark and a dialog in the library | `src/core/visual-log.ts`, `src/server/visual-log*.ts`, `web/src/ui/visual-log.ts` |
+| Footage search | A moment found by what it shows, by what is said or by another moment: the timeline's search field, the media window, the assistant's `search_footage` / `find_similar`; the model downloaded on demand | `src/core/footage-search.ts`, `src/server/footage*.ts`, `web/src/ui/footage-search.ts`, `media-window.ts`, `footage-model-panel.ts` |
+| Import journey | Files dropped in the desktop app stay where they are; proxies in a sensible order; background work that gives way to the person, to battery and to a pause, with one mark; the project's cache by kind in Settings | `web/src/ui/import-drop.ts`, `src/server/proxy-order.ts`, `background-lane.ts`, `cache-usage.ts`, `web/src/ui/cache-panel.ts`, `background-mark.ts` |
+| Terms | What goes to the AI provider and to ElevenLabs, shown in About and by the installers; the notice on the chat's start screen | `assets/terms/terms.txt` |
+
+Review: two independent reviews of the whole change (server and core; interface, messages, skills and docs). What they found and was fixed before the push: "Undo auto edit" could restore one project over another in the same folder (now per project file); automatic transcription could fall back to the paid engine (never by itself now); the visual log, the footage index and the undo kept saying things existed after their cache was cleaned; the footage index stopped the app for over a second at a time (one frame per run, and only in a quiet moment); the Auto edit button did nothing in Text mode and with the history list open; follow-up chips showed in conversations that knew nothing of the edit; the skill contradicted the pause default; translations. What was left is in section 6.
+
+Checked with: `npm run typecheck`, `npm run build`, the full `npm test`. Not checked, because no test can: a real assistant running an auto edit or describing pictures, real ElevenLabs narration, beats on real songs, the real model's download by the app, speeds on a Mac or with a graphics card, the installers' license page on a real install.

@@ -1,6 +1,6 @@
 # Auto edit: plan and skill draft
 
-Status (Dec 2026): **built** (see `docs/PLAN-BUILD.md` for what was delivered and `docs/ARCHITECTURE.md`, "Auto edit", for how it works). This document is the design it started from; where the two differ, the code and the architecture notes are right: there is no `list_moments` tool, the chips are kept per project in the browser (`localStorage`), the checkpoint is `.chris-cache/<auto edit>/checkpoint-<id>.json`, and the card's request box sends with Ctrl/Cmd+Enter. Prototypes: the design canvas "ChrisCut — busca semântica (protótipos)", boards 5 and 6 (auto edit) and 1 (the button on the timeline). Related: `docs/PLAN-SEMANTIC-SEARCH.md` (visual log, footage search, moments), `docs/PLAN-AI.md` (assistants).
+Status (Dec 2026): **built** (see `docs/PLAN-BUILD.md` for what was delivered and `docs/ARCHITECTURE.md`, "Auto edit", for how it works). This document is the design it started from; where the two differ, the code and the architecture notes are right: there is no `list_moments` tool, the chips are kept per project in the browser (`localStorage`), the checkpoint is `.chris-cache/<auto edit>/<project file name>/checkpoint-<id>.json`, and the card's request box sends with Ctrl/Cmd+Enter. Prototypes: the design canvas "ChrisCut — busca semântica (protótipos)", boards 5 and 6 (auto edit) and 1 (the button on the timeline). Related: `docs/PLAN-SEMANTIC-SEARCH.md` (visual log, footage search, moments), `docs/PLAN-AI.md` (assistants).
 
 ## 1. Summary
 
