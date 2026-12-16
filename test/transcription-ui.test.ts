@@ -256,17 +256,16 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     expect(await played()).toContain("sozinho.");
     expect(await page.locator(".script-text .w.hidden-word").count()).toBe(1);
     expect(await page.locator(".script-text .w.event").textContent()).toBe("(risos)");
-    // The analysis' cuts are proposed only through the review (spec rule 2): S2 with a level → S2c →
-    // "Cut nothing" leaves them pending and opens the editor (the text, step 3).
+    // The analysis' cuts are proposed only through the journey (spec rule 2): S2 with a level opens
+    // the text (step 3) with them marked, nothing applied.
     await page.evaluate(() => window.chrisCut.textMode.go("cuts"));
     await page.locator('[data-act="cut-level"][data-level="standard"]').click();
     await page.locator('[data-act="journey-next"]').click();
-    await expect.poll(() => textScreenOn()).toBe("review");
-    await page.locator('[data-act="journey-secondary"]').click();
     await expect.poll(() => textScreenOn()).toBe("editor");
     await page.locator('.script-text .w[data-k^="c1:"]').first().waitFor();
-    // The Suggestions tab marks what will go (on) and what stays (off).
-    await page.locator('[data-act="text-suggestions"]').click();
+    // The cuts panel is above the text; the marks show what will go (on, struck) and what stays (off, dotted).
+    await page.locator(".te-sugs.te-sugs-top").waitFor({ state: "visible" });
+    expect(await page.locator('[data-act="text-suggestions"]').count()).toBe(0);
     await expect.poll(() => page.locator(".script-text .w.sug[data-sug-on]").count()).toBeGreaterThan(0);
     // c1 (hesitation) and c2 (the first take) are underlined; c3 is off.
     expect(await page.locator('.script-text .w.sug[data-sug-on="1"]').count()).toBe(9);

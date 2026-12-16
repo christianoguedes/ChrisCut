@@ -53,6 +53,7 @@ import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { pauseCombo } from "./pause-combo.js";
+import { buildReview, cutsSession } from "./text-steps/cuts.js";
 import { chooseEngine } from "./transcribe-engine.js";
 import type { AssistantDock } from "./chat.js";
 import { CaptionLines, openTranslateMenu, setCaptionsLanguage, spokenLanguage, styledProject, translateLabel } from "./caption-lines.js";
@@ -1193,8 +1194,12 @@ export class TextScreen {
       if (pop.contains(ev.target as Node) || anchor.contains(ev.target as Node)) return;
       this.closePops();
     };
-    setTimeout(() => document.addEventListener("mousedown", off, true));
+    // Closed before the listener is on (Esc at once, a redraw): it must never be added then, or it
+    // would stay and close every later popover at the press, before its buttons get the click.
+    let open = true;
+    setTimeout(() => open && document.addEventListener("mousedown", off, true));
     this.popOff = () => {
+      open = false;
       document.removeEventListener("mousedown", off, true);
       pop.remove();
       this.pausePreview = null;
@@ -2032,6 +2037,7 @@ export class TextScreen {
    * re-marks them at once, also over a review; a pause the review already had keeps its cut).
    */
   private computeSugs(): void {
+    this.rekeyReview();
     const review = this.ctx?.journey.review;
     let built: ReviewCut[] = [];
     try {
@@ -2063,6 +2069,26 @@ export class TextScreen {
     this.sugs.clear();
     for (const c of this.sugList) for (const k of c.keys) if (played.has(k) && !this.sugs.has(k)) this.sugs.set(k, { cut: c, kind: c.kind });
     if (this.sugCurrent >= this.sugList.length) this.sugCurrent = Math.max(0, this.sugList.length - 1);
+  }
+
+  /**
+   * The journey's review on the project as it is now: a cut made here splits a clip, and the
+   * proposals after it are then on new clips (their tokens have new keys). Built again from
+   * the analysis, each proposal keeping the state the person left it in (by its id).
+   */
+  private reviewFor: unknown = null;
+  private rekeyReview(): void {
+    const ctx = this.ctx;
+    const p = this.store.project;
+    if (!ctx?.journey.review || !p || this.reviewFor === p) return;
+    const level = cutsSession(ctx.journey).reviewLevel;
+    if (!level) return;
+    this.reviewFor = p;
+    try {
+      ctx.journey.review = buildReview(ctx, level, ctx.journey.review).cuts;
+    } catch {
+      /* the review stays as it was */
+    }
   }
 
   private setEnabled(c: ReviewCut, on: boolean): void {
@@ -2212,8 +2238,12 @@ export class TextScreen {
       if (pop.contains(ev.target as Node) || anchor.contains(ev.target as Node)) return;
       this.closePops();
     };
-    setTimeout(() => document.addEventListener("mousedown", off, true));
+    // Closed before the listener is on (Esc at once, a redraw): it must never be added then, or it
+    // would stay and close every later popover at the press, before its buttons get the click.
+    let open = true;
+    setTimeout(() => open && document.addEventListener("mousedown", off, true));
     this.popOff = () => {
+      open = false;
       document.removeEventListener("mousedown", off, true);
       pop.remove();
     };

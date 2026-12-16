@@ -76,15 +76,16 @@ async function openPage(url: string): Promise<Page> {
 async function fakeScreen(page: Page): Promise<void> {
   await page.evaluate(() => {
     window.__ttm().register({
-      id: "review",
+      // A screen id of the journey (this page never opens the real one).
+      id: "finding",
       mount: (_host, ctx) => {
         window.__ttctx = ctx;
         return () => {};
       },
     });
-    window.__ttm().go("review");
+    window.__ttm().go("finding");
   });
-  await page.waitForFunction(() => window.__ttm().screen === "review");
+  await page.waitForFunction(() => window.__ttm().screen === "finding");
 }
 
 /** Left edge and width of an element as fractions of the lanes' width. */

@@ -176,8 +176,8 @@ const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.
 /** The project's content (without the view state, which undo does not cover). */
 const content = (p: Project) => JSON.stringify({ ...p, editor: undefined });
 const nextStep = () => page.locator("[data-act=journey-next] .tm-next-step").textContent();
-/** The next button's small line, without the shell's "Next step · " in front. */
-const nextWhat = async () => ((await page.locator("[data-act=journey-next] .tm-next-what").textContent()) ?? "").replace(`${t("textShell.nextStep")} · `, "");
+/** The next button's small line, without the shell's "Next step · " in front ("" when it says nothing more). */
+const nextWhat = async () => ((await page.locator("[data-act=journey-next] .tm-next-what").textContent()) ?? "").replace(t("textShell.nextStep"), "").replace(/^ · /, "");
 const emit = (e: ServerEvent) => page.evaluate((x) => window.__tc().onEvent(x), e);
 /**
  * The proposed cuts as the Text step marks them: cut id → struck (it will be cut) / dotted (it stays).
@@ -436,13 +436,8 @@ describe("The cuts in the Text step (step 3)", () => {
     // Just the number, in the interface's number format; the default threshold.
     expect(await pauseField().inputValue()).toBe(fmtNumber(10));
     const pauseIds = async () => Object.keys(await marks()).filter((k) => k.startsWith("pause:"));
-    /** The lengths (s) of the pauses marked now. */
-    const pauseLengths = () =>
-      page.evaluate(() => {
-        const doc = window.__tc().doc();
-        const keys = new Set([...document.querySelectorAll<HTMLElement>(".script-text .w.pause[data-sug=pausa]")].map((e) => e.dataset.k));
-        return doc.tokens.filter((k) => keys.has(k.key)).map((k) => k.end - k.start);
-      });
+    /** The lengths (s) of the pauses marked now, as their pills show them ("0.3 s"). */
+    const pauseLengths = () => page.locator(".script-text .w.pause[data-sug=pausa]").evaluateAll((els) => els.map((e) => Number.parseFloat(e.textContent ?? "")));
     expect(await pauseIds()).toEqual([]);
     // Typing is not kept key by key: when the field is left (Enter).
     await pauseField().click();
@@ -470,7 +465,7 @@ describe("The cuts in the Text step (step 3)", () => {
     await expect.poll(async () => (await pauseIds()).length).toBeGreaterThan(at2);
     const lengths = await pauseLengths();
     expect(lengths.some((x) => x < 1)).toBe(true);
-    expect(lengths.every((x) => x > 0.29)).toBe(true);
+    expect(lengths.every((x) => x >= 0.3)).toBe(true);
     expect(await page.locator(".script.texto").getAttribute("class")).toContain("view-clean");
     expect(await page.locator(".script-text .w.pause[data-sug=pausa]").evaluateAll((els) => els.every((e) => e.getClientRects().length > 0))).toBe(true);
     expect(await pauseField().inputValue()).toBe(fmtNumber(0.3));
@@ -539,6 +534,7 @@ describe("The cuts in the Text step (step 3)", () => {
     await page.waitForFunction(() => window.chrisCut.state().playing);
     await page.waitForFunction(() => !window.chrisCut.state().playing, null, { timeout: 20_000 });
     const all = await page.evaluate(() => ((window.__sampling = false), window.__times));
+    await page.keyboard.press("Escape");
     // From the seek to 2 s before the passage on (the playhead was elsewhere before).
     const times = all.slice(all.findIndex((x) => x < 0.5));
     // The passage is 1.8 to 2.6 s: played from 0, never inside it, stopped about 2 s after it.
@@ -546,10 +542,9 @@ describe("The cuts in the Text step (step 3)", () => {
     expect(times.filter((x) => x > 1.95 && x < 2.5)).toEqual([]);
     expect(times.some((x) => x > 3)).toBe(true);
     expect(Math.max(...times)).toBeLessThan(5.5);
-    await page.keyboard.press("Escape");
   });
 
-  it("the popover of one cut: its reason, Esc closes it, Remove cuts that one (one undo), Dismiss leaves it in the video", async () => {
+  it("the popover of one cut: its reason, Esc closes it, Remove cuts that one (one undo)", async () => {
     await (await markEl("fala:c2")).click();
     const pop = page.locator(".te-sugpop");
     await pop.waitFor();
@@ -561,24 +556,47 @@ describe("The cuts in the Text step (step 3)", () => {
     await expect.poll(() => pop.count()).toBe(0);
     expect(await screen()).toBe("editor");
     expect((await marks())["fala:c2"]).toBe("struck");
-    // Remove: that cut alone leaves the video now; the others stay proposed.
+    // Remove: that cut leaves the video now, one undo brings it back (proposed again).
     const before = await project();
     await (await markEl("fala:c2")).click();
     await pop.waitFor();
     await pop.locator("[data-act=sug-cut]").click();
     await expect.poll(async () => (await marks())["fala:c2"]).toBeUndefined();
     expect(await pop.count()).toBe(0);
-    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c3", "outra:a1"]);
     expect(content(await project())).not.toBe(content(before));
     expect(await page.evaluate(() => window.__tc().doc().tokens.filter((k) => !k.cut && k.text === "hoje").length)).toBe(1);
     await page.evaluate(() => window.chrisCut.store.undo());
     await expect.poll(async () => content(await project())).toBe(content(before));
     await expect.poll(async () => (await marks())["fala:c2"]).toBe("struck");
-    // Dismiss: it stays in the video and is not proposed any more; only that cut changed.
+    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
+  });
+
+  it("removing one cut leaves the other proposals as they were, also the ones after it in the same clip", async () => {
+    const before = await project();
     await (await markEl("fala:c2")).click();
+    const pop = page.locator(".te-sugpop");
+    await pop.waitFor();
+    await pop.locator("[data-act=sug-cut]").click();
+    await expect.poll(async () => content(await project())).not.toBe(content(before));
+    try {
+      // The clip is in two pieces now: the laugh and the goodbye, after the cut, are still proposed.
+      await expect.poll(marks).toEqual({ "fala:c0": "struck", "fala:c1": "struck", "fala:c3": "struck", "fala:c4": "dotted", "outra:a1": "struck" });
+      expect(await nextWhat()).toBe(tn("textCuts.applies", 4));
+    } finally {
+      await page.evaluate(() => window.chrisCut.store.undo());
+      await expect.poll(async () => content(await project())).toBe(content(before));
+    }
+  });
+
+  it("Dismiss in the popover leaves that cut in the video and proposes it no more; only that cut changes", async () => {
+    const before = await project();
+    await expect.poll(async () => (await marks())["fala:c2"]).toBe("struck");
+    await (await markEl("fala:c2")).click();
+    const pop = page.locator(".te-sugpop");
     await pop.waitFor();
     await pop.locator("[data-act=sug-dismiss]").click();
     await expect.poll(async () => (await marks())["fala:c2"]).toBeUndefined();
+    expect(await pop.count()).toBe(0);
     expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c3", "outra:a1"]);
     expect(await kindCount("repeticao")).toBe("0");
     expect(await cutOf()).toMatch(new RegExp(`${t("script.cutOf", { i: "@", n: 5 }).replace("@", "\\d")}$`));
@@ -902,6 +920,8 @@ describe("Opened alone (More actions) and the badge", () => {
     await page.locator(".tc-cuts").waitFor();
     expect(await steps()).toBe(0);
     await level("standard").click();
+    // "Hide the cuts" on (an earlier test left it off).
+    await page.locator("[data-act=cut-zoom]").check();
     await page.locator("[data-act=journey-next]").click();
     await waitMarks();
     expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
@@ -912,13 +932,13 @@ describe("Opened alone (More actions) and the badge", () => {
     const depth = await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
     await apply.click();
     await expect.poll(async () => (await project()).clips.length).toBeGreaterThan(before.clips.length);
-    // Still in the text; what was applied is not proposed any more (the off-topic guess stays, dotted).
+    // Still in the text; what was applied is not proposed any more.
     expect(await screen()).toBe("editor");
-    await expect.poll(marks).toEqual({ "fala:c4": "dotted" });
+    await expect.poll(struck).toEqual([]);
     await expect.poll(() => apply.isDisabled()).toBe(true);
     expect(await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length)).toBe(depth + 1);
     const after = await project();
-    // "Hide the cuts" was on in S2 (the default): the cuts got the alternating zoom in the same step.
+    // "Hide the cuts" was on in S2: the cuts got the alternating zoom in the same step.
     expect(after.clips.some((c) => c.autoZoom)).toBe(true);
     // Cuts only: no captions.
     expect(after.subtitles.items).toEqual([]);

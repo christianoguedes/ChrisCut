@@ -66,9 +66,9 @@
 .script.texto .script-sel .te-float-remove { background: var(--accent); border-color: var(--accent); color: var(--text); }
 .script.texto .script-sel .te-float-remove .te-key { background: transparent; border-color: var(--accent-line); color: var(--text); }
 
-/* Clean: the sounds and blanked words are not drawn (they stay in the document). */
-.script.texto.view-clean .script-text .w.event,
-.script.texto.view-clean .script-text .w.hidden-word { display: none; }
+/* Clean: the sounds and blanked words are not drawn (they stay in the document), unless a cut is proposed on them. */
+.script.texto.view-clean .script-text .w.event:not([data-sug]),
+.script.texto.view-clean .script-text .w.hidden-word:not([data-sug]) { display: none; }
 /* As spoken: what the transcript heard, where the tidy-up changed it. */
 .script.texto.view-spoken .script-text .w.said { color: var(--muted); }
 
