@@ -19,7 +19,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -151,7 +151,6 @@ const WORDS = ["today", "we", "talk", "about", "the", "purple", "elephant", "in"
 async function makeProject(name: string): Promise<string> {
   const root = path.join(dir, name);
   await mkdir(path.join(root, "media"), { recursive: true });
-  const { copyFile } = await import("node:fs/promises");
   for (const f of ["shots.mp4", "long.mp4", "photo.png"]) await copyFile(path.join(sources, f), path.join(root, "media", f));
   const cache = path.join(root, CACHE_DIR, folderName("transcripts"));
   await mkdir(cache, { recursive: true });
@@ -237,20 +236,20 @@ const shot = async (r: Running, name: string) => {
 /** Types a query in the timeline's field (opening it) and waits for its answer to be on show. */
 async function ask(r: Running, q: string): Promise<Locator> {
   const { page } = r;
-  if (!(await page.locator(".fq-box").isVisible())) await page.click('[data-act="footage-search"]');
-  await page.locator(".fq-box .fq-input").fill(q);
+  if (!(await page.locator(".tl-toolbar .fq-box").isVisible())) await page.click('[data-act="footage-search"]');
+  await page.locator(".tl-toolbar .fq-input").fill(q);
   const drop = page.locator(`.fq-drop[data-q="${q}"]`);
   await drop.waitFor({ state: "visible" });
   return drop;
 }
 const scopeOf = (r: Running) => r.page.locator('[data-act="footage-scope"]').getAttribute("data-scope");
 async function setScope(r: Running, scope: "timeline" | "library"): Promise<void> {
-  if (!(await r.page.locator(".fq-box").isVisible())) await r.page.click('[data-act="footage-search"]');
+  if (!(await r.page.locator(".tl-toolbar .fq-box").isVisible())) await r.page.click('[data-act="footage-search"]');
   if ((await scopeOf(r)) !== scope) await r.page.click('[data-act="footage-scope"]');
   expect(await scopeOf(r)).toBe(scope);
 }
 const closeSearch = async (r: Running) => {
-  if (await r.page.locator(".fq-box").isVisible()) await r.page.click('[data-act="footage-close"]');
+  if (await r.page.locator(".tl-toolbar .fq-box").isVisible()) await r.page.click('[data-act="footage-close"]');
 };
 /** The media window's state: the player's time and the range, as the dialog says them. */
 const mediaWindow = (r: Running) => r.page.locator("dialog.mw-dlg[open]");
@@ -326,7 +325,10 @@ describe("with the model", () => {
     await expect.poll(() => mark().getAttribute("data-state"), { timeout: 90_000 }).toBe("working");
     await expect.poll(async () => (await mark().textContent())?.trim()).toMatch(/^\d+%$/);
     tip = (await mark().getAttribute("data-tip")) ?? "";
-    expect(tip).toMatch(new RegExp(`^${t("footageUi.bgTitle")}\n${t("footageUi.bgFootage", { label: "(shots|long)\\.mp4", pct: "\\d+" }).replace(/[()]/g, (c) => (c === "(" ? "\\(" : "\\)")).replace("\\(shots|long\\)", "(shots|long)")}`));
+    const running = tip.split("\n")[1] ?? "";
+    const label = /(shots|long)\.mp4/.exec(running)?.[0] ?? "";
+    const pct = /(\d+)%/.exec(running)?.[1] ?? "";
+    expect(running).toBe(t("footageUi.bgFootage", { label, pct }));
     expect(tip).toContain(t("footageUi.bgPause"));
     await shot(r, "activity-mark-working");
 
@@ -579,11 +581,25 @@ describe("with the model", () => {
     expect(await dlg.locator(".mw-range").isVisible()).toBe(true);
     expect(await dlg.locator('[data-act="media-add"]').getAttribute("data-tip")).toBe(t("footageUi.addTip", { range: `${clock(from)} – ${clock(to)}` }));
     // The buttons do the same at the player's time.
+    await page.keyboard.press("Shift+ArrowRight");
     await dlg.locator('[data-act="media-out"]').click();
-    expect((await mwRange(r))[1]).toBeCloseTo(hit.peak - 1, 2);
+    expect((await mwRange(r))[0]).toBe(from);
+    expect((await mwRange(r))[1]).toBeCloseTo(from + 1, 2);
+    await dlg.locator(".mw-scrub").focus();
     await page.keyboard.press("Shift+ArrowRight");
     await page.keyboard.press("Shift+ArrowRight");
+    await dlg.locator('[data-act="media-out"]').click();
+    expect(await mwRange(r)).toEqual([from, to]);
+    // An end put before the start drops the start, and the other way round.
+    await dlg.locator(".mw-scrub").focus();
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowLeft");
+    await dlg.locator('[data-act="media-out"]').click();
+    expect((await mwRange(r))[0]).toBe(0);
+    expect((await mwRange(r))[1]).toBeCloseTo(from - 1, 2);
+    await dlg.locator(".mw-scrub").focus();
     await page.keyboard.press("Shift+ArrowRight");
+    await dlg.locator('[data-act="media-in"]').click();
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowRight");
     await dlg.locator('[data-act="media-out"]').click();
     expect(await mwRange(r)).toEqual([from, to]);
     await shot(r, "media-window");
@@ -641,7 +657,7 @@ describe("with the model", () => {
     expect(back.tracks).toHaveLength(1);
     expect(back.clips).toHaveLength(before.clips.length);
 
-    // A sound has no picture to search: no menu, as before.
+    // A photo opens the same way.
     await item(r, "photo.png").click({ button: "right" });
     expect(await menuLabels(r)).toEqual([t("footageUi.mediaMenu"), t("visualLog.menuMake")]);
     await page.keyboard.press("Escape");
@@ -660,7 +676,8 @@ describe("with the model", () => {
     expect(described.length).toBeGreaterThan(0);
     const row = drop.locator('.fq-hit[data-source="log"]').first();
     expect(await drop.locator('.fq-hit[data-source="log"]').count()).toBe(described.length);
-    expect(await row.locator(".fq-text").textContent()).toBe(described[0].text);
+    // (The list puts what is in the edit first: the same hits, maybe in another order.)
+    expect((await drop.locator('.fq-hit[data-source="log"] .fq-text').allTextContents()).sort()).toEqual(described.map((h) => h.text).sort());
     expect(await row.locator(".fq-how").getAttribute("data-tip")).toBe(t("footageUi.byLog"));
     await closeSearch(r);
 
@@ -864,7 +881,7 @@ describe("without the model", () => {
     // Resumed, it ends.
     await line.locator('[data-act="footage-model-download"]').click();
     await expect.poll(() => line.locator(".wh-state").getAttribute("data-state"), { timeout: 60_000 }).toBe("ready");
-    await page.keyboard.press("Escape");
+    await page.locator("dialog.settings header .ib").click();
     await expect.poll(() => page.locator("dialog.settings").count()).toBe(0);
   });
 });
