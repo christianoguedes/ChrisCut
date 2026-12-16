@@ -1,6 +1,7 @@
 /**
  * Libraries that come with the app for HyperFrames animations (three.js,
- * Matter.js, cannon-es, D3): plain browser scripts a composition loads with
+ * Matter.js, cannon-es, D3, and ChrisCut's own toy3d kit on top of three.js):
+ * plain browser scripts a composition loads with
  * `<script src="lib/<file>">`. The render runs the HyperFrames CLI inside
  * the animation's folder and the preview serves that same folder, so the
  * files are copied into `<animation>/lib/` (no CDN, works offline, the
@@ -9,9 +10,10 @@
  * `add_animation_libs`; `chriscut-hyperframes` explains how to use each one.
  *
  * Each library is one self-contained file that sets a global (THREE, Matter,
- * CANNON, d3), built from the npm packages by `npm run libs:build`
- * (scripts/animation-libs.mjs) into assets/animation-libs/ and committed, so
- * the packages stay devDependencies and out of the installer.
+ * CANNON, d3, TOY), built by `npm run libs:build` (scripts/animation-libs.mjs)
+ * into assets/animation-libs/ and committed: the npm ones from exactly pinned
+ * devDependencies (out of the installer), toy3d from
+ * assets/animation-libs-src/toy3d.js.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -22,7 +24,7 @@ import { fileURLToPath } from "node:url";
 /** The scripts shipped with the app. */
 export const ANIMATION_LIBS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "assets", "animation-libs");
 
-export type AnimationLibId = "three" | "matter" | "cannon" | "d3";
+export type AnimationLibId = "three" | "matter" | "cannon" | "d3" | "toy3d";
 
 export interface AnimationLib {
   id: AnimationLibId;
@@ -34,6 +36,8 @@ export interface AnimationLib {
   version: string;
   /** What it is for (English: it reaches the assistants as a tool result). */
   about: string;
+  /** Libraries it runs on: copied with it, and loaded before it. */
+  needs?: AnimationLibId[];
 }
 
 /** The folder, inside an animation, the libraries are copied to. */
@@ -57,7 +61,7 @@ function libs(): AnimationLib[] {
       file: "three.min.js",
       version: m.three.version,
       about:
-        "3D scenes (WebGL): meshes, lights, cameras, materials, shaders. Also on THREE: GLTFLoader, RoundedBoxGeometry, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass, OutputPass.",
+        "3D scenes (WebGL): meshes, lights, cameras, materials, shaders. Also on THREE: GLTFLoader, RoundedBoxGeometry, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass, OutputPass, RoomEnvironment (soft studio light, no HDR file), GTAOPass (ambient occlusion), BokehPass (depth of field), SMAAPass, FXAAPass, SimplexNoise, BufferGeometryUtils, SkeletonUtils.",
     },
     {
       id: "matter",
@@ -82,6 +86,16 @@ function libs(): AnimationLib[] {
       file: "d3.min.js",
       version: m.d3.version,
       about: "Data graphics as SVG: scales, axes, shapes, layouts (bars, lines, pies, treemaps, force). Drive it from the GSAP timeline, not from d3.transition/d3.timer.",
+    },
+    {
+      id: "toy3d",
+      name: "toy3d",
+      global: "TOY",
+      file: "toy3d.min.js",
+      version: m.toy3d.version,
+      needs: ["three"],
+      about:
+        "ChrisCut's \"toy 3D\" kit on three.js (copied with it; load three.min.js first): clay-look characters with faces, actions and IK hands, sets (pharmacy, room, studio, crowd), props, labels, a handheld camera that frames shots from words, quality tiers. TOY.film() builds a whole animation from a beat sheet (beats.json). See the chriscut-3d skill.",
     },
   ];
 }
@@ -125,11 +139,14 @@ export async function installAnimationLibs(projectDir: string, folder: string, i
   const st = await stat(dir).catch(() => null);
   if (!st?.isDirectory()) throw new Error(`The folder does not exist: ${folder}. Create the animation's folder first.`);
   const chosen: AnimationLib[] = [];
-  for (const id of ids) {
+  const add = (id: string) => {
     const l = animationLib(id);
     if (!l) throw new Error(`Unknown library "${id}". Available: ${libs().map((x) => x.id).join(", ")}.`);
-    if (!chosen.some((c) => c.id === l.id)) chosen.push(l);
-  }
+    if (chosen.some((c) => c.id === l.id)) return;
+    for (const n of l.needs ?? []) add(n);
+    chosen.push(l);
+  };
+  for (const id of ids) add(id);
   if (!chosen.length) throw new Error("Name at least one library.");
   await mkdir(path.join(dir, LIB_DIR), { recursive: true });
   const out: InstalledLib[] = [];

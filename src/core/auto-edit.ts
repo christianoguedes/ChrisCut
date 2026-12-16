@@ -56,7 +56,7 @@ export interface AutoEditChip {
 /** The chips, in the order the card shows them. */
 export const AUTO_EDIT_CHIPS: readonly AutoEditChip[] = [
   { id: "captions", kind: "toggle", default: true, key: "captions", meaning: "captions for all speech, in the project's caption style (or the one the memories ask for)" },
-  { id: "narrator", kind: "toggle", default: false, key: "narrator", meaning: "a narration you write, spoken by a synthetic voice (the project's narrator voice when it has one), laid over the footage" },
+  { id: "narrator", kind: "toggle", default: false, key: "narrator", meaning: "a narration you write, spoken by a synthetic voice, laid over the footage" },
   { id: "animations", kind: "toggle", default: false, key: "animations", meaning: "motion graphics where they help the story: a title, callouts, an end card, transitions" },
   { id: "duration", kind: "number", default: false, number: { min: 3, max: 3600, suggested: 60 }, key: "duration", meaning: "the finished edit lasts about {n} s (within 5%)" },
   { id: "keepOrder", kind: "toggle", default: false, key: "keep_order", meaning: "keep the clips in the order they have on the timeline; only trim and cut inside them" },

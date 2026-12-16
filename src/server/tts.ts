@@ -1,13 +1,12 @@
 /**
- * Text to speech for the Animation window (ElevenLabs), through the keys the
- * person already set up for transcription (Settings › Transcription), with the
- * same failover.
+ * Text to speech (ElevenLabs) for the narration of an animation, through the
+ * keys the person already set up for transcription (Settings › Transcription),
+ * with the same failover. The assistant drives it with the `list_voices`,
+ * `voice_sample` and `narrate` tools (chat.ts); the browser only plays what
+ * they made:
  *
- *   GET  /api/tts/voices?lang=pt   the account (tier, credits) and the voices it can use
  *   GET  /api/tts/sample/:voiceId  the voice's sample (free: no credits), cached in the settings folder
- *   POST /api/tts/speak            {voiceId, text, model, speed, variation} → audio + word timings,
- *                                  cached by content in `.chris-cache/tts` (never paid twice)
- *   GET  /tts/:file                the cached audio
+ *   GET  /tts/:file                a generated speech, cached by content in `.chris-cache/tts` (never paid twice)
  *
  * What the plan allows (December 2026): the Free plan uses the API, but only the
  * account's own and premade voices; shared Voice Library voices need a paid
@@ -19,7 +18,6 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Express, Request, Response } from "express";
-import { TTS_MODELS, type TtsModel } from "../core/anim-brief.js";
 import { t } from "../i18n/index.js";
 import { ELEVENLABS_API, ElevenLabsError, errorFrom, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
 import type { UserSettings } from "./settings.js";
@@ -62,6 +60,21 @@ export interface TtsResult {
   words: TtsWord[];
   credits: number;
 }
+
+/** Text-to-speech models: `expressive` reads tone tags such as `[calm]`, `fast` costs half and ignores them. */
+export const TTS_MODELS = { expressive: "eleven_v3", fast: "eleven_flash_v2_5" } as const;
+export type TtsModel = keyof typeof TTS_MODELS;
+/** The longest text of one request. */
+export const TTS_MAX_CHARS = 2000;
+
+/** Text without tone tags (`[excited]`) and extra spaces: what is actually said. */
+export const spokenText = (text: string): string => text.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+/** Characters per second of an average voice at speed 1 (Portuguese and English alike, close enough to plan). */
+export const SPEECH_CPS = 14.5;
+/** How long a text takes to say, before the real voice exists. */
+export const speechSeconds = (text: string, speed = 1): number => spokenText(text).length / (SPEECH_CPS * speed);
+/** Credits a text costs (ElevenLabs: one per character, half on the fast model). */
+export const ttsCredits = (text: string, model: TtsModel): number => Math.ceil(text.length * (model === "fast" ? 0.5 : 1));
 
 export const isFreeTier = (tier: string | null | undefined): boolean => !!tier && /^free$/i.test(tier);
 
@@ -121,6 +134,8 @@ export interface TtsOptions {
 export class Tts {
   /** Sample URLs of the voices listed last (id → url): the sample route only fetches these. */
   private samples = new Map<string, string>();
+  /** The last list of voices by language, kept a few minutes (a narration asks for it at every line). */
+  private listed = new Map<string, { at: number; list: TtsVoiceList }>();
 
   constructor(private readonly o: TtsOptions) {}
 
@@ -131,8 +146,37 @@ export class Tts {
     return path.join(this.o.projectDir(), ".chris-cache", "tts");
   }
 
-  async voices(lang: string): Promise<TtsVoiceList> {
-    if (!this.o.settings.elevenLabsKeys.length) return { hasKey: false, account: null, voices: [] };
+  get hasKey(): boolean {
+    return this.o.settings.elevenLabsKeys.length > 0;
+  }
+  /** How many keys are set up (with several, a voice one plan cannot use may work with the next). */
+  get keyCount(): number {
+    return this.o.settings.elevenLabsKeys.length;
+  }
+
+  /** The voices, from the last few minutes' list when there is one (`fresh` asks ElevenLabs again: the credits change). */
+  async voices(lang: string, fresh = true): Promise<TtsVoiceList> {
+    if (!this.hasKey) return { hasKey: false, account: null, voices: [] };
+    const kept = this.listed.get(lang);
+    if (!fresh && kept && Date.now() - kept.at < 5 * 60_000) return kept.list;
+    const list = await this.fetchVoices(lang);
+    this.listed.set(lang, { at: Date.now(), list });
+    return list;
+  }
+
+  /**
+   * The voice a tool call names, by id or by name (any case); with none, the
+   * first the account can use. Null: no such voice, or none usable.
+   */
+  async voice(lang: string, wanted?: string): Promise<TtsVoice | null> {
+    const { voices } = await this.voices(lang, false);
+    const w = wanted?.trim();
+    if (!w) return voices.find((v) => v.usable) ?? null;
+    const low = w.toLowerCase();
+    return voices.find((v) => v.id === w) ?? voices.find((v) => v.name.toLowerCase() === low) ?? voices.find((v) => v.name.toLowerCase().startsWith(low)) ?? null;
+  }
+
+  private async fetchVoices(lang: string): Promise<TtsVoiceList> {
     return withKeyFailover(this.o.settings, async (k) => {
       const headers = { "xi-api-key": k.key, accept: "application/json" };
       let account: TtsAccount | null = null;
@@ -269,32 +313,11 @@ const sendError = (res: Response, e: unknown) => {
 };
 
 export function registerTtsRoutes(app: Express, tts: Tts): void {
-  app.get("/api/tts/voices", async (req: Request, res: Response) => {
-    try {
-      res.json(await tts.voices(String(req.query.lang ?? "en").slice(0, 8)));
-    } catch (e) {
-      sendError(res, e);
-    }
-  });
   app.get("/api/tts/sample/:voiceId", async (req: Request, res: Response) => {
     try {
       const file = await tts.sample(String(req.params.voiceId));
       if (!file) return void res.status(404).json({ error: t("tts.noSample") });
       res.sendFile(file, { dotfiles: "allow", headers: { "Cache-Control": "max-age=86400" } });
-    } catch (e) {
-      sendError(res, e);
-    }
-  });
-  app.post("/api/tts/speak", async (req: Request, res: Response) => {
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    const voiceId = String(b.voiceId ?? "");
-    const text = String(b.text ?? "").trim();
-    const model = b.model === "fast" ? "fast" : "expressive";
-    const variation = b.variation === "creative" || b.variation === "robust" ? b.variation : "natural";
-    const speed = Number(b.speed ?? 1);
-    if (!ID.test(voiceId) || !text || text.length > 2000 || !Number.isFinite(speed)) return void res.status(400).json({ error: t("tts.badRequest") });
-    try {
-      res.json(await tts.speak({ voiceId, text, model, speed, variation }));
     } catch (e) {
       sendError(res, e);
     }

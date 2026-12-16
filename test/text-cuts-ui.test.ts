@@ -1,11 +1,13 @@
 /**
- * Text mode, step 2 in the real interface (docs/TEXT-JOURNEY.md, S2, S2b, S2c):
+ * Text mode, step 2 in the real interface (docs/TEXT-JOURNEY.md, S2, S2b) and the
+ * review of its cuts, which lives in the Text step (step 3, the editor's Cut tab):
  * S2 always opens on Manual, savings and the "suggested" badge only once the AI pass
- * is ready, the review straight away when nothing has to be asked, S2b for
- * instructions and Summary (the right routes), its counts growing with `partial`
- * events, Cancel and "go on without waiting"; S2c's switches, Pauses field (D1),
- * popover, ◀ ▶, "Listen without it", one-undo next, "Cut nothing" (both to the text, step 3), and
- * the P0 case (the first sentence of a clip at 0 with captions).
+ * is ready, the text with the cuts marked straight away when nothing has to be asked,
+ * S2b for instructions and Summary (the right routes), its counts growing with `partial`
+ * events, Cancel and "go on without waiting"; the Text step's cuts panel: switches,
+ * Pauses field (D1), the popover of one cut, ◀ ▶, "Listen without it", the one-undo next
+ * (to Captions, step 4), "Dismiss all", and the P0 case (the first sentence of a clip
+ * at 0 with captions).
  *
  * The transcripts are real files in the project's cache; the AI routes (analyze,
  * job cancel, summary) and the job list are mocked with page.route: nothing here
@@ -21,7 +23,7 @@ import { CACHE_DIR } from "../src/core/proxy.js";
 import type { CutSuggestion, TranscriptBundle } from "../src/core/transcript.js";
 import type { JourneyState } from "../src/core/text-journey.js";
 import type { ScriptDoc } from "../src/core/script.js";
-import { t, tn } from "../src/i18n/index.js";
+import { fmtNumber, t, tn } from "../src/i18n/index.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { JobSummary, ServerEvent } from "../src/server/types.js";
@@ -174,20 +176,62 @@ const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.
 /** The project's content (without the view state, which undo does not cover). */
 const content = (p: Project) => JSON.stringify({ ...p, editor: undefined });
 const nextStep = () => page.locator("[data-act=journey-next] .tm-next-step").textContent();
-/** The next button's small line, without the shell's "Next step · " in front. */
-const nextWhat = async () => ((await page.locator("[data-act=journey-next] .tm-next-what").textContent()) ?? "").replace(`${t("textShell.nextStep")} · `, "");
+/** The next button's small line, without the shell's "Next step · " in front ("" when it says nothing more). */
+const nextWhat = async () => ((await page.locator("[data-act=journey-next] .tm-next-what").textContent()) ?? "").replace(t("textShell.nextStep"), "").replace(/^ · /, "");
 const emit = (e: ServerEvent) => page.evaluate((x) => window.__tc().onEvent(x), e);
-/** The review's marks: id → struck / dotted. */
+/**
+ * The proposed cuts as the Text step marks them: cut id → struck (it will be cut) / dotted (it stays).
+ * The words carry their key (`data-k`); the journey's review says which cut a key belongs to, and a
+ * pause's cut is `pause:<key>`.
+ */
 const marks = () =>
   page.evaluate(() => {
+    const idOf = new Map<string, string>();
+    for (const c of window.__tc().journey.review ?? []) for (const k of c.keys) if (!idOf.has(k)) idOf.set(k, c.id);
     const out: Record<string, string> = {};
-    for (const el of document.querySelectorAll<HTMLElement>(".tc-review .sv-mark[data-mark]")) out[el.dataset.mark!] = el.classList.contains("sv-struck") ? "struck" : el.classList.contains("sv-dotted") ? "dotted" : "other";
+    for (const el of document.querySelectorAll<HTMLElement>(".script-text .w[data-sug]")) {
+      const k = el.dataset.k!;
+      const id = el.dataset.sug === "pausa" ? `pause:${k}` : (idOf.get(k) ?? `?:${k}`);
+      out[id] = el.dataset.sugOn === "1" ? "struck" : el.dataset.sugOn === "0" ? "dotted" : "other";
+    }
     return out;
   });
 const struck = async () => Object.entries(await marks()).filter(([, v]) => v === "struck").map(([k]) => k).sort();
+/** The first word of a proposed cut, in the text. */
+const markEl = async (id: string) => {
+  const key = await page.evaluate((x) => window.__tc().journey.review?.find((c) => c.id === x)?.keys[0] ?? null, id);
+  expect(key, id).not.toBeNull();
+  return page.locator(`.script-text .w[data-sug][data-k="${key}"]`);
+};
+/** The cut ◀ ▶ are on (its words are outlined). */
+const currentCut = () =>
+  page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".script-text .w.sug-cur");
+    if (!el) return null;
+    const k = el.dataset.k!;
+    return el.dataset.sug === "pausa" ? `pause:${k}` : (window.__tc().journey.review?.find((c) => c.keys.includes(k))?.id ?? null);
+  });
+/** The Text step with the cuts of the review marked. */
+async function waitMarks(): Promise<void> {
+  await waitScreen("editor");
+  await page.locator(".te-sugs.te-sugs-top").waitFor({ state: "visible" });
+  await page.locator(".script-text .w[data-sug]").first().waitFor({ state: "attached" });
+}
+/** The cuts panel above the text: a kind's switch and count, the Pauses field, the counter. */
+const kindSwitch = (kind: string) => page.locator(`.te-sugs-top .te-sug-kind[data-act=sug-kind][data-kind=${kind}] input.te-switch`);
+const kindCount = (kind: string) => page.locator(`.te-sugs-top .te-sug-kind[data-kind=${kind}] .te-sug-count`).textContent();
+const pauseField = () => page.locator('.te-sugs-top [data-act="sug-pause"] .pc-input');
+const cutOf = () => page.locator(".te-sugs-top .te-sug-of").textContent();
+const pausePref = () => page.evaluate(() => (JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}") as { pauseCut?: number }).pauseCut);
+/** Types a threshold in the Pauses field and leaves it (the value is kept then, not on every key). */
+async function typePause(v: string): Promise<void> {
+  await pauseField().click();
+  await pauseField().fill(v);
+  await pauseField().press("Enter");
+}
 /** "0:24 → 0:19" → seconds after. */
 const lengthAfter = async () => {
-  const s = (await page.locator(".rev-after").textContent()) ?? "";
+  const s = (await page.locator(".te-sugs-top .te-sug-len strong").textContent()) ?? "";
   const [m, sec] = s.split(":").map(Number);
   return m * 60 + sec;
 };
@@ -316,7 +360,7 @@ describe("S2 Cuts", () => {
     expect(await level("manual").getAttribute("aria-checked")).toBe("true");
   });
 
-  it("with the pass ready and no instructions, next opens the review straight away (no loading screen, no request)", async () => {
+  it("with the pass ready and no instructions, next opens the text with the cuts marked straight away (no loading screen, no request)", async () => {
     await toCuts();
     await page.evaluate(() => {
       window.__sawFinding = false;
@@ -326,120 +370,157 @@ describe("S2 Cuts", () => {
     });
     await level("standard").click();
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("review");
+    await waitMarks();
     expect(await page.evaluate(() => window.__sawFinding)).toBe(false);
     expect(mock.analyze).toEqual([]);
     expect(mock.summary).toEqual([]);
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    // The Text step (3), on its Cut tab.
+    expect(await page.locator(".tm-step[aria-current]").getAttribute("data-step")).toBe("3");
     // Standard strikes the mistake, the filler, the repeat, the laugh and the other file's filler; the off-topic guess stays.
     expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
     expect((await marks())["fala:c4"]).toBe("dotted");
-    await shot("s2c-review");
+    await shot("s3-text-cuts");
   });
 });
 
-describe("S2c Review", () => {
-  it("the nav row does not repeat the file name the first paragraph's header shows right below", async () => {
-    expect(await screen()).toBe("review");
-    const header = page.locator(".tc-review .sv-file").first();
-    await expect.poll(() => header.isVisible()).toBe(true);
-    expect(await header.textContent()).toContain("fala.mp4");
-    expect(await page.locator(".tc-review .rev-file").isVisible()).toBe(false);
-    // The counter and the arrows keep their place.
-    expect(await page.locator("[data-act=rev-next]").isVisible()).toBe(true);
+describe("The cuts in the Text step (step 3)", () => {
+  it("the panel sits above the text with the six kinds; no Suggestions button nor side tab; nothing is cut yet", async () => {
+    expect(await screen()).toBe("editor");
+    const panel = (await page.locator(".te-sugs.te-sugs-top").boundingBox())!;
+    const body = (await page.locator(".script-body").boundingBox())!;
+    expect(panel.y + panel.height).toBeLessThanOrEqual(body.y + 1);
+    expect(await page.locator(".te-sugs-top .te-sug-kind[data-act=sug-kind]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.kind))).toEqual(["pausa", "hesitacao", "som", "repeticao", "erro", "fora"]);
+    expect(await page.locator('[data-act="text-suggestions"]').count()).toBe(0);
+    expect(await page.locator('.tm-assist [data-act="side-tab"]').count()).toBe(0);
+    // The file's header is the text's own; the counter and the arrows are in the panel's last row.
+    expect(await page.locator("section.script-block .script-file").first().textContent()).toContain("fala.mp4");
+    expect(await cutOf()).toBe(t("script.cutOf", { i: 1, n: 6 }));
+    expect(await page.locator(".te-sug-nav [data-act=sug-prev]").isVisible()).toBe(true);
+    expect(await page.locator(".te-sug-nav [data-act=sug-next]").isVisible()).toBe(true);
+    expect(await page.locator(".te-sug-nav [data-act=sug-dismiss-all]").isVisible()).toBe(true);
+    expect(await page.locator(".te-sug-nav [data-act=sug-apply]").textContent()).toBe(tn("script.removeN", 5));
+    // Proposed, not applied: every word still plays.
+    expect(await page.locator(".script-text .w.cut").count()).toBe(0);
+    // The footer: back to Cuts, next to Captions applying what is struck; the step shows how many.
+    expect(await nextStep()).toBe(t("textShell.step4"));
+    expect(await nextWhat()).toBe(tn("textCuts.applies", 5));
+    expect(await page.locator(".tm-step[aria-current] .tm-step-note").textContent()).toBe(tn("textCuts.cuts", 5));
+    expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
   });
 
   it("a kind's switch un-strikes all its cuts and updates the length", async () => {
-    expect(await screen()).toBe("review");
-    expect(await page.locator(".rev-len").textContent()).toMatch(/^0:24 → 0:\d\d$/);
+    expect(await screen()).toBe("editor");
+    expect(await page.locator(".te-sugs-top .te-sug-len").textContent()).toMatch(/^0:24 → 0:\d\d$/);
     const before = await lengthAfter();
     expect(before).toBeLessThan(24);
-    const sw = page.locator("[data-act=rev-kind][data-kind=hesitacao]");
-    expect(await sw.getAttribute("aria-checked")).toBe("true");
-    await sw.click();
-    expect(await sw.getAttribute("aria-checked")).toBe("false");
+    const sw = kindSwitch("hesitacao");
+    expect(await sw.isChecked()).toBe(true);
+    await sw.uncheck();
+    expect(await kindSwitch("hesitacao").isChecked()).toBe(false);
     expect(await struck()).toEqual(["fala:c0", "fala:c2", "fala:c3"]);
     const m = await marks();
     expect([m["fala:c1"], m["outra:a1"]]).toEqual(["dotted", "dotted"]);
-    expect(await page.locator(".rev-kind[data-kind=hesitacao] .rev-kcount").textContent()).toBe(`2 · ${t("textCuts.stays")}`);
+    expect(await kindCount("hesitacao")).toBe(t("script.kindStays", { n: 2 }));
     expect(await lengthAfter()).toBeGreaterThan(before);
     expect(await nextWhat()).toBe(tn("textCuts.applies", 3));
-    await sw.click();
+    expect(await page.locator(".te-sug-nav [data-act=sug-apply]").textContent()).toBe(tn("script.removeN", 3));
+    await kindSwitch("hesitacao").check();
     expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
     expect(await lengthAfter()).toBe(before);
     // A kind with no cuts cannot be switched.
-    expect(await page.locator("[data-act=rev-kind][data-kind=pausa]").isDisabled()).toBe(true);
+    expect(await kindSwitch("pausa").isDisabled()).toBe(true);
+    expect(await kindCount("pausa")).toBe("0");
   });
 
-  it("the Pauses field opens with the last value, re-marks at once and remembers every change (D1)", async () => {
-    const field = page.locator("[data-act=rev-pause]");
-    expect(await field.inputValue()).toBe("> 10 s");
-    const pauses = async () => Object.keys(await marks()).filter((k) => k.startsWith("pause:")).length;
-    expect(await pauses()).toBe(0);
-    await field.fill("> 2");
-    await page.waitForFunction(() => document.querySelectorAll('.tc-review .sv-mark[data-mark^="pause:"]').length > 0);
-    const at2 = await pauses();
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}").pauseCut)).toBe(2);
-    // Pauses follow their switch (on in Standard).
+  it("the Pauses field opens with the last value, re-marks at once and remembers every change, also under 1 s (D1)", async () => {
+    // Just the number, in the interface's number format; the default threshold.
+    expect(await pauseField().inputValue()).toBe(fmtNumber(10));
+    const pauseIds = async () => Object.keys(await marks()).filter((k) => k.startsWith("pause:"));
+    /** The lengths (s) of the pauses marked now, as their pills show them ("0.3 s"). */
+    const pauseLengths = () => page.locator(".script-text .w.pause[data-sug=pausa]").evaluateAll((els) => els.map((e) => Number.parseFloat(e.textContent ?? "")));
+    expect(await pauseIds()).toEqual([]);
+    // Typing is not kept key by key: when the field is left (Enter).
+    await pauseField().click();
+    await pauseField().fill("> 2");
+    expect(await pausePref()).not.toBe(2);
+    await pauseField().press("Enter");
+    await expect.poll(async () => (await pauseIds()).length).toBeGreaterThan(0);
+    const at2 = (await pauseIds()).length;
+    expect(await pausePref()).toBe(2);
+    expect(await pauseField().inputValue()).toBe(fmtNumber(2));
+    // Pauses the review did not have follow the level (Standard cuts pauses): struck, and counted by the next button.
     expect((await struck()).filter((k) => k.startsWith("pause:")).length).toBe(at2);
-    await field.fill("> 5");
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}").pauseCut)).toBe(5);
-    expect(await pauses()).toBeLessThan(at2);
-    await field.blur();
-    expect(await field.inputValue()).toBe("> 5 s");
+    expect(await kindSwitch("pausa").isChecked()).toBe(true);
+    expect(await nextWhat()).toBe(tn("textCuts.applies", 5 + at2));
+    // The person's last toggle of the Pauses switch wins from then on: off, and the pauses a new threshold brings stay off.
+    await kindSwitch("pausa").uncheck();
+    expect((await struck()).filter((k) => k.startsWith("pause:"))).toEqual([]);
+    await typePause("5");
+    await expect.poll(pausePref).toBe(5);
+    await expect.poll(async () => (await pauseIds()).length).toBeLessThan(at2);
+    expect((await pauseIds()).length).toBeGreaterThan(0);
+    // A value under 1 s: the short pauses of the take are in the text (Clean view too) and marked.
+    await typePause("0,3");
+    await expect.poll(pausePref).toBe(0.3);
+    await expect.poll(async () => (await pauseIds()).length).toBeGreaterThan(at2);
+    const lengths = await pauseLengths();
+    expect(lengths.some((x) => x < 1)).toBe(true);
+    expect(lengths.every((x) => x >= 0.3)).toBe(true);
+    expect(await page.locator(".script.texto").getAttribute("class")).toContain("view-clean");
+    expect(await page.locator(".script-text .w.pause[data-sug=pausa]").evaluateAll((els) => els.every((e) => e.getClientRects().length > 0))).toBe(true);
+    expect(await pauseField().inputValue()).toBe(fmtNumber(0.3));
+    // New pauses came in off (the switch was left off); on again strikes them all.
+    expect((await struck()).filter((k) => k.startsWith("pause:"))).toEqual([]);
+    await kindSwitch("pausa").check();
+    expect((await struck()).filter((k) => k.startsWith("pause:")).length).toBe((await pauseIds()).length);
+    // Picked from the field's list.
+    await page.locator('.te-sugs-top [data-act="sug-pause"] .pc-open').click();
+    await page.locator(".ctx-menu.pc-menu").waitFor({ state: "visible" });
+    expect(await page.locator(".ctx-menu.pc-menu .ctx-item").allTextContents()).toEqual([0.3, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10].map((v) => `> ${fmtNumber(v, { maximumFractionDigits: 2 })} s`));
+    await page.locator(".ctx-menu.pc-menu .ctx-item").nth(7).click(); // > 5 s
+    await expect.poll(pausePref).toBe(5);
+    await expect.poll(() => pauseField().inputValue()).toBe(fmtNumber(5));
     // Back to S2 and forward again: the field opens with 5.
     await page.locator("[data-act=journey-back]").click();
     await waitScreen("cuts");
     await level("standard").click();
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("review");
-    expect(await page.locator("[data-act=rev-pause]").inputValue()).toBe("> 5 s");
+    await waitMarks();
+    expect(await pauseField().inputValue()).toBe(fmtNumber(5));
     // Back to the default for the next tests.
-    await page.locator("[data-act=rev-pause]").fill("> 10");
-    await page.waitForFunction(() => document.querySelectorAll('.tc-review .sv-mark[data-mark^="pause:"]').length === 0);
-  });
-
-  it("the popover keeps one cut, cuts it again and closes with Esc", async () => {
-    await page.locator('.tc-review .sv-mark[data-mark="fala:c2"]').click();
-    const pop = page.locator(".rev-pop");
-    await pop.waitFor();
-    expect(await pop.textContent()).toContain(t("textCuts.kind.repeticao"));
-    expect(await pop.textContent()).toContain("said twice");
-    await shot("s2c-popover");
-    expect(await page.locator(".rev-of").textContent()).toBe(t("textCuts.cutOf", { i: "3", n: "6" }));
-    await pop.locator("[data-act=rev-keep]").click();
-    expect((await marks())["fala:c2"]).toBe("dotted");
-    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c3", "outra:a1"]);
-    // The repeat switch stays on: only that cut changed.
-    expect(await page.locator("[data-act=rev-kind][data-kind=repeticao]").getAttribute("aria-checked")).toBe("true");
-    await pop.locator("[data-act=rev-cut]").click();
-    expect((await marks())["fala:c2"]).toBe("struck");
-    await page.keyboard.press("Escape");
-    expect(await pop.count()).toBe(0);
-    expect(await screen()).toBe("review");
+    await typePause("10");
+    await expect.poll(async () => (await pauseIds()).length).toBe(0);
+    expect(await pausePref()).toBe(10);
+    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
   });
 
   it("◀ ▶ walk every cut in order, and wrap", async () => {
     const order = ["fala:c0", "fala:c1", "fala:c2", "fala:c3", "fala:c4", "outra:a1"];
-    const cur = () => page.evaluate(() => document.querySelector<HTMLElement>(".tc-review .sv-mark.cur")?.dataset.mark ?? null);
-    await page.locator('.tc-review .sv-mark[data-mark="fala:c0"]').click();
-    await page.keyboard.press("Escape");
-    expect(await cur()).toBe("fala:c0");
+    const n = order.length;
+    const of = (i: number) => t("script.cutOf", { i, n });
+    // To the first cut, wherever the counter was.
+    await page.locator("[data-act=sug-next]").click();
+    for (let i = 0; i < n && (await cutOf()) !== of(1); i++) await page.locator("[data-act=sug-next]").click();
+    expect(await cutOf()).toBe(of(1));
     const seen: string[] = [];
-    for (let i = 0; i < order.length; i++) {
-      seen.push((await cur())!);
-      expect(await page.locator(".rev-of").textContent()).toBe(t("textCuts.cutOf", { i: String(i + 1), n: String(order.length) }));
-      await page.locator("[data-act=rev-next]").click();
+    for (let i = 0; i < n; i++) {
+      seen.push((await currentCut())!);
+      expect(await cutOf()).toBe(of(i + 1));
+      await page.locator("[data-act=sug-next]").click();
     }
     expect(seen).toEqual(order);
-    expect(await cur()).toBe("fala:c0");
-    await page.locator("[data-act=rev-prev]").click();
-    expect(await cur()).toBe("outra:a1");
+    expect(await currentCut()).toBe("fala:c0");
+    expect(await cutOf()).toBe(of(1));
+    // The playhead goes with it: the first cut starts at 0.3 s.
+    await expect.poll(() => page.evaluate(() => window.chrisCut.state().time)).toBeCloseTo(0.3, 1);
+    await page.locator("[data-act=sug-prev]").click();
+    expect(await currentCut()).toBe("outra:a1");
+    expect(await cutOf()).toBe(of(n));
   });
 
   it("“Listen without it” plays around the passage and skips it", async () => {
-    await page.locator('.tc-review .sv-mark[data-mark="fala:c2"]').click();
-    await page.locator(".rev-pop").waitFor();
+    await (await markEl("fala:c2")).click();
+    await page.locator(".te-sugpop").waitFor();
     await page.evaluate(() => {
       window.__times = [];
       window.__sampling = true;
@@ -449,10 +530,11 @@ describe("S2c Review", () => {
       };
       loop();
     });
-    await page.locator("[data-act=rev-listen]").click();
+    await page.locator(".te-sugpop [data-act=rev-listen]").click();
     await page.waitForFunction(() => window.chrisCut.state().playing);
     await page.waitForFunction(() => !window.chrisCut.state().playing, null, { timeout: 20_000 });
     const all = await page.evaluate(() => ((window.__sampling = false), window.__times));
+    await page.keyboard.press("Escape");
     // From the seek to 2 s before the passage on (the playhead was elsewhere before).
     const times = all.slice(all.findIndex((x) => x < 0.5));
     // The passage is 1.8 to 2.6 s: played from 0, never inside it, stopped about 2 s after it.
@@ -460,32 +542,108 @@ describe("S2c Review", () => {
     expect(times.filter((x) => x > 1.95 && x < 2.5)).toEqual([]);
     expect(times.some((x) => x > 3)).toBe(true);
     expect(Math.max(...times)).toBeLessThan(5.5);
+  });
+
+  it("the popover of one cut: its reason, Esc closes it, Remove cuts that one (one undo)", async () => {
+    await (await markEl("fala:c2")).click();
+    const pop = page.locator(".te-sugpop");
+    await pop.waitFor();
+    expect(await pop.textContent()).toContain(t("textCuts.kind.repeticao"));
+    expect(await pop.textContent()).toContain("said twice");
+    expect(await pop.locator("[data-act]").evaluateAll((els) => els.map((e) => e.getAttribute("data-act")))).toEqual(["rev-listen", "sug-cut", "sug-dismiss"]);
+    await shot("s3-cut-popover");
     await page.keyboard.press("Escape");
+    await expect.poll(() => pop.count()).toBe(0);
+    expect(await screen()).toBe("editor");
+    expect((await marks())["fala:c2"]).toBe("struck");
+    // Remove: that cut leaves the video now, one undo brings it back (proposed again).
+    const before = await project();
+    await (await markEl("fala:c2")).click();
+    await pop.waitFor();
+    await pop.locator("[data-act=sug-cut]").click();
+    await expect.poll(async () => (await marks())["fala:c2"]).toBeUndefined();
+    expect(await pop.count()).toBe(0);
+    expect(content(await project())).not.toBe(content(before));
+    expect(await page.evaluate(() => window.__tc().doc().tokens.filter((k) => !k.cut && k.text === "hoje").length)).toBe(1);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => content(await project())).toBe(content(before));
+    await expect.poll(async () => (await marks())["fala:c2"]).toBe("struck");
+    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
   });
 
-  it("“Cut nothing” goes to the text (step 3) and changes nothing", async () => {
-    const before = JSON.stringify(await project());
-    await page.locator("[data-act=journey-secondary]").click();
-    await waitScreen("editor");
-    expect(JSON.stringify(await project())).toBe(before);
+  it("removing one cut leaves the other proposals as they were, also the ones after it in the same clip", async () => {
+    const before = await project();
+    await (await markEl("fala:c2")).click();
+    const pop = page.locator(".te-sugpop");
+    await pop.waitFor();
+    await pop.locator("[data-act=sug-cut]").click();
+    await expect.poll(async () => content(await project())).not.toBe(content(before));
+    try {
+      // The clip is in two pieces now: the laugh and the goodbye, after the cut, are still proposed.
+      await expect.poll(marks).toEqual({ "fala:c0": "struck", "fala:c1": "struck", "fala:c3": "struck", "fala:c4": "dotted", "outra:a1": "struck" });
+      expect(await nextWhat()).toBe(tn("textCuts.applies", 4));
+    } finally {
+      await page.evaluate(() => window.chrisCut.store.undo());
+      await expect.poll(async () => content(await project())).toBe(content(before));
+    }
   });
 
-  it("next applies every struck cut as one undo; the project passes parseProject", async () => {
+  it("Dismiss in the popover leaves that cut in the video and proposes it no more; only that cut changes", async () => {
+    const before = await project();
+    await expect.poll(async () => (await marks())["fala:c2"]).toBe("struck");
+    await (await markEl("fala:c2")).click();
+    const pop = page.locator(".te-sugpop");
+    await pop.waitFor();
+    await pop.locator("[data-act=sug-dismiss]").click();
+    await expect.poll(async () => (await marks())["fala:c2"]).toBeUndefined();
+    expect(await pop.count()).toBe(0);
+    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c3", "outra:a1"]);
+    expect(await kindCount("repeticao")).toBe("0");
+    expect(await cutOf()).toMatch(new RegExp(`${t("script.cutOf", { i: "@", n: 5 }).replace("@", "\\d")}$`));
+    expect(await nextWhat()).toBe(tn("textCuts.applies", 4));
+    expect(content(await project())).toBe(content(before));
+  });
+
+  it("“Dismiss all” leaves every proposal in the video: next goes to Captions (step 4) and changes nothing", async () => {
+    const before = content(await project());
+    await page.locator("[data-act=sug-dismiss-all]").click();
+    await expect.poll(async () => Object.keys(await marks())).toEqual([]);
+    expect(await page.locator("[data-act=sug-dismiss-all]").isVisible()).toBe(false);
+    expect(await page.locator("[data-act=sug-apply]").isDisabled()).toBe(true);
+    expect(await page.locator(".te-sugs-top .te-sug-len").isVisible()).toBe(false);
+    expect(await cutOf()).toBe("");
+    expect(await nextWhat()).toBe("");
+    expect(await page.locator(".tm-step-note").count()).toBe(0);
+    await page.locator("[data-act=journey-next]").click();
+    await waitScreen("captions");
+    expect(content(await project())).toBe(before);
+    expect(await page.evaluate(() => window.__tc().journey.added.cuts)).toBe(0);
+  });
+
+  it("next applies every struck cut as one undo and opens Captions (step 4); the project passes parseProject", async () => {
+    // A fresh page: what was dismissed above is proposed again.
+    await boot();
     await toCuts();
     await level("standard").click();
     await page.locator("[data-act=cut-zoom]").uncheck();
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
-    expect(await nextStep()).toBe(t("textShell.step3"));
+    await waitMarks();
+    expect(await nextStep()).toBe(t("textShell.step4"));
     expect(await nextWhat()).toBe(tn("textCuts.applies", 5));
     const before = await project();
+    const depth = await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
     await page.locator("[data-act=journey-next]").click();
+    await waitScreen("captions");
+    // The cuts are one step of the history.
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length)).toBe(depth + 1);
+    // Back in the text: what was struck is gone from what plays; the off-topic guess stays.
+    await page.evaluate(() => window.__tc().go("editor"));
     await waitScreen("editor");
     const after = await project();
     expect(() => parseProject(after)).not.toThrow();
     expect(after.clips.length).toBeGreaterThan(before.clips.length);
-    // What was struck is gone from what plays; the off-topic guess stays.
+    // "Hide the cuts" was off in S2: no zoom.
+    expect(after.clips.some((c) => c.autoZoom)).toBe(false);
     const played = await page.evaluate(() => window.__tc().doc().tokens.filter((k) => !k.cut && k.kind !== "pause").map((k) => k.text));
     expect(played).not.toContain("é...");
     expect(played).not.toContain("Ahn");
@@ -495,7 +653,7 @@ describe("S2c Review", () => {
     expect(await page.evaluate(() => window.__tc().journey.added.cuts)).toBe(5);
     // One step back gives the project as it was.
     await page.evaluate(() => window.chrisCut.store.undo());
-    expect(content(await project())).toBe(content(before));
+    await expect.poll(async () => content(await project())).toBe(content(before));
     await page.evaluate(() => window.chrisCut.store.flush());
   });
 });
@@ -553,7 +711,7 @@ describe("S2b Finding cuts", () => {
     mock.jobs = [];
   });
 
-  it("with instructions it runs the pass again with them and opens the review with the new cuts", async () => {
+  it("with instructions it runs the pass again with them and opens the text with the new cuts marked", async () => {
     await boot();
     await toCuts();
     await level("light").click();
@@ -570,13 +728,12 @@ describe("S2b Finding cuts", () => {
     mock.bundles.set("outra", { ...OUTRA, analysis: { display: {}, cuts: [cut("n2", "som", 4, 4, OUTRA_WORDS, "noise")], createdAt: at } });
     mock.jobs = [];
     for (const id of ["fala", "outra"]) await emit({ type: "job", job: { ...runningJob(id), status: "done", progress: 1 } });
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    await waitMarks();
     expect(await struck()).toEqual(["fala:n1", "outra:n2"]);
     mock.bundles.clear();
   });
 
-  it("a re-pass with instructions that fails: plain reason, no loading footer; the earlier analysis is back for a review without instructions (9.3 X9)", async () => {
+  it("a re-pass with instructions that fails: plain reason, no loading footer; the earlier analysis is back for cuts without instructions (9.3 X9)", async () => {
     await boot();
     await toCuts();
     await level("light").click();
@@ -600,19 +757,18 @@ describe("S2b Finding cuts", () => {
     expect(await page.locator("[data-act=journey-next]").isDisabled()).toBe(true);
     expect(await page.locator(".tm-step-note").count()).toBe(0);
 
-    // Back to S2, Standard without instructions: the pass of every file is ready, straight to S2c with its cuts.
+    // Back to S2, Standard without instructions: the pass of every file is ready, straight to the text with its cuts.
     await page.locator("[data-act=journey-back]").click();
     await waitScreen("cuts");
     await level("standard").click();
     await page.locator("[data-act=cut-instructions]").fill("");
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    await waitMarks();
     expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
     mock.bundles.clear();
   });
 
-  it("Summary asks the summary job for the target and reviews its cuts", async () => {
+  it("Summary asks the summary job for the target and marks its cuts in the text", async () => {
     await boot();
     await toCuts();
     const target = page.locator("[data-act=cut-target]");
@@ -641,18 +797,17 @@ describe("S2b Finding cuts", () => {
     const i = await page.evaluate(() => window.__tc().doc().tokens.findIndex((k) => k.text === "Tchau."));
     expect(i).toBeGreaterThan(0);
     await json(mock.summaryRoute!, { job: mock.summary[0].job, revision: "r1", cuts: [{ from: i, to: i, note: "goodbye" }] });
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    await waitMarks();
     const m = await marks();
     expect(m["summary:1"]).toBe("struck");
     // The summary replaces the analysis' off-topic guess on the same words.
     expect(m["fala:c4"]).toBeUndefined();
-    expect(await page.locator("[data-act=rev-kind][data-kind=fora]").getAttribute("aria-checked")).toBe("true");
+    expect(await kindSwitch("fora").isChecked()).toBe(true);
   });
 });
 
 describe("The P0 case", () => {
-  it("applying a review whose first cut is the first sentence of a clip at 0 with captions works", async () => {
+  it("applying cuts whose first one is the first sentence of a clip at 0 with captions works", async () => {
     await boot();
     // Captions first (step 4 creates them, then the final review).
     await page.evaluate(() => window.__tc().go("captions"));
@@ -664,16 +819,18 @@ describe("The P0 case", () => {
     await toCuts();
     await level("standard").click();
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
+    await waitMarks();
     // The first cut is "Olá pessoal." at 0 s.
-    expect(await page.evaluate(() => document.querySelector<HTMLElement>(".tc-review .sv-mark[data-mark]")?.dataset.mark)).toBe("fala:c0");
+    expect(Object.keys(await marks())[0]).toBe("fala:c0");
     expect((await marks())["fala:c0"]).toBe("struck");
     const before = await project();
     expect(before.subtitles.items.length).toBeGreaterThan(0);
+    // The text's next applies them and goes on to Captions (step 4).
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("editor");
+    await waitScreen("captions");
     expect(await page.getByText(t("script.editFailed")).count()).toBe(0);
+    await page.evaluate(() => window.__tc().go("editor"));
+    await waitScreen("editor");
     const after = await project();
     expect(after).not.toEqual(before);
     expect(() => parseProject(after)).not.toThrow();
@@ -757,27 +914,36 @@ describe("Opened alone (More actions) and the badge", () => {
     await waitScreen("editor");
   });
 
-  it("S2c alone: no step bar and no “Cut nothing”; next applies in one undo and opens the editor", async () => {
+  it("S2 alone with a level: the editor opens with the cuts marked; “Remove N” applies them in one undo, cuts only", async () => {
     await page.evaluate(() => window.__tc().go("cuts", { alone: true }));
     await waitScreen("cuts");
     await page.locator(".tc-cuts").waitFor();
-    await level("standard").click();
-    await page.locator("[data-act=journey-next]").click();
-    await waitScreen("review");
-    await page.locator(".tc-review .sv-mark[data-mark]").first().waitFor();
     expect(await steps()).toBe(0);
-    expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
-    expect(await backLabel()).toBe(t("textMore.back"));
-    expect(await nextStep()).toBe(t("textCuts.editor"));
-    const before = await project();
+    await level("standard").click();
+    // "Hide the cuts" on (an earlier test left it off).
+    await page.locator("[data-act=cut-zoom]").check();
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("editor");
+    await waitMarks();
+    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
+    expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
+    const apply = page.locator(".te-sug-nav [data-act=sug-apply]");
+    expect(await apply.textContent()).toBe(tn("script.removeN", 5));
+    const before = await project();
+    const depth = await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
+    await apply.click();
+    await expect.poll(async () => (await project()).clips.length).toBeGreaterThan(before.clips.length);
+    // Still in the text; what was applied is not proposed any more.
+    expect(await screen()).toBe("editor");
+    await expect.poll(struck).toEqual([]);
+    await expect.poll(() => apply.isDisabled()).toBe(true);
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length)).toBe(depth + 1);
     const after = await project();
-    expect(after.clips.length).toBeGreaterThan(before.clips.length);
+    // "Hide the cuts" was on in S2: the cuts got the alternating zoom in the same step.
+    expect(after.clips.some((c) => c.autoZoom)).toBe(true);
     // Cuts only: no captions.
     expect(after.subtitles.items).toEqual([]);
     await page.evaluate(() => window.chrisCut.store.undo());
-    expect(content(await project())).toBe(content(before));
+    await expect.poll(async () => content(await project())).toBe(content(before));
     await page.evaluate(() => window.chrisCut.store.flush());
   });
 

@@ -1,6 +1,7 @@
 /**
- * Narration for the assistant (src/server/narration.ts): voices, the estimate,
- * and text to speech that becomes a file, an asset, a clip and a transcript.
+ * Narration for the assistant (src/server/narration.ts): the estimate, and text
+ * to speech that becomes a file, an asset, a clip and a transcript. The voices
+ * are those of `list_voices` (chat.ts, covered in test/tts.test.ts).
  * ElevenLabs is a fake (as in test/tts.test.ts; never the real API): its speech
  * is a real MP3 made by ffmpeg, as long as the text takes at 0.05 s a character.
  */
@@ -58,6 +59,7 @@ async function fakeEleven(url: string, init: { method?: string; headers?: Record
       voices: [
         { voice_id: "clara", name: "Clara", category: "cloned", is_owner: true, preview_url: "https://storage.example/clara.mp3", labels: { gender: "female", accent: "brazilian" } },
         { voice_id: "rachel", name: "Rachel", category: "premade", preview_url: "https://storage.example/rachel.mp3" },
+        { voice_id: "broken", name: "Broken", category: "premade" },
       ],
     });
   if (u.pathname === "/v1/shared-voices") return json({ voices: [{ voice_id: "livia", name: "Lívia", gender: "female", language: u.searchParams.get("language"), preview_url: null }] });
@@ -131,10 +133,8 @@ describe("narration: before paying", () => {
   });
 
   it("without a key: the voices say so and nothing is generated, in words the assistant can pass on", async () => {
-    const v = await tools.json<{ hasKey: boolean; voices: unknown[]; note: string }>("list_voices");
-    expect(v).toMatchObject({ hasKey: false, voices: [], narrator: null });
-    expect(v.note).toMatch(/Settings → Transcription/);
-    const r = await tools.call("generate_narration", { text: "Olá, pessoal.", voiceId: "clara" });
+    expect(await tools.json<{ hasKey: boolean; voices: unknown[] }>("list_voices")).toMatchObject({ hasKey: false, voices: [] });
+    const r = await tools.call("generate_narration", { text: "Olá, pessoal.", voice: "clara" });
     expect(r.isError).toBe(true);
     expect(textOf(r)).toMatch(/No ElevenLabs key.*nothing was generated/);
     expect(spoken).toHaveLength(0);
@@ -154,23 +154,11 @@ describe("narration: before paying", () => {
     expect(spoken).toHaveLength(0);
   });
 
-  it("lists the voices the plan can use, the narrator, the cast and the credits left", async () => {
+  it("a voice that is not in the account's list: refuses and points to list_voices", async () => {
     await settings.addElevenLabsKey(KEY);
-    const v = await tools.json<{ hasKey: boolean; account: Record<string, unknown>; narrator: unknown; cast: unknown[]; voices: { id: string; name: string; category: string; language?: string }[] }>("list_voices", { language: "pt-BR" });
-    expect(v.hasKey).toBe(true);
-    expect(v.account).toEqual({ plan: "creator", creditsUsed: 1200, creditsLimit: 100000, creditsLeft: 98800 });
-    expect(v.narrator).toBeNull();
-    expect(v.voices.map((x) => x.id)).toEqual(["clara", "rachel", "livia"]);
-    expect(v.voices[0]).toEqual({ id: "clara", name: "Clara", category: "own", gender: "female", accent: "brazilian" });
-    // The shared library was asked in the language given.
-    expect(v.voices[2]).toMatchObject({ category: "library", language: "pt" });
-    expect(spoken).toHaveLength(0);
-  });
-
-  it("no narrator and no voice: refuses and says how to get one", async () => {
-    const r = await tools.call("generate_narration", { text: "Olá, pessoal." });
+    const r = await tools.call("generate_narration", { text: "Olá, pessoal.", voice: "nobody" });
     expect(r.isError).toBe(true);
-    expect(textOf(r)).toMatch(/no narrator and no voiceId.*list_voices.*\/narrator/s);
+    expect(textOf(r)).toMatch(/No voice "nobody": see list_voices\. Nothing was generated/);
     expect(spoken).toHaveLength(0);
     expect((await project()).assets).toHaveLength(0);
   });
@@ -181,10 +169,10 @@ describe("narration: text to speech on the timeline", () => {
   let first: Narrated;
 
   it("creates the file, the asset, the clip at the playhead on a new narration track, and the transcript", async () => {
-    first = await tools.json<Narrated>("generate_narration", { text: TEXT, voiceId: "clara" });
+    first = await tools.json<Narrated>("generate_narration", { text: TEXT, voice: "clara" });
     expect(spoken).toHaveLength(1);
     expect(spoken[0]).toMatchObject({ voice: "clara", body: { text: TEXT, model_id: "eleven_v3", voice_settings: { speed: 1, stability: 0.5 } } });
-    expect(first).toMatchObject({ words: 8, voice: { id: "clara" }, model: "expressive", credits: TEXT.length, start: 2 });
+    expect(first).toMatchObject({ words: 8, voice: { id: "clara", name: "Clara" }, model: "expressive", credits: TEXT.length, start: 2 });
     expect(first.cached).toBeUndefined();
 
     // The file: in the project's narration folder (named in the app's language), named after the first words.
@@ -239,7 +227,7 @@ describe("narration: text to speech on the timeline", () => {
   });
 
   it("the same text with the same voice is not paid twice", async () => {
-    const again = await tools.json<Narrated>("generate_narration", { text: TEXT, voiceId: "clara", place: { start: 20 } });
+    const again = await tools.json<Narrated>("generate_narration", { text: TEXT, voice: "Clara", place: { start: 20 } });
     expect(spoken).toHaveLength(1);
     expect(again).toMatchObject({ asset: first.asset, file: first.file, credits: 0, cached: true, start: 20 });
     // The same file and asset; a second clip of it, on the same narration track (free at 20 s).
@@ -249,15 +237,14 @@ describe("narration: text to speech on the timeline", () => {
     expect(p.clips.map((c) => [c.id, c.track, c.start])).toEqual([[first.clip, first.track, 2], [again.clip, first.track, 20]]);
   });
 
-  it("the narrator is the default voice: its speed, variation and tone are used; captions on request", async () => {
+  it("a voice by its name, at a speed; the tone tags go as written; captions on request", async () => {
     const p = await project();
-    await putProject({ ...p, narrator: { voiceId: "rachel", name: "Rachel", speed: 1.1, variation: "robust", tone: "calm" }, editor: { ...p.editor, playhead: 2.5 } });
-    expect((await tools.json<{ narrator: unknown }>("list_voices")).narrator).toEqual({ voiceId: "rachel", name: "Rachel", speed: 1.1, variation: "robust", tone: "calm" });
+    await putProject({ ...p, editor: { ...p.editor, playhead: 2.5 } });
 
-    const r = await tools.json<Narrated>("generate_narration", { text: "Welcome to the channel.", captions: true, name: "Opening", language: "en-US" });
+    const r = await tools.json<Narrated>("generate_narration", { text: "[calm] Welcome to the channel.", voice: "rachel", speed: 1.1, captions: true, name: "Opening", language: "en-US" });
     expect(spoken).toHaveLength(2);
-    // The voice's own tone goes as a tag (the expressive model reads it); the words do not include it.
-    expect(spoken[1]).toMatchObject({ voice: "rachel", body: { text: "[calm] Welcome to the channel.", voice_settings: { speed: 1.1, stability: 1 } } });
+    // The tag is for the expressive model; the words do not include it.
+    expect(spoken[1]).toMatchObject({ voice: "rachel", body: { text: "[calm] Welcome to the channel.", voice_settings: { speed: 1.1, stability: 0.5 } } });
     expect(r).toMatchObject({ voice: { id: "rachel", name: "Rachel" }, words: 4, file: `${folderName("narration")}/Opening.mp3`, start: 2.5 });
 
     const after = await project();
@@ -276,9 +263,9 @@ describe("narration: text to speech on the timeline", () => {
     expect((await transcriptOf(r.asset))!.transcript.language).toBe("en");
   });
 
-  it("place: false only adds the file; the fast model drops the tags and costs half; a given track is used", async () => {
+  it("no voice named: the first the account can use; place: false only adds the file; the fast model drops the tags and costs half; a given track is used", async () => {
     const off = await tools.json<Narrated>("generate_narration", { text: "[whispers] Only in the library.", model: "fast", place: false });
-    expect(spoken[2]).toMatchObject({ voice: "rachel", body: { text: "Only in the library.", model_id: "eleven_flash_v2_5" } });
+    expect(spoken[2]).toMatchObject({ voice: "clara", body: { text: "Only in the library.", model_id: "eleven_flash_v2_5" } });
     expect(off.credits).toBe(10);
     expect(off.clip).toBeUndefined();
     expect(off.note).toMatch(/Not on the timeline/);
@@ -296,7 +283,7 @@ describe("narration: text to speech on the timeline", () => {
   it("what ElevenLabs refuses, and a text too long, come back as readable refusals", async () => {
     const n = spoken.length;
     const before = await project();
-    const bad = await tools.call("generate_narration", { text: "Hello.", voiceId: "broken" });
+    const bad = await tools.call("generate_narration", { text: "Hello.", voice: "broken" });
     expect(bad.isError).toBe(true);
     expect(textOf(bad)).toMatch(/^The narration was not generated: /);
     const long = await tools.call("generate_narration", { text: "palavra ".repeat(500) });
@@ -333,7 +320,6 @@ describe("narration: text to speech on the timeline", () => {
 
   it("the chat names what each tool did", () => {
     const ext = narrationExtension({} as never);
-    expect(ext.label!("list_voices", {})).toBe(t("narration.toolVoices"));
     expect(ext.label!("estimate_narration", { text: "x".repeat(145) })).toBe(t("narration.toolEstimate", { seconds: "10" }));
     expect(ext.label!("generate_narration", { text: "[calm] Welcome to the channel." })).toBe(t("narration.toolGenerate", { short: "Welcome to the channel." }));
   });

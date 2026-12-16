@@ -106,7 +106,9 @@ export function playStretch(pb: TextPlayback, a: number, b: number, skip?: [numb
     if (gap && tt >= gap[0] - 0.02 && tt < gap[1]) {
       const to = gap[1];
       gap = undefined;
+      // A seek pauses the preview: it goes on after the skipped passage.
       pb.seek(to);
+      pb.play();
       return;
     }
     if (tt >= b - 0.02) {

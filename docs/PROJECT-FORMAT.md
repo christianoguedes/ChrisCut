@@ -361,7 +361,7 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
 
 **Custom animation** (`"animation": "custom"` with `custom`): the assistant writes a small plain-JS file in the project's `animations/captions/` folder (named in the app's language: `animacoes/legendas/`, `animaciones/subtitulos/`, `动画/字幕动画/`) and `custom.path` points to it (relative, inside the project, `.js`). The file declares `function draw(w, u)`, called for each word of the phrase on screen at each frame (time, when the word is said, its place in the phrase, the pixel scale, the text color and the declared colors), which returns the word's look: `opacity`, `x`/`y` (frame px), `scale`, `rotate` (degrees), `color`, `textShadow`, `backgroundColor`, `fontWeight`, `letters` (share of the letters shown, with `custom.letters: true`); and optionally `function css(o)` with extra CSS. Everything else stays the editor's: the phrases, `lines`, the exact fitting, the raise over a lower third and the words pushed aside by one that grows. `custom.colors` are the colors the person adjusts in the inspector (id → label and `#RRGGBB`); `custom.name` is the card's name. The code only runs in the captions page (export and preview), never in the editor's server: it is checked first (no page, network, modules, timers, dates or random values; at most 64 KB) and refused otherwise. If it fails while drawing, the captions show as still text; the export never breaks. `custom` stays when another animation is chosen, so it can be chosen again. Exporting the project copies the file (with the subtitles). The full contract is in `src/core/caption-custom.ts` and in the `chriscut-subtitles` skill (`references/custom-animation.md`).
 
-Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the characters that fit follow `fontSize` and `letterSpacing`, so a bigger size re-splits them) and never end on an article or a preposition. `lines` changes that: `"two"` allows two lines (twice the words), `"word"` shows only the word being said. The line mode is exact on screen: a phrase that would take more lines than that with the real font (or a word wider than `maxWidth`) is scaled down to fit, the same in the editor and in the render. A line break in `text` starts a new phrase. When the text of a subtitle with `words` is edited, the words of the new text take the timing of the words they match (the same count: one to one; new words share the time of the words they replace), so the animation follows the edit without a new transcription. While a clip with `"role": "tarja"` is on screen, the phrases move up 13.5% of the height so they do not cover the lower third. The editor, the drafts and the frames (`snapshot`) show the same animation; in the final render it is made with HyperFrames (a transparent WebM on top of everything, kept in `.chris-cache/legendas/`).
+Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the characters that fit follow `fontSize` and `letterSpacing`, so a bigger size re-splits them) and never end on an article or a preposition. A phrase ends at the end of a sentence and at a silence of 0.7 s or more; at a comma or a shorter silence (0.35 s) only once it is at least half full, so a look that fits more gives longer phrases. `lines` changes that: `"two"` allows two lines (twice the words), `"word"` shows only the word being said. The line mode is exact on screen: a phrase that would take more lines than that with the real font (or a word wider than `maxWidth`) is scaled down to fit, the same in the editor and in the render. A line break in `text` starts a new phrase. When the text of a subtitle with `words` is edited, the words of the new text take the timing of the words they match (the same count: one to one; new words share the time of the words they replace), so the animation follows the edit without a new transcription. While a clip with `"role": "tarja"` is on screen, the phrases move up 13.5% of the height so they do not cover the lower third. The editor, the drafts and the frames (`snapshot`) show the same animation; in the final render it is made with HyperFrames (a transparent WebM on top of everything, kept in `.chris-cache/legendas/`).
 - `words` (optional): the timing of each word, in timeline time.
 - `language` (optional, on `subtitles`): the captions are a **translation** into this language (BCP 47: `"pt-BR"`, `"en"`, `"es"`…), made by the Text screen's **Translate** (Captions tab). Each caption keeps its times and its clip; its `words` are the translated words, timed over the time the original words were said (by their length), so the animations that follow the spoken word keep working. Key-word captions (`lines: "word"`) keep one word entry: the translated word or short expression, at the time the original word is said. While it is set, correcting a word of the transcript no longer changes the captions (they are not the transcript's words); captions made again from the text for every clip are in the language spoken, and the field goes away. Unset: the captions are in the language spoken.
 - `clip` (optional): the clip the subtitle is **linked** to (the Transcription screen links each subtitle to the piece of video the speech came from). Moving, splitting or deleting the clip does the same to its subtitles, and dragging a linked subtitle moves the clip. "Unlink" (right click) removes `clip`: then each moves on its own and the animation can drift from the speech.
@@ -381,28 +381,6 @@ Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the chara
 | `crf` | `17` | H.264 quality (lower = better) |
 | `preset` | `"medium"` | x264 speed |
 | `audioBitrate` | `"192k"` | |
-
-### `cast` and `narrator`: the project's characters
-
-Optional. The characters saved from the **Animation** window ("Save to cast"), reused by every animation of the project with the same look and voice, and the narrator's voice.
-
-```json
-"cast": [
-  {
-    "id": "ana", "name": "Ana", "description": "Saves every month, optimistic",
-    "look": { "body": "adult", "skin": "#d9a77e", "hair": "bun", "hairColor": "#2b1d14", "shirt": "#4f86c6", "pants": "#2a2f3a", "shoes": "#222222" },
-    "voice": { "provider": "elevenlabs", "voiceId": "…", "name": "Clara", "category": "own", "tone": "excited", "speed": 1.05, "variation": "natural" }
-  }
-],
-"narrator": { "provider": "elevenlabs", "voiceId": "…", "name": "Rafael", "speed": 1, "variation": "natural" }
-```
-
-| Field | |
-|---|---|
-| `id`, `name` | unique id; the name shown and used in scripts |
-| `description` | who the character is, in a few words (the assistant reads it) |
-| `look` | the 3D kit's parameters (`TOY.character`): `body` (`"child"`, `"teen"`, `"adult"`, `"tall"`: the scale), `skin`, `hair` (`"tuft"`, `"bun"`, `"bald"`, `"none"`), `hairColor`, `shirt`, `pants`, `shoes` (colours `#rrggbb`) |
-| `voice` | text-to-speech voice: `voiceId` and `name` as ElevenLabs lists them, `category` (`"own"`, `"premade"`, `"library"`: the shared library, paid plans only), default `tone` (`calm`, `excited`, `serious`, `curious`, `surprised`, `skeptical`, `confident`, `laughing`, `whispering`), `speed` (0.7–1.2) and `variation` (`"creative"`, `"natural"`, `"robust"`) |
 
 ### `editor`: the screen state
 
@@ -448,7 +426,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `subtitles.language` (captions translated by the Text screen); `cast` and `narrator` (the project's characters and voices, used by the animation window and by the assistant's narration). |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `subtitles.language` (captions translated by the Text screen). |
 
 ## Full example
 

@@ -6,10 +6,11 @@
  * analysis for every file. Nothing here calls Claude, ElevenLabs or the real whisper.
  *
  * (a) The five steps: 1 Sources (check a new file and put it first) → transcribe →
- *     2 Cuts opens on Manual → Standard → the review → Sounds off, keep one cut → next →
- *     3 Text → 4 Captions with the default style → 5 Review (the Captions tab). Each
- *     decision is ONE undo: undoing them all gives back the starting project (compared by
- *     value), and nothing is cut before the review's next.
+ *     2 Cuts opens on Manual → Standard → 3 Text with the cuts marked (the cuts panel
+ *     above the text) → Sounds off, dismiss one cut → next applies the rest →
+ *     4 Captions with the default style → 5 Review (the Captions tab). Each decision is
+ *     ONE undo: undoing them all gives back the starting project (compared by value), and
+ *     nothing is cut before the Text step's next.
  * (b) The whole journey with both files on the timeline, then Finish (cuts and captions
  *     are one undo each).
  * (c) A later visit: Text mode opens on the editor; the first sentence is deleted (the
@@ -174,6 +175,15 @@ const next = () => page.locator("[data-act=journey-next]").click();
 const nextStep = () => page.locator("[data-act=journey-next] .tm-next-step").textContent();
 /** The step the bar marks as current (1 Sources … 5 Review). */
 const currentStep = () => page.locator(".tm-step[aria-current]").getAttribute("data-step");
+/** The Text step's proposed cuts that are struck (they will be cut), one per cut of the journey's review. */
+const struckMarks = () =>
+  page.evaluate(() => {
+    const on = new Set([...document.querySelectorAll<HTMLElement>('.script-text .w[data-sug-on="1"]')].map((e) => e.dataset.k));
+    const review = (window.chrisCut.textMode as unknown as { journey: { review: { keys: string[] }[] | null } }).journey.review ?? [];
+    return review.filter((c) => c.keys.some((k) => on.has(k))).length;
+  });
+/** A kind's switch in the cuts panel above the text. */
+const kindSwitch = (k: string) => page.locator(`.te-sugs-top .te-sug-kind[data-act=sug-kind][data-kind=${k}] input.te-switch`);
 /** The clips as the timeline plays them: file, where, which part. */
 const clipsOf = (p: Project) =>
   p.clips.map((c) => ({ asset: c.asset, start: +c.start.toFixed(3), in: +c.in.toFixed(3), out: +(c.out ?? 0).toFixed(3) })).sort((a, b) => a.start - b.start);
@@ -272,7 +282,7 @@ describe("(a) Step by step, from Start to the editor", () => {
     expect(await undoDepth()).toBe(depth0 + 1);
   });
 
-  it("Cuts opens on Manual; Standard goes straight to the review (the AI pass is ready); nothing is cut yet", async () => {
+  it("Cuts opens on Manual; Standard goes straight to the text with the cuts marked (the AI pass is ready); nothing is cut yet", async () => {
     await next();
     await waitScreen("cuts");
     const level = (lv: string) => page.locator(`[data-act=cut-level][data-level=${lv}]`);
@@ -287,31 +297,31 @@ describe("(a) Step by step, from Start to the editor", () => {
     expect(await nextStep()).toBe(t("textCuts.reviewCuts"));
     await shot("s2-cuts-level");
     await next();
-    await waitScreen("review");
-    const kind = (k: string) => page.locator(`[data-act=rev-kind][data-kind=${k}]`);
-    await expect.poll(() => kind("som").getAttribute("aria-checked")).toBe("true");
-    expect(await kind("hesitacao").getAttribute("aria-checked")).toBe("true");
-    const struck = () => page.locator(".tc-review .sv-mark.sv-struck[data-mark]").evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.mark))].length);
+    await waitScreen("editor");
+    expect(await currentStep()).toBe("3");
+    await page.locator(".te-sugs.te-sugs-top").waitFor({ state: "visible" });
+    await expect.poll(() => kindSwitch("som").isChecked()).toBe(true);
+    expect(await kindSwitch("hesitacao").isChecked()).toBe(true);
     // Two files × (a sound and a filler).
-    await expect.poll(struck).toBe(4);
+    await expect.poll(struckMarks).toBe(4);
     await shot("s2c-review");
     expect(content(await project())).toBe(content(after.sources));
     expect(await undoDepth()).toBe(depth0 + 1);
   });
 
-  it("the review: Sounds off and one cut kept; next applies the other cut as ONE undo and opens the text (step 3)", async () => {
-    await page.locator("[data-act=rev-kind][data-kind=som]").click();
-    const struck = page.locator(".tc-review .sv-mark.sv-struck[data-mark]");
-    await expect.poll(() => struck.evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.mark))].length)).toBe(2);
+  it("the cuts in the text: Sounds off and one cut dismissed; next applies the other cut as ONE undo and opens Captions (step 4)", async () => {
+    await kindSwitch("som").uncheck();
+    await expect.poll(struckMarks).toBe(2);
     // Keep the first one (the filler of the first file, extra) in the video.
-    await struck.first().click();
-    await page.locator(".rev-pop [data-act=rev-keep]").click();
-    await expect.poll(() => struck.evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.mark))].length)).toBe(1);
+    await page.locator('.script-text .w[data-sug-on="1"]').first().click();
+    await page.locator(".te-sugpop [data-act=sug-dismiss]").click();
+    await expect.poll(struckMarks).toBe(1);
     // Still nothing cut before the next button.
     expect(content(await project())).toBe(content(after.sources));
+    expect(await nextStep()).toBe(t("textShell.step4"));
     await next();
-    await waitScreen("editor");
-    expect(await currentStep()).toBe("3");
+    await waitScreen("captions");
+    expect(await currentStep()).toBe("4");
     expect(await undoDepth()).toBe(depth0 + 2);
     const p = await project();
     after.review = p;
@@ -325,9 +335,15 @@ describe("(a) Step by step, from Start to the editor", () => {
   });
 
   it("the text's next opens Captions (step 4); its next creates linked captions for both files as ONE undo, then the final review (step 5)", async () => {
+    // Back in the text (step 3), with nothing struck any more: its next only goes on.
+    await page.locator('[data-act=journey-step][data-step="3"]').click();
+    await waitScreen("editor");
+    await expect.poll(currentStep).toBe("3");
     await page.locator(".script-text .w").first().waitFor();
+    await expect.poll(struckMarks).toBe(0);
     await shot("e1-editor-cut");
     expect(await nextStep()).toBe(t("textShell.step4"));
+    expect(await undoDepth()).toBe(depth0 + 2);
     await next();
     await waitScreen("captions");
     expect(await currentStep()).toBe("4");
@@ -390,7 +406,7 @@ describe("(b) the whole journey with both files on the timeline and (c) a later 
     await srv?.close();
   });
 
-  it("(b) Sources → transcription → Standard → the review → Text → Captions → Review → Finish: cuts and captions, one undo each", async () => {
+  it("(b) Sources → transcription → Standard → Text with its cuts → Captions → Review → Finish: cuts and captions, one undo each", async () => {
     start = await project();
     depth0 = await undoDepth();
     await openTextMode(page);
@@ -407,23 +423,21 @@ describe("(b) the whole journey with both files on the timeline and (c) a later 
     await waitScreen("cuts");
     await page.locator("[data-act=cut-level][data-level=standard]").click();
     await next();
-    await waitScreen("review");
-    // Standard: the sounds and the fillers of both files are struck; nothing applied yet.
-    await expect
-      .poll(() => page.locator(".tc-review .sv-mark.sv-struck[data-mark]").evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.mark))].length))
-      .toBe(4);
+    await waitScreen("editor");
+    expect(await currentStep()).toBe("3");
+    // Standard: the sounds and the fillers of both files are struck in the text; nothing applied yet.
+    await expect.poll(struckMarks).toBe(4);
     expect(content(await project())).toBe(content(start));
     expect(await undoDepth()).toBe(depth0);
+    // The text's next applies them and opens Captions.
     await next();
-    await waitScreen("editor");
+    await waitScreen("captions");
     expect(await undoDepth()).toBe(depth0 + 1);
     const cut = await project();
     // Both files lost "tudo"; each is two clips now.
     for (const id of ["fala", "extra"]) expect(cut.clips.filter((c) => c.asset === id)).toHaveLength(2);
     expect(playedOf(cut, "fala")).toBeLessThan(6 - 0.3);
     expect(playedOf(cut, "extra")).toBeLessThan(5 - 0.3);
-    await next();
-    await waitScreen("captions");
     await page.locator("[data-act=cap-preset]").first().waitFor();
     await next();
     await waitScreen("editor");
@@ -585,9 +599,8 @@ describe("(b) the whole journey with both files on the timeline and (c) a later 
     await shot("s2b-finding-cuts");
     agent.hold.wait = null;
     release();
-    await waitScreen("review", 60_000);
-    await page.locator("[data-act=journey-back]").click();
-    await waitScreen("editor");
+    // The pass ends: the editor again, with its cuts proposed (nothing applied).
+    await waitScreen("editor", 60_000);
     // Pictures only: the project is as it was.
     expect(content(await project())).toBe(before);
     expect(errors).toEqual([]);
@@ -621,9 +634,6 @@ async function holdStarts(url: string, starts: Start[]): Promise<void> {
     await route.fulfill({ response: res, json: job });
   });
 }
-
-/** The review's struck cuts (one per mark). */
-const struckMarks = () => page.locator(".tc-review .sv-mark.sv-struck[data-mark]").evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.mark))].length);
 
 describe("(d) Transcribing when the AI pass ends at once: it fails (no connection), then it answers (its end arrives before the answer to its start)", () => {
   let srv: RunningServer;
@@ -670,7 +680,7 @@ describe("(d) Transcribing when the AI pass ends at once: it fails (no connectio
     expect(content(await project())).toBe(content(start));
   });
 
-  it("Try again reruns each file's pass alone; it answers at once and the row is ready; Standard reviews both files' cuts", async () => {
+  it("Try again reruns each file's pass alone; it answers at once and the row is ready; Standard marks both files' cuts in the text", async () => {
     agent.fail.on = false;
     for (const id of ["fala", "extra"]) {
       const n = starts.length;
@@ -685,8 +695,8 @@ describe("(d) Transcribing when the AI pass ends at once: it fails (no connectio
     await waitScreen("cuts");
     await page.locator("[data-act=cut-level][data-level=standard]").click();
     await next();
-    await waitScreen("review", 30_000);
-    // Standard: the sound and the filler of both files; nothing applied yet.
+    await waitScreen("editor", 30_000);
+    // Standard: the sound and the filler of both files, struck in the text; nothing applied yet.
     await expect.poll(struckMarks).toBe(4);
     expect(content(await project())).toBe(content(start));
     expect(errors).toEqual([]);
@@ -754,7 +764,7 @@ describe("(e) Step by step: S1b transcribes a new file right there; an AI pass t
     await expect.poll(() => row.getAttribute("data-state"), { timeout: 30_000 }).toBe("ready");
   });
 
-  it("S2b: a re-pass with instructions that fails shows the reason; Back, a level without instructions: S2c keeps the earlier analysis (X9)", async () => {
+  it("S2b: a re-pass with instructions that fails shows the reason; Back, a level without instructions: the text keeps the earlier analysis' cuts (X9)", async () => {
     await next();
     await waitScreen("cuts");
     const level = (lv: string) => page.locator(`[data-act=cut-level][data-level=${lv}]`);
@@ -769,7 +779,7 @@ describe("(e) Step by step: S1b transcribes a new file right there; an AI pass t
     expect(await failed.textContent()).toContain(t("textCuts.failed", { reason: t("textCuts.noConnection") }));
     expect(await failed.locator("[data-act=busy-retry]").count()).toBe(1);
     expect(agent.passes.length).toBeGreaterThan(passes);
-    // Back, Standard without instructions: nothing is asked again, and the review has the earlier cuts of both files.
+    // Back, Standard without instructions: nothing is asked again, and the text has the earlier cuts of both files.
     agent.fail.on = false;
     await page.locator("[data-act=journey-back]").click();
     await waitScreen("cuts");
@@ -777,7 +787,7 @@ describe("(e) Step by step: S1b transcribes a new file right there; an AI pass t
     await page.locator("[data-act=cut-instructions]").fill("");
     const asked = agent.passes.length;
     await next();
-    await waitScreen("review");
+    await waitScreen("editor");
     await expect.poll(struckMarks).toBe(4);
     expect(agent.passes.length).toBe(asked);
     expect(errors).toEqual([]);

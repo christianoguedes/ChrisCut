@@ -487,7 +487,7 @@ export const findingScreen: TextScreenModule = {
 
     const paint = () => {
       if (job.state === "done") {
-        ctx.go("review", stay);
+        (alone ? toEditor(ctx, alone) : ctx.go("editor"));
         return;
       }
       if (job.state === "canceled") return;
@@ -558,7 +558,7 @@ export const findingScreen: TextScreenModule = {
     );
     if (job.state === "done") {
       // The job ended while the screen was away: the review opens.
-      setTimeout(() => ctx.go("review", stay));
+      setTimeout(() => (alone ? toEditor(ctx, alone) : ctx.go("editor")));
     } else {
       if (job.state === "failed") failedShown = true;
       if (job.state === "running") job.publish();

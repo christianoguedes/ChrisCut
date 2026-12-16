@@ -63,7 +63,7 @@ const IGNORED_TOOLS: Record<string, string> = {
  * use exactly these, whether or not that part is in this build.
  */
 const EXTENSION_TOOLS: Record<string, string[]> = {
-  narration: ["list_voices", "estimate_narration", "generate_narration"],
+  narration: ["estimate_narration", "generate_narration"],
   beats: ["find_beats"],
   visualLog: ["make_visual_log", "save_visual_log", "read_visual_log"],
   footageSearch: ["search_footage", "find_similar"],
@@ -119,7 +119,7 @@ describe("capability catalog: complete and true", () => {
   it("the walk really went through the project file", () => {
     // A renamed or reshaped object would silently stop being checked.
     expect(walked.sort()).toEqual([...WALKED].sort());
-    expect(leaves).toEqual(expect.arrayContaining(["name", "clips[].cutout", "clips[].audio.duck", "clips[].keyframes.cropLeft", "subtitles.style.animation", "subtitles.items[].words", "editor.playhead", "narrator"]));
+    expect(leaves).toEqual(expect.arrayContaining(["name", "clips[].cutout", "clips[].audio.duck", "clips[].keyframes.cropLeft", "subtitles.style.animation", "subtitles.items[].words", "editor.playhead"]));
     expect(leaves.length).toBeGreaterThan(90);
   });
 
@@ -163,7 +163,7 @@ describe("capability catalog: complete and true", () => {
 
   it("the manual sections a capability sends the assistant to exist", async () => {
     const manual = await readFile(path.join(root, "docs", "PROJECT-FORMAT.md"), "utf8");
-    // "### `cast` and `narrator`: …" holds two names.
+    // A heading may hold two names ("### `a` and `b`: …").
     const headings = new Set([...manual.matchAll(/^### (.+)$/gm)].flatMap((m) => [...m[1].matchAll(/`([^`]+)`/g)].map((n) => n[1])));
     const missing = CAPABILITIES.flatMap((c) => (c.how.manual ?? []).filter((m) => !headings.has(m)).map((m) => `${c.id} → «${m}»`));
     expect(missing, `No "### \`name\`" heading in docs/PROJECT-FORMAT.md for: ${missing.join(", ")}. Name the section as its heading does.`).toEqual([]);
@@ -375,7 +375,7 @@ describe("capability catalog: what the assistant is told", () => {
     type Answer = { capabilities: CapabilityState[]; unknown?: string[]; known?: string[] };
     const before = await a.tools.json<Answer>("get_capabilities", { ids: ["narration", "voice"] });
     expect(before.capabilities.map((c) => c.id)).toEqual(["voice", "narration"]);
-    expect(byId(before.capabilities, "narration")).toMatchObject({ ready: false, ways: [{ ready: false, needs: [REQUIREMENTS.elevenlabs.needs] }], how: { tools: ["list_voices", "estimate_narration", "generate_narration"] } });
+    expect(byId(before.capabilities, "narration")).toMatchObject({ ready: false, ways: [{ ready: false, needs: [REQUIREMENTS.elevenlabs.needs] }], how: { tools: ["estimate_narration", "generate_narration"] } });
 
     const keyId = await a.settings.addElevenLabsKey(KEY);
     try {

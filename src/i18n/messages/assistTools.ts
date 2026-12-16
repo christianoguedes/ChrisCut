@@ -6,7 +6,6 @@ export default {
   "cap.toolGet": { en: "Checked what the editor can do here", pt: "Conferiu o que o editor pode fazer aqui", es: "Revisó lo que el editor puede hacer aquí", zh: "查看了编辑器在此可以做什么" },
   // ----- narration (src/server/narration.ts)
   "narration.track": { en: "Narration", pt: "Narração", es: "Narración", zh: "旁白" },
-  "narration.toolVoices": { en: "Listed the narration voices", pt: "Listou as vozes de narração", es: "Listó las voces de narración", zh: "列出了旁白声音" },
   "narration.toolEstimate": { en: "Estimated the narration (about {seconds} s)", pt: "Estimou a narração (cerca de {seconds} s)", es: "Estimó la narración (unos {seconds} s)", zh: "估算了旁白（约 {seconds} 秒）" },
   "narration.toolGenerate": { en: "Narrated “{short}”", pt: "Narrou “{short}”", es: "Narró “{short}”", zh: "生成了旁白“{short}”" },
   // ----- beats (src/server/beats.ts)

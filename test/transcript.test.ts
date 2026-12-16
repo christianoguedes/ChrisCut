@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { t } from "../src/i18n/index.js";
 import { captionGroups } from "../src/core/captions.js";
 import { deleteClip, moveClip, moveSubtitle, splitClip, syncLinked, trimEnd, unlinkCaptions } from "../src/core/edit.js";
-import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
+import { cleanText, insertTranscribed, keptRanges, pauseCuts, trimWordsToSpeech, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 
 /** Words as [text, start, end] (or [text, start, end, "event"]). */
@@ -361,5 +361,38 @@ describe("captions linked to the clips", () => {
     const j = free.subtitles.items.findIndex((x) => x.id === caps[0].id);
     const alone = syncLinked(free, moveSubtitle(free, j, caps[0].start + 1));
     expect(alone.clips.find((x) => x.id === c.id)!.start).toBe(c.start);
+  });
+});
+
+describe("words trimmed to the detected speech (local transcripts)", () => {
+  const w = (id: number, text: string, start: number, end: number, type: TranscriptWord["type"] = "word"): TranscriptWord => ({ id, text, start, end, type });
+
+  it("whisper's back-to-back words get the silences between them, so the pause cut finds them", () => {
+    // "hoje" carries 1.5 s of silence after it; "vamos" 0.6 s before it.
+    const words = [w(0, "Olá", 0, 0.5), w(1, "hoje", 0.5, 2.5), w(2, "vamos", 2.5, 3.6), w(3, "falar.", 3.6, 4.2)];
+    const tt = (list: TranscriptWord[]): Transcript => ({ assetId: "a", language: "pt", duration: 4.2, words: list, model: "m", createdAt: "" });
+    expect(pauseCuts(tt(words), 0.5)).toEqual([]);
+    const trimmed = trimWordsToSpeech(words, [[0.05, 1.0], [3.1, 4.15]]);
+    expect(trimmed.map((x) => [x.start, x.end])).toEqual([[0, 0.5], [0.5, 1.12], [3.05, 3.6], [3.6, 4.2]]);
+    // Ids, texts and the order stay: analyses and cuts refer to the words by id.
+    expect(trimmed.map((x) => [x.id, x.text])).toEqual(words.map((x) => [x.id, x.text]));
+    const cuts = pauseCuts(tt(trimmed), 0.5);
+    expect(cuts.length).toBe(1);
+    expect(cuts[0].reason).toBe("pausa");
+    expect(pauseCuts(tt(trimmed), 3)).toEqual([]);
+  });
+
+  it("leaves alone a word with no detected speech, sound events and everything when nothing was detected", () => {
+    const words = [w(0, "baixinho", 0, 1), w(1, "(risos)", 1, 3, "event"), w(2, "fim", 3, 5)];
+    expect(trimWordsToSpeech(words, [])).toBe(words);
+    const out = trimWordsToSpeech(words, [[3.5, 4]]);
+    expect(out[0]).toBe(words[0]);
+    expect(out[1]).toBe(words[1]);
+    expect([out[2].start, out[2].end]).toEqual([3.45, 4.12]);
+    // Never shorter than a blip, never outside its own time.
+    const tiny = trimWordsToSpeech([w(0, "a", 0, 2)], [[1.99, 2.5]])[0];
+    expect(tiny.end - tiny.start).toBeGreaterThanOrEqual(0.08 - 1e-9);
+    expect(tiny.start).toBeGreaterThanOrEqual(0);
+    expect(tiny.end).toBeLessThanOrEqual(2);
   });
 });

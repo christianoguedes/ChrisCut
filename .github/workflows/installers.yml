@@ -103,6 +103,28 @@ jobs:
       # HyperFrames CLI (run here with the app's Electron as Node), the model and the skills are there.
       - name: Check the app's content
         run: node scripts/check-package.mjs release\win-unpacked\resources release\win-unpacked\ChrisCut.exe
+      # The icon Windows itself reads from the .exe (what the taskbar and the shortcuts show) must be
+      # ChrisCut's, not the blank document nor Electron's; the window's icon ships as a real file.
+      - name: Check the app's icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          if (-not (Test-Path release\win-unpacked\resources\icon.ico)) { throw "icon.ico is not in the app's resources" }
+          $exe = (Resolve-Path release\win-unpacked\ChrisCut.exe).Path
+          $ico = (Resolve-Path build\icon.ico).Path
+          $got = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
+          $want = (New-Object System.Drawing.Icon($ico, $got.Width, $got.Height)).ToBitmap()
+          if ($want.Width -ne $got.Width -or $want.Height -ne $got.Height) { throw "icon sizes differ: $($got.Width)x$($got.Height) and $($want.Width)x$($want.Height)" }
+          $diff = 0
+          for ($y = 0; $y -lt $got.Height; $y++) {
+            for ($x = 0; $x -lt $got.Width; $x++) {
+              $a = $got.GetPixel($x, $y); $b = $want.GetPixel($x, $y)
+              $diff += [Math]::Abs($a.A - $b.A) + [Math]::Abs($a.R * $a.A - $b.R * $b.A) / 255 + [Math]::Abs($a.G * $a.A - $b.G * $b.A) / 255 + [Math]::Abs($a.B * $a.A - $b.B * $b.A) / 255
+            }
+          }
+          $mean = $diff / ($got.Width * $got.Height * 4)
+          "icon $($got.Width)x$($got.Height), mean difference $([Math]::Round($mean, 2))"
+          if ($mean -gt 6) { throw "the .exe does not show ChrisCut's icon" }
       - name: Check whisper-cli in the app (offline transcription)
         shell: pwsh
         run: |
@@ -125,6 +147,81 @@ jobs:
           CHRISCUT_PACKAGED_APP: release\win-unpacked\ChrisCut.exe
           CHRIS_FFMPEG: ${{ github.workspace }}\vendor\ffmpeg\ffmpeg.exe
           CHRIS_FFPROBE: ${{ github.workspace }}\vendor\ffmpeg\ffprobe.exe
+      # Someone who already has ChrisCut and installs this one over it: the last published installer is
+      # installed first, then this one. The shortcuts made by the old install (desktop, Start menu and a
+      # copy standing for a taskbar pin) must still open the app, and Windows must read ChrisCut's icon
+      # from the installed .exe at the sizes the taskbar and Explorer use. The old install's numbers are
+      # only printed, to see what it used to show (its shortcuts had a broken icon path: see installer.nsh).
+      - name: Upgrade over the published version (shortcuts and icon)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $ico = (Resolve-Path build\icon.ico).Path
+          function IconDiff($exe, $size) {
+            $icon = [System.Drawing.Icon]::ExtractIcon($exe, 0, $size)
+            if (-not $icon) { return $null }
+            $got = $icon.ToBitmap()
+            $want = (New-Object System.Drawing.Icon($ico, $got.Width, $got.Height)).ToBitmap()
+            if ($want.Width -ne $got.Width -or $want.Height -ne $got.Height) { return $null }
+            $diff = 0
+            for ($y = 0; $y -lt $got.Height; $y++) {
+              for ($x = 0; $x -lt $got.Width; $x++) {
+                $a = $got.GetPixel($x, $y); $b = $want.GetPixel($x, $y)
+                $diff += [Math]::Abs($a.A - $b.A) + [Math]::Abs($a.R * $a.A - $b.R * $b.A) / 255 + [Math]::Abs($a.G * $a.A - $b.G * $b.A) / 255 + [Math]::Abs($a.B * $a.A - $b.B * $b.A) / 255
+              }
+            }
+            return [Math]::Round($diff / ($got.Width * $got.Height * 4), 2)
+          }
+          function Install($setup) {
+            $p = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$setup ended with $($p.ExitCode)" }
+          }
+          $shell = New-Object -ComObject WScript.Shell
+          $desktop = Join-Path ([Environment]::GetFolderPath("Desktop")) "ChrisCut.lnk"
+          $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "ChrisCut.lnk"
+          $pin = Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\ChrisCut.lnk"
+
+          $old = Join-Path $env:RUNNER_TEMP "old-setup"
+          New-Item -ItemType Directory -Force $old | Out-Null
+          $tag = gh release view --repo $env:GITHUB_REPOSITORY --json tagName --jq .tagName
+          if (-not $tag) { "no published version: nothing to upgrade from"; exit 0 }
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern "*-setup.exe" --dir $old
+          if ($LASTEXITCODE -ne 0) { throw "could not download the $tag installer" }
+          $oldSetup = (Get-ChildItem $old -Filter *.exe | Select-Object -First 1).FullName
+          "installing $tag ($(Split-Path $oldSetup -Leaf))"
+          Install $oldSetup
+          if (-not (Test-Path $desktop)) { throw "the published installer made no desktop shortcut" }
+          $oldExe = $shell.CreateShortcut($desktop).TargetPath
+          foreach ($size in 16, 24, 32, 48) { "published ${tag}: icon ${size}px, mean difference $(IconDiff $oldExe $size)" }
+          foreach ($lnk in $desktop, $menu) {
+            $s = $shell.CreateShortcut($lnk)
+            "published ${tag}: $lnk, icon from '$($s.IconLocation)', comment of $($s.Description.Length) characters"
+          }
+          New-Item -ItemType Directory -Force (Split-Path $pin) | Out-Null
+          Copy-Item $desktop $pin
+
+          $new = (Get-ChildItem release -Filter *-setup.exe | Select-Object -First 1).FullName
+          "installing this build over it ($(Split-Path $new -Leaf))"
+          Install $new
+          foreach ($lnk in $desktop, $menu, $pin) {
+            if (-not (Test-Path $lnk)) { throw "$lnk is gone after the upgrade" }
+            $s = $shell.CreateShortcut($lnk)
+            if (-not (Test-Path $s.TargetPath)) { throw "$lnk points at $($s.TargetPath), which does not exist" }
+            $from = ($s.IconLocation -split ",")[0]
+            if ($from -and -not (Test-Path $from)) { throw "$lnk takes its icon from $from, which does not exist" }
+            if ($s.Description.Length -gt 200) { throw "$lnk has a comment of $($s.Description.Length) characters" }
+            "$lnk -> $($s.TargetPath) (icon: $($s.IconLocation))"
+          }
+          $exe = $shell.CreateShortcut($desktop).TargetPath
+          if (-not (Test-Path (Join-Path (Split-Path $exe) "resources\icon.ico"))) { throw "icon.ico is not in the installed app" }
+          foreach ($size in 16, 24, 32, 48) {
+            $d = IconDiff $exe $size
+            "upgraded: icon ${size}px, mean difference $d"
+            if ($null -eq $d) { throw "Windows reads no ${size}px icon from the installed .exe" }
+            if ($d -gt 6) { throw "the installed .exe does not show ChrisCut's icon at ${size}px" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows

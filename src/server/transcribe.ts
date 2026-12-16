@@ -36,7 +36,8 @@ import { runFfmpeg } from "../core/ffmpeg.js";
 import type { MediaInfo } from "../core/probe.js";
 import { assetPath } from "../core/project-io.js";
 import { CACHE_DIR } from "../core/proxy.js";
-import type { Transcript, TranscriptBundle } from "../core/transcript.js";
+import { detectSpeech } from "../core/speech.js";
+import { trimWordsToSpeech, type Transcript, type TranscriptBundle } from "../core/transcript.js";
 import type { Project } from "../schema/project.js";
 import type { AgentQuery } from "./chat.js";
 import { noKeysMessage, scribe, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
@@ -128,7 +129,39 @@ export class Transcripts {
     }
     const key = await this.currentKey(assetId);
     if (!b.transcript || (key && b.transcript.contentKey && b.transcript.contentKey !== key)) return null;
-    return b;
+    return this.withPauses(assetId, b);
+  }
+
+  /** Local transcripts made before the words were trimmed to the speech: trimmed once, and stored. */
+  private trimming = new Map<string, Promise<TranscriptBundle>>();
+  private untrimmable = new Set<string>();
+  private withPauses(assetId: string, b: TranscriptBundle): Promise<TranscriptBundle> | TranscriptBundle {
+    const tr = b.transcript;
+    const mark = `${assetId}:${tr.createdAt}`;
+    if (tr.engine !== "local" || tr.trimmed || this.untrimmable.has(mark)) return b;
+    let run = this.trimming.get(mark);
+    if (!run) {
+      run = (async () => {
+        try {
+          const a = this.host.project().assets.find((x) => x.id === assetId);
+          if (!a) return b;
+          const speech = await detectSpeech(assetPath(this.host.dir(), a.path));
+          const next: TranscriptBundle = { ...b, transcript: { ...tr, words: trimWordsToSpeech(tr.words, speech), trimmed: true } };
+          // Only when the stored one is still the one that was read (a new transcription may have replaced it).
+          const now = JSON.parse(await readFile(this.file(assetId), "utf8")) as TranscriptBundle;
+          if (now.transcript?.createdAt !== tr.createdAt) return b;
+          await this.write({ ...now, transcript: next.transcript });
+          return { ...now, transcript: next.transcript };
+        } catch {
+          this.untrimmable.add(mark);
+          return b;
+        } finally {
+          this.trimming.delete(mark);
+        }
+      })();
+      this.trimming.set(mark, run);
+    }
+    return run;
   }
 
   async list(): Promise<{ assetId: string; hasAnalysis: boolean; createdAt: string }[]> {
@@ -356,11 +389,14 @@ export class Transcripts {
       });
       progress(0.1, t("transcribeSrv.stageLocal"));
       const r = await whisperTranscribe({ bin, model, wav, outBase: base, language, signal, onProgress: (f) => progress(0.1 + f * 0.5, t("transcribeSrv.stageLocal")) });
+      // whisper.cpp's words run back to back (the silences inside them): trimmed to the speech, the pauses show.
+      const speech = await detectSpeech(wav, signal).catch(() => null);
       return {
         assetId,
         language: r.language,
         duration: info.duration,
-        words: r.words,
+        words: speech ? trimWordsToSpeech(r.words, speech) : r.words,
+        ...(speech ? { trimmed: true } : {}),
         model: whisperModelId(this.host.whisper.spec),
         engine: "local",
         createdAt: new Date().toISOString(),

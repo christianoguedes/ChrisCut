@@ -21,12 +21,14 @@ import { h } from "./dom.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 import type { AutoEditOptions } from "../../../src/core/auto-edit.js";
 import { autoEditMark } from "./auto-edit.js";
+import { guideIsEmpty } from "../../../src/core/anim-guide.js";
+import { AnimGuide, guideTagsEl } from "./anim-guide.js";
 
 export interface ChatEnv {
   context(): ChatContext;
   message(text: string, kind?: "error" | "warn" | "info"): void;
-  /** Opens Settings (at the assistants). */
-  openSettings?(section?: "assistentes"): void;
+  /** Opens Settings (at the assistants, or at the transcription keys). */
+  openSettings?(section?: "assistentes" | "transcricao"): void;
 }
 
 /** The hook another screen calls to host the assistant (the same panel, moved in and back out). */
@@ -73,6 +75,13 @@ export class ChatPanel {
   readonly slot = h("div", { class: "chat-slot" });
   /** Called when the assistant starts or ends a turn. */
   onBusy?: (busy: boolean) => void;
+  /** The animation guide (top bar › Animation): options to mark, in place of the conversation while open. */
+  private guide: AnimGuide = new AnimGuide({
+    blocked: (section, option) => this.guideBlocked(section, option),
+    changed: () => this.input.focus(),
+    close: () => this.setGuideOpen(false),
+  });
+  private guideBtn = iconButton("motion", t("animGuide.options"), () => this.setGuideOpen(this.guide.panel.hidden), { cls: "sm flat chat-guide-btn", data: { act: "guide" } });
   private collapseBtn = iconButton("right", t("chat.collapse"), () => this.setCollapsed(!this.root.classList.contains("collapsed")), { cls: "sm flat chat-collapse", data: { act: "collapse" } });
 
   constructor(host: HTMLElement, private readonly env: ChatEnv) {
@@ -118,12 +127,14 @@ export class ChatPanel {
     const composer = h(
       "div",
       { class: "chat-composer" },
+      this.guide.tags,
       this.chips,
       this.input,
       h(
         "div",
         { class: "chat-bar" },
         iconButton("attach", t("chat.attach"), () => this.files.click(), { cls: "sm flat chat-attach" }),
+        this.guideBtn,
         this.agent,
         this.model,
         this.effort,
@@ -150,7 +161,7 @@ export class ChatPanel {
       void this.attach(list);
     });
     this.composer = composer;
-    this.root.append(head, this.loginNote, this.slot, this.list, this.history, composer);
+    this.root.append(head, this.loginNote, this.slot, this.list, this.guide.panel, this.history, composer);
     openSettingsHook = () => this.openSettings();
     host.appendChild(this.root);
     void this.load();
@@ -210,9 +221,71 @@ export class ChatPanel {
     return this.screen === "timeline" ? c : { ...c, screen: this.screen, ...(this.screen === "text" && textScreen ? { textScreen } : {}) };
   }
 
+  // ------------------------------------------------------------ animation guide
+
+  /**
+   * A new animation: a new conversation (the current one stays in the history)
+   * with the guide open in its place. While a turn runs the conversation is
+   * left alone: the guide opens over it, for the next message.
+   */
+  async newAnimation(): Promise<void> {
+    this.focus();
+    if (!this.state?.busy && this.state?.items.length) {
+      try {
+        await this.reset();
+      } catch (e) {
+        return this.env.message(t("chat.error", { message: (e as Error).message }), "error");
+      }
+    }
+    this.guide.reset();
+    this.setGuideOpen(true);
+  }
+
+  /** Called when the animation guide opens (another card over the conversation gives way to it). */
+  onGuideOpen?: () => void;
+
+  /** Closes the animation guide, when it is open (the auto edit card takes its place). */
+  closeGuide(): void {
+    if (!this.guide.panel.hidden) this.setGuideOpen(false);
+  }
+
+  private setGuideOpen(on: boolean): void {
+    if (on && !this.history.hidden) void this.toggleHistory(false);
+    if (on) this.onGuideOpen?.();
+    this.guide.panel.hidden = !on;
+    this.root.classList.toggle("show-guide", on);
+    this.guideBtn.classList.toggle("on", on);
+    this.guideBtn.setAttribute("aria-pressed", String(on));
+    this.setPlaceholder();
+    if (on) this.input.focus();
+  }
+
+  private setPlaceholder(): void {
+    this.input.placeholder = this.guide.panel.hidden ? t("chat.placeholderAgent", { agentName: this.agentName() }) : t("animGuide.placeholder");
+  }
+
+  /** An option that needs something the editor does not have now: says what, and stops the click. */
+  private async guideBlocked(section: string, option: string): Promise<boolean> {
+    const c = this.env.context();
+    let why = "";
+    if (section === "duration" && option === "range" && (c.marks?.in === undefined || c.marks?.out === undefined)) why = t("animGuide.noRange");
+    else if (section === "duration" && option === "clip" && (c.selection as { kind?: string } | null | undefined)?.kind !== "clip") why = t("animGuide.noClip");
+    else if (section === "sound" && option === "narration") {
+      const s = await api.settings().catch(() => null);
+      if (s && !s.elevenLabsKeys.length) {
+        this.env.message(t("animGuide.noKey"), "warn");
+        this.env.openSettings?.("transcricao");
+        return true;
+      }
+    }
+    if (why) this.env.message(why, "warn");
+    return !!why;
+  }
+
   // ------------------------------------------------------------ history
 
   private async toggleHistory(show = this.history.hidden): Promise<void> {
+    if (show) this.setGuideOpen(false);
     this.history.hidden = !show;
     this.root.classList.toggle("show-history", show);
     this.historyBtn.classList.toggle("on", show);
@@ -473,7 +546,7 @@ export class ChatPanel {
     // The top bar's chat button carries the assistant's name too.
     const top = document.querySelector("#chatToggle .chat-toggle-name");
     if (top) top.textContent = this.agentName();
-    this.input.placeholder = t("chat.placeholderAgent", { agentName: this.agentName() });
+    this.setPlaceholder();
   }
 
   private async switchAgent(id: string): Promise<void> {
@@ -685,16 +758,21 @@ export class ChatPanel {
   private async submit(): Promise<void> {
     this.histPos = -1;
     const text = this.input.value.trim();
-    if ((!text && !this.attached.length) || this.state?.busy || this.uploading) return;
+    const guide = this.guide.picks;
+    if ((!text && !this.attached.length && guideIsEmpty(guide)) || this.state?.busy || this.uploading) return;
     const files = this.attached.map((f) => f.path);
     this.input.value = "";
     this.autosize();
     this.attached = [];
     this.renderChips();
+    // The marked options go with this message only.
+    this.guide.picks = {};
+    this.setGuideOpen(false);
     try {
-      await api.chatSend(text || t("chat.seeAttached"), this.context(), files);
+      await api.chatSend(text || (files.length ? t("chat.seeAttached") : t("animGuide.onlyPicks")), { ...this.context(), ...(guideIsEmpty(guide) ? {} : { guide }) }, files);
     } catch (e) {
       this.input.value = text;
+      this.guide.picks = guide;
       this.env.message(t("chat.error", { message: (e as Error).message }), "error");
     }
   }
@@ -832,6 +910,7 @@ function itemEl(item: ChatItem): HTMLElement {
         // An auto edit sent with the options alone carries only its name as text: the mark says it already.
         item.autoEdit && item.text === t("autoEdit.title") ? null : item.text,
         item.files?.length ? h("div", { class: "msg-files" }, ...item.files.map((f) => h("span", { class: "chat-file" }, inlineIcon("attach", 12), f.split("/").pop()!))) : null,
+        item.guide && !guideIsEmpty(item.guide) ? guideTagsEl(item.guide) : null,
         msgActions(item.text, true),
       );
     case "assistant": {
@@ -854,6 +933,8 @@ function itemEl(item: ChatItem): HTMLElement {
         item.detail ? h("div", { class: "detail" }, item.detail) : null,
         item.image ? h("img", { src: item.image, alt: item.summary }) : null,
       );
+    case "audio":
+      return h("div", { class: "msg audio" }, h("span", { class: "audio-label" }, inlineIcon("volume", 13), h("span", {}, item.label)), h("audio", { controls: true, preload: "none", src: item.src, "aria-label": t("chat.audio") }));
     case "permission":
       return h(
         "div",

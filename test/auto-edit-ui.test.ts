@@ -159,6 +159,21 @@ describe("auto edit in the editor", () => {
     expect((await card().locator(".ae-go").textContent())!.trim()).toBe(t("autoEdit.go"));
   });
 
+  it("the card and the animation guide give way to each other: one thing at a time in the conversation's place", async () => {
+    const setup = page.locator('.ae-card[data-mode="setup"]');
+    const guide = page.locator(".chat-guide");
+    await setup.waitFor();
+    // The top bar's Animation: the guide opens, the card's setup face leaves.
+    await page.click("#newAnimation");
+    await guide.waitFor();
+    await expect.poll(() => setup.count()).toBe(0);
+    expect(await page.locator(".chat .chat-composer").isVisible()).toBe(true);
+    // The wand again: the card, and the guide closes.
+    await button().click();
+    await setup.waitFor();
+    await expect.poll(() => guide.isVisible()).toBe(false);
+  });
+
   it("the chips toggle, the duration has its field in seconds, \"more…\" shows the rest, and the choices stay with the project", async () => {
     // Defaults: captions and cut pauses.
     expect(await on()).toEqual(["captions", "cutPauses"]);

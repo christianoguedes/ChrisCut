@@ -33,7 +33,12 @@ const APP_ROOT = path.resolve(HERE, "..", "..");
 const PRELOAD = path.join(HERE, "preload.cjs");
 const START_PAGE = path.join(APP_ROOT, "electron", "start.html");
 // Windows draws the title bar and taskbar from an .ico (all sizes); elsewhere the PNG.
-const ICON = path.join(APP_ROOT, "build", process.platform === "win32" ? "icon.ico" : "icon.png");
+// The installed Windows app has the .ico as a real file (resources\icon.ico), not only inside app.asar.
+const ICON = (() => {
+  if (process.platform !== "win32") return path.join(APP_ROOT, "build", "icon.png");
+  const shipped = path.join(process.resourcesPath ?? "", "icon.ico");
+  return app.isPackaged && existsSync(shipped) ? shipped : path.join(APP_ROOT, "build", "icon.ico");
+})();
 const STATE_FILE = path.join(defaultSettingsDir(), "desktop.json");
 const MAX_RECENT = 10;
 

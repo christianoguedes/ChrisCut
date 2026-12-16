@@ -29,7 +29,7 @@ export interface FakeAgent {
   models?: { value: string; resolvedModel?: string; displayName: string; description: string }[];
 }
 
-const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "list_animation_libs", "add_animation_libs", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts", "list_skills", "read_skill", "get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words", "set_caption_animation"]);
+const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "list_animation_libs", "add_animation_libs", "list_voices", "voice_sample", "narrate", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts", "list_skills", "read_skill", "get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words", "set_caption_animation"]);
 // Auto edit (src/server/auto-edit.ts).
 for (const name of ["begin_auto_edit", "auto_edit_progress", "ensure_transcripts"]) EDITOR_TOOLS.add(name);
 // Tools the other features add to the editor (chat-extensions.ts).

@@ -1,13 +1,14 @@
 # Libraries that come with ChrisCut
 
-Four libraries ship with the editor for HyperFrames animations. They are plain browser scripts that define one global, copied into the animation's folder: no CDN, no internet at render time, the same file in the preview and in the render.
+Five libraries ship with the editor for HyperFrames animations. They are plain browser scripts that define one global, copied into the animation's folder: no CDN, no internet at render time, the same file in the preview and in the render.
 
 | id | global | version | use it for |
 | --- | --- | --- | --- |
-| `three` | `THREE` | see `list_animation_libs` | 3D scenes: meshes, lights, cameras, materials, shaders. Also on `THREE`: `GLTFLoader`, `RoundedBoxGeometry`, `EffectComposer`, `RenderPass`, `UnrealBloomPass`, `ShaderPass`, `OutputPass` |
+| `three` | `THREE` | see `list_animation_libs` | 3D scenes: meshes, lights, cameras, materials, shaders. Also on `THREE`: `GLTFLoader`, `RoundedBoxGeometry`, `EffectComposer`, `RenderPass`, `UnrealBloomPass`, `ShaderPass`, `OutputPass`, `RoomEnvironment`, `GTAOPass`, `BokehPass`, `SMAAPass`, `FXAAPass`, `SimplexNoise`, `BufferGeometryUtils`, `SkeletonUtils` |
 | `matter` | `Matter` | | 2D physics: things that fall, collide, stack, bounce, hang |
 | `cannon` | `CANNON` | | 3D physics, to pair with three.js |
 | `d3` | `d3` | | data graphics as SVG: scales, axes, shapes, layouts |
+| `toy3d` | `TOY` | | ChrisCut's "toy 3D" kit on three.js (`add_animation_libs` copies `three` with it): characters, sets, props, a handheld camera, `TOY.film(beats)`. A scene with characters told by the narration: read the `chriscut-3d` skill, not this file |
 
 Not included (do not try to load them from a CDN: the user may be offline): PixiJS, p5.js, Rapier, troika-three-text, Lottie.
 
@@ -71,9 +72,11 @@ Transparent background so the animation overlays the video: `alpha: true`, clear
 ```
 
 - Lights and PBR materials (`MeshStandardMaterial`) look best; roughness about 0.45 or more avoids white streaks.
+- Soft studio light at no per-frame cost, the biggest quality jump: `scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new THREE.RoomEnvironment(), 0.04).texture;` once at load, then fewer and weaker lamps.
+- Contact shadows and depth: `GTAOPass` (ambient occlusion) and `BokehPass` (depth of field) go in an `EffectComposer` before the `OutputPass`. They cost seconds per frame without a graphics card: use them only on a quality variable that the draft leaves off (the `chriscut-3d` skill's tiers do exactly that).
 - A glTF model: `new THREE.GLTFLoader().loadAsync("assets/model.glb")` inside a `window.__hf.buildReady` promise; the file stays inside the animation's folder.
 - Bloom (`EffectComposer` + `RenderPass` + `UnrealBloomPass` + `OutputPass`): call `composer.render()` instead of `renderer.render`. Post-processing can flatten transparency: check a frame over the video with `screenshot`.
-- The render uses software WebGL: keep scenes light (a few thousand triangles, few lights, no big shadow maps), and check the heaviest moment once with `hyperframes snapshot`.
+- The render may run on software WebGL (no graphics card, or acceleration set to CPU in Settings): keep scenes light (a few thousand triangles, few lights, one shadow map of 1024 at most), and check the heaviest moment once with `hyperframes snapshot`.
 - Ease and choreography: compute them from `t` (`THREE.MathUtils.smoothstep`, `gsap.parseEase("power3.out")(p)` when GSAP is loaded).
 
 ## Matter.js and cannon-es: simulate once, look up by time
@@ -142,4 +145,4 @@ Canvas and WebGL content is drawn by code, so the sequence editor cannot edit wh
 3. `hyperframes snapshot` at two or three instants: the frames differ and match what you meant.
 4. After `add_hyperframes`, `hyperframes_status` says `ready` and `screenshot` shows it over the video.
 
-Licenses: three.js, Matter.js and cannon-es are MIT, D3 is ISC; the notices stay inside the copied files.
+Licenses: three.js, Matter.js, cannon-es and toy3d are MIT, D3 is ISC; the notices stay inside the copied files.

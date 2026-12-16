@@ -43,7 +43,6 @@ import "./ui/text-steps/passages.js";
 import "./ui/text-steps/transcribing.js";
 import "./ui/text-steps/cuts.js";
 import "./ui/text-steps/finding.js";
-import "./ui/text-steps/review.js";
 import "./ui/text-steps/captions-step.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -252,8 +251,11 @@ const autoEdit = new AutoEditCard(chat.slot, {
   message: showMessage,
 });
 chat.onBusy = (busy) => autoEdit.setBusy(busy);
+// One thing at a time in the conversation's place: the auto edit card or the animation guide.
+chat.onGuideOpen = () => autoEdit.dismiss();
 function openAutoEdit(): void {
   focusChat();
+  chat.closeGuide();
   autoEdit.open();
 }
 
@@ -898,6 +900,12 @@ setAskAssistant((text) => {
   focusChat();
   chat.prefill(text);
 });
+
+// New animation: a new conversation in the assistant, with the guide's options to mark.
+$("newAnimation").onclick = () => {
+  focusChat();
+  void chat.newAnimation();
+};
 
 const exportDialog = new ExportDialog(store, { message: showMessage });
 $("exportProject").onclick = () => void exportDialog.open();

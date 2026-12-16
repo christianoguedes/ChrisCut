@@ -42,7 +42,7 @@ import {
   type ScriptToken,
 } from "../../../src/core/script.js";
 import { applyCaptionTranslation } from "../../../src/core/caption-translate.js";
-import { applyJumpZoom, applyReview, removeJumpZoom, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
+import { applyJumpZoom, applyReview, LEVEL_KINDS, removeJumpZoom, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
 import { lengthOf } from "../../../src/core/edit.js";
 import { frameSize } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
@@ -52,14 +52,15 @@ import { api, textAiFailure } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
-import { scrubInput } from "./inspector.js";
+import { pauseCombo } from "./pause-combo.js";
+import { buildReview, cutsSession } from "./text-steps/cuts.js";
 import { chooseEngine } from "./transcribe-engine.js";
 import type { AssistantDock } from "./chat.js";
 import { CaptionLines, openTranslateMenu, setCaptionsLanguage, spokenLanguage, styledProject, translateLabel } from "./caption-lines.js";
 import { applyLastOrDefaultCaptionStyle } from "../caption-defaults.js";
 import { filePassages } from "./text-steps/sources.js";
 import { foundHighlights, onHighlights, playStretch, TextMore } from "./text-more.js";
-import { cutsHidden, registerTextScreen, setTextPrefs, textPrefs, textScreen, type SidePanel, type TextCtx } from "./text-mode.js";
+import { cutsHidden, registerTextScreen, setTextPrefs, textPrefs, textScreen, type TextCtx } from "./text-mode.js";
 
 /**
  * The assistant docked in this screen: the editor's own chat, moved into `host`
@@ -156,7 +157,8 @@ export class TextScreen {
   private offers = h("div", { class: "te-offers", hidden: true });
   /** E3: the More actions panel covers the text. */
   private moreHost = h("div", { class: "te-more-host" });
-  private sugBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-suggestions", hidden: true, "data-tip": t("script.suggestionsTip") });
+  /** The cuts panel above the text (Cut tab): the six kinds with their switches, the pause threshold, ◀ ▶, Remove N. */
+  private sugTop = h("div", { class: "te-sugs te-sugs-top", hidden: true });
   private pauseBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-pauses", "data-tip": t("script.cutPausesTip") });
   private moreBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-more", "aria-expanded": "false" });
   private lengthEl = h("span", { class: "te-length" });
@@ -191,11 +193,9 @@ export class TextScreen {
   private ownReview: ReviewCut[] | null = null;
   private dismissed = new Set<string>();
   private enabledBy = new Map<string, boolean>();
-  /** The Suggestions tab of the right column shows: the text shows the review's marks (struck / dotted). */
-  private sugOpen = false;
+  /** The Pauses switch as the person left it (null: not touched): pauses a new threshold brings follow it. */
+  private pausesOn: boolean | null = null;
   private sugCurrent = 0;
-  private sugPanel: { el: HTMLElement; paint: () => void } | null = null;
-  private sidePanel: SidePanel | null = null;
   /** Struck stretches the person opened (by their first key): shown word by word instead of a pill. */
   private expanded = new Set<string>();
   /** How the text is drawn (E1.1); remembered. */
@@ -268,7 +268,7 @@ export class TextScreen {
     this.replaceRow.append(this.replaceIn, this.replaceBtn);
     this.replaceBtn.onclick = () => this.replaceAll();
     // The toolbars start inside the screen; the shell's bar takes them while the editor shows.
-    this.root.append(this.tools, this.findBar, this.trHead, this.body, this.capHost, this.offers, this.bar, this.moreHost);
+    this.root.append(this.tools, this.findBar, this.trHead, this.sugTop, this.body, this.capHost, this.offers, this.bar, this.moreHost);
     this.root.classList.add(`view-${this.view}`);
     host.append(this.root);
 
@@ -353,10 +353,8 @@ export class TextScreen {
     this.tools.classList.remove("more-open");
     this.paintMoreBtn();
     this.capLines?.hide();
-    this.sidePanel = null;
-    this.sugOpen = false;
-    this.sugPanel = null;
     this.ctx = null;
+    this.sugTop.hidden = true;
     this.root.prepend(this.tools);
   }
 
@@ -367,10 +365,9 @@ export class TextScreen {
       b.addEventListener("mousedown", (e) => e.preventDefault());
       return b;
     };
-    this.sugBtn.onclick = () => this.openSuggestions();
     this.pauseBtn.onclick = (e) => this.pauseMenu(e);
     this.moreBtn.onclick = () => (this.more?.isOpen ? this.more.close() : this.openMore("menu"));
-    for (const b of [this.sugBtn, this.pauseBtn, this.moreBtn]) keep(b);
+    for (const b of [this.pauseBtn, this.moreBtn]) keep(b);
     this.tools.append(this.row1, this.row2);
 
     const btn = (act: string, icon: string, label: string, tip: string, run: () => void, key?: string) => {
@@ -431,7 +428,7 @@ export class TextScreen {
     } else {
       items.push(findBtn);
     }
-    items.push(this.sugBtn, this.moreBtn, h("span", { class: "spacer" }), this.lengthEl);
+    items.push(this.moreBtn, h("span", { class: "spacer" }), this.lengthEl);
     this.row1.replaceChildren(...items);
     this.paintTop();
   }
@@ -642,7 +639,8 @@ export class TextScreen {
   /** Shortest pause in the doc: the popover's threshold while it is open, else the view's. */
   private docPauseMin(): number {
     if (this.pausePreview !== null) return this.pausePreview;
-    return this.view === "spoken" ? SPOKEN_PAUSE_MIN : PAUSE_MIN;
+    // Never above the pause cut's threshold: the pauses it would cut must be in the text.
+    return Math.min(this.view === "spoken" ? SPOKEN_PAUSE_MIN : PAUSE_MIN, this.pauseCut());
   }
 
   /** The pause cut's threshold: the last value chosen anywhere (D1), else PAUSE_CUT_DEFAULT. */
@@ -691,7 +689,7 @@ export class TextScreen {
         h("span", { class: "script-file" }, names.get(assetId) ?? assetId),
       );
     // How every token is drawn depends on these too.
-    const look = `${this.view}${this.sugOpen ? "+" : "-"}`;
+    const look = this.view;
     const headed = new Set<string>();
     parts.forEach((part, si) => {
       let sec = sections[si];
@@ -787,7 +785,6 @@ export class TextScreen {
     this.onTime();
     this.applyMemory();
     this.paintOffers();
-    this.sugPanel?.paint();
   }
 
   /**
@@ -847,7 +844,7 @@ export class TextScreen {
     if (sug) {
       // Pause pills keep their own classes: the mark is in data attributes.
       el.dataset.sug = sug.kind;
-      if (this.sugOpen) el.dataset.sugOn = sug.cut.enabled ? "1" : "0";
+      el.dataset.sugOn = sug.cut.enabled ? "1" : "0";
     }
     if (k.kind === "pause") {
       el.append(inlineIcon("pause", 11), fmtS(Number.parseFloat(k.text)));
@@ -873,9 +870,6 @@ export class TextScreen {
 
   /** Row 1's state: the pause threshold, the suggestions count and the length. */
   private paintTop(): void {
-    const n = this.sugList.length;
-    this.sugBtn.hidden = !n;
-    this.sugBtn.replaceChildren(inlineIcon("bulb", 14), h("span", {}, t("script.suggestionsBtn", { n })));
     this.pauseBtn.replaceChildren(inlineIcon("pause", 14), h("span", {}, t("script.cutPausesOver", { n: fmtN(this.pauseCut()) })));
     const hide = this.row1.querySelector<HTMLElement>('[data-act="cut-hide"]');
     if (hide) {
@@ -885,6 +879,12 @@ export class TextScreen {
       hide.setAttribute("aria-pressed", String(on));
     }
     this.paintMoreBtn();
+    this.lengthEl.replaceChildren(`${t("script.length")} `, h("strong", {}, fmtDuration(this.length())));
+    this.paintSide();
+  }
+
+  /** The edit's length, as the timeline counts it. */
+  private length(): number {
     const p = this.store.project;
     let len = p?.duration ?? 0;
     if (p) {
@@ -897,8 +897,7 @@ export class TextScreen {
       }
       for (const it of p.subtitles.items) len = Math.max(len, it.end);
     }
-    this.lengthEl.replaceChildren(`${t("script.length")} `, h("strong", {}, fmtDuration(len)));
-    this.paintSide();
+    return len;
   }
 
   /**
@@ -1171,7 +1170,7 @@ export class TextScreen {
       cutAll.disabled = !n;
     };
     const set = (v: number, save: boolean) => {
-      const next = Math.max(0.3, Math.min(60, Math.round(v * 10) / 10));
+      const next = v;
       if (save) setTextPrefs({ pauseCut: next });
       if (next === this.pausePreview) return;
       this.pausePreview = next;
@@ -1180,15 +1179,7 @@ export class TextScreen {
     // While it is open the text shows the pauses the button would cut.
     this.pausePreview = this.pauseCut();
     this.render();
-    const scrub = scrubInput(
-      this.pausePreview,
-      {
-        drag: (v) => set(v, false),
-        dragEnd: () => (set(this.pausePreview ?? this.pauseCut(), true), paint()),
-        set: (v) => (set(v, true), paint()),
-      },
-      { min: 0.3, max: 60, step: 0.1, digits: 1, suffix: "s", perPx: 0.02, tip: t("script.pauseCutTip") },
-    );
+    const scrub = pauseCombo(this.pausePreview, (v) => (set(v, true), paint()), { act: "text-pause-min" });
     cutAll.onclick = () => {
       const keys = pauses();
       this.closePops();
@@ -1203,8 +1194,12 @@ export class TextScreen {
       if (pop.contains(ev.target as Node) || anchor.contains(ev.target as Node)) return;
       this.closePops();
     };
-    setTimeout(() => document.addEventListener("mousedown", off, true));
+    // Closed before the listener is on (Esc at once, a redraw): it must never be added then, or it
+    // would stay and close every later popover at the press, before its buttons get the click.
+    let open = true;
+    setTimeout(() => open && document.addEventListener("mousedown", off, true));
     this.popOff = () => {
+      open = false;
       document.removeEventListener("mousedown", off, true);
       pop.remove();
       this.pausePreview = null;
@@ -1954,10 +1949,19 @@ export class TextScreen {
         next: { step: t("textShell.finishEdit"), what: t("textShell.toTimeline"), finish: true, onClick: () => ctx.finish() },
       });
     } else {
-      ctx.setStep(3);
+      // The struck cuts leave the video with the next button (or "Remove N" above).
+      const n = this.sugList.filter((c) => c.enabled).length;
+      ctx.setStep(3, n ? tn("textCuts.cuts", n) : undefined);
       ctx.setFooter({
         back: { label: t("textShell.back"), onClick: () => ctx.go("cuts") },
-        next: { step: t("textShell.step4"), onClick: () => ctx.go("captions") },
+        next: {
+          step: t("textShell.step4"),
+          what: n ? tn("textCuts.applies", n) : undefined,
+          onClick: () => {
+            this.applySugs();
+            ctx.go("captions");
+          },
+        },
       });
     }
   }
@@ -2033,6 +2037,7 @@ export class TextScreen {
    * re-marks them at once, also over a review; a pause the review already had keeps its cut).
    */
   private computeSugs(): void {
+    this.rekeyReview();
     const review = this.ctx?.journey.review;
     let built: ReviewCut[] = [];
     try {
@@ -2045,7 +2050,8 @@ export class TextScreen {
     if (review) {
       const had = new Map(review.filter((c) => c.kind === "pausa").map((c) => [c.id, c]));
       // A pause the review did not have follows the review's pauses (on unless they were all off).
-      const on = had.size ? [...had.values()].some((c) => c.enabled) : true;
+      const level = this.ctx?.journey.level;
+      const on = this.pausesOn ?? (had.size ? [...had.values()].some((c) => c.enabled) : !!level && level !== "manual" && LEVEL_KINDS[level].includes("pausa"));
       const own = built.filter((c) => !had.has(c.id));
       for (const c of own) c.enabled = this.enabledBy.get(c.id) ?? on;
       this.ownReview = own;
@@ -2053,7 +2059,8 @@ export class TextScreen {
       const at = (c: ReviewCut) => this.index.get(c.keys[0]) ?? Number.MAX_SAFE_INTEGER;
       list = [...review.filter((c) => c.kind !== "pausa"), ...pauses].sort((a, b) => at(a) - at(b));
     } else {
-      for (const c of built) c.enabled = this.enabledBy.get(c.id) ?? true;
+      // Off until the person turns the Pauses switch on: the next button applies what is struck.
+      for (const c of built) c.enabled = this.enabledBy.get(c.id) ?? this.pausesOn ?? false;
       this.ownReview = built;
       list = built;
     }
@@ -2064,52 +2071,37 @@ export class TextScreen {
     if (this.sugCurrent >= this.sugList.length) this.sugCurrent = Math.max(0, this.sugList.length - 1);
   }
 
+  /**
+   * The journey's review on the project as it is now: a cut made here splits a clip, and the
+   * proposals after it are then on new clips (their tokens have new keys). Built again from
+   * the analysis, each proposal keeping the state the person left it in (by its id).
+   */
+  private reviewFor: unknown = null;
+  private rekeyReview(): void {
+    const ctx = this.ctx;
+    const p = this.store.project;
+    if (!ctx?.journey.review || !p || this.reviewFor === p) return;
+    const level = cutsSession(ctx.journey).reviewLevel;
+    if (!level) return;
+    this.reviewFor = p;
+    try {
+      ctx.journey.review = buildReview(ctx, level, ctx.journey.review).cuts;
+    } catch {
+      /* the review stays as it was */
+    }
+  }
+
   private setEnabled(c: ReviewCut, on: boolean): void {
     c.enabled = on;
     if (this.ownReview?.includes(c)) this.enabledBy.set(c.id, on);
   }
 
-  /** "Suggestions · N" of the toolbar: the right column's Suggestions tab. */
-  private openSuggestions(): void {
-    if (document.body.classList.contains("tm-assist-off")) document.querySelector<HTMLElement>('[data-act="assistant-toggle"]')?.click();
-    document.querySelector<HTMLElement>('.tm-assist [data-act="side-tab"]:not([aria-selected="true"])')?.click();
-  }
-
-  /** The right column's second tab (E1.5), while there are suggestions. */
+  /** The cuts panel above the text (Cut tab, while there is text), and the footer that applies its struck cuts. */
   private paintSide(): void {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    const n = this.sugList.length;
-    if (!n) {
-      if (this.sidePanel) {
-        this.sidePanel = null;
-        ctx.setSidePanel(null);
-      }
-      return;
-    }
-    if (!this.sidePanel) {
-      this.sidePanel = { label: t("script.suggestionsTab"), count: n, mount: (host) => this.mountSugPanel(host) };
-      ctx.setSidePanel(this.sidePanel);
-    } else if (this.sidePanel.count !== n) {
-      // The shell paints the count when the tab is set; setting it again would close it.
-      this.sidePanel.count = n;
-      const tab = document.querySelector<HTMLElement>('.tm-assist [data-act="side-tab"]');
-      if (tab) tab.textContent = `${this.sidePanel.label} · ${n}`;
-    }
-  }
-
-  private mountSugPanel(host: HTMLElement): () => void {
-    const el = h("div", { class: "te-sugs" });
-    host.append(el);
-    this.sugOpen = true;
-    this.sugPanel = { el, paint: () => this.paintSugPanel(el) };
-    this.render();
-    return () => {
-      this.sugOpen = false;
-      this.sugPanel = null;
-      el.remove();
-      queueMicrotask(() => this.visible && this.render());
-    };
+    const show = !!this.ctx && this.tab === "cut" && this.doc.tokens.length > 0;
+    this.sugTop.hidden = !show;
+    if (show) this.paintSugPanel(this.sugTop);
+    if (this.ctx && this.tab === "cut") this.paintStep();
   }
 
   /** E1.5: the six switches with counts, `cut 3 of 12` with ◀ ▶, Remove N and Dismiss all. */
@@ -2120,6 +2112,7 @@ export class TextScreen {
       const on = cuts.length > 0 && cuts.some((c) => c.enabled);
       const sw = h("input", { type: "checkbox", class: "te-switch", checked: on ? true : undefined, disabled: cuts.length ? undefined : true, "aria-label": kindLabel(kind) });
       sw.onchange = () => {
+        if (kind === "pausa") this.pausesOn = sw.checked;
         for (const c of cuts) this.setEnabled(c, sw.checked);
         this.render();
       };
@@ -2134,26 +2127,12 @@ export class TextScreen {
         h("span", { class: "te-sug-count" }, count),
       );
       if (kind === "pausa") {
-        // D1: every change is kept, typed or dragged (the drag is saved when it ends).
+        // D1: every change is kept; the pauses are marked again at once.
         const keep = (v: number) => {
-          setTextPrefs({ pauseCut: Math.max(0.3, Math.min(60, Math.round(v * 10) / 10)) });
+          setTextPrefs({ pauseCut: v });
           this.render();
-          this.paintTop();
         };
-        let dragged: number | null = null;
-        const field = scrubInput(
-          this.pauseCut(),
-          {
-            drag: (v) => (dragged = v),
-            dragEnd: () => {
-              if (dragged !== null) keep(dragged);
-              dragged = null;
-            },
-            set: keep,
-          },
-          { min: 0.3, max: 60, step: 0.1, digits: 1, suffix: "s", perPx: 0.02, tip: t("script.pauseCutTip") },
-        );
-        row.append(h("span", { class: "te-sug-pause", "data-act": "sug-pause" }, ">", field));
+        row.querySelector(".te-sug-name")!.after(h("span", { class: "te-sug-pause" }, pauseCombo(this.pauseCut(), keep, { act: "sug-pause" })));
       }
       return row;
     });
@@ -2166,10 +2145,14 @@ export class TextScreen {
     apply.onclick = () => this.applySugs();
     const dismiss = h("button", { type: "button", class: "btn te-sug-dismiss", "data-act": "sug-dismiss-all" }, h("span", {}, t("script.dismissAll")));
     dismiss.onclick = () => this.dismissAll();
+    prev.disabled = next.disabled = !n;
+    dismiss.hidden = !n;
+    const len = this.length();
+    const after = h("span", { class: "te-sug-len", "data-tip": t("textCuts.lengthTip") }, fmtDuration(len), " → ", h("strong", {}, fmtDuration(Math.max(0, len - this.savings(struck)))));
+    after.hidden = !struck.length;
     el.replaceChildren(
       h("div", { class: "te-sug-kinds" }, ...rows),
-      h("div", { class: "te-sug-nav" }, h("span", { class: "te-sug-of" }, n ? t("script.cutOf", { i: i + 1, n }) : ""), prev, next),
-      h("div", { class: "te-sug-acts" }, apply, dismiss),
+      h("div", { class: "te-sug-nav" }, after, h("span", { class: "spacer" }), h("span", { class: "te-sug-of" }, n ? t("script.cutOf", { i: i + 1, n }) : ""), prev, next, dismiss, apply),
     );
   }
 
@@ -2194,16 +2177,22 @@ export class TextScreen {
     if (first) this.keepInView(first, true);
     const tok = keys[0] ? this.token(keys[0]) : undefined;
     if (tok) this.env.seek(tok.start);
-    this.sugPanel?.paint();
+    this.paintSide();
   }
 
   /** Remove N from the video: every struck suggestion, one undo. */
   private applySugs(): void {
     const cuts = this.sugList.filter((c) => c.enabled);
     if (!cuts.length) return;
-    // An edit with "Hide the jumps" on keeps it in step with the new cuts.
-    const zoom = this.store.project?.clips.some((c) => c.autoZoom) ?? false;
+    // An edit with "Hide the jumps" on keeps it in step with the new cuts; the journey's cuts follow its own choice (S2).
+    const j = this.ctx?.journey;
+    const zoom = (this.store.project?.clips.some((c) => c.autoZoom) ?? false) || (!!j?.review && j.jumpZoom);
+    const before = this.store.project;
     this.edit((p, s) => applyReview(p, s, this.doc, cuts, { jumpZoom: zoom }));
+    if (j && this.store.project !== before) {
+      j.added.cuts += cuts.length;
+      if (this.store.project?.clips.some((c) => c.autoZoom !== undefined)) j.added.jumpZoom = true;
+    }
   }
 
   private dismissAll(): void {
@@ -2249,8 +2238,12 @@ export class TextScreen {
       if (pop.contains(ev.target as Node) || anchor.contains(ev.target as Node)) return;
       this.closePops();
     };
-    setTimeout(() => document.addEventListener("mousedown", off, true));
+    // Closed before the listener is on (Esc at once, a redraw): it must never be added then, or it
+    // would stay and close every later popover at the press, before its buttons get the click.
+    let open = true;
+    setTimeout(() => open && document.addEventListener("mousedown", off, true));
     this.popOff = () => {
+      open = false;
       document.removeEventListener("mousedown", off, true);
       pop.remove();
     };

@@ -842,6 +842,39 @@ describe("captions split again for a new look (reflowCaptions)", () => {
     expect(texts(reflowCaptions(few, look(few, { fontSize: 40 }), sources, scripts))).toEqual(texts(p));
   });
 
+  it("speech with commas and short breaths: a look that fits more joins the short phrases (they are not kept as they were)", () => {
+    // The clauses end in a comma and a 0.4 s breath, as people speak.
+    const said = "Estimadas e estimados, estamos aqui hoje, então, para dar continuidade ao nosso trabalho.".split(" ");
+    let at = 0.5;
+    const tr: Transcript = {
+      assetId: "fala", language: "pt", duration: 10, model: "test", createdAt: "2026-01-01",
+      words: said.map((text, id) => {
+        const start = at;
+        at = start + 0.3 + (text.endsWith(",") ? 0.4 : 0.05);
+        return { id, text, start, end: start + 0.3, type: "word" as const };
+      }),
+    };
+    const spoken: ScriptSources = new Map([["fala", { transcript: tr, analysis: null }]]);
+    const p0 = base();
+    Object.assign(p0.subtitles.style, { fontSize: 64, wordsPerGroup: 12, lines: "one" });
+    const p = captionsFromScript(p0, sources, buildScript(p0, sources, spoken));
+    expect(texts(p)).toEqual(["Estimadas e estimados,", "estamos aqui hoje,", "então, para dar", "continuidade ao nosso", "trabalho."]);
+    // Two lines: the two short clauses share a caption.
+    const two = reflowCaptions(p, look(p, { lines: "two" }), sources, spoken);
+    expect(texts(two)).toEqual(["Estimadas e estimados, estamos aqui hoje,", "então, para dar continuidade ao nosso trabalho."]);
+    // A smaller font on one line: the same.
+    const small = reflowCaptions(p, look(p, { fontSize: 30 }), sources, spoken);
+    expect(texts(small)).toEqual(["Estimadas e estimados, estamos aqui hoje,", "então, para dar continuidade ao nosso trabalho."]);
+    // A wider caption too.
+    const wide = reflowCaptions(p, look(p, { maxWidth: 1900 }), sources, spoken);
+    expect(wide.subtitles.items.length).toBeLessThan(p.subtitles.items.length);
+    // Every word keeps its time, and going back gives the first captions again.
+    const timed = (q: Project) => q.subtitles.items.flatMap((it) => it.words!.map((w) => [w.text, w.start]));
+    expect(timed(two)).toEqual(timed(p));
+    expect(texts(reflowCaptions(two, look(two, { lines: "one" }), sources, spoken))).toEqual(texts(p));
+    expect(texts(reflowCaptions(small, look(small, { fontSize: 64 }), sources, spoken))).toEqual(texts(p));
+  });
+
   it("keeps the person's breaks and a caption's own position", () => {
     const p0 = made();
     const d = buildScript(p0, sources, scripts);

@@ -319,14 +319,20 @@ describe("chat in the editor", () => {
     expect(sys).toContain("## Animation engines and which tool to use");
     expect(sys).toContain("If the user names a technology, use it");
     expect(sys).toContain("starts from the web");
+    // 3D scenes with characters: the toy3d kit, its skill, and the beat sheet the user approves first.
+    expect(sys).toContain("read `chriscut-3d` first");
+    expect(sys).toContain("beat sheet to approve before building, unless they asked to build it directly");
+    // Narration for an animation: the voice tools, and never a recording before the person's OK.
+    expect(sys).toContain("mcp__editor__narrate says a text with an ElevenLabs voice");
+    expect(sys).toContain("show the narration text and wait for their OK first");
+    expect(sys).toContain("comes with that voice's sample played in the chat (voice_sample)");
     // Remotion is not installed here: the prompt, the manual and the skills never mention it.
     expect(sys).not.toMatch(/remotion/i);
     const [list, read, outside, rm] = agent.results.at(-1)!.map((r) => r.result as { isError?: boolean; content: { text: string }[] });
     const listed = JSON.parse(list.content[0].text) as { skills: { name: string; source: string }[]; note?: string };
-    expect(listed.skills[0].name).toBe("chriscut-auto-edit");
-    expect(listed.skills[1]).toEqual({ name: "chriscut-hyperframes", description: expect.any(String), source: "chriscut" });
-    expect(listed.skills.map((s) => s.source)).toEqual(["chriscut", "chriscut", "chriscut", "hyperframes", "hyperframes", "hyperframes"]);
-    expect(listed.skills[2].name).toBe("chriscut-subtitles");
+    expect(listed.skills.map((s) => s.source)).toEqual(["chriscut", "chriscut", "chriscut", "chriscut", "hyperframes", "hyperframes", "hyperframes"]);
+    expect(listed.skills.map((s) => s.name).slice(0, 4)).toEqual(["chriscut-3d", "chriscut-auto-edit", "chriscut-hyperframes", "chriscut-subtitles"]);
+    expect(listed.skills[2]).toEqual({ name: "chriscut-hyperframes", description: expect.any(String), source: "chriscut" });
     expect(JSON.stringify(listed)).not.toMatch(/remotion/i);
     expect(read.content[0].text).toMatch(/^<skill name="chriscut-hyperframes" file="SKILL.md">\n---\nname: chriscut-hyperframes/);
     expect(outside.isError).toBe(true);

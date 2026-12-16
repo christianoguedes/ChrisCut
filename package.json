@@ -1,7 +1,7 @@
 {
   "name": "chriscut",
   "version": "0.5.0",
-  "description": "The AI video editor: one place for the best AI tools for video — Claude, Codex, Gemini and OpenCode assistants, HyperFrames and Remotion animation engines, transcription and automatic cuts — on a non-linear editor with a light preview and full-quality ffmpeg renders. Projects are plain JSON any AI agent can edit.",
+  "description": "The AI video editor: assistants, animation engines, transcription and automatic cuts on a non-linear editor.",
   "type": "module",
   "license": "UNLICENSED",
   "private": true,
@@ -112,6 +112,7 @@
       "!dist/**/*.map",
       "electron/**/*",
       "assets/**/*",
+      "!assets/animation-libs-src/**/*",
       "docs/PROJECT-FORMAT.md",
       "build/icon.png",
       "build/icon.ico",
@@ -156,6 +157,10 @@
         {
           "from": "build/file-icon.ico",
           "to": "file-icon.ico"
+        },
+        {
+          "from": "build/icon.ico",
+          "to": "icon.ico"
         }
       ],
       "target": [

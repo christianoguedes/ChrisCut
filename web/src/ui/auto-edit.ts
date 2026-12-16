@@ -185,6 +185,11 @@ export class AutoEditCard {
     return this.mode === "setup";
   }
 
+  /** Leaves the setup face, when it is open (the animation guide takes the conversation's place). */
+  dismiss(): void {
+    if (this.mode === "setup") this.close();
+  }
+
   private close(): void {
     this.show(this.run && localStorage.getItem(HIDDEN) !== this.run.id ? "run" : "hidden");
   }

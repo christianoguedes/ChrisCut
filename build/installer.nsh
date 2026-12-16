@@ -50,6 +50,16 @@
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
+; Writes an existing shortcut to the app again (target, icon, taskbar identity), with no comment.
+!macro chrisRewriteShortcut LINK
+  ${If} ${FileExists} "${LINK}"
+    Delete "${LINK}"
+    CreateShortCut "${LINK}" "$appExe" "" "$appExe" 0
+    ClearErrors
+    WinShell::SetLnkAUMI "${LINK}" "${APP_ID}"
+  ${EndIf}
+!macroend
+
 ; Install for the current user only: skips the "who should this be installed for" page.
 !macro customInstallMode
   StrCpy $isForceCurrentInstall "1"
@@ -183,6 +193,14 @@
     ${Else}
       !insertmacro chrisRemoveAssociation
     ${EndIf}
+    ; An update keeps the shortcuts an older install made, and those were written with a comment
+    ; longer than a shortcut holds (package.json's description, 314 characters), which left the icon
+    ; path in them as garbage: Windows then draws a blank document, and the taskbar takes the running
+    ; app's icon from the Start menu shortcut. Each one that exists is written again, in place (a
+    ; taskbar pin stays pinned). The description is short now; test/app-icon.test.ts keeps it so.
+    !insertmacro chrisRewriteShortcut "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
+    !insertmacro chrisRewriteShortcut "$DESKTOP\${SHORTCUT_NAME}.lnk"
+    !insertmacro chrisRewriteShortcut "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\${SHORTCUT_NAME}.lnk"
     ; The exe keeps its path across installs, so Explorer, the taskbar and the shortcuts
     ; would go on showing the icon they cached from an older build: rebuild the icon cache.
     Push $0

@@ -49,6 +49,49 @@ export interface Transcript {
   createdAt: string;
   /** Content key of the media file (re-transcribe when the file changes). */
   contentKey?: string;
+  /**
+   * The words were trimmed to where a voice detector hears speech (`trimWordsToSpeech`):
+   * whisper.cpp's words run back to back, the silences inside them, so no pause would show.
+   */
+  trimmed?: boolean;
+}
+
+/** How much of a word is kept outside the detected speech, before and after it (s). */
+const TRIM_LEAD = 0.05;
+const TRIM_TAIL = 0.12;
+/** A word is never made shorter than this (s). */
+const TRIM_MIN_WORD = 0.08;
+
+/**
+ * Words trimmed to the speech a voice detector found (`speech`: sorted spans, seconds):
+ * a word that begins or ends in silence starts where its speech starts and ends where it
+ * ends (plus a little margin, never past its own time). A word with no detected speech
+ * stays as it is. The silences then show between the words, as pauses.
+ */
+export function trimWordsToSpeech(words: TranscriptWord[], speech: [number, number][]): TranscriptWord[] {
+  if (!speech.length) return words;
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  let i = 0;
+  return words.map((w) => {
+    if (w.type !== "word" || w.end - w.start <= TRIM_MIN_WORD) return w;
+    while (i < speech.length && speech[i][1] <= w.start) i++;
+    let first = -1;
+    let last = -1;
+    for (let k = i; k < speech.length && speech[k][0] < w.end; k++) {
+      if (first < 0) first = k;
+      last = k;
+    }
+    if (first < 0) return w;
+    let start = Math.max(w.start, speech[first][0] - TRIM_LEAD);
+    let end = Math.min(w.end, speech[last][1] + TRIM_TAIL);
+    if (end - start < TRIM_MIN_WORD) {
+      const mid = (start + end) / 2;
+      start = Math.max(w.start, mid - TRIM_MIN_WORD / 2);
+      end = Math.min(w.end, start + TRIM_MIN_WORD);
+      start = Math.max(w.start, end - TRIM_MIN_WORD);
+    }
+    return start === w.start && end === w.end ? w : { ...w, start: r3(start), end: r3(end) };
+  });
 }
 
 export type CutReason =

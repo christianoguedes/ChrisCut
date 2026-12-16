@@ -238,6 +238,10 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 /* Not clipped: the selection box and its handles show outside the frame (over the stage); the subtitles stay clipped. */
 .overlay { position: absolute; inset: 0; overflow: visible; line-height: normal; }
 .overlay > .subtitle-layer { overflow: hidden; }
+/* The caption's state mark (web/src/engine/subtitles.ts): animated captions still loading, or failed. */
+.overlay > .caption-state { position: absolute; z-index: 3; padding: 2px; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; pointer-events: auto; }
+.overlay > .caption-state.error { color: #e0b060; }
+.overlay > .caption-state[hidden] { display: none; }
 .message {
   position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: min(520px, calc(100% - 32px));
   padding: 8px 30px 8px 12px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
@@ -639,6 +643,40 @@ body.assistant-docked .panel.chatcol { display: none; }
 .chat-file.up { color: var(--muted); padding-right: 7px; }
 .msg-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .chat.drop .chat-composer { border-color: var(--accent-line); background: var(--accent-bg); }
+/* The animation guide (top bar › Animation): sections of options in place of the conversation; the marked ones as tags over the box. */
+#newAnimation { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 10px; color: var(--text); font-size: 12px; font-weight: 600; }
+#newAnimation .ib-label { display: inline; }
+#newAnimation > span:first-child { display: inline-flex; color: var(--accent); }
+@media (max-width: 1280px) { #newAnimation { width: 32px; padding: 0; justify-content: center; } #newAnimation .ib-label { display: none; } }
+body.texto #newAnimation, .chat.docked .chat-guide-btn { display: none; }
+.chat-guide { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 5px; }
+.chat-guide[hidden], .chat.show-guide .chat-list { display: none; }
+.guide-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 0 2px 3px; }
+.guide-head .spacer { flex: 1; }
+.guide-info { display: inline-flex; color: var(--muted); }
+.guide-sec { border: 1px solid var(--line); border-radius: 9px; background: #ffffff05; flex: none; }
+.guide-sec.open { border-color: #3a4049; }
+.guide-sec-head { width: 100%; min-height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px; background: none; border: 0; color: var(--text); cursor: pointer; font-size: 12.5px; text-align: left; }
+.guide-sec-head .t { font-weight: 600; white-space: nowrap; }
+.guide-sec-head .sum { flex: 1; min-width: 0; text-align: right; color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guide-sec-head .sum.on { color: #e9b99f; }
+.guide-sec-head svg { color: var(--muted); flex: none; }
+.guide-sec-body { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+.guide-group { display: flex; flex-direction: column; gap: 5px; }
+.guide-group-name { color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+.guide-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.guide-opt { border: 1px solid var(--line); background: #0003; color: inherit; border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+.guide-opt:hover { border-color: var(--accent); }
+.guide-opt.on { background: var(--accent-bg); border-color: var(--accent); color: #f7d2bd; }
+.chat-guide-tags { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 8px 0; max-height: 84px; overflow: auto; }
+.chat-guide-tags[hidden] { display: none; }
+.guide-tag { background: var(--accent-bg); color: #f0d3c2; }
+.chat-guide-btn.on { color: var(--text); background: var(--panel-3); }
+.msg-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.msg-tags .guide-tag { padding: 1px 7px; border-radius: 6px; font-size: 11px; }
+.msg.audio { display: flex; flex-direction: column; gap: 5px; }
+.msg.audio .audio-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+.msg.audio audio { width: 100%; height: 32px; }
 .chat.busy .chat-list::after { content: attr(data-working); color: var(--muted); font-size: 12px; font-style: italic; }
 
 /* ---------- left tabs, resources, music ---------- */

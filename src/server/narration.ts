@@ -4,7 +4,6 @@
  * transcript, so captions, the script (Text mode) and `get_script` treat it
  * exactly like a transcribed recording.
  *
- *   list_voices          the voices the account's plan can use, the project's narrator, the credits left
  *   estimate_narration   seconds and credits of a text, before paying
  *   generate_narration   the only one that spends credits (never twice for the same text and voice:
  *                        tts.ts caches by content)
@@ -14,31 +13,34 @@
  * keeps working when the cache is cleaned. The transcript is the text itself
  * with the word timings ElevenLabs returns, stored where transcription stores
  * its own (transcribe.ts).
+ *
+ * The voices are the ones of `list_voices` and `voice_sample` (chat.ts), which
+ * the animations' `narrate` uses too: that one saves a speech inside an
+ * animation's folder, this one puts it on the timeline.
  */
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { speechSeconds, spokenText, toneTag, TTS_MODELS, ttsCredits, type TtsModel } from "../core/anim-brief.js";
 import { addClip, lengthOf, nextId, type Sources } from "../core/edit.js";
 import { buildScript, captionsFromScript } from "../core/script.js";
 import type { Transcript } from "../core/transcript.js";
 import { getLocale, t } from "../i18n/index.js";
-import type { CastVoice, Project } from "../schema/project.js";
+import type { Project } from "../schema/project.js";
 import { errorResult, textResult, type ChatExtension } from "./chat-extensions.js";
 import { localizedPath } from "./localized-paths.js";
 import { mediaKey } from "./transcribe.js";
-import type { Tts, TtsResult } from "./tts.js";
+import { speechSeconds, spokenText, TTS_MAX_CHARS, TTS_MODELS, ttsCredits, type Tts, type TtsModel, type TtsResult, type TtsVoice } from "./tts.js";
 
 /** Most characters one narration call takes: longer texts go paragraph by paragraph (each one a clip that can be moved). */
-export const NARRATION_MAX_CHARS = 3000;
+export const NARRATION_MAX_CHARS = TTS_MAX_CHARS;
 
 export interface NarrationHost {
   dir(): string;
   project(): Project;
   /** The playhead as last saved by the editor. */
   playhead(): number;
-  tts: Pick<Tts, "voices" | "speak" | "cached">;
+  tts: Pick<Tts, "voice" | "speak" | "cached" | "keyCount">;
   /** ElevenLabs keys are set up (Settings › Transcription). */
   hasKey(): boolean;
   /**
@@ -76,11 +78,6 @@ async function narrationFile(folder: string, base: string, audio: string): Promi
     }
     if ((await readFile(file)).equals(data)) return file;
   }
-}
-
-/** The voice's saved settings when it is the narrator's or a cast member's. */
-function savedVoice(p: Project, voiceId: string): CastVoice | undefined {
-  return [p.narrator, ...(p.cast ?? []).map((c) => c.voice)].find((v) => v?.voiceId === voiceId);
 }
 
 /** Is the file inside the folder? */
@@ -124,43 +121,15 @@ const langOf = (v: unknown): string =>
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export function narrationExtension(h: NarrationHost): ChatExtension {
-  const narratorOf = (p: Project) => (p.narrator ? { voiceId: p.narrator.voiceId, ...(p.narrator.name ? { name: p.narrator.name } : {}), speed: p.narrator.speed, variation: p.narrator.variation, ...(p.narrator.tone ? { tone: p.narrator.tone } : {}) } : null);
-
   return {
     tools: {
-      list_voices: {
-        description:
-          "Lists the text-to-speech voices this ElevenLabs account can use for narration (id, name, category, gender, age, accent, language, description), the project's narrator if one is set (`narrator` in the project file: the default voice of generate_narration), the cast's voices, and the account's plan and credits left when the key can read them. Spends no credits. language (e.g. \"pt\", \"en\") picks the language of the shared-library voices listed; default: the app's language. To set the narrator, write /narrator with patch_project: { voiceId, name, speed (0.7–1.2), variation: \"creative\" | \"natural\" | \"robust\", tone? }.",
-        shape: { language: z.string().min(2).max(8).optional() },
-        run: async (i) => {
-          const p = h.project();
-          const mine = { narrator: narratorOf(p), cast: (p.cast ?? []).filter((c) => c.voice).map((c) => ({ id: c.id, name: c.name, voiceId: c.voice!.voiceId, ...(c.voice!.name ? { voice: c.voice!.name } : {}) })) };
-          if (!h.hasKey()) return textResult({ hasKey: false, ...mine, voices: [], note: NO_KEY });
-          let list;
-          try {
-            list = await h.tts.voices(langOf(i.language));
-          } catch (e) {
-            return errorResult(`The voices could not be listed: ${(e as Error).message}`);
-          }
-          const a = list.account;
-          const usable = list.voices.filter((v) => v.usable);
-          const locked = list.voices.length - usable.length;
-          return textResult({
-            hasKey: true,
-            account: a ? { plan: a.tier, creditsUsed: a.used, creditsLimit: a.limit, ...(a.used !== null && a.limit !== null ? { creditsLeft: Math.max(0, a.limit - a.used) } : {}) } : null,
-            ...mine,
-            voices: usable.map((v) => ({ id: v.id, name: v.name, category: v.category, ...(v.gender ? { gender: v.gender } : {}), ...(v.age ? { age: v.age } : {}), ...(v.accent ? { accent: v.accent } : {}), ...(v.language ? { language: v.language } : {}), ...(v.description ? { description: v.description } : {}) })),
-            ...(locked ? { note: `${locked} shared-library voices are not listed: this plan cannot use them through the API (a paid plan can).` } : {}),
-          });
-        },
-      },
       estimate_narration: {
         description:
           "Estimates a narration before paying for it: how many seconds the text takes to say (an average voice; the real one may differ by about 15 %) and the credits it costs (one per character with the expressive model, half with the fast one). Spends no credits. Use it to write a narration that fits a duration, and always before generating a long text.",
         shape: { text: z.string().min(1), speed: z.number().min(0.7).max(1.2).optional(), model: z.enum(["expressive", "fast"]).optional() },
         run: async (i) => {
           const { text, speed, model } = i as { text: string; speed?: number; model?: TtsModel };
-          const sp = speed ?? h.project().narrator?.speed ?? 1;
+          const sp = speed ?? 1;
           const said = spokenText(text);
           return textResult({
             seconds: Math.round(speechSeconds(text, sp) * 10) / 10,
@@ -174,10 +143,10 @@ export function narrationExtension(h: NarrationHost): ChatExtension {
       },
       generate_narration: {
         description:
-          `Says a text with a synthetic voice (ElevenLabs text to speech) and puts it in the edit: an audio file in the project's narration folder, an asset, an audio clip on the timeline and a transcript with the exact time of every word, so captions and the script (get_script) work on it like on a transcribed recording. SPENDS the account's credits (about one per character; the same text with the same voice and settings is never paid twice): call estimate_narration first when the text is long or must fit a duration, and generate the text the person agreed to. voiceId: default the project's narrator; with no narrator and no voiceId it refuses, so call list_voices, choose with the person and pass voiceId (and set /narrator with patch_project to keep it). model: "expressive" (default; reads tone tags written in the text such as [excited], [whispers], [laughs]) or "fast" (half the credits, no tags). speed 0.7–1.2 (default: the voice's). place: { start (timeline seconds; default: the playhead), track (a track id; default: a free narration track, made at the bottom when needed) }, or false to only add the file to the project. captions: true also makes the captions of this clip from its words (in the project's caption style). name: the file's and the clip's name (default: the first words). language: the text's language code (default: the app's), kept with the transcript. At most ${NARRATION_MAX_CHARS} characters a call: narrate longer texts paragraph by paragraph, each placed at the end of the one before (the answer gives \`end\`). One Ctrl+Z removes the clip and the asset.`,
+          `Says a text with a synthetic voice (ElevenLabs text to speech) and puts it in the edit: an audio file in the project's narration folder, an asset, an audio clip on the timeline and a transcript with the exact time of every word, so captions and the script (get_script) work on it like on a transcribed recording. SPENDS the account's credits (about one per character; the same text with the same voice and settings is never paid twice): call estimate_narration first when the text is long or must fit a duration, and generate the text the person agreed to. voice: id or name from list_voices (default: the first voice the account can use; when the person chose one, pass it every time and note it in the memory); voice_sample plays one for the person, free. model: "expressive" (default; reads tone tags written in the text such as [excited], [whispers], [laughs]) or "fast" (half the credits, no tags). speed 0.7–1.2 (default 1). place: { start (timeline seconds; default: the playhead), track (a track id; default: a free narration track, made at the bottom when needed) }, or false to only add the file to the project. captions: true also makes the captions of this clip from its words (in the project's caption style). name: the file's and the clip's name (default: the first words). language: the text's language code (default: the app's), kept with the transcript. At most ${NARRATION_MAX_CHARS} characters a call: narrate longer texts paragraph by paragraph, each placed at the end of the one before (the answer gives \`end\`). One Ctrl+Z removes the clip and the asset.`,
         shape: {
           text: z.string().min(1),
-          voiceId: z.string().min(1).max(128).optional(),
+          voice: z.string().min(1).max(128).optional(),
           model: z.enum(["expressive", "fast"]).optional(),
           speed: z.number().min(0.7).max(1.2).optional(),
           place: z.union([z.literal(false), z.object({ start: z.number().min(0).optional(), track: z.string().min(1).optional() })]).optional(),
@@ -186,14 +155,9 @@ export function narrationExtension(h: NarrationHost): ChatExtension {
           language: z.string().min(2).max(8).optional(),
         },
         run: async (i) => {
-          const o = i as { text: string; voiceId?: string; model?: TtsModel; speed?: number; place?: false | { start?: number; track?: string }; captions?: boolean; name?: string; language?: string };
+          const o = i as { text: string; voice?: string; model?: TtsModel; speed?: number; place?: false | { start?: number; track?: string }; captions?: boolean; name?: string; language?: string };
           const p = h.project();
           if (!h.hasKey()) return errorResult(NO_KEY);
-          const voiceId = o.voiceId ?? p.narrator?.voiceId;
-          if (!voiceId)
-            return errorResult(
-              "No voice to narrate with: the project has no narrator and no voiceId was given, so nothing was generated. Call list_voices, choose a voice with the person (or pick one that fits and say which), then call again with voiceId; set /narrator with patch_project so the next narrations use it.",
-            );
           const model: TtsModel = o.model ?? "expressive";
           const said = spokenText(o.text);
           if (!said) return errorResult("The text has nothing to say (only tone tags or spaces).");
@@ -201,12 +165,15 @@ export function narrationExtension(h: NarrationHost): ChatExtension {
             return errorResult(`The text has ${said.length} characters and one call takes ${NARRATION_MAX_CHARS}: narrate it paragraph by paragraph, each call placed at the end of the one before.`);
           const place = o.place === false ? null : (o.place ?? {});
           if (place?.track && !p.tracks.some((tt) => tt.id === place.track)) return errorResult(`There is no track "${place.track}". Tracks: ${p.tracks.map((tt) => tt.id).join(", ") || "(none)"}.`);
-          const voice = savedVoice(p, voiceId);
-          // The fast model does not read tags; the expressive one gets the voice's own tone when the text names none.
-          const text = model === "fast" ? said : /\[[^\]]+\]/.test(o.text) || !voice?.tone ? o.text.trim() : `${toneTag(voice.tone)} ${said}`;
+          // The fast model does not read tags.
+          const text = model === "fast" ? said : o.text.trim();
+          let voice: TtsVoice | null;
           let r: TtsResult;
           try {
-            r = await h.tts.speak({ voiceId, text, model, speed: o.speed ?? voice?.speed ?? 1, variation: voice?.variation ?? "natural" });
+            voice = await h.tts.voice(langOf(o.language), o.voice);
+            if (!voice) return errorResult(o.voice ? `No voice "${o.voice}": see list_voices. Nothing was generated.` : "The account has no voice it can use: see list_voices. Nothing was generated.");
+            if (!voice.usable && h.tts.keyCount < 2) return errorResult(`The person's ElevenLabs plan cannot use the voice "${voice.name}" through the API: pick one with usable=true in list_voices. Nothing was generated.`);
+            r = await h.tts.speak({ voiceId: voice.id, text, model, speed: o.speed ?? 1, variation: "natural" });
           } catch (e) {
             return errorResult(`The narration was not generated: ${(e as Error).message}`);
           }
@@ -257,7 +224,7 @@ export function narrationExtension(h: NarrationHost): ChatExtension {
             ...where,
             seconds: r3(seconds),
             words: words.length,
-            voice: { id: voiceId, ...(voice?.name ? { name: voice.name } : {}) },
+            voice: { id: voice.id, name: voice.name },
             model,
             credits: r.credits,
             ...(r.credits === 0 ? { cached: true } : {}),
@@ -273,7 +240,6 @@ export function narrationExtension(h: NarrationHost): ChatExtension {
         const v = spokenText(String(s ?? ""));
         return v.length > n ? `${v.slice(0, n - 1)}…` : v;
       };
-      if (name === "list_voices") return t("narration.toolVoices");
       if (name === "estimate_narration") return t("narration.toolEstimate", { seconds: String(Math.round(speechSeconds(String(i.text ?? ""), typeof i.speed === "number" ? i.speed : 1))) });
       if (name === "generate_narration") return t("narration.toolGenerate", { short: short(i.text, 50) });
       return undefined;

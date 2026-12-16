@@ -1,6 +1,6 @@
 # Build plan: auto edit, visual log, footage search and the import journey
 
-What has to be built to deliver `docs/PLAN-AUTO-EDIT.md` and `docs/PLAN-SEMANTIC-SEARCH.md`, what is reused from the open pull request #1 ("Animation window", branch `claude/animation-wizard`), what must change, and how the work is split. Written in December 2026, before the build; the last section records what was actually delivered.
+What has to be built to deliver `docs/PLAN-AUTO-EDIT.md` and `docs/PLAN-SEMANTIC-SEARCH.md`, what is reused from pull request #1 (Animation, branch `claude/animation-wizard`), what must change, and how the work is split. Written in December 2026, before the build; the last section records what was actually delivered.
 
 ## 1. What is being built
 
@@ -17,28 +17,20 @@ What has to be built to deliver `docs/PLAN-AUTO-EDIT.md` and `docs/PLAN-SEMANTIC
 
 Decided with the user and **not** built now: the moment dots on the ruler (set aside); "cover a sentence", "best takes", chapters, alt text, cover image, reference video, music by mood as app features (they are requests to the assistant: the app only gives the tools, and the recipes go in the `chriscut-auto-edit` skill). Already delivered before this plan: the terms of use and privacy policy (About and the installers).
 
-## 2. Reuse from pull request #1 (Animation window)
+## 2. Reuse from pull request #1 (Animation)
 
-PR #1 is open, not mergeable as it is (17 commits behind `main`, with conflicts) and belongs to another work in progress. It is **not merged** here. Three of its eight commits are the foundation this plan needs and were taken as they are (`git cherry-pick -x`), so that the PR, when it is updated on top of `main`, sees them as already there:
+When this plan was written, PR #1 was open as the "Animation window" and three of its commits were taken as the foundation (`git cherry-pick -x`): the project's `cast` and `narrator`, the animation brief (`src/core/anim-brief.ts`) and text to speech (`src/server/tts.ts`).
 
-| PR #1 commit | What it brings | Use here |
+PR #1 was then **merged into `main` in another form** while this work was being built: the Animation guide inside the assistant (`src/core/anim-guide.ts`, `web/src/ui/anim-guide.ts`), with no window, no brief and no `cast`/`narrator` in the project file, and with the assistant's `list_voices`, `voice_sample` and `narrate` (speech saved inside an animation's folder). When `main` was merged here, `main` won wherever the two met:
+
+| Taken first from the old PR #1 | What `main` has now | What this branch does |
 |---|---|---|
-| `abc8171` Project cast and narrator voice in the project file | `project.cast`, `project.narrator` (schema, manual, format 0.0.2) | The narrator's voice of an auto edit is `project.narrator`; narration reads it as the default voice. |
-| `2cc5320` Animation brief | `src/core/anim-brief.ts` (pure): `TTS_MODELS`, speech duration estimates, `fitDurations` | `tts.ts` needs `TTS_MODELS`; the estimates tell the assistant how long a narration will run **before** paying for it. |
-| `d78986a` Text to speech | `src/server/tts.ts`: the account's voices by plan, free samples, `/with-timestamps` speech with word timings, cached by content in `.chris-cache/tts` (never paid twice); `eleven.noTts`/`eleven.ttsError`; `test/tts.test.ts` | `generate_narration` is a thin tool over `Tts.speak`. |
+| `project.cast`, `project.narrator` (format 0.0.2) | not in the format | Removed: the schema, the manual and the 0.0.2 fingerprint are `main`'s. Narration takes a `voice` (id or name), default the first the account can use; the assistant notes the chosen voice in the memory. |
+| `src/core/anim-brief.ts` (estimates, `TTS_MODELS`) | gone; `TTS_MODELS` and `TTS_MAX_CHARS` live in `tts.ts` | Removed with its test and `docs/PLAN-ANIMATION-WIZARD.md`. The three estimates narration needs (`spokenText`, `speechSeconds`, `ttsCredits`) moved into `tts.ts`. |
+| `src/server/tts.ts` | a later version of the same file (`voice()` by id or name, a few minutes' voice list, no `/api/tts/voices` nor `/api/tts/speak` routes) | `main`'s file as it is. |
+| `list_voices` of this plan's narration | `list_voices` and `voice_sample` in the chat's own tools | Ours removed: one list of voices for both narrations. |
 
-What had to change when taking them: the format fingerprint of 0.0.2 (the version is not released yet, so the cast and the narrator went **into** 0.0.2, as the rules ask: `schema/doc-versions.json`, the table line in `docs/PROJECT-FORMAT.md`), and the list of browser-safe modules in `CLAUDE.md`.
-
-Stays in PR #1, untouched (it will merge on its own):
-
-| Piece | Why it stays | What this plan reuses of the idea |
-|---|---|---|
-| `src/server/anim-wizard.ts` (`/api/anim/suggest`, `/api/anim/approve`) | The wizard's own server | The pattern "the AI drafts around what the person locked, approval writes a brief the assistant builds from" is the same as the auto edit card: chips are what the person locked, the `<auto-edit>` block is the brief. |
-| `web/src/ui/anim-wizard.ts`, `anim-wizard.css`, `animWizard.ts` messages | The wizard's window | Voice picker (voices by plan, samples). When PR #1 lands, the auto edit "Narrator" chip should open that same picker instead of only naming a voice. |
-| `askValid` / `Runtime` exported from `text-ai.ts` (2 lines) | Part of the wizard's server commit | The automatic visual log needs a one-shot model call **with images**, which `askValid` (text only) does not do; it gets its own small helper. Not taken, to keep that commit whole. |
-| `chriscut-3d` skill, the toy3d kit, `references/brief.md` | Animation engines | Nothing; auto edit asks for animations through the existing engines. |
-
-What PR #1 will have to do after this lands: merge `main`, keep its own line for `0.0.2` out of the manual's table (already there) and drop its fingerprint in favour of the one computed after the merge.
+Two narrations remain, for two different things, and the tool descriptions and the capability catalog tell them apart: `narrate` (`main`) is the voice-over **inside an animation**; `estimate_narration` / `generate_narration` (this plan) put a voice-over **on the timeline** as a clip with a transcript, so captions, the script and the ducking work on it.
 
 ## 3. Foundation (done before the packages, on this branch)
 
@@ -57,7 +49,7 @@ Each package owns its files; the shared ones (`server.ts`, `types.ts`, `settings
 
 - `src/core/capabilities.ts` (pure): the list of what the editor can do. Each entry: id, what it is for, how to use it (schema fields and/or tools), what it needs (nothing, an ElevenLabs key, a downloaded model, an installed engine, the desktop app), cost (free and local, credits, slow). `src/server/capabilities.ts`: the live state on this machine and the `ChatExtension` whose `prompt()` writes the section "What this editor can do here"; a `get_capabilities` tool gives the same on demand (state changes during a conversation).
 - `test/capabilities.test.ts`: coverage. Every optional feature field of the schema (clip, audio, subtitles, project) and every editor tool is named by a capability or by an explicit ignore list, so a new feature cannot be forgotten.
-- `src/server/narration.ts`: `list_voices` and `generate_narration` (text, voice or `project.narrator`, model, speed) → an audio file in the project's narration folder (new folder kind), an asset, optionally a clip on the timeline, and a transcript made from the word timings, so captions and the script work on it. Estimates first (`anim-brief.ts`); credits are spent only by `generate_narration`.
+- `src/server/narration.ts`: `estimate_narration` and `generate_narration` (text, voice, model, speed; the voices are those of the chat's `list_voices`) → an audio file in the project's narration folder (new folder kind), an asset, optionally a clip on the timeline, and a transcript made from the word timings, so captions and the script work on it. Estimates first; credits are spent only by `generate_narration`.
 - `src/core/beats.ts` (pure: onset envelope → tempo and beat times) and `src/server/beats.ts` (`find_beats` for an audio or video asset; PCM through ffmpeg; cached in `.chris-cache`).
 - Terms: narration text goes to ElevenLabs; check that `assets/terms/terms.txt` says so.
 

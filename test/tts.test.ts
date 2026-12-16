@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
-import { wordsFrom, type TtsResult, type TtsVoiceList } from "../src/server/tts.js";
+import type { ChatItem, ChatState } from "../src/server/types.js";
+import { wordsFrom, type TtsVoiceList } from "../src/server/tts.js";
+import { fakeAgent } from "./fake-agent.js";
 import { t } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
 
@@ -15,6 +17,7 @@ const MP3 = Buffer.from("ID3fake-mp3-audio");
 let dir: string;
 let srv: RunningServer;
 let settings: UserSettings;
+const agent = fakeAgent();
 const calls: { url: string; key: string; body?: Record<string, unknown> }[] = [];
 
 /** "[excited] Oi, tudo?" → characters with 0.05 s each (the tag included, as ElevenLabs aligns it). */
@@ -45,7 +48,7 @@ async function fakeEleven(url: string, init: { method?: string; headers?: Record
       ],
     });
   if (u.pathname === "/v1/shared-voices") {
-    expect(u.searchParams.get("language")).toBe("pt");
+    expect(u.searchParams.get("language")).toBe("en");
     return json({ voices: [{ voice_id: "livia", name: "Lívia", gender: "female", language: "pt", preview_url: "https://storage.example/livia.mp3" }] });
   }
   const m = /^\/v1\/text-to-speech\/([^/]+)\/with-timestamps$/.exec(u.pathname);
@@ -57,11 +60,20 @@ async function fakeEleven(url: string, init: { method?: string; headers?: Record
   return json({}, 404);
 }
 
-const api = async <T,>(method: string, url: string, body?: unknown): Promise<{ status: number; json: T }> => {
-  const r = await fetch(srv.url + url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const text = await r.text();
-  return { status: r.status, json: (text ? JSON.parse(text) : undefined) as T };
-};
+const chatState = async () => (await (await fetch(srv.url + "/api/chat")).json()) as ChatState;
+type Reply = { isError?: boolean; content: { text: string }[] };
+/** One message to the (fake) assistant, which calls these tools; their replies, parsed (an error: its text). */
+async function tools(...list: { name: string; input: Record<string, unknown> }[]): Promise<{ error?: string; json?: Record<string, unknown> }[]> {
+  agent.script.push([{ tools: list }, { text: "ok" }]);
+  const r = await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "narration" }) });
+  expect(r.status).toBe(202);
+  await expect.poll(async () => (await chatState()).busy).toBe(false);
+  return agent.results.at(-1)!.map((x) => {
+    const reply = x.result as Reply;
+    return reply.isError ? { error: reply.content[0].text } : { json: JSON.parse(reply.content[0].text) as Record<string, unknown> };
+  });
+}
+const audios = async () => (await chatState()).items.filter((i): i is Extract<ChatItem, { kind: "audio" }> => i.kind === "audio");
 
 beforeAll(async () => {
   dir = await freshDir("tts");
@@ -69,38 +81,42 @@ beforeAll(async () => {
   const projFile = path.join(dir, "proj", "tts.chris");
   await writeFile(projFile, JSON.stringify({ format: { aspect: "9:16" } }));
   settings = await new UserSettings(path.join(dir, "user", "settings.json")).load();
-  srv = await startServer({ projectFile: projFile, port: 0, log: false, settings, renderHyperframes: false, encoderProbe: async () => false, elevenLabsFetch: fakeEleven as never });
+  srv = await startServer({ projectFile: projFile, port: 0, log: false, settings, renderHyperframes: false, encoderProbe: async () => false, elevenLabsFetch: fakeEleven as never, agentQuery: agent.query });
 });
 
 afterAll(async () => {
   await srv?.close();
 });
 
-describe("text to speech", () => {
-  it("without a key: no voices, and the window can say so", async () => {
-    const r = await api<TtsVoiceList>("GET", "/api/tts/voices?lang=pt");
-    expect(r.status).toBe(200);
-    expect(r.json).toEqual({ hasKey: false, account: null, voices: [] });
+describe("narration: the assistant's voice tools", () => {
+  it("without a key: no voices, and narrate says where the key goes, before any call", async () => {
+    const [list, say] = await tools({ name: "list_voices", input: {} }, { name: "narrate", input: { folder: "anim/a", text: "Oi" } });
+    expect(list.json).toEqual({ hasKey: false, account: null, voices: [] });
+    expect(say.error).toContain("Settings › Transcription");
+    expect(calls.length).toBe(0);
   });
 
   it("on the Free plan, the Library voices are listed but not usable", async () => {
     await settings.addElevenLabsKey(FREE);
-    const r = await api<TtsVoiceList>("GET", "/api/tts/voices?lang=pt");
-    expect(r.json.account).toEqual({ tier: "free", used: 1200, limit: 10000 });
-    const by = Object.fromEntries(r.json.voices.map((v) => [v.id, v]));
+    const [list] = await tools({ name: "list_voices", input: {} });
+    const r = list.json as unknown as TtsVoiceList;
+    expect(r.account).toEqual({ tier: "free", used: 1200, limit: 10000 });
+    const by = Object.fromEntries(r.voices.map((v) => [v.id, v]));
     expect(by.clara).toMatchObject({ category: "own", usable: true, hasSample: true, gender: "female" });
     expect(by.rachel).toMatchObject({ category: "premade", usable: true });
     expect(by.added).toMatchObject({ category: "library", usable: false, hasSample: false });
     expect(by.livia).toMatchObject({ category: "library", usable: false, language: "pt" });
   });
 
-  it("samples are free: fetched once from the sample URL, without the key, then from disk", async () => {
+  it("a sample plays in the chat for free: fetched once from the sample URL, without the key, then from disk", async () => {
     const before = calls.length;
+    const [played, none] = await tools({ name: "voice_sample", input: { voice: "Clara" } }, { name: "voice_sample", input: { voice: "added" } });
+    expect(played.json).toMatchObject({ played: "Clara" });
+    expect(none.error).toContain("no sample");
+    expect((await audios()).at(-1)).toEqual({ kind: "audio", src: "/api/tts/sample/clara", label: "Clara" });
     const a = await fetch(`${srv.url}/api/tts/sample/clara`);
     expect(a.status).toBe(200);
     expect(Buffer.from(await a.arrayBuffer())).toEqual(MP3);
-    const b = await fetch(`${srv.url}/api/tts/sample/clara`);
-    expect(b.status).toBe(200);
     const fetched = calls.slice(before);
     expect(fetched.map((c) => c.url)).toEqual(["https://storage.example/clara.mp3"]);
     expect(fetched[0].key).toBe("");
@@ -108,52 +124,53 @@ describe("text to speech", () => {
     expect((await fetch(`${srv.url}/api/tts/sample/..%2Fsettings`)).status).toBe(404);
   });
 
-  it("speaks with the tone tag, gives word timings without the tag, and never pays twice", async () => {
-    const req = { voiceId: "clara", text: "[excited] Oi, tudo bem?", model: "expressive", speed: 1.1, variation: "creative" };
-    const r = await api<TtsResult>("POST", "/api/tts/speak", req);
-    expect(r.status).toBe(200);
-    expect(r.json.words.map((w) => w.text)).toEqual(["Oi,", "tudo", "bem?"]);
-    expect(r.json.words[0].start).toBeCloseTo(0.5, 3);
-    expect(r.json.seconds).toBeCloseTo(23 * 0.05, 3);
-    expect(r.json.credits).toBe(req.text.length);
+  it("narrate saves the speech in the animation's folder, gives word timings without the tone tag, shows it in the chat and never pays twice", async () => {
+    const input = { folder: "anim/cofre", text: "[excited] Oi, tudo bem?", voice: "clara", speed: 1.1 };
+    const [r] = await tools({ name: "narrate", input });
+    expect(r.json).toMatchObject({ file: "sounds/narration.mp3", folder: "anim/cofre", voice: "Clara", credits: input.text.length });
+    const words = r.json!.words as { text: string; start: number }[];
+    expect(words.map((w) => w.text)).toEqual(["Oi,", "tudo", "bem?"]);
+    expect(words[0].start).toBeCloseTo(0.5, 3);
+    expect(r.json!.seconds as number).toBeCloseTo(23 * 0.05, 3);
+    expect(await readFile(path.join(dir, "proj", "anim", "cofre", "sounds", "narration.mp3"))).toEqual(MP3);
     const sent = calls.filter((c) => c.url.includes("/text-to-speech/")).at(-1)!;
-    expect(sent.body).toMatchObject({ text: req.text, model_id: "eleven_v3", voice_settings: { stability: 0, speed: 1.1 } });
+    expect(sent.body).toMatchObject({ text: input.text, model_id: "eleven_v3", voice_settings: { stability: 0.5, speed: 1.1 } });
     expect(sent.url).toContain("/v1/text-to-speech/clara/with-timestamps");
+    // In the chat, for the person to hear: the text without the tag.
+    const heard = (await audios()).at(-1)!;
+    expect(heard.label).toBe("Oi, tudo bem?");
+    expect(Buffer.from(await (await fetch(srv.url + heard.src)).arrayBuffer())).toEqual(MP3);
 
     const n = calls.length;
-    const again = await api<TtsResult>("POST", "/api/tts/speak", req);
-    expect(again.json.id).toBe(r.json.id);
-    expect(again.json.credits).toBe(0);
+    const [again] = await tools({ name: "narrate", input: { ...input, name: "beat-1" } });
+    expect(again.json).toMatchObject({ file: "sounds/beat-1.mp3", credits: 0 });
     expect(calls.length).toBe(n);
-    const audio = await fetch(`${srv.url}/tts/${r.json.id}.mp3`);
-    expect(Buffer.from(await audio.arrayBuffer())).toEqual(MP3);
-    expect(existsSync(path.join(dir, "proj", ".chris-cache", "tts", `${r.json.id}.json`))).toBe(true);
+    expect(existsSync(path.join(dir, "proj", "anim", "cofre", "sounds", "beat-1.mp3"))).toBe(true);
     expect((await fetch(`${srv.url}/tts/../tts.chris`)).status).toBe(404);
   });
 
-  it("the fast model costs half and its speed is kept in range", async () => {
-    const r = await api<TtsResult>("POST", "/api/tts/speak", { voiceId: "rachel", text: "Hello there", model: "fast", speed: 3, variation: "robust" });
-    expect(r.json.credits).toBe(6);
-    const sent = calls.filter((c) => c.url.includes("/text-to-speech/")).at(-1)!;
-    expect(sent.body).toMatchObject({ model_id: "eleven_flash_v2_5", voice_settings: { stability: 1, speed: 1.2 } });
+  it("without a voice it takes the first the account can use; the fast model costs half and its speed is kept in range", async () => {
+    const [r, far] = await tools({ name: "narrate", input: { folder: "anim/cofre", text: "Hello there", model: "fast", speed: 1.2, name: "en" } }, { name: "narrate", input: { folder: "anim/cofre", text: "x", speed: 3 } });
+    expect(r.json).toMatchObject({ voice: "Clara", credits: 6 });
+    expect(calls.filter((c) => c.url.includes("/text-to-speech/")).at(-1)!.body).toMatchObject({ model_id: "eleven_flash_v2_5", voice_settings: { speed: 1.2 } });
+    expect(far.error).toBeTruthy();
   });
 
-  it("a Library voice on Free is refused with a clear reason; a paid key in the list is used next", async () => {
-    const r = await api<{ error: string }>("POST", "/api/tts/speak", { voiceId: "livia", text: "Olá", model: "expressive", speed: 1, variation: "natural" });
-    expect(r.status).toBeGreaterThanOrEqual(400);
-    expect(r.json.error).toContain(t("eleven.noCredits").split(" ")[0]);
-    await settings.addElevenLabsKey(PAID);
-    const ok = await api<TtsResult>("POST", "/api/tts/speak", { voiceId: "livia", text: "Olá", model: "expressive", speed: 1, variation: "natural" });
-    expect(ok.status).toBe(200);
-    expect(calls.filter((c) => c.url.includes("/text-to-speech/livia")).at(-1)!.key).toBe(PAID);
-  });
-
-  it("a bad request is refused before any call", async () => {
+  it("a Library voice on Free is refused before any call; with a paid key in the list it is tried, and the paid key speaks", async () => {
     const n = calls.length;
-    const r = await api<{ error: string }>("POST", "/api/tts/speak", { voiceId: "", text: "x" });
-    expect(r.status).toBe(400);
-    expect(r.json.error).toBe(t("tts.badRequest"));
+    const [no, unknown, outside] = await tools(
+      { name: "narrate", input: { folder: "anim/cofre", text: "Olá", voice: "livia" } },
+      { name: "narrate", input: { folder: "anim/cofre", text: "Olá", voice: "ninguem" } },
+      { name: "narrate", input: { folder: "../fora", text: "Olá" } },
+    );
+    expect(no.error).toContain("cannot use the voice");
+    expect(unknown.error).toContain('No voice "ninguem"');
+    expect(outside.error).toContain("inside the project folder");
     expect(calls.length).toBe(n);
+    await settings.addElevenLabsKey(PAID);
+    const [ok] = await tools({ name: "narrate", input: { folder: "anim/cofre", text: "Olá", voice: "Lívia", name: "livia" } });
+    expect(ok.json).toMatchObject({ voice: "Lívia", file: "sounds/livia.mp3" });
+    expect(calls.filter((c) => c.url.includes("/text-to-speech/livia")).at(-1)!.key).toBe(PAID);
     const files = await readdir(path.join(dir, "proj", ".chris-cache", "tts"));
     expect(files.every((f) => /^[a-f0-9]{24}\.(mp3|json)$/.test(f))).toBe(true);
   });

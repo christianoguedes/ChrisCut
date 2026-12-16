@@ -2,8 +2,8 @@
 // from the document icon, build/file-icon.png (square PNG, 512 or 1024 px):
 //   build/file-icon.ico  — Windows (installed as resources\file-icon.ico, used by build/installer.nsh)
 //   build/file-icon.icns — macOS (mac.fileAssociations / UTExportedTypeDeclarations)
-// Both hold PNG data (the ICO gets 256/64/32/16 px copies scaled down here,
-// with Node's zlib only), so no image tools are needed. The generated files
+// The ICO gets copies scaled down here (PNG at 256 px, 32-bit bitmaps below: Windows
+// does not reliably read small PNG images), with Node's zlib only: no image tools needed. The generated files
 // are not committed (.gitignore).
 // It also makes the app's Windows icon, build/icon.ico (from build/icon.png, sizes
 // 256 down to 16 px): the .exe, the shortcuts, the taskbar and the installer use it.
@@ -112,15 +112,45 @@ function encodePng(data, size) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
 }
 
-/** ICO with PNG images (Windows Vista and newer read PNG icons). */
-function ico(png, sizes = [256, 64, 32, 16]) {
+/** One ICO image as a 32-bit bitmap (BITMAPINFOHEADER, bottom-up BGRA rows, then the 1-bit transparency mask). */
+function icoBitmap(rgba, size) {
+  const head = Buffer.alloc(40);
+  head.writeUInt32LE(40, 0);
+  head.writeInt32LE(size, 4);
+  head.writeInt32LE(size * 2, 8); // colour rows + mask rows
+  head.writeUInt16LE(1, 12); // planes
+  head.writeUInt16LE(32, 14); // bits per pixel
+  const maskStride = Math.ceil(size / 32) * 4;
+  const xor = Buffer.alloc(size * size * 4);
+  const and = Buffer.alloc(maskStride * size);
+  head.writeUInt32LE(xor.length + and.length, 20);
+  for (let y = 0; y < size; y++) {
+    const row = size - 1 - y;
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4, o = (row * size + x) * 4;
+      xor[o] = rgba[i + 2]; xor[o + 1] = rgba[i + 1]; xor[o + 2] = rgba[i]; xor[o + 3] = rgba[i + 3];
+      if (rgba[i + 3] === 0) and[row * maskStride + (x >> 3)] |= 0x80 >> (x & 7);
+    }
+  }
+  return Buffer.concat([head, xor, and]);
+}
+
+/**
+ * ICO in the layout Windows expects: PNG only for the 256 px image, plain 32-bit
+ * bitmaps for the smaller ones. Windows does not reliably read small PNG images
+ * (the taskbar, shortcuts and the title bar fall back to the blank document icon).
+ */
+function ico(png, sizes = [256, 64, 48, 32, 24, 16]) {
   const img = decodePng(png);
-  const images = sizes.map((size) => ({ size, png: encodePng(scale(img, size), size) }));
+  const images = sizes.map((size) => {
+    const rgba = scale(img, size);
+    return { size, data: size >= 256 ? encodePng(rgba, size) : icoBitmap(rgba, size) };
+  });
   const head = Buffer.alloc(6 + 16 * images.length);
   head.writeUInt16LE(1, 2); // type: icon
   head.writeUInt16LE(images.length, 4);
   let offset = head.length;
-  images.forEach(({ size, png: data }, i) => {
+  images.forEach(({ size, data }, i) => {
     const o = 6 + 16 * i;
     head.writeUInt8(size >= 256 ? 0 : size, o);
     head.writeUInt8(size >= 256 ? 0 : size, o + 1);
@@ -130,7 +160,7 @@ function ico(png, sizes = [256, 64, 32, 16]) {
     head.writeUInt32LE(offset, o + 12);
     offset += data.length;
   });
-  return Buffer.concat([head, ...images.map((i) => i.png)]);
+  return Buffer.concat([head, ...images.map((i) => i.data)]);
 }
 
 /** ICNS with one PNG image, under the type for its size. */
@@ -154,13 +184,20 @@ function makeFileIcons() {
   fs.writeFileSync(path.join(BUILD, "file-icon.ico"), ico(png));
   fs.writeFileSync(path.join(BUILD, "file-icon.icns"), icns(png, width));
   // The app's icon: every size Windows asks for (title bar 16/24, taskbar 32/48, Explorer up to 256).
-  fs.writeFileSync(path.join(BUILD, "icon.ico"), ico(fs.readFileSync(path.join(BUILD, "icon.png")), [256, 128, 64, 48, 40, 32, 24, 20, 16]));
+  fs.writeFileSync(path.join(BUILD, "icon.ico"), appIcon());
+}
+
+/** The app's Windows icon (build/icon.ico), from build/icon.png. */
+const APP_ICON_SIZES = [256, 128, 64, 48, 40, 32, 24, 20, 16];
+function appIcon() {
+  return ico(fs.readFileSync(path.join(BUILD, "icon.png")), APP_ICON_SIZES);
 }
 
 module.exports = async function beforePack() {
   makeFileIcons();
 };
 module.exports.makeFileIcons = makeFileIcons;
+module.exports.appIcon = appIcon;
 
 if (require.main === module) {
   makeFileIcons();

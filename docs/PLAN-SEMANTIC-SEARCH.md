@@ -1,6 +1,6 @@
 # Semantic search in the footage: analysis and plan
 
-> **Status: research.** Decided: the first model to test is **SigLIP 2** (Google, Apache 2.0, multilingual: Portuguese queries work without translation). Nothing is implemented yet; the user journey is still being shaped (section 3).
+> **Status: built** (visual log, footage index and search, the import journey; see `docs/PLAN-BUILD.md` for what was delivered and `docs/ARCHITECTURE.md` for how it works). This document is the research and the journey it started from; where the two differ, the code and the architecture notes are right. The model is **SigLIP 2** (Google, Apache 2.0, multilingual: Portuguese queries work without translation). The moment dots on the ruler were set aside.
 > Research done in December 2026.
 
 ## 1. Summary

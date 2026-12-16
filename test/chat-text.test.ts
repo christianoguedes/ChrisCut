@@ -146,10 +146,10 @@ describe("core: caption text fixes", () => {
   });
 
   it("on the Text screen the model hears which screen of the workspace the person is on, and that nothing is applied without asking", () => {
-    const review = screenLines({ screen: "text", textScreen: "review" });
-    expect(review[0]).toMatch(/^screen: Text/);
-    expect(review).toContainEqual(expect.stringMatching(/^text screen: step 2, Review of the cuts/));
-    expect(review.at(-1)).toMatch(/nothing is applied without asking/);
+    const editor = screenLines({ screen: "text", textScreen: "editor" });
+    expect(editor[0]).toMatch(/^screen: Text/);
+    expect(editor).toContainEqual(expect.stringMatching(/^text screen: Editor \(step 3, Text\).*proposed cuts/));
+    expect(editor.at(-1)).toMatch(/nothing is applied without asking/);
     expect(screenLines({ screen: "text", textScreen: "cuts" })).toContainEqual(expect.stringMatching(/^text screen: step 2, Cuts: .*Manual, Light, Standard, Tight or Summary/));
     expect(screenLines({ screen: "text", textScreen: "editor" })).toContainEqual(expect.stringMatching(/^text screen: Editor/));
     // Without a known screen: no step line, the rule still holds; off the Text screen nothing at all.
@@ -157,7 +157,7 @@ describe("core: caption text fixes", () => {
     expect(plain.some((l) => l.startsWith("text screen:"))).toBe(false);
     expect(plain.at(-1)).toMatch(/nothing is applied without asking/);
     expect(screenLines({ screen: "text", textScreen: "toString" as never }).some((l) => l.startsWith("text screen:"))).toBe(false);
-    expect(screenLines({ screen: "timeline", textScreen: "review" })).toEqual([]);
+    expect(screenLines({ screen: "timeline", textScreen: "editor" })).toEqual([]);
   });
 
   it("the transcript the model reads lists the pauses of the editor's pause cut (PAUSE_CUT_DEFAULT), unless told otherwise", () => {

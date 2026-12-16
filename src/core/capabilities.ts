@@ -320,16 +320,25 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     id: "narration",
-    title: "Narration (text to speech)",
+    title: "Narration on the timeline (text to speech)",
     what: "A text you write, spoken by a synthetic voice, as an audio clip on the timeline with the exact time of every word: voice-over for b-roll, an intro, a missing line. It gets a transcript, so captions and the script work on it like on a recording.",
     how: {
-      tools: ["list_voices", "estimate_narration", "generate_narration"],
-      fields: ["narrator", "cast"],
-      manual: ["cast"],
-      note: "the default voice is the project's `narrator` (a cast member's voice works too: pass its voiceId); estimate before generating a long text, and generate the text the person agreed to",
+      tools: ["estimate_narration", "generate_narration"],
+      note: "the voices are those of list_voices (voice_sample plays one for the person, free); estimate before generating a long text, and generate the text the person agreed to; the voice-over INSIDE an animation is narrate, not this",
     },
     ways: [{ needs: ["elevenlabs"], cost: "credits (about one per character, half with the fast model; the same text with the same voice is never paid twice)" }],
     extension: true,
+  },
+  {
+    id: "animationNarration",
+    title: "Narration of an animation (text to speech)",
+    what: "The voice-over of an animation: a text spoken by a synthetic voice, saved inside the animation's folder with the time of every word, so the animation is timed on the voice. Also where the voices are listed and a voice's sample is played for the person.",
+    how: {
+      tools: ["list_voices", "voice_sample", "narrate"],
+      skill: "chriscut-hyperframes",
+      note: "list_voices and voice_sample spend nothing; narrate only after the person approved the text and heard the voice",
+    },
+    ways: [{ needs: ["elevenlabs"], cost: "credits (about one per character, half with the fast model; the same text with the same voice is never paid twice)" }],
   },
   {
     id: "beats",

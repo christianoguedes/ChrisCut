@@ -24,8 +24,10 @@ import { customCaptionColorValues, customCaptionScripts, type CustomCaptionPrese
 export const CAPTIONS_COMPOSITION = "main";
 /** Seconds a phrase stays after its last word. */
 const HOLD = 0.35;
-/** A silence this long ends a phrase. */
+/** A silence this long ends a phrase that is at least half full; a shorter phrase goes on over it. */
 const PAUSE = 0.35;
+/** A silence this long always ends a phrase. */
+const PAUSE_LONG = 0.7;
 
 export interface CaptionWord {
   text: string;
@@ -173,7 +175,13 @@ export function itemWords(it: SubtitleItem): { words: CaptionWord[]; timed: bool
   return { words: toks.map((x, i) => ({ text: x.text, ...times[i], ...(x.br ? { br: true } : {}) })), timed: false };
 }
 
-/** Splits one subtitle's words into short phrases (same rules as the UFCAT make_captions.py). */
+/**
+ * Splits one subtitle's words into short phrases (the rules of the UFCAT make_captions.py,
+ * scaled to what a phrase holds). A phrase ends at the end of a sentence, at a long
+ * silence and at a break the person made; at a comma or a short silence only once it is
+ * at least half full (in words or in characters), so a look that fits more (two lines,
+ * a smaller font, a wider caption) gets longer phrases instead of the same short ones.
+ */
 export function groupWords(words: CaptionWord[], maxWords: number, maxChars: number): CaptionWord[][] {
   const groups: CaptionWord[][] = [];
   let cur: CaptionWord[] = [];
@@ -182,9 +190,12 @@ export function groupWords(words: CaptionWord[], maxWords: number, maxChars: num
       const last = cur[cur.length - 1];
       const gap = w.start - last.end;
       const sentenceEnd = /[.!?…]$/.test(last.text);
-      const commaBreak = last.text.endsWith(",") && cur.length >= 3;
-      const tooLong = [...cur, w].map((x) => x.text).join(" ").length > maxChars;
-      const hard = gap >= PAUSE || sentenceEnd || commaBreak || !!w.br;
+      const length = cur.map((x) => x.text).join(" ").length;
+      const halfFull = cur.length * 2 >= maxWords || length * 2 >= maxChars;
+      const commaBreak = last.text.endsWith(",") && cur.length >= 3 && halfFull;
+      const pauseBreak = gap >= PAUSE_LONG || (gap >= PAUSE && halfFull);
+      const tooLong = length + 1 + w.text.length > maxChars;
+      const hard = pauseBreak || sentenceEnd || commaBreak || !!w.br;
       if (hard || cur.length >= maxWords || tooLong) {
         const carry: CaptionWord[] = [];
         // Broken for length: linking words go to the next phrase ("transforma a | nossa região" → "transforma | a nossa região").

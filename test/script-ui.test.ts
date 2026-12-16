@@ -14,7 +14,7 @@ import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { folderName } from "../src/core/folder-names.js";
 import { CACHE_DIR } from "../src/core/proxy.js";
 import type { Transcript } from "../src/core/transcript.js";
-import { t, tn } from "../src/i18n/index.js";
+import { fmtNumber, t, tn } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { icon } from "../web/src/ui/icons.js";
 import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
@@ -47,6 +47,17 @@ const word = (text: string) => page.locator(".script-text .w:not(.cut)", { hasTe
 /** Captions from the text (the editor's toolbar has no button for it: S3 makes them). */
 const makeCaptions = () => page.evaluate(() => (window.chrisCut.text as unknown as { makeCaptions(): void }).makeCaptions());
 const falaClips = async () => (await project()).clips.filter((c) => c.asset === "fala").length;
+
+/** The pause threshold's field (web/src/ui/pause-combo.ts): in the "Cut pauses" popover and in the cuts panel's Pauses row. */
+const popPause = () => page.locator('.script-pop.te-pause-pop [data-act="text-pause-min"] .pc-input');
+const panelPause = () => page.locator('.te-sugs-top [data-act="sug-pause"] .pc-input');
+/** A value of the field's list, as the menu writes it. */
+const pauseChoice = (v: number) => page.locator(".ctx-menu.pc-menu .ctx-item", { hasText: new RegExp(`^> ${fmtNumber(v, { maximumFractionDigits: 2 }).replace(".", "\\.")} s$`) });
+/** The cuts panel above the text (Cut tab). */
+const panel = () => page.locator(".te-sugs.te-sugs-top");
+const cutOf = () => page.locator(".te-sugs-top .te-sug-of").textContent();
+/** The next button's small line, without the shell's "Next step" in front. */
+const nextWhat = async () => ((await page.locator("[data-act=journey-next] .tm-next-what").textContent()) ?? "").replace(t("textShell.nextStep"), "").replace(/^ · /, "");
 
 const shotDir = process.env.TEXT_SHOTS;
 
@@ -390,10 +401,10 @@ describe("script panel", () => {
     await expect.poll(falaClips).toBe(1);
     // Pauses over 2.5 s only: the 2.1 s one goes; "cut all" takes the rest.
     await page.locator('[data-act="text-pauses"]').click();
-    const scrub = page.locator(".script-pop .sc-in");
-    await scrub.click();
-    await scrub.fill("2.5");
-    await scrub.press("Enter");
+    const field = popPause();
+    await field.click();
+    await field.fill("2.5");
+    await field.press("Enter");
     await expect.poll(() => page.locator(".script-text .w.pause").count()).toBe(1);
     expect(await page.locator('[data-act="text-cut-pauses"]').textContent()).toBe(t("texto.cutPauses.one", { n: 1 }));
     await page.locator('[data-act="text-cut-pauses"]').click();
@@ -403,9 +414,9 @@ describe("script panel", () => {
     await expect.poll(async () => (await project()).clips.find((c) => c.id === "c1")!.out).toBe(10);
     await page.evaluate(() => localStorage.removeItem("chrisCut.textPause"));
     await page.locator('[data-act="text-pauses"]').click();
-    await page.locator(".script-pop .sc-in").click();
-    await page.locator(".script-pop .sc-in").fill("1");
-    await page.locator(".script-pop .sc-in").press("Enter");
+    await popPause().click();
+    await popPause().fill("1");
+    await popPause().press("Enter");
     await page.locator("#textMode .tm-col-title").click(); // closes the popover, inside Text mode
     await expect
       .poll(() => page.locator(".script-text .w.pause").evaluateAll((els) => els.map((e) => e.className + ":" + e.textContent).join("|")))
@@ -645,7 +656,11 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     await word("Olá").click();
     expect(await page.locator(".script-text .w.sel").count()).toBe(0);
     expect(await page.locator("#textMode .tm-bar.tools .te-tools").isVisible()).toBe(true);
-    expect((await acts(".te-row1 [data-act]")).filter((a) => a !== "text-suggestions")).toEqual(ROW1);
+    expect(await acts(".te-row1 [data-act]")).toEqual(ROW1);
+    // The cuts have no toolbar button nor side tab: their panel is above the text.
+    expect(await page.locator('[data-act="text-suggestions"]').count()).toBe(0);
+    expect(await page.locator('.tm-assist [data-act="side-tab"]').count()).toBe(0);
+    expect(await panel().isVisible()).toBe(true);
     expect(await acts(".te-selrow [data-act]")).toEqual(ROW2);
     // E1.1: every button with its icon and its word (the views are words only).
     const row1: [string, string | null, string][] = [
@@ -824,51 +839,83 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     expect(await project()).toEqual(before);
   });
 
-  it("the pause popover opens at the saved threshold and saves every change (D1)", async () => {
+  it("the pause popover opens at the saved threshold and saves every change, typed or picked from its list (D1)", async () => {
     const was = (await prefs()).pauseCut;
     await page.evaluate(() => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: 4 })));
     await page.locator('[data-act="text-pauses"]').click();
-    const scrub = page.locator(".script-pop .sc-in");
-    expect(Number.parseFloat(await scrub.inputValue())).toBe(4);
-    await scrub.click();
-    await scrub.fill("3");
-    await scrub.press("Enter");
-    expect((await prefs()).pauseCut).toBe(3);
+    const field = popPause();
+    // Just the number, in the interface's number format.
+    expect(await field.inputValue()).toBe(fmtNumber(4));
+    // Typing does not save on every key: the value is kept when the field is left or Enter is pressed.
+    await field.click();
+    await field.fill("3");
+    expect((await prefs()).pauseCut).toBe(4);
+    await field.press("Enter");
+    await expect.poll(async () => (await prefs()).pauseCut).toBe(3);
     await page.locator("#textMode .tm-col-title").click();
     expect(await page.locator('[data-act="text-pauses"]').textContent()).toBe(t("script.cutPausesOver", { n: "3" }));
+    // The list: the nine values, the current one among them; picking one saves it.
+    await page.locator('[data-act="text-pauses"]').click();
+    await page.locator('.script-pop.te-pause-pop [data-act="text-pause-min"] .pc-open').click();
+    await page.locator(".ctx-menu.pc-menu").waitFor({ state: "visible" });
+    expect(await page.locator(".ctx-menu.pc-menu .ctx-item").allTextContents()).toEqual([0.3, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10].map((v) => `> ${fmtNumber(v, { maximumFractionDigits: 2 })} s`));
+    await pauseChoice(2).click();
+    await expect.poll(async () => (await prefs()).pauseCut).toBe(2);
+    await page.locator("#textMode .tm-col-title").click();
+    await expect.poll(() => page.locator('[data-act="text-pauses"]').textContent()).toBe(t("script.cutPausesOver", { n: "2" }));
     await page.evaluate((v) => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: v })), was ?? 1);
     expect(errors).toEqual([]);
   });
 
-  it("Suggestions · N opens the right column's tab: switches per kind, cut i of N, Remove N in one undo (E1.5)", async () => {
-    // Pauses over 2 s are suggested: the 2.1 s and the 2.6 s.
+  it("the cuts panel above the text: switches per kind, cut i of N, the length after, Remove N in one undo (E1.5)", async () => {
+    // Pauses over 2 s are proposed: the 2.1 s and the 2.6 s.
     await page.evaluate(() => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: 2 })));
     await page.locator('[data-act="text-pauses"]').click();
     await page.locator("#textMode .tm-col-title").click();
-    const btn = page.locator('[data-act="text-suggestions"]');
-    await expect.poll(() => btn.textContent()).toBe(t("script.suggestionsBtn", { n: 2 }));
-    // The bulb, never the spark (that is the assistant's).
-    expect(await hasIcon("text-suggestions", "bulb")).toBe(true);
-    expect(await page.locator(".script-text .w.pause[data-sug=pausa]").count()).toBe(2);
+    await expect.poll(() => page.locator(".script-text .w.pause[data-sug=pausa]").count()).toBe(2);
+    // The panel is always there on the Cut tab, above the text: no toolbar button, no side tab.
+    expect(await panel().isVisible()).toBe(true);
+    expect(await page.locator('[data-act="text-suggestions"]').count()).toBe(0);
+    const [panelBox, bodyBox] = [(await panel().boundingBox())!, (await page.locator(".script-body").boundingBox())!];
+    expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(bodyBox.y + 1);
     const before = await project();
-    await btn.click();
-    await page.locator(".te-sugs").waitFor({ state: "visible" });
-    expect(await page.locator(".te-sug-kind[data-kind]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.kind))).toEqual(["pausa", "hesitacao", "som", "repeticao", "erro", "fora"]);
-    expect(await page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch').isChecked()).toBe(true);
-    // With the tab open, what will go is struck in the text.
-    expect(await page.locator('.script-text .w.pause[data-sug-on="1"]').count()).toBe(2);
-    expect(await page.locator(".te-sug-of").textContent()).toBe(t("script.cutOf", { i: 1, n: 2 }));
-    await page.locator('[data-act="sug-next"]').click();
-    expect(await page.locator(".te-sug-of").textContent()).toBe(t("script.cutOf", { i: 2, n: 2 }));
-    // A switch off: those stay (dotted) and Remove has nothing to do.
-    await page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch').uncheck();
+    expect(await page.locator(".te-sug-kind[data-act=sug-kind][data-kind]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.kind))).toEqual(["pausa", "hesitacao", "som", "repeticao", "erro", "fora"]);
+    for (const part of ["input.te-switch", ".te-sug-name", ".te-sug-count"]) expect(await page.locator(`.te-sug-kind[data-kind] ${part}`).count(), part).toBe(6);
+    const sw = page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch');
+    const apply = page.locator('[data-act="sug-apply"]');
+    // No review from the journey: the pauses start off (dotted, they stay) until the Pauses switch is turned on.
+    expect(await sw.isChecked()).toBe(false);
     expect(await page.locator('.script-text .w.pause[data-sug-on="0"]').count()).toBe(2);
-    expect(await page.locator('[data-act="sug-apply"]').isDisabled()).toBe(true);
-    await page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch').check();
-    expect(await page.locator('[data-act="sug-apply"]').textContent()).toBe(tn("script.removeN", 2));
-    await page.locator('[data-act="sug-apply"]').click();
+    expect(await page.locator('.te-sug-kind[data-kind="pausa"] .te-sug-count').textContent()).toBe(t("script.kindStays", { n: 2 }));
+    expect(await apply.isDisabled()).toBe(true);
+    expect(await page.locator(".te-sug-len").isVisible()).toBe(false);
+    expect(await nextWhat()).toBe("");
+    expect(await page.locator(".tm-step-note").count()).toBe(0);
+    expect(await cutOf()).toBe(t("script.cutOf", { i: 1, n: 2 }));
+    await page.locator('[data-act="sug-next"]').click();
+    expect(await cutOf()).toBe(t("script.cutOf", { i: 2, n: 2 }));
+    await page.locator('[data-act="sug-prev"]').click();
+    expect(await cutOf()).toBe(t("script.cutOf", { i: 1, n: 2 }));
+    // The switch on: what will go is struck in the text, the length after shows, and the next button says what it applies.
+    await sw.check();
+    await expect.poll(() => page.locator('.script-text .w.pause[data-sug-on="1"]').count()).toBe(2);
+    expect(await apply.textContent()).toBe(tn("script.removeN", 2));
+    expect(await page.locator(".te-sug-len").textContent()).toMatch(/^\d+:\d\d → \d+:\d\d$/);
+    expect(await nextWhat()).toBe(tn("textCuts.applies", 2));
+    expect(await page.locator('.tm-step[aria-current] .tm-step-note').textContent()).toBe(tn("textCuts.cuts", 2));
+    // Off again: those stay (dotted) and Remove has nothing to do.
+    await sw.uncheck();
+    await expect.poll(() => page.locator('.script-text .w.pause[data-sug-on="0"]').count()).toBe(2);
+    expect(await apply.isDisabled()).toBe(true);
+    await sw.check();
+    await expect.poll(() => apply.textContent()).toBe(tn("script.removeN", 2));
+    await apply.click();
     await expect.poll(() => page.locator(".script-text .w.pause.cut").count()).toBe(2);
-    expect(await btn.isVisible()).toBe(false);
+    // Nothing pending: no counter, no Dismiss all, Remove off.
+    expect(await page.locator(".script-text .w[data-sug]").count()).toBe(0);
+    expect(await cutOf()).toBe("");
+    expect(await page.locator('[data-act="sug-dismiss-all"]').isVisible()).toBe(false);
+    expect(await apply.isDisabled()).toBe(true);
     // One undo brings both back.
     await page.evaluate(() => window.chrisCut.store.undo());
     await expect.poll(async () => (await project()).clips).toEqual(before.clips);
@@ -908,9 +955,9 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     await setPauseCut(2);
     await page.locator('[data-act="text-pauses"]').click();
     await page.locator("#textMode .tm-col-title").click();
-    const btn = page.locator('[data-act="text-suggestions"]');
     const pending = page.locator(".script-text .w.pause[data-sug=pausa]");
-    await expect.poll(() => btn.textContent()).toBe(t("script.suggestionsBtn", { n: 2 }));
+    const dismissAll = page.locator('[data-act="sug-dismiss-all"]');
+    await expect.poll(cutOf).toBe(t("script.cutOf", { i: 1, n: 2 }));
     const content = async () => ({ ...(await project()), editor: null });
     const before = await content();
     // The popover of a pending cut: Listen without it, Remove, Dismiss.
@@ -921,7 +968,7 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     await page.locator('.te-sugpop [data-act="sug-dismiss"]').click();
     expect(await pop.count()).toBe(0);
     await expect.poll(() => pending.count()).toBe(1);
-    await expect.poll(() => btn.textContent()).toBe(t("script.suggestionsBtn", { n: 1 }));
+    await expect.poll(cutOf).toBe(t("script.cutOf", { i: 1, n: 1 }));
     // Dismissing changes nothing in the project.
     expect(await content()).toEqual(before);
     // Remove: that pause leaves the video now, one undo brings it back.
@@ -930,16 +977,16 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     await page.locator('.te-sugpop [data-act="sug-cut"]').click();
     await expect.poll(() => page.locator(".script-text .w.pause.cut").count()).toBe(1);
     expect(await pop.count()).toBe(0);
-    expect(await btn.isVisible()).toBe(false);
+    expect(await pending.count()).toBe(0);
+    expect(await dismissAll.isVisible()).toBe(false);
     await page.evaluate(() => window.chrisCut.store.undo());
     await expect.poll(async () => (await project()).clips).toEqual(before.clips);
-    // It is pending again (it was removed, not dismissed); Dismiss all in the tab clears it.
+    // It is pending again (it was removed, not dismissed); Dismiss all in the panel clears it.
     await expect.poll(() => pending.count()).toBe(1);
-    await btn.click();
-    await page.locator(".te-sugs").waitFor({ state: "visible" });
-    await page.locator('[data-act="sug-dismiss-all"]').click();
+    await dismissAll.click();
     await expect.poll(() => pending.count()).toBe(0);
-    expect(await btn.isVisible()).toBe(false);
+    expect(await dismissAll.isVisible()).toBe(false);
+    expect(await cutOf()).toBe("");
     expect((await project()).clips).toEqual(before.clips);
     await setPauseCut(1);
     expect(errors).toEqual([]);
@@ -1013,9 +1060,11 @@ describe("Clean and As spoken on a take with a filler, a sound and a short pause
     await setView("spoken");
     // No review in this visit: the analysis' cuts are not marked nor counted (pauses under the threshold neither).
     expect(await page.locator(".script-text [data-sug]").count()).toBe(0);
-    expect(await page.locator('[data-act="text-suggestions"]').isVisible()).toBe(false);
+    expect(await cutOf()).toBe("");
+    expect(await page.locator(".te-sugs-top .te-sug-count").allTextContents()).toEqual(["0", "0", "0", "0", "0", "0"]);
+    expect(await page.locator('[data-act="sug-apply"]').isDisabled()).toBe(true);
     expect(await review()).toBeNull();
-    // What S2c leaves when the person chose "Cut nothing": both proposals stay pending.
+    // What the journey's review (step 2) leaves: both proposals are pending in the text.
     await page.evaluate(() => {
       const left = [
         { id: "take:c1", kind: "som", keys: ["t1:3"], seconds: 0.4, confident: true, enabled: true },
@@ -1028,7 +1077,10 @@ describe("Clean and As spoken on a take with a filler, a sound and a short pause
     await setView("spoken");
     expect(await page.locator(".script-text [data-sug=som]").allTextContents()).toEqual(["(tosse)"]);
     expect(await page.locator(".script-text [data-sug=fora]").allTextContents()).toEqual(["vamos", "editar."]);
-    expect(await page.locator('[data-act="text-suggestions"]').textContent()).toBe(t("script.suggestionsBtn", { n: 2 }));
+    expect(await cutOf()).toBe(t("script.cutOf", { i: 1, n: 2 }));
+    // Always in their review look: struck, since both are on.
+    expect(await page.locator('.script-text .w[data-sug-on="1"]').allTextContents()).toEqual(["(tosse)", "vamos", "editar."]);
+    expect(await page.locator('[data-act="sug-apply"]').textContent()).toBe(tn("script.removeN", 2));
     // The editor reads the review; it does not replace it with a list of its own.
     expect(await page.evaluate(() => (window.chrisCut as unknown as Hook).textMode.journey.review === (window as unknown as { __left: unknown[] }).__left)).toBe(true);
     await page.evaluate(() => ((window.chrisCut as unknown as Hook).textMode.journey.review = null));
@@ -1037,50 +1089,59 @@ describe("Clean and As spoken on a take with a filler, a sound and a short pause
   });
 
   it("the Pauses field re-marks the pauses at once, also over a review's cuts (D1); the review stays the same", async () => {
-    type Hook = { textMode: { journey: { review: unknown[] | null } } };
+    type Hook = { textMode: { journey: { review: unknown[] | null; level: string } } };
     const setPauseCut = (v: number) =>
       page.evaluate((x) => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: x })), v);
     const pauseCut = () => page.evaluate(() => (JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}") as { pauseCut?: number }).pauseCut);
     await setPauseCut(1);
     await setView("spoken");
-    // A review left one cut pending (the sound); the 0.6 s pause is under the 1 s threshold.
+    // A Light review (its level cuts pauses) left one cut pending (the sound); the 0.6 s pause is under the 1 s threshold.
     await page.evaluate(() => {
       const left = [{ id: "take:c1", kind: "som", keys: ["t1:3"], seconds: 0.4, confident: true, enabled: true }];
       (window as unknown as { __left: unknown[] }).__left = left;
-      (window.chrisCut as unknown as Hook).textMode.journey.review = left;
+      const j = (window.chrisCut as unknown as Hook).textMode.journey;
+      j.review = left;
+      j.level = "light";
     });
     await setView("clean");
     await setView("spoken");
-    const btn = page.locator('[data-act="text-suggestions"]');
     const pauses = page.locator(".script-text .w.pause[data-sug=pausa]");
-    await expect.poll(() => btn.textContent()).toBe(t("script.suggestionsBtn", { n: 1 }));
+    await expect.poll(cutOf).toBe(t("script.cutOf", { i: 1, n: 1 }));
     expect(await pauses.count()).toBe(0);
-    await btn.click();
-    await page.locator(".te-sugs").waitFor({ state: "visible" });
-    const field = page.locator('[data-act="sug-pause"] .sc-in');
-    await field.click();
-    await field.fill("0.5");
-    await field.press("Enter");
+    expect(await panelPause().inputValue()).toBe(fmtNumber(1));
+    await panelPause().click();
+    await panelPause().fill("0.5");
+    await panelPause().press("Enter");
     // At once: the pause is marked, counted, and the pref is the same one as the toolbar's.
     await expect.poll(() => pauses.count()).toBe(1);
     expect((await pauses.textContent())?.trim()).toBe("0.6 s");
-    expect(await btn.textContent()).toBe(t("script.suggestionsBtn", { n: 2 }));
+    expect(await cutOf()).toBe(t("script.cutOf", { i: 1, n: 2 }));
     expect(await pauseCut()).toBe(0.5);
+    expect(await page.locator('[data-act="text-pauses"]').textContent()).toBe(t("script.cutPausesOver", { n: fmtNumber(0.5) }));
+    // A pause the review did not have follows the journey's level: Light cuts pauses, so it is struck.
     expect(await page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch').isChecked()).toBe(true);
+    expect(await pauses.getAttribute("data-sug-on")).toBe("1");
     // The editor never writes the review.
     const same = await page.evaluate(() => {
       const r = (window.chrisCut as unknown as Hook).textMode.journey.review;
       return r === (window as unknown as { __left: unknown[] }).__left && r?.length === 1;
     });
     expect(same).toBe(true);
+    // A threshold under 1 s marks the short pause in the Clean view too.
+    await setView("clean");
+    await expect.poll(() => pauses.evaluateAll((els) => els.filter((e) => e.getClientRects().length > 0).map((e) => (e.textContent ?? "").trim()))).toEqual(["0.6 s"]);
+    await setView("spoken");
     // Back over the pause's length: unmarked again.
-    const field2 = page.locator('[data-act="sug-pause"] .sc-in');
-    await field2.click();
-    await field2.fill("1");
-    await field2.press("Enter");
+    await panelPause().click();
+    await panelPause().fill("1");
+    await panelPause().press("Enter");
     await expect.poll(() => pauses.count()).toBe(0);
-    expect(await btn.textContent()).toBe(t("script.suggestionsBtn", { n: 1 }));
-    await page.evaluate(() => ((window.chrisCut as unknown as Hook).textMode.journey.review = null));
+    expect(await cutOf()).toBe(t("script.cutOf", { i: 1, n: 1 }));
+    await page.evaluate(() => {
+      const j = (window.chrisCut as unknown as Hook).textMode.journey;
+      j.review = null;
+      j.level = "manual";
+    });
     await setView("clean");
     expect(await page.locator(".script-text [data-sug]").count()).toBe(0);
     expect(errors).toEqual([]);
@@ -1133,7 +1194,7 @@ describe("Clean and As spoken on a take with a filler, a sound and a short pause
   });
 });
 
-describe("P13c: the Pauses drag, the cursor in Clean, a stale highlights answer, S1b alone", () => {
+describe("P13c: the Pauses field, the cursor in Clean, a stale highlights answer, S1b alone", () => {
   type Hook = { textMode: { screen: string | null; go(s: string, params?: Record<string, unknown>): void; journey: { review: unknown[] | null } } };
   const tm = () => page.evaluate(() => (window.chrisCut as unknown as Hook).textMode.screen);
   const setView = async (v: "clean" | "spoken") => {
@@ -1144,7 +1205,7 @@ describe("P13c: the Pauses drag, the cursor in Clean, a stale highlights answer,
   const setPauseCut = (v: number) =>
     page.evaluate((x) => localStorage.setItem("chrisCut.textPrefs", JSON.stringify({ ...JSON.parse(localStorage.getItem("chrisCut.textPrefs") ?? "{}"), pauseCut: x })), v);
 
-  it("the Suggestions' Pauses field saves a drag too, when it ends (E1.5, D1)", async () => {
+  it("the panel's Pauses field saves a typed value and one picked from its list (E1.5, D1)", async () => {
     await setPauseCut(1);
     await setView("spoken");
     await page.evaluate(() => {
@@ -1152,18 +1213,38 @@ describe("P13c: the Pauses drag, the cursor in Clean, a stale highlights answer,
     });
     await setView("clean");
     await setView("spoken");
-    const btn = page.locator('[data-act="text-suggestions"]');
-    await expect.poll(() => btn.isVisible()).toBe(true);
-    await btn.click();
-    await page.locator(".te-sugs").waitFor({ state: "visible" });
-    const field = page.locator('[data-act="sug-pause"] .sc-in');
-    const box = (await field.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    // 0.02 steps of 0.1 s a pixel: 100 px to the right is 0.2 s more.
-    await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2, { steps: 10 });
-    await page.mouse.up();
-    await expect.poll(pauseCut).toBe(1.2);
+    await expect.poll(() => page.locator(".script-text [data-sug=som]").count()).toBe(1);
+    expect(await panelPause().inputValue()).toBe(fmtNumber(1));
+    // Typed, with a comma and the sign and unit around it: kept when the field is left (not on every key).
+    await panelPause().click();
+    await panelPause().fill("> 1,5 s");
+    expect(await pauseCut()).toBe(1);
+    await panelPause().press("Enter");
+    await expect.poll(pauseCut).toBe(1.5);
+    expect(await panelPause().inputValue()).toBe(fmtNumber(1.5));
+    // No number in it: the field goes back to its value.
+    await panelPause().click();
+    await panelPause().fill("abc");
+    await panelPause().press("Enter");
+    await expect.poll(() => panelPause().inputValue()).toBe(fmtNumber(1.5));
+    expect(await pauseCut()).toBe(1.5);
+    // Under the shortest value: the shortest (0.2 s).
+    await panelPause().click();
+    await panelPause().fill(".05");
+    await panelPause().press("Enter");
+    await expect.poll(pauseCut).toBe(0.2);
+    // The 0.6 s pause is proposed now, off (no level, the switch not touched).
+    const sw = page.locator('.te-sug-kind[data-kind="pausa"] input.te-switch');
+    await expect.poll(() => page.locator('.script-text .w.pause[data-sug=pausa][data-sug-on="0"]').count()).toBe(1);
+    expect(await sw.isChecked()).toBe(false);
+    // Picked from the list; the field sits in the switch's row, and a click on it is not a click on the switch.
+    await page.locator('.te-sugs-top [data-act="sug-pause"] .pc-open').click();
+    await page.locator(".ctx-menu.pc-menu").waitFor({ state: "visible" });
+    expect(await sw.isChecked()).toBe(false);
+    await pauseChoice(2).click();
+    await expect.poll(pauseCut).toBe(2);
+    await expect.poll(() => panelPause().inputValue()).toBe(fmtNumber(2));
+    expect(await page.locator(".ctx-menu.pc-menu").count()).toBe(0);
     await setPauseCut(1);
     await page.evaluate(() => ((window.chrisCut as unknown as Hook).textMode.journey.review = null));
     await setView("clean");
