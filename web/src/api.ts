@@ -2,6 +2,8 @@
 import type { Project, ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
 import type { CaptionPreset, SavedCaptionStyle } from "../../src/core/captions.js";
 import type {
+  CacheCleanResult,
+  CacheUsage,
   CatalogQuery,
   CatalogResult,
   ChatContext,
@@ -251,6 +253,9 @@ export const api = {
   reframeModelDownload: () => req<ReframeModelStatus>("POST", "/api/settings/reframe-model/download", {}),
   reframeModelCancel: () => req<ReframeModelStatus>("DELETE", "/api/settings/reframe-model/download"),
   reframeModelRemove: () => req<ReframeModelStatus>("DELETE", "/api/settings/reframe-model"),
+  /** The open project's cache by kind, and cleaning the kinds named (server/cache-usage.ts). */
+  cache: () => req<CacheUsage>("GET", "/api/cache"),
+  cleanCache: (kinds: string[]) => req<CacheCleanResult>("POST", "/api/cache/clean", { kinds }),
   analyzeTranscript: (assetId: string, instructions?: string) =>
     req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
   // The Text workspace's AI jobs: each POST answers when its job ends; progress comes as `text-ai` events.

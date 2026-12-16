@@ -5,8 +5,10 @@
  * Importing:
  *  - "Importar…" opens a file browser served by the local server, so files
  *    are referenced IN PLACE (a 4K original is never copied).
- *  - Dropping files from Windows Explorer onto the panel uploads a copy into
- *    <project>/media (the browser cannot reveal a dropped file's path).
+ *  - Dropping files from the system onto the panel: in the desktop app they
+ *    are referenced in place too (import-drop.ts; a setting copies them
+ *    instead); in a browser, which cannot reveal a dropped file's path, a copy
+ *    is uploaded into <project>/media.
  *  - One import for everything: media files are referenced in place; an
  *    animation (HyperFrames .html, Remotion .tsx/.jsx…, or a folder's
  *    remotion.chris.json) is checked by the server and copied, with every file
@@ -19,6 +21,8 @@ import { addClip, addTrack } from "../../../src/core/edit.js";
 import { isAnimationAsset, type Asset, type Project } from "../../../src/schema/project.js";
 import { api } from "../api.js";
 import { pickFiles } from "./filebrowser.js";
+import { FOLDER_MAX_FILES, planDrop, readDrop } from "./import-drop.js";
+import { desktop } from "../desktop.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
@@ -64,7 +68,7 @@ export class Library {
       this.uploads,
       h(
         "div",
-        { class: "lib-drop-hint", title: t("library.dropHintTip") },
+        { class: "lib-drop-hint", title: desktop?.pathForFile ? t("importing.dropHintTip") : t("library.dropHintTip") },
         inlineIcon("upload", 12),
         h("span", {}, t("library.dropHint")),
       ),
@@ -82,11 +86,24 @@ export class Library {
     );
     this.root.addEventListener("drop", (e) => {
       this.root.classList.remove("dropping");
-      const files = [...(e.dataTransfer?.files ?? [])];
-      if (!files.length) return;
+      // Read now: a dropped file's path is only known while the event is handled.
+      const dropped = readDrop(e.dataTransfer);
+      if (!dropped.length) return;
       e.preventDefault();
-      void this.upload(files);
+      void this.dropped(dropped);
     });
+  }
+
+  /** Files dropped from the system: used where they are when they have a path (desktop app), uploaded otherwise. */
+  private async dropped(dropped: ReturnType<typeof readDrop>): Promise<void> {
+    const plan = await planDrop(dropped);
+    for (const f of plan.folders) {
+      if (!f.files) this.env.message(t("importing.folderEmpty", { name: f.name }), "warn");
+      else if (f.capped) this.env.message(t("importing.folderCapped", { name: f.name, n: FOLDER_MAX_FILES }), "warn");
+    }
+    if (plan.paths.length) await this.importPaths(plan.paths);
+    for (const f of plan.animations) await this.importAnimation(f);
+    if (plan.upload.length) await this.upload(plan.upload);
   }
 
   /** Updates the "📝" badges. */

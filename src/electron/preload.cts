@@ -2,7 +2,7 @@
  * Bridge between the pages (editor and start screen) and the desktop app.
  * Exposed as window.chrisDesktop (see web/src/desktop.ts).
  */
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 // macOS: Cmd+V / C / X in a text field go through the Edit menu. If the menu doesn't
 // deliver them (no menu yet, a modal), the field gets no paste/copy/cut event: the
@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld("chrisDesktop", {
   openRecent: (file: string): Promise<void> => ipcRenderer.invoke("open-recent", file),
   recent: (): Promise<string[]> => ipcRenderer.invoke("recent"),
   showInFolder: (file: string): Promise<void> => ipcRenderer.invoke("show-in-folder", file),
+  // Where a file dropped on the page is on this computer ("" when it has no file on disk): it is imported in place.
+  pathForFile: (file: File): string => webUtils.getPathForFile(file),
   version: (): Promise<string> => ipcRenderer.invoke("version"),
   strings: (): Promise<{ locale: string; messages: Record<string, string> }> => ipcRenderer.invoke("strings"),
   driveImport: (): Promise<void> => ipcRenderer.invoke("drive-import"),

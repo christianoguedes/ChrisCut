@@ -10,7 +10,7 @@
  *   (safeStorage: DPAPI on Windows).
  * - Menu: Arquivo (novo, abrir, importar do Google Drive, recentes, pasta do projeto), Exibir, Ajuda.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -22,6 +22,7 @@ import { APP_RELEASES_URL } from "../schema/doc-version.js";
 import { startDriveServer } from "../server/google-drive.js";
 import { startSetupServer } from "../server/setup-server.js";
 import { netFetch } from "../server/net.js";
+import { watchPower, type PowerWatch } from "./power.js";
 import { followLocaleSetting } from "../server/locale.js";
 import { defaultSettingsDir, fileSecretStore, newProjectCaptionStyle, UserSettings, type SecretStore } from "../server/settings.js";
 import { getLocale, onLocaleChange, t } from "../i18n/index.js";
@@ -77,6 +78,8 @@ interface DesktopState {
 let state: DesktopState = { recent: [] };
 let win: BrowserWindow | null = null;
 let server: RunningServer | null = null;
+/** Battery or mains, told to the server (power.ts); set when the app is ready. */
+let power: PowerWatch | null = null;
 let currentProject: string | null = null;
 /** Drive-only server for "Abrir do Google Drive" before any project is open. */
 let driveServer: { url: string; close: () => Promise<void> } | null = null;
@@ -256,6 +259,8 @@ async function openProject(file: string): Promise<void> {
           return (await win.webContents.capturePage()).toPNG();
         },
       });
+      // On battery, the work the app does on its own waits (unless Settings allows it).
+      void power?.report();
     } else if (file !== currentProject) {
       const r = await fetch(`${server.url}/api/project/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file }) });
       if (!r.ok) {
@@ -558,6 +563,7 @@ if (!app.requestSingleInstanceLock()) {
       if (!currentProject && win?.webContents.getURL().startsWith("file:")) win.webContents.reload();
     });
     registerIpc();
+    power = watchPower(powerMonitor, () => server?.url);
     // The menu comes first: on macOS Cmd+C/Cmd+V/Cmd+A in text fields only work
     // through the Edit menu, and the first-run setup asks for keys to paste.
     buildMenu();

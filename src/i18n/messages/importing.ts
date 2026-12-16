@@ -1,0 +1,46 @@
+import type { Msgs } from "./types.js";
+
+/** The import journey: files dragged into the desktop app, background work on battery, and the project's cache in Settings. */
+export default {
+  // ----- dragging files in (web/src/ui/import-drop.ts, the library) and its setting
+  "importing.dropHintTip": { en: "Files dragged from your computer are used where they are (not copied), unless Settings says to copy them into the project", pt: "Arquivos arrastados do computador são usados onde estão (sem copiar), a menos que as Configurações mandem copiar para o projeto", es: "Los archivos arrastrados desde tu equipo se usan donde están (sin copiar), salvo que la Configuración indique copiarlos al proyecto", zh: "从电脑拖入的文件会原地使用（不复制），除非在设置中选择复制到项目" },
+  "importing.dropLabel": { en: "Files dragged in", pt: "Arquivos arrastados", es: "Archivos arrastrados", zh: "拖入的文件" },
+  "importing.dropInPlace": { en: "Use where they are", pt: "Usar onde estão", es: "Usar donde están", zh: "原地使用" },
+  "importing.dropCopy": { en: "Copy into the project", pt: "Copiar para o projeto", es: "Copiar al proyecto", zh: "复制到项目" },
+  "importing.dropTip": { en: "Use where they are: nothing is copied, so a large file is ready at once; it must stay on this computer or drive.\nCopy into the project: takes time and the same disk space again, and the project folder holds everything it uses.", pt: "Usar onde estão: nada é copiado, então um arquivo grande fica pronto na hora; ele precisa continuar neste computador ou disco.\nCopiar para o projeto: leva tempo e ocupa o mesmo espaço em disco de novo, e a pasta do projeto guarda tudo o que usa.", es: "Usar donde están: no se copia nada, así que un archivo grande queda listo al instante; debe seguir en este equipo o disco.\nCopiar al proyecto: lleva tiempo y ocupa el mismo espacio en disco otra vez, y la carpeta del proyecto guarda todo lo que usa.", zh: "原地使用：不复制任何内容，大文件立即可用；文件必须留在这台电脑或磁盘上。\n复制到项目：需要时间并再次占用同样的磁盘空间，项目文件夹会包含它用到的一切。" },
+  "importing.folderEmpty": { en: "No video, audio or image files in “{name}”.", pt: "Nenhum arquivo de vídeo, áudio ou imagem em “{name}”.", es: "No hay archivos de video, audio o imagen en “{name}”.", zh: "“{name}”中没有视频、音频或图片文件。" },
+  "importing.folderCapped": { en: "“{name}” has many files: the first {n} were added.", pt: "“{name}” tem muitos arquivos: os primeiros {n} foram adicionados.", es: "“{name}” tiene muchos archivos: se añadieron los primeros {n}.", zh: "“{name}”中的文件很多：已添加前 {n} 个。" },
+  // ----- background work on battery (Settings › Performance)
+  "importing.batteryLabel": { en: "Background work on battery", pt: "Trabalho em segundo plano na bateria", es: "Trabajo en segundo plano con batería", zh: "使用电池时的后台工作" },
+  "importing.batteryWait": { en: "Wait for the charger", pt: "Esperar o carregador", es: "Esperar al cargador", zh: "等待接通电源" },
+  "importing.batteryAlso": { en: "Keep working", pt: "Continuar trabalhando", es: "Seguir trabajando", zh: "继续工作" },
+  "importing.batteryTip": { en: "What the app does on its own (the footage index, the automatic visual log) waits while the computer runs on battery, and goes on by itself when it is plugged in. What you ask for always runs.", pt: "O que o app faz por conta própria (o índice das imagens, a decupagem automática) espera enquanto o computador está na bateria e continua sozinho quando ele é ligado na tomada. O que você pede sempre roda.", es: "Lo que la app hace por su cuenta (el índice del material, el registro visual automático) espera mientras el equipo funciona con batería y sigue solo al enchufarlo. Lo que tú pides siempre se ejecuta.", zh: "应用自行进行的工作（素材索引、自动画面记录）在电脑使用电池时会等待，接通电源后自动继续。你要求的操作始终会执行。" },
+  // ----- the project's cache (web/src/ui/cache-panel.ts)
+  "cache.title": { en: "Project cache", pt: "Cache do projeto", es: "Caché del proyecto", zh: "项目缓存" },
+  "cache.tip": { en: "Files the app makes to work faster in this project (its .chris-cache folder). Cleaning frees disk space; what is still needed is made again.", pt: "Arquivos que o app cria para trabalhar mais rápido neste projeto (a pasta .chris-cache). Limpar libera espaço em disco; o que ainda for necessário é feito de novo.", es: "Archivos que la app crea para trabajar más rápido en este proyecto (su carpeta .chris-cache). Limpiar libera espacio en disco; lo que aún haga falta se vuelve a crear.", zh: "应用为加快此项目的工作而生成的文件（其 .chris-cache 文件夹）。清理可释放磁盘空间；仍然需要的内容会重新生成。" },
+  "cache.empty": { en: "The cache is empty.", pt: "O cache está vazio.", es: "La caché está vacía.", zh: "缓存为空。" },
+  "cache.clean": { en: "Clean", pt: "Limpar", es: "Limpiar", zh: "清理" },
+  "cache.cleanTip": { en: "Remove what is checked from this project's cache", pt: "Remover do cache deste projeto o que está marcado", es: "Quitar de la caché de este proyecto lo que está marcado", zh: "从此项目的缓存中删除已勾选的内容" },
+  "cache.refreshTip": { en: "Measure again", pt: "Medir de novo", es: "Medir de nuevo", zh: "重新统计" },
+  "cache.busyTip": { en: "A job is using it now: a clean leaves it as it is.", pt: "Uma tarefa está usando agora: a limpeza deixa como está.", es: "Una tarea lo está usando ahora: la limpieza lo deja como está.", zh: "有任务正在使用：清理时会保持原样。" },
+  "cache.confirm": { en: "These cost credits or long work to make again:\n\n{list}\n\nClean them too?", pt: "Estes custam créditos ou muito trabalho para refazer:\n\n{list}\n\nLimpar também?", es: "Estos cuestan créditos o mucho trabajo para rehacerlos:\n\n{list}\n\n¿Limpiarlos también?", zh: "以下内容重新生成需要花费额度或大量时间：\n\n{list}\n\n也要清理吗？" },
+  "cache.done": { en: "Cache cleaned: {size} freed", pt: "Cache limpo: {size} liberados", es: "Caché limpiada: {size} liberados", zh: "缓存已清理：释放了 {size}" },
+  "cache.skipped": { en: "In use, left as it is: {list}", pt: "Em uso, ficou como está: {list}", es: "En uso, se dejó como está: {list}", zh: "正在使用，保持原样：{list}" },
+  "cache.kindProxies": { en: "Preview proxies", pt: "Proxies do preview", es: "Proxies de la vista previa", zh: "预览代理" },
+  "cache.kindAnimations": { en: "Animation renders", pt: "Renders das animações", es: "Renders de las animaciones", zh: "动画渲染" },
+  "cache.kindTranscripts": { en: "Transcripts", pt: "Transcrições", es: "Transcripciones", zh: "转录" },
+  "cache.kindSpeech": { en: "Speech detection", pt: "Detecção de fala", es: "Detección de voz", zh: "语音检测" },
+  "cache.kindVoice": { en: "Improved voice", pt: "Voz melhorada", es: "Voz mejorada", zh: "人声增强" },
+  "cache.kindVoiceIsolator": { en: "Improved voice (ElevenLabs)", pt: "Voz melhorada (ElevenLabs)", es: "Voz mejorada (ElevenLabs)", zh: "人声增强（ElevenLabs）" },
+  "cache.kindCutout": { en: "Removed backgrounds", pt: "Fundos removidos", es: "Fondos eliminados", zh: "已移除的背景" },
+  "cache.kindReframe": { en: "Auto reframe analysis", pt: "Análise do enquadramento automático", es: "Análisis del encuadre automático", zh: "自动构图分析" },
+  "cache.kindTts": { en: "Text to speech", pt: "Texto para fala", es: "Texto a voz", zh: "文字转语音" },
+  "cache.kindWaveforms": { en: "Waveforms", pt: "Formas de onda", es: "Formas de onda", zh: "波形" },
+  "cache.kindCaptions": { en: "Animated caption renders", pt: "Renders das legendas animadas", es: "Renders de los subtítulos animados", zh: "动态字幕渲染" },
+  "cache.kindTemp": { en: "Temporary files", pt: "Arquivos temporários", es: "Archivos temporales", zh: "临时文件" },
+  "cache.kindOther": { en: "Other", pt: "Outros", es: "Otros", zh: "其他" },
+  "cache.costlyTranscripts": { en: "Made with ElevenLabs credits or a long transcription on this computer. Without them every file is transcribed again.", pt: "Feitas com créditos da ElevenLabs ou uma transcrição longa neste computador. Sem elas cada arquivo é transcrito de novo.", es: "Hechas con créditos de ElevenLabs o una transcripción larga en este equipo. Sin ellas cada archivo se transcribe de nuevo.", zh: "使用 ElevenLabs 额度或在这台电脑上长时间转录生成。清理后每个文件都要重新转录。" },
+  "cache.costlyTts": { en: "Generated with ElevenLabs credits. Without it the same speech is paid for again.", pt: "Gerado com créditos da ElevenLabs. Sem ele a mesma fala é paga de novo.", es: "Generado con créditos de ElevenLabs. Sin él la misma voz se paga otra vez.", zh: "使用 ElevenLabs 额度生成。清理后同样的语音需要再次付费。" },
+  "cache.costlyVoiceIsolator": { en: "Made with ElevenLabs credits. The clips that use it are sent and charged again right away.", pt: "Feita com créditos da ElevenLabs. Os clipes que a usam são enviados e cobrados de novo na hora.", es: "Hecha con créditos de ElevenLabs. Los clips que la usan se envían y se cobran de nuevo enseguida.", zh: "使用 ElevenLabs 额度生成。使用它的片段会立即重新发送并再次计费。" },
+  "cache.costlyOther": { en: "Files this version does not know: they may have cost credits or long work.", pt: "Arquivos que esta versão não conhece: podem ter custado créditos ou muito trabalho.", es: "Archivos que esta versión no conoce: pueden haber costado créditos o mucho trabajo.", zh: "此版本不认识的文件：它们可能花费过额度或大量时间。" },
+} satisfies Msgs;

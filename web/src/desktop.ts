@@ -6,6 +6,8 @@ export interface DesktopBridge {
   /** With a name and a parent folder: creates `<parent>/<name>/<name>.chris` and opens it; without: the start screen's new-project form. */
   newProject(o?: { name: string; parent: string; aspect?: string; width?: number; height?: number }): Promise<{ error?: string; existing?: string } | void>;
   showInFolder(path: string): Promise<void>;
+  /** Where a file dropped on the page is on this computer; "" when it has no file on disk (dragged from another app). */
+  pathForFile?(file: File): string;
   /** Opens a project file (and adds it to the recent ones). */
   openRecent?(file: string): Promise<void>;
   /** Start screen: "Abrir do Google Drive…". */

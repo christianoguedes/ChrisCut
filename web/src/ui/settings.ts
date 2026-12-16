@@ -2,8 +2,10 @@
  * Settings (⚙): the user's own preferences, kept outside the projects — the
  * AI assistants (download, sign-in, keys, the chat's default; see
  * agents-panel.ts), Claude's default model and effort, the agent's memories (global and of this project), the
- * recursos folder, the preview quality, the graphics card or processor for
- * video encoding and the auto reframe model (reframe-model-panel.ts), and
+ * recursos folder, what happens to files dragged in (desktop app), the preview
+ * quality, the graphics card or processor for video encoding, background work
+ * on battery (desktop app), the auto reframe model (reframe-model-panel.ts),
+ * the project's cache (cache-panel.ts), and
  * transcription: the ElevenLabs keys, the local Whisper
  * model (whisper-panel.ts) and the default engine.
  *
@@ -23,6 +25,7 @@ import { openAbout } from "./about.js";
 import { remotionPanel } from "./remotion-panel.js";
 import { whisperPanel } from "./whisper-panel.js";
 import { reframeModelPanel } from "./reframe-model-panel.js";
+import { cachePanel } from "./cache-panel.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
 import { secretField } from "./secret-field.js";
 
@@ -175,6 +178,21 @@ export async function openSettings(
     h("option", { value: "wait", selected: s.animationPreview === "wait" }, t("settings.animWait")),
   );
   animPreview.onchange = () => void savePref({ animationPreview: animPreview.value as SettingsView["animationPreview"] }, t("settings.animPreview"));
+  // Desktop app only: a dropped file has a place on this computer, and the power source is known.
+  const dropCopy = h(
+    "select",
+    { class: "set-import-copy", "data-tip": t("importing.dropTip") },
+    h("option", { value: "0", selected: !s.importCopy }, t("importing.dropInPlace")),
+    h("option", { value: "1", selected: s.importCopy }, t("importing.dropCopy")),
+  );
+  dropCopy.onchange = () => void savePref({ importCopy: dropCopy.value === "1" }, t("importing.dropLabel"));
+  const onBattery = h(
+    "select",
+    { class: "set-battery", "data-tip": t("importing.batteryTip") },
+    h("option", { value: "0", selected: !s.backgroundOnBattery }, t("importing.batteryWait")),
+    h("option", { value: "1", selected: s.backgroundOnBattery }, t("importing.batteryAlso")),
+  );
+  onBattery.onchange = () => void savePref({ backgroundOnBattery: onBattery.value === "1" }, t("importing.batteryLabel"));
 
   // ---- ElevenLabs keys (transcription)
   const elList = h("div", { class: "set-eleven" });
@@ -270,6 +288,8 @@ export async function openSettings(
 
   // ---- Performance › Local models: the auto reframe model, downloaded on demand.
   const reframeModel = reframeModelPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
+  // ---- Performance › Project cache: its size by kind, and cleaning.
+  const cache = cachePanel({ message: (text, kind) => showStatus(text, kind ?? "") });
 
   // ---- Performance: graphics card or processor
   const accelBox = h("div", { class: "set-choices", role: "radiogroup", "aria-label": t("settings.encodeWith") });
@@ -344,6 +364,7 @@ export async function openSettings(
       group(row(t("common.language"), lang), h("p", { class: "hint" }, t("settings.languageHint"))),
       group(row(t("settings.captionFont"), captionFont), h("p", { class: "hint" }, t("settings.captionFontHint"))),
       group(row(t("settings.recursosDir"), dir, pick, resetDir), h("p", { class: "hint" }, t("settings.recursosHint"))),
+      s.desktop ? group(row(t("importing.dropLabel"), dropCopy)) : null,
     ),
     section(
       "desempenho",
@@ -359,7 +380,9 @@ export async function openSettings(
       ),
       group(row(t("settings.proxy"), proxy), h("p", { class: "hint" }, t("settings.proxyHint"))),
       group(row(t("settings.animPreview"), animPreview)),
+      s.desktop ? group(row(t("importing.batteryLabel"), onBattery)) : null,
       reframeModel.el,
+      cache.el,
     ),
     section(
       "assistentes",
@@ -471,6 +494,7 @@ export async function openSettings(
     remotion.dispose();
     whisper.dispose();
     reframeModel.dispose();
+    cache.dispose();
     memoryListener = null;
     dlg.remove();
     opts.onClose?.();
