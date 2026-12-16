@@ -310,9 +310,19 @@ describe("first-run setup, step 3", () => {
       await box.waitFor();
       expect(await box.isChecked()).toBe(true);
       expect(await p.locator(".ob-models h3").textContent()).toBe(t("reframe.localModels"));
-      expect(await p.locator(".ob-model-name").textContent()).toBe(t("reframe.title"));
-      expect(await p.locator(".ob-models .ii.info").getAttribute("data-tip")).toBe(t("onboarding.reframeTip"));
-      await expect.poll(() => p.locator(".ob-model-size").textContent()).toBe("2 MB");
+      expect(await p.locator(".ob-model-name").first().textContent()).toBe(t("reframe.title"));
+      expect(await p.locator(".ob-models .ii.info").first().getAttribute("data-tip")).toBe(t("onboarding.reframeTip"));
+      await expect.poll(() => p.locator(".ob-model-size").first().textContent()).toBe("2 MB");
+      // The footage search model, under it: offered, not pre-ticked (about 750 MB); the choice is saved at once.
+      const footage = p.locator('[data-act="ob-footage-model"]');
+      expect(await footage.isChecked()).toBe(false);
+      expect(await p.locator(".ob-model-name").nth(1).textContent()).toBe(t("footage.title"));
+      expect(await p.locator(".ob-models .ii.info").nth(1).getAttribute("data-tip")).toBe(t("footage.onboardingTip"));
+      await expect.poll(() => p.locator(".ob-model-size").nth(1).textContent()).toBe("755 MB");
+      await footage.check();
+      await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadFootageModel).toBe(true);
+      await footage.uncheck();
+      await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadFootageModel).toBe(false);
       // Unchecked: saved at once.
       await box.uncheck();
       await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadReframeModel).toBe(false);

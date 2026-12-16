@@ -101,32 +101,52 @@ function languagePicker(): HTMLElement {
 const feature = (ico: string, title: string, text: string) => h("li", {}, h("span", {}, inlineIcon(ico, 19)), h("span", {}, h("b", {}, title), h("small", {}, text)));
 
 /**
- * Step 3's "Local models": the auto reframe detector, checked by default. The
- * choice is saved at once (`downloadReframeModel`); finishing the setup with
- * it on starts the download (the server does it on `onboarded: true`).
+ * Step 3's "Local models": the auto reframe detector, checked by default, and
+ * the footage search model, offered unchecked (about 750 MB). A choice is
+ * saved at once (`downloadReframeModel`, `downloadFootageModel`); finishing
+ * the setup with it on starts the download (the server does it on
+ * `onboarded: true`).
  */
 function localModels(): HTMLElement {
-  const box = h("input", { type: "checkbox", checked: settings.downloadReframeModel !== false, "data-act": "ob-reframe-model" });
-  box.onchange = () => void save({ downloadReframeModel: box.checked });
-  const side = h("span", { class: "ob-model-size" });
-  void api.reframeModel().then(
-    (m) => {
-      const size = `${fmtNumber(m.size / 1e6, { maximumFractionDigits: 0 })} MB`;
-      if (m.installed) {
-        // Already here (e.g. the setup opened again from Help): nothing to choose.
-        box.checked = true;
-        box.disabled = true;
-        const tip = t("reframe.stateInstalled", { size });
-        side.replaceChildren(h("span", { class: "state-badge ready", "data-tip": tip, "aria-label": tip }, inlineIcon("check", 13), h("small", {}, size)));
-      } else side.textContent = size;
-    },
-    () => undefined,
-  );
+  const row = (o: { act: string; checked: boolean; save: (on: boolean) => void; status: () => Promise<{ installed: boolean; size: number }>; name: string; tip: string }) => {
+    const box = h("input", { type: "checkbox", checked: o.checked, "data-act": o.act });
+    box.onchange = () => o.save(box.checked);
+    const side = h("span", { class: "ob-model-size" });
+    void o.status().then(
+      (m) => {
+        const size = `${fmtNumber(m.size / 1e6, { maximumFractionDigits: 0 })} MB`;
+        if (m.installed) {
+          // Already here (e.g. the setup opened again from Help): nothing to choose.
+          box.checked = true;
+          box.disabled = true;
+          const tip = t("reframe.stateInstalled", { size });
+          side.replaceChildren(h("span", { class: "state-badge ready", "data-tip": tip, "aria-label": tip }, inlineIcon("check", 13), h("small", {}, size)));
+        } else side.textContent = size;
+      },
+      () => undefined,
+    );
+    return h("label", { class: "ob-model" }, box, h("span", { class: "ob-model-name" }, o.name, info(o.tip)), side);
+  };
   return h(
     "div",
     { class: "ob-box ob-models" },
     h("h3", {}, t("reframe.localModels")),
-    h("label", { class: "ob-model" }, box, h("span", { class: "ob-model-name" }, t("reframe.title"), info(t("onboarding.reframeTip"))), side),
+    row({
+      act: "ob-reframe-model",
+      checked: settings.downloadReframeModel !== false,
+      save: (on) => void save({ downloadReframeModel: on }),
+      status: api.reframeModel,
+      name: t("reframe.title"),
+      tip: t("onboarding.reframeTip"),
+    }),
+    row({
+      act: "ob-footage-model",
+      checked: settings.downloadFootageModel === true,
+      save: (on) => void save({ downloadFootageModel: on }),
+      status: api.footageModel,
+      name: t("footage.title"),
+      tip: t("footage.onboardingTip"),
+    }),
   );
 }
 

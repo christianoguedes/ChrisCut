@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "footageIndex";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -22,6 +22,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   /** Inside the animations folder: the caption animations made by the assistant (subtitles.style.custom). */
   captions: { "en-US": ["captions"], "pt-BR": ["legendas"], es: ["subtitulos"], "zh-CN": ["字幕动画"] },
   transcripts: { "en-US": ["transcripts"], "pt-BR": ["transcricoes"], es: ["transcripciones"], "zh-CN": ["转录"] },
+  /** Inside the cache folder: the footage search's index of each media file (src/server/footage-index.ts). */
+  footageIndex: { "en-US": ["footage-index"], "pt-BR": ["indice-de-imagens"], es: ["indice-de-imagenes"], "zh-CN": ["画面索引"] },
 };
 
 /** The name a new folder (or file) of this kind gets, in the app's language (or the one given). */

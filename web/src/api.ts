@@ -11,6 +11,7 @@ import type {
   JobSummary,
   ProjectSnapshot,
   RecursoCategory,
+  FootageModelStatus,
   ReframeModelStatus,
   RecursosState,
   ServerEvent,
@@ -169,6 +170,8 @@ export type SettingsPatch = Partial<
     | "captionStyleDefault"
     | "transcribeEngine"
     | "downloadReframeModel"
+    | "downloadFootageModel"
+    | "footageIndexAuto"
   >
 > & {
   apiKey?: string | null;
@@ -249,6 +252,8 @@ export const api = {
   reframeModelDownload: () => req<ReframeModelStatus>("POST", "/api/settings/reframe-model/download", {}),
   reframeModelCancel: () => req<ReframeModelStatus>("DELETE", "/api/settings/reframe-model/download"),
   reframeModelRemove: () => req<ReframeModelStatus>("DELETE", "/api/settings/reframe-model"),
+  /** The footage search model (SigLIP 2, three files), downloaded on demand. */
+  footageModel: () => req<FootageModelStatus>("GET", "/api/settings/footage-model"),
   analyzeTranscript: (assetId: string, instructions?: string) =>
     req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
   // The Text workspace's AI jobs: each POST answers when its job ends; progress comes as `text-ai` events.

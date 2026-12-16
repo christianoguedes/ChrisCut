@@ -11,6 +11,7 @@
  *   /api/remotion…                see remotion-routes.ts
  *   /api/settings/reframe-model…  see reframe-model.ts (finishing the setup with
  *                                 `downloadReframeModel` on starts the download)
+ *   /api/settings/footage-model…  see footage-model.ts (the same, with `downloadFootageModel`)
  */
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
@@ -27,6 +28,7 @@ import { netFetch } from "./net.js";
 import { defaultRecursosDir } from "./recursos.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
+import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
 import { followLocaleSetting } from "./locale.js";
 import type { UserSettings } from "./settings.js";
 
@@ -46,6 +48,8 @@ export interface SetupServerOptions {
   remotionKit?: Partial<RemotionKitOptions>;
   /** Auto reframe detector model: overrides for tests (fake model server; never the real one). */
   reframeModel?: Partial<ReframeModelOptions>;
+  /** Footage search model: overrides for tests (fake model server; never the real one). */
+  footageModel?: Partial<FootageModelOptions>;
 }
 
 export async function startSetupServer(o: SetupServerOptions): Promise<{ url: string; agents: AgentManager; close: () => Promise<void> }> {
@@ -63,9 +67,12 @@ export async function startSetupServer(o: SetupServerOptions): Promise<{ url: st
   const recursosDir = () => path.resolve(settings.value.recursosDir || defaultRecursosDir());
   const reframeModel = reframeModelFor({ dir: reframeModelDir(settings.file), ...o.reframeModel });
   registerReframeModelRoutes(app, reframeModel);
+  const footageModel = footageModelFor({ dir: footageModelDir(settings.file), ...o.footageModel });
+  registerFootageModelRoutes(app, footageModel);
   registerSettingsRoutes(app, {
     settings,
     reframeModel,
+    footageModel,
     recursosDir,
     recursosDirIsDefault: () => !settings.value.recursosDir,
     desktop: o.desktop,

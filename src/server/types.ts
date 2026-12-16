@@ -67,6 +67,8 @@ export interface ProjectSnapshot {
   cutout?: Record<string, CutoutStatus>;
   /** Auto reframe: state of each clip being analysed, analysed (with `reframe`) or whose analysis failed (clip id → state). */
   reframe?: Record<string, ReframeStatus>;
+  /** Footage search: the index of each file that is waiting, being indexed, indexed or failed (asset id → state). */
+  footage?: Record<string, FootageFileStatus>;
   /**
    * The custom caption animation in use (subtitles.style.animation "custom"):
    * its code, checked by the server (the preview runs it only inside the
@@ -477,6 +479,10 @@ export interface SettingsView {
   transcribeEngine: TranscribeEngine;
   /** First-run setup choice: download the auto reframe model when the setup is finished (default true). */
   downloadReframeModel: boolean;
+  /** First-run setup choice: download the footage search model (about 750 MB) when the setup is finished (default false). */
+  downloadFootageModel: boolean;
+  /** Index the project's footage on its own, in the background, once the model is downloaded (default true). */
+  footageIndexAuto: boolean;
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */
@@ -522,6 +528,77 @@ export interface WhisperModelStatus extends ModelDownloadStatus {
 
 /** GET /api/settings/reframe-model: the auto reframe's person detector (YOLOX-s, downloaded on demand). */
 export type ReframeModelStatus = ModelDownloadStatus;
+
+/**
+ * GET /api/settings/footage-model: the footage search's model (SigLIP 2, three
+ * files downloaded one after the other; src/server/footage-model.ts). The
+ * sizes and the progress are of the three together. `paused`: a download was
+ * stopped and the next one resumes it (`partial` bytes are here).
+ */
+export interface FootageModelStatus extends ModelDownloadStatus {
+  state: "missing" | "downloading" | "paused" | "ready" | "error";
+}
+
+/**
+ * A file's footage index (src/server/footage.ts): waiting for its turn in the
+ * background lane, being indexed, indexed, or failed. `seconds`: how much of
+ * the file is indexed so far (a partial index is already searched).
+ */
+export interface FootageFileStatus {
+  state: "queued" | "running" | "ready" | "error";
+  /** 0..1 while it is being indexed (and of a partial index that waits). */
+  progress?: number;
+  seconds?: number;
+  error?: string;
+}
+
+/** GET /api/footage. */
+export interface FootageState {
+  model: FootageModelStatus["state"];
+  files: Record<string, FootageFileStatus>;
+}
+
+/** POST /api/footage/search: a text (`q`) or a moment to find more of (`like`). */
+export interface FootageSearchRequest {
+  q?: string;
+  like?: { asset: string; time: number };
+  /** Only these files. */
+  assets?: string[];
+  /** "timeline": only what the clips play; "library" (default): every file of the project. */
+  scope?: "timeline" | "library";
+  limit?: number;
+}
+
+export interface FootageSearchHit {
+  asset: string;
+  /** The range and its best moment, in the file's seconds. */
+  start: number;
+  end: number;
+  peak: number;
+  /** 0..1, relative: a visual hit against the best one of this search, a text hit by how much of the query it has. */
+  score: number;
+  /** A visual hit close to the footage's typical score: maybe not there at all. */
+  weak?: boolean;
+  /** Found by what is seen (the index), said (a transcript) or described (a visual log). */
+  source: "visual" | "speech" | "log";
+  /** Speech: the words around the match. Log: the scene's description. */
+  text?: string;
+  /** Visual: cosine against the query. */
+  similarity?: number;
+  /** Where the best moment shows on the timeline (absent: that part of the file is not in the edit). */
+  timeline?: { clip: string; time: number }[];
+}
+
+export interface FootageSearchResponse {
+  hits: FootageSearchHit[];
+  /**
+   * How much was looked at: files in the scope, how many of them have an index
+   * (complete or partial), the seconds of footage compared with the query and
+   * the seconds there are (so the interface can say "62% searched").
+   */
+  looked: { files: number; indexed: number; seconds: number; total: number };
+  model: FootageModelStatus["state"];
+}
 
 /** GET /api/about: "Sobre o ChrisCut". */
 export interface AboutView {

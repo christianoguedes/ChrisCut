@@ -126,6 +126,7 @@ import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
+import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
 import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
@@ -185,6 +186,8 @@ export interface ServerOptions {
   reframeModel?: Partial<ReframeModelOptions>;
   /** Auto reframe: a fake detector instead of YOLOX (tests; the model file must still be there). */
   reframeDetector?: (modelPath: string) => ReframeDetector;
+  /** Footage search model: overrides for tests (fake model server, small fake files; never the real ones). */
+  footageModel?: Partial<FootageModelOptions>;
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -1436,9 +1439,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The auto reframe's detector, downloaded on demand into the settings folder (Settings, first-run setup).
   const reframeModel = reframeModelFor({ dir: reframeModelDir(settings.file), ...opts.reframeModel });
   registerReframeModelRoutes(app, reframeModel);
+  // The footage search's model (SigLIP 2), downloaded on demand into the settings folder (Settings, the first search, first-run setup).
+  const footageModel = footageModelFor({ dir: footageModelDir(settings.file), ...opts.footageModel });
+  registerFootageModelRoutes(app, footageModel);
   registerSettingsRoutes(app, {
     settings,
     reframeModel,
+    footageModel,
     recursosDir: () => recursos.dir,
     recursosDirIsDefault: () => !settings.value.recursosDir && !opts.recursosDir,
     desktop: opts.desktop,

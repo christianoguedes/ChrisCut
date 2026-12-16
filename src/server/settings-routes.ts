@@ -102,6 +102,8 @@ export interface SettingsRoutesOptions {
   env?: NodeJS.ProcessEnv;
   /** The auto reframe model: its download starts when the setup is finished with `downloadReframeModel` on. */
   reframeModel?: { download(): Promise<void> };
+  /** The footage search model: its download starts when the setup is finished with `downloadFootageModel` on. */
+  footageModel?: { download(): Promise<void> };
 }
 
 export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): { view(): SettingsView } {
@@ -144,6 +146,8 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       elevenLabsEnv: !!env.ELEVENLABS_API_KEY,
       transcribeEngine: v.transcribeEngine,
       downloadReframeModel: v.downloadReframeModel,
+      downloadFootageModel: v.downloadFootageModel,
+      footageIndexAuto: v.footageIndexAuto,
       settingsFile: settings.file,
       version: APP_VERSION,
       desktop: !!o.desktop,
@@ -194,6 +198,8 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.agent === "string") patch.agent = b.agent as SettingsPatch["agent"];
       if (typeof b.onboarded === "boolean") patch.onboarded = b.onboarded;
       if (typeof b.downloadReframeModel === "boolean") patch.downloadReframeModel = b.downloadReframeModel;
+      if (typeof b.downloadFootageModel === "boolean") patch.downloadFootageModel = b.downloadFootageModel;
+      if (typeof b.footageIndexAuto === "boolean") patch.footageIndexAuto = b.footageIndexAuto;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
       if (b.transcribeEngine === "elevenlabs" || b.transcribeEngine === "local") patch.transcribeEngine = b.transcribeEngine;
       if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();
@@ -233,6 +239,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       await o.onPatch?.(patch);
       // The setup was finished with "download the reframe model" checked: in the background.
       if (patch.onboarded === true && settings.value.downloadReframeModel) void o.reframeModel?.download();
+      if (patch.onboarded === true && settings.value.downloadFootageModel) void o.footageModel?.download();
       res.json(view());
     }),
   );
