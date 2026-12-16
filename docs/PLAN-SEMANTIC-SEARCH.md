@@ -62,7 +62,7 @@ Recommendation: **automatic by default once the model is downloaded**, as a low-
 - Read the **proxy**, not the original: it is 720p and has a keyframe every 10 frames, so `-skip_frame nokey` decodes ~3 frames per second of footage almost for free. Index after the proxy job ends.
 - Two passes: a quick one (one frame per shot + every ~2 s) right after import; a denser one only where needed (on a search, or when idle).
 - One job at a time, paused while playing or rendering, and on battery (Electron `powerMonitor`); cancellable; progress via `stateBadge`.
-- Keyed by `content-key.ts`: the same file is never indexed twice; a model change re-indexes.
+- Keyed by the file, not by the project: see section 7 (today's caches use `fileKeyOf` = path + size + mtime, inside each project's `.chris-cache`, so a moved or shared file would be indexed again). A model change re-indexes.
 
 **Visual log (Claude) — recommended: on demand, not on import.** Unlike the local index it costs tokens (~100k input per hour of footage), sends frames out of the machine and needs a sign-in, and many imported files are never used. What runs on import is the local part only (cuts, embeddings, zero-shot tags), so marks on the ruler appear at once with tags; Claude's descriptions fill in later. Triggers:
 1. The assistant needs it (`read_visual_log` on a file without one): made there, with progress in the chat.
@@ -104,3 +104,71 @@ Test footage: a 2:01 1080p skate video (fast cuts, no speech), proxy made like C
 - **Weak spots:** global colour/style ("red tinted picture") and small objects ("blue car") fail; "not found" cannot be told by a fixed threshold (absent queries score 0.07–0.08, some true hits 0.08–0.09). → show ranked results, let the assistant verify the top ones with vision.
 - **Shots:** embedding jumps find "topic" changes but miss cuts between similar shots (18 vs ffmpeg's 32 at `scene>0.3`); use ffmpeg for cuts, embeddings for grouping. Zero-shot tags per shot are coarse but right (logo, close, sunset, people sitting).
 - **Visual log by Claude:** 2 contact sheets (36 frames each, time burned in, ~1.9k tokens each) were enough to write an accurate scene list with key moments for the 2-minute video.
+
+## 7. The import journey: what dragging media feels like, and what is missing
+
+Study of the day-to-day experience (Dec 2026). No code yet; this section is the list of rules and gaps to settle before building.
+
+### 7.1 What happens today when a file is dragged in
+
+- **Drag from the file manager:** the bytes are **copied** to `<project>/media/` (`POST /api/upload`), in the desktop app too. The "＋" dialog only registers the path. A 10 GB card dump dragged in is copied first: time and double the disk.
+- **Proxy:** starts at once, for every video, at normal priority and with all the cores (only animation renders use the "balanced" mode).
+- **One job queue with 2 slots** (`JobQueue(2)`) shared by proxies, transcription, voice, speech, cutout, render and export.
+- **Nothing looks at battery or heat**; there is no pause when the laptop is unplugged.
+- **Caches live inside each project** (`.chris-cache`), keyed by path + size + mtime. No screen shows their size or cleans them.
+- The clip is usable before its proxy is ready, and the media item shows a small "proxy" mark.
+
+### 7.2 What the index adds (measured on 4 x86 cores, CPU only; Mac and Windows GPUs still to measure)
+
+| | Measured |
+|---|---|
+| Model download | 751 MB (vision 186 + text 565), once |
+| Indexing, 1 frame/s | 113 ms/frame with 4 threads, 206 with 2, 417 with 1 → 1 h of footage ≈ 7 / 12 / 25 min |
+| RAM while indexing (vision tower) | ≈ 0.6 GB |
+| RAM while searching (text tower) | ≈ 1.2 GB; both loaded ≈ 1.8 GB |
+| First search of a session | 1.5 s to load the text tower from a warm disk, 16 s from a cold one; then ≈ 50 ms per query |
+| Index size | ≈ 5.5 MB per hour of footage (768 numbers per second, fp16) |
+
+### 7.3 Day-to-day scenarios
+
+1. **One phone clip (1 min).** Index in ~10 s. Invisible. Fine as planned.
+2. **A shoot (30 clips, 2 h).** Copy, then proxies two at a time at full power, then 15–50 min of indexing. Without rules the laptop is hot and loud for an hour and playback stutters. This is the scenario that decides whether people leave the feature on.
+3. **One long recording (2 h lecture).** Same cost in one file: needs partial results and resume inside a file, or a search finds nothing for 20 min.
+4. **On battery.** Indexing a shoot can cost a large part of a charge. Must wait for power by default.
+5. **First time.** No model yet: the first import cannot index. When to offer the 751 MB download is a journey decision (7.5).
+6. **Searching right after importing.** The index is partial. A search that silently returns nothing (or only from finished files) reads as "the feature does not work" (a reviewer's exact complaint about Final Cut's visual search).
+7. **Same file in another project, or moved/renamed.** Indexed again today's way. Wasteful and surprising.
+8. **Closing the app mid-index.** Must resume, not restart.
+9. **8 GB machines.** 1.2 GB for the text tower on top of the app, ffmpeg and a whisper run is felt. Load on demand, unload when idle.
+
+### 7.4 What other editors do
+
+- **Premiere Pro (Media Intelligence):** local, a preference "analyze all imported media", progress in the Progress panel, cancelling there turns the feature off until re-enabled; writes a sidecar file next to each media file so other people skip the analysis; Adobe says descriptive phrases work best and single words worst.
+- **DaVinci Resolve (IntelliSearch):** two models (≈1 GB "Faster", ≈4 GB "Better"); a review reports the download blocks the app; analysis once, on import or when opening a project; "leave it overnight" advice for the better model.
+- **Final Cut Pro:** background analysis with options at import; a review found visual search returned nothing until the reviewer discovered the clips had to be analyzed.
+
+### 7.5 Gaps, in order of how much they affect the person
+
+1. **Background work has no manners.** Needed: the index in its own lane (one file at a time, half the cores, low priority), never taking a slot from proxies, transcription, cutout, voice, render or anything the person asked for; paused while playing, rendering or exporting, and on battery (setting: "also on battery"); resumes by itself. The same manners should apply to proxies of a large import.
+2. **Search before the index is ready.** Always answer with what exists and show coverage as a small mark with a tooltip ("62% of the footage searched"); the file being searched, the files on the timeline and the selected ones jump the queue; results update as the index grows. Until the model exists, the same field searches transcripts and file names.
+3. **Order of a large import.** Files on the timeline first, then selected, then shortest first, so most files become searchable early. One global activity mark (count + %, pause, tooltip with the list) instead of thirty spinners.
+4. **The first-time download.** Offer once, non-blocking, at the first video import ("Search in the footage: 751 MB, runs on this computer"), resumable and removable in Settings like the whisper model. Never block the app. Declined: offer again only where the person reaches for it (search field, auto edit).
+5. **File identity and where the index lives.** Key by the file's content (size + a hash of the head and tail), not its path; keep the index in the app's data folder, shared by every project; a view of its size and a "clean" action. Decide whether exported/zipped projects carry it (small: 5.5 MB/h).
+6. **Copy on drag.** In the desktop app a dropped file's path is known: reference it in place (as "＋" does) with "copy into the project" as a choice. Indexing a file that is still being copied or sits on a removable drive must wait or fail softly.
+7. **Honest results.** No fixed "not found" threshold works (6.1), so every query returns something: rank hits against the file's own score distribution, show relevance, and show "nothing clearly matches" when the best hit is not above the file's baseline. Colours, style and small objects are known weak spots: do not promise them.
+8. **Memory.** Load the text tower on the first search (show a spinner in the field), keep it for some minutes, unload when idle; never load it while a render or a whisper run is on a small machine. Cache recent query vectors.
+9. **Other media types.** Photos: one vector each, instant, worth it. Audio: no visual index (sound search is a later model). Animations: skip. Screen recordings and slides: SigLIP reads little text; say so or add OCR later.
+10. **Visual log with other assistants.** The log is made by the assistant's vision; with Codex, Gemini or OpenCode the frames would go to another vendor. The consent must name the vendor, and the log's cache must say who made it.
+11. **Failures.** A broken file, a graphics provider that crashes (fall back to the CPU), a full disk, a model whose checksum fails: one small warning mark on the item with the reason in its tooltip and "try again"; never a dialog.
+12. **Dots popping in.** Moments appear as files finish. Fade them in; no notification per file.
+13. **Not measured yet:** Core ML and DirectML speed, RAM on a Mac, behaviour with a 4K 2 h file, proxy + index together on an 8 GB machine. Needed before fixing the defaults.
+
+### 7.6 Rules to hold the design to
+
+1. Dragging a file is never slower, and the clip is usable at once.
+2. What the person asked for always runs before what the app does on its own.
+3. The index never makes playback stutter and never drains a battery unasked.
+4. Search always answers and says how much it looked at.
+5. One activity mark for all background work; the person can pause it.
+6. Nothing leaves the computer without a one-time, named consent.
+7. A file is analyzed once, whatever project it is in and wherever it moves.
