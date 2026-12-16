@@ -59,6 +59,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { AGENT_IDS, AGENTS, type AgentId, type AgentManager } from "./agents.js";
 import { openAcpSession, runAcpTurn, setAcpModel, type AcpSessionState } from "./chat-acp.js";
 import { extensionLabel, registerExtensionLabels, type ChatExtension, type ToolDef, type ToolResult } from "./chat-extensions.js";
+import type { AutoEditOptions } from "../core/auto-edit.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -146,6 +147,11 @@ export interface ChatHost {
   extraDirs(): string[];
   /** Tools of other features (chat-extensions.ts): the visual log, auto edit, the footage search… */
   extensions?(): ChatExtension[];
+  /**
+   * An auto edit request (a message sent from the Auto edit card with its options): makes the
+   * checkpoint and returns the `<auto-edit>` block for the prompt (src/server/auto-edit.ts).
+   */
+  autoEdit?(options: AutoEditOptions, o: { hasText: boolean }): Promise<string>;
   emit(ev: ChatEvent): void;
 }
 
@@ -869,6 +875,7 @@ function skillsSection(remotion: boolean): string {
 You have skills in the open Agent Skills format (agentskills.io), the same for any assistant, in English as published: mcp__${EDITOR_SERVER}__list_skills lists them (name, description, source) and mcp__${EDITOR_SERVER}__read_skill reads a SKILL.md or a file it links to (the skill's relative links work as \`file\`). Read on demand, only what the request needs.
 - Before making a new animation, ask whether the user wants it editable in the editor (every piece a layer they can adjust by hand: slower to make, heavier) or adjusted by the AI (lighter and quicker, but each change is a request to you), unless they already said or a memory says; the ChrisCut skill of the engine explains both.
 - Subtitles, captions and the script (fix words, cut or summarize by text, caption style and animation): read \`chriscut-subtitles\` first.
+- An automatic edit (a message with an <auto-edit> block, sent from the Auto edit button, or a request to build the whole video for the person: "edit this for me", "make a 30 s video from these files"): read \`chriscut-auto-edit\` first and follow its steps (checkpoint, prepare, plan, build, check, report).
 - HyperFrames animation (create, change, fix): read \`chriscut-hyperframes\` first (how HyperFrames works inside ChrisCut: folder, CLI commands that apply, what the sequence editor can edit; it wins where it disagrees with the others), then the official \`hyperframes\` and the references it points to for the task (\`hyperframes-cli\` for commands, \`media-use\` for media). Do not run the official skills' preview, render, Studio, cloud, account, telemetry or skills-install commands: here the preview and the render belong to the editor.${
     remotion
       ? `
@@ -1722,13 +1729,17 @@ export class ChatSession {
     };
   }
 
-  /** Sends a message and runs the agent to the end of its turn. */
-  async send(userText: string, context?: ChatContext, files: string[] = []): Promise<void> {
+  /**
+   * Sends a message and runs the agent to the end of its turn. `auto`: the message is an auto
+   * edit request; the person sees their text with the options as tags, the model also gets the
+   * `<auto-edit>` block (`hasText`: false when the text is only the card's default).
+   */
+  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean }): Promise<void> {
     if (!this.loaded) await this.load();
     if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
-    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}) });
+    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}) });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       const memory = await this.host.readMemory();
@@ -1736,10 +1747,12 @@ export class ChatSession {
         ? `[Files the person attached to this message, in the project folder (read them with the file reading tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
       const handoff = this.handoffFrom !== undefined ? handoffText(this.items, this.handoffFrom, (id) => AGENTS[id as AgentId]?.name ?? id) : "";
+      // Auto edit: the checkpoint is made before the assistant's first step; the block sits next to <editor>.
+      const autoBlock = auto && this.host.autoEdit ? await this.host.autoEdit(auto.options, { hasText: auto.hasText }) : "";
       if (this.agent !== "claude") {
         const st = await this.ensureAcp();
         const intro = st.fresh ? `[Instructions from the ChrisCut editor, for the whole conversation]\n${systemPrompt(this.host, memory)}\n\n` : "";
-        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + contextBlock(this.host, context) + attachedNote + userText, abort.signal);
+        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + contextBlock(this.host, context) + autoBlock + attachedNote + userText, abort.signal);
         this.handoffFrom = undefined;
         if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: t("chatSrv.maxTurns") });
         else if (stop === "refusal") this.push({ kind: "error", text: t("chatSrv.refused") });
@@ -1770,7 +1783,7 @@ export class ChatSession {
       const attached = files.length
         ? `[Files the person attached to this message, in the project folder (read them with the Read tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
-      const q = run({ prompt: handoff + contextBlock(this.host, context) + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) });
+      const q = run({ prompt: handoff + contextBlock(this.host, context) + autoBlock + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) });
       void this.readModels(q);
       await this.consume(q, abort.signal);
       this.handoffFrom = undefined;

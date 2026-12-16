@@ -4,6 +4,7 @@ import type { VariableDecl } from "../core/hf-variables.js";
 import type { Project } from "../schema/project.js";
 import type { TextScreenId } from "../core/text-journey.js";
 import type { CutSuggestion } from "../core/transcript.js";
+import type { AutoEditOptions, AutoEditRun } from "../core/auto-edit.js";
 
 export interface MediaSummary {
   kind: "video" | "image" | "audio";
@@ -202,7 +203,15 @@ export interface CatalogResult {
 
 /** One entry of the chat as the UI shows it. */
 export type ChatItem =
-  | { kind: "user"; text: string; at: number; /** Files the person attached (paths relative to the project folder). */ files?: string[] }
+  | {
+      kind: "user";
+      text: string;
+      at: number;
+      /** Files the person attached (paths relative to the project folder). */
+      files?: string[];
+      /** An auto edit request: the options the person marked on the card (the model got them as the `<auto-edit>` block). */
+      autoEdit?: AutoEditOptions;
+    }
   | { kind: "assistant"; text: string }
   | { kind: "thinking"; text: string }
   | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; detail?: string; image?: string }
@@ -345,6 +354,8 @@ export type ServerEvent =
   /** The background lane changed (work the app does on its own: the footage index, the automatic visual log). */
   | { type: "background"; state: BackgroundState }
   | { type: "chat"; event: ChatEvent }
+  /** The auto edit's run changed (checkpoint, steps, report, undone): GET /api/auto-edit gives the same. */
+  | { type: "auto-edit"; run: AutoEditRun | null }
   | { type: "recursos" }
   | { type: "agent"; status: AgentStatus }
   | { type: "agents" }
