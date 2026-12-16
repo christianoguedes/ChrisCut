@@ -602,6 +602,10 @@ describe.skipIf(!REAL)("with the real SigLIP 2 model (CHRIS_SIGLIP)", () => {
     const started = Date.now();
     const index = await indexMedia({ file: path.join(d, "real.ccfi"), source: frameSource(d, info), embedder });
     const perFrame = (Date.now() - started) / index.times.length;
+    // The model alone, loaded: one batch of four pictures.
+    const warmStart = Date.now();
+    await embedder.images(new Uint8Array(4 * 256 * 256 * 3).fill(90), 4);
+    const warm = (Date.now() - warmStart) / 4;
     expect(index).toMatchObject({ complete: true, dim: 768, model: FOOTAGE_MODEL_VERSION });
     expect(index.times.length).toBe(8);
     expect(decodeIndex(await readFile(path.join(d, "real.ccfi")))!.times.length).toBe(8);
@@ -632,7 +636,7 @@ describe.skipIf(!REAL)("with the real SigLIP 2 model (CHRIS_SIGLIP)", () => {
     await embedder.releaseText?.();
     await embedder.releaseImages?.();
     console.log(
-      `real SigLIP 2: ${perFrame.toFixed(0)} ms per frame (decode, resize and the model, first run included), text side loaded in ${loadMs} ms, ${(queryMs / queries.length).toFixed(0)} ms per query\n${lines.join("\n")}`,
+      `real SigLIP 2: ${perFrame.toFixed(0)} ms per frame indexing 8 frames (decode, resize, loading the picture side and running it), ${warm.toFixed(0)} ms per frame once loaded, text side loaded in ${loadMs} ms, ${(queryMs / queries.length).toFixed(0)} ms per query\n${lines.join("\n")}`,
     );
   }, 300_000);
 });
