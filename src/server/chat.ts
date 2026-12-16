@@ -58,6 +58,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { AGENT_IDS, AGENTS, type AgentId, type AgentManager } from "./agents.js";
 import { openAcpSession, runAcpTurn, setAcpModel, type AcpSessionState } from "./chat-acp.js";
+import { extensionLabel, registerExtensionLabels, type ChatExtension, type ToolDef, type ToolResult } from "./chat-extensions.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -143,6 +144,8 @@ export interface ChatHost {
   readMemory(): Promise<{ global: string; project: string }>;
   /** Folders the agent may change without asking (besides the project folder). */
   extraDirs(): string[];
+  /** Tools of other features (chat-extensions.ts): the visual log, auto edit, the footage search… */
+  extensions?(): ChatExtension[];
   emit(ev: ChatEvent): void;
 }
 
@@ -156,11 +159,7 @@ export interface SkillsHost {
   ensure(): Promise<void>;
 }
 
-/** Result of an editor tool, in MCP form. */
-export interface ToolResult {
-  content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
-  isError?: boolean;
-}
+export type { ToolResult } from "./chat-extensions.js";
 
 /**
  * Starts one agent turn. The default runs the real Claude Code CLI; tests pass
@@ -233,11 +232,6 @@ function validationMessage(e: unknown): string {
 
 const text = (v: unknown): ToolResult => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v) }] });
 
-interface ToolDef {
-  description: string;
-  shape: z.ZodRawShape;
-  run(input: Record<string, unknown>): Promise<ToolResult>;
-}
 
 /** Name of the in-process MCP server: its tools reach the model as mcp__editor__<name>. */
 export const EDITOR_SERVER = "editor";
@@ -800,7 +794,7 @@ The edit has a script: the words spoken in the clips of transcribed files, in ti
 - The Text screen offers five cut levels; the person may name one. Manual: no automatic cuts. Light: pauses longer than ${PAUSE_CUT_DEFAULT} s, fillers and sounds (reasons ${LEVEL_KINDS.light.join(", ")}). Standard: Light plus repetitions (the best take stays) and mistakes (${LEVEL_KINDS.standard.filter((k) => !LEVEL_KINDS.light.includes(k)).join(", ")}). Tight: Standard plus off-topic passages and digressions (${LEVEL_KINDS.tight.filter((k) => !LEVEL_KINDS.standard.includes(k)).join(", ")}, and "outro"). Summary: what stays fits a target length. The pause cut is ${PAUSE_CUT_DEFAULT} s unless the person asks for another value. A level only proposes: list what would go and cut it only after the person agrees.
 - Caption look (font, size, colors, animation, one/two lines, letter spacing) is in subtitles.style (patch_project); change the style fields for that, not the text.
 - A subtitle animation none of the built-in ones gives ("neon purple, the spoken word glowing", "words falling in"): create it with mcp__${EDITOR_SERVER}__set_caption_animation (a small draw(w, u) function, contract in the chriscut-subtitles skill › references/custom-animation.md). It becomes the "✦ <name> · AI" card, applies to the whole project and the person adjusts only font, size, text color and the colors you declare; movement and lines are changed by asking you again (call it again with the same name).
-
+${extensionsPrompt(h)}
 ## Memories
 You have two permanent memories, Markdown files the user also sees and edits in Settings:
 - Global (applies to every project): ${mf.global}
@@ -821,6 +815,12 @@ Do what was asked and, when done, say in a few sentences what changed (times and
 # Project file manual (.chris)
 
 ${manual}`;
+}
+
+/** The prompt sections of the other features' tools (chat-extensions.ts). */
+function extensionsPrompt(h: ChatHost): string {
+  const parts = (h.extensions?.() ?? []).map((e) => e.prompt?.().trim()).filter((p): p is string => !!p);
+  return parts.length ? `\n${parts.join("\n\n")}\n` : "";
 }
 
 /**
@@ -1130,6 +1130,13 @@ export class ChatSession {
         return this.cursor && saved === this.cursor.savedAtSend ? this.cursor.time : saved;
       },
     });
+    const extensions = host.extensions?.() ?? [];
+    for (const e of extensions)
+      for (const [name, def] of Object.entries(e.tools)) {
+        if (this.tools[name]) throw new Error(`Editor tool "${name}" is defined twice.`);
+        this.tools[name] = def;
+      }
+    registerExtensionLabels(extensions);
   }
 
   /** Cursor time sent with the current message, and the saved playhead at that moment. */
@@ -1936,7 +1943,7 @@ export function describeCall(name: string, input: unknown): string {
     case "TodoWrite":
       return t("chatSrv.toolTodo");
     default:
-      return n;
+      return extensionLabel(n, i) ?? n;
   }
 }
 
