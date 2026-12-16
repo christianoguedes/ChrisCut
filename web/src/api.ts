@@ -169,6 +169,7 @@ export type SettingsPatch = Partial<
     | "captionStyleDefault"
     | "transcribeEngine"
     | "downloadReframeModel"
+    | "visualLogAuto"
   >
 > & {
   apiKey?: string | null;

@@ -1,0 +1,33 @@
+/* ---------- Visual log: the library's mark and the dialog (web/src/ui/visual-log.ts) ---------- */
+/* A small badge on the corner of the item's type icon: it takes no room from the text. */
+.lib-item { position: relative; }
+.vl-slot { position: absolute; left: 18px; top: calc(50% + 1px); display: inline-flex; }
+.vl-slot:empty { display: none; }
+.vl-slot .vl-mark { width: 15px; height: 15px; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: var(--panel-2); font: inherit; }
+.vl-slot .vl-mark .ii { margin: 0; }
+.vl-slot .vl-mark.ready { color: var(--muted); cursor: pointer; }
+.vl-slot .vl-mark.ready:hover { color: var(--text); }
+.vl-slot .vl-mark.queued { opacity: .55; }
+
+dialog.vl-dlg {
+  background: var(--panel); color: var(--text); border: 1px solid #333a44; border-radius: 12px;
+  width: min(680px, 94vw); max-height: 86vh; padding: 0; box-shadow: 0 30px 80px rgba(0, 0, 0, .8); overflow: hidden;
+}
+dialog.vl-dlg[open] { display: flex; flex-direction: column; }
+dialog.vl-dlg::backdrop { background: rgba(6, 7, 9, .72); }
+dialog.vl-dlg > header { height: 48px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); }
+dialog.vl-dlg > header .spacer { flex: 1; }
+dialog.vl-dlg h2 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.vl-head-ico { display: inline-flex; color: var(--accent); }
+.vl-head-ico .ii { margin: 0; }
+.vl-sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+dialog.vl-dlg > .body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 14px; }
+.vl-summary h3 { margin: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.vl-summary p { margin: 0; font-size: 13px; line-height: 1.45; white-space: pre-line; }
+.vl-scenes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.vl-scene { display: flex; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+.vl-time { flex: 0 0 92px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; padding-top: 1px; }
+.vl-what { flex: 1; min-width: 0; }
+.vl-what p { margin: 0; }
+.vl-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.vl-tags span { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; }

@@ -22,6 +22,8 @@ import { pickFiles } from "./filebrowser.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
+import { openMenu } from "./menu.js";
+import { syncVisualLogSlots, visualLogMenu, visualLogSlot } from "./visual-log.js";
 
 export interface LibraryEnv {
   time(): number;
@@ -93,6 +95,11 @@ export class Library {
   setTranscribed(ids: Iterable<string>): void {
     this.transcribed = new Set(ids);
     if (this.store.project) this.render();
+  }
+
+  /** Brings the visual log marks up to date with the snapshot, without rebuilding the list. */
+  syncVisualLog(): void {
+    syncVisualLogSlots(this.list, this.store.snapshot.visualLog, this.env);
   }
 
   render(): void {
@@ -169,6 +176,8 @@ export class Library {
       parts.forEach((pt, i) => meta.push(...(i ? [" · "] : []), ...pt));
     } else meta.push(this.store.snapshot.mediaErrors?.[a.id] ?? t("library.missing"));
     if (isAnimationAsset(a)) meta.push(" · ", this.animMeta(a));
+    // What is seen in the file, for the assistant: a mark, and the entries of the context menu.
+    const visual = !!m && (kind === "video" || kind === "image");
     const item = h(
       "div",
       {
@@ -183,6 +192,7 @@ export class Library {
         h("div", { class: "name" }, a.name ?? a.id),
         h("div", { class: "meta" }, ...meta),
       ),
+      visual ? visualLogSlot(a.id, a.name ?? a.id, this.store.snapshot.visualLog?.[a.id], this.env) : null,
       h(
         "div",
         { class: "acts" },
@@ -206,6 +216,11 @@ export class Library {
       e.dataTransfer!.setData("application/x-chris-asset", a.id);
       e.dataTransfer!.effectAllowed = "copy";
     });
+    if (visual)
+      item.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openMenu(e.clientX, e.clientY, visualLogMenu(a.id, a.name ?? a.id, this.store.snapshot.visualLog?.[a.id], this.env));
+      });
     return item;
   }
 

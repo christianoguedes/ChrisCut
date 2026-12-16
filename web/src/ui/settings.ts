@@ -11,7 +11,7 @@
  * Transcription, Google Drive, About) beside one scrolling page of sections;
  * the item of the section in view is highlighted.
  */
-import { iconButton, inlineIcon } from "./icons.js";
+import { iconButton, info, inlineIcon } from "./icons.js";
 import type { SettingsView } from "../../../src/server/types.js";
 import { agentsPanel } from "./agents-panel.js";
 import { api } from "../api.js";
@@ -129,6 +129,10 @@ export async function openSettings(
   };
   model.onchange = () => void savePref({ model: model.value }, t("settings.defaultModel"));
   effort.onchange = () => void savePref({ effort: effort.value as SettingsView["effort"] }, t("settings.defaultEffort"));
+
+  // ---- Visual log of the media on the timeline, made in the background by the assistant in use.
+  const visualLogAuto = h("input", { type: "checkbox", class: "set-visual-log", checked: s.visualLogAuto });
+  visualLogAuto.onchange = () => void savePref({ visualLogAuto: visualLogAuto.checked }, t("visualLog.auto"));
 
   // ---- Language: the pages reload in the new one (their texts are made once, at start).
   const lang = h(
@@ -377,6 +381,7 @@ export async function openSettings(
         row(t("settings.defaultEffort"), effort),
         h("p", { class: "hint" }, t("settings.assistantsHint")),
       ),
+      group(row(t("visualLog.auto"), visualLogAuto, info(t("visualLog.autoTip")))),
     ),
     section(
       "memorias",

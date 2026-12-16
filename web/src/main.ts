@@ -1032,6 +1032,8 @@ connectEvents(
     }
     // The screen on show in Text mode gets every event (transcripts, jobs, the AI jobs' progress).
     textMode.onEvent(ev);
+    // The library's visual log marks follow the snapshot (no list rebuild).
+    if (ev.type === "project" && store.project) library.syncVisualLog();
   },
   (on) => {
     // Nothing to show while connected: only a lost connection is news.
