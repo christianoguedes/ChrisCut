@@ -74,6 +74,7 @@ import textCaptionsMsgs from "./textCaptions.js";
 import textMoreMsgs from "./textMore.js";
 import textAiMsgs from "./textAi.js";
 import ttsMsgs from "./tts.js";
+import assistToolsMsgs from "./assistTools.js";
 
 export const MESSAGES = {
   ...commonMsgs,
@@ -151,6 +152,7 @@ export const MESSAGES = {
   ...textMoreMsgs,
   ...textAiMsgs,
   ...ttsMsgs,
+  ...assistToolsMsgs,
 };
 
 export type MessageKey = keyof typeof MESSAGES;
