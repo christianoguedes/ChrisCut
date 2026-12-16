@@ -46,6 +46,7 @@
 | Chat with Claude Code inside the editor (acts on your computer, asks before deleting), with model and effort choice | ✅ |
 | Other assistants in the chat: ChatGPT (Codex), Gemini and OpenCode, the official programs over ACP, downloaded on demand or detected if installed | ✅ |
 | Visual log: what is seen in each video and image, scene by scene, written by the assistant in use (in the background for the media on the timeline, or on request) and read by it to edit by what is on screen | ✅ |
+| Search in the footage: find a moment by what it shows, by what is said or by its visual log, from a field on the timeline (Ctrl+F: results with a picture, Enter jumps there) and in a media window per file (search, mark a part, add it to the timeline); the picture search runs on your computer with a model downloaded once (about 755 MB); the assistant searches the same way | ✅ |
 | Guided first-run setup (assistants, keys, transcription, performance, folders), detecting what the computer already has | ✅ |
 | Permanent memory and project memory, editable in Settings | ✅ |
 | HyperFrames animations (created or downloaded by the assistant) as blocks on the timeline, with their sound, live in the preview without waiting for a render | ✅ |

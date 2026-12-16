@@ -1,0 +1,508 @@
+/**
+ * Footage search in the timeline: a magnifier among the timeline's tools opens
+ * a compact field (Ctrl/Cmd+F); typing searches what the footage shows and
+ * what is said in it (POST /api/footage/search), and the hits drop down under
+ * the field:
+ *
+ *  - each hit: a picture of the moment, its time on the timeline (the file's
+ *    time when that part is not in the edit), the file's name, an icon for how
+ *    it was found (picture, speech, visual log) and the matched text; a weak
+ *    hit is dimmed and says so in its tooltip;
+ *  - Enter or a click moves the playhead there and selects the clip (the first
+ *    place when the clip is used more than once: the other places are small
+ *    chips on the hit); ↑/↓ walk the list, Esc closes;
+ *  - a hit that is not in the edit opens the media window at that moment
+ *    (media-window.ts);
+ *  - one quiet line under the list says how much was looked at;
+ *  - without the model, what is said is still found and a discreet row offers
+ *    the download (once dismissed, it stays in Settings only).
+ *
+ * The scope is the timeline (what the clips play) unless the small toggle
+ * says the whole project; remembered in this browser.
+ */
+import "../styles/footage.css";
+import type { FootageModelStatus, FootageSearchHit, FootageSearchResponse, ServerEvent } from "../../../src/server/types.js";
+import { t, tn } from "../../../src/i18n/index.js";
+import { api } from "../api.js";
+import type { EditorStore } from "../state/store.js";
+import { h } from "./dom.js";
+import { icon, iconButton, inlineIcon, setIcon } from "./icons.js";
+import { fmtMB } from "./whisper-panel.js";
+
+export interface FootageSearchEnv {
+  store: EditorStore;
+  /** Moves the playhead. */
+  seek(time: number): void;
+  /** Opens the media window of a file at a moment (a hit that is not in the edit). */
+  openMedia(assetId: string, at: { time: number; range?: [number, number]; query?: string }): void;
+  message(text: string, kind?: "error" | "warn" | "info"): void;
+}
+
+const SCOPE_KEY = "chrisCut.footageScope";
+const OFFER_KEY = "chrisCut.footageOfferDismissed";
+const DEBOUNCE_MS = 250;
+const HOW = { visual: ["image", "footageUi.byVisual"], speech: ["ask", "footageUi.bySpeech"], log: ["eye", "footageUi.byLog"] } as const;
+
+/** 65.3 → "1:05", 3725 → "1:02:05". */
+export function clock(s: number): string {
+  const n = Math.max(0, Math.floor(s + 1e-6));
+  const m = Math.floor(n / 60);
+  const ss = String(n % 60).padStart(2, "0");
+  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+/** The small icon that says how a hit was found (its tooltip also says when the hit is weak). */
+export function howIcon(hit: Pick<FootageSearchHit, "source" | "weak">): HTMLElement {
+  const [ico, key] = HOW[hit.source];
+  const tip = hit.weak ? `${t(key)}\n${t("footageUi.weak")}` : t(key);
+  const el = inlineIcon(ico, 14, tip);
+  el.classList.add("fq-how");
+  el.dataset.how = hit.source;
+  el.setAttribute("aria-label", tip);
+  return el;
+}
+
+/** A hit's picture: the file at that moment (a sound has none: its icon instead). */
+export function hitThumb(assetId: string, time: number, kind: string | undefined): HTMLElement {
+  const box = h("span", { class: "fq-thumb" });
+  if (kind !== "video" && kind !== "image") {
+    box.append(inlineIcon(kind === "audio" ? "audio" : "video", 18));
+    return box;
+  }
+  const img = h("img", { alt: "", loading: "lazy", draggable: false, src: api.footageThumbUrl(assetId, kind === "image" ? 0 : time) });
+  img.addEventListener("error", () => box.replaceChildren(inlineIcon(kind, 18)));
+  box.append(img);
+  return box;
+}
+
+/** The line that says how much was looked at (nothing when there was nothing to look at). */
+export function lookedLine(res: FootageSearchResponse): HTMLElement | null {
+  const l = res.looked;
+  if (!l.files) return null;
+  if (res.model !== "ready" && !l.indexed) return h("div", { class: "fq-foot", "data-looked": "text" }, t("footageUi.lookedText"));
+  const pct = l.total > 0 ? Math.min(100, Math.round((l.seconds / l.total) * 100)) : l.indexed >= l.files ? 100 : 0;
+  const tip = t("footageUi.lookedTip", { pct });
+  return h("div", { class: "fq-foot", "data-looked": `${l.indexed}/${l.files}`, ...(l.indexed < l.files || pct < 100 ? { "data-tip": tip, "aria-label": tip } : {}) }, tn("footageUi.looked", l.files, { indexed: l.indexed }));
+}
+
+// ---------------------------------------------------------------------------
+// The model's offer
+
+/**
+ * The discreet row that offers the search model where the person reaches for
+ * it: download (with the size), then the progress with a pause, resumable. It
+ * shows nothing once the model is there, or after the person dismissed it.
+ */
+export class ModelOffer {
+  readonly el = h("div", { class: "fq-offer", hidden: true });
+  private st: FootageModelStatus | null = null;
+  private timer = 0;
+  private shown = false;
+  private readonly text = h("span", { class: "fq-offer-text" });
+  private readonly bar = h("div", { class: "rm-bar fq-offer-bar", hidden: true }, h("i", {}));
+  private readonly download = iconButton("download", "", () => void this.act(() => api.footageModelDownload()), { cls: "sm flat", data: { act: "footage-offer-download" } });
+  private readonly pause = iconButton("pause", t("reframe.modelPause"), () => void this.act(() => api.footageModelCancel()), { cls: "sm flat", data: { act: "footage-offer-pause" } });
+  private readonly dismiss = iconButton("close", t("footageUi.offerDismiss"), () => this.dismissed(), { cls: "sm flat", data: { act: "footage-offer-dismiss" } });
+  private readonly warn = inlineIcon("warning", 13);
+
+  /** `ready`: the model has just become usable (the search can look at the pictures now). */
+  constructor(private readonly o: { ready(): void; message(text: string, kind?: "error" | "warn" | "info"): void }) {
+    this.warn.classList.add("fq-offer-warn");
+    this.warn.hidden = true;
+    const ico = inlineIcon("image", 14, t("footageUi.offerTip"));
+    ico.classList.add("fq-offer-ico");
+    this.el.append(ico, h("div", { class: "fq-offer-main" }, this.text, this.bar), this.warn, this.download, this.pause, this.dismiss);
+  }
+
+  static get wasDismissed(): boolean {
+    return localStorage.getItem(OFFER_KEY) === "1";
+  }
+
+  /** Called with every answer of the search: the model's state as the server sees it. */
+  show(model: FootageModelStatus["state"]): void {
+    this.shown = model !== "ready" && !ModelOffer.wasDismissed;
+    if (!this.shown) return this.hide();
+    void this.refresh();
+  }
+
+  hide(): void {
+    this.shown = false;
+    clearTimeout(this.timer);
+    this.el.hidden = true;
+  }
+
+  private dismissed(): void {
+    localStorage.setItem(OFFER_KEY, "1");
+    this.hide();
+  }
+
+  private async act(fn: () => Promise<FootageModelStatus>): Promise<void> {
+    try {
+      this.st = await fn();
+    } catch (e) {
+      this.o.message((e as Error).message, "error");
+    }
+    this.render();
+  }
+
+  private async refresh(): Promise<void> {
+    try {
+      this.st = await api.footageModel();
+    } catch {
+      return; // the next search asks again
+    }
+    this.render();
+  }
+
+  private render(): void {
+    clearTimeout(this.timer);
+    const st = this.st;
+    if (!st || !this.shown) return;
+    if (st.state === "ready") {
+      this.hide();
+      this.o.ready();
+      return;
+    }
+    const size = fmtMB(st.size);
+    const dl = st.downloading;
+    const pct = Math.floor(((dl?.received ?? st.partial ?? 0) / Math.max(1, st.size)) * 100);
+    this.text.textContent = dl ? t("footageUi.offerProgress", { pct }) : st.partial ? t("footageUi.offerPaused", { pct }) : t("footageUi.offer", { size });
+    this.el.dataset.state = st.state;
+    this.bar.hidden = !dl && !st.partial;
+    (this.bar.firstChild as HTMLElement).style.width = `${pct}%`;
+    // The buttons stay (shown, hidden, retitled): made again they would move under the mouse.
+    const tip = st.partial ? t("reframe.modelResume", { pct }) : t("reframe.modelDownload", { size });
+    this.download.dataset.tip = tip;
+    this.download.setAttribute("aria-label", tip);
+    this.download.hidden = !!dl;
+    this.pause.hidden = !dl;
+    this.dismiss.hidden = !!dl;
+    this.warn.hidden = !st.error || !!dl;
+    if (st.error) {
+      this.warn.dataset.tip = st.error;
+      this.warn.setAttribute("aria-label", st.error);
+    }
+    this.el.hidden = false;
+    if (dl) this.timer = window.setTimeout(() => void this.refresh(), 400);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The field and its results
+
+/** One line of the list: a hit and where Enter takes it (null: not in the edit). */
+interface Row {
+  hit: FootageSearchHit;
+  place: { clip: string; time: number } | null;
+  el: HTMLElement;
+}
+
+export class FootageSearch {
+  /** The button and the field, for the timeline's toolbar. */
+  readonly el: HTMLElement;
+  private readonly button: HTMLButtonElement;
+  private readonly box: HTMLElement;
+  private readonly input: HTMLInputElement;
+  private readonly lens = inlineIcon("search", 15);
+  private readonly scopeBtn: HTMLButtonElement;
+  private readonly drop = h("div", { class: "fq-drop", role: "listbox", hidden: true });
+  private readonly list = h("div", { class: "fq-list" });
+  private readonly foot = h("div", { class: "fq-foot-slot" });
+  private readonly offer: ModelOffer;
+  private scope: "timeline" | "library" = localStorage.getItem(SCOPE_KEY) === "library" ? "library" : "timeline";
+  private rows: Row[] = [];
+  private active = -1;
+  /** The query the list on show answers. */
+  private answered = "";
+  private timer = 0;
+  private seq = 0;
+  private busy = false;
+  /** Enter was pressed before the answer came: go to the first hit when it does. */
+  private goWhenReady = false;
+
+  constructor(private readonly env: FootageSearchEnv) {
+    this.button = iconButton("search", t("footageUi.searchTip"), () => this.open(), { cls: "tb-i fq-btn", key: "Ctrl+F", data: { act: "footage-search" } });
+    this.input = h("input", { type: "text", class: "fq-input", placeholder: t("footageUi.placeholder"), "aria-label": t("footageUi.searchTip"), spellcheck: false, autocomplete: "off" });
+    this.scopeBtn = iconButton("layers", "", () => this.toggleScope(), { cls: "sm flat fq-scope", data: { act: "footage-scope" } });
+    this.lens.classList.add("fq-lens");
+    this.box = h(
+      "div",
+      { class: "fq-box", role: "search", hidden: true },
+      this.lens,
+      this.input,
+      this.scopeBtn,
+      iconButton("close", t("common.close"), () => this.close(), { cls: "sm flat", key: "Esc", data: { act: "footage-close" } }),
+    );
+    this.el = h("div", { class: "fq" }, this.button, this.box);
+    this.offer = new ModelOffer({ ready: () => this.run(true), message: env.message });
+    this.drop.append(this.list, this.offer.el, this.foot);
+    this.showScope();
+
+    this.input.addEventListener("input", () => this.changed());
+    this.input.addEventListener("focus", () => this.showDrop());
+    this.input.addEventListener("keydown", (e) => this.onKey(e));
+    // The keys stay in the field after a press on one of the buttons around it (some of them go away when pressed).
+    for (const el of [this.box, this.drop]) el.addEventListener("click", () => this.input.focus());
+    // A press elsewhere puts the list away (an empty field goes back to its button).
+    document.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (this.box.hidden) return;
+        const tgt = e.target as Node;
+        if (this.el.contains(tgt) || this.drop.contains(tgt)) return;
+        if (this.input.value.trim()) this.drop.hidden = true;
+        else this.close();
+      },
+      true,
+    );
+    window.addEventListener("resize", () => this.place());
+  }
+
+  get isOpen(): boolean {
+    return !this.box.hidden;
+  }
+
+  /** Opens the field (the button, Ctrl/Cmd+F) with its text selected. */
+  open(): void {
+    // The toolbar is not on screen (a sequence is open, Text mode without the timeline): nothing to open.
+    if (!this.el.offsetParent) return;
+    this.button.hidden = true;
+    this.box.hidden = false;
+    this.input.focus();
+    this.input.select();
+    this.showDrop();
+  }
+
+  close(): void {
+    clearTimeout(this.timer);
+    this.seq++;
+    this.setBusy(false);
+    this.goWhenReady = false;
+    this.box.hidden = true;
+    this.button.hidden = false;
+    this.drop.hidden = true;
+    this.offer.hide();
+    this.drop.remove();
+    if (document.activeElement === this.input) this.input.blur();
+  }
+
+  /** The project or an index changed: the list on show is asked for again (times move with the clips, hits come as the index grows). */
+  onEvent(ev: ServerEvent): void {
+    if (ev.type !== "project" || this.box.hidden || this.drop.hidden || !this.answered) return;
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.run(true), 600);
+  }
+
+  // ---------------------------------------------------------------- the query
+
+  private toggleScope(): void {
+    this.scope = this.scope === "timeline" ? "library" : "timeline";
+    localStorage.setItem(SCOPE_KEY, this.scope);
+    this.showScope();
+    this.input.focus();
+    if (this.input.value.trim()) this.run();
+  }
+
+  private showScope(): void {
+    const timeline = this.scope === "timeline";
+    setIcon(this.scopeBtn, timeline ? "layers" : "folder");
+    const tip = timeline ? t("footageUi.scopeTimeline") : t("footageUi.scopeLibrary");
+    this.scopeBtn.dataset.tip = tip;
+    this.scopeBtn.dataset.scope = this.scope;
+    this.scopeBtn.setAttribute("aria-label", tip.split("\n")[0]);
+    this.scopeBtn.setAttribute("aria-pressed", String(!timeline));
+    this.scopeBtn.classList.toggle("on", !timeline);
+  }
+
+  private changed(): void {
+    clearTimeout(this.timer);
+    this.goWhenReady = false;
+    if (!this.input.value.trim()) {
+      this.seq++;
+      this.setBusy(false);
+      this.answered = "";
+      this.rows = [];
+      this.drop.hidden = true;
+      return;
+    }
+    this.timer = window.setTimeout(() => this.run(), DEBOUNCE_MS);
+  }
+
+  private setBusy(busy: boolean): void {
+    this.busy = busy;
+    this.lens.innerHTML = icon(busy ? "refresh" : "search", 15);
+    this.lens.classList.toggle("working", busy);
+  }
+
+  /** Asks the server now. `quiet`: the same query again (the list keeps its place while the answer comes). */
+  private run(quiet = false): void {
+    clearTimeout(this.timer);
+    const q = this.input.value.trim();
+    if (!q || this.box.hidden) return;
+    const seq = ++this.seq;
+    if (!quiet) this.setBusy(true);
+    api.footageSearch({ q, scope: this.scope, limit: 12 }).then(
+      (res) => {
+        if (seq !== this.seq) return;
+        this.setBusy(false);
+        this.render(q, res, quiet);
+      },
+      (e: Error) => {
+        if (seq !== this.seq) return;
+        this.setBusy(false);
+        this.goWhenReady = false;
+        this.rows = [];
+        this.answered = q;
+        this.drop.dataset.q = q;
+        this.list.replaceChildren(h("div", { class: "fq-empty error", role: "alert" }, e.message));
+        this.foot.replaceChildren();
+        this.showDrop();
+      },
+    );
+  }
+
+  // ---------------------------------------------------------------- the list
+
+  private nameOf(assetId: string): string {
+    const a = this.env.store.project.assets.find((x) => x.id === assetId);
+    return a?.name ?? a?.path.split(/[\\/]/).pop() ?? assetId;
+  }
+
+  private row(hit: FootageSearchHit): Row {
+    const places = hit.timeline ?? [];
+    const place = places[0] ?? null;
+    const kind = this.env.store.media[hit.asset]?.kind;
+    const fileTime = kind === "image" ? "" : clock(hit.peak);
+    const el = h("div", { class: `fq-hit${hit.weak ? " weak" : ""}${place ? "" : " out"}`, role: "option", "data-asset": hit.asset, "data-source": hit.source, "data-peak": String(hit.peak) });
+    const row: Row = { hit, place, el };
+    const line = h("span", { class: "fq-line" });
+    if (place) {
+      line.append(h("b", { class: "fq-time" }, clock(place.time)));
+      // The same moment shows again further on (the file is used more than once): each place is a chip.
+      for (const p of places.slice(1, 4)) {
+        const tip = t("footageUi.otherPlace", { time: clock(p.time) });
+        line.append(h("button", { type: "button", class: "fq-alt", "data-tip": tip, "aria-label": tip, "data-time": String(p.time), onclick: (e: MouseEvent) => (e.stopPropagation(), this.goTo(row, p)) }, clock(p.time)));
+      }
+      line.append(h("span", { class: "fq-file" }, this.nameOf(hit.asset)));
+      if (fileTime) line.append(h("span", { class: "fq-ftime" }, fileTime));
+    } else {
+      const tip = t("footageUi.fileTime", { time: fileTime || this.nameOf(hit.asset) });
+      line.append(h("b", { class: "fq-time file", "data-tip": tip, "aria-label": tip }, fileTime || "·"), h("span", { class: "fq-file" }, this.nameOf(hit.asset)));
+    }
+    el.append(hitThumb(hit.asset, hit.peak, kind), h("span", { class: "fq-what" }, line, hit.text ? h("span", { class: "fq-text" }, hit.text) : null), howIcon(hit));
+    if (hit.weak) {
+      el.dataset.tip = t("footageUi.weak");
+      el.dataset.weak = "1";
+    }
+    el.addEventListener("click", () => this.go(row));
+    el.addEventListener("pointermove", () => this.setActive(this.rows.indexOf(row), false));
+    return row;
+  }
+
+  private render(q: string, res: FootageSearchResponse, quiet: boolean): void {
+    const was = quiet && this.answered === q ? this.rows[this.active]?.hit : undefined;
+    this.answered = q;
+    this.drop.dataset.q = q;
+    this.drop.dataset.scope = this.scope;
+    const rows = res.hits.map((hit) => this.row(hit));
+    const inEdit = rows.filter((r) => r.place);
+    const outside = rows.filter((r) => !r.place);
+    // In the edit first; the headings only when there are both kinds.
+    this.rows = [...inEdit, ...outside];
+    const both = inEdit.length > 0 && outside.length > 0;
+    const group = (ico: string, text: string, key: string) => h("div", { class: "fq-group", "data-group": key }, inlineIcon(ico, 12), text);
+    this.list.replaceChildren(
+      ...(this.rows.length
+        ? [...(both ? [group("layers", t("footageUi.groupTimeline"), "timeline")] : []), ...inEdit.map((r) => r.el), ...(both ? [group("folder", t("footageUi.groupMedia"), "media")] : []), ...outside.map((r) => r.el)]
+        : [h("div", { class: "fq-empty" }, t("footageUi.none"))]),
+    );
+    this.foot.replaceChildren(...[lookedLine(res)].filter((x): x is HTMLElement => !!x));
+    this.offer.show(res.model);
+    const same = was ? this.rows.findIndex((r) => r.hit.asset === was.asset && r.hit.peak === was.peak && r.hit.source === was.source) : -1;
+    this.active = -1;
+    this.setActive(same >= 0 ? same : this.rows.length ? 0 : -1, !quiet);
+    this.showDrop();
+    if (this.goWhenReady) {
+      this.goWhenReady = false;
+      if (this.rows[0]) this.go(this.rows[0]);
+    }
+  }
+
+  private setActive(i: number, scroll = true): void {
+    if (i === this.active) return;
+    this.rows[this.active]?.el.classList.remove("on");
+    this.rows[this.active]?.el.removeAttribute("aria-selected");
+    this.active = i;
+    const el = this.rows[i]?.el;
+    if (!el) return;
+    el.classList.add("on");
+    el.setAttribute("aria-selected", "true");
+    if (scroll) el.scrollIntoView({ block: "nearest" });
+  }
+
+  private showDrop(): void {
+    if (this.box.hidden || !this.answered || this.answered !== this.input.value.trim()) return;
+    if (!this.drop.isConnected) document.body.appendChild(this.drop);
+    this.drop.hidden = false;
+    this.place();
+  }
+
+  /** Under the field, as tall as the window allows; over it when the timeline is too short. */
+  private place(): void {
+    if (this.drop.hidden || this.box.hidden) return;
+    const r = this.box.getBoundingClientRect();
+    const width = Math.min(Math.max(r.width, 440), innerWidth - 16);
+    const below = innerHeight - r.bottom - 12;
+    const above = r.top - 12;
+    const up = below < 200 && above > below;
+    Object.assign(this.drop.style, {
+      left: `${Math.max(8, Math.min(r.left, innerWidth - width - 8))}px`,
+      width: `${width}px`,
+      top: up ? "" : `${r.bottom + 4}px`,
+      bottom: up ? `${innerHeight - r.top + 4}px` : "",
+      maxHeight: `${Math.max(120, Math.min(460, up ? above : below))}px`,
+    });
+  }
+
+  // ---------------------------------------------------------------- going to a hit
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      this.close();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (this.drop.hidden) return this.showDrop();
+      const n = this.rows.length;
+      if (n) this.setActive((this.active + (e.key === "ArrowDown" ? 1 : -1) + n) % n);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const q = this.input.value.trim();
+      if (!q) return;
+      if (this.busy || this.answered !== q) {
+        // The answer is on its way (or the pause before asking is not over): ask now, go when it comes.
+        this.goWhenReady = true;
+        if (!this.busy) this.run();
+        return;
+      }
+      const row = this.rows[this.active] ?? this.rows[0];
+      if (row) this.go(row);
+    }
+  }
+
+  private go(row: Row): void {
+    if (row.place) return this.goTo(row, row.place);
+    this.setActive(this.rows.indexOf(row));
+    // Not in the edit: the file opens at that moment, with the hit's range ready to add.
+    this.env.openMedia(row.hit.asset, { time: row.hit.peak, range: [row.hit.start, row.hit.end], query: this.answered });
+  }
+
+  private goTo(row: Row, place: { clip: string; time: number }): void {
+    this.setActive(this.rows.indexOf(row));
+    for (const r of this.rows) r.el.classList.toggle("went", r === row);
+    this.env.seek(place.time);
+    if (this.env.store.project.clips.some((c) => c.id === place.clip)) this.env.store.select({ kind: "clip", id: place.clip });
+    this.input.focus();
+  }
+}

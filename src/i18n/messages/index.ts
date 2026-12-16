@@ -80,6 +80,7 @@ import assistToolsMsgs from "./assistTools.js";
 import autoEditMsgs from "./autoEdit.js";
 import footageMsgs from "./footage.js";
 import animGuideMsgs from "./animGuide.js";
+import footageUiMsgs from "./footageUi.js";
 
 export const MESSAGES = {
   ...commonMsgs,
@@ -163,6 +164,7 @@ export const MESSAGES = {
   ...autoEditMsgs,
   ...footageMsgs,
   ...animGuideMsgs,
+  ...footageUiMsgs,
 };
 
 export type MessageKey = keyof typeof MESSAGES;

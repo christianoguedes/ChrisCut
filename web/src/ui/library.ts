@@ -26,7 +26,7 @@ import { desktop } from "../desktop.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
-import { openMenu } from "./menu.js";
+import { openMenu, type MenuItem } from "./menu.js";
 import { syncVisualLogSlots, visualLogMenu, visualLogSlot } from "./visual-log.js";
 
 export interface LibraryEnv {
@@ -34,6 +34,8 @@ export interface LibraryEnv {
   message(text: string, kind?: "error" | "warn" | "info"): void;
   /** Opens the transcription screen of an asset (starting the transcription when there is none). */
   transcribe(assetId: string): void;
+  /** Opens the media window of a file: search in it, take a part of it into the edit (web/src/ui/media-window.ts). */
+  openMedia?(assetId: string): void;
 }
 
 const ICON = { video: "video", image: "image", audio: "audio" } as const;
@@ -236,7 +238,13 @@ export class Library {
     if (visual)
       item.addEventListener("contextmenu", (e) => {
         e.preventDefault();
-        openMenu(e.clientX, e.clientY, visualLogMenu(a.id, a.name ?? a.id, this.store.snapshot.visualLog?.[a.id], this.env));
+        const search: MenuItem[] = this.env.openMedia ? [{ label: t("footageUi.mediaMenu"), icon: "search", run: () => this.env.openMedia!(a.id) }, "-"] : [];
+        openMenu(e.clientX, e.clientY, [...search, ...visualLogMenu(a.id, a.name ?? a.id, this.store.snapshot.visualLog?.[a.id], this.env)]);
+      });
+    // A double click opens the file in the media window (not on its buttons).
+    if (m && kind !== "animation" && this.env.openMedia)
+      item.addEventListener("dblclick", (e) => {
+        if (!(e.target as HTMLElement).closest("button")) this.env.openMedia!(a.id);
       });
     return item;
   }

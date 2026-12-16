@@ -1,0 +1,121 @@
+/* ---------- Footage search: the timeline's field and its results (web/src/ui/footage-search.ts) ---------- */
+.fq { display: inline-flex; align-items: center; }
+.fq [hidden], .fq-drop [hidden], .fq-drop[hidden], dialog.mw-dlg [hidden], .bgw[hidden], .bgw [hidden] { display: none !important; }
+.fq-box {
+  display: flex; align-items: center; gap: 2px; width: 340px; max-width: 38vw; height: 28px; padding: 0 2px 0 8px;
+  background: var(--bg); border: 1px solid var(--accent-line); border-radius: 7px;
+}
+.fq-box:focus-within { border-color: var(--accent); }
+.fq-lens { flex: none; margin: 0 4px 0 0; color: var(--muted); }
+.fq-lens.working { color: var(--accent); }
+.fq-lens.working svg { animation: spin 1.2s linear infinite; }
+.fq-input {
+  flex: 1; min-width: 0; height: 24px; padding: 0 2px; background: none; border: 0; border-radius: 0; font-size: 12.5px;
+  user-select: text; -webkit-user-select: text;
+}
+.fq-input:focus { border: 0; }
+.fq-input::placeholder { color: #6b727c; }
+.fq-box .ib.sm { width: 22px; height: 22px; flex: none; }
+
+/* The results: under the field, over the timeline (below the tooltips and the menus). */
+.fq-drop {
+  position: fixed; z-index: 900; display: flex; flex-direction: column; overflow: hidden;
+  background: #16191d; border: 1px solid #333a44; border-radius: 9px; box-shadow: 0 14px 36px rgba(0, 0, 0, .55);
+}
+.fq-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
+.fq-group { display: flex; align-items: center; gap: 2px; padding: 6px 8px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.fq-group .ii { margin-right: 4px; }
+.fq-hit { display: flex; align-items: center; gap: 10px; padding: 4px 8px 4px 4px; border-radius: 6px; cursor: pointer; }
+.fq-hit.on { background: #ffffff12; }
+.fq-hit.went .fq-time { color: #e9a17a; }
+.fq-hit.weak > .fq-thumb, .fq-hit.weak > .fq-what, .fq-hit.weak > .fq-how { opacity: .5; }
+.fq-thumb { flex: none; width: 64px; height: 36px; display: grid; place-items: center; overflow: hidden; border-radius: 4px; background: #262b33; color: #7d8590; }
+.fq-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fq-thumb .ii { margin: 0; }
+.fq-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.fq-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; font-size: 12.5px; }
+.fq-time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fq-time.file { font-weight: 500; color: #b9c0ca; }
+.fq-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #b9c0ca; }
+.fq-ftime { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.fq-alt {
+  padding: 0 6px; height: 17px; border: 1px solid #333a44; border-radius: 9px; background: none; color: var(--muted);
+  font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.fq-alt:hover { color: var(--text); border-color: #4a525e; }
+.fq-text { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fq-how { flex: none; margin: 0; color: #7d8590; }
+.fq-empty { padding: 12px 10px; color: var(--muted); font-size: 12.5px; }
+.fq-empty.error { color: #ff9a92; white-space: pre-line; }
+.fq-foot { padding: 5px 12px 6px; border-top: 1px solid #262b33; color: #6f7680; font-size: 11px; cursor: default; }
+
+/* The model's offer: one quiet row between the list and the line under it. */
+.fq-offer { display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 12px; border-top: 1px solid #262b33; color: #b9c0ca; font-size: 12px; }
+.fq-offer-ico { flex: none; margin: 0 4px 0 0; color: #7d8590; cursor: help; }
+.fq-offer-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.fq-offer-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fq-offer-bar { height: 3px; }
+.fq-offer-warn { flex: none; margin: 0 2px; color: #e0b060; }
+.fq-offer .ib.sm { flex: none; }
+
+/* ---------- The media window (web/src/ui/media-window.ts) ---------- */
+dialog.mw-dlg {
+  background: var(--panel); color: var(--text); border: 1px solid #333a44; border-radius: 12px;
+  width: min(980px, 95vw); height: min(560px, 90vh); padding: 0; box-shadow: 0 30px 80px rgba(0, 0, 0, .8); overflow: hidden;
+}
+dialog.mw-dlg[open] { display: flex; flex-direction: column; }
+dialog.mw-dlg::backdrop { background: rgba(6, 7, 9, .72); }
+dialog.mw-dlg:focus { outline: none; }
+dialog.mw-dlg > header { height: 46px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); }
+dialog.mw-dlg > header .spacer { flex: 1; }
+dialog.mw-dlg h2 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mw-head-ico { display: inline-flex; color: var(--accent); }
+.mw-head-ico .ii { margin: 0; }
+.mw-sub { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+dialog.mw-dlg > .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
+.mw-player { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }
+.mw-stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: #0b0c0e; border-radius: 8px; overflow: hidden; }
+.mw-video, .mw-image { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; display: block; }
+.mw-video { cursor: pointer; }
+.mw-audio { position: absolute; inset: 0; display: grid; place-items: center; color: #4a525e; pointer-events: none; }
+.mw-scrub { position: relative; flex: none; height: 16px; cursor: pointer; touch-action: none; outline: none; }
+.mw-scrub::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 4px; border-radius: 2px; background: var(--panel-3); }
+.mw-scrub:focus-visible::before { background: #3a414b; }
+.mw-range { position: absolute; top: 4px; height: 8px; border-radius: 2px; background: rgba(200, 98, 46, .45); border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); pointer-events: none; }
+.mw-ticks i { position: absolute; top: 2px; width: 2px; height: 12px; margin-left: -1px; border-radius: 1px; background: #6cc28a; pointer-events: none; }
+.mw-ticks i.weak { opacity: .4; }
+.mw-head { position: absolute; top: 0; width: 2px; height: 16px; margin-left: -1px; background: var(--text); border-radius: 1px; pointer-events: none; }
+.mw-bar { flex: none; display: flex; align-items: center; gap: 4px; min-height: 30px; }
+.mw-bar .spacer { flex: 1; }
+.mw-play { width: 34px; height: 28px; border-radius: 8px; color: var(--text); }
+.mw-time { margin-left: 6px; color: #b9c0ca; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mw-range-label { padding: 0 2px; color: #e9a17a; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
+.mw-add { margin-left: 8px; display: inline-flex; align-items: center; height: 28px; white-space: nowrap; }
+.mw-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); }
+.mw-search { width: auto; max-width: none; margin: 12px 12px 6px; flex: none; }
+.mw-results { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; }
+.mw-hits { display: flex; flex-direction: column; gap: 1px; }
+.mw-scenes { display: flex; flex-direction: column; }
+.mw-scene { display: flex; gap: 8px; padding: 5px 8px; background: none; border: 0; border-radius: 6px; text-align: left; font-size: 12.5px; line-height: 1.35; color: var(--text); cursor: pointer; }
+.mw-scene:hover, .mw-scene:focus-visible { background: #ffffff0f; outline: none; }
+.mw-scene-time { flex: 0 0 34px; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.mw-scene-text { flex: 1; min-width: 0; }
+.mw-empty { margin: 10px 8px; }
+
+/* ---------- The background activity mark of the top bar (web/src/ui/background-mark.ts) ---------- */
+.bgw {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 6px; background: none; border: 1px solid transparent; border-radius: 6px;
+  color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap;
+}
+.bgw:hover { border-color: #2b3038; color: var(--text); }
+.bgw:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+.bgw-ico { display: inline-grid; place-items: center; }
+.bgw-ico svg { display: block; }
+.bgw[data-state="working"] .bgw-ico { color: #6cc28a; }
+.bgw[data-state="working"] .bgw-ico svg { animation: spin 1.6s linear infinite; }
+.bgw[data-state="held"] .bgw-ico { color: #d9b44a; }
+
+/* ---------- Settings › Local models: the footage search model (web/src/ui/footage-model-panel.ts) ---------- */
+.rfm-panel .ftm-auto > span:first-child { white-space: normal; }
+.ftm-state { display: inline-flex; align-items: center; }
+.ftm-none { color: var(--muted); font-size: 11.5px; }

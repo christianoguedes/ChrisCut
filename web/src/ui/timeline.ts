@@ -57,6 +57,8 @@ export interface TimelineEnv {
   reframe?(clipId: string): void;
   /** The green "Auto edit" button: opens the assistant with the auto edit card. */
   autoEdit?(): void;
+  /** The footage search's button and field (web/src/ui/footage-search.ts), shown among the tools. */
+  search?: HTMLElement;
 }
 
 export type Tool = "select" | "razor";
@@ -560,6 +562,7 @@ export class TimelineView {
           this.env.editSubtitle(index);
         }
       }, "add-sub"),
+      ...(this.env.search ? [sep(), this.env.search] : []),
       ...(this.env.autoEdit ? [sep(), this.autoEditButton()] : []),
       div("tb-spacer"),
       btn("laneHeight", t("shortcuts.trackHeight"), () => this.cycleLaneHeight(), "flat lane-h", t("timeline.keyAltWheel")),
