@@ -172,3 +172,27 @@ Study of the day-to-day experience (Dec 2026). No code yet; this section is the 
 5. One activity mark for all background work; the person can pause it.
 6. Nothing leaves the computer without a one-time, named consent.
 7. A file is analyzed once, whatever project it is in and wherever it moves.
+
+### 7.7 Decisions (with the user, Dec 2026)
+
+1. **Drag references the file in place** in the desktop app (no copy to `media/`); copying into the project stays as a choice. A file on a drive that went away shows as missing, as "＋" imports already do.
+2. **The index lives in the project** (`.chris-cache`), not in a shared folder. It travels with the project folder; the same file in two projects is indexed in each. Identity inside the project should still survive a rename or move (content fingerprint), and Settings should show the cache size and clean it.
+3. **Model download is offered in the onboarding** (`web/onboarding.html`) **and at the first search**, never at import. Non-blocking, resumable, removable.
+4. **The visual log works with every assistant** (Claude, Codex, Gemini, OpenCode). Instead of a consent dialog, **the chat's start screen carries a notice** that the project's data, images included, travels to the AI chosen there (it names the assistant). This is already true today for screenshots. Open point: the automatic visual log (default "media in the timeline") should only start after the person has seen that notice, i.e. has used the chat with that assistant once.
+
+## 8. Is the feature good, and what is still unexplored
+
+**Where the value is, in order:**
+
+1. **Visual log + assistant + auto edit.** The assistant acting on what is in the footage is what other editors do not have. It needs **no local model**: the log is made from contact sheets by the assistant's vision. It can ship before the index.
+2. **Search.** Expected (Premiere, Resolve and Final Cut have it), and its value grows with the amount of footage: little for a three-clip project, a lot for a shoot or an archive. Needs the 751 MB model.
+3. **Moment dots.** The smallest gain and the easiest to turn into noise. Last, and judged with real projects.
+
+**Ideas not in the plan yet:**
+
+- **Cover a sentence (Text screen).** Select a sentence → the footage that matches what is said, ranked (the sentence goes through the same text tower; no language model). Turns b-roll into two clicks, in the screen where spoken videos are already cut.
+- **One analysis pass, several uses.** The frames decoded for the index can also feed: take quality (shaky, out of focus, dark, eyes closed) for "only the best takes"; near-duplicate takes grouped; where people are in the frame, for auto reframe and for cutout/lower-third placement.
+- **Cut on the beat.** For footage without speech (the skate video): beat detection on the music + moments ranked by the index → a montage that changes shot on the beat. Auto edit today leans on speech.
+- **Accessibility and publishing from the visual log.** Audio description script (and its narration, with the planned narrator), alt text for the post, chapters, description, cover frame suggestions.
+- **Reference video.** "Edit like this one": the visual log of a reference gives pace, shot length, structure and caption style for auto edit to follow.
+- **Music by mood.** The log's mood words drive `search_music`, instead of the person describing the track.
