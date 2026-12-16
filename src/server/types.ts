@@ -330,9 +330,20 @@ export interface MemoryView {
   projectFile: string;
 }
 
+/** The background lane (server/background-lane.ts): what runs, what waits and why it holds. */
+export interface BackgroundState {
+  /** Why it holds now: the person paused it, the computer is on battery, or the person's own jobs run. Null: free. */
+  hold: "user" | "battery" | "busy" | null;
+  paused: boolean;
+  running: { key: string; kind: string; label: string; progress: number } | null;
+  queued: number;
+}
+
 export type ServerEvent =
   | { type: "project"; reason: string; snapshot: ProjectSnapshot }
   | { type: "job"; job: JobSummary }
+  /** The background lane changed (work the app does on its own: the footage index, the automatic visual log). */
+  | { type: "background"; state: BackgroundState }
   | { type: "chat"; event: ChatEvent }
   | { type: "recursos" }
   | { type: "agent"; status: AgentStatus }

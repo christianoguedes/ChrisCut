@@ -61,7 +61,8 @@
  *   GET  /api/sequence/:assetId · POST /api/sequence/:assetId/op {hash, op} · PUT /api/sequence/:assetId {hash, text}
  *                                         HyperFrames composition as a sequence: read the model, edit the HTML (see sequence.ts)
  *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
- *   WS   /api/events                      {type: "project"|"job"|"transcript"|"text-ai", ...}
+ *   WS   /api/events                      {type: "project"|"job"|"transcript"|"text-ai"|"background", ...}
+ *   GET  /api/background · POST {paused?, onBattery?}   the background lane (background-lane.ts)
  */
 import { localizedPath } from "./localized-paths.js";
 import { customCaptionFile, CustomCaptionError, readCustomCaption, writeCustomCaption } from "../core/caption-custom-file.js";
@@ -105,6 +106,8 @@ import { netFetch } from "./net.js";
 import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
 import { registerTextAiRoutes } from "./text-ai.js";
+import { BackgroundLane } from "./background-lane.js";
+import type { ChatExtension } from "./chat-extensions.js";
 import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
@@ -282,6 +285,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(data);
   };
   jobs.on("job", (job: Job) => broadcast({ type: "job", job }));
+
+  // The background lane (background-lane.ts): work the app does on its own (the footage
+  // index, the automatic visual log) gives way to the person's jobs, to battery and to a pause.
+  let onBattery = false;
+  const lane = new BackgroundLane({
+    busy: () => jobs.list().some((j) => !j.quiet && (j.status === "running" || j.status === "queued")),
+    onBattery: () => onBattery,
+    allowBattery: () => settings.value.backgroundOnBattery,
+    changed: () => broadcast({ type: "background", state: lane.state() }),
+  });
+  /** Tools the other features give the assistant (chat-extensions.ts); each feature pushes its own. */
+  const chatExtensions: ChatExtension[] = [];
 
   /** Why an asset could not be read (a Remotion animation without Remotion installed, a code error…). */
   let mediaErrors = new Map<string, string>();
@@ -1205,6 +1220,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.get("/api/jobs", (_req, res) => {
     res.json(jobs.list());
   });
+
+  // The background lane: its state, the person's pause, and the desktop app's power source.
+  app.get("/api/background", (_req, res) => {
+    res.json(lane.state());
+  });
+  app.post("/api/background", (req, res) => {
+    const b = (req.body ?? {}) as { paused?: unknown; onBattery?: unknown };
+    if (typeof b.paused === "boolean") lane.setPaused(b.paused);
+    if (typeof b.onBattery === "boolean" && b.onBattery !== onBattery) {
+      onBattery = b.onBattery;
+      broadcast({ type: "background", state: lane.state() });
+    }
+    res.json(lane.state());
+  });
   app.get("/api/jobs/:id", (req, res) => {
     const job = jobs.get(req.params.id);
     if (!job) res.status(404).json({ error: "unknown job" });
@@ -1560,6 +1589,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return { global: await readMemory(f.global), project: await readMemory(f.project) };
       },
       extraDirs: () => [recursos.dir, os.tmpdir()],
+      extensions: () => chatExtensions,
       frame: async (t) => {
         const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}-${randomUUID().slice(0, 8)}.png`);
         const fps = lp.project.format.fps;
