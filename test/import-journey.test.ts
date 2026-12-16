@@ -19,7 +19,7 @@ import type { MediaInfo } from "../src/core/probe.js";
 import { watchPower, type PowerSource } from "../src/electron/power.js";
 import { ProjectSchema } from "../src/schema/project.js";
 import { JobQueue } from "../src/server/jobs.js";
-import { proxyOrder } from "../src/server/proxy-order.js";
+import { LARGE_IMPORT, proxyOrder, proxyPlan } from "../src/server/proxy-order.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import type { BackgroundState, ProjectSnapshot, SettingsView } from "../src/server/types.js";
@@ -185,6 +185,18 @@ describe("proxies of a large import", () => {
       // "gone" is missing: no media, no proxy.
     ]);
     expect(proxyOrder(project, media).map((m) => m.path)).toEqual(["first.mp4", "late.mp4", "short.mp4", "mid.mp4", "long.mp4"]);
+
+    // Five videos waiting: a large import, made gently (about half the cores each, lower priority).
+    expect(LARGE_IMPORT).toBe(3);
+    const plan = proxyPlan(project, media, () => false);
+    expect(plan.order.map((m) => m.path)).toEqual(["first.mp4", "late.mp4", "short.mp4", "mid.mp4", "long.mp4"]);
+    expect(plan.gentle).toBe(true);
+    // A file or two at a time: at full speed, as before. Photos, sounds and animations wait for no proxy.
+    const done = new Set(["first.mp4", "late.mp4", "short.mp4"]);
+    expect(proxyPlan(project, media, (m) => done.has(m.path)).gentle).toBe(false);
+    media.set("gone", { ...info("gone.png", 0), kind: "image" } as MediaInfo);
+    expect(proxyPlan(project, media, (m) => done.has(m.path)).gentle).toBe(false);
+    expect(proxyPlan(project, media, (m) => m.path === "first.mp4").gentle).toBe(true);
   });
 
   it("wait for what the person asked for: a render or a transcription starts before the proxies still queued", async () => {

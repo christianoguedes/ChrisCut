@@ -109,7 +109,7 @@ import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transc
 import { registerTextAiRoutes } from "./text-ai.js";
 import { BackgroundLane } from "./background-lane.js";
 import { registerCacheRoutes } from "./cache-usage.js";
-import { proxyOrder } from "./proxy-order.js";
+import { proxyPlan } from "./proxy-order.js";
 import type { ChatExtension } from "./chat-extensions.js";
 import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
@@ -278,7 +278,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       broadcast({ type: "recursos" });
     }
     // New proxies use the new size; the preview keeps the old ones until they exist.
-    for (const info of proxyOrder(lp.project, media)) queueProxy(info);
+    queueProxies();
   });
 
   const app = express();
@@ -374,14 +374,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     media = next;
     mediaErrors = errors;
     codeErrors = code;
-    for (const info of proxyOrder(lp.project, media)) queueProxy(info);
+    queueProxies();
     await voices.sync().catch(() => {});
     await cutouts.sync().catch(() => {});
     await reframes.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
   }
 
-  function queueProxy(info: MediaInfo): void {
+  /** Queues the proxies that are missing, in a helpful order (proxy-order.ts); those of a large import leave room for the person's work. */
+  function queueProxies(): void {
+    const { order, gentle } = proxyPlan(lp.project, media, (m) => hasProxy(lp.dir, m));
+    for (const info of order) queueProxy(info, gentle);
+  }
+
+  function queueProxy(info: MediaInfo, gentle = false): void {
     // Animations are rendered by the idle worker (idleTick), never right away.
     if (info.hyperframes) return void watchAnimations();
     const key = info.path;
@@ -389,7 +395,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const dir = lp.dir;
     const label = path.basename(info.path);
     const job = jobs.add("proxy", label, ({ progress, signal }) =>
-      ensureProxy(dir, info, (f) => progress(f), signal)
+      ensureProxy(dir, info, (f) => progress(f), signal, gentle ? { performance: "balanced" } : {})
         .finally(() => {
           proxyJobs.delete(key);
           broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
