@@ -80,7 +80,7 @@ const timeline = new TimelineView($("timeline"), store, {
   openSequence: (clipId) => void openSequence(clipId),
   message: (text) => showMessage(text, "info"),
   reframe: (clipId) => reframeDialog(clipId),
-  autoEdit: () => openAutoEdit(),
+  autoEdit: () => void openAutoEdit(),
   search: footageSearch.el,
 });
 // ---------- the preview's own project (Text mode, S3: TextCtx.previewProject, 9.3 X10) ----------
@@ -262,11 +262,14 @@ chat.onBusy = (busy) => autoEdit.setBusy(busy);
 // One thing at a time in the conversation's place: the auto edit card or the animation guide.
 chat.onGuideOpen = () => autoEdit.dismiss();
 chat.onState = () => autoEdit.conversationChanged();
-function openAutoEdit(): void {
+async function openAutoEdit(): Promise<void> {
   // The edit is of the whole timeline: its card lives in the Timeline mode's chat, over the conversation.
   if (textMode.isOpen) textMode.close();
   focusChat();
   chat.showConversation();
+  // Each auto edit is a conversation of its own, like an animation (the current one stays in the history);
+  // the wand pressed again while choosing the options keeps the one it opened.
+  if (!autoEdit.isOpen && !(await chat.newConversation())) return;
   autoEdit.open();
 }
 

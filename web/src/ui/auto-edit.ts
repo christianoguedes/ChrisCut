@@ -11,9 +11,16 @@
  *     `<auto-edit>` block for the model and saves the checkpoint.
  *   - run: the steps the assistant reports (`auto_edit_progress`), each with
  *     its state mark and progress; the normal conversation goes on below.
- *   - done: the report, refinement chips (each sends a follow-up message) and
- *     "Undo auto edit" (the server restores the checkpoint; the project comes
- *     back through the usual project event, so Ctrl+Z still works).
+ *   - done: one compact line (the state, the run's title, "Undo auto edit" as
+ *     an icon and an arrow that opens the rest): the steps, the report,
+ *     refinement chips (each sends a follow-up message) and "Undo auto edit"
+ *     (the server restores the checkpoint; the project comes back through the
+ *     usual project event, so Ctrl+Z still works).
+ *
+ * Each auto edit is a conversation of its own, like an animation: the
+ * timeline's button starts a new one (the current one stays in the history).
+ * The run's card shows in the conversation that holds an auto edit request
+ * (or while one starts or runs), not over the others.
  *
  * The chip choices are remembered per project in `localStorage`
  * (`chrisCut.autoEdit`, by project file). The run comes from
@@ -96,6 +103,8 @@ export class AutoEditCard {
   private busyNow = false;
   /** A request was sent and its run has not arrived yet (the card says it is starting, not the last run). */
   private pending = false;
+  /** A finished run's card shows its details (steps, report, follow-ups), not only its line. */
+  private expanded = false;
 
   // The setup face is built once: its parts are updated in place (the request box keeps its text and focus),
   // and it is kept while closed (what was typed is there the next time).
@@ -163,7 +172,7 @@ export class AutoEditCard {
     // The turn ended and no run ever came (the request failed before its checkpoint): no card left saying "starting".
     if (!busy && this.pending) {
       this.pending = false;
-      if (this.mode === "run") return this.show(this.run && !this.isHidden(this.run.id) ? "run" : "hidden");
+      if (this.mode === "run") return this.show(this.runFace());
     }
     if (this.mode === "setup") this.renderMedia();
     else if (this.mode === "run") this.renderRun();
@@ -171,7 +180,15 @@ export class AutoEditCard {
 
   /** The conversation changed (another one opened, a new one started): the follow-up chips follow it. */
   conversationChanged(): void {
-    if (this.mode === "run") this.renderRun();
+    if (this.mode !== "setup") this.show(this.runFace());
+  }
+
+  /** The face out of the setup: the run, where it belongs (its conversation, or while it starts or runs). */
+  private runFace(): "run" | "hidden" {
+    if (this.pending) return "run";
+    const run = this.run;
+    if (!run || this.isHidden(run.id)) return "hidden";
+    return run.state === "running" || this.env.inConversation() ? "run" : "hidden";
   }
 
   /** Runs whose card the person closed (the last few, of any project). */
@@ -195,11 +212,14 @@ export class AutoEditCard {
   onRun(run: AutoEditRun | null): void {
     const fresh = !!run && run.id !== this.run?.id;
     this.run = run;
-    if (fresh) this.pending = false;
+    if (fresh) {
+      this.pending = false;
+      this.expanded = false;
+    }
     if (fresh && run!.state === "running") this.setHidden(run!.id, false);
     // While the person is choosing options, a finished run stays out of the way; a new one takes the card.
     if (this.mode === "setup" && !(fresh && run!.state === "running")) return;
-    this.show(run && !this.isHidden(run.id) ? "run" : "hidden");
+    this.show(fresh && run!.state === "running" ? "run" : this.runFace());
   }
 
   /** The timeline's button: the setup face, with the choices this project had last time. */
@@ -220,7 +240,7 @@ export class AutoEditCard {
   }
 
   private close(): void {
-    this.show(this.run && !this.isHidden(this.run.id) ? "run" : "hidden");
+    this.show(this.runFace());
   }
 
   private show(mode: "hidden" | "setup" | "run"): void {
@@ -406,16 +426,25 @@ export class AutoEditCard {
     this.root.dataset.state = state;
     const busy = this.busyNow || this.env.busy();
     const title = state === "undone" ? t("autoEdit.undone") : state === "running" ? t("autoEdit.running") : state === "done" ? t("autoEdit.done") : t("autoEdit.stopped");
+    // A finished run is one line; its arrow opens the details.
+    const compact = state !== "running";
+    const open = !compact || this.expanded;
+    this.root.classList.toggle("compact", compact && !open);
+    const undoBtn = () => iconButton("undo", t("autoEdit.undo"), () => void this.undo(), { cls: "sm flat", data: { act: "undo" }, disabled: busy });
     const head = h(
       "div",
       { class: "ae-head" },
       h("span", { class: "ae-title" }, inlineIcon(state === "done" ? "check" : state === "undone" ? "undo" : "wand", 15), title),
-      run.title && state !== "undone" ? h("span", { class: "ae-run-title" }, run.title) : null,
+      run.title && state !== "undone" ? h("span", { class: "ae-run-title", "data-tip": run.title }, run.title) : null,
       h("span", { class: "spacer" }),
+      compact && !open && state !== "undone" ? undoBtn() : null,
+      compact && state !== "undone"
+        ? iconButton(open ? "up" : "down", open ? t("autoEdit.detailsHide") : t("autoEdit.details"), () => ((this.expanded = !open), this.renderRun()), { cls: "sm flat", data: { act: "expand" } })
+        : null,
       iconButton("close", t("autoEdit.hide"), () => this.hide(), { cls: "sm flat", data: { act: "hide" } }),
     );
     const parts: (HTMLElement | null)[] = [head];
-    if (state !== "undone") {
+    if (state !== "undone" && open) {
       parts.push(run.steps.length ? h("ol", { class: "ae-steps" }, ...run.steps.map((s) => this.stepEl(s))) : state === "running" ? h("div", { class: "ae-state" }, t("autoEdit.starting")) : null);
       if (run.report) {
         const report = h("div", { class: "ae-report" });

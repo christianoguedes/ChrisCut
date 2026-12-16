@@ -230,15 +230,24 @@ export class ChatPanel {
    */
   async newAnimation(): Promise<void> {
     this.focus();
-    if (!this.state?.busy && this.state?.items.length) {
-      try {
-        await this.reset();
-      } catch (e) {
-        return this.env.message(t("chat.error", { message: (e as Error).message }), "error");
-      }
-    }
+    if (!(await this.newConversation())) return;
     this.guide.reset();
     this.setGuideOpen(true);
+  }
+
+  /**
+   * A new conversation for a job of its own (an animation, an auto edit): the current one stays in
+   * the history. While a turn runs the conversation is left alone. False when it could not start.
+   */
+  async newConversation(): Promise<boolean> {
+    if (this.state?.busy || !this.state?.items.length) return true;
+    try {
+      await this.reset();
+      return true;
+    } catch (e) {
+      this.env.message(t("chat.error", { message: (e as Error).message }), "error");
+      return false;
+    }
   }
 
   /** Called when the animation guide opens (another card over the conversation gives way to it). */
