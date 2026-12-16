@@ -62,8 +62,11 @@ export class BackgroundMark {
   private render(): void {
     const s = this.state;
     const run = s?.running ?? null;
-    // Files that wait for their index are not in the lane yet (it holds one at a time).
-    const waiting = s ? s.queued + Object.values(this.files).filter((f) => f.state === "queued").length : 0;
+    // Files that wait for their index are not in the lane yet (it holds one at a time); the one the lane
+    // has taken but not started still counts as waiting there, and is not counted twice.
+    const files = Object.values(this.files);
+    const taken = run?.kind === "footage" && !files.some((f) => f.state === "running") ? 1 : 0;
+    const waiting = s ? s.queued + Math.max(0, files.filter((f) => f.state === "queued").length - taken) : 0;
     const on = !!s && (!!run || waiting > 0 || !!s.hold);
     this.el.hidden = !on;
     if (!s || !on) {

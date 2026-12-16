@@ -351,6 +351,7 @@ export class FootageSearch {
         this.goWhenReady = false;
         this.rows = [];
         this.answered = q;
+        this.drop.dataset.q = q;
         this.list.replaceChildren(h("div", { class: "fq-empty error", role: "alert" }, e.message));
         this.foot.replaceChildren();
         this.showDrop();
@@ -399,6 +400,8 @@ export class FootageSearch {
   private render(q: string, res: FootageSearchResponse, quiet: boolean): void {
     const was = quiet && this.answered === q ? this.rows[this.active]?.hit : undefined;
     this.answered = q;
+    this.drop.dataset.q = q;
+    this.drop.dataset.scope = this.scope;
     const rows = res.hits.map((hit) => this.row(hit));
     const inEdit = rows.filter((r) => r.place);
     const outside = rows.filter((r) => !r.place);

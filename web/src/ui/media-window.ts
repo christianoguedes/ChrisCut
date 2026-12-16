@@ -242,6 +242,7 @@ export function openMediaWindow(env: MediaWindowEnv, assetId: string, at: MediaW
   }
   function render(q: string, res: FootageSearchResponse): void {
     answered = q;
+    hitsEl.dataset.q = q;
     rows = res.hits.map((hit, i) => {
       const el = h(
         "div",
