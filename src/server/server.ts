@@ -1673,8 +1673,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (wasBusy && !busy) {
       void checkHyperframes().catch(() => {});
       broadcast({ type: "memory" });
-      // An auto edit whose turn ended without a report was stopped.
-      void autoEdit.turnEnded().catch(() => {});
+      // An auto edit whose turn ended without a report was stopped (unless the next turn already runs).
+      void chat.state().then((s) => (s.busy ? undefined : autoEdit.turnEnded())).catch(() => {});
     }
     wasBusy = busy;
   };

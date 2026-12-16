@@ -167,7 +167,7 @@ export function likelyMusic(p: Project, assetId: string): boolean {
   return clips.length > 0 && clips.every((c) => !!c.audio?.duck);
 }
 
-/** The timeline's clips in order (by start, then top track first), with what is known about each file. */
+/** The timeline's clips in order (by start, then by track as listed in the project), with what is known about each file. */
 export function autoEditContext(p: Project, sources: Sources, known: AutoEditKnown, frame: { width: number; height: number }): AutoEditContext {
   const src = (id: string) => (sources instanceof Map ? sources.get(id) : sources[id]);
   const transcribed = new Set(known.transcribed);
@@ -206,7 +206,7 @@ export function autoEditContext(p: Project, sources: Sources, known: AutoEditKno
       ...(s || isAnimationAsset(a) ? {} : { missing: true }),
     });
   }
-  clips.sort((x, y) => x.start - y.start || (trackAt.get(y.track) ?? 0) - (trackAt.get(x.track) ?? 0));
+  clips.sort((x, y) => x.start - y.start || (trackAt.get(x.track) ?? 0) - (trackAt.get(y.track) ?? 0));
   const used = new Set(clips.map((c) => c.asset));
   return {
     clips,

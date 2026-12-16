@@ -14,6 +14,7 @@
  *   "apague"      asks permission to delete a file (kind delete), then says what the answer was
  *   "demore"      streams slowly until cancelled (session/cancel)
  *   "skills"      lists the Agent Skills over MCP (list_skills) and reads chriscut-remotion and one official file (read_skill)
+ *   "autoedit"    an auto edit over MCP: begin_auto_edit, a rename with patch_project, auto_edit_progress with a report
  *   anything else: thought + "Olá do agente falso" + the model in use
  */
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
@@ -127,6 +128,14 @@ async function handle(m) {
         const ref = (await mcp(s, "tools/call", { name: "read_skill", arguments: { name: "remotion-best-practices", file: "./remotion-markup/REFERENCE.md" } })).content[0].text;
         const out = [listed.skills.map((k) => `${k.source}:${k.name}`).join(","), ours.match(/^# .*/m)?.[0] ?? "-", ref.split("\n")[1]];
         update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: out.join(" | ") } });
+        return ok({ stopReason: "end_turn" });
+      }
+      if (/autoedit/.test(text)) {
+        await mcp(s, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake", version: "1" } });
+        const begun = JSON.parse((await mcp(s, "tools/call", { name: "begin_auto_edit", arguments: { title: "Pelo ACP" } })).content[0].text);
+        await mcp(s, "tools/call", { name: "patch_project", arguments: { ops: [{ op: "replace", path: "/name", value: "Auto ACP" }] } });
+        const done = await mcp(s, "tools/call", { name: "auto_edit_progress", arguments: { steps: [{ id: "build", label: "Build", state: "done" }], report: "Feito pelo ACP." } });
+        update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Auto edit ${begun.id}: ${done.isError ? "erro" : JSON.parse(done.content[0].text).state}` } });
         return ok({ stopReason: "end_turn" });
       }
       if (/ferramenta/.test(text)) {
