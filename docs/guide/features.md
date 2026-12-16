@@ -36,7 +36,8 @@
 | Preview handles: move, resize and rotate the clip, with center guides | ✅ |
 | Inspector: position, scale, rotation, opacity, fit, volume, chroma key (presets, RGB, eyedropper, tolerance, softness) | ✅ |
 | Subtitles: edit the text by double-clicking the preview, drag the position, style, add/delete, import and export SRT | ✅ |
-| Media library: import files from the computer (without copying) or drag from the file manager (copied into `media/`) | ✅ |
+| Media library: import files from the computer or drag them from the file manager, used where they are without copying (a setting copies dragged files into `media/`; a browser always copies) | ✅ |
+| Project cache in Settings: its size by kind and a Clean button (transcripts, text to speech and the ElevenLabs voice isolator are only cleaned when chosen) | ✅ |
 | Undo/redo and autosave to the project file (`.chris`) | ✅ |
 | Keyframes for position, scale, rotation and opacity, with easing (linear, smooth, ease in, ease out, hold) | ✅ |
 | Premiere-style cross dissolve (at the cut, using the handles), fade in/out, duration adjustable by dragging | ✅ |
