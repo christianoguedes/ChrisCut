@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -28,6 +28,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   visualLog: { "en-US": ["visual-log"], "pt-BR": ["decupagem"], es: ["minutado"], "zh-CN": ["画面记录"] },
   /** Inside the cache folder: the checkpoint of the last auto edit ("Undo auto edit") and its run. */
   autoEdit: { "en-US": ["auto-edit"], "pt-BR": ["auto-edicao"], es: ["auto-edicion"], "zh-CN": ["自动剪辑"] },
+  /** Inside the cache folder: the footage search's index of each media file (src/server/footage-index.ts). */
+  footageIndex: { "en-US": ["footage-index"], "pt-BR": ["indice-de-imagens"], es: ["indice-de-imagenes"], "zh-CN": ["画面索引"] },
 };
 
 /** The name a new folder (or file) of this kind gets, in the app's language (or the one given). */

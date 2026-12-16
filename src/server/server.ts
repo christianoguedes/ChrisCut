@@ -138,6 +138,8 @@ import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
+import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
+import { Footage, footageChatExtension, registerFootageRoutes, type FootageHost } from "./footage.js";
 import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
@@ -197,6 +199,12 @@ export interface ServerOptions {
   reframeModel?: Partial<ReframeModelOptions>;
   /** Auto reframe: a fake detector instead of YOLOX (tests; the model file must still be there). */
   reframeDetector?: (modelPath: string) => ReframeDetector;
+  /** Footage search model: overrides for tests (fake model server, small fake files; never the real ones). */
+  footageModel?: Partial<FootageModelOptions>;
+  /** Footage search: a fake embedder instead of SigLIP 2 (tests; the model's files must still be there). */
+  footageEmbedder?: FootageHost["embedder"];
+  /** Footage search: smaller batches, a partial index sooner, a shorter idle time (tests). */
+  footageTuning?: FootageHost["tuning"];
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -318,6 +326,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   /** Tools the other features give the assistant (chat-extensions.ts); each feature pushes its own. */
   const chatExtensions: ChatExtension[] = [];
+  /** The footage index and search (footage.ts), created further down, once the model and the transcripts exist. */
+  let footage: Footage | undefined;
 
   /** Why an asset could not be read (a Remotion animation without Remotion installed, a code error…). */
   let mediaErrors = new Map<string, string>();
@@ -416,6 +426,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     await speechIndex.sync().catch(() => {});
     // Not awaited: it reads the files (fingerprints) and says when a state changes.
     void visualLogs.sync().catch(() => {});
+    await footage?.sync().catch(() => {});
   }
 
   /** Queues the proxies that are missing, in a helpful order (proxy-order.ts); those of a large import leave room for the person's work. */
@@ -654,6 +665,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const cutout = cutouts.snapshot();
     const reframe = reframes.snapshot();
     const visualLog = visualLogs.snapshot();
+    const footageFiles = footage?.snapshot() ?? {};
     return {
       file: lp.file,
       project: lp.project,
@@ -666,6 +678,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...(Object.keys(cutout).length ? { cutout } : {}),
       ...(Object.keys(reframe).length ? { reframe } : {}),
       ...(Object.keys(visualLog).length ? { visualLog } : {}),
+      ...(Object.keys(footageFiles).length ? { footage: footageFiles } : {}),
       ...speechIndex.snapshot(),
       ...captionAnimationSnapshot(),
       fonts: fontUrls(),
@@ -1502,9 +1515,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The auto reframe's detector, downloaded on demand into the settings folder (Settings, first-run setup).
   const reframeModel = reframeModelFor({ dir: reframeModelDir(settings.file), ...opts.reframeModel });
   registerReframeModelRoutes(app, reframeModel);
+  // The footage search's model (SigLIP 2), downloaded on demand into the settings folder (Settings, the first search, first-run setup).
+  const footageModel = footageModelFor({ dir: footageModelDir(settings.file), ...opts.footageModel });
+  registerFootageModelRoutes(app, footageModel);
   registerSettingsRoutes(app, {
     settings,
     reframeModel,
+    footageModel,
     recursosDir: () => recursos.dir,
     recursosDirIsDefault: () => !settings.value.recursosDir && !opts.recursosDir,
     desktop: opts.desktop,
@@ -1538,6 +1555,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
   });
   registerTranscriptRoutes(app, transcripts);
+
+  // ---------- footage index and search ----------
+
+  footage = new Footage({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    lane,
+    auto: () => settings.value.footageIndexAuto,
+    model: footageModel,
+    embedder: opts.footageEmbedder,
+    words: async (assetId) => (await transcripts.read(assetId))?.transcript.words.filter((w) => w.type === "word") ?? null,
+    changed: (what) => (what === "state" ? broadcast({ type: "project", reason: "footage", snapshot: snapshot() }) : broadcast({ type: "footage", state: footage!.state() })),
+    tuning: opts.footageTuning,
+  });
+  registerFootageRoutes(app, footage);
+  chatExtensions.push(footageChatExtension(footage, () => lp.project));
+  // The model arrived or left, or the setting changed: look at the queue again.
+  const stopFootageModel = footageModel.onChange(() => void footage!.sync().catch(() => {}));
+  settings.on(() => void footage!.sync().catch(() => {}));
 
   // ---------- the Text workspace's AI jobs (passages, summary, key words, highlights, translation) ----------
 
@@ -1987,6 +2024,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       agentRoutes.close();
       textAiRoutes.close();
       visualLogs.close();
+      stopFootageModel();
+      footage?.dispose();
       chat.dispose();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);

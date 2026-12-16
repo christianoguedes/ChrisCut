@@ -78,6 +78,7 @@ import ttsMsgs from "./tts.js";
 import importingMsgs from "./importing.js";
 import assistToolsMsgs from "./assistTools.js";
 import autoEditMsgs from "./autoEdit.js";
+import footageMsgs from "./footage.js";
 
 export const MESSAGES = {
   ...commonMsgs,
@@ -159,6 +160,7 @@ export const MESSAGES = {
   ...importingMsgs,
   ...assistToolsMsgs,
   ...autoEditMsgs,
+  ...footageMsgs,
 };
 
 export type MessageKey = keyof typeof MESSAGES;

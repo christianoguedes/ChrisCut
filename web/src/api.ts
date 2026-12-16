@@ -14,6 +14,7 @@ import type {
   JobSummary,
   ProjectSnapshot,
   RecursoCategory,
+  FootageModelStatus,
   ReframeModelStatus,
   RecursosState,
   ServerEvent,
@@ -175,6 +176,8 @@ export type SettingsPatch = Partial<
     | "backgroundOnBattery"
     | "importCopy"
     | "visualLogAuto"
+    | "downloadFootageModel"
+    | "footageIndexAuto"
   >
 > & {
   apiKey?: string | null;
@@ -258,6 +261,8 @@ export const api = {
   /** The open project's cache by kind, and cleaning the kinds named (server/cache-usage.ts). */
   cache: () => req<CacheUsage>("GET", "/api/cache"),
   cleanCache: (kinds: string[]) => req<CacheCleanResult>("POST", "/api/cache/clean", { kinds }),
+  /** The footage search model (SigLIP 2, three files), downloaded on demand. */
+  footageModel: () => req<FootageModelStatus>("GET", "/api/settings/footage-model"),
   analyzeTranscript: (assetId: string, instructions?: string) =>
     req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
   // The Text workspace's AI jobs: each POST answers when its job ends; progress comes as `text-ai` events.
