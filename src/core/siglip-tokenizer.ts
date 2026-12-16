@@ -55,7 +55,7 @@ export interface SentencePieceModel {
   normalizer: { name: string; charsmap: number; addDummyPrefix: boolean; removeExtraWhitespaces: boolean; escapeWhitespaces: boolean };
 }
 
-const SPACE = "▁";
+const SPACE = "\u2581";
 
 // ---------------------------------------------------------------------------
 // The protobuf reader (only what a ModelProto needs: varints, 32-bit floats, length-delimited fields)
@@ -214,7 +214,7 @@ class Agenda {
 
 const utf8 = new TextEncoder();
 /** A string with no lone surrogates (they cannot be written as UTF-8): U+FFFD instead, as an encoder does. */
-const wellFormed = (s: string) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
+const wellFormed = (s: string) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
 
 /** A SentencePiece BPE tokenizer read from a `.model` file. */
 export class SentencePieceBpe {
