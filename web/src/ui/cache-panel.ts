@@ -29,6 +29,10 @@ const LABEL: Record<string, MessageKey> = {
   reframe: "cache.kindReframe",
   tts: "cache.kindTts",
   waveforms: "cache.kindWaveforms",
+  beats: "cache.kindBeats",
+  visualLog: "cache.kindVisualLog",
+  footageIndex: "cache.kindFootageIndex",
+  autoEdit: "cache.kindAutoEdit",
   captions: "cache.kindCaptions",
   temp: "cache.kindTemp",
   other: "cache.kindOther",
@@ -38,6 +42,9 @@ const COSTLY: Record<string, MessageKey> = {
   transcripts: "cache.costlyTranscripts",
   tts: "cache.costlyTts",
   voiceIsolator: "cache.costlyVoiceIsolator",
+  visualLog: "cache.costlyVisualLog",
+  footageIndex: "cache.costlyFootageIndex",
+  autoEdit: "cache.costlyAutoEdit",
   other: "cache.costlyOther",
 };
 const label = (id: string) => (LABEL[id] ? t(LABEL[id]) : id);

@@ -59,6 +59,12 @@ export const CACHE_KINDS: CacheKind[] = [
   { id: "reframe", names: ["reframe"], writers: ["reframe"] },
   { id: "tts", names: ["tts"], costly: true, writers: ["narration"] },
   { id: "waveforms", names: ["waveforms"] },
+  { id: "beats", names: ["beats"] },
+  // The assistant described these (frames sent to the AI provider) or the computer worked long on them.
+  { id: "visualLog", folder: "visualLog", costly: true, writers: ["visual-log"] },
+  { id: "footageIndex", folder: "footageIndex", costly: true, writers: ["footage"] },
+  // The last auto edit's checkpoint: what "Undo auto edit" restores.
+  { id: "autoEdit", folder: "autoEdit", costly: true },
   // Animated captions rendered for an export (render/captions.ts).
   { id: "captions", names: ["legendas"], writers: ["render", "export"] },
   // What a render or the assistant's screenshots left behind.

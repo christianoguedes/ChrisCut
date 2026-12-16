@@ -1567,6 +1567,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     model: footageModel,
     embedder: opts.footageEmbedder,
     words: async (assetId) => (await transcripts.read(assetId))?.transcript.words.filter((w) => w.type === "word") ?? null,
+    // What is seen, as text: the visual log's scenes are searched too (with or without the model).
+    visualLog: (assetId) => visualLogs.logOf(assetId),
     changed: (what) => (what === "state" ? broadcast({ type: "project", reason: "footage", snapshot: snapshot() }) : broadcast({ type: "footage", state: footage!.state() })),
     tuning: opts.footageTuning,
   });
@@ -1650,6 +1652,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       reframeModel: () => !!reframeModel.file(),
       remotion: remotionOn,
       desktop: () => !!opts.desktop,
+      footageModel: () => footageModel.ready,
       extensionTools: () => chatExtensions.flatMap((e) => Object.keys(e.tools)),
     }),
   );
