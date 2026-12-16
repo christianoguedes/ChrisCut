@@ -1,0 +1,424 @@
+/**
+ * Auto edit on the server: the checkpoint ("Undo auto edit"), the run the chat
+ * card shows (steps, report) and the tools the assistant uses for them.
+ *
+ * Auto edit is a request to the assistant (src/core/auto-edit.ts builds its
+ * `<auto-edit>` block; the `chriscut-auto-edit` skill says how to carry it
+ * out). What the server keeps is small:
+ *
+ *   - a CHECKPOINT: the project file's content when the run starts, in
+ *     <project>/.chris-cache/<auto edit>/checkpoint-<id>.json (the folder is
+ *     named in the app's language). One at a time: it stays until the next
+ *     run starts. Undo writes it back through the same path as
+ *     `PUT /api/project`, so the interface follows (and Ctrl+Z still works);
+ *   - a RUN (`AutoEditRun`, run.json next to it): the steps the assistant
+ *     reports and its final report. Every change is broadcast as
+ *     ServerEvent {type: "auto-edit", run}.
+ *
+ * A run starts when a chat message carries the card's options (`request`,
+ * before the assistant's turn: the undo is there even if the assistant never
+ * calls a tool) or when the assistant calls `begin_auto_edit` by itself (an
+ * automatic edit asked for in plain words). While a run is running a second
+ * `begin_auto_edit` is the same run: the checkpoint is never taken twice.
+ *
+ * Tools (a ChatExtension, src/server/chat-extensions.ts):
+ *   begin_auto_edit({title?})                      → { id, at }
+ *   auto_edit_progress({steps, report?})           the card's step list; `report` ends the run
+ *   ensure_transcripts({assets?, wait_seconds?})   transcribes what has no transcript yet (no cut suggestions)
+ *
+ * HTTP API (registerAutoEditRoutes):
+ *   GET  /api/auto-edit        { run: AutoEditRun | null, visualLog: boolean }
+ *   POST /api/auto-edit/undo   { run }   (404: nothing to undo; 409: the assistant is still working)
+ */
+import type { Express, NextFunction, Request, Response } from "express";
+import { randomBytes } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import {
+  autoEditBlock,
+  autoEditContext,
+  likelyMusic,
+  type AutoEditOptions,
+  type AutoEditRun,
+  type AutoEditStep,
+} from "../core/auto-edit.js";
+import type { Sources } from "../core/edit.js";
+import { CACHE_DIR } from "../core/proxy.js";
+import type { TranscriptBundle } from "../core/transcript.js";
+import { t } from "../i18n/index.js";
+import { frameSize, type Project } from "../schema/project.js";
+import { errorResult, textResult, type ChatExtension } from "./chat-extensions.js";
+import { localizedPath } from "./localized-paths.js";
+import type { JobSummary, ServerEvent, TranscribeEngines } from "./types.js";
+
+export interface AutoEditHost {
+  dir(): string;
+  /** The project file: its content is the checkpoint. */
+  file(): string;
+  project(): Project;
+  /** Media info of the assets (kind, duration, sound). */
+  sources(): Sources;
+  /** The transcripts (src/server/transcribe.ts). */
+  transcripts: {
+    read(assetId: string): Promise<TranscriptBundle | null>;
+    start(assetId: string, o: { analysis?: boolean }): Promise<JobSummary>;
+    engines(): TranscribeEngines;
+  };
+  /** The live state of a job (the transcriptions this waits for). */
+  job(id: string): JobSummary | undefined;
+  /** Ids of the assets that have a visual log; null when this editor has no visual log. */
+  visualLogs?(): string[] | null;
+  /** Writes a whole project through the same path as `PUT /api/project`. */
+  restore(doc: unknown): Promise<void>;
+  emit(ev: ServerEvent): void;
+}
+
+/** An error with the HTTP status the routes answer with. */
+export class AutoEditError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** How long `ensure_transcripts` waits by default, and at most (s). */
+const WAIT_DEFAULT = 600;
+const WAIT_MAX = 1800;
+/** Steps and texts the assistant sends are bounded (they are drawn in the card and stored). */
+const MAX_STEPS = 24;
+
+const StepShape = z.object({
+  id: z.string().min(1).max(40),
+  label: z.string().min(1).max(160),
+  state: z.enum(["pending", "running", "done", "error"]),
+  progress: z.number().min(0).max(1).optional(),
+  note: z.string().max(300).optional(),
+});
+
+/** What `ensure_transcripts` answers for one asset. */
+export interface EnsuredTranscript {
+  asset: string;
+  name: string;
+  /** ready: it has a transcript (`new`: made now); running: still transcribing when the wait ended. */
+  status: "ready" | "failed" | "skipped" | "running";
+  new?: boolean;
+  reason?: string;
+  progress?: number;
+}
+
+export class AutoEdit {
+  private current: AutoEditRun | null = null;
+  /** The project folder `current` was read for (another project: read again). */
+  private loadedFor: string | null = null;
+  /** Ends the waits of the turn in course (the person stopped the assistant). */
+  private turn = new AbortController();
+
+  constructor(private readonly host: AutoEditHost) {}
+
+  private folder(): string {
+    return localizedPath(path.join(this.host.dir(), CACHE_DIR), "autoEdit");
+  }
+  private runFile(): string {
+    return path.join(this.folder(), "run.json");
+  }
+  private checkpointFile(id: string): string {
+    return path.join(this.folder(), `checkpoint-${id}.json`);
+  }
+
+  /** Reads the project's last run (once per project folder). A run left "running" by a closed app is over. */
+  private async ready(): Promise<void> {
+    const dir = this.host.dir();
+    if (this.loadedFor === dir) return;
+    this.loadedFor = dir;
+    this.current = null;
+    try {
+      const run = JSON.parse(await readFile(this.runFile(), "utf8")) as AutoEditRun;
+      if (run && typeof run.id === "string" && Array.isArray(run.steps)) this.current = run.state === "running" ? { ...run, state: "stopped" } : run;
+    } catch {
+      /* no run yet */
+    }
+  }
+
+  private async save(): Promise<void> {
+    const run = this.current;
+    if (run) {
+      await mkdir(this.folder(), { recursive: true });
+      const tmp = `${this.runFile()}.${process.pid}.tmp`;
+      await writeFile(tmp, JSON.stringify(run), "utf8");
+      await rename(tmp, this.runFile());
+    }
+    this.host.emit({ type: "auto-edit", run });
+  }
+
+  /** The current or last run of the open project. */
+  async run(): Promise<AutoEditRun | null> {
+    await this.ready();
+    return this.current;
+  }
+
+  /** Does this editor have a visual log (another feature's)? */
+  hasVisualLog(): boolean {
+    return (this.host.visualLogs?.() ?? null) !== null;
+  }
+
+  /**
+   * Starts a run: the project file as it is now becomes the checkpoint (the earlier
+   * one goes away). While a run is running it is returned as it is: one checkpoint per run.
+   */
+  async begin(o: { title?: string; options?: AutoEditOptions } = {}): Promise<AutoEditRun> {
+    await this.ready();
+    if (this.current?.state === "running") {
+      if (o.title && !this.current.title) {
+        this.current = { ...this.current, title: o.title };
+        await this.save();
+      }
+      return this.current;
+    }
+    // The file as it is on disk; a file that cannot be read (being written) gives the version in memory.
+    let content: string;
+    try {
+      content = await readFile(this.host.file(), "utf8");
+      JSON.parse(content);
+    } catch {
+      content = JSON.stringify(this.host.project());
+    }
+    const id = `${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+    await mkdir(this.folder(), { recursive: true });
+    for (const f of await readdir(this.folder()).catch(() => [] as string[])) if (/^checkpoint-.*\.json$/.test(f)) await rm(path.join(this.folder(), f), { force: true });
+    await writeFile(this.checkpointFile(id), content, "utf8");
+    this.turn = new AbortController();
+    this.current = { id, at: Date.now(), state: "running", steps: [], ...(o.title ? { title: o.title } : {}), ...(o.options ? { options: o.options } : {}) };
+    await this.save();
+    return this.current;
+  }
+
+  /**
+   * An auto edit request from the card (a chat message with its options): starts the run
+   * and returns the `<auto-edit>` block for the assistant's prompt.
+   */
+  async request(options: AutoEditOptions, o: { hasText: boolean }): Promise<string> {
+    await this.begin({ options });
+    return this.block(options, o);
+  }
+
+  /** The `<auto-edit>` block: the options and the timeline's media with what is known about each file. */
+  async block(options: AutoEditOptions, o: { hasText?: boolean } = {}): Promise<string> {
+    const p = this.host.project();
+    const transcribed: string[] = [];
+    for (const id of new Set(p.clips.map((c) => c.asset))) {
+      const a = p.assets.find((x) => x.id === id);
+      if (a && (a.type === "video" || a.type === "audio") && (await this.host.transcripts.read(id).catch(() => null))) transcribed.push(id);
+    }
+    return autoEditBlock(options, autoEditContext(p, this.host.sources(), { transcribed, visualLogs: this.host.visualLogs?.() ?? null }, frameSize(p)), o);
+  }
+
+  /** The assistant's step list (it replaces the earlier one); `report` ends the run. */
+  async progress(steps: AutoEditStep[], report?: string): Promise<AutoEditRun> {
+    await this.ready();
+    if (!this.current) throw new AutoEditError(409, "No auto edit is running: call begin_auto_edit first.");
+    const text = report?.trim();
+    // Work after an undo starts from the checkpoint again: it can be undone again.
+    const { undone: _undone, ...run } = this.current;
+    this.current = {
+      ...run,
+      steps: steps.slice(0, MAX_STEPS),
+      // A follow-up request (a refinement) works on the same run: same checkpoint, running again.
+      state: text ? "done" : "running",
+      ...(text ? { report: text.slice(0, 6000) } : {}),
+    };
+    if (!text) delete this.current.report;
+    await this.save();
+    return this.current;
+  }
+
+  /** The assistant's turn ended: a run without a report was stopped (by the person, or an error). */
+  async turnEnded(): Promise<void> {
+    this.turn.abort();
+    this.turn = new AbortController();
+    if (this.loadedFor !== this.host.dir() || this.current?.state !== "running") return;
+    this.current = { ...this.current, state: "stopped" };
+    await this.save();
+  }
+
+  /** "Undo auto edit": the checkpoint becomes the project again (it stays, until the next run). */
+  async undo(): Promise<AutoEditRun> {
+    await this.ready();
+    const run = this.current;
+    if (!run) throw new AutoEditError(404, t("autoEdit.noCheckpoint"));
+    if (run.state === "running") throw new AutoEditError(409, t("autoEdit.stillRunning"));
+    let doc: unknown;
+    try {
+      doc = JSON.parse(await readFile(this.checkpointFile(run.id), "utf8"));
+    } catch {
+      throw new AutoEditError(404, t("autoEdit.noCheckpoint"));
+    }
+    await this.host.restore(doc);
+    this.current = { ...run, undone: true };
+    await this.save();
+    return this.current;
+  }
+
+  /**
+   * Transcribes the assets that have no transcript yet (default: the video and audio files
+   * on the timeline, music left out), side by side, with the engine of the settings and
+   * without the cut-suggestion pass; waits for them up to `wait` seconds.
+   */
+  async ensureTranscripts(o: { assets?: string[]; wait?: number } = {}): Promise<{ engine: "elevenlabs" | "local" | "none"; assets: EnsuredTranscript[] }> {
+    await this.ready();
+    const p = this.host.project();
+    const sources = this.host.sources();
+    const src = (id: string) => (sources instanceof Map ? sources.get(id) : sources[id]);
+    const named = o.assets !== undefined;
+    const ids = o.assets ?? [...new Set([...p.clips].sort((a, b) => a.start - b.start).map((c) => c.asset))].filter((id) => {
+      const a = p.assets.find((x) => x.id === id);
+      return a?.type === "video" || a?.type === "audio";
+    });
+    const eng = this.host.transcripts.engines();
+    const other = eng.default === "local" ? "elevenlabs" : "local";
+    const engine = eng[eng.default] ? eng.default : eng[other] ? other : "none";
+
+    const out: EnsuredTranscript[] = [];
+    const waiting: { entry: EnsuredTranscript; job: JobSummary }[] = [];
+    for (const id of [...new Set(ids)]) {
+      const a = p.assets.find((x) => x.id === id);
+      const entry: EnsuredTranscript = { asset: id, name: a?.name ?? (a ? path.basename(a.path) : id), status: "ready" };
+      out.push(entry);
+      const info = a ? src(id) : undefined;
+      if (!a) Object.assign(entry, { status: "failed", reason: "no asset with this id in the project" });
+      else if (a.type !== "video" && a.type !== "audio") Object.assign(entry, { status: "skipped", reason: "not a video or audio file" });
+      else if (!info) Object.assign(entry, { status: "failed", reason: "the file is missing" });
+      else if (!info.hasAudio) Object.assign(entry, { status: "skipped", reason: "no sound" });
+      else if (!named && likelyMusic(p, id)) Object.assign(entry, { status: "skipped", reason: "looks like background music (name it in `assets` to transcribe it anyway)" });
+      else if (await this.host.transcripts.read(id).catch(() => null)) continue;
+      else {
+        try {
+          waiting.push({ entry, job: await this.host.transcripts.start(id, { analysis: false }) });
+          Object.assign(entry, { status: "running", new: true });
+        } catch (e) {
+          Object.assign(entry, { status: "failed", reason: (e as Error).message });
+        }
+      }
+    }
+
+    const signal = this.turn.signal;
+    const deadline = Date.now() + Math.max(1, Math.min(WAIT_MAX, o.wait ?? WAIT_DEFAULT)) * 1000;
+    let pending = waiting;
+    let shown = -1;
+    while (pending.length && Date.now() < deadline && !signal.aborted) {
+      await new Promise((r) => setTimeout(r, 150));
+      const still: typeof pending = [];
+      for (const w of pending) {
+        const job = this.host.job(w.job.id) ?? w.job;
+        // Stored as soon as the words are there, even while a pass the person started goes on after it.
+        if (job.status === "done" || (await this.host.transcripts.read(w.entry.asset).catch(() => null))) Object.assign(w.entry, { status: "ready", progress: undefined });
+        else if (job.status === "error" || job.status === "canceled") Object.assign(w.entry, { status: "failed", reason: job.error ?? job.status, progress: undefined });
+        else {
+          w.entry.progress = Math.round(job.progress * 100) / 100;
+          still.push(w);
+        }
+      }
+      pending = still;
+      // The card's "transcripts" step follows the jobs while it is running.
+      const done = waiting.length - pending.length;
+      const f = Math.round(((done + pending.reduce((s, w) => s + (w.entry.progress ?? 0), 0)) / waiting.length) * 100) / 100;
+      if (f !== shown) {
+        shown = f;
+        await this.stepProgress("transcripts", f);
+      }
+    }
+    for (const e of out) if (e.progress === undefined) delete e.progress;
+    return { engine, assets: out };
+  }
+
+  /** Moves the progress of a running step of the run (no-op without such a step). */
+  private async stepProgress(id: string, progress: number): Promise<void> {
+    const run = this.current;
+    const step = run?.state === "running" ? run.steps.find((s) => s.id === id && s.state === "running") : undefined;
+    if (!run || !step || step.progress === progress) return;
+    this.current = { ...run, steps: run.steps.map((s) => (s === step ? { ...s, progress } : s)) };
+    await this.save();
+  }
+
+  /** The assistant's tools. */
+  extension(): ChatExtension {
+    return {
+      tools: {
+        begin_auto_edit: {
+          description:
+            'Starts an auto edit: saves the project as it is now as a checkpoint (the person gets "Undo auto edit" in the chat, which brings the whole project back in one step) and opens the run the chat card shows. Call it ONCE, before the first change of an automatic edit (a message with an <auto-edit> block, or a request like "edit this for me"). When the message came from the Auto edit card the checkpoint already exists and this returns that same run; while a run is running, calling it again never takes a second checkpoint. Do not call it for a follow-up refinement of the auto edit you just made (the undo must go back to before all of it). title: a few words naming the edit, in the interface language. Returns { id, at }.',
+          shape: { title: z.string().max(120).optional().describe("A short name for this edit (interface language)") },
+          run: async (i) => {
+            const run = await this.begin({ title: typeof i.title === "string" && i.title.trim() ? i.title.trim() : undefined });
+            return textResult({ id: run.id, at: new Date(run.at).toISOString(), note: "Checkpoint saved. Report your steps with auto_edit_progress." });
+          },
+        },
+        auto_edit_progress: {
+          description:
+            'Shows your steps in the auto edit card of the chat. Send the WHOLE list every time (it replaces the earlier one), in order, labels short and in the interface language: e.g. [{id:"memories",label:"Memories",state:"done"},{id:"transcripts",label:"Transcription",state:"running"},{id:"visual-log",label:"Visual log",state:"pending"},{id:"plan",…},{id:"build",…},{id:"check",…}]. state: pending | running | done | error; progress 0–1 for a running step that knows how far it is (a running step with id "transcripts" is moved by ensure_transcripts itself); note: a few words (what failed, "3 of 5"). Call it when a step starts or ends, not for every tool call. When the edit is finished, send the final list with report: the short report the person reads in the card (Markdown: the length, what you did, what you left out and why); that ends the run. A later refinement of the same edit reports its steps the same way.',
+          shape: {
+            steps: z.array(StepShape).max(MAX_STEPS).describe("The whole step list, in order"),
+            report: z.string().max(6000).optional().describe("The final report (Markdown, interface language); ends the run"),
+          },
+          run: async (i) => {
+            try {
+              const run = await this.progress(i.steps as AutoEditStep[], typeof i.report === "string" ? i.report : undefined);
+              return textResult({ ok: true, state: run.state });
+            } catch (e) {
+              if (e instanceof AutoEditError) return errorResult(e.message);
+              throw e;
+            }
+          },
+        },
+        ensure_transcripts: {
+          description:
+            'Makes sure the files have a transcript: starts a transcription for each one that has none (side by side, with the engine chosen in Settings: ElevenLabs or the local whisper; no cut suggestions are made, read the words yourself with read_transcript / get_script) and waits for them. assets: asset ids (default: every video and audio file on the timeline; audio that looks like background music is left out unless named). wait_seconds: how long to wait at most (default 600). Returns { engine, assets: [{ asset, name, status, new?, reason?, progress? }] } with status "ready" (has a transcript; new: made now), "failed" (reason: no ElevenLabs key, the local model is not downloaded, the file is missing…), "skipped" (no sound, not a video or audio file, music) or "running" (still transcribing when the wait ended: call again to keep waiting). A failed file is not fatal: go on without speech-based cuts for it and say so in the report.',
+          shape: {
+            assets: z.array(z.string()).max(200).optional().describe("Asset ids (default: the video and audio files on the timeline)"),
+            wait_seconds: z.number().min(1).max(WAIT_MAX).optional().describe("Longest wait in seconds (default 600)"),
+          },
+          run: async (i) => textResult(await this.ensureTranscripts({ assets: i.assets as string[] | undefined, wait: i.wait_seconds as number | undefined })),
+        },
+      },
+      label: (name, input) =>
+        name === "begin_auto_edit"
+          ? t("autoEdit.toolBegin")
+          : name === "auto_edit_progress"
+            ? typeof input.report === "string" && input.report.trim()
+              ? t("autoEdit.toolReport")
+              : t("autoEdit.toolProgress", { step: runningLabel(input.steps) })
+            : name === "ensure_transcripts"
+              ? t("autoEdit.toolTranscripts")
+              : undefined,
+    };
+  }
+}
+
+/** The step in course of a list the assistant sent (its label), for the chat's tool line. */
+function runningLabel(steps: unknown): string {
+  const list = Array.isArray(steps) ? (steps as Partial<AutoEditStep>[]) : [];
+  const s = list.find((x) => x?.state === "running") ?? list.filter((x) => x?.state === "done").at(-1);
+  return typeof s?.label === "string" ? s.label : "…";
+}
+
+export function registerAutoEditRoutes(app: Express, ae: AutoEdit): void {
+  const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) =>
+    fn(req, res).catch((e: unknown) => {
+      if (e instanceof AutoEditError) res.status(e.status).json({ error: e.message });
+      else next(e);
+    });
+  app.get(
+    "/api/auto-edit",
+    wrap(async (_req, res) => {
+      res.json({ run: await ae.run(), visualLog: ae.hasVisualLog() });
+    }),
+  );
+  app.post(
+    "/api/auto-edit/undo",
+    wrap(async (_req, res) => {
+      res.json({ run: await ae.undo() });
+    }),
+  );
+}

@@ -246,8 +246,10 @@ export class Transcripts {
    * `engine` defaults to the one chosen in Settings (or the other one when only
    * that one is ready); a stored transcript made
    * by another engine is only reused when no engine is asked for.
+   * `analysis: false` stops once the transcript is stored (auto edit: the assistant
+   * reads the words itself, so the cut-suggestion pass is not run).
    */
-  async start(assetId: string, o: { force?: boolean; language?: string; engine?: TranscribeEngine } = {}): Promise<JobSummary> {
+  async start(assetId: string, o: { force?: boolean; language?: string; engine?: TranscribeEngine; analysis?: boolean } = {}): Promise<JobSummary> {
     const info = this.checkMedia(assetId);
     const running = this.job(assetId);
     if (running) return running;
@@ -273,6 +275,10 @@ export class Transcripts {
         const transcript = engine === "local" ? await this.transcribeLocal(assetId, info, o.language, progress, signal) : await this.transcribe(assetId, info, o.language, progress, signal);
         bundle = { transcript, analysis: null };
         await this.write(bundle);
+      }
+      if (o.analysis === false) {
+        progress(1, t("agents.ready"));
+        return { assetId, analysis: !!bundle.analysis };
       }
       if (bundle.analysis && !o.force) {
         progress(1, t("agents.ready"));

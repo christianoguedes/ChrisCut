@@ -13,6 +13,7 @@ import { REMOTION_VERSION } from "../src/core/remotion-kit-lock.js";
 import { AgentSkills, BUILTIN_SKILLS, frontMatter, hyperframesSkillsDir, installSkills, RAW_GITHUB, SkillError } from "../src/server/agent-skills.js";
 import { RemotionKit } from "../src/server/remotion-kit.js";
 import { engineBlocks } from "../src/server/chat.js";
+import { AUTO_EDIT_CHIPS } from "../src/core/auto-edit.js";
 import { JUMP_ZOOM, PAUSE_CUT_DEFAULT } from "../src/core/text-journey.js";
 import { t } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
@@ -85,6 +86,32 @@ describe("Agent Skills", () => {
     expect((await sk.read("chriscut-subtitles", "references/style.md")).text).toContain("highlightColor");
   });
 
+  it("the auto edit skill ships with the app, always visible: the steps with the real tools, what wins, the defaults and the requests it covers", async () => {
+    const md = await readFile(path.join(BUILTIN_SKILLS, "chriscut-auto-edit", "SKILL.md"), "utf8");
+    const fm = frontMatter(md);
+    expect(fm.name).toBe("chriscut-auto-edit");
+    expect(fm.description.length).toBeGreaterThan(40);
+    expect(fm.description.length).toBeLessThanOrEqual(1024);
+    // Its own tools, the editor's, and the ones of features that may be missing (checked with get_capabilities).
+    for (const s of ["<auto-edit>", "begin_auto_edit", "auto_edit_progress", "ensure_transcripts", "get_script", "cut_script_ranges", "read_transcript", "screenshot", "search_music", "use_music", "add_hyperframes", "chriscut-subtitles"]) expect(md).toContain(s);
+    for (const s of ["get_capabilities", "make_visual_log", "save_visual_log", "read_visual_log", "search_footage", "find_similar", "list_voices", "estimate_narration", "generate_narration", "find_beats"]) expect(md).toContain(s);
+    // Every option of the card is explained by the key the <auto-edit> block uses.
+    for (const chip of AUTO_EDIT_CHIPS) expect(md, chip.key).toContain("`" + chip.key);
+    // The steps in order, then the defaults and the requests it covers.
+    const order = ["### 1. Checkpoint", "### 2. Say where you are", "### 3. Prepare the media", "### 4. Understand", "### 5. Plan", "### 6. Build", "### 7. Check", "### 8. Report", "## Refinements and undo", "## Defaults", "## Requests this covers", "## Tools that may be missing"].map((s) => md.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const s of ["Cover a sentence with b-roll", "Pick the best take", "Cut on the beat", "Chapters, description, alt text", "A cover frame", "reference video", "Music by mood"]) expect(md).toContain(s);
+    // An engine that is off stays invisible: the skill names no engine that may be missing.
+    expect(md).not.toMatch(/remotion/i);
+    // Listed and readable with every animation engine off.
+    const sk = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: false, remotion: false }) });
+    expect((await sk.list()).map((s) => s.name)).toEqual(["chriscut-auto-edit", "chriscut-subtitles"]);
+    expect((await sk.read("chriscut-auto-edit")).text).toContain("# Auto edit in ChrisCut");
+    // The subtitles skill's "ask before you cut" gives way to an automatic edit.
+    expect(await readFile(path.join(BUILTIN_SKILLS, "chriscut-subtitles", "SKILL.md"), "utf8")).toContain("chriscut-auto-edit");
+  });
+
   it("the subtitles skill teaches the Text workspace: the five cut levels, summarising to a length, key words, saved styles, the shadow colour and jump zoom", async () => {
     const md = await readFile(path.join(BUILTIN_SKILLS, "chriscut-subtitles", "SKILL.md"), "utf8");
     // The five levels and the reasons each adds (docs/TEXT-JOURNEY.md, 3.8).
@@ -115,7 +142,7 @@ describe("Agent Skills", () => {
 
     const sk = new AgentSkills({ official: () => [{ dir, source: "hyperframes" }], engines: () => ({ hyperframes: true, remotion: false }) });
     const list = await sk.list();
-    expect(list[0]).toMatchObject({ name: "chriscut-hyperframes", source: "chriscut" });
+    expect(list).toContainEqual(expect.objectContaining({ name: "chriscut-hyperframes", source: "chriscut" }));
     for (const n of ["hyperframes", "hyperframes-cli", "media-use"]) expect(list).toContainEqual(expect.objectContaining({ name: n, source: "hyperframes" }));
     expect(list.some((s) => s.name.includes("remotion"))).toBe(false);
     expect((await sk.read("hyperframes")).text).toContain("window.__timelines");
@@ -137,6 +164,7 @@ describe("Agent Skills", () => {
 
     const sk = new AgentSkills({ official: () => [{ dir: dest, source: "remotion" }], engines: () => ({ hyperframes: true, remotion: true }) });
     expect(await sk.list()).toEqual([
+      { name: "chriscut-auto-edit", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-hyperframes", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-remotion", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-subtitles", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
@@ -157,7 +185,7 @@ describe("Agent Skills", () => {
     await expect(sk.read("remotion-markup", "nope.md")).rejects.toThrow(t("skills.noFile", { name: "remotion-markup", file: "nope.md" }));
     // Without Remotion: nothing of it, not even ChrisCut's Remotion skill (an assistant never hears of an engine that is off).
     const off = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: true, remotion: false }) });
-    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut-hyperframes", "chriscut-subtitles"]);
+    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut-auto-edit", "chriscut-hyperframes", "chriscut-subtitles"]);
     await expect(off.read("chriscut-remotion")).rejects.toThrow(t("skills.notFound", { name: "chriscut-remotion" }));
   });
 

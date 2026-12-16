@@ -37,7 +37,8 @@
  *   GET  /api/catalog/preview?id=         stream a track before downloading (range support)
  *   POST /api/catalog/download {id}       save a track into the resources music folder
  *   GET  /api/chat                        chat state (items, model, effort, options)
- *   POST /api/chat           {text, context?}   send a message to Claude (answer arrives over WS)
+ *   POST /api/chat           {text, context?, files?, autoEdit?}   send a message to Claude (answer arrives over WS);
+ *                                         autoEdit: the Auto edit card's options (the server writes the <auto-edit> block)
  *   POST /api/chat/stop | /api/chat/config {model?, effort?, agent?} | /api/chat/prepare | DELETE /api/chat (new conversation)
  *   GET  /api/chat/sessions?scope=project|all   saved conversations (history)
  *   POST /api/chat/sessions/open {id, dir?} | /continue {id, agent, dir?} | /delete {id}
@@ -64,6 +65,7 @@
  *   WS   /api/events                      {type: "project"|"job"|"transcript"|"text-ai"|"background", ...}
  *   GET  /api/background · POST {paused?, onBattery?}   the background lane (background-lane.ts)
  *   GET  /api/cache · POST /api/cache/clean {kinds, all?}   the project's cache by kind (cache-usage.ts)
+ *   GET  /api/auto-edit · POST /api/auto-edit/undo      the auto edit's run and its undo (auto-edit.ts)
  */
 import { localizedPath } from "./localized-paths.js";
 import { customCaptionFile, CustomCaptionError, readCustomCaption, writeCustomCaption } from "../core/caption-custom-file.js";
@@ -111,6 +113,8 @@ import { BackgroundLane } from "./background-lane.js";
 import { registerCacheRoutes } from "./cache-usage.js";
 import { proxyPlan } from "./proxy-order.js";
 import type { ChatExtension } from "./chat-extensions.js";
+import { AutoEdit, registerAutoEditRoutes } from "./auto-edit.js";
+import { parseAutoEditOptions } from "../core/auto-edit.js";
 import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
@@ -1556,6 +1560,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     emit: (ev) => broadcast(ev),
   });
 
+  // ---------- auto edit (auto-edit.ts): the checkpoint, the run the chat card shows, its tools ----------
+
+  const autoEdit = new AutoEdit({
+    dir: () => lp.dir,
+    file: () => lp.file,
+    project: () => lp.project,
+    sources: () => media,
+    transcripts,
+    job: (id) => jobs.get(id),
+    // The visual log is another feature's: known by its tool, read from the snapshot when it is there.
+    visualLogs: () => {
+      if (!chatExtensions.some((e) => "make_visual_log" in e.tools)) return null;
+      const logs = (snapshot() as { visualLog?: Record<string, { state?: string } | undefined> }).visualLog ?? {};
+      return Object.keys(logs).filter((id) => logs[id]?.state === "ready");
+    },
+    restore: (doc) => setProject(doc, "auto-edit-undo"),
+    emit: (ev) => broadcast(ev),
+  });
+  chatExtensions.push(autoEdit.extension());
+  registerAutoEditRoutes(app, autoEdit);
+
   // ---------- chat with Claude ----------
 
   // Narration and beats for the assistant (narration.ts, beats.ts).
@@ -1686,6 +1711,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       },
       extraDirs: () => [recursos.dir, os.tmpdir()],
       extensions: () => chatExtensions,
+      autoEdit: (options, o) => autoEdit.request(options, o),
       frame: async (t) => {
         const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}-${randomUUID().slice(0, 8)}.png`);
         const fps = lp.project.format.fps;
@@ -1744,6 +1770,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       void checkHyperframes().catch(() => {});
       broadcast({ type: "memory" });
     }
+    // An auto edit whose turn ended without a report was stopped. Asked on every "not busy" (a turn's
+    // last event may come after the next turn began, and then that turn's own end is no edge here),
+    // and only when no turn runs now.
+    if (!busy) void chat.state().then((s) => (s.busy ? undefined : autoEdit.turnEnded())).catch(() => {});
     wasBusy = busy;
   };
 
@@ -1817,11 +1847,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.post(
     "/api/chat",
     wrap(async (req, res) => {
-      const text = String(req.body?.text ?? "").trim();
+      let text = String(req.body?.text ?? "").trim();
+      // An auto edit request (the card's options): the options alone are a request, the text is optional.
+      let auto: { options: ReturnType<typeof parseAutoEditOptions>; hasText: boolean } | undefined;
+      if (req.body?.autoEdit !== undefined && req.body.autoEdit !== null) {
+        try {
+          auto = { options: parseAutoEditOptions(req.body.autoEdit), hasText: !!text };
+        } catch (e) {
+          throw new HttpError(400, t("autoEdit.badOptions", { message: (e as Error).message }));
+        }
+        if (!text) text = t("autoEdit.title");
+      }
       if (!text) throw new HttpError(400, "mensagem vazia");
       if ((await chat.state()).busy) throw new HttpError(409, t("server.chatBusy"));
       const files = Array.isArray(req.body?.files) ? (req.body.files as unknown[]).filter((f): f is string => typeof f === "string" && !f.includes("..")).slice(0, 20) : [];
-      void chat.send(text, req.body?.context, files).catch((e: Error) => broadcast({ type: "error", message: e.message }));
+      void chat.send(text, req.body?.context, files, auto).catch((e: Error) => broadcast({ type: "error", message: e.message }));
       res.status(202).json({ ok: true });
     }),
   );

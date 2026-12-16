@@ -1,6 +1,7 @@
 /** Talks to the local server (HTTP + WebSocket). */
 import type { Project, ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
 import type { CaptionPreset, SavedCaptionStyle } from "../../src/core/captions.js";
+import type { AutoEditOptions, AutoEditRun } from "../../src/core/auto-edit.js";
 import type {
   CacheCleanResult,
   CacheUsage,
@@ -302,7 +303,11 @@ export const api = {
   agentLogout: () => req<AgentStatus>("POST", "/api/agent/logout", {}),
   memory: () => req<MemoryView>("GET", "/api/memory"),
   saveMemory: (m: { global?: string; project?: string }) => req<MemoryView>("PUT", "/api/memory", m),
-  chatSend: (text: string, context: ChatContext, files: string[] = []) => req<{ ok: true }>("POST", "/api/chat", { text, context, files }),
+  chatSend: (text: string, context: ChatContext, files: string[] = [], autoEdit?: AutoEditOptions) => req<{ ok: true }>("POST", "/api/chat", { text, context, files, ...(autoEdit ? { autoEdit } : {}) }),
+  /** Auto edit: the current or last run (steps, report), and whether this editor makes visual logs. */
+  autoEdit: () => req<{ run: AutoEditRun | null; visualLog: boolean }>("GET", "/api/auto-edit"),
+  /** Auto edit: the project goes back to the checkpoint of the last run. */
+  autoEditUndo: () => req<{ run: AutoEditRun }>("POST", "/api/auto-edit/undo", {}),
   chatAttach: async (file: File): Promise<{ path: string; name: string; size: number }> => {
     const r = await fetch(`/api/chat/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
     const data = await r.json().catch(() => ({}));

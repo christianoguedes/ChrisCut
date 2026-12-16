@@ -30,6 +30,8 @@ export interface FakeAgent {
 }
 
 const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", "screenshot", "import_media", "add_hyperframes", "hyperframes_status", "list_animation_libs", "add_animation_libs", "render_video", "list_recursos", "search_music", "use_music", "use_recurso", "transcribe_video", "read_transcript", "apply_transcript_cuts", "list_skills", "read_skill", "get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words", "set_caption_animation"]);
+// Auto edit (src/server/auto-edit.ts).
+for (const name of ["begin_auto_edit", "auto_edit_progress", "ensure_transcripts"]) EDITOR_TOOLS.add(name);
 const msg = (m: unknown) => m as SDKMessage;
 
 /** `script`: one entry per user message; each a list of model turns. */

@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -26,6 +26,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   transcripts: { "en-US": ["transcripts"], "pt-BR": ["transcricoes"], es: ["transcripciones"], "zh-CN": ["转录"] },
   /** Inside .chris-cache: the visual logs (what is seen in each file) and their contact sheets. */
   visualLog: { "en-US": ["visual-log"], "pt-BR": ["decupagem"], es: ["minutado"], "zh-CN": ["画面记录"] },
+  /** Inside the cache folder: the checkpoint of the last auto edit ("Undo auto edit") and its run. */
+  autoEdit: { "en-US": ["auto-edit"], "pt-BR": ["auto-edicao"], es: ["auto-edicion"], "zh-CN": ["自动剪辑"] },
 };
 
 /** The name a new folder (or file) of this kind gets, in the app's language (or the one given). */

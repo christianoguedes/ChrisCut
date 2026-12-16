@@ -320,6 +320,7 @@ describe("chat with an ACP agent", () => {
     const st = await idle();
     const [names, heading, ref] = (st.items.at(-1) as { text: string }).text.split(" | ");
     expect(names.split(",")).toEqual([
+      "chriscut:chriscut-auto-edit",
       "chriscut:chriscut-hyperframes",
       "chriscut:chriscut-remotion",
       "chriscut:chriscut-subtitles",

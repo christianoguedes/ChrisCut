@@ -31,7 +31,7 @@ Every request about the text is one of two things. Decide which before you touch
 
 ## Ask before you cut
 
-The person decides what leaves the video. When **you** choose what to cut (fillers, pauses, repetitions, a summary, a cut level), first show the plan in one message: what goes (quote a few words of each passage, or count them by kind), how many seconds come out and the new length. Cut after they agree. When their request names exactly what to cut ("cut 'so, basically' at 0:12", "remove the second sentence"), that request is the agreement: do it, then report. Text fixes (a) change nothing in the video and need no plan. This holds everywhere, whether the person talks to you from Text mode or from the timeline.
+The person decides what leaves the video. When **you** choose what to cut (fillers, pauses, repetitions, a summary, a cut level), first show the plan in one message: what goes (quote a few words of each passage, or count them by kind), how many seconds come out and the new length. Cut after they agree. When their request names exactly what to cut ("cut 'so, basically' at 0:12", "remove the second sentence"), that request is the agreement: do it, then report. An automatic edit (the Auto edit button: an `<auto-edit>` block in the message, see `chriscut-auto-edit`) is the agreement too: state the plan and go on, its checkpoint undoes everything in one step. Text fixes (a) change nothing in the video and need no plan. This holds everywhere, whether the person talks to you from Text mode or from the timeline.
 
 ## Workflow
 

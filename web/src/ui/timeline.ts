@@ -55,6 +55,8 @@ export interface TimelineEnv {
   message(text: string): void;
   /** "Enquadramento automático…": the person-choice dialog of a video clip. */
   reframe?(clipId: string): void;
+  /** The green "Auto edit" button: opens the assistant with the auto edit card. */
+  autoEdit?(): void;
 }
 
 export type Tool = "select" | "razor";
@@ -558,6 +560,7 @@ export class TimelineView {
           this.env.editSubtitle(index);
         }
       }, "add-sub"),
+      ...(this.env.autoEdit ? [sep(), this.autoEditButton()] : []),
       div("tb-spacer"),
       btn("laneHeight", t("shortcuts.trackHeight"), () => this.cycleLaneHeight(), "flat lane-h", t("timeline.keyAltWheel")),
       btn("zoomOut", t("timeline.zoomOut"), () => this.zoomOut(), "flat", "−"),
@@ -1392,6 +1395,16 @@ export class TimelineView {
   // ------------------------------------------------------------ dissolve drag & drop
 
   /** The Dissolve toolbar chip: click = Ctrl+D, drag = drop on a clip edge. */
+  /** The one eye-catching button of the toolbar: green, a wand and its name (the card opens in the assistant). */
+  private autoEditButton(): HTMLButtonElement {
+    const b = iconButton("wand", t("autoEdit.buttonTip"), () => this.env.autoEdit?.(), { cls: "tb-i ae-btn", label: t("autoEdit.title"), data: { act: "auto-edit" } });
+    const label = document.createElement("span");
+    label.className = "ae-btn-label";
+    label.textContent = t("autoEdit.title");
+    b.append(label);
+    return b;
+  }
+
   private dissolveChip(): HTMLButtonElement {
     const b = iconButton(
       "dissolve",
