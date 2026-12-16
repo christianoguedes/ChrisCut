@@ -241,6 +241,8 @@ export class FootageSearch {
     this.input.addEventListener("input", () => this.changed());
     this.input.addEventListener("focus", () => this.showDrop());
     this.input.addEventListener("keydown", (e) => this.onKey(e));
+    // The keys stay in the field after a press on one of the buttons around it (some of them go away when pressed).
+    for (const el of [this.box, this.drop]) el.addEventListener("click", () => this.input.focus());
     // A press elsewhere puts the list away (an empty field goes back to its button).
     document.addEventListener(
       "pointerdown",

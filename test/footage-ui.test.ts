@@ -630,10 +630,13 @@ describe("with the model", () => {
     const dlg = mediaWindow(r);
     await dlg.waitFor();
     expect(await dlg.getAttribute("data-asset")).toBe("shots");
-    // Space plays and pauses (outside the field).
-    await dlg.locator(".mw-scrub").focus();
+    // Space plays and pauses (outside the field). A press on an empty spot leaves the keys in the window,
+    // not in the editor behind it.
+    await dlg.locator("h2").click();
+    expect(await page.evaluate(() => document.activeElement?.classList.contains("mw-dlg"))).toBe(true);
     await page.keyboard.press(" ");
     await expect.poll(() => dlg.locator("video").evaluate((v: HTMLVideoElement) => !v.paused)).toBe(true);
+    expect(await page.evaluate(() => window.chrisCut.state().playing)).toBe(false);
     await expect.poll(() => dlg.locator('[data-act="media-play"]').getAttribute("data-icon")).toBe("pause");
     await page.keyboard.press(" ");
     await expect.poll(() => dlg.locator("video").evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
@@ -881,7 +884,8 @@ describe("without the model", () => {
     // Resumed, it ends.
     await line.locator('[data-act="footage-model-download"]').click();
     await expect.poll(() => line.locator(".ftm-state").getAttribute("data-state"), { timeout: 60_000 }).toBe("ready");
-    await page.locator("dialog.settings header .ib").click();
+    // The button that was pressed went away: Esc still closes Settings.
+    await page.keyboard.press("Escape");
     await expect.poll(() => page.locator("dialog.settings").count()).toBe(0);
   });
 });

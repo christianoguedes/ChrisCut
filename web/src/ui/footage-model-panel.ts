@@ -36,6 +36,8 @@ export function footageModelPanel(o: {
   let disposed = false;
   let wasDownloading = false;
   let lastBadge = "";
+  /** One of the line's buttons was just pressed: the keys stay in the line when that button goes away. */
+  let acted = false;
 
   const state = h("span", { class: "ftm-state" });
   const retitle = (b: HTMLElement, tip: string) => {
@@ -59,6 +61,7 @@ export function footageModelPanel(o: {
   const tip = info("");
 
   const act = async (fn: () => Promise<FootageModelStatus>, ok?: string) => {
+    acted = true;
     try {
       st = await fn();
       if (ok) o.message(ok, "ok");
@@ -102,11 +105,16 @@ export function footageModelPanel(o: {
     bar.hidden = !dl;
     (bar.firstChild as HTMLElement).style.width = `${pct}%`;
     // The buttons stay (only shown, hidden and retitled): re-creating them would move them under the mouse.
+    const focused = acted || actions.contains(document.activeElement);
+    acted = false;
     cancelBtn.hidden = !dl;
     downloadBtn.hidden = !!dl || st.installed;
     retitle(downloadBtn, st.partial ? t("reframe.modelResume", { pct }) : t("reframe.modelDownload", { size }));
     removeBtn.hidden = !(st.installed || (st.partial && !dl));
     retitle(removeBtn, t("reframe.modelRemove", { size: st.installed ? size : fmtMB(st.partial ?? 0) }));
+    // The button just pressed may be gone (or a question took the keys away): they stay in this line, and Esc still closes Settings.
+    const at = document.activeElement as HTMLElement | null;
+    if (focused && (!at || at === document.body || at.hidden)) [downloadBtn, cancelBtn, removeBtn].find((b) => !b.hidden)?.focus();
     if (wasDownloading && !dl && st.installed) o.message(t("footageUi.modelDownloaded"), "ok");
     wasDownloading = !!dl;
   }

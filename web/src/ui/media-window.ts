@@ -338,7 +338,8 @@ export function openMediaWindow(env: MediaWindowEnv, assetId: string, at: MediaW
   const meta = [info.kind !== "audio" && info.width ? `${info.width}×${info.height}` : "", timed ? fmtDuration(duration) : ""].filter(Boolean).join(" · ");
   const dlg = h(
     "dialog",
-    { class: "mw-dlg", "data-asset": assetId },
+    // Focusable: a press on the picture or an empty spot leaves the keys in the window (I, O, Space), not in the editor behind it.
+    { class: "mw-dlg", "data-asset": assetId, tabindex: "-1" },
     h(
       "header",
       {},

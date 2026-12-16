@@ -65,6 +65,7 @@ dialog.mw-dlg {
 }
 dialog.mw-dlg[open] { display: flex; flex-direction: column; }
 dialog.mw-dlg::backdrop { background: rgba(6, 7, 9, .72); }
+dialog.mw-dlg:focus { outline: none; }
 dialog.mw-dlg > header { height: 46px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); }
 dialog.mw-dlg > header .spacer { flex: 1; }
 dialog.mw-dlg h2 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
