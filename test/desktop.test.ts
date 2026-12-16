@@ -60,6 +60,12 @@ describe.skipIf(!canRun)("desktop app", () => {
     w = await app.firstWindow();
     await w.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 30000 });
     expect(await w.evaluate(() => typeof window.chrisDesktop?.pickFolder)).toBe("function");
+    // A file dropped on the page: the bridge says where it is on this computer ("" when it has no file on disk).
+    expect(await w.evaluate(() => (window.chrisDesktop as unknown as { pathForFile(f: File): string }).pathForFile(new File(["x"], "pasted.txt")))).toBe("");
+    await w.evaluate(() => document.body.append(Object.assign(document.createElement("input"), { type: "file", id: "bridge-probe", hidden: true })));
+    await w.setInputFiles("#bridge-probe", file);
+    expect(await w.evaluate(() => (window.chrisDesktop as unknown as { pathForFile(f: File): string }).pathForFile((document.getElementById("bridge-probe") as HTMLInputElement).files![0]))).toBe(file);
+    await w.evaluate(() => document.getElementById("bridge-probe")!.remove());
     // HTML-in-Canvas is on (CanvasDrawElement flag in Electron 45): animations play live in the preview.
     expect(await w.evaluate(() => window.chrisCut.engine.liveSupported)).toBe(true);
     // Arquivo › Configurações… opens the settings dialog.
