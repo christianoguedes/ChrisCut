@@ -95,7 +95,8 @@ export class AutoEditCard {
   /** A request was sent and its run has not arrived yet (the card says it is starting, not the last run). */
   private pending = false;
 
-  // The setup face is built once: its parts are updated in place (the request box keeps its text and focus).
+  // The setup face is built once: its parts are updated in place (the request box keeps its text and focus),
+  // and it is kept while closed (what was typed is there the next time).
   private marks = h("div", { class: "ae-marks" });
   private chips = h("div", { class: "ae-chips" });
   private request = h("textarea", { class: "ae-request", rows: 3, placeholder: t("autoEdit.placeholder"), "aria-label": t("autoEdit.placeholder") });
@@ -129,7 +130,8 @@ export class AutoEditCard {
       this.request,
       h("div", { class: "ae-actions" }, this.go),
     );
-    this.root.append(this.setupEl, this.runEl);
+    // The setup face is in the page only while it shows: the chat's own message box stays the panel's only one otherwise.
+    this.root.append(this.runEl);
     host.append(this.root);
     env.store.on(() => this.mode === "setup" && this.renderMedia());
     void this.load();
@@ -191,7 +193,8 @@ export class AutoEditCard {
     this.mode = mode;
     this.root.hidden = mode === "hidden";
     this.root.dataset.mode = mode;
-    this.setupEl.hidden = mode !== "setup";
+    if (mode === "setup") this.root.prepend(this.setupEl);
+    else this.setupEl.remove();
     this.runEl.hidden = mode !== "run";
     if (mode === "setup") {
       this.renderChips();

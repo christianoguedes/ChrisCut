@@ -51,7 +51,7 @@ const booted = () => page.waitForFunction(() => window.chrisCut?.state().clips >
 
 const button = () => page.locator('.tl-toolbar [data-act="auto-edit"]');
 const card = () => page.locator(".chat .ae-card");
-/** The card's run face (steps, report, undo); the setup face stays in the DOM, hidden. */
+/** The card's run face (steps, report, undo). */
 const ran = () => card().locator(".ae-run");
 const chip = (id: string) => card().locator(`.ae-chips [data-chip="${id}"]`);
 const pressed = async (id: string) => (await chip(id).getAttribute("aria-pressed")) === "true";
@@ -115,6 +115,8 @@ describe("auto edit in the editor", () => {
     expect(colors.find(([act]) => act === "auto-edit")![1]).toBe("rgb(143, 227, 184)");
     expect(colors.filter(([, c]) => c === "rgb(143, 227, 184)")).toHaveLength(1);
     expect(await card().isVisible()).toBe(false);
+    // Closed, the card adds no second message box to the panel.
+    expect(await page.locator(".chat textarea").count()).toBe(1);
 
     await b.click();
     expect(await chatOpen()).toBe(true);
