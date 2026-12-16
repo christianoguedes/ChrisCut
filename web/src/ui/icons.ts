@@ -168,6 +168,13 @@ const PATHS: Record<string, string> = {
   film: `<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 3.5v17M16 3.5v17M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4"/>`,
   // ----- auto reframe: a crosshair (the camera follows a person)
   target: `<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2.5V6M12 18v3.5M2.5 12H6M18 12h3.5"/>`,
+  // ----- clip inspector tabs (quick tiles and effect lines)
+  crop: `<path d="M6.5 3v14.5H21"/><path d="M3 6.5h14.5V21"/>`,
+  person: `<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>`,
+  drop: `<path d="M12 3.5c3.8 4.6 5.8 7.7 5.8 10.6a5.8 5.8 0 0 1-11.6 0c0-2.9 2-6 5.8-10.6Z"/>`,
+  waves: `<path d="M4 14v-4M8 17V7M12 14.5v-5M16 16V8M20 13.5v-3"/>`,
+  // An outline sparkle (effects, "Improve voice"): the filled spark stays the assistant's.
+  sparkle: `<path d="M11 4c.6 4.2 2 5.6 6.2 6.2-4.2.6-5.6 2-6.2 6.2-.6-4.2-2-5.6-6.2-6.2C9 9.6 10.4 8.2 11 4Z"/><path d="M18 15v4.5M15.75 17.25h4.5"/>`,
 };
 
 // Names the Text workspace spec uses for drawings the set already has.

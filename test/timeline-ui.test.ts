@@ -13,7 +13,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { Project } from "../src/schema/project.js";
-import { boxOf, freshDir } from "./helpers.js";
+import { boxOf, freshDir, inspTab } from "./helpers.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SHOTS = process.env.UI_SHOTS_DIR;
@@ -127,6 +127,7 @@ describe("dragging a dissolve onto the timeline", () => {
 
   it("the inspector's chip drags too", async () => {
     await page.click('[data-clip="c3"]', { position: { x: 20, y: 10 } });
+    await inspTab(page, "effects");
     await page.locator(".insp .dz-chip").scrollIntoViewIfNeeded();
     const chip = center(await box(".insp .dz-chip"));
     const c3 = await box('[data-clip="c3"]');

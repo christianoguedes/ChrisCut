@@ -11,7 +11,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { frameSize, type Project } from "../src/schema/project.js";
-import { boxOf, freshDir } from "./helpers.js";
+import { boxOf, freshDir, inspTab } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -295,9 +295,10 @@ describe("preview handles and inspector", () => {
   it("chroma key presets, RGB color and eyedropper", async () => {
     await page.evaluate(() => window.chrisCut.seek(1.6));
     await page.click('[data-clip="t1"]');
-    // The checkbox shows or hides its options at once (it used to need another selection:
+    await inspTab(page, "effects");
+    // The switch shows or hides its options at once (it used to need another selection:
     // the focused checkbox held the inspector's re-render back).
-    const toggle = page.locator("label.check", { hasText: t("inspector.chromaToggle") });
+    const toggle = page.locator('[data-act="chroma-toggle"]');
     await toggle.click();
     expect((await clip("t1")).chromaKey?.enabled).toBe(false);
     await page.locator(".swatch[data-color]").first().waitFor({ state: "detached" });
@@ -308,7 +309,7 @@ describe("preview handles and inspector", () => {
     await page.locator('.swatch[data-color="magenta"]').click();
     expect((await clip("t1")).chromaKey!.color).toBe("magenta");
     // A custom color: from the color well, then its hex appears beside it and can be typed.
-    const sec = page.locator("section", { hasText: t("inspector.chroma") });
+    const sec = page.locator(".chroma-sec");
     expect(await sec.locator("input.hex").count()).toBe(0);
     await sec.locator(".swatch.custom input[type=color]").fill("#12ab34");
     expect((await clip("t1")).chromaKey!.color).toBe("#12AB34");
@@ -430,11 +431,12 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
   it("keyframes: ⏱ on Position then a change at another time animates x and y together; ◆ shows on the timeline; ] jumps", async () => {
     await page.evaluate(() => window.chrisCut.seek(1));
     await page.click('[data-clip="c3"]', { position: { x: 30, y: 10 } });
-    // Without keyframes the row already shows ⏱ ‹ ◆ › (previous/next disabled); ◆ adds the first one, like ⏱.
+    await inspTab(page, "image");
+    // Without keyframes the row shows only ⏱, which adds the first one; ‹ ◆ › appear once it is animated.
     const row = page.locator('.insp [data-prop="xy"]');
+    expect(await row.locator(".kf").count()).toBe(1);
+    await row.locator(".kf.watch").click();
     expect(await row.locator(".kf").count()).toBe(4);
-    expect(await row.locator(".kf:disabled").count()).toBe(2);
-    await row.locator(".kf.dia").click();
     expect((await clip("c3")).keyframes?.x).toHaveLength(1);
     await page.keyboard.press("Control+z");
     expect((await clip("c3")).keyframes?.x ?? []).toHaveLength(0);

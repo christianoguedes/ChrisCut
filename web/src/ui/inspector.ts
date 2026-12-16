@@ -57,6 +57,8 @@ export interface InspectorEnv {
   dragDissolve(e: PointerEvent): void;
   /** Crop mode on the preview (handles over the picture, Canva style). */
   cropOnPreview?(clipId: string): void;
+  /** Opens the auto reframe dialog for a clip (the "Follow person" tile). Without it the tile is not shown. */
+  reframe?(clipId: string): void;
   /** A short note to the person (e.g. "saved as your default style"). */
   message?(text: string): void;
   /** The preview's resolved timeline (automatic ducking reads it). */
@@ -242,9 +244,18 @@ async function reframeCall(method: string, url: string, body?: unknown): Promise
   return data;
 }
 
+type ClipTab = "image" | "effects" | "audio";
+type FoldKey = "vars" | "reframe" | "motion" | "crop";
+
 export class Inspector {
   private root = h("div", { class: "insp" });
   private lastKey = "";
+  /** The clip panel's tab; remembered from one clip to the next. */
+  private clipTab: ClipTab = "image";
+  /** Foldable sections of the Image tab. `crop` undefined = open only when the clip has a crop. */
+  private open: { vars: boolean; reframe: boolean; motion: boolean; crop: boolean | undefined } = { vars: true, reframe: true, motion: true, crop: undefined };
+  /** The speed presets row under the time values. */
+  private speedOpen = false;
   private textFocus: string | null = null;
 
   /** A range input of the panel is held down (its live edits must not redraw the panel). */
@@ -278,7 +289,13 @@ export class Inspector {
     if (!force && focusedInside && key === this.lastKey) return;
     // A slider being dragged would be replaced under the pointer (and the drag lost): redraw on release.
     if (!force && this.rangeHeld && key === this.lastKey) return;
+    const changed = key !== this.lastKey;
     this.lastKey = key;
+    if (changed) {
+      // A transition was selected (timeline, or "+ Dissolve"): its controls are in Effects.
+      if (this.store.selection?.kind === "transition") this.clipTab = "effects";
+      this.open.crop = undefined;
+    }
     const sel = this.store.selection;
     const p = this.store.project;
     let body: HTMLElement[];
@@ -390,6 +407,50 @@ export class Inspector {
     return section(title, ...children);
   }
 
+  /** An on/off switch: a real checkbox (tests check/uncheck it) drawn as a switch by CSS. */
+  private switchInput(on: boolean, act: string, label: string, change: (on: boolean) => void): HTMLElement {
+    const input = h("input", { type: "checkbox", checked: on, "data-act": act, "aria-label": label });
+    input.addEventListener("change", () => change(input.checked));
+    return h("label", { class: "sw" }, input, h("i", {}));
+  }
+
+  /**
+   * One effect as a line: icon, name (its explanation is the tooltip), state marks, switch.
+   * `body` (the effect's controls) shows under it only while it is on.
+   */
+  private fxRow(
+    o: { cls: string; icon: string; label: string; tip: string; on: boolean; act: string; change(on: boolean): void; marks?: (HTMLElement | null)[] },
+    ...body: (HTMLElement | null)[]
+  ): HTMLElement {
+    const head = h(
+      "div",
+      { class: "fx-head" },
+      inlineIcon(o.icon, 16),
+      h("span", { class: "fx-label", "data-tip": o.tip }, o.label),
+      ...(o.marks ?? []),
+      this.switchInput(o.on, o.act, o.label, o.change),
+    );
+    const shown = body.filter(Boolean);
+    return h("div", { class: `fx ${o.cls}${o.on ? " on" : ""}` }, head, o.on && shown.length ? h("div", { class: "fx-body" }, ...shown) : null);
+  }
+
+  /**
+   * A foldable section. The title is the h3's FIRST child (tests read it); its tooltip replaces the ⓘ.
+   * `marks` (a state badge, a reset button, a short summary) sit between the title and the chevron.
+   */
+  private fold(key: FoldKey, title: [string, string], open: boolean, marks: (HTMLElement | null)[], ...children: (HTMLElement | null)[]): HTMLElement {
+    const toggle = () => {
+      this.open[key] = !open;
+      this.render(true);
+    };
+    const chev = iconButton(open ? "up" : "down", t("inspector.fold"), toggle, { cls: "sm flat fold-btn" });
+    chev.setAttribute("aria-expanded", String(open));
+    const head = h("h3", { class: "fold-head" }, h("span", { class: "fold-title", "data-tip": title[1], onclick: toggle }, title[0]), ...marks, chev);
+    const sec = h("section", { class: `fold${open ? " open" : ""}` }, head, ...(open ? children : []));
+    sec.dataset.fold = key;
+    return sec;
+  }
+
   private color(label: string, value: string, set: (v: string) => Project): HTMLElement {
     const input = h("input", { type: "color", value: value.toLowerCase() });
     const hex = h("input", { type: "text", value: value.toUpperCase(), class: "hex", maxLength: 7 });
@@ -458,18 +519,50 @@ export class Inspector {
     const tt = c.transform;
     const frame = frameSize(p);
 
-    // Header: the name is edited in place; type and size underneath.
+    // Header: the name is edited in place, the delete icon beside it; type and size underneath.
     const nameInput = h("input", { type: "text", class: "insp-name", value: c.name ?? "", placeholder: asset?.name ?? c.asset, "data-tip": t("inspector.clipName") });
     nameInput.addEventListener("change", () => this.apply(up({ name: nameInput.value || undefined })));
     nameInput.addEventListener("keydown", (e: KeyboardEvent) => e.key === "Enter" && nameInput.blur());
+    const del = iconButton("trash", t("inspector.deleteClip"), () => this.apply(deleteClip(this.store.project, c.id)), { cls: "sm flat danger", data: { act: "delete-clip" } });
     const header = h(
       "div",
       { class: "insp-head" },
-      nameInput,
+      h("div", { class: "insp-head-row" }, nameInput, del),
       h("div", { class: "sub" }, `${isImage ? t("inspector.kindImage") : isAudio ? t("inspector.kindAudio") : isAnimationAsset(asset) ? t("inspector.kindAnimation") : t("inspector.kindVideo")}${media?.width ? ` · ${media.width}×${media.height}` : ""} · ${c.id}`),
     );
 
-    // Time: three values side by side.
+    // Speed (video and audio clips): a 4th time value (0.1× to 10×); its presets fold out under the grid.
+    // The clip keeps the same piece of the file, so it gets longer (slow motion) or shorter on the
+    // timeline, and what follows on its track moves along.
+    let speedCell: HTMLElement | null = null;
+    let speedPresets: HTMLElement | null = null;
+    if (speedApplies(asset?.type)) {
+      const sp = clipSpeed(c);
+      const setSp = (v: number) => setClipSpeed(this.store.project, this.store.media, c.id, v);
+      const more = iconButton(this.speedOpen ? "up" : "down", t("inspector.speedPresets"), () => ((this.speedOpen = !this.speedOpen), this.render(true)), { cls: "sm flat", data: { act: "speed-more" } });
+      more.setAttribute("aria-expanded", String(this.speedOpen));
+      const quiet = sp < 0.25 || sp > 4;
+      speedCell = h(
+        "div",
+        { class: "tcell speed-cell" },
+        h("label", { "data-tip": t("inspector.speedHint") }, t("inspector.speed")),
+        h(
+          "div",
+          { class: "speed-val" },
+          this.scrub(sp, (v) => setSp(Math.min(MAX_SPEED, Math.max(MIN_SPEED, v))), { step: 0.05, min: MIN_SPEED, max: MAX_SPEED, digits: 2, suffix: "×", tip: t("inspector.speedTip") }),
+          quiet ? h("span", { class: "state-badge error", "data-speed-hint": "", "data-tip": t("inspector.speedQuiet"), "aria-label": t("inspector.speedQuiet") }, inlineIcon("mute", 13)) : null,
+          more,
+        ),
+      );
+      if (this.speedOpen)
+        speedPresets = h(
+          "div",
+          { class: "seg wrap speed-presets" },
+          ...[0.25, 0.5, 1, 2, 4].map((v) => h("button", { class: Math.abs(sp - v) < 1e-6 ? "on" : "", "data-speed": String(v), onclick: () => this.apply(setSp(v)) }, fmtSpeed(v))),
+        );
+    }
+
+    // Time: three values side by side (plus the speed).
     const tcell = (label: string, el: HTMLElement) => h("div", { class: "tcell" }, h("label", {}, label), el);
     const timeSec = h(
       "section",
@@ -477,9 +570,9 @@ export class Inspector {
       tcell(t("inspector.start"), this.scrub(c.start, (v) => up({ start: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: t("inspector.startTip") })),
       isImage ? null : tcell(t("inspector.in"), this.scrub(c.in, (v) => up({ in: Math.max(0, v) }), { step: 1 / p.format.fps, min: 0, digits: 2, suffix: "s", tip: t("inspector.inTip") })),
       tcell(t("inspector.duration"), this.scrub(len, (v) => trimEnd(this.store.project, this.store.media, c.id, c.start + Math.max(0.04, v)), { step: 1 / p.format.fps, min: 0.04, digits: 2, suffix: "s" })),
+      speedCell,
+      speedPresets,
     );
-
-    const speedSec = speedApplies(asset?.type) ? this.speedSection(c) : null;
 
     const fitSel = h(
       "select",
@@ -498,93 +591,153 @@ export class Inspector {
     const val = (prop: Animatable) => propValue(c, prop, local, frame);
     // The playhead may have moved since this panel was drawn: use its time when the edit happens.
     const setAt = (prop: Animatable) => (v: number) => setPropAt(this.store.project, c.id, prop, this.env.time() - c.start, v);
-    const transformSec = isAudio
+
+    const kind = media?.kind ?? (asset?.type === "image" ? "image" : asset?.type === "audio" ? "audio" : "video");
+    const isAnim = !!asset && isAnimationAsset(asset);
+
+    // ----- Image tab: quick tiles, then foldable sections.
+    const tile = (id: string, icon: string, label: string, tip: string, run: () => void, cls = "") => {
+      const b = h("button", { type: "button", class: cls, "data-tip": tip, onclick: run }, inlineIcon(icon, 18), h("span", {}, label));
+      b.dataset.quick = id;
+      return b;
+    };
+    const canFollow = !!this.env.reframe && canReframeClip(p, this.store.media, c);
+    const following = !!c.reframe || !!this.store.snapshot.reframe?.[c.id];
+    const quickRow = isAudio
       ? null
-      : this.section(
-          [
-            t("inspector.motion"),
-            t("inspector.motionHint"),
-          ],
+      : h(
+          "div",
+          { class: "quick" },
+          tile("center", "dot", t("inspector.quickCenter"), t("inspector.center"), () => this.apply(up({ transform: { x: undefined, y: undefined } as never }))),
+          tile("fill", "fit", t("inspector.quickFill"), t("inspector.fillScreen"), () => this.apply(up({ transform: { fit: "cover", scale: 1, x: undefined, y: undefined, rotation: 0 } as never }))),
+          this.env.cropOnPreview
+            ? tile(
+                "crop",
+                "crop",
+                t("inspector.quickCrop"),
+                t("inspector.cropOnPreviewHint"),
+                () => {
+                  this.open.crop = true;
+                  this.env.cropOnPreview?.(c.id);
+                  this.render(true);
+                },
+                "crop-on-preview",
+              )
+            : null,
+          canFollow
+            ? tile(
+                "follow",
+                "person",
+                t("inspector.quickFollow"),
+                t("reframe.tip"),
+                () => {
+                  if (following) {
+                    this.open.reframe = true;
+                    this.render(true);
+                  } else this.env.reframe?.(c.id);
+                },
+                following ? "on" : "",
+              )
+            : null,
+        );
+
+    const varsSec = isAnim ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
+    const reframeSec = this.reframeSection(c);
+
+    const resetMotion = quick("refresh", t("inspector.reset"), { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }, true);
+    const motionSec = isAudio
+      ? null
+      : this.fold(
+          "motion",
+          [t("inspector.motion"), t("inspector.motionHint")],
+          this.open.motion,
+          [resetMotion],
           this.animated(c, ["x", "y"], local, this.prow(t("inspector.position"), this.scrub(val("x"), setAt("x"), { suffix: "X", tip: t("inspector.xTip") }), this.scrub(val("y"), setAt("y"), { suffix: "Y", tip: t("inspector.yTip") }))),
           this.animated(c, "scale", local, this.prow(t("inspector.zoom"), this.scrub(val("scale"), (v) => setAt("scale")(v), { scale: 100, min: 1, max: 1000, suffix: "%" }))),
           this.animated(c, "rotation", local, this.prow(t("inspector.rotation"), this.scrub(val("rotation"), setAt("rotation"), { min: -3600, max: 3600, suffix: "°" }))),
           this.animated(c, "opacity", local, this.prow(t("inspector.opacity"), this.scrub(val("opacity"), setAt("opacity"), { scale: 100, min: 0, max: 100, suffix: "%" }))),
           this.easeRow(c, local),
-          h(
-            "div",
-            { class: "f prow" },
-            h("span", {}, t("inspector.fit")),
-            h(
-              "div",
-              { class: "vals" },
-              fitSel,
-              quick("dot", t("inspector.center"), { x: undefined, y: undefined }),
-              quick("fit", t("inspector.fillScreen"), { fit: "cover", scale: 1, x: undefined, y: undefined, rotation: 0 }),
-              quick("refresh", t("inspector.reset"), { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }, true),
-            ),
-          ),
+          h("div", { class: "f prow" }, h("span", {}, t("inspector.fit")), h("div", { class: "vals" }, fitSel)),
         );
 
-    const transitionSec = isAudio ? null : this.transitionSection(c, len);
     const cropSec = isAudio ? null : this.cropSection(c, up);
 
-    const chromaSec = isAudio ? null : this.chromaSection(c, up);
-
-    const kind = media?.kind ?? (asset?.type === "image" ? "image" : asset?.type === "audio" ? "audio" : "video");
+    // ----- Effects tab: transitions as two cards, then one switch line per effect.
+    const transitionSec = isAudio ? null : this.transitionSection(c, len);
+    const cutoutSec = (kind === "video" || kind === "image") && !media?.alpha && !isAnim ? this.cutoutSection(c, kind === "image") : null;
     const backdropSec = canHaveBackdrop(kind, media?.alpha ?? (asset ? isAnimationAsset(asset) : false)) ? this.backdropSection(c, up) : null;
+    const chromaSec = isAudio ? null : this.chromaSection(c, up);
+    const fxItems = [cutoutSec, backdropSec, chromaSec].filter((x): x is HTMLElement => !!x);
+    const fxList = fxItems.length ? h("section", { class: "fx-list" }, ...fxItems) : null;
 
-    const cutoutSec = (kind === "video" || kind === "image") && !media?.alpha && !(asset && isAnimationAsset(asset)) ? this.cutoutSection(c, kind === "image") : null;
+    // ----- Audio tab: volume and fade, then ducking and "Improve voice" as switch lines.
+    let audioSec: HTMLElement | null = null;
+    if (!(isImage || (media && !media.hasAudio))) {
+      const volScrub = this.scrub(val("volume"), setAt("volume"), { scale: 100, min: 0, max: 400, suffix: "%" });
+      const volRange = h("input", { type: "range", class: "vol-range", min: "0", max: "200", step: "1", value: String(Math.min(200, Math.round(val("volume") * 100))), "aria-label": t("inspector.volume") });
+      volRange.addEventListener("input", () => {
+        volScrub.querySelector("input")!.value = volRange.value;
+        this.store.transient(setAt("volume")(Number(volRange.value) / 100));
+      });
+      volRange.addEventListener("change", () => this.store.commit());
+      const volumeRow = this.animated(
+        c,
+        "volume",
+        local,
+        this.prow(
+          t("inspector.volume"),
+          volRange,
+          volScrub,
+          iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? t("timeline.unmute") : t("timeline.mute"), () => this.apply(up({ audio: { muted: !c.audio.muted } as never })), {
+            cls: `sm flat${c.audio.muted ? " on" : ""}`,
+          }),
+        ),
+      );
+      const fadeRow = this.prow(
+        t("inspector.fade"),
+        this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
+        this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
+      );
+      audioSec = h("div", {}, h("section", { class: "audio-sec" }, volumeRow, fadeRow), isAnim ? null : h("section", { class: "fx-list" }, this.duckRows(c), this.voiceRows(c)));
+    }
 
-    const audioSec =
-      isImage || (media && !media.hasAudio)
-        ? null
-        : this.section(
-            [t("inspector.audio"), t("inspector.audioHint")],
-            this.animated(
-              c,
-              "volume",
-              local,
-              this.prow(
-                t("inspector.volume"),
-                this.scrub(val("volume"), setAt("volume"), { scale: 100, min: 0, max: 400, suffix: "%" }),
-                iconButton(c.audio.muted ? "mute" : "volume", c.audio.muted ? t("timeline.unmute") : t("timeline.mute"), () => this.apply(up({ audio: { muted: !c.audio.muted } as never })), {
-                  cls: `sm flat${c.audio.muted ? " on" : ""}`,
-                }),
-              ),
-            ),
-            this.prow(
-              t("inspector.fade"),
-              this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
-              this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
-            ),
-            asset && isAnimationAsset(asset) ? null : this.duckRows(c),
-            asset && isAnimationAsset(asset) ? null : this.voiceRows(c),
-          );
+    // ----- The tabs.
+    const hasAudioTab = !!audioSec;
+    const tabsAvail: ClipTab[] = isAudio ? ["audio"] : hasAudioTab ? ["image", "effects", "audio"] : ["image", "effects"];
+    // The remembered tab may not exist for this clip (an audio clip has only Audio): show the first, keep the memory.
+    const tab = tabsAvail.includes(this.clipTab) ? this.clipTab : tabsAvail[0];
 
-    const varsSec = asset && isAnimationAsset(asset) ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
-    const reframeSec = this.reframeSection(c);
+    const fxCount = [c.transitionIn, c.transitionOut, c.cutout, c.backdrop, c.chromaKey?.enabled].filter(Boolean).length;
+    const audioCount = [c.audio.duck, c.audio.voice].filter(Boolean).length;
+    const tabDefs: Record<ClipTab, { label: string; icon: string; count: number }> = {
+      image: { label: t("inspector.tabImage"), icon: "image", count: 0 },
+      effects: { label: t("inspector.tabEffects"), icon: "sparkle", count: fxCount },
+      audio: { label: t("inspector.tabAudio"), icon: "volume", count: audioCount },
+    };
+    const tabBar =
+      tabsAvail.length > 1
+        ? h(
+            "div",
+            { class: "insp-tabs", role: "tablist", "aria-label": t("inspector.tabs") },
+            ...tabsAvail.map((id) => {
+              const d = tabDefs[id];
+              const b = h(
+                "button",
+                { type: "button", class: id === tab ? "on" : "", role: "tab", "aria-selected": String(id === tab), onclick: () => ((this.clipTab = id), this.render(true)) },
+                inlineIcon(d.icon, 15),
+                h("span", {}, d.label),
+                d.count ? h("b", { class: "tab-count" }, String(d.count)) : null,
+              );
+              b.dataset.tab = id;
+              return b;
+            }),
+          )
+        : null;
 
-    const danger = h("div", { class: "row end" }, h("button", { class: "btn sm danger", onclick: () => this.apply(deleteClip(this.store.project, c.id)) }, t("inspector.deleteClip")));
-    return [header, timeSec, speedSec!, varsSec!, reframeSec!, transformSec!, cropSec!, transitionSec!, cutoutSec!, backdropSec!, chromaSec!, audioSec!, danger].filter(Boolean);
-  }
-
-  /**
-   * Speed (video and audio clips): a value (0.1× to 10×) and presets. The
-   * clip keeps the same piece of the file, so it gets longer (slow motion) or
-   * shorter on the timeline, and what follows on its track moves along.
-   */
-  private speedSection(c: Clip): HTMLElement {
-    const sp = clipSpeed(c);
-    const set = (v: number) => setClipSpeed(this.store.project, this.store.media, c.id, v);
-    const preset = (v: number) =>
-      h("button", { class: Math.abs(sp - v) < 1e-6 ? "on" : "", "data-speed": String(v), onclick: () => this.apply(set(v)) }, fmtSpeed(v));
-    const quiet = sp < 0.25 || sp > 4;
-    return this.section(
-      [t("inspector.speed"), t("inspector.speedHint")],
-      this.prow(t("inspector.speed"), this.scrub(sp, (v) => set(Math.min(MAX_SPEED, Math.max(MIN_SPEED, v))), { step: 0.05, min: MIN_SPEED, max: MAX_SPEED, digits: 2, suffix: "×", tip: t("inspector.speedTip") })),
-      h("div", { class: "seg wrap speed-presets" }, ...[0.25, 0.5, 1, 2, 4].map(preset)),
-      quiet ? h("span", { class: "state-badge error", "data-speed-hint": "", "data-tip": t("inspector.speedQuiet"), "aria-label": t("inspector.speedQuiet") }, inlineIcon("mute", 13)) : null,
-    );
+    const body = tab === "image" ? [quickRow, varsSec, reframeSec, motionSec, cropSec] : tab === "effects" ? [transitionSec, fxList] : [audioSec];
+    const pane = h("div", { class: "insp-tab" }, ...body.filter((x): x is HTMLElement => !!x));
+    pane.dataset.tab = tab;
+    return [h("div", { class: "insp-top" }, header, timeSec, tabBar), pane];
   }
 
   /**
@@ -593,19 +746,26 @@ export class Inspector {
    */
   private duckRows(c: Clip): HTMLElement {
     const d = c.audio.duck;
-    const wrap = h("div", { class: "duck", "data-duck": d ? (d.locked ? "locked" : "on") : "off" });
-    const toggle = h("input", { type: "checkbox", checked: !!d, "data-act": "duck-toggle" });
-    toggle.addEventListener("change", () => this.apply(toggle.checked ? setClipDuck(this.store.project, c.id, {}) : unlockAndOff(this.store.project, c.id)));
-    wrap.append(h("label", { class: "f prow check", "data-tip": t("ducking.tip") }, h("span", {}, t("ducking.title")), h("div", { class: "vals" }, toggle)));
+    const wrap = h("div", { class: `fx duck${d ? " on" : ""}`, "data-duck": d ? (d.locked ? "locked" : "on") : "off" });
+    const head = h(
+      "div",
+      { class: "fx-head" },
+      inlineIcon("waves", 16),
+      h("span", { class: "fx-label", "data-tip": t("ducking.tip") }, t("ducking.title")),
+      this.switchInput(!!d, "duck-toggle", t("ducking.title"), (v) => this.apply(v ? setClipDuck(this.store.project, c.id, {}) : unlockAndOff(this.store.project, c.id))),
+    );
+    wrap.append(head);
+    const body = h("div", { class: "fx-body" });
     if (!d) return wrap;
     if (d.locked) {
-      wrap.append(
+      body.append(
         h("div", { class: "row end" }, h("button", { class: "btn sm", "data-act": "duck-restore", "data-tip": t("ducking.lockedHint"), onclick: () => this.apply(unlockDuck(this.store.project, c.id)) }, t("ducking.restore"))),
       );
+      wrap.append(body);
       return wrap;
     }
     const s = duckSettings(d);
-    wrap.append(
+    body.append(
       this.prow(
         t("ducking.amount"),
         this.scrub(-s.amount, (v) => setClipDuck(this.store.project, c.id, { ...d, amount: Math.round(Math.max(1, Math.min(40, -v)) * 10) / 10 }), { step: 0.5, min: -40, max: -1, digits: 1, suffix: " dB", tip: t("ducking.amountTip") }),
@@ -620,9 +780,9 @@ export class Inspector {
     const state = pending ? t("ducking.finding") : inside ? tn("ducking.found", inside) : t("ducking.none");
     const badge = stateBadge("duck-state", pending ? "working" : inside ? "ready" : "none", state, pending ? undefined : String(inside));
     badge.dataset.state = pending ? "pending" : String(inside);
-    wrap.querySelector(".f.prow .vals")?.append(badge);
+    head.insertBefore(badge, head.lastChild);
     if (rc && inside) {
-      wrap.append(
+      body.append(
         h(
           "div",
           { class: "row end" },
@@ -639,6 +799,7 @@ export class Inspector {
         ),
       );
     }
+    wrap.append(body);
     return wrap;
   }
 
@@ -657,25 +818,27 @@ export class Inspector {
       this.voiceChoosing = null;
       this.apply(setClipVoice(this.store.project, c.id, voice));
     };
-    const wrap = h("div", { class: "voice", "data-voice": v?.engine ?? "off" });
+    const wrap = h("div", { class: `fx voice${v ? " on" : ""}`, "data-voice": v?.engine ?? "off" });
+    const choosing = this.voiceChoosing === c.id;
+    const head = h(
+      "div",
+      { class: "fx-head" },
+      inlineIcon("sparkle", 16),
+      h("span", { class: "fx-label", "data-tip": t("inspector.voiceTip") }, t("inspector.voiceImprove")),
+      this.switchInput(!!v || choosing, v ? "voice-restore" : "voice-open", t("inspector.voiceImprove"), (on) => {
+        if (v) set(undefined); // on → off: back to the original sound
+        else ((this.voiceChoosing = on ? c.id : null), this.render(true)); // off → the choice of engine
+      }),
+    );
+    wrap.append(head);
+    const body = h("div", { class: "fx-body" });
     if (!v) {
-      if (this.voiceChoosing !== c.id) {
-        wrap.append(
-          h(
-            "div",
-            { class: "f prow" },
-            h("span", {}, t("inspector.voice")),
-            h("div", { class: "vals" }, h("button", { class: "btn sm", "data-act": "voice-open", "data-tip": t("inspector.voiceTip"), onclick: () => ((this.voiceChoosing = c.id), this.render(true)) }, `✨ ${t("inspector.voiceImprove")}`)),
-          ),
-        );
-        return wrap;
-      }
+      if (!choosing) return wrap;
+      // Nothing is processed (and no credits spent) until an engine is chosen; turning the switch off cancels.
       const card = (engine: "local" | "elevenlabs", title: string, hint: string) =>
         h("button", { class: "voice-card", "data-engine": engine, onclick: () => set({ engine }) }, h("b", {}, title), h("small", {}, hint));
-      wrap.append(
-        h("div", { class: "voice-head" }, h("span", {}, t("inspector.voiceChoose")), iconButton("close", t("common.cancel"), () => ((this.voiceChoosing = null), this.render(true)), { cls: "sm flat" })),
-        h("div", { class: "voice-cards" }, card("local", t("inspector.voiceLocal"), t("inspector.voiceLocalHint")), card("elevenlabs", t("inspector.voiceOnline"), t("inspector.voiceOnlineHint"))),
-      );
+      body.append(h("div", { class: "voice-cards" }, card("local", t("inspector.voiceLocal"), t("inspector.voiceLocalHint")), card("elevenlabs", t("inspector.voiceOnline"), t("inspector.voiceOnlineHint"))));
+      wrap.append(body);
       return wrap;
     }
     const segBtn = (on: boolean, label: string, tip: string, fn: () => void, attr: Record<string, string>) => h("button", { class: on ? "on" : "", "data-tip": tip, onclick: fn, ...attr }, label);
@@ -685,26 +848,23 @@ export class Inspector {
       segBtn(v.engine === "local", t("inspector.voiceLocalShort"), t("inspector.voiceLocalHint"), () => v.engine !== "local" && set({ engine: "local" }), { "data-engine": "local" }),
       segBtn(v.engine === "elevenlabs", t("inspector.voiceOnlineShort"), `${t("inspector.voiceOnlineHint")} ${t("inspector.voiceCost")}`, () => v.engine !== "elevenlabs" && set({ engine: "elevenlabs" }), { "data-engine": "elevenlabs" }),
     );
-    wrap.append(h("div", { class: "f prow" }, h("span", {}, t("inspector.voice")), h("div", { class: "vals" }, engineSeg)));
+    body.append(h("div", { class: "f prow" }, h("span", {}, t("inspector.voice")), h("div", { class: "vals" }, engineSeg)));
     if (v.engine === "local") {
       const st = v.strength ?? "medium";
       const sb = (s: "light" | "medium" | "strong", label: string) =>
         segBtn(st === s, label, t("inspector.voiceStrengthTip"), () => st !== s && set({ engine: "local", strength: s === "medium" ? undefined : s }), { "data-strength": s });
-      wrap.append(
+      body.append(
         h("div", { class: "f prow" }, h("span", {}, t("inspector.voiceStrength")), h("div", { class: "vals" }, h("div", { class: "seg" }, sb("light", t("inspector.voiceLight")), sb("medium", t("inspector.voiceMedium")), sb("strong", t("inspector.voiceStrong"))))),
       );
     }
     const status = this.store.snapshot.voice?.[c.id];
     const st = status?.state ?? "working";
     const text = st === "ready" ? t("inspector.voiceReady") : st === "error" ? t("inspector.voiceError", { error: (status as { error: string }).error }) : t("inspector.voiceWorking");
-    const head = wrap.querySelector<HTMLElement>(".f.prow .vals")!;
-    head.append(
-      ...[
-        stateBadge("voice-state", st, text),
-        st === "error" ? iconButton("refresh", t("inspector.voiceRetry"), () => void fetch(`/api/voice/${encodeURIComponent(c.id)}/retry`, { method: "POST" }), { cls: "sm flat", data: { act: "voice-retry" } }) : null,
-        iconButton("undo", `${t("inspector.voiceRestore")}: ${t("inspector.voiceRestoreTip")}`, () => set(undefined), { cls: "sm flat", data: { act: "voice-restore" } }),
-      ].filter((x): x is HTMLElement => !!x),
-    );
+    // The state mark and the retry sit in the head, just before the switch (which restores the original).
+    head.insertBefore(stateBadge("voice-state", st, text), head.lastChild);
+    if (st === "error")
+      head.insertBefore(iconButton("refresh", t("inspector.voiceRetry"), () => void fetch(`/api/voice/${encodeURIComponent(c.id)}/retry`, { method: "POST" }), { cls: "sm flat", data: { act: "voice-retry" } }), head.lastChild);
+    wrap.append(body);
     return wrap;
   }
 
@@ -718,7 +878,7 @@ export class Inspector {
     const tip =
       t("inspector.varsHint");
     if (!decls.length)
-      return this.section([t("inspector.vars"), tip], h("p", { class: "hint" }, t("inspector.noVars")));
+      return this.fold("vars", [t("inspector.vars"), tip], this.open.vars, [], h("p", { class: "hint" }, t("inspector.noVars")));
     const commit = () => {
       clearTimeout(this.varTimer);
       this.varTimer = undefined;
@@ -795,7 +955,7 @@ export class Inspector {
       row.dataset.varRow = d.id;
       return row;
     });
-    return this.section([t("inspector.vars"), tip], ...rows);
+    return this.fold("vars", [t("inspector.vars"), tip], this.open.vars, [], ...rows);
   }
 
   /** Adds the stopwatch and keyframe buttons to a property row. */
@@ -814,28 +974,28 @@ export class Inspector {
     row.classList.add("anim");
     if (on) row.classList.add("animated");
     row.dataset.prop = prop;
-    row.append(
-      h(
-        "span",
-        { class: "kfs" },
-        btn("stopwatch", on ? t("inspector.animOff") : t("inspector.animOn"), () =>
-          this.apply(list.reduce((p, pr) => setAnimated(p, c.id, pr, local, !on, frame), this.store.project)), on ? "on watch" : "watch"),
-        // Always shown (same row layout with or without keyframes); without any, the diamond adds the first one.
+    const watch = btn(
+      "stopwatch",
+      on ? t("inspector.animOff") : t("inspector.animOn"),
+      () => this.apply(list.reduce((p, pr) => setAnimated(p, c.id, pr, local, !on, frame), this.store.project)),
+      on ? "on watch" : "watch",
+    );
+    const kfs = h("span", { class: "kfs" }, watch);
+    // Previous / diamond / next only once the row has keyframes: an idle row shows one quiet button.
+    if (on)
+      kfs.append(
         btn("keyPrev", t("inspector.kfPrev"), () => this.env.seek(c.start + prev!), "flat", prev === undefined, "["),
         btn(
           "keyframe",
           here ? t("inspector.kfRemove") : t("inspector.kfAdd"),
-          () =>
-            this.apply(
-              list.reduce((p, pr) => (on ? toggleKeyframe(p, c.id, pr, local, frame) : setAnimated(p, c.id, pr, local, true, frame)), this.store.project),
-            ),
+          () => this.apply(list.reduce((p, pr) => toggleKeyframe(p, c.id, pr, local, frame), this.store.project)),
           here ? "on dia" : "flat dia",
           false,
           "Alt+K",
         ),
         btn("keyNext", t("inspector.kfNext"), () => this.env.seek(c.start + next!), "flat", next === undefined, "]"),
-      ),
-    );
+      );
+    row.append(kfs);
     return row;
   }
 
@@ -866,34 +1026,37 @@ export class Inspector {
     const row = (side: "in" | "out") => {
       const tr = side === "in" ? c.transitionIn : c.transitionOut;
       const label = side === "in" ? t("inspector.transIn") : t("inspector.transOut");
-      if (!tr) {
-        return this.prow(
-          label,
-          h("button", { class: "btn sm flat btn-ico add-tr", "data-tip": t("inspector.addDissolve"), onclick: () => this.env.addDissolve(c.id, side) }, inlineIcon("plus", 12), t("timeline.dissolve")),
-        );
-      }
-      const kind = tr.cross
-        ? inlineIcon("dissolve", 14, t("inspector.crossTip"))
-        : inlineIcon(side === "in" ? "fadeIn" : "fadeOut", 14, side === "in" ? t("inspector.fromTransparent") : t("inspector.toTransparent"));
-      return this.prow(
-        label,
-        kind,
-        this.scrub(tr.duration, (v) => setTransition(this.store.project, c.id, side, v), { step: 0.05, digits: 2, min: 0.04, max: Math.max(0.04, len), suffix: "s" }),
-        iconButton("close", t("inspector.removeTrans"), () => this.apply(setTransition(this.store.project, c.id, side, undefined)), { cls: "sm flat" }),
-      );
+      const kind = tr
+        ? tr.cross
+          ? inlineIcon("dissolve", 14, t("inspector.crossTip"))
+          : inlineIcon(side === "in" ? "fadeIn" : "fadeOut", 14, side === "in" ? t("inspector.fromTransparent") : t("inspector.toTransparent"))
+        : null;
+      const r = !tr
+        ? this.prow(
+            label,
+            h("button", { class: "btn sm flat btn-ico add-tr", "data-tip": t("inspector.addDissolve"), onclick: () => this.env.addDissolve(c.id, side) }, inlineIcon("plus", 12), t("timeline.dissolve")),
+          )
+        : this.prow(
+            label,
+            kind,
+            this.scrub(tr.duration, (v) => setTransition(this.store.project, c.id, side, v), { step: 0.05, digits: 2, min: 0.04, max: Math.max(0.04, len), suffix: "s" }),
+            iconButton("close", t("inspector.removeTrans"), () => this.apply(setTransition(this.store.project, c.id, side, undefined)), { cls: "sm flat" }),
+          );
+      const card = h("div", { class: "tr-card" }, r);
+      card.dataset.side = side;
+      return card;
     };
-    const sec = this.section(
-      [
-        t("inspector.transitions"),
-        t("inspector.transHint"),
-      ],
-      row("in"),
-      row("out"),
+    return h(
+      "section",
+      { class: "tr-sec" },
+      h(
+        "h3",
+        {},
+        h("span", { "data-tip": t("inspector.transHint") }, t("inspector.transitions")),
+        h("span", { class: "dz-chip sm", "data-tip": t("inspector.dragDissolve"), onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 12), t("timeline.dissolve")),
+      ),
+      h("div", { class: "tr-cards" }, row("in"), row("out")),
     );
-    sec.querySelector("h3")!.append(
-      h("span", { class: "dz-chip sm", "data-tip": t("inspector.dragDissolve"), onpointerdown: (e: PointerEvent) => this.env.dragDissolve(e) }, inlineIcon("dissolve", 12), t("timeline.dissolve")),
-    );
-    return sec;
   }
 
   private cropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {
@@ -926,12 +1089,13 @@ export class Inspector {
             { cls: "crop-reset" },
           )
         : null;
-    const onPreview = this.env.cropOnPreview
-      ? h("button", { class: "crop-on-preview", title: t("inspector.cropOnPreviewHint"), onclick: () => this.env.cropOnPreview?.(c.id) }, t("inspector.cropOnPreview"))
-      : null;
-    const sec = this.section(
+    // "Crop on the preview" is the Image tab's Crop tile; the section opens by itself when the clip has a crop.
+    const cropOpen = this.open.crop ?? (!!c.crop || keyed);
+    const sec = this.fold(
+      "crop",
       [t("inspector.crop"), t("inspector.cropHint")],
-      onPreview,
+      cropOpen,
+      [cropOpen || c.crop || keyed ? null : h("small", { class: "fold-sum" }, t("inspector.cropNone")), cropOpen ? reset : null],
       this.animated(c, [...CROP_PROPS], local, this.prow(t("inspector.cropTB"), edge("cropTop", t("inspector.cropTop")), edge("cropBottom", t("inspector.cropBottom")))),
       this.prow(t("inspector.cropLR"), edge("cropLeft", t("inspector.left")), edge("cropRight", t("inspector.right"))),
       dragText(
@@ -940,7 +1104,6 @@ export class Inspector {
         { drag: (v) => this.store.transient(setFeather(v)), dragEnd: () => this.store.commit() },
         { min: 0, max: 500, step: 1, suffix: " px", tip: t("inspector.featherDrag") },
       ),
-      reset,
     );
     sec.classList.add("crop-sec");
     return sec;
@@ -1028,11 +1191,12 @@ export class Inspector {
             act("trash", t("reframe.remove"), remove, "reframe-remove"),
           ]),
     );
-    const sec = this.section([t("reframe.title"), t("reframe.tip")], whoRow);
+    // While it works, failed or went stale the section stays open: the person must see it.
+    const rfOpen = this.open.reframe || st !== "ready";
+    const sec = this.fold("reframe", [t("reframe.title"), t("reframe.tip")], rfOpen, [badge], whoRow);
     sec.classList.add("rf-sec");
     sec.dataset.reframe = st ?? "stale";
-    if (badge) sec.querySelector("h3")!.append(badge);
-    if (st === "working" || !c.reframe) return sec;
+    if (st === "working" || !c.reframe || !rfOpen) return sec;
 
     // Smoothness and framing: recomputed from the cached analysis, else analysed again.
     const change = (patch: Partial<ReframeSettings>, live: boolean) => {
@@ -1088,9 +1252,7 @@ export class Inspector {
    */
   private cutoutSection(c: Clip, photo = false): HTMLElement {
     const on = !!c.cutout;
-    const toggle = h("input", { type: "checkbox", checked: on, "data-act": "cutout-toggle" });
-    toggle.addEventListener("change", () => this.apply(setClipCutout(this.store.project, c.id, toggle.checked)));
-    const line = h("div", { class: "f cutout-line" }, h("label", { class: "f check", "data-tip": t("cutout.hint") }, toggle, h("span", {}, t("cutout.on"))));
+    const marks: (HTMLElement | null)[] = [];
     if (on) {
       const status = this.store.snapshot.cutout?.[c.id];
       const st = status?.state ?? "working";
@@ -1103,17 +1265,22 @@ export class Inspector {
         a.append(inlineIcon("download", 16));
         return a;
       };
-      line.append(
-        ...[
-          stateBadge("cutout-state", st, text, st === "working" ? `${pct}%` : undefined),
-          photo && status?.state === "ready" ? save(status.url) : null,
-          st === "error" ? iconButton("refresh", t("cutout.retry"), () => void fetch(`/api/cutout/${encodeURIComponent(c.id)}/retry`, { method: "POST" }), { cls: "sm flat", data: { act: "cutout-retry" } }) : null,
-        ].filter((x): x is HTMLElement => !!x),
+      marks.push(
+        stateBadge("cutout-state", st, text, st === "working" ? `${pct}%` : undefined),
+        photo && status?.state === "ready" ? save(status.url) : null,
+        st === "error" ? iconButton("refresh", t("cutout.retry"), () => void fetch(`/api/cutout/${encodeURIComponent(c.id)}/retry`, { method: "POST" }), { cls: "sm flat", data: { act: "cutout-retry" } }) : null,
       );
     }
-    const sec = this.section([t("cutout.title"), t("cutout.tip")], line);
-    sec.classList.add("cutout-sec");
-    return sec;
+    return this.fxRow({
+      cls: "cutout-sec",
+      icon: "person",
+      label: t("cutout.title"),
+      tip: `${t("cutout.tip")}\n${t("cutout.hint")}`,
+      on,
+      act: "cutout-toggle",
+      change: (v) => this.apply(setClipCutout(this.store.project, c.id, v)),
+      marks,
+    });
   }
 
   /** The clip's file name without its extension. */
@@ -1124,11 +1291,16 @@ export class Inspector {
 
   private backdropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {
     const bd = c.backdrop;
-    const toggle = h("input", { type: "checkbox", checked: !!bd });
-    toggle.addEventListener("change", () => this.apply(up({ backdrop: toggle.checked ? { blur: 0.5 } : undefined })));
-    return this.section(
-      [t("inspector.backdrop"), t("inspector.backdropHint")],
-      h("label", { class: "f check" }, toggle, h("span", {}, t("inspector.backdropOn"))),
+    return this.fxRow(
+      {
+        cls: "backdrop-sec",
+        icon: "drop",
+        label: t("inspector.backdrop"),
+        tip: t("inspector.backdropHint"),
+        on: !!bd,
+        act: "backdrop-toggle",
+        change: (v) => this.apply(up({ backdrop: v ? { blur: 0.5 } : undefined })),
+      },
       bd ? this.slider(t("inspector.blur"), bd.blur, (v) => up({ backdrop: { blur: Math.max(0, Math.min(1, v)) } }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }) : null,
     );
   }
@@ -1139,12 +1311,6 @@ export class Inspector {
     const color = resolveKeyColor(key?.color ?? "green");
     const set = (patch: Partial<NonNullable<Clip["chromaKey"]>>) =>
       up({ chromaKey: { enabled: true, color: key?.color ?? "green", similarity: key?.similarity ?? 0.15, blend: key?.blend ?? 0.08, ...patch } as never });
-
-    const toggle = h("input", { type: "checkbox", checked: enabled });
-    toggle.addEventListener("change", () => {
-      if (toggle.checked) this.apply(set({ enabled: true }));
-      else this.apply(key ? up({ chromaKey: { enabled: false } as never }) : this.store.project);
-    });
 
     // One row: the three usual key colors, a custom color (its hex beside it when chosen) and the eyedropper.
     const presetHexes = Object.values(CHROMA_PRESETS) as string[];
@@ -1170,18 +1336,22 @@ export class Inspector {
       this.env.pickColor((picked) => this.apply(set({ color: picked })));
     }, { cls: "dropper" });
 
-    return this.section(
-      [t("inspector.chroma"), t("inspector.chromaHint")],
-      h("label", { class: "f check" }, toggle, h("span", {}, t("inspector.chromaToggle"))),
-      enabled
-        ? h(
-            "div",
-            {},
-            h("div", { class: "presets" }, ...presetButtons, customSwatch, dropper, custom ? hex : null),
-            this.slider(t("inspector.tolerance"), key!.similarity, (v) => set({ similarity: Math.max(0.01, Math.min(1, v)) }), { min: 1, max: 100, step: 1, scale: 100, suffix: "%" }),
-            this.slider(t("inspector.softness"), key!.blend, (v) => set({ blend: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }),
-          )
-        : null,
+    return this.fxRow(
+      {
+        cls: "chroma-sec",
+        icon: "eyedropper",
+        label: t("inspector.chroma"),
+        tip: t("inspector.chromaHint"),
+        on: enabled,
+        act: "chroma-toggle",
+        change: (v) => {
+          if (v) this.apply(set({ enabled: true }));
+          else if (key) this.apply(up({ chromaKey: { enabled: false } as never }));
+        },
+      },
+      h("div", { class: "presets" }, ...presetButtons, customSwatch, dropper, custom ? hex : null),
+      this.slider(t("inspector.tolerance"), key?.similarity ?? 0.15, (v) => set({ similarity: Math.max(0.01, Math.min(1, v)) }), { min: 1, max: 100, step: 1, scale: 100, suffix: "%" }),
+      this.slider(t("inspector.softness"), key?.blend ?? 0.08, (v) => set({ blend: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" }),
     );
   }
 

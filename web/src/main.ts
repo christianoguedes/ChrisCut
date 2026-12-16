@@ -141,6 +141,7 @@ const inspector = new Inspector($("inspector"), store, {
   },
   dragDissolve: (e) => timeline.beginDissolveDrag(e),
   cropOnPreview: (clipId) => handles.startCrop(clipId),
+  reframe: (clipId) => reframeDialog(clipId),
   timelineNow: () => engine.timeline,
   // E4 "Open in Text": the editor on its Captions tab, at that caption.
   openInText: (index) => textMode.open({ screen: "editor", params: { tab: "captions", caption: index } }),

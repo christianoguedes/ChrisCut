@@ -83,3 +83,10 @@ export async function boxOf(page: Page, selector: string, timeout = 15_000): Pro
   } while (Date.now() < end);
   throw new Error(`no box for ${selector}`);
 }
+
+/** The clip inspector shows one tab at a time: open the one a control lives in. */
+export async function inspTab(page: Page, tab: "image" | "effects" | "audio"): Promise<void> {
+  const b = page.locator(`.insp-tabs button[data-tab="${tab}"]`);
+  await b.click();
+  await page.locator(`.insp-tab[data-tab="${tab}"]`).waitFor();
+}
