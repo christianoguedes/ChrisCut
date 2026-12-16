@@ -129,14 +129,14 @@ describe("auto edit in the editor", () => {
     expect(await request.getAttribute("placeholder")).toBe(t("autoEdit.placeholder"));
     expect(await request.evaluate((el) => el === document.activeElement)).toBe(true);
     expect(await request.evaluate((el) => (el as HTMLTextAreaElement).rows)).toBeGreaterThan(1);
-    // The timeline's media: four files; two have sound and no transcript yet; this editor makes no visual logs.
+    // The timeline's media: four files; two have sound and no transcript yet; three have a picture and no visual log yet.
     expect(await card().locator(".ae-mark.files").textContent()).toBe(tn("autoEdit.files", 4));
     const tr = card().locator(".ae-mark.transcribed");
     expect(await tr.textContent()).toBe(t("autoEdit.transcribed", { ready: 0, total: 2 }));
     expect(await tr.getAttribute("data-tip")).toBe(t("autoEdit.transcribedTip"));
-    expect(await card().locator(".ae-mark.visual-log").count()).toBe(0);
-    // A visual log made by another part of the editor shows as soon as the snapshot has it (read defensively;
-    // set and read in one go: the next snapshot from the server has none).
+    expect(await card().locator(".ae-mark.visual-log").textContent()).toBe(t("autoEdit.visualLog", { ready: 0, total: 3 }));
+    // A visual log shows as ready as soon as the snapshot has it (set and read in one go: the next
+    // snapshot from the server has none).
     await expect
       .poll(() =>
         page.evaluate(() => {

@@ -110,6 +110,9 @@ export interface EnsureProxyOptions {
   variables?: VariableValues;
 }
 
+/** Proxies being encoded by this process, by output file. */
+const encoding = new Map<string, Promise<void>>();
+
 /** Creates the proxy if missing. Returns its path (or null for non-video media). */
 export async function ensureProxy(
   projectDir: string,
@@ -137,22 +140,45 @@ export async function ensureProxy(
     onProgress?.(1);
     return out;
   }
+  // Two callers may want the same proxy at once (the queued job and a draft render or a
+  // screenshot): the second waits for the first's encode instead of writing the same file.
+  for (let running = encoding.get(out); running; running = encoding.get(out)) {
+    await running;
+    if (existsSync(out)) {
+      onProgress?.(1);
+      return out;
+    }
+    signal?.throwIfAborted();
+  }
   await mkdir(path.dirname(out), { recursive: true });
   const tmp = out.replace(/\.mp4$/, `.part-${process.pid}.mp4`);
+  const work = (async () => {
+    try {
+      const r = await withH264Encoder({ acceleration: o.acceleration, signal }, (encoder) =>
+        runFfmpeg(proxyArgs(info.path, tmp, info, proxyShortSide, { encoder, performance: o.performance }), {
+          onProgress,
+          totalSeconds: info.duration,
+          signal,
+          lowPriority: o.performance === "balanced",
+        }),
+      );
+      if (r.warning) o.onWarning?.(t("proxy.warning", { name: path.basename(info.path), warning: r.warning }));
+      await rename(tmp, out);
+    } catch (e) {
+      await rm(tmp, { force: true });
+      throw e;
+    }
+  })();
+  // What waiters see never rejects: a failed or canceled encode makes them try themselves.
+  const settled = work.then(
+    () => {},
+    () => {},
+  );
+  encoding.set(out, settled);
   try {
-    const r = await withH264Encoder({ acceleration: o.acceleration, signal }, (encoder) =>
-      runFfmpeg(proxyArgs(info.path, tmp, info, proxyShortSide, { encoder, performance: o.performance }), {
-        onProgress,
-        totalSeconds: info.duration,
-        signal,
-        lowPriority: o.performance === "balanced",
-      }),
-    );
-    if (r.warning) o.onWarning?.(t("proxy.warning", { name: path.basename(info.path), warning: r.warning }));
-    await rename(tmp, out);
-  } catch (e) {
-    await rm(tmp, { force: true });
-    throw e;
+    await work;
+  } finally {
+    if (encoding.get(out) === settled) encoding.delete(out);
   }
   return out;
 }

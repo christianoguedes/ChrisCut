@@ -359,7 +359,7 @@ describe("auto edit through the chat", () => {
   });
 
   it("the card's options reach the model as the <auto-edit> block next to <editor>; the person's text stays theirs", async () => {
-    expect(await get("/api/auto-edit")).toEqual({ run: null, visualLog: false });
+    expect(await get("/api/auto-edit")).toEqual({ run: null, visualLog: true });
     // The file in the form the editor saves it, to compare bytes after the undo.
     const snap = await get<ProjectSnapshot>("/api/project");
     await fetch(srv.url + "/api/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...snap.project, name: "Antes" }) });
@@ -395,7 +395,7 @@ describe("auto edit through the chat", () => {
     expect(prompt).toContain("- music: background music");
     expect(prompt).toMatch(/off \(not asked for[^\n]*\): captions, narrator, animations, keep_order, lower_thirds/);
     expect(prompt).toContain('  1. clip "c1" · video "bruto" (bruto.mp4, 4.00 s long) · source 0.00–2.00 s → timeline 0.00–2.00 s · track "v1" (Base) · sound: yes · transcript: missing');
-    expect(prompt).toMatch(/clip "t1" · video "transicao"[^\n]*sound: no\n/);
+    expect(prompt).toMatch(/clip "t1" · video "transicao"[^\n]*sound: no · visual log: missing\n/);
     expect(prompt).toMatch(/clip "logo1" · image "logo" \(logo\.png\) · timeline 0\.00–4\.00 s/);
     expect(prompt).toContain("files on the timeline: 4 · transcripts ready: 0 of 2");
     expect(prompt).toContain("format: 1080×1920, 30 fps · current length: 4.00 s");
