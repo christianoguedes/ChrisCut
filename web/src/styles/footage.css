@@ -116,3 +116,5 @@ dialog.mw-dlg > .body { flex: 1; min-height: 0; display: grid; grid-template-col
 
 /* ---------- Settings › Local models: the footage search model (web/src/ui/footage-model-panel.ts) ---------- */
 .rfm-panel .ftm-auto > span:first-child { white-space: normal; }
+.ftm-state { display: inline-flex; align-items: center; }
+.ftm-none { color: var(--muted); font-size: 11.5px; }

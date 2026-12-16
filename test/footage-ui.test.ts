@@ -715,8 +715,8 @@ describe("with the model", () => {
     expect((await line.locator("span").first().textContent())?.trim()).toBe(t("footage.title"));
     const status = await call<FootageModelStatus>(r, "GET", "/api/settings/footage-model");
     expect(status.state).toBe("ready");
-    await expect.poll(() => line.locator(".wh-state").getAttribute("data-state")).toBe("ready");
-    expect(await line.locator(".wh-state .state-badge").getAttribute("data-state")).toBe("ready");
+    await expect.poll(() => line.locator(".ftm-state").getAttribute("data-state")).toBe("ready");
+    expect(await line.locator(".ftm-state .state-badge").getAttribute("data-state")).toBe("ready");
     expect(await line.locator(".info").getAttribute("data-tip")).toContain("SigLIP 2");
     // The explanation is in the tooltip, not on the page.
     expect(await line.textContent()).not.toContain("computer");
@@ -828,8 +828,8 @@ describe("without the model", () => {
     // Settings says the same, in the model's line.
     await page.click("#settings");
     const line = page.locator("dialog.settings .rfm-panel .ftm-row");
-    await expect.poll(() => line.locator(".wh-state").getAttribute("data-state")).toBe("paused");
-    expect(await line.locator(".wh-state").textContent()).toBe(t("reframe.statePartial", { pct }));
+    await expect.poll(() => line.locator(".ftm-state").getAttribute("data-state")).toBe("paused");
+    expect(await line.locator(".ftm-state").textContent()).toBe(t("reframe.statePartial", { pct }));
     expect(await line.locator('[data-act="footage-model-download"]').getAttribute("data-tip")).toBe(t("reframe.modelResume", { pct }));
     await page.keyboard.press("Escape");
     await expect.poll(() => page.locator("dialog.settings").count()).toBe(0);
@@ -855,8 +855,8 @@ describe("without the model", () => {
     const { page } = r;
     await page.click("#settings");
     const line = page.locator("dialog.settings .rfm-panel .ftm-row");
-    await expect.poll(() => line.locator(".wh-state").getAttribute("data-state")).toBe("ready");
-    expect(await line.locator(".wh-state .state-badge").getAttribute("data-tip")).toBe(t("reframe.stateInstalled", { size: size() }));
+    await expect.poll(() => line.locator(".ftm-state").getAttribute("data-state")).toBe("ready");
+    expect(await line.locator(".ftm-state .state-badge").getAttribute("data-tip")).toBe(t("reframe.stateInstalled", { size: size() }));
     expect(await line.locator('[data-act="footage-model-download"]').isVisible()).toBe(false);
 
     // Removed (after a question): not downloaded, with the download button.
@@ -865,22 +865,22 @@ describe("without the model", () => {
       void d.accept();
     });
     await line.locator('[data-act="footage-model-remove"]').click();
-    await expect.poll(() => line.locator(".wh-state").getAttribute("data-state")).toBe("missing");
-    expect(await line.locator(".wh-state").textContent()).toBe(t("reframe.stateNone"));
+    await expect.poll(() => line.locator(".ftm-state").getAttribute("data-state")).toBe("missing");
+    expect(await line.locator(".ftm-state").textContent()).toBe(t("reframe.stateNone"));
     expect((await model()).state).toBe("missing");
     expect(await line.locator('[data-act="footage-model-download"]').getAttribute("data-tip")).toBe(t("reframe.modelDownload", { size: size() }));
 
     // Downloading shows its progress and can be paused; what came stays.
     await line.locator('[data-act="footage-model-download"]').click();
-    await expect.poll(() => line.locator(".wh-state").getAttribute("data-state")).toBe("downloading");
+    await expect.poll(() => line.locator(".ftm-state").getAttribute("data-state")).toBe("downloading");
     await expect.poll(async () => (await model()).downloading?.received ?? 0).toBeGreaterThan(FILES["/tokenizer.model"].length + FILES["/onnx/vision_model_fp16.onnx"].length + 20_000);
     expect(await page.locator("dialog.settings .rfm-panel .ftm-bar").isVisible()).toBe(true);
     await line.locator('[data-act="footage-model-cancel"]').click();
-    await expect.poll(() => line.locator(".wh-state").getAttribute("data-state")).toBe("paused");
+    await expect.poll(() => line.locator(".ftm-state").getAttribute("data-state")).toBe("paused");
     expect((await model()).partial ?? 0).toBeGreaterThan(0);
     // Resumed, it ends.
     await line.locator('[data-act="footage-model-download"]').click();
-    await expect.poll(() => line.locator(".wh-state").getAttribute("data-state"), { timeout: 60_000 }).toBe("ready");
+    await expect.poll(() => line.locator(".ftm-state").getAttribute("data-state"), { timeout: 60_000 }).toBe("ready");
     await page.locator("dialog.settings header .ib").click();
     await expect.poll(() => page.locator("dialog.settings").count()).toBe(0);
   });

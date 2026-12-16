@@ -53,7 +53,12 @@ const api = async <T,>(method: string, url: string, body?: unknown): Promise<T> 
 const stateOf = async (id: string) => (await api<ProjectSnapshot>("GET", "/api/project")).visualLog?.[id];
 const item = (name: string): Locator => page.locator("#library .lib-item", { has: page.locator(".name", { hasText: new RegExp(`^${name}$`) }) });
 const markState = (name: string) => item(name).locator(".vl-mark").getAttribute("data-state", { timeout: 500 }).catch(() => null);
-const menuLabels = () => page.locator(".ctx-menu .ctx-item .ctx-label").allTextContents();
+/** The visual log's entries of an item's menu (the first entry, the media window, is the footage search's). */
+const menuLabels = async () => {
+  const all = await page.locator(".ctx-menu .ctx-item .ctx-label").allTextContents();
+  expect(all[0]).toBe(t("footageUi.mediaMenu"));
+  return all.slice(1);
+};
 
 beforeAll(async () => {
   const dir = await freshDir("visual-log-ui");
@@ -141,7 +146,7 @@ describe("visual log in the editor", () => {
     // While it runs, the menu offers nothing to press.
     await item("shots").click({ button: "right" });
     expect(await menuLabels()).toEqual([t("visualLog.menuMake")]);
-    expect(await page.locator(".ctx-menu .ctx-item").isDisabled()).toBe(true);
+    expect(await page.locator(".ctx-menu .ctx-item", { hasText: t("visualLog.menuMake") }).isDisabled()).toBe(true);
     await page.keyboard.press("Escape");
 
     release();
@@ -178,7 +183,7 @@ describe("visual log in the editor", () => {
   it("the context menu makes the log of a file that is not on the timeline, then opens it: an image is one scene with no time", async () => {
     await item("still").click({ button: "right" });
     expect(await menuLabels()).toEqual([t("visualLog.menuMake")]);
-    await page.locator(".ctx-menu .ctx-item").click();
+    await page.locator(".ctx-menu .ctx-item", { hasText: t("visualLog.menuMake") }).click();
     await expect.poll(() => markState("still"), { timeout: 60_000 }).toBe("ready");
     expect(await item("still").locator(".vl-mark").getAttribute("data-tip")).toBe(tn("visualLog.markReady", 1));
 
@@ -207,7 +212,7 @@ describe("visual log in the editor", () => {
     vision.fail = false;
     await item("shots").click({ button: "right" });
     expect(await menuLabels()).toEqual([t("visualLog.menuRedo")]);
-    await page.locator(".ctx-menu .ctx-item").click();
+    await page.locator(".ctx-menu .ctx-item", { hasText: t("visualLog.menuRedo") }).click();
     await expect.poll(() => markState("shots"), { timeout: 60_000 }).toBe("ready");
   });
 

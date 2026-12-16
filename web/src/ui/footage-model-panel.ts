@@ -4,7 +4,8 @@
  * and the switch that lets the app index the footage on its own.
  *
  * Two rows for the "Local models" card, under the auto reframe model
- * (reframe-model-panel.ts) and in the same style: the model's state (not
+ * (reframe-model-panel.ts) and in the same style (its own class names, so
+ * what looks for that model's line does not find this one): the model's state (not
  * downloaded / paused at N% / downloading N% / downloaded, with the size) and
  * icon buttons to download, pause and remove it; a short label with a
  * checkbox for `footageIndexAuto`. The sentences go in tooltips. Polls while a
@@ -36,7 +37,7 @@ export function footageModelPanel(o: {
   let wasDownloading = false;
   let lastBadge = "";
 
-  const state = h("span", { class: "wh-state" });
+  const state = h("span", { class: "ftm-state" });
   const retitle = (b: HTMLElement, tip: string) => {
     b.dataset.tip = tip;
     b.setAttribute("aria-label", tip);
@@ -53,7 +54,7 @@ export function footageModelPanel(o: {
   );
   for (const b of [downloadBtn, cancelBtn, removeBtn]) b.hidden = true;
   const actions = h("span", { class: "wh-actions" }, downloadBtn, cancelBtn, removeBtn);
-  const bar = h("div", { class: "rm-bar wh-bar ftm-bar" }, h("i", {}));
+  const bar = h("div", { class: "rm-bar ftm-bar" }, h("i", {}));
   bar.hidden = true;
   const tip = info("");
 
@@ -90,10 +91,10 @@ export function footageModelPanel(o: {
     const dl = st.downloading;
     const pct = dl ? Math.floor((dl.received / Math.max(1, dl.total)) * 100) : st.partial ? Math.floor((st.partial / Math.max(1, st.size)) * 100) : 0;
     let badge: HTMLElement;
-    if (dl) badge = stateBadge("wh-badge", "working", t("reframe.modelProgress", { received: fmtMB(dl.received), total: fmtMB(dl.total) }), `${pct}%`);
-    else if (st.installed) badge = stateBadge("wh-badge", "ready", t("reframe.stateInstalled", { size }), size);
-    else if (st.error) badge = stateBadge("wh-badge", "error", st.error, st.partial ? t("reframe.statePartial", { pct }) : t("reframe.stateNone"));
-    else badge = h("small", { class: "wh-none" }, st.partial ? t("reframe.statePartial", { pct }) : t("reframe.stateNone"));
+    if (dl) badge = stateBadge("ftm-badge", "working", t("reframe.modelProgress", { received: fmtMB(dl.received), total: fmtMB(dl.total) }), `${pct}%`);
+    else if (st.installed) badge = stateBadge("ftm-badge", "ready", t("reframe.stateInstalled", { size }), size);
+    else if (st.error) badge = stateBadge("ftm-badge", "error", st.error, st.partial ? t("reframe.statePartial", { pct }) : t("reframe.stateNone"));
+    else badge = h("small", { class: "ftm-none" }, st.partial ? t("reframe.statePartial", { pct }) : t("reframe.stateNone"));
     const key = badge.outerHTML;
     if (key !== lastBadge) state.replaceChildren(badge);
     lastBadge = key;
