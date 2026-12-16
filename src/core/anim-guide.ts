@@ -273,7 +273,7 @@ export function guideBlock(picks: GuidePicks | undefined): string {
   if (sound.includes(NARRATION)) {
     const tone = sound.find((o) => PHRASES.tone?.[o]);
     lines.push(
-      `- Narration: an ElevenLabs voice-over${tone ? `, ${PHRASES.tone![tone]} tone` : ""} (the narrate tool). If the message brings no narration text, write it yourself in the script (one short line per beat, in the video's language) and say it is your suggestion. Generate the speech only after the person approves the text: it spends their ElevenLabs credits.`,
+      `- Narration: an ElevenLabs voice-over${tone ? `, ${PHRASES.tone![tone]} tone` : ""} (the narrate tool). If the message brings no narration text, write it yourself in the script (one short line per beat, in the video's language) and say it is your suggestion. In the script, name the voice you would use (and its tone and pace) and play its sample (the voice_sample tool, free) so the person hears it in the chat before approving. Generate the speech only after the person approves the text: it spends their ElevenLabs credits.`,
     );
   } else lines.push("- Narration: off (no voice-over; do not offer one)");
   if (sound.includes("sfx")) lines.push("- Sound effects: yes");

@@ -325,6 +325,7 @@ describe("chat in the editor", () => {
     // Narration for an animation: the voice tools, and never a recording before the person's OK.
     expect(sys).toContain("mcp__editor__narrate says a text with an ElevenLabs voice");
     expect(sys).toContain("show the narration text and wait for their OK first");
+    expect(sys).toContain("comes with that voice's sample played in the chat (voice_sample)");
     // Remotion is not installed here: the prompt, the manual and the skills never mention it.
     expect(sys).not.toMatch(/remotion/i);
     const [list, read, outside, rm] = agent.results.at(-1)!.map((r) => r.result as { isError?: boolean; content: { text: string }[] });

@@ -90,6 +90,7 @@ describe("animation guide: what the model reads", () => {
     expect(b).toContain("- Narration: an ElevenLabs voice-over, calm tone (the narrate tool)");
     expect(b).toContain("If the message brings no narration text, write it yourself in the script");
     expect(b).toContain("only after the person approves the text");
+    expect(b).toContain("name the voice you would use (and its tone and pace) and play its sample (the voice_sample tool, free)");
     expect(b).toContain("- Sound effects: yes");
     expect(b).not.toContain("Narration: off");
   });

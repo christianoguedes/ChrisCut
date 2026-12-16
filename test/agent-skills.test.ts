@@ -127,7 +127,7 @@ describe("Agent Skills", () => {
     expect(fm.description.length).toBeLessThanOrEqual(1024);
     for (const s of ["animacoes/", "add_hyperframes", "hyperframes_status", "screenshot", "data-composition-id", "data-var-text", "window.__timelines", "No usage note", "plugin-cli.mjs", "search_music"]) expect(md).toContain(s);
     // Narration and the animation guide: the voice tools, the credits rule and the block the Animation button sends.
-    for (const s of ["## Narration (voice-over)", "`narrate`", "`list_voices`", "`voice_sample`", "sounds/narration.mp3", "wait for the OK before recording", "## The animation guide", "<animation-guide>"]) expect(md).toContain(s);
+    for (const s of ["## Narration (voice-over)", "`narrate`", "`list_voices`", "`voice_sample`", "sounds/narration.mp3", "wait for the OK before recording", "call `voice_sample` for it in the same answer", "## The animation guide", "<animation-guide>"]) expect(md).toContain(s);
 
     const sk = new AgentSkills({ official: () => [{ dir, source: "hyperframes" }], engines: () => ({ hyperframes: true, remotion: false }) });
     const list = await sk.list();
