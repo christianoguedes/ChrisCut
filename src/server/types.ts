@@ -346,6 +346,8 @@ export type ServerEvent =
   | { type: "job"; job: JobSummary }
   /** The background lane changed (work the app does on its own: the footage index, the automatic visual log). */
   | { type: "background"; state: BackgroundState }
+  /** A footage index moved on (progress of the file being indexed; a change of state comes with a "project" event). */
+  | { type: "footage"; state: FootageState }
   | { type: "chat"; event: ChatEvent }
   | { type: "recursos" }
   | { type: "agent"; status: AgentStatus }

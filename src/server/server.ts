@@ -127,6 +127,7 @@ import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
+import { Footage, footageChatExtension, registerFootageRoutes, type FootageHost } from "./footage.js";
 import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
@@ -188,6 +189,10 @@ export interface ServerOptions {
   reframeDetector?: (modelPath: string) => ReframeDetector;
   /** Footage search model: overrides for tests (fake model server, small fake files; never the real ones). */
   footageModel?: Partial<FootageModelOptions>;
+  /** Footage search: a fake embedder instead of SigLIP 2 (tests; the model's files must still be there). */
+  footageEmbedder?: FootageHost["embedder"];
+  /** Footage search: smaller batches, a partial index sooner, a shorter idle time (tests). */
+  footageTuning?: FootageHost["tuning"];
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -300,6 +305,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   /** Tools the other features give the assistant (chat-extensions.ts); each feature pushes its own. */
   const chatExtensions: ChatExtension[] = [];
+  /** The footage index and search (footage.ts), created further down, once the model and the transcripts exist. */
+  let footage: Footage | undefined;
 
   /** Why an asset could not be read (a Remotion animation without Remotion installed, a code error…). */
   let mediaErrors = new Map<string, string>();
@@ -377,6 +384,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     await cutouts.sync().catch(() => {});
     await reframes.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
+    await footage?.sync().catch(() => {});
   }
 
   function queueProxy(info: MediaInfo): void {
@@ -606,6 +614,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const voice = voices.snapshot();
     const cutout = cutouts.snapshot();
     const reframe = reframes.snapshot();
+    const footageFiles = footage?.snapshot() ?? {};
     return {
       file: lp.file,
       project: lp.project,
@@ -617,6 +626,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...(Object.keys(voice).length ? { voice } : {}),
       ...(Object.keys(cutout).length ? { cutout } : {}),
       ...(Object.keys(reframe).length ? { reframe } : {}),
+      ...(Object.keys(footageFiles).length ? { footage: footageFiles } : {}),
       ...speechIndex.snapshot(),
       ...captionAnimationSnapshot(),
       fonts: fontUrls(),
@@ -1480,6 +1490,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   registerTranscriptRoutes(app, transcripts);
 
+  // ---------- footage index and search ----------
+
+  footage = new Footage({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    lane,
+    auto: () => settings.value.footageIndexAuto,
+    model: footageModel,
+    embedder: opts.footageEmbedder,
+    words: async (assetId) => (await transcripts.read(assetId))?.transcript.words.filter((w) => w.type === "word") ?? null,
+    changed: (what) => (what === "state" ? broadcast({ type: "project", reason: "footage", snapshot: snapshot() }) : broadcast({ type: "footage", state: footage!.state() })),
+    tuning: opts.footageTuning,
+  });
+  registerFootageRoutes(app, footage);
+  chatExtensions.push(footageChatExtension(footage, () => lp.project));
+  // The model arrived or left, or the setting changed: look at the queue again.
+  const stopFootageModel = footageModel.onChange(() => void footage!.sync().catch(() => {}));
+  settings.on(() => void footage!.sync().catch(() => {}));
+
   // ---------- the Text workspace's AI jobs (passages, summary, key words, highlights, translation) ----------
 
   const textAiRoutes = registerTextAiRoutes(app, {
@@ -1856,6 +1886,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       driveSvc.auth.cancel();
       agentRoutes.close();
       textAiRoutes.close();
+      stopFootageModel();
+      footage?.dispose();
       chat.dispose();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);

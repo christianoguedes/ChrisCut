@@ -66,8 +66,11 @@ export class BackgroundLane {
 
   constructor(private readonly o: LaneOptions = {}) {}
 
-  /** Queues a task; a task with the same key already queued or running is returned as it is. */
-  add<T>(key: string, kind: string, label: string, task: (ctx: LaneTaskContext) => Promise<T>): Promise<T> {
+  /**
+   * Queues a task; a task with the same key already queued or running is returned as it is.
+   * `front`: before everything that waits (what the person asked for now), after the running task.
+   */
+  add<T>(key: string, kind: string, label: string, task: (ctx: LaneTaskContext) => Promise<T>, opts: { front?: boolean } = {}): Promise<T> {
     const same = this.current?.key === key ? this.current : this.pending.find((e) => e.key === key);
     if (same) return (same as Entry & { promise: Promise<T> }).promise;
     const ctl = new AbortController();
@@ -76,7 +79,8 @@ export class BackgroundLane {
     const promise = new Promise<unknown>((res, rej) => ((resolve = res), (reject = rej)));
     promise.catch(() => {});
     const entry = Object.assign({ key, kind, label, task: task as Entry["task"], ctl, resolve, reject, progress: 0 }, { promise });
-    this.pending.push(entry);
+    if (opts.front) this.pending.unshift(entry);
+    else this.pending.push(entry);
     this.changed();
     void this.pump();
     return promise as Promise<T>;

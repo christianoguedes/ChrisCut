@@ -56,6 +56,24 @@ describe("background lane", () => {
     expect(before).toBeLessThan(3);
   });
 
+  it("puts a task asked for now in front of what waits, after the one that runs", async () => {
+    const lane = new BackgroundLane({ pollMs: 5 });
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const a = lane.add("a", "footage", "A", async () => {
+      await gate;
+      order.push("a");
+    });
+    const b = lane.add("b", "visual-log", "B", async () => void order.push("b"));
+    const c = lane.add("c", "footage", "C", async () => void order.push("c"), { front: true });
+    await expect.poll(() => lane.state().running?.key).toBe("a");
+    expect(lane.state().queued).toBe(2);
+    release();
+    await Promise.all([a, b, c]);
+    expect(order).toEqual(["a", "c", "b"]);
+  });
+
   it("cancels a queued task and stops a running one at its next turn", async () => {
     const lane = new BackgroundLane({ pollMs: 5 });
     let turns = 0;
