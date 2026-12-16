@@ -1,5 +1,6 @@
 /**
- * The animation guide inside the assistant panel (top bar › Animation): sections
+ * The animation guide inside the assistant panel ("Create animation" on the
+ * timeline's toolbar), in a card like auto edit's: what an animation is, then sections
  * that open, each with options to mark. What is marked shows as tags over the
  * message box and goes with the next message as hints for the model
  * (`ChatContext.guide`); nothing is required. The catalog and its rules are in
@@ -114,12 +115,12 @@ export class AnimGuide {
       h(
         "div",
         { class: "guide-head" },
-        inlineIcon("motion", 14),
-        h("b", {}, t("animGuide.title")),
+        h("span", { class: "guide-title" }, inlineIcon("motion", 15), t("animGuide.create")),
         h("span", { class: "guide-info", "data-tip": t("animGuide.chipTip") }, inlineIcon("info", 13)),
         h("span", { class: "spacer" }),
         iconButton("close", t("animGuide.close"), () => this.env.close(), { cls: "sm flat", data: { act: "guide-close" } }),
       ),
+      h("p", { class: "guide-explain" }, t("animGuide.explain")),
       ...GUIDE_SECTIONS.map((s) => this.section(s)),
     );
     this.tags.hidden = guideIsEmpty(this.marked);

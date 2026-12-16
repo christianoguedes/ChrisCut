@@ -81,6 +81,7 @@ const timeline = new TimelineView($("timeline"), store, {
   message: (text) => showMessage(text, "info"),
   reframe: (clipId) => reframeDialog(clipId),
   autoEdit: () => void openAutoEdit(),
+  newAnimation: () => openAnimation(),
   search: footageSearch.el,
 });
 // ---------- the preview's own project (Text mode, S3: TextCtx.previewProject, 9.3 X10) ----------
@@ -918,11 +919,13 @@ setAskAssistant((text) => {
   chat.prefill(text);
 });
 
-// New animation: a new conversation in the assistant, with the guide's options to mark.
-$("newAnimation").onclick = () => {
+// "Create animation" (the timeline's toolbar, next to auto edit): a new conversation in the assistant,
+// with what an animation is and the guide's options to mark, in the Timeline mode's chat.
+function openAnimation(): void {
+  if (textMode.isOpen) textMode.close();
   focusChat();
   void chat.newAnimation();
-};
+}
 
 const exportDialog = new ExportDialog(store, { message: showMessage });
 $("exportProject").onclick = () => void exportDialog.open();

@@ -643,15 +643,13 @@ body.assistant-docked .panel.chatcol { display: none; }
 .chat-file.up { color: var(--muted); padding-right: 7px; }
 .msg-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .chat.drop .chat-composer { border-color: var(--accent-line); background: var(--accent-bg); }
-/* The animation guide (top bar › Animation): sections of options in place of the conversation; the marked ones as tags over the box. */
-#newAnimation { display: inline-flex; align-items: center; gap: 6px; width: auto; padding: 0 10px; color: var(--text); font-size: 12px; font-weight: 600; }
-#newAnimation .ib-label { display: inline; }
-#newAnimation > span:first-child { display: inline-flex; color: var(--accent); }
-@media (max-width: 1280px) { #newAnimation { width: 32px; padding: 0; justify-content: center; } #newAnimation .ib-label { display: none; } }
-body.texto #newAnimation, .chat.docked .chat-guide-btn { display: none; }
-.chat-guide { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 5px; }
+/* The animation guide ("Create animation" on the timeline): a card like auto edit's, in place of the conversation; the marked ones as tags over the box. */
+.chat.docked .chat-guide-btn { display: none; }
+.chat-guide { flex: 1; min-height: 0; overflow: auto; margin: 10px 12px; padding: 10px 11px 11px; display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--ae-line); border-radius: 10px; background: linear-gradient(180deg, rgba(76, 195, 138, .09), rgba(76, 195, 138, .03)); }
 .chat-guide[hidden], .chat.show-guide .chat-list { display: none; }
-.guide-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 0 2px 3px; }
+.guide-head { display: flex; align-items: center; gap: 6px; min-height: 24px; font-size: 12.5px; }
+.guide-title { display: inline-flex; align-items: center; gap: 6px; color: var(--ae-text); font-weight: 600; }
+.guide-explain { margin: 0 0 3px; color: var(--text); font-size: 12px; line-height: 1.45; }
 .guide-head .spacer { flex: 1; }
 .guide-info { display: inline-flex; color: var(--muted); }
 .guide-sec { border: 1px solid var(--line); border-radius: 9px; background: #ffffff05; flex: none; }

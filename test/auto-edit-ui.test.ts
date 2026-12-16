@@ -122,10 +122,10 @@ describe("auto edit in the editor", () => {
     expect((await b.textContent())!.trim()).toBe(t("autoEdit.title"));
     expect(await b.getAttribute("data-tip")).toBe(t("autoEdit.buttonTip"));
     expect(await b.getAttribute("data-icon")).toBe("wand");
-    // Green, unlike every other button of the toolbar.
+    // Green, like "Create animation" beside it (each opens a job of its own in the assistant), unlike every other button of the toolbar.
     const colors = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".tl-toolbar .ib")].map((el) => [el.dataset.act ?? "", getComputedStyle(el).color] as const));
     expect(colors.find(([act]) => act === "auto-edit")![1]).toBe("rgb(143, 227, 184)");
-    expect(colors.filter(([, c]) => c === "rgb(143, 227, 184)")).toHaveLength(1);
+    expect(colors.filter(([, c]) => c === "rgb(143, 227, 184)").map(([act]) => act)).toEqual(["auto-edit", "new-animation"]);
     expect(await card().isVisible()).toBe(false);
     // Closed, the card adds no second message box to the panel.
     expect(await page.locator(".chat textarea").count()).toBe(1);
@@ -175,8 +175,8 @@ describe("auto edit in the editor", () => {
     const setup = page.locator('.ae-card[data-mode="setup"]');
     const guide = page.locator(".chat-guide");
     await setup.waitFor();
-    // The top bar's Animation: the guide opens, the card's setup face leaves.
-    await page.click("#newAnimation");
+    // "Create animation": the guide opens, the card's setup face leaves.
+    await page.click('[data-act="new-animation"]');
     await guide.waitFor();
     await expect.poll(() => setup.count()).toBe(0);
     expect(await page.locator(".chat .chat-composer").isVisible()).toBe(true);

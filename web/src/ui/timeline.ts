@@ -57,6 +57,8 @@ export interface TimelineEnv {
   reframe?(clipId: string): void;
   /** The green "Auto edit" button: opens the assistant with the auto edit card. */
   autoEdit?(): void;
+  /** "Create animation": a new conversation in the assistant with the animation guide. */
+  newAnimation?(): void;
   /** The footage search's button and field (web/src/ui/footage-search.ts), shown among the tools. */
   search?: HTMLElement;
 }
@@ -563,7 +565,9 @@ export class TimelineView {
         }
       }, "add-sub"),
       ...(this.env.search ? [sep(), this.env.search] : []),
-      ...(this.env.autoEdit ? [sep(), this.autoEditButton()] : []),
+      ...(this.env.autoEdit || this.env.newAnimation ? [sep()] : []),
+      ...(this.env.autoEdit ? [this.autoEditButton()] : []),
+      ...(this.env.newAnimation ? [this.newAnimationButton()] : []),
       div("tb-spacer"),
       btn("laneHeight", t("shortcuts.trackHeight"), () => this.cycleLaneHeight(), "flat lane-h", t("timeline.keyAltWheel")),
       btn("zoomOut", t("timeline.zoomOut"), () => this.zoomOut(), "flat", "−"),
@@ -1408,6 +1412,16 @@ export class TimelineView {
     const label = document.createElement("span");
     label.className = "ae-btn-label";
     label.textContent = t("autoEdit.title");
+    b.append(label);
+    return b;
+  }
+
+  /** "Create animation", next to auto edit: the same look (both open a job of their own in the assistant). */
+  private newAnimationButton(): HTMLButtonElement {
+    const b = iconButton("motion", t("animGuide.openTip"), () => this.env.newAnimation?.(), { cls: "tb-i ae-btn anim-btn", label: t("animGuide.create"), data: { act: "new-animation" } });
+    const label = document.createElement("span");
+    label.className = "ae-btn-label";
+    label.textContent = t("animGuide.create");
     b.append(label);
     return b;
   }

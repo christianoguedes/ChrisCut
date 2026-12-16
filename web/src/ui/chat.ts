@@ -75,7 +75,7 @@ export class ChatPanel {
   readonly slot = h("div", { class: "chat-slot" });
   /** Called when the assistant starts or ends a turn. */
   onBusy?: (busy: boolean) => void;
-  /** The animation guide (top bar › Animation): options to mark, in place of the conversation while open. */
+  /** The animation guide ("Create animation" on the timeline): options to mark, in place of the conversation while open. */
   private guide: AnimGuide = new AnimGuide({
     blocked: (section, option) => this.guideBlocked(section, option),
     changed: () => this.input.focus(),
