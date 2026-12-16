@@ -2,6 +2,8 @@ import type { Msgs } from "./types.js";
 
 /** The assistant's tools for capabilities, narration and beats: what the chat shows while one runs, and narration's names. */
 export default {
+  // ----- the capability catalog (src/server/capabilities.ts)
+  "cap.toolGet": { en: "Checked what the editor can do here", pt: "Conferiu o que o editor pode fazer aqui", es: "Revisó lo que el editor puede hacer aquí", zh: "查看了编辑器在此可以做什么" },
   // ----- narration (src/server/narration.ts)
   "narration.track": { en: "Narration", pt: "Narração", es: "Narración", zh: "旁白" },
   "narration.toolVoices": { en: "Listed the narration voices", pt: "Listou as vozes de narração", es: "Listó las voces de narración", zh: "列出了旁白声音" },

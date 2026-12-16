@@ -119,6 +119,7 @@ import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
 import { beatsExtension } from "./beats.js";
+import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
@@ -1518,6 +1519,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       storeTranscript: (transcript) => transcripts.store(transcript),
     }),
     beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),
+  );
+  // What the editor can do on this machine, told in every prompt (capabilities.ts). First: its section leads the others'.
+  // A feature with a model of its own gives its state here (e.g. `footageModel: () => !!model.file()`).
+  chatExtensions.unshift(
+    capabilitiesExtension({
+      elevenLabs: () => settings.elevenLabsKeys.length > 0,
+      whisperModel: () => !!whisperModel.file(),
+      reframeModel: () => !!reframeModel.file(),
+      remotion: remotionOn,
+      desktop: () => !!opts.desktop,
+      extensionTools: () => chatExtensions.flatMap((e) => Object.keys(e.tools)),
+    }),
   );
 
   const chat = new ChatSession(
