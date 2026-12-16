@@ -32,6 +32,9 @@ import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { SequenceEditor } from "./ui/sequence.js";
 import { openReframeDialog } from "./ui/reframe-dialog.js";
+import { FootageSearch } from "./ui/footage-search.js";
+import { openMediaWindow, type MediaWindowAt } from "./ui/media-window.js";
+import { BackgroundMark } from "./ui/background-mark.js";
 import type { ReframeSettings } from "../../src/core/reframe.js";
 import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
@@ -64,6 +67,9 @@ const seek = (t: number) => {
 };
 /** In/out marks (I / O), saved in project.editor: renders use only this part when set. */
 const marks = (): { in?: number; out?: number } => ({ in: store.view.in, out: store.view.out });
+// Footage search: the field among the timeline's tools (Ctrl+F), and the media window for a file or a moment that is not in the edit.
+const mediaWindow = (assetId: string, at?: MediaWindowAt) => openMediaWindow({ store, time: () => engine.time, message: showMessage }, assetId, at);
+const footageSearch = new FootageSearch({ store, seek: (t) => seek(t), openMedia: mediaWindow, message: showMessage });
 const timeline = new TimelineView($("timeline"), store, {
   time: () => engine.time,
   seek,
@@ -76,6 +82,7 @@ const timeline = new TimelineView($("timeline"), store, {
   message: (text) => showMessage(text, "info"),
   reframe: (clipId) => reframeDialog(clipId),
   autoEdit: () => openAutoEdit(),
+  search: footageSearch.el,
 });
 // ---------- the preview's own project (Text mode, S3: TextCtx.previewProject, 9.3 X10) ----------
 
@@ -165,7 +172,7 @@ async function openSequence(clipId: string): Promise<void> {
   await sequence.open(clipId);
 }
 
-const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id) });
+const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id) });
 /** Refreshes the library's "📝" badges. */
 function loadTranscripts(): void {
   api.transcripts().then(
@@ -770,6 +777,7 @@ window.addEventListener("keydown", (e) => {
     else if (code === "KeyS") void store.flush();
     else if (code === "KeyM" && e.shiftKey) void renderDialog.quickDraft();
     else if (code === "KeyM") void renderDialog.open();
+    else if (code === "KeyF" && !e.shiftKey) footageSearch.open();
     else if (e.key === ".") focusChat();
     else return;
   } else if (e.altKey) {
@@ -1019,6 +1027,10 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
 
+// One mark for the work the app does on its own (the footage index, the automatic visual log), next to "Saved".
+const backgroundMark = new BackgroundMark({ message: showMessage });
+$("prep").after(backgroundMark.el);
+
 // ---------- boot ----------
 
 /** The events socket was up at least once (a later drop is reported). */
@@ -1056,6 +1068,8 @@ connectEvents(
     textMode.onEvent(ev);
     // The library's visual log marks follow the snapshot (no list rebuild).
     if (ev.type === "project" && store.project) library.syncVisualLog();
+    backgroundMark.onEvent(ev);
+    footageSearch.onEvent(ev);
   },
   (on) => {
     // Nothing to show while connected: only a lost connection is news.
@@ -1067,6 +1081,7 @@ connectEvents(
     if (on) {
       void chat.load();
       void autoEdit.load();
+      void backgroundMark.load();
       loadTranscripts();
     }
   },

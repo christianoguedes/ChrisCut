@@ -1,0 +1,62 @@
+import type { Msgs } from "./types.js";
+
+/** Footage search in the interface: the timeline's search field, the media window, the model's line in Settings and the background activity mark. */
+export default {
+  // ----- the search field of the timeline (web/src/ui/footage-search.ts)
+  "footageUi.searchTip": { en: "Search in the footage: what is shown or said", pt: "Buscar nas imagens: o que aparece ou é dito", es: "Buscar en las imágenes: lo que se ve o se dice", zh: "搜索画面：画面中出现的或说过的内容" },
+  "footageUi.placeholder": { en: "Search what is shown or said", pt: "Buscar o que aparece ou é dito", es: "Buscar lo que se ve o se dice", zh: "搜索画面内容或说过的话" },
+  "footageUi.scopeTimeline": { en: "Searching only what is in the timeline\nClick to search every file of the project", pt: "Buscando só no que está na timeline\nClique para buscar em todos os arquivos do projeto", es: "Buscando solo en lo que está en la línea de tiempo\nHaz clic para buscar en todos los archivos del proyecto", zh: "仅搜索时间线中的内容\n点击以搜索项目中的所有文件" },
+  "footageUi.scopeLibrary": { en: "Searching every file of the project\nClick to search only what is in the timeline", pt: "Buscando em todos os arquivos do projeto\nClique para buscar só no que está na timeline", es: "Buscando en todos los archivos del proyecto\nHaz clic para buscar solo en lo que está en la línea de tiempo", zh: "正在搜索项目中的所有文件\n点击以仅搜索时间线中的内容" },
+  "footageUi.groupTimeline": { en: "In the timeline", pt: "Na timeline", es: "En la línea de tiempo", zh: "时间线中" },
+  "footageUi.groupMedia": { en: "In the media, not in the edit", pt: "Na mídia, fora da edição", es: "En los medios, fuera de la edición", zh: "媒体中，未用于剪辑" },
+  "footageUi.byVisual": { en: "Found by what is shown", pt: "Encontrado pelo que aparece", es: "Encontrado por lo que se ve", zh: "按画面内容找到" },
+  "footageUi.bySpeech": { en: "Found in what is said", pt: "Encontrado no que é dito", es: "Encontrado en lo que se dice", zh: "在所说的话中找到" },
+  "footageUi.byLog": { en: "Found in the visual log", pt: "Encontrado na decupagem", es: "Encontrado en el minutado", zh: "在画面记录中找到" },
+  "footageUi.weak": { en: "Weak match: it may not be there", pt: "Resultado fraco: pode não estar aí", es: "Coincidencia débil: puede que no esté ahí", zh: "匹配较弱：可能并不在这里" },
+  "footageUi.fileTime": { en: "{time} in the file: this part is not in the edit\nOpens the file there", pt: "{time} no arquivo: este trecho não está na edição\nAbre o arquivo nesse ponto", es: "{time} en el archivo: esta parte no está en la edición\nAbre el archivo en ese punto", zh: "文件中的 {time}：这一段未用于剪辑\n在该处打开文件" },
+  "footageUi.otherPlace": { en: "Also in the timeline at {time}", pt: "Também na timeline em {time}", es: "También en la línea de tiempo en {time}", zh: "也出现在时间线的 {time}" },
+  "footageUi.none": { en: "Nothing found", pt: "Nada encontrado", es: "No se encontró nada", zh: "未找到任何内容" },
+  "footageUi.looked.one": { en: "{indexed} of {n} file indexed", pt: "{indexed} de {n} arquivo indexado", es: "{indexed} de {n} archivo indexado", zh: "已索引 {indexed} / {n} 个文件" },
+  "footageUi.looked.other": { en: "{indexed} of {n} files indexed", pt: "{indexed} de {n} arquivos indexados", es: "{indexed} de {n} archivos indexados", zh: "已索引 {indexed} / {n} 个文件" },
+  "footageUi.lookedTip": { en: "The pictures of {pct}% of this footage were searched. The rest is found by what is said until its index is made, in the background.", pt: "As imagens de {pct}% deste material foram buscadas. O resto é encontrado pelo que é dito até o índice ficar pronto, em segundo plano.", es: "Se buscó en las imágenes del {pct}% de este material. El resto se encuentra por lo que se dice hasta que su índice esté listo, en segundo plano.", zh: "已搜索这些素材中 {pct}% 的画面。其余部分在后台建好索引之前，只能按所说的话查找。" },
+  "footageUi.lookedText": { en: "Only what is said was searched", pt: "Só o que é dito foi buscado", es: "Solo se buscó en lo que se dice", zh: "仅搜索了所说的话" },
+  // ----- the model's offer at the first search
+  "footageUi.offer": { en: "Search by picture: download the model, {size}", pt: "Busca pela imagem: baixar o modelo, {size}", es: "Búsqueda por imagen: descargar el modelo, {size}", zh: "按画面搜索：下载模型，{size}" },
+  "footageUi.offerTip": { en: "Finds a moment by describing what it shows (\"dog running on the beach\"). Runs on this computer; nothing is sent anywhere.", pt: "Encontra um momento pela descrição do que aparece (\"cachorro correndo na praia\"). Roda neste computador; nada é enviado.", es: "Encuentra un momento describiendo lo que muestra (\"perro corriendo en la playa\"). Se ejecuta en esta computadora; no se envía nada.", zh: "通过描述画面内容来查找某个时刻（“在海滩上奔跑的狗”）。在本机运行，不会发送任何内容。" },
+  "footageUi.offerProgress": { en: "Downloading the search model: {pct}%", pt: "Baixando o modelo de busca: {pct}%", es: "Descargando el modelo de búsqueda: {pct}%", zh: "正在下载搜索模型：{pct}%" },
+  "footageUi.offerPaused": { en: "Search model: download paused at {pct}%", pt: "Modelo de busca: download pausado em {pct}%", es: "Modelo de búsqueda: descarga en pausa al {pct}%", zh: "搜索模型：下载已暂停于 {pct}%" },
+  "footageUi.offerDismiss": { en: "Don't offer it here again\nThe model stays in Settings › Performance", pt: "Não oferecer mais aqui\nO modelo continua em Configurações › Desempenho", es: "No ofrecerlo más aquí\nEl modelo sigue en Configuración › Rendimiento", zh: "不再在此处提示\n仍可在“设置 › 性能”中下载模型" },
+  // ----- the media window (web/src/ui/media-window.ts)
+  "footageUi.mediaMenu": { en: "Search in this file…", pt: "Buscar neste arquivo…", es: "Buscar en este archivo…", zh: "在此文件中搜索…" },
+  "footageUi.mediaPlaceholder": { en: "Search in this file", pt: "Buscar neste arquivo", es: "Buscar en este archivo", zh: "在此文件中搜索" },
+  "footageUi.mediaEmpty": { en: "Type what to look for in this file.", pt: "Digite o que procurar neste arquivo.", es: "Escribe qué buscar en este archivo.", zh: "输入要在此文件中查找的内容。" },
+  "footageUi.setIn": { en: "Start the range here", pt: "Começar o trecho aqui", es: "Empezar el tramo aquí", zh: "从此处开始选段" },
+  "footageUi.setOut": { en: "End the range here", pt: "Terminar o trecho aqui", es: "Terminar el tramo aquí", zh: "在此处结束选段" },
+  "footageUi.wholeFile": { en: "Back to the whole file", pt: "Voltar ao arquivo inteiro", es: "Volver al archivo completo", zh: "恢复为整个文件" },
+  "footageUi.add": { en: "Add to timeline", pt: "Adicionar à timeline", es: "Añadir a la línea de tiempo", zh: "添加到时间线" },
+  "footageUi.addTip": { en: "Puts {range} of this file at the playhead, on a free track", pt: "Coloca {range} deste arquivo no cursor, em uma faixa livre", es: "Pone {range} de este archivo en el cursor, en una pista libre", zh: "将此文件的 {range} 放到播放头处的空闲轨道上" },
+  "footageUi.addTipWhole": { en: "Puts the whole file at the playhead, on a free track", pt: "Coloca o arquivo inteiro no cursor, em uma faixa livre", es: "Pone el archivo completo en el cursor, en una pista libre", zh: "将整个文件放到播放头处的空闲轨道上" },
+  "footageUi.range": { en: "Range: {from} – {to} ({length})", pt: "Trecho: {from} – {to} ({length})", es: "Tramo: {from} – {to} ({length})", zh: "选段：{from} – {to}（{length}）" },
+  // ----- Settings › Performance › Local models (web/src/ui/footage-model-panel.ts)
+  "footageUi.modelTip": { en: "The model (SigLIP 2, {size}) that finds a moment by a description of what it shows. It runs on this computer; without it, the search still looks in what is said.", pt: "O modelo (SigLIP 2, {size}) que encontra um momento pela descrição do que aparece. Roda neste computador; sem ele, a busca ainda procura no que é dito.", es: "El modelo (SigLIP 2, {size}) que encuentra un momento por la descripción de lo que muestra. Se ejecuta en esta computadora; sin él, la búsqueda igual revisa lo que se dice.", zh: "按画面描述查找时刻所用的模型（SigLIP 2，{size}）。在本机运行；没有它时，搜索仍会查找所说的话。" },
+  "footageUi.modelRemoveConfirm": { en: "Remove the footage search model? The indexes already made are kept, and you can download it again at any time.", pt: "Remover o modelo de busca nas imagens? Os índices já feitos ficam, e você pode baixar de novo quando quiser.", es: "¿Quitar el modelo de búsqueda en las imágenes? Los índices ya hechos se conservan y puedes descargarlo de nuevo cuando quieras.", zh: "要移除画面搜索模型吗？已建好的索引会保留，之后可以随时重新下载。" },
+  "footageUi.modelRemoved": { en: "Footage search model removed.", pt: "Modelo de busca nas imagens removido.", es: "Modelo de búsqueda en las imágenes quitado.", zh: "已移除画面搜索模型。" },
+  "footageUi.modelDownloaded": { en: "Footage search model downloaded.", pt: "Modelo de busca nas imagens baixado.", es: "Modelo de búsqueda en las imágenes descargado.", zh: "画面搜索模型已下载。" },
+  "footageUi.auto": { en: "Index footage automatically", pt: "Indexar as imagens automaticamente", es: "Indexar las imágenes automáticamente", zh: "自动为画面建立索引" },
+  "footageUi.autoTip": { en: "In the background, on this computer, the app looks once at the project's videos and photos so the search can find a moment by what it shows.\nOff: a file is indexed only when you open it to search in it.", pt: "Em segundo plano, neste computador, o app olha uma vez os vídeos e as fotos do projeto para a busca encontrar um momento pelo que aparece.\nDesligado: um arquivo só é indexado quando você o abre para buscar nele.", es: "En segundo plano, en esta computadora, la app mira una vez los videos y las fotos del proyecto para que la búsqueda encuentre un momento por lo que muestra.\nDesactivado: un archivo solo se indexa cuando lo abres para buscar en él.", zh: "应用会在后台、在本机查看一次项目中的视频和照片，以便按画面内容查找时刻。\n关闭后：只有在你打开某个文件进行搜索时才会为它建立索引。" },
+  // ----- the activity mark of the top bar (web/src/ui/background-mark.ts)
+  "footageUi.bgTitle": { en: "Background work", pt: "Trabalho em segundo plano", es: "Trabajo en segundo plano", zh: "后台任务" },
+  "footageUi.bgFootage": { en: "Indexing for the search: {label} ({pct}%)", pt: "Indexando para a busca: {label} ({pct}%)", es: "Indexando para la búsqueda: {label} ({pct}%)", zh: "正在为搜索建立索引：{label}（{pct}%）" },
+  "footageUi.bgVisualLog": { en: "Visual log: {label} ({pct}%)", pt: "Decupagem: {label} ({pct}%)", es: "Minutado: {label} ({pct}%)", zh: "画面记录：{label}（{pct}%）" },
+  "footageUi.bgOther": { en: "{label} ({pct}%)", pt: "{label} ({pct}%)", es: "{label} ({pct}%)", zh: "{label}（{pct}%）" },
+  "footageUi.bgWaiting.one": { en: "{n} more waiting", pt: "Mais {n} aguardando", es: "{n} más en espera", zh: "还有 {n} 项在等待" },
+  "footageUi.bgWaiting.other": { en: "{n} more waiting", pt: "Mais {n} aguardando", es: "{n} más en espera", zh: "还有 {n} 项在等待" },
+  "footageUi.bgHoldUser": { en: "Paused by you", pt: "Pausado por você", es: "En pausa por ti", zh: "已由你暂停" },
+  "footageUi.bgHoldBattery": { en: "Waiting: the computer is on battery", pt: "Aguardando: o computador está na bateria", es: "En espera: la computadora funciona con batería", zh: "等待中：电脑正在使用电池" },
+  "footageUi.bgHoldBusy": { en: "Waiting for your tasks to finish", pt: "Aguardando suas tarefas terminarem", es: "Esperando a que terminen tus tareas", zh: "等待你的任务完成" },
+  "footageUi.bgPause": { en: "Click to pause", pt: "Clique para pausar", es: "Haz clic para pausar", zh: "点击暂停" },
+  "footageUi.bgResume": { en: "Click to go on", pt: "Clique para continuar", es: "Haz clic para continuar", zh: "点击继续" },
+  // ----- the shortcuts panel
+  "footageUi.shortcut": { en: "Search in the footage", pt: "Buscar nas imagens", es: "Buscar en las imágenes", zh: "搜索画面" },
+  "footageUi.shortcutWalk": { en: "Walk the results / go to one", pt: "Percorrer os resultados / ir a um", es: "Recorrer los resultados / ir a uno", zh: "浏览结果 / 跳到某一项" },
+} satisfies Msgs;

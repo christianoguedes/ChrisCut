@@ -14,7 +14,11 @@ import type {
   JobSummary,
   ProjectSnapshot,
   RecursoCategory,
+  BackgroundState,
   FootageModelStatus,
+  FootageSearchRequest,
+  FootageSearchResponse,
+  FootageState,
   ReframeModelStatus,
   RecursosState,
   ServerEvent,
@@ -263,6 +267,17 @@ export const api = {
   cleanCache: (kinds: string[]) => req<CacheCleanResult>("POST", "/api/cache/clean", { kinds }),
   /** The footage search model (SigLIP 2, three files), downloaded on demand. */
   footageModel: () => req<FootageModelStatus>("GET", "/api/settings/footage-model"),
+  footageModelDownload: () => req<FootageModelStatus>("POST", "/api/settings/footage-model/download", {}),
+  footageModelCancel: () => req<FootageModelStatus>("DELETE", "/api/settings/footage-model/download"),
+  footageModelRemove: () => req<FootageModelStatus>("DELETE", "/api/settings/footage-model"),
+  /** Footage search (server/footage.ts): each file's index, the search, indexing files now (in front), a result's picture. */
+  footage: () => req<FootageState>("GET", "/api/footage"),
+  footageSearch: (r: FootageSearchRequest) => req<FootageSearchResponse>("POST", "/api/footage/search", r),
+  footageIndex: (assets?: string[]) => req<FootageState>("POST", "/api/footage/index", assets ? { assets } : {}),
+  footageThumbUrl: (assetId: string, time: number) => `/api/footage/thumb/${encodeURIComponent(assetId)}?t=${Math.max(0, Math.round(time * 10) / 10)}`,
+  /** The background lane (work the app does on its own): its state, and the person's pause. */
+  background: () => req<BackgroundState>("GET", "/api/background"),
+  setBackground: (paused: boolean) => req<BackgroundState>("POST", "/api/background", { paused }),
   analyzeTranscript: (assetId: string, instructions?: string) =>
     req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
   // The Text workspace's AI jobs: each POST answers when its job ends; progress comes as `text-ai` events.

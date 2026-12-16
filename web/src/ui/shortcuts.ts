@@ -41,6 +41,9 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["S", t("shortcuts.snap")],
       [t("shortcuts.keyAltDrag"), t("shortcuts.noSnap")],
       [t("shortcuts.keyAltDragClip"), t("shortcuts.dupDrag")],
+      // Dispatched by main.ts (opens the field) and FootageSearch (ui/footage-search.ts: the field's own keys).
+      ["Ctrl + F", t("footageUi.shortcut")],
+      ["↑ / ↓ / Enter", t("footageUi.shortcutWalk")],
     ],
   },
   {
