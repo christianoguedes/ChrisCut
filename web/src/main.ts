@@ -247,15 +247,19 @@ const autoEdit = new AutoEditCard(chat.slot, {
     return chat.sendMessage(text, { autoEdit: options });
   },
   busy: () => chat.busy,
+  inConversation: () => chat.hasAutoEdit,
   markdown,
   message: showMessage,
 });
 chat.onBusy = (busy) => autoEdit.setBusy(busy);
 // One thing at a time in the conversation's place: the auto edit card or the animation guide.
 chat.onGuideOpen = () => autoEdit.dismiss();
+chat.onState = () => autoEdit.conversationChanged();
 function openAutoEdit(): void {
+  // The edit is of the whole timeline: its card lives in the Timeline mode's chat, over the conversation.
+  if (textMode.isOpen) textMode.close();
   focusChat();
-  chat.closeGuide();
+  chat.showConversation();
   autoEdit.open();
 }
 

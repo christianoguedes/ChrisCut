@@ -46,6 +46,8 @@ export interface AutoEditEnv {
   send(text: string, options?: AutoEditOptions): Promise<boolean>;
   /** The assistant is working on a turn. */
   busy(): boolean;
+  /** The open conversation is the one the last auto edit was asked in (its follow-ups make sense there). */
+  inConversation(): boolean;
   /** The chat's markdown (the report). */
   markdown(src: string): string;
   message(text: string, kind?: "error" | "warn" | "info"): void;
@@ -158,8 +160,35 @@ export class AutoEditCard {
   setBusy(busy: boolean): void {
     if (busy === this.busyNow) return;
     this.busyNow = busy;
+    // The turn ended and no run ever came (the request failed before its checkpoint): no card left saying "starting".
+    if (!busy && this.pending) {
+      this.pending = false;
+      if (this.mode === "run") return this.show(this.run && !this.isHidden(this.run.id) ? "run" : "hidden");
+    }
     if (this.mode === "setup") this.renderMedia();
     else if (this.mode === "run") this.renderRun();
+  }
+
+  /** The conversation changed (another one opened, a new one started): the follow-up chips follow it. */
+  conversationChanged(): void {
+    if (this.mode === "run") this.renderRun();
+  }
+
+  /** Runs whose card the person closed (the last few, of any project). */
+  private hidden(): string[] {
+    try {
+      const v = JSON.parse(localStorage.getItem(HIDDEN) ?? "[]") as unknown;
+      return Array.isArray(v) ? v.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  private isHidden(id: string): boolean {
+    return this.hidden().includes(id);
+  }
+  private setHidden(id: string, on: boolean): void {
+    const rest = this.hidden().filter((x) => x !== id);
+    localStorage.setItem(HIDDEN, JSON.stringify(on ? [...rest, id].slice(-20) : rest));
   }
 
   /** A run event from the server (a new run, its steps, its report, undone). */
@@ -167,10 +196,10 @@ export class AutoEditCard {
     const fresh = !!run && run.id !== this.run?.id;
     this.run = run;
     if (fresh) this.pending = false;
-    if (fresh && run!.state === "running") localStorage.removeItem(HIDDEN);
+    if (fresh && run!.state === "running") this.setHidden(run!.id, false);
     // While the person is choosing options, a finished run stays out of the way; a new one takes the card.
     if (this.mode === "setup" && !(fresh && run!.state === "running")) return;
-    this.show(run && localStorage.getItem(HIDDEN) !== run.id ? "run" : "hidden");
+    this.show(run && !this.isHidden(run.id) ? "run" : "hidden");
   }
 
   /** The timeline's button: the setup face, with the choices this project had last time. */
@@ -191,7 +220,7 @@ export class AutoEditCard {
   }
 
   private close(): void {
-    this.show(this.run && localStorage.getItem(HIDDEN) !== this.run.id ? "run" : "hidden");
+    this.show(this.run && !this.isHidden(this.run.id) ? "run" : "hidden");
   }
 
   private show(mode: "hidden" | "setup" | "run"): void {
@@ -393,7 +422,8 @@ export class AutoEditCard {
         report.innerHTML = this.env.markdown(run.report);
         parts.push(report);
       }
-      if (state === "done")
+      // The follow-ups are messages to the assistant that made the edit: only in that conversation.
+      if (state === "done" && this.env.inConversation())
         parts.push(
           h(
             "div",
@@ -416,7 +446,7 @@ export class AutoEditCard {
   }
 
   private hide(): void {
-    if (this.run) localStorage.setItem(HIDDEN, this.run.id);
+    if (this.run) this.setHidden(this.run.id, true);
     this.show("hidden");
   }
 

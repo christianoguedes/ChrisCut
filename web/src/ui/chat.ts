@@ -571,6 +571,20 @@ export class ChatPanel {
     }
   }
 
+  /** Called when the conversation's state arrives (another conversation, new items). */
+  onState?: () => void;
+
+  /** The open conversation holds an auto edit request (its card's follow-ups belong to it). */
+  get hasAutoEdit(): boolean {
+    return !!this.state?.items.some((i) => i.kind === "user" && !!i.autoEdit);
+  }
+
+  /** Back to the conversation itself: the history list and the animation guide close. */
+  showConversation(): void {
+    this.closeGuide();
+    if (!this.history.hidden) void this.toggleHistory(false);
+  }
+
   private setState(s: ChatState): void {
     this.state = s;
     this.renderAgents();
@@ -585,6 +599,7 @@ export class ChatPanel {
     this.openRuns.clear();
     s.items.forEach((_, i) => this.renderItem(i));
     this.updateBusy();
+    this.onState?.();
   }
 
   private empty(): HTMLElement {

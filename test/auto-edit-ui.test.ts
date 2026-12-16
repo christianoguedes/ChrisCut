@@ -172,6 +172,13 @@ describe("auto edit in the editor", () => {
     await button().click();
     await setup.waitFor();
     await expect.poll(() => guide.isVisible()).toBe(false);
+    // With the list of past conversations open, the wand brings the card back in front of it.
+    await page.click(".chat .chat-history-btn");
+    await page.locator(".chat.show-history").waitFor();
+    expect(await setup.isVisible()).toBe(false);
+    await button().click();
+    await expect.poll(() => page.locator(".chat.show-history").count()).toBe(0);
+    await expect.poll(() => setup.isVisible()).toBe(true);
   });
 
   it("the chips toggle, the duration has its field in seconds, \"more…\" shows the rest, and the choices stay with the project", async () => {
@@ -342,6 +349,11 @@ describe("auto edit in the editor", () => {
     expect(agent.calls.at(-1)!.prompt.endsWith(t("autoEdit.refineMsg.shorter"))).toBe(true);
     expect((await run())!.id).toBe(id);
     await expect.poll(() => ran().locator('[data-refine="shorter"]').isEnabled()).toBe(true);
+    // The follow-ups belong to the conversation that made the edit: in a new one they leave, the undo stays.
+    await page.locator(`.chat [data-tip="${t("chat.newChat")}"]`).click();
+    await expect.poll(() => ran().locator("[data-refine]").count()).toBe(0);
+    expect(await ran().locator('[data-act="undo"]').isVisible()).toBe(true);
+    expect(await ran().locator(".ae-report").textContent()).toContain("abre com o b-roll");
   });
 
   it("after a reload the card is drawn again; \"Undo auto edit\" asks first and brings the timeline back", async () => {

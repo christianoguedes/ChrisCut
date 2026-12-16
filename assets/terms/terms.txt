@@ -44,7 +44,7 @@ Some features depend on third-party services (Anthropic, OpenAI, Google, ElevenL
 
 5. Third-party programs
 
-ChrisCut includes open source programs, each under its own license; the list and the texts are in "About ChrisCut". Some components are downloaded when you ask (the AI assistants' programs, transcription models and Remotion) and follow their authors' licenses; Remotion requires you to declare your license.
+ChrisCut includes open source programs, each under its own license; the list and the texts are in "About ChrisCut". Some components are downloaded when you ask (the AI assistants' programs, the transcription, auto reframe and footage search models, and Remotion) and follow their authors' licenses; Remotion requires you to declare your license.
 
 6. Your content
 
