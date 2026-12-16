@@ -19,6 +19,8 @@ import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen
 import { api } from "../api.js";
 import { h } from "./dom.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
+import type { AutoEditOptions } from "../../../src/core/auto-edit.js";
+import { autoEditMark } from "./auto-edit.js";
 
 export interface ChatEnv {
   context(): ChatContext;
@@ -67,6 +69,10 @@ export class ChatPanel {
   private screen: ChatScreen = "timeline";
   private dockHost: HTMLElement | null = null;
   private screenChip = h("span", { class: "chat-screen-chip", hidden: true, "data-tip": t("chat.screenTextTip") }, inlineIcon("transcript", 12), h("span", {}, t("chat.screenText")));
+  /** A place above the conversation for another feature's card (auto edit: web/src/ui/auto-edit.ts). */
+  readonly slot = h("div", { class: "chat-slot" });
+  /** Called when the assistant starts or ends a turn. */
+  onBusy?: (busy: boolean) => void;
   private collapseBtn = iconButton("right", t("chat.collapse"), () => this.setCollapsed(!this.root.classList.contains("collapsed")), { cls: "sm flat chat-collapse", data: { act: "collapse" } });
 
   constructor(host: HTMLElement, private readonly env: ChatEnv) {
@@ -144,7 +150,7 @@ export class ChatPanel {
       void this.attach(list);
     });
     this.composer = composer;
-    this.root.append(head, this.loginNote, this.list, this.history, composer);
+    this.root.append(head, this.loginNote, this.slot, this.list, this.history, composer);
     openSettingsHook = () => this.openSettings();
     host.appendChild(this.root);
     void this.load();
@@ -541,6 +547,7 @@ export class ChatPanel {
         t("chat.example3"),
         t("chat.example4"),
       ].map((ex) => this.exampleButton(ex)),
+      sentNotice(),
     );
   }
 
@@ -564,6 +571,7 @@ export class ChatPanel {
       h("p", { class: "chat-cost" }, inlineIcon("info", 13), h("span", {}, this.costText())),
       h("p", { class: "chat-lead" }, t("chat.tryThis")),
       ...[t("chat.textExample1"), t("chat.textExample2"), t("chat.textExample3"), t("chat.textExample4"), t("chat.textExample5")].map((ex) => this.exampleButton(ex)),
+      sentNotice(),
     );
   }
 
@@ -640,6 +648,7 @@ export class ChatPanel {
     const busy = !!this.state?.busy;
     this.root.classList.toggle("busy", busy);
     if (busy) this.list.dataset.working = t("chat.working", { agentName: this.agentName() });
+    this.onBusy?.(busy);
     setIcon(this.send, busy ? "stop" : "send");
     this.send.dataset.tip = busy ? t("chat.stopAgent", { agentName: this.agentName() }) : t("chat.send");
     this.send.setAttribute("aria-label", busy ? t("chat.stop") : t("chat.send"));
@@ -687,6 +696,24 @@ export class ChatPanel {
     } catch (e) {
       this.input.value = text;
       this.env.message(t("chat.error", { message: (e as Error).message }), "error");
+    }
+  }
+
+  /** The assistant is working on a turn. */
+  get busy(): boolean {
+    return !!this.state?.busy;
+  }
+
+  /** Sends a message written elsewhere (the auto edit card: its request with the options, a refinement); false when it could not be sent. */
+  async sendMessage(text: string, o: { autoEdit?: AutoEditOptions } = {}): Promise<boolean> {
+    if (this.state?.busy) return false;
+    if (!this.history.hidden) await this.toggleHistory(false);
+    try {
+      await api.chatSend(text, this.context(), [], o.autoEdit);
+      return true;
+    } catch (e) {
+      this.env.message(t("chat.error", { message: (e as Error).message }), "error");
+      return false;
     }
   }
 
@@ -801,7 +828,9 @@ function itemEl(item: ChatItem): HTMLElement {
       return h(
         "div",
         { class: "msg user" },
-        item.text,
+        item.autoEdit ? autoEditMark(item.autoEdit) : null,
+        // An auto edit sent with the options alone carries only its name as text: the mark says it already.
+        item.autoEdit && item.text === t("autoEdit.title") ? null : item.text,
         item.files?.length ? h("div", { class: "msg-files" }, ...item.files.map((f) => h("span", { class: "chat-file" }, inlineIcon("attach", 12), f.split("/").pop()!))) : null,
         msgActions(item.text, true),
       );
@@ -860,6 +889,14 @@ function itemEl(item: ChatItem): HTMLElement {
         /⚙|Settings|Configurações|Configuración|设置/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, t("chat.openSettings"))) : null,
       );
   }
+}
+
+/**
+ * The start screen's quiet line: what is sent to the assistant goes to the AI
+ * provider the person chose, with the terms a click away (opened like About does).
+ */
+function sentNotice(): HTMLElement {
+  return h("p", { class: "chat-sent-note" }, t("chat.sentNotice"), " ", h("a", { href: "/api/about/terms", target: "_blank", rel: "noreferrer" }, t("chat.sentTerms")));
 }
 
 /** Minimal, safe markdown: escapes HTML, then **bold**, `code`, code blocks, lists, paragraphs. */

@@ -14,7 +14,8 @@ import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
-import { ChatPanel, setAskAssistant, type AssistantDock } from "./ui/chat.js";
+import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/chat.js";
+import { AutoEditCard } from "./ui/auto-edit.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
 import { TextMode, type PreviewMap } from "./ui/text-mode.js";
@@ -74,6 +75,7 @@ const timeline = new TimelineView($("timeline"), store, {
   openSequence: (clipId) => void openSequence(clipId),
   message: (text) => showMessage(text, "info"),
   reframe: (clipId) => reframeDialog(clipId),
+  autoEdit: () => openAutoEdit(),
 });
 // ---------- the preview's own project (Text mode, S3: TextCtx.previewProject, 9.3 X10) ----------
 
@@ -169,6 +171,7 @@ function loadTranscripts(): void {
   api.transcripts().then(
     (list) => {
       library.setTranscribed(list.map((t) => t.assetId));
+      autoEdit.setTranscribed(list.map((t) => t.assetId));
       text.setTranscripts(list);
       textMode.setTranscripts(list);
     },
@@ -235,6 +238,24 @@ const chat = new ChatPanel($("chat"), {
   message: showMessage,
   openSettings: (section) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section }),
 });
+
+// Auto edit: its card lives in the chat panel (the green button of the timeline toolbar opens it).
+const autoEdit = new AutoEditCard(chat.slot, {
+  store,
+  // The checkpoint is the project file as it is when the request arrives: what is still waiting to be saved goes first.
+  send: async (text, options) => {
+    if (options) await store.flush().catch(() => {});
+    return chat.sendMessage(text, { autoEdit: options });
+  },
+  busy: () => chat.busy,
+  markdown,
+  message: showMessage,
+});
+chat.onBusy = (busy) => autoEdit.setBusy(busy);
+function openAutoEdit(): void {
+  focusChat();
+  autoEdit.open();
+}
 
 /**
  * The assistant inside another screen (the Text screen): the same panel, moved
@@ -1015,6 +1036,7 @@ connectEvents(
       text.onTranscript(ev.assetId);
     }
     else if (ev.type === "chat") chat.onEvent(ev.event);
+    else if (ev.type === "auto-edit") autoEdit.onRun(ev.run);
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
     else if (ev.type === "agent") {
       chat.onAgent(ev.status);
@@ -1042,6 +1064,7 @@ connectEvents(
     wasConnected = on;
     if (on) {
       void chat.load();
+      void autoEdit.load();
       loadTranscripts();
     }
   },

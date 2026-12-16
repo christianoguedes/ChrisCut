@@ -5,7 +5,6 @@ export default {
   // ----- the button on the timeline toolbar
   "autoEdit.title": { en: "Auto edit", pt: "Auto edição", es: "Autoedición", zh: "自动剪辑" },
   "autoEdit.buttonTip": { en: "Builds the edit from everything on the timeline", pt: "Monta a edição com tudo o que está na linha do tempo", es: "Arma la edición con todo lo que está en la línea de tiempo", zh: "用时间线上的全部素材生成剪辑" },
-  "autoEdit.buttonEmptyTip": { en: "Auto edit: add files to the timeline first", pt: "Auto edição: adicione arquivos à linha do tempo primeiro", es: "Autoedición: primero agrega archivos a la línea de tiempo", zh: "自动剪辑：请先把文件添加到时间线" },
   // ----- the card: what it is, the marks, the request
   "autoEdit.explain": {
     en: "Everything on the timeline goes into the edit, and the assistant may use any feature of the editor. It first transcribes and describes what is missing, then follows what you write, the options below and your memories.",
@@ -66,6 +65,7 @@ export default {
   "autoEdit.tip.speechZoom": { en: "Zooms in on the speaker at the key sentences", pt: "Aproxima de quem fala nas frases-chave", es: "Acerca a quien habla en las frases clave", zh: "在关键句处推近说话的人" },
   "autoEdit.chip.libraryMedia": { en: "Use library media too", pt: "Usar também a mídia da biblioteca", es: "Usar también los medios de la biblioteca", zh: "同时使用素材库中的媒体" },
   "autoEdit.tip.libraryMedia": { en: "Files of the library that are not on the timeline may be used too", pt: "Arquivos da biblioteca que não estão na linha do tempo também podem ser usados", es: "También se pueden usar archivos de la biblioteca que no están en la línea de tiempo", zh: "也可以使用素材库中不在时间线上的文件" },
+  "autoEdit.reframeTag": { en: "Reframe", pt: "Enquadrar", es: "Encuadrar", zh: "重新构图" },
   // ----- while it runs and when it ends
   "autoEdit.running": { en: "Auto edit in progress", pt: "Auto edição em andamento", es: "Autoedición en curso", zh: "正在自动剪辑" },
   "autoEdit.starting": { en: "Starting…", pt: "Começando…", es: "Empezando…", zh: "正在开始…" },
@@ -94,6 +94,14 @@ export default {
   "autoEdit.refineMsg.captions": { en: "Try another caption style for this video.", pt: "Experimente outro estilo de legenda para este vídeo.", es: "Prueba otro estilo de subtítulos para este video.", zh: "为这个视频换一种字幕样式。" },
   "autoEdit.refine.opening": { en: "Another opening", pt: "Outra abertura", es: "Otro inicio", zh: "换开头" },
   "autoEdit.refineMsg.opening": { en: "Try another opening: a different hook in the first seconds.", pt: "Experimente outra abertura: um gancho diferente nos primeiros segundos.", es: "Prueba otro inicio: un gancho diferente en los primeros segundos.", zh: "换一个开头：在前几秒用不同的钩子。" },
+  // ----- the notice on the chat's start screen (web/src/ui/chat.ts)
+  "chat.sentNotice": {
+    en: "What you send to the assistant (messages, the project, and images such as video frames) goes to the AI provider you chose.",
+    pt: "O que você envia ao assistente (mensagens, o projeto e imagens, como quadros do vídeo) vai para o provedor de IA que você escolheu.",
+    es: "Lo que envías al asistente (mensajes, el proyecto e imágenes, como fotogramas del video) va al proveedor de IA que elegiste.",
+    zh: "你发送给助手的内容（消息、项目以及视频帧等图像）会发送给你选择的 AI 服务商。",
+  },
+  "chat.sentTerms": { en: "Terms and privacy", pt: "Termos e privacidade", es: "Términos y privacidad", zh: "条款与隐私" },
   // ----- the server (src/server/auto-edit.ts)
   "autoEdit.noCheckpoint": { en: "There is no auto edit to undo.", pt: "Não há auto edição para desfazer.", es: "No hay autoedición que deshacer.", zh: "没有可撤销的自动剪辑。" },
   "autoEdit.stillRunning": { en: "The assistant is still working on the auto edit: stop it first.", pt: "O assistente ainda está trabalhando na auto edição: interrompa-o primeiro.", es: "El asistente sigue trabajando en la autoedición: deténlo primero.", zh: "助手仍在进行自动剪辑：请先停止它。" },
