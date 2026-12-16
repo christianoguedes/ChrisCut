@@ -37,4 +37,11 @@ describe("Windows app icon", () => {
     }
     expect(sizes).toEqual([256, 128, 64, 48, 40, 32, 24, 20, 16]);
   });
+
+  // The installer writes package.json's description as the comment of the shortcuts, and a shortcut
+  // holds 259 characters: a longer one left the shortcut's icon path as garbage (a blank document).
+  it("package.json's description fits in a shortcut's comment", () => {
+    const pkg = JSON.parse(readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8")) as { description: string };
+    expect(pkg.description.length).toBeLessThan(200);
+  });
 });

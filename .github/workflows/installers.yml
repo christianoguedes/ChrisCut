@@ -151,7 +151,7 @@ jobs:
       # installed first, then this one. The shortcuts made by the old install (desktop, Start menu and a
       # copy standing for a taskbar pin) must still open the app, and Windows must read ChrisCut's icon
       # from the installed .exe at the sizes the taskbar and Explorer use. The old install's numbers are
-      # only printed, to see what it used to show.
+      # only printed, to see what it used to show (its shortcuts had a broken icon path: see installer.nsh).
       - name: Upgrade over the published version (shortcuts and icon)
         shell: pwsh
         env:
@@ -195,6 +195,10 @@ jobs:
           if (-not (Test-Path $desktop)) { throw "the published installer made no desktop shortcut" }
           $oldExe = $shell.CreateShortcut($desktop).TargetPath
           foreach ($size in 16, 24, 32, 48, 256) { "published ${tag}: icon ${size}px, mean difference $(IconDiff $oldExe $size)" }
+          foreach ($lnk in $desktop, $menu) {
+            $s = $shell.CreateShortcut($lnk)
+            "published ${tag}: $lnk, icon from '$($s.IconLocation)', comment of $($s.Description.Length) characters"
+          }
           New-Item -ItemType Directory -Force (Split-Path $pin) | Out-Null
           Copy-Item $desktop $pin
 
@@ -207,7 +211,8 @@ jobs:
             if (-not (Test-Path $s.TargetPath)) { throw "$lnk points at $($s.TargetPath), which does not exist" }
             $from = ($s.IconLocation -split ",")[0]
             if ($from -and -not (Test-Path $from)) { throw "$lnk takes its icon from $from, which does not exist" }
-            "$(Split-Path $lnk -Leaf) -> $($s.TargetPath) (icon: $($s.IconLocation))"
+            if ($s.Description.Length -gt 200) { throw "$lnk has a comment of $($s.Description.Length) characters" }
+            "$lnk -> $($s.TargetPath) (icon: $($s.IconLocation))"
           }
           $exe = $shell.CreateShortcut($desktop).TargetPath
           if (-not (Test-Path (Join-Path (Split-Path $exe) "resources\icon.ico"))) { throw "icon.ico is not in the installed app" }
