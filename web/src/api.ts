@@ -169,6 +169,8 @@ export type SettingsPatch = Partial<
     | "captionStyleDefault"
     | "transcribeEngine"
     | "downloadReframeModel"
+    | "backgroundOnBattery"
+    | "importCopy"
   >
 > & {
   apiKey?: string | null;

@@ -33,7 +33,7 @@ type Task = (ctx: { progress: (f: number, stage?: string) => void; signal: Abort
 
 export class JobQueue extends EventEmitter {
   private jobs = new Map<string, Job>();
-  private pending: { job: Job; task: Task }[] = [];
+  private pending: { job: Job; task: Task; background?: boolean }[] = [];
   private controllers = new Map<string, AbortController>();
   private running = 0;
 
@@ -49,10 +49,14 @@ export class JobQueue extends EventEmitter {
     return this.jobs.get(id);
   }
 
-  add(type: Job["type"], label: string, task: Task, extra: { assetId?: string; quiet?: boolean } = {}): Job {
+  /**
+   * `background`: work the app queued on its own (the proxies of an import). While it waits,
+   * anything the person asked for (a render, a transcription…) starts before it.
+   */
+  add(type: Job["type"], label: string, task: Task, { background, ...extra }: { assetId?: string; quiet?: boolean; background?: boolean } = {}): Job {
     const job: Job = { id: randomUUID(), type, label, status: "queued", progress: 0, createdAt: Date.now(), ...extra };
     this.jobs.set(job.id, job);
-    this.pending.push({ job, task });
+    this.pending.push({ job, task, background });
     this.emit("job", job);
     this.pump();
     return job;
@@ -77,7 +81,7 @@ export class JobQueue extends EventEmitter {
 
   private pump(): void {
     while (this.running < this.concurrency && this.pending.length) {
-      const { job, task } = this.pending.shift()!;
+      const [{ job, task }] = this.pending.splice(Math.max(0, this.pending.findIndex((p) => !p.background)), 1);
       const ctl = new AbortController();
       this.controllers.set(job.id, ctl);
       this.running++;

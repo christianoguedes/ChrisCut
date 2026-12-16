@@ -339,6 +339,32 @@ export interface BackgroundState {
   queued: number;
 }
 
+/** One kind of thing kept in the project's `.chris-cache` (server/cache-usage.ts). */
+export interface CacheKindUsage {
+  /** "proxies", "animations", "transcripts", "speech", "voice", "voiceIsolator", "cutout", "reframe", "tts", "waveforms", "captions", "temp", "other". */
+  id: string;
+  bytes: number;
+  files: number;
+  /** Cost money or long work to make: only cleaned when named, and the interface asks first. */
+  costly?: true;
+  /** A job is writing here now: a clean leaves it alone. */
+  busy?: true;
+}
+
+/** GET /api/cache: the size of the open project's cache, by kind (every kind, empty ones too). */
+export interface CacheUsage {
+  dir: string;
+  bytes: number;
+  kinds: CacheKindUsage[];
+}
+
+/** POST /api/cache/clean {kinds?, all?}: what was freed, what was left alone and why, and the sizes after it. */
+export interface CacheCleanResult {
+  cleaned: { id: string; bytes: number }[];
+  skipped: { id: string; reason: "busy" }[];
+  usage: CacheUsage;
+}
+
 export type ServerEvent =
   | { type: "project"; reason: string; snapshot: ProjectSnapshot }
   | { type: "job"; job: JobSummary }
@@ -477,6 +503,10 @@ export interface SettingsView {
   transcribeEngine: TranscribeEngine;
   /** First-run setup choice: download the auto reframe model when the setup is finished (default true). */
   downloadReframeModel: boolean;
+  /** Background work the app does on its own (the footage index, the automatic visual log) also runs on battery (default false). */
+  backgroundOnBattery: boolean;
+  /** Desktop app: a file dragged in is copied into the project (default false: referenced where it is, like "＋"). */
+  importCopy: boolean;
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */

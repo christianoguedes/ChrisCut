@@ -63,6 +63,7 @@
  *   /api/drive/*                          Google Drive: connect, browse, import; export with options.drive (see google-drive.ts)
  *   WS   /api/events                      {type: "project"|"job"|"transcript"|"text-ai"|"background", ...}
  *   GET  /api/background · POST {paused?, onBattery?}   the background lane (background-lane.ts)
+ *   GET  /api/cache · POST /api/cache/clean {kinds, all?}   the project's cache by kind (cache-usage.ts)
  */
 import { localizedPath } from "./localized-paths.js";
 import { customCaptionFile, CustomCaptionError, readCustomCaption, writeCustomCaption } from "../core/caption-custom-file.js";
@@ -107,6 +108,8 @@ import type { ElevenFetch } from "./elevenlabs.js";
 import { registerTranscriptRoutes, TranscriptError, Transcripts } from "./transcribe.js";
 import { registerTextAiRoutes } from "./text-ai.js";
 import { BackgroundLane } from "./background-lane.js";
+import { registerCacheRoutes } from "./cache-usage.js";
+import { proxyOrder } from "./proxy-order.js";
 import type { ChatExtension } from "./chat-extensions.js";
 import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
@@ -206,6 +209,8 @@ export interface ServerOptions {
 export interface RunningServer {
   url: string;
   server: Server;
+  /** The background lane (tests queue a task to see it hold and resume). */
+  lane: BackgroundLane;
   close: () => Promise<void>;
 }
 
@@ -273,7 +278,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       broadcast({ type: "recursos" });
     }
     // New proxies use the new size; the preview keeps the old ones until they exist.
-    for (const info of media.values()) queueProxy(info);
+    for (const info of proxyOrder(lp.project, media)) queueProxy(info);
   });
 
   const app = express();
@@ -369,7 +374,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     media = next;
     mediaErrors = errors;
     codeErrors = code;
-    for (const info of media.values()) queueProxy(info);
+    for (const info of proxyOrder(lp.project, media)) queueProxy(info);
     await voices.sync().catch(() => {});
     await cutouts.sync().catch(() => {});
     await reframes.sync().catch(() => {});
@@ -389,6 +394,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           proxyJobs.delete(key);
           broadcast({ type: "project", reason: "proxy", snapshot: snapshot() });
         }),
+      // Queued by the app, not asked for: a render or a transcription the person starts goes first.
+      { background: true },
     );
     proxyJobs.set(key, job);
   }
@@ -1234,6 +1241,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     res.json(lane.state());
   });
+  // The project's cache: its size by kind, and cleaning it (cache-usage.ts).
+  registerCacheRoutes(app, {
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    active: () => [...jobs.list().filter((j) => j.status === "running" || j.status === "queued").map((j) => j.type as string), ...(lane.state().running ? [lane.state().running!.kind] : [])],
+    // What the app still needs comes back: proxies are queued, voice/cutout/speech are made again for the clips that use them.
+    cleaned: async (kinds) => {
+      await refreshMedia();
+      broadcast({ type: "project", reason: "cache", snapshot: snapshot() });
+      // The pages read the list of transcripts again (the library's marks).
+      if (kinds.includes("transcripts")) for (const a of lp.project.assets) broadcast({ type: "transcript", assetId: a.id });
+    },
+  });
   app.get("/api/jobs/:id", (req, res) => {
     const job = jobs.get(req.params.id);
     if (!job) res.status(404).json({ error: "unknown job" });
@@ -1838,6 +1859,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   return {
     url,
     server,
+    lane,
     close: async () => {
       clearInterval(hfTimer);
       void disposeRemotionBuilds();
