@@ -178,7 +178,8 @@ Study of the day-to-day experience (Dec 2026). No code yet; this section is the 
 1. **Drag references the file in place** in the desktop app (no copy to `media/`); copying into the project stays as a choice. A file on a drive that went away shows as missing, as "＋" imports already do.
 2. **The index lives in the project** (`.chris-cache`), not in a shared folder. It travels with the project folder; the same file in two projects is indexed in each. Identity inside the project should still survive a rename or move (content fingerprint), and Settings should show the cache size and clean it.
 3. **Model download is offered in the onboarding** (`web/onboarding.html`) **and at the first search**, never at import. Non-blocking, resumable, removable.
-4. **The visual log works with every assistant** (Claude, Codex, Gemini, OpenCode). Instead of a consent dialog, **the chat's start screen carries a notice** that the project's data, images included, travels to the AI chosen there (it names the assistant). This is already true today for screenshots. Open point: the automatic visual log (default "media in the timeline") should only start after the person has seen that notice, i.e. has used the chat with that assistant once.
+4. **The visual log works with every assistant** (Claude, Codex, Gemini, OpenCode), and the automatic one (default "media in the timeline") needs no gate of its own: ChrisCut is an AI video editor, and sending the project's data, images included, to the chosen AI is part of what it is. That is stated in **the app's terms**, plus a short notice on the chat's start screen naming the assistant. The app has **no terms or privacy text today** (only the Remotion license): one is needed, accepted once in the onboarding and readable later in Settings › About, in the four languages. It should say what goes to the AI (project file, transcripts, frames and screenshots, files the person attaches), to which vendor (the assistant chosen), and what stays on the computer (the local index, proxies, the media files themselves unless a tool sends a part of them).
+5. **Moment dots are set aside for now.** The canvas still shows them (boards 1 and 7); nothing about them is to be built until asked.
 
 ## 8. Is the feature good, and what is still unexplored
 
@@ -188,11 +189,15 @@ Study of the day-to-day experience (Dec 2026). No code yet; this section is the 
 2. **Search.** Expected (Premiere, Resolve and Final Cut have it), and its value grows with the amount of footage: little for a three-clip project, a lot for a shoot or an archive. Needs the 751 MB model.
 3. **Moment dots.** The smallest gain and the easiest to turn into noise. Last, and judged with real projects.
 
-**Ideas not in the plan yet:**
+**Ideas: requests to the assistant, not app features (decided with the user).** None of these gets a screen, a button or a setting. The app's job is to give the assistant the tools and the knowledge; the person asks in the chat (or auto edit does it).
 
-- **Cover a sentence (Text screen).** Select a sentence → the footage that matches what is said, ranked (the sentence goes through the same text tower; no language model). Turns b-roll into two clicks, in the screen where spoken videos are already cut.
-- **One analysis pass, several uses.** The frames decoded for the index can also feed: take quality (shaky, out of focus, dark, eyes closed) for "only the best takes"; near-duplicate takes grouped; where people are in the frame, for auto reframe and for cutout/lower-third placement.
-- **Cut on the beat.** For footage without speech (the skate video): beat detection on the music + moments ranked by the index → a montage that changes shot on the beat. Auto edit today leans on speech.
-- **Accessibility and publishing from the visual log.** Audio description script (and its narration, with the planned narrator), alt text for the post, chapters, description, cover frame suggestions.
-- **Reference video.** "Edit like this one": the visual log of a reference gives pace, shot length, structure and caption style for auto edit to follow.
-- **Music by mood.** The log's mood words drive `search_music`, instead of the person describing the track.
+| Request | What the assistant needs |
+|---|---|
+| "Cover this sentence with footage" | `search_footage` with the sentence; the Text screen's selection already reaches the chat in the `<editor>` block |
+| "Use only the best takes", "remove the shaky ones" | take quality and near-duplicate groups in the visual log / `list_moments` |
+| "Cut it on the beat" | a beat list for a music file (a small new tool) |
+| "Write the audio description", "alt text", "chapters", "suggest a cover" | `read_visual_log` + transcript; narration when it exists |
+| "Edit it like this reference video" | the visual log of the reference file |
+| "Pick music that fits" | the log's mood words + `search_music` |
+
+So the list to build stays short: the visual log, the footage index and its search, and the tools above; the recipes go in the `chriscut-auto-edit` skill.

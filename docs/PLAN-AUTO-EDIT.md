@@ -27,7 +27,6 @@ What the assistant knows, from strongest to weakest:
 - **Place.** It sits on the timeline toolbar, right side, before the zoom buttons. It is green (`linear-gradient(135deg, #34b36a, #23874c)`) with a wand icon and the label "Auto edição": the only coloured button there, so it reads as a different kind of action from the tools.
 - **Tooltip.** "Builds the edit from everything on the timeline". With an empty timeline it is disabled, and the tooltip says to add files first.
 - **Pressed state.** While the auto edit card is open in the chat, the button stays pressed and every clip on the timeline gets a green outline: that is the material.
-- **Dots.** Moments on the clips (`PLAN-SEMANTIC-SEARCH.md`) use a lighter green (`#4cc38a`), round, so they never look like the yellow keyframe diamonds.
 
 ### 2.2 The card in the chat
 
