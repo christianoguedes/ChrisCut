@@ -65,7 +65,7 @@ export const AUTO_EDIT_CHIPS: readonly AutoEditChip[] = [
   { id: "lowerThirds", kind: "toggle", default: false, key: "lower_thirds", meaning: "a lower third with the name the first time each person speaks (names from the memories or the conversation; ask once when unknown)" },
   { id: "hook", kind: "toggle", default: false, key: "hook", meaning: "open with the strongest moment, inside the first 3 seconds" },
   { id: "voice", kind: "toggle", default: false, key: "voice", meaning: "clean the voice (audio.voice) of the clips with speech" },
-  { id: "reframe", kind: "toggle", default: false, key: "reframe", meaning: "change the format to {format} and frame every clip for it (auto reframe on people, crop, zoom or a blurred backdrop)" },
+  { id: "reframe", kind: "toggle", default: false, key: "reframe", meaning: "change the format to {format} and frame every clip for it (cover with the subject kept in the frame, crop, zoom or a blurred backdrop)" },
   { id: "removeBackground", kind: "toggle", default: false, more: true, key: "remove_background", meaning: "remove the background (cutout) where a person should stand over other footage" },
   { id: "endLogo", kind: "toggle", default: false, more: true, key: "end_logo", meaning: "end with the logo (from the timeline or the resources)" },
   { id: "calmPace", kind: "toggle", default: false, more: true, excludes: "dynamicPace", key: "calm_pace", meaning: "a calm pace: longer shots, soft transitions" },
