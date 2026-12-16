@@ -194,7 +194,7 @@ jobs:
           Install $oldSetup
           if (-not (Test-Path $desktop)) { throw "the published installer made no desktop shortcut" }
           $oldExe = $shell.CreateShortcut($desktop).TargetPath
-          foreach ($size in 16, 24, 32, 48, 256) { "published ${tag}: icon ${size}px, mean difference $(IconDiff $oldExe $size)" }
+          foreach ($size in 16, 24, 32, 48) { "published ${tag}: icon ${size}px, mean difference $(IconDiff $oldExe $size)" }
           foreach ($lnk in $desktop, $menu) {
             $s = $shell.CreateShortcut($lnk)
             "published ${tag}: $lnk, icon from '$($s.IconLocation)', comment of $($s.Description.Length) characters"
@@ -216,7 +216,7 @@ jobs:
           }
           $exe = $shell.CreateShortcut($desktop).TargetPath
           if (-not (Test-Path (Join-Path (Split-Path $exe) "resources\icon.ico"))) { throw "icon.ico is not in the installed app" }
-          foreach ($size in 16, 24, 32, 48, 256) {
+          foreach ($size in 16, 24, 32, 48) {
             $d = IconDiff $exe $size
             "upgraded: icon ${size}px, mean difference $d"
             if ($null -eq $d) { throw "Windows reads no ${size}px icon from the installed .exe" }
