@@ -23,8 +23,8 @@
 .ae-card[hidden], .ae-run[hidden] { display: none; }
 .ae-card[data-mode="run"] { max-height: 46vh; }
 /* Choosing the options: the card is the whole panel (its own request box replaces the chat's). */
-.chat:has(.ae-card[data-mode="setup"]) > .chat-list, .chat:has(.ae-card[data-mode="setup"]) > .chat-composer { display: none; }
-.chat:has(.ae-card[data-mode="setup"]) > .chat-slot { flex: 1; }
+.chat:not(.docked):has(.ae-card[data-mode="setup"]) > .chat-list, .chat:not(.docked):has(.ae-card[data-mode="setup"]) > .chat-composer { display: none; }
+.chat:not(.docked):not(.show-history):has(.ae-card[data-mode="setup"]) > .chat-slot { flex: 1; }
 .ae-card[data-mode="setup"] { margin-bottom: 12px; }
 .ae-setup, .ae-run { display: flex; flex-direction: column; gap: 9px; padding: 10px 11px 11px; }
 .ae-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
