@@ -740,7 +740,9 @@ window.addEventListener("keydown", (e) => {
   if (textMode.isOpen && textControlKey(e, el)) return;
   // Text screen focused: Delete, arrows, copy / cut / paste, find / replace and Enter act on its words.
   if (text.handleKey(e)) return;
-  if (el.closest(`${EDITABLE}, dialog`)) return;
+  // A modal dialog keeps the keys even when the focus fell on the page (its pressed button went away,
+  // or a native confirm closed): the editor behind it must not act, nor swallow the dialog's Esc.
+  if (el.closest(`${EDITABLE}, dialog`) || document.querySelector("dialog:modal")) return;
   // A sequence is open: its own playback, keyframes and Esc (back to the project).
   if (sequence.handleKey(e)) return;
   // A focused button or checkbox would also take Space / Enter as a click.
