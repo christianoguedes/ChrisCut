@@ -4,6 +4,7 @@ import type { VariableDecl } from "../core/hf-variables.js";
 import type { Project } from "../schema/project.js";
 import type { TextScreenId } from "../core/text-journey.js";
 import type { CutSuggestion } from "../core/transcript.js";
+import type { GuidePicks } from "../core/anim-guide.js";
 
 export interface MediaSummary {
   kind: "video" | "image" | "audio";
@@ -202,10 +203,12 @@ export interface CatalogResult {
 
 /** One entry of the chat as the UI shows it. */
 export type ChatItem =
-  | { kind: "user"; text: string; at: number; /** Files the person attached (paths relative to the project folder). */ files?: string[] }
+  | { kind: "user"; text: string; at: number; /** Files the person attached (paths relative to the project folder). */ files?: string[]; /** Options of the animation guide marked for this message (core/anim-guide.ts). */ guide?: GuidePicks }
   | { kind: "assistant"; text: string }
   | { kind: "thinking"; text: string }
   | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; detail?: string; image?: string }
+  /** A sound for the person to hear in the chat (a narration just generated, a voice's sample): `src` is a URL of this server. */
+  | { kind: "audio"; src: string; label: string }
   | { kind: "error"; text: string }
   /** The agent wants to delete files or change something outside the project: the user allows or denies. */
   | { kind: "permission"; id: string; summary: string; status: "pending" | "allowed" | "denied" }
@@ -273,6 +276,8 @@ export interface ChatContext {
   screen?: ChatScreen;
   /** In Text mode: which screen of the Text workspace the person is on (docs/TEXT-JOURNEY.md, 6.6). */
   textScreen?: TextScreenId;
+  /** Options of the animation guide marked for this message (core/anim-guide.ts): hints for a new animation. */
+  guide?: GuidePicks;
 }
 
 /** Where the assistant panel is: the timeline (its usual column) or the Text screen. */

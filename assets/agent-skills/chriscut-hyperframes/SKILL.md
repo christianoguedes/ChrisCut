@@ -57,6 +57,20 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 
 `<audio id="whoosh" src="assets/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>`: `data-start` in composition seconds; `data-duration` optional (without it, to the end of the file); `data-playback-start` skips the start of the file; `data-volume` is gain (1 = original); fades in seconds; `loop` repeats. A `<video>` with `data-has-audio="true"` counts too. The editor plays these in the preview, mixes them into the export with the clip's own volume, fades and mute, and draws the waveform on the clip. Volume animated by GSAP and generated sound do not play.
 
+## Narration (voice-over)
+
+`narrate` (an `editor` tool) says a text with an ElevenLabs voice from the person's account and saves it in the animation's folder as `sounds/<name>.mp3`; it answers with the file, its length and **each word's start and end**. Play it with `<audio id="narration" data-label="Narration" src="sounds/narration.mp3" data-start="0" data-track-index="…">` and time the animation on the words (a number lands when it is said, a beat changes where the sentence ends), not on guessed durations: record first, then write the timeline. The animation is as long as its narration plus a short tail.
+
+- It spends the person's ElevenLabs credits (about one per character; the same text with the same voice again is free). Show the narration text and wait for the OK before recording; change a line, record only that line (`name: "beat-2"`, one file per beat) instead of everything again.
+- No narration text from the person: write it yourself, one short line per beat in the video's language, as part of the script you show for approval, and say it is your suggestion.
+- Voice: `list_voices` (name, gender, accent, language, `usable` for their plan, credits left) and `voice_sample` (plays a voice in the chat, free). Without a choice, `narrate` takes the first usable voice; when the person picks one, pass it every time and note it in the project's memory.
+- Delivery: tags in square brackets inside the text (`[calm]`, `[excited]`, `[curious]`, `[whispers]`) with the default expressive model; `speed` from 0.7 to 1.2. They are not spoken and are not in the word timings.
+- Never add a voice-over nobody asked for. The video's own speech is not narration: `get_script` reads that.
+
+## The animation guide
+
+A message with an `<animation-guide>` block comes from the editor's **Animation** button: the person marked a few options (what it is, length, where it shows, style, colors and mood, characters, motion, text on screen, narration) before writing. They are hints for that request: follow them, decide what is not marked, and let the message win where the two disagree. The block says what to do about the narration and asks for a short script to approve before building; with it, do not ask the "how it will be adjusted" question above (editable, unless they say otherwise).
+
 ## Per-clip texts (variables)
 
 When a text changes from one use to another (name and role on a lower third, a title, a number), declare a variable on the root and bind it:

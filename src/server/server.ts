@@ -53,6 +53,10 @@
  *        | /keywords {revision?, job?} | /highlights {revision?, count?, job?} | /translate {language, items?, job?}
  *                                         the Text workspace's AI jobs; each answers when its job ends (see text-ai.ts)
  *   GET  /api/text-ai/revision            {revision} of the script · GET /api/text-ai/:job  a job's state and result
+ *   GET  /api/tts/sample/:voiceId · GET /tts/:file
+ *                                         a voice's sample and a generated narration, played in the chat (see tts.ts)
+ *   POST /api/anim/suggest {brief, job?} | /api/anim/approve {brief, voices}
+ *                                         the Animation window: AI suggestion and approval (see anim-wizard.ts)
  *   DELETE /api/text-ai/:job              {canceled: n} by job id or by kind
  *   GET  /api/sequence/:assetId · POST /api/sequence/:assetId/op {hash, op} · PUT /api/sequence/:assetId {hash, text}
  *                                         HyperFrames composition as a sequence: read the model, edit the HTML (see sequence.ts)
@@ -110,6 +114,7 @@ import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
+import { registerTtsRoutes, Tts } from "./tts.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
 import { AnimationImportError, checkAnimationFolder, importAnimationFile, importAnimationFolder, importAnimationScript, isAnimationScript, MAX_SCRIPT_BYTES } from "./animation-import.js";
@@ -296,6 +301,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "voice", snapshot: snapshot() }),
   });
   registerVoiceRoutes(app, voices, () => lp.dir);
+  // Text to speech for an animation's narration: the assistant's narrate tools (tts.ts).
+  const tts = new Tts({ settings, fetch: opts.elevenLabsFetch ?? netFetch, projectDir: () => lp.dir });
+  registerTtsRoutes(app, tts);
   // "Remove background": masks of the video clips that ask for it (cutout.ts).
   const cutouts = new Cutouts({
     dir: () => lp.dir,
@@ -1546,6 +1554,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (!lp.project.assets.some((a) => a.id === assetId)) throw new TranscriptError(404, t("server.assetMissing", { assetId: assetId }));
         return { bundle: await transcripts.read(assetId), job: transcripts.job(assetId) };
       },
+      tts: () => tts,
       memoryFiles: () => memoryFiles(path.dirname(settings.file), lp.dir),
       readMemory: async () => {
         const f = memoryFiles(path.dirname(settings.file), lp.dir);

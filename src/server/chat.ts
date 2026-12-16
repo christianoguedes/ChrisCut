@@ -37,7 +37,7 @@ import {
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -54,6 +54,8 @@ import { lengthOf, type Sources } from "../core/edit.js";
 import { LEVEL_KINDS, PAUSE_CUT_DEFAULT, type TextScreenId } from "../core/text-journey.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { animationLibs, installAnimationLibs } from "./animation-libs.js";
+import { cleanGuide, guideBlock, guideIsEmpty } from "../core/anim-guide.js";
+import { TTS_MAX_CHARS, type Tts } from "./tts.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { AGENT_IDS, AGENTS, type AgentId, type AgentManager } from "./agents.js";
@@ -139,6 +141,10 @@ export interface ChatHost {
   script?(): Promise<{ sources: Sources; scripts: ScriptSources }>;
   /** The stored transcript + analysis of an asset (null: none), and the transcription job running for it. */
   transcript(assetId: string): Promise<{ bundle: TranscriptBundle | null; job?: JobSummary }>;
+  /** Text to speech for an animation's narration (ElevenLabs, the person's keys). */
+  tts?(): Tts;
+  /** Puts a sound in the conversation for the person to hear (set by the session). */
+  play?(sound: { src: string; label: string }): void;
   memoryFiles(): MemoryFiles;
   readMemory(): Promise<{ global: string; project: string }>;
   /** Folders the agent may change without asking (besides the project folder). */
@@ -232,6 +238,11 @@ function validationMessage(e: unknown): string {
 }
 
 const text = (v: unknown): ToolResult => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v) }] });
+const fail = (message: string): ToolResult => ({ isError: true, content: [{ type: "text", text: message }] });
+/** Where a narration is saved inside its animation's folder. */
+const SOUNDS_DIR = "sounds";
+/** The language the shared voices are listed in: the interface's ("pt-BR" → "pt"). */
+const voiceLang = (): string => getLocale().slice(0, 2).toLowerCase();
 
 interface ToolDef {
   description: string;
@@ -369,6 +380,72 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
           });
         } catch (e) {
           return { isError: true, content: [{ type: "text", text: (e as Error).message }] };
+        }
+      },
+    },
+    list_voices: {
+      description:
+        "Lists the ElevenLabs voices the person's account can use for the narration (voice-over) of an animation: id, name, gender, age, accent, language, description, usable (false: their plan cannot use it through the API) and hasSample, plus the account's plan and credits (used and limit, in characters). Spends no credits. hasKey=false: no ElevenLabs key is set up; tell the person to add one in Settings › Transcription.",
+      shape: {},
+      run: async () => {
+        const tts = h.tts?.();
+        if (!tts) return fail("Narration is not available here.");
+        try {
+          return text(await tts.voices(voiceLang()));
+        } catch (e) {
+          return fail((e as Error).message);
+        }
+      },
+    },
+    voice_sample: {
+      description: "Plays an ElevenLabs voice's sample in the chat for the person to hear before choosing (free: spends no credits). voice: id or name from list_voices.",
+      shape: { voice: z.string().min(1) },
+      run: async (i) => {
+        const tts = h.tts?.();
+        if (!tts) return fail("Narration is not available here.");
+        try {
+          const v = await tts.voice(voiceLang(), String(i.voice));
+          if (!v) return fail(`No voice "${i.voice}": see list_voices.`);
+          if (!(await tts.sample(v.id))) return fail(`The voice "${v.name}" has no sample.`);
+          h.play?.({ src: `/api/tts/sample/${v.id}`, label: v.name });
+          return text({ played: v.name, note: "The sample is in the chat for the person to hear." });
+        } catch (e) {
+          return fail((e as Error).message);
+        }
+      },
+    },
+    narrate: {
+      description:
+        `Says a text with an ElevenLabs voice and saves the audio inside an animation's folder (<folder>/sounds/<name>.mp3): the narration (voice-over) of an animation. Returns the file (relative to the folder: play it in the composition with <audio src="sounds/<name>.mp3" data-start="…">), its length in seconds, every word's start and end (build the animation's timing on them) and the credits spent. It SPENDS THE PERSON'S ELEVENLABS CREDITS (about 1 per character; the same text with the same voice and settings again is free, from the cache): call it only after the person approved the narration text. folder: the animation's folder, inside the project folder (created if missing). text: up to ${TTS_MAX_CHARS} characters, the whole narration or one beat per call; tags in square brackets such as [calm], [excited], [curious], [whispers] steer the delivery (expressive model only). name: the file's name (default "narration"; one per beat: "beat-1"…). voice: id or name from list_voices (default: the first voice the account can use; when the person chose one, pass it every time and note it in the memory). speed 0.7–1.2 (default 1). model: "expressive" (default) or "fast" (half the credits, ignores the tags). The audio also shows in the chat for the person to hear.`,
+      shape: {
+        folder: z.string().min(1),
+        text: z.string().min(1).max(TTS_MAX_CHARS),
+        name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/).optional(),
+        voice: z.string().optional(),
+        speed: z.number().min(0.7).max(1.2).optional(),
+        model: z.enum(["expressive", "fast"]).optional(),
+      },
+      run: async (i) => {
+        const tts = h.tts?.();
+        if (!tts) return fail("Narration is not available here.");
+        if (!tts.hasKey) return fail("No ElevenLabs key is set up: the person adds one in Settings › Transcription.");
+        try {
+          const o = i as { folder: string; text: string; name?: string; voice?: string; speed?: number; model?: "expressive" | "fast" };
+          const root = path.resolve(h.dir());
+          const dir = path.resolve(root, o.folder);
+          const rel = path.relative(root, dir);
+          if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return fail("The folder must be an animation folder inside the project folder.");
+          const v = await tts.voice(voiceLang(), o.voice);
+          if (!v) return fail(o.voice ? `No voice "${o.voice}": see list_voices.` : "The account has no voice it can use: see list_voices.");
+          if (!v.usable && tts.keyCount < 2) return fail(`The person's ElevenLabs plan cannot use the voice "${v.name}" through the API: pick one with usable=true in list_voices.`);
+          const r = await tts.speak({ voiceId: v.id, text: o.text.trim(), model: o.model ?? "expressive", speed: o.speed ?? 1, variation: "natural" });
+          const file = path.join(SOUNDS_DIR, `${o.name ?? "narration"}.mp3`);
+          await mkdir(path.join(dir, SOUNDS_DIR), { recursive: true });
+          await copyFile(tts.cached(r.id)!.audio, path.join(dir, file));
+          h.play?.({ src: `/tts/${r.id}.mp3`, label: o.text.trim().replace(/\[[^\]]*\]\s*/g, "").slice(0, 80) });
+          return text({ file: file.split(path.sep).join("/"), folder: rel.split(path.sep).join("/"), voice: v.name, seconds: r.seconds, words: r.words, credits: r.credits, ...(r.credits ? {} : { note: "From the cache: no credits spent." }) });
+        } catch (e) {
+          return fail((e as Error).message);
         }
       },
     },
@@ -780,6 +857,7 @@ The \`hyperframes\` command is available in the terminal (the HyperFrames CLI: H
 - then call mcp__${EDITOR_SERVER}__add_hyperframes: the animation becomes a block on the timeline (a video with a transparent background) and the editor takes care of the render. Transparent background: do not paint the body.
 - Libraries that come with the editor (no CDN, work offline): three.js (3D), Matter.js (2D physics), cannon-es (3D physics), D3 (data graphics) and toy3d (animated "toy 3D" scenes with characters, on three.js). mcp__${EDITOR_SERVER}__list_animation_libs lists them; mcp__${EDITOR_SERVER}__add_animation_libs copies the ones you pick into the animation's folder (\`lib/\`) and gives the \`<script>\` tags. Read \`chriscut-hyperframes\` › references/libs.md first: every one must be driven by the paused GSAP timeline so the render is frame-exact.
 - Sound in the animation: you can put sound effects and music inside the composition with \`<audio src="sounds/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>\` (data-start in composition seconds; data-duration optional, without it it plays to the end of the file; data-playback-start skips the start of the file; data-volume is a gain, 1 = original, up to ~4; fades in seconds; \`loop\` repeats). A \`<video>\` with sound counts too (\`muted\` silences it). The file must be inside the animation's folder (relative path). The editor plays these sounds in the preview and mixes them in the export together with the animation clip's volume, fades and mute, and the waveform shows on the block. Volume animated by GSAP and sound generated by script are not included.
+- Narration (voice-over) for an animation: mcp__${EDITOR_SERVER}__narrate says a text with an ElevenLabs voice, saves it in the animation's folder and returns each word's timing, so the animation follows the voice; mcp__${EDITOR_SERVER}__list_voices lists the voices and mcp__${EDITOR_SERVER}__voice_sample plays one for the person (free). narrate spends the person's ElevenLabs credits: show the narration text and wait for their OK first, and never add a voice-over nobody asked for.
 - Texts editable per clip (variables): when a text of the animation should change from one use to another (name and role in a lower third, title, number), declare the variable on the root element and bind the text to it: \`data-composition-variables='[{"id":"name","type":"string","label":"Name","default":"Ana Souza"}]'\` on the element with data-composition-id and \`<h1 data-var-text="name">Ana Souza</h1>\` (leave the default text inside the element). Types: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` in CSS and \`data-var-src\` on img/video work too. Ids: letters, digits, _ and -, starting with a letter. One animation, several clips: each clip gives its values in clips[].variables (e.g. patch_project with {"op":"add","path":"/clips/3/variables","value":{"name":"João Lima","role":"Dean"}}); a missing id uses the default. The user sees these fields in the inspector (Texts / Variables) and creates variables by typing $name in a text of the sequence. The preview and the render use each clip's values. To change the text of a single clip, prefer variables to editing the HTML (the HTML applies to every clip of the animation).
 - Animated subtitles: subtitles.style.animation picks the animation of every subtitle that has each word's timing (subtitles.items[].words, from the transcription): "palavra" (Highlight, the default: the spoken word takes highlightColor), "subir" (Rise), "maquina" (Typewriter), "negrito" (Bold on speech; dimOpacity dims the others), "karaoke" (Karaoke), "caixa" (Box on the word; boxColor), "foco" (Word in focus; emphasisScale), "cor" (Color only: nothing moves, the spoken word takes highlightColor), "custom" (one you made with set_caption_animation, see below) or "none". subtitles.style.lines: "one" (default: the words that fit in one line, up to wordsPerGroup), "two" (two lines) or "word" (only the spoken word); letterSpacing is in px; uppercase (true: capital letters on screen, the text stays as typed); shadow (false: no drop shadow; unset: on for animated, off for static). A line break in an item's text starts a new phrase; editing an item's text keeps its words' timings (matched by word), so words need not be rewritten for a small text fix. Subtitles without words stay still. The preview, the drafts and the render show the same animation. Default style: Work Sans, highlight #FC831E, outline #0D2428. Subtitles with "clip" are linked to that clip (they move, split and go away with it); removing "clip" unlinks them. For word timings without ElevenLabs: \`hyperframes transcribe <video>\` gives word timings; convert them to timeline time and write them in subtitles.items[].words.
 - Dissolve: transitionIn/transitionOut { type: "dissolve", duration, cross }. cross: true blends with the clip touching that end; cross: false fades from/to transparent even if another clip touches it later. For a cross-fade between two clips, put cross: true on the right clip's transitionIn.
@@ -958,7 +1036,7 @@ function contextBlock(h: ChatHost, c: ChatContext | undefined): string {
   if (c?.marks && (c.marks.in !== undefined || c.marks.out !== undefined))
     lines.push(`marked range: ${c.marks.in?.toFixed(3) ?? "start"} s → ${c.marks.out?.toFixed(3) ?? "end"} s`);
   lines.push(...screenLines(c));
-  return `<editor>\n${lines.join("\n")}\n</editor>\n\n`;
+  return `<editor>\n${lines.join("\n")}\n</editor>\n\n${guideBlock(cleanGuide(c?.guide))}`;
 }
 
 // ------------------------------------------------------------------ permissions
@@ -1130,6 +1208,7 @@ export class ChatSession {
         const saved = host.playhead();
         return this.cursor && saved === this.cursor.savedAtSend ? this.cursor.time : saved;
       },
+      play: (sound) => void this.push({ kind: "audio", ...sound }),
     });
   }
 
@@ -1722,7 +1801,8 @@ export class ChatSession {
     if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
-    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}) });
+    const guide = cleanGuide(context?.guide);
+    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(guideIsEmpty(guide) ? {} : { guide }) });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       const memory = await this.host.readMemory();
@@ -1892,6 +1972,12 @@ export function describeCall(name: string, input: unknown): string {
       return t("chatSrv.toolLibs");
     case "add_animation_libs":
       return t("chatSrv.toolAddLibs", { libs: Array.isArray(i.libs) ? i.libs.map(String).join(", ") : "" });
+    case "list_voices":
+      return t("chatSrv.toolVoices");
+    case "voice_sample":
+      return t("chatSrv.toolVoiceSample", { voice: String(i.voice ?? "") });
+    case "narrate":
+      return t("chatSrv.toolNarrate", { text: String(i.text ?? "").replace(/\[[^\]]*\]\s*/g, "").slice(0, 60) });
     case "list_skills":
       return t("chatSrv.toolSkills");
     case "read_skill":

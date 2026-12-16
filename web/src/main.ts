@@ -877,6 +877,12 @@ setAskAssistant((text) => {
   chat.prefill(text);
 });
 
+// New animation: a new conversation in the assistant, with the guide's options to mark.
+$("newAnimation").onclick = () => {
+  focusChat();
+  void chat.newAnimation();
+};
+
 const exportDialog = new ExportDialog(store, { message: showMessage });
 $("exportProject").onclick = () => void exportDialog.open();
 // Abrir projeto do Google Drive: downloads it, then opens it like "Abrir projeto".

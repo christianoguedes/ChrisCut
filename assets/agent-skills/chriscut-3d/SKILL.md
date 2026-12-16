@@ -11,7 +11,7 @@ A short video where clay-like characters act out what the narration says: a coun
 
 ## The flow
 
-1. **Read the narration.** `get_script` gives each word with its time on the timeline (`index@seconds word`). The beats follow the sentences: a new beat where the idea changes, usually every 1.5 to 3 s. No script (no transcribed video) and no text from the user: ask for the text or offer to write one.
+1. **Read the narration.** `get_script` gives each word with its time on the timeline (`index@seconds word`). The beats follow the sentences: a new beat where the idea changes, usually every 1.5 to 3 s. No script (no transcribed video) and no text from the user: ask for the text or offer to write one. A narration recorded for the animation itself (the `narrate` tool, an ElevenLabs voice: `chriscut-hyperframes` › "Narration") works the same way, with the word timings of its answer, already from 0; record it only after the user approved the beat sheet with its lines, then fit the beats to the words.
 2. **Write the beat sheet and show it to the user for approval** — always, unless the user asked to build directly ("faz direto", "build it", "no need to approve"), or a memory says so. A table, in the user's language:
 
    | # | time | narration | what we see | camera |
