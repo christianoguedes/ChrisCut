@@ -152,6 +152,15 @@ export class Transcripts {
   }
 
   /**
+   * Keeps a transcript made elsewhere, without an analysis (narration: the words and their
+   * times come from the text to speech), where the transcriptions are: the script, the
+   * captions and the ducking read it like any other.
+   */
+  async store(transcript: Transcript): Promise<void> {
+    await this.write({ transcript, analysis: null });
+  }
+
+  /**
    * The transcribe job running for an asset. A job asked to stop is not one any more, even
    * while its work winds down (it still reads "running" until then): a new start gets a new job.
    */

@@ -118,6 +118,8 @@ import { SpeechIndex } from "./speech.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
+import { beatsExtension } from "./beats.js";
+import { narrationExtension } from "./narration.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
 import { AnimationImportError, checkAnimationFolder, importAnimationFile, importAnimationFolder, importAnimationScript, isAnimationScript, MAX_SCRIPT_BYTES } from "./animation-import.js";
@@ -1495,6 +1497,28 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
 
   // ---------- chat with Claude ----------
+
+  // Narration and beats for the assistant (narration.ts, beats.ts).
+  chatExtensions.push(
+    narrationExtension({
+      dir: () => lp.dir,
+      project: () => lp.project,
+      playhead: () => lp.project.editor?.playhead ?? 0,
+      tts,
+      hasKey: () => settings.elevenLabsKeys.length > 0,
+      addAsset: async (file, edit) => {
+        const info = await probes.get(file);
+        let id = "";
+        await updateProject((project) => {
+          [id] = addAssets(project, [file], [info]);
+          return edit(project, id, new Map(media).set(id, info));
+        }, "chat");
+        return id;
+      },
+      storeTranscript: (transcript) => transcripts.store(transcript),
+    }),
+    beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),
+  );
 
   const chat = new ChatSession(
     {
