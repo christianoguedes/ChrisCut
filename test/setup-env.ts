@@ -18,6 +18,8 @@ rmSync(path.dirname(process.env.CHRISCUT_SETTINGS), { recursive: true, force: tr
 process.env.CHRISCUT_AGENTS_SYSTEM = "0";
 // Never download a real model (e.g. finishing the first-run setup starts the auto reframe model's download).
 process.env.CHRISCUT_MODEL_DOWNLOADS = "off";
+// Never make a visual log on its own with a real assistant (a test gives its own scripted one: the `visualLog` server option).
+process.env.CHRISCUT_VISUAL_LOG_AUTO = "off";
 // The interface (server, editor and app) in American English: tests compare
 // texts through the same messages (t()) the app shows.
 process.env.CHRISCUT_LOCALE = "en-US";

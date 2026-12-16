@@ -144,6 +144,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       elevenLabsEnv: !!env.ELEVENLABS_API_KEY,
       transcribeEngine: v.transcribeEngine,
       downloadReframeModel: v.downloadReframeModel,
+      visualLogAuto: v.visualLogAuto,
       settingsFile: settings.file,
       version: APP_VERSION,
       desktop: !!o.desktop,
@@ -194,6 +195,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.agent === "string") patch.agent = b.agent as SettingsPatch["agent"];
       if (typeof b.onboarded === "boolean") patch.onboarded = b.onboarded;
       if (typeof b.downloadReframeModel === "boolean") patch.downloadReframeModel = b.downloadReframeModel;
+      if (typeof b.visualLogAuto === "boolean") patch.visualLogAuto = b.visualLogAuto;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
       if (b.transcribeEngine === "elevenlabs" || b.transcribeEngine === "local") patch.transcribeEngine = b.transcribeEngine;
       if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();

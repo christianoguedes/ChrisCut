@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "visualLog";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -22,6 +22,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   /** Inside the animations folder: the caption animations made by the assistant (subtitles.style.custom). */
   captions: { "en-US": ["captions"], "pt-BR": ["legendas"], es: ["subtitulos"], "zh-CN": ["字幕动画"] },
   transcripts: { "en-US": ["transcripts"], "pt-BR": ["transcricoes"], es: ["transcripciones"], "zh-CN": ["转录"] },
+  /** Inside .chris-cache: the visual logs (what is seen in each file) and their contact sheets. */
+  visualLog: { "en-US": ["visual-log"], "pt-BR": ["decupagem"], es: ["minutado"], "zh-CN": ["画面记录"] },
 };
 
 /** The name a new folder (or file) of this kind gets, in the app's language (or the one given). */

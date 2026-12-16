@@ -104,6 +104,8 @@ export const SettingsSchema = z.object({
   animationPreview: z.enum(["live", "wait"]).default("live"),
   /** Background work the app does on its own (the footage index, the automatic visual log) also runs on battery. */
   backgroundOnBattery: z.boolean().default(false),
+  /** The app makes the visual log (what is seen) of the media on the timeline by itself, with the assistant in use. */
+  visualLogAuto: z.boolean().default(true),
   /** Caption font for new projects and the "default style" button (a family installed on this computer). */
   captionFont: z.string().min(1).max(200).optional(),
   /** "Save as my default" caption look (`CaptionPreset` of src/core/captions.ts): kept as the look of the default saved style, so an older app still finds it. */
