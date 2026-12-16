@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -21,6 +21,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   subtitles: { "en-US": ["subtitles"], "pt-BR": ["legendas"], es: ["subtitulos"], "zh-CN": ["字幕"] },
   /** Inside the animations folder: the caption animations made by the assistant (subtitles.style.custom). */
   captions: { "en-US": ["captions"], "pt-BR": ["legendas"], es: ["subtitulos"], "zh-CN": ["字幕动画"] },
+  /** In the project folder: the audio files of the narrations the assistant generates (text to speech). */
+  narration: { "en-US": ["narration"], "pt-BR": ["narracao"], es: ["narracion"], "zh-CN": ["旁白"] },
   transcripts: { "en-US": ["transcripts"], "pt-BR": ["transcricoes"], es: ["transcripciones"], "zh-CN": ["转录"] },
 };
 
