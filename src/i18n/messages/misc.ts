@@ -12,6 +12,7 @@ export default {
   "filebrowser.filterHf": { en: "Animation (HyperFrames .html, Remotion .tsx/.jsx)", pt: "Animação (HyperFrames .html, Remotion .tsx/.jsx)", es: "Animación (HyperFrames .html, Remotion .tsx/.jsx)", zh: "动画（HyperFrames .html、Remotion .tsx/.jsx）" },
   "filebrowser.filterAllImport": { en: "Media and animations", pt: "Mídia e animações", es: "Medios y animaciones", zh: "媒体和动画" },
   "filebrowser.filterAll": { en: "All files", pt: "Todos os arquivos", es: "Todos los archivos", zh: "所有文件" },
+  "about.noTerms": { en: "The terms of use are missing from this copy of the app.", pt: "Os termos de uso não estão nesta cópia do app.", es: "Los términos de uso no están en esta copia de la app.", zh: "此应用副本中缺少使用条款。" },
   "about.noLicenses": { en: "The license list was not generated: run \"npm run build\".", pt: "As licenças não foram geradas: rode \"npm run build\".", es: "La lista de licencias no se generó: ejecuta \"npm run build\".", zh: "未生成许可证列表：请运行 \"npm run build\"。" },
   "server.jobAnimation": { en: "animation {name}", pt: "animação {name}", es: "animación {name}", zh: "动画 {name}" },
 } satisfies Msgs;

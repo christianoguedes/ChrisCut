@@ -56,6 +56,10 @@ describe("about dialog", () => {
     expect(await dlg.locator('.about-lic[data-search^="hyperframes "]').first().isVisible()).toBe(true);
     expect(await dlg.locator(".about-group h4").first().textContent()).toMatch(/^Bundled components\d+ of \d+$/);
     expect(await dlg.locator('a[href="/api/about/notices"]').count()).toBe(1);
+    // The app's own terms, next to the licenses.
+    const terms = dlg.locator('a[href="/api/about/terms"]');
+    expect(await terms.textContent()).toBe(t("about.terms"));
+    expect(await terms.getAttribute("target")).toBe("_blank");
     if (process.env.ABOUT_SHOT) await dlg.screenshot({ path: process.env.ABOUT_SHOT });
 
     // Esc clears the search first, then closes.

@@ -14,6 +14,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && vite build && node scripts/google-oauth-config.mjs && node scripts/licenses.mjs",
     "licenses": "node scripts/licenses.mjs",
+    "terms": "node scripts/terms.mjs",
     "prepare": "npm run build",
     "dev": "tsx src/cli/index.ts",
     "check:doc-version": "tsx scripts/check-doc-version.ts",
@@ -173,8 +174,12 @@
         "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
       ]
     },
+    "dmg": {
+      "license": "license.txt"
+    },
     "nsis": {
       "oneClick": false,
+      "license": "license.txt",
       "perMachine": false,
       "allowElevation": false,
       "allowToChangeInstallationDirectory": false,

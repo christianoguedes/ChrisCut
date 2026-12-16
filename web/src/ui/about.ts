@@ -1,7 +1,8 @@
 /**
  * "Sobre o ChrisCut": version, author, repository and the open-source software
  * that ships with the app (list generated at build time by
- * scripts/licenses.mjs, full texts in THIRD-PARTY-NOTICES.txt).
+ * scripts/licenses.mjs, full texts in THIRD-PARTY-NOTICES.txt), and the app's
+ * own terms of use and privacy policy.
  */
 import type { AboutView, LicenseItem, LicensesView } from "../../../src/server/types.js";
 import { api } from "../api.js";
@@ -73,6 +74,7 @@ export async function openAbout(message: (text: string, kind?: "error" | "warn" 
           h("dl", { class: "about-meta" }, h("dt", {}, t("about.author")), h("dd", { class: "about-author" }, about.author), h("dt", {}, t("about.repository")), h("dd", {}, link(about.repository, about.repository.replace(/^https:\/\//, ""), "about-repo"))),
         ),
       ),
+      about.terms ? h("div", { class: "about-actions about-terms" }, h("a", { class: "btn sm", href: "/api/about/terms", target: "_blank", rel: "noreferrer" }, inlineIcon("transcript"), t("about.terms"))) : null,
       h("h3", {}, t("about.licenses")),
       h(
         "p",

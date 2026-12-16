@@ -522,6 +522,8 @@ export interface AboutView {
   licenses: boolean;
   /** Full license texts (THIRD-PARTY-NOTICES.txt), served by GET /api/about/notices. */
   notices: boolean;
+  /** The app's terms of use and privacy policy (assets/terms/terms.txt), served by GET /api/about/terms. */
+  terms: boolean;
 }
 
 /** One item of the license list (scripts/licenses.mjs). */

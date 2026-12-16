@@ -1,0 +1,140 @@
+CHRISCUT TERMS OF USE AND PRIVACY POLICY
+
+Last updated: December 16, 2026
+
+These terms govern the use of the ChrisCut application ("ChrisCut", "app"), an AI video editor for desktop (Windows and macOS) maintained by an independent developer ("we"). By installing or using ChrisCut, you agree to these terms and to the privacy policy below. If you do not agree, do not install or use the app.
+
+
+PART 1 - TERMS OF USE
+
+1. What ChrisCut is
+
+ChrisCut is software that runs on your computer. It has no servers of its own and does not store your credentials or your data outside your device. It is an AI video editor: many of its features work through a third-party AI assistant, as described in section 2.
+
+2. Artificial intelligence and the data that is sent
+
+To work, ChrisCut sends data from your project to the AI assistant you choose in the app: Claude (Anthropic), ChatGPT/Codex (OpenAI), Gemini (Google) or OpenCode (with the provider you set up).
+
+What may be sent to the assistant:
+- the messages you write in the chat and the files you attach;
+- the project file (the edit: clips, times, texts, settings);
+- transcripts, subtitles and scripts;
+- images: frames of your videos, photos, captures of the preview and of the app's window;
+- names, paths and contents of files in the project folder that the assistant reads to do what was asked;
+- the project's memories (notes) and the app's global ones.
+
+When this happens: whenever you use the assistant (chat, auto edit, suggested cuts, animations), and also in automatic features that prepare the material for it, such as describing the scenes of the project's videos (the visual log).
+
+The data goes straight from your computer to the chosen service, with your account or your key, without passing through any server of ours. Each service handles it under its own terms and privacy policy. Do not use ChrisCut with content you are not allowed to share with those services.
+
+The assistant acts on your computer: it can create and change files, run commands and download files from the internet to do what you asked. Deleting files and touching anything outside the project folder depend on your approval in the app. Following and reviewing what the assistant does is your responsibility.
+
+Other features that send data: transcription and "Improve voice" through ElevenLabs send the audio of the chosen part; the music search queries catalogs on the internet (Openverse and incompetech.com). Local transcription, local "Improve voice", background removal and auto reframe run on your computer and send nothing.
+
+3. Your credentials and your access
+
+- You alone are responsible for keeping your computer, your accounts (Google, Anthropic, OpenAI and others) and the API keys you add to the app secure.
+- Since credentials stay only on your device, any person or program with access to it may be able to use them. Keep the system up to date, use a password and protect access to the computer.
+- We are not liable for improper access, unauthorized use of your accounts or keys, or charges or losses resulting from compromised, lost or shared credentials.
+- If you suspect a credential was exposed, revoke it at once in the corresponding service.
+
+4. Third-party services
+
+Some features depend on third-party services (Anthropic, OpenAI, Google, ElevenLabs, other AI providers you set up, and music catalogs), used with your own accounts. Their use is subject to each one's terms and policies. Any costs, limits or credits of those services are your responsibility. We do not control those services and are not liable for their unavailability, changes or failures.
+
+5. Third-party programs
+
+ChrisCut includes open source programs, each under its own license; the list and the texts are in "About ChrisCut". Some components are downloaded when you ask (the AI assistants' programs, transcription models and Remotion) and follow their authors' licenses; Remotion requires you to declare your license.
+
+6. Your content
+
+The videos, audio, texts and other content you edit remain yours. You are responsible for having the necessary rights to that content, including to send it to the AI services, and for using it lawfully. Using ChrisCut for unlawful purposes or to violate the rights of others is forbidden.
+
+7. AI-generated results
+
+Transcripts, suggested cuts, automatic edits, subtitles, animations, narrations and other output made with the help of artificial intelligence may contain errors. Review everything before publishing or using it. The final decision on any edit is yours.
+
+8. No warranty
+
+ChrisCut is provided "as is" and "as available", without warranties of any kind, express or implied, including of uninterrupted operation, absence of errors or fitness for a particular purpose, to the maximum extent permitted by law.
+
+9. Limitation of liability
+
+To the maximum extent permitted by applicable law, we are not liable for indirect, incidental or consequential damages, lost profits, loss of data, loss of files or projects, or damages arising from actions of the AI assistant or from unauthorized access to your device or accounts. Keep backups of your files. Nothing in these terms excludes rights that cannot be waived by law, including those of the Brazilian Consumer Protection Code, where applicable.
+
+10. Updates and termination
+
+We may change, suspend or discontinue ChrisCut or any feature at any time. You may stop using the app whenever you want, by uninstalling it and revoking the access granted to Google at myaccount.google.com/permissions.
+
+11. Changes to these terms
+
+We may update these terms. The current version comes with each version of the app (in "About ChrisCut") and is on the ChrisCut website, with the date of the last update at the top. Continuing to use the app after a change means you accept the new version.
+
+12. Governing law
+
+These terms are governed by the laws of the Federative Republic of Brazil.
+
+13. Contact
+
+christianoguedes@gmail.com
+
+
+PART 2 - PRIVACY POLICY
+
+Summary
+
+- ChrisCut runs on your computer and has no servers of its own.
+- We do not collect, receive or store your personal data, your videos or your credentials. Nothing is sent to the developer's servers.
+- ChrisCut is an AI editor: project data, images included, is sent straight from your computer to the AI assistant you choose (Part 1, section 2).
+- When you use another feature that depends on a third-party service (Google, ElevenLabs, music catalogs), the app talks to that service directly from your computer.
+
+1. Data that stays on your computer
+
+Your projects, videos, transcripts, subtitles, memories and settings are kept locally on your computer. The same goes for the credentials you add to the app: Google access tokens and API keys (ElevenLabs, Anthropic and other AI providers). We have no access to any of it. You can erase this data at any time by removing it in the app or uninstalling ChrisCut.
+
+2. Data sent to the AI services
+
+What is sent, when and to whom is described in Part 1, section 2. It is sent with your account or key, straight to the chosen service. We receive no copy of anything. Each service handles the data under its own policy, including retention and use for model training; check the policy of the service you use.
+
+3. Google user data
+
+Signing in with Google is optional and is used only for the Google Drive integration. When you connect your account, ChrisCut requests only these permissions:
+- https://www.googleapis.com/auth/drive.file: see, create and edit only the Google Drive files that ChrisCut itself created or that you chose to open with it (through Google's file picker). The app does not access the rest of your Drive.
+- openid and https://www.googleapis.com/auth/userinfo.email: identify the connected account and show your email address inside the app.
+
+How we use it: data obtained from Google APIs is used only to provide the features you trigger in the app, such as saving an export to your Drive, opening a file you chose and showing which account is connected.
+
+Where it stays: the tokens and the files downloaded from Drive stay only on your computer. They are never sent to the developer.
+
+Sharing: we do not sell, rent or share Google data with anyone. We do not use it for advertising, for profiling or to train artificial intelligence models. A file you downloaded from Drive into a project becomes a project file on your computer: if you transcribe, analyze or edit that project with a service you set up (ElevenLabs or the chosen AI assistant), the required content is sent directly from your computer to that service, solely to carry out that feature.
+
+Limited Use: ChrisCut's use and transfer to any other app of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.
+
+How to revoke: you can disconnect your account in the app at any time or remove ChrisCut's access at myaccount.google.com/permissions.
+
+4. Third-party services
+
+Some features use external services with your own accounts and keys:
+- AI assistants (Anthropic, OpenAI, Google or the provider you set up in OpenCode): chat, editing, analysis of the project's texts and images.
+- ElevenLabs: transcription and cleanup of the audio of the parts you choose.
+- Google: sign-in and Google Drive, as described above.
+- Openverse and incompetech.com: music search and download.
+- GitHub, npm and Hugging Face: download of installers, updates, the assistants' programs and models.
+
+In these cases the data goes straight from your computer to the service, without passing through any server of ours. Each service handles it under its own terms and privacy policy.
+
+5. Security
+
+Since credentials stay on your computer, their security depends on the security of your device. Protecting the computer, your accounts and your API keys is your responsibility (Part 1, section 3).
+
+6. Your rights (LGPD)
+
+We respect the Brazilian General Data Protection Law (Law 13.709/2018). Since we do not collect or store your personal data on servers of ours, we hold no data of yours to access, correct or delete. Your local data is under your control on your computer. For data sent to third-party services, exercise your rights with each service. For questions or requests, write to christianoguedes@gmail.com.
+
+7. Children
+
+ChrisCut is not directed to children under 13 and does not knowingly collect data from children.
+
+8. Changes to this policy
+
+We may update this policy. The current version comes with each version of the app and is on the ChrisCut website, with the date of the last update at the top.
