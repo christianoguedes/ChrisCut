@@ -1119,7 +1119,7 @@ dialog header .ib, .fs-head .ib { margin-left: auto; }
 .ctx-item kbd { font: inherit; font-size: 11px; color: var(--muted); }
 .ctx-sep { height: 1px; margin: 4px 6px; background: #2b3038; }
 .tl-clip.tl-linked .ii { opacity: .85; }
-.tl-sub.tl-linked { box-shadow: inset 2px 0 0 var(--accent-line); }
+.tl-sub.tl-linked:not(.sel):not(.sel-linked) { box-shadow: inset 2px 0 0 var(--accent-line); }
 
 /* ---- Inspector: compact rows with draggable values (Premiere-style) */
 .insp-head { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 8px; }

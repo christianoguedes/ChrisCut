@@ -189,6 +189,36 @@ describe("group selection", () => {
     expect((await project()).clips.map((c) => c.id)).toContain("c1");
   });
 
+  it("Ctrl+A shows the captions linked to a clip in the group: they go and move with it", async () => {
+    // The first caption (0.6–1.7 s) belongs to c1, as the captions of a transcription do.
+    await page.evaluate(() => {
+      const p = structuredClone(window.chrisCut.store.project);
+      Object.assign(p.subtitles.items[0]!, { id: "s1", clip: "c1" });
+      window.chrisCut.store.apply(p);
+    });
+    const linked = page.locator('.tl-sub[data-sub="0"]');
+    await expect.poll(() => linked.getAttribute("class")).toContain("tl-linked");
+    await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
+    await page.keyboard.press("Control+a");
+    expect(await page.locator(".tl-clip.sel[data-clip]").count()).toBe((await project()).clips.length);
+    expect(await page.locator(".tl-sub.sel").count()).toBe((await project()).subtitles.items.length);
+    // The selection mark, not the linked caption's own edge.
+    const shadow = (sel: string) => page.locator(sel).evaluate((e) => getComputedStyle(e).boxShadow);
+    expect(await shadow('.tl-sub[data-sub="0"]')).toBe(await shadow('.tl-sub[data-sub="1"]'));
+    // Dragging the linked caption drags the group.
+    const before = Object.fromEntries((await project()).clips.map((c) => [c.id, c.start]));
+    const b = await box('.tl-sub[data-sub="0"]');
+    const pps = (await box('[data-clip="c2"]')).width / 2;
+    await drag(center(b), { x: center(b).x + pps / 2, y: center(b).y });
+    for (const c of (await project()).clips) expect(c.start).toBeCloseTo(before[c.id]! + 0.5, 1);
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Delete");
+    const after = await project();
+    expect(after.clips).toHaveLength(0);
+    expect(after.subtitles.items).toHaveLength(0);
+    await page.keyboard.press("Control+z");
+  });
+
   it("Ctrl+D applies to every clip of a Ctrl+click group (no single selection)", async () => {
     // A lone Ctrl+click: the clip shows selected but the store has no selection.
     await page.click('[data-clip="logo1"]', { position: { x: 20, y: 10 }, modifiers: ["Control"] });
