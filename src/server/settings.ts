@@ -106,6 +106,8 @@ export const SettingsSchema = z.object({
   backgroundOnBattery: z.boolean().default(false),
   /** Desktop app: a file dragged in is copied into the project's media folder (default: referenced where it is, like "＋"). */
   importCopy: z.boolean().default(false),
+  /** The app makes the visual log (what is seen) of the media on the timeline by itself, with the assistant in use. */
+  visualLogAuto: z.boolean().default(true),
   /** Caption font for new projects and the "default style" button (a family installed on this computer). */
   captionFont: z.string().min(1).max(200).optional(),
   /** "Save as my default" caption look (`CaptionPreset` of src/core/captions.ts): kept as the look of the default saved style, so an older app still finds it. */

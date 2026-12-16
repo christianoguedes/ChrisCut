@@ -173,6 +173,7 @@ export type SettingsPatch = Partial<
     | "downloadReframeModel"
     | "backgroundOnBattery"
     | "importCopy"
+    | "visualLogAuto"
   >
 > & {
   apiKey?: string | null;

@@ -118,6 +118,8 @@ import { Cutouts, registerCutoutRoutes } from "./cutout.js";
 import { Reframes, registerReframeRoutes } from "./reframe.js";
 import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
+import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
+import { visualLogDescriber, type VisionQuery } from "./visual-log-ai.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
@@ -207,6 +209,13 @@ export interface ServerOptions {
   idleRenderMs?: number;
   /** Replaces the graphics card's test encode (tests: a fake GPU; see core/gpu.ts). */
   encoderProbe?: EncoderProbe;
+  /**
+   * Automatic visual logs (visual-log.ts). `query` replaces the Agent SDK for their one-shot
+   * requests with images (tests: a scripted answer, never the real CLI) and `settleMs` the quiet
+   * time before they are queued. Without `query` they are off when `agentQuery` is given or
+   * CHRISCUT_VISUAL_LOG_AUTO=off (the tests), so no test ever reaches a real assistant.
+   */
+  visualLog?: { query?: VisionQuery; settleMs?: number };
 }
 
 export interface RunningServer {
@@ -357,6 +366,25 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }),
   });
 
+  // The visual log: what is seen in each file, made in the chat or on its own in the background lane (visual-log.ts).
+  const visualLogs = new VisualLogs({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    settings,
+    lane,
+    transcript: (assetId) => transcripts.read(assetId),
+    describer:
+      opts.visualLog?.query || (!opts.agentQuery && process.env.CHRISCUT_VISUAL_LOG_AUTO !== "off")
+        ? visualLogDescriber({ settings, agents, claude: { query: opts.visualLog?.query, executable: claudeExe, env: envFor }, cwd: () => lp.dir })
+        : undefined,
+    changed: () => broadcast({ type: "project", reason: "visual-log", snapshot: snapshot() }),
+    settleMs: opts.visualLog?.settleMs,
+  });
+  registerVisualLogRoutes(app, visualLogs);
+  chatExtensions.push(visualLogs.extension());
+  agents.onChange(() => visualLogs.kick());
+
   async function refreshMedia(): Promise<void> {
     const next = new Map<string, MediaInfo>();
     const errors = new Map<string, string>();
@@ -382,6 +410,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     await cutouts.sync().catch(() => {});
     await reframes.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
+    // Not awaited: it reads the files (fingerprints) and says when a state changes.
+    void visualLogs.sync().catch(() => {});
   }
 
   /** Queues the proxies that are missing, in a helpful order (proxy-order.ts); those of a large import leave room for the person's work. */
@@ -619,6 +649,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const voice = voices.snapshot();
     const cutout = cutouts.snapshot();
     const reframe = reframes.snapshot();
+    const visualLog = visualLogs.snapshot();
     return {
       file: lp.file,
       project: lp.project,
@@ -630,6 +661,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...(Object.keys(voice).length ? { voice } : {}),
       ...(Object.keys(cutout).length ? { cutout } : {}),
       ...(Object.keys(reframe).length ? { reframe } : {}),
+      ...(Object.keys(visualLog).length ? { visualLog } : {}),
       ...speechIndex.snapshot(),
       ...captionAnimationSnapshot(),
       fonts: fontUrls(),
@@ -1914,6 +1946,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       driveSvc.auth.cancel();
       agentRoutes.close();
       textAiRoutes.close();
+      visualLogs.close();
       chat.dispose();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);

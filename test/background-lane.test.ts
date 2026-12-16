@@ -74,6 +74,22 @@ describe("background lane", () => {
     await expect(running).rejects.toBeInstanceOf(LaneCanceled);
     expect(lane.cancel("nothing")).toBe(false);
   });
+
+  it("puts a task asked for in front before the ones that wait, and moves a waiting one there", async () => {
+    const lane = new BackgroundLane({ pollMs: 5 });
+    lane.setPaused(true);
+    const order: string[] = [];
+    const task = (name: string) => async () => void order.push(name);
+    // The first is already the lane's task (holding at its first turn); the others wait.
+    const all = [lane.add("a", "footage", "A", task("a")), lane.add("b", "footage", "B", task("b")), lane.add("c", "footage", "C", task("c"))];
+    all.push(lane.add("d", "visual-log", "D", task("d"), { front: true }));
+    // Asked for again in front: the same task, moved; one that is running stays where it is.
+    all.push(lane.add("c", "footage", "C", task("never"), { front: true }), lane.add("a", "footage", "A", task("never"), { front: true }));
+    expect(lane.state()).toMatchObject({ queued: 3, running: { key: "a" } });
+    lane.setPaused(false);
+    await Promise.all(all);
+    expect(order).toEqual(["a", "c", "d", "b"]);
+  });
 });
 
 describe("file fingerprint", () => {

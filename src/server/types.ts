@@ -67,6 +67,8 @@ export interface ProjectSnapshot {
   cutout?: Record<string, CutoutStatus>;
   /** Auto reframe: state of each clip being analysed, analysed (with `reframe`) or whose analysis failed (clip id → state). */
   reframe?: Record<string, ReframeStatus>;
+  /** Visual log: state of each file with a log, being logged or whose log failed (asset id → state; files with nothing to say are left out). */
+  visualLog?: Record<string, VisualLogStatus>;
   /**
    * The custom caption animation in use (subtitles.style.animation "custom"):
    * its code, checked by the server (the preview runs it only inside the
@@ -88,6 +90,18 @@ export interface ProjectSnapshot {
  * cleared.
  */
 export type ReframeStatus = { state: "ready"; track: string } | { state: "working"; progress: number } | { state: "error"; error: string };
+
+/**
+ * A file's visual log (src/core/visual-log.ts): `queued` and `running` while the
+ * app makes it (`progress` 0–1), `ready` when every scene is described (`scenes`:
+ * how many), `error` (why) until it is asked for again.
+ */
+export interface VisualLogStatus {
+  state: "queued" | "running" | "ready" | "error";
+  progress?: number;
+  scenes?: number;
+  error?: string;
+}
 
 export type CutoutStatus = { state: "ready"; url: string; start: number } | { state: "working"; progress: number } | { state: "error"; error: string };
 
@@ -507,6 +521,8 @@ export interface SettingsView {
   backgroundOnBattery: boolean;
   /** Desktop app: a file dragged in is copied into the project (default false: referenced where it is, like "＋"). */
   importCopy: boolean;
+  /** The visual log of the media on the timeline is made automatically (default true). */
+  visualLogAuto: boolean;
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */

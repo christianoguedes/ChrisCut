@@ -146,6 +146,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       downloadReframeModel: v.downloadReframeModel,
       backgroundOnBattery: v.backgroundOnBattery,
       importCopy: v.importCopy,
+      visualLogAuto: v.visualLogAuto,
       settingsFile: settings.file,
       version: APP_VERSION,
       desktop: !!o.desktop,
@@ -198,6 +199,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.downloadReframeModel === "boolean") patch.downloadReframeModel = b.downloadReframeModel;
       if (typeof b.backgroundOnBattery === "boolean") patch.backgroundOnBattery = b.backgroundOnBattery;
       if (typeof b.importCopy === "boolean") patch.importCopy = b.importCopy;
+      if (typeof b.visualLogAuto === "boolean") patch.visualLogAuto = b.visualLogAuto;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
       if (b.transcribeEngine === "elevenlabs" || b.transcribeEngine === "local") patch.transcribeEngine = b.transcribeEngine;
       if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();
