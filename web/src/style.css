@@ -1781,12 +1781,11 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .cache-head { display: flex; align-items: center; gap: 8px; }
 .cache-head .ii.info { margin: 0; vertical-align: -2px; }
 .cache-total { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.cache-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 24px; }
+.cache-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 24px; }
 .cache-row { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 12.5px; color: #c9ced6; cursor: pointer; }
 .cache-row input[type="checkbox"] { margin: 0; accent-color: var(--accent); flex: none; }
-.cache-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cache-row .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cache-row .ii { margin: 0; flex: none; }
-.cache-row.costly > .ii { color: #e0b060; cursor: help; }
 .cache-row .sz { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cache-row.busy { cursor: default; opacity: .75; }
 .cache-rows .cache-empty { grid-column: 1 / -1; margin: 0; }

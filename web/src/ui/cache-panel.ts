@@ -4,16 +4,16 @@
  * (server/cache-usage.ts).
  *
  * Compact: a row per kind that holds something (check box, name, size), the
- * total beside the title and one "Clean" button. What cost money or long work
- * (transcripts, text to speech, the ElevenLabs voice isolator, unknown files)
- * starts unchecked, with a warning mark whose tooltip says why, and is asked
- * about before it goes. A kind a job is writing shows a working mark and is
- * left alone. Sentences live in tooltips.
+ * total beside the title and one "Clean" button. Every kind starts checked;
+ * what cost money or long work (transcripts, text to speech, the ElevenLabs
+ * voice isolator, unknown files) is named, with the reason, in a question
+ * before it goes. A kind a job is writing shows a working mark and is left
+ * alone. Sentences live in tooltips.
  */
 import type { CacheKindUsage, CacheUsage } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { fmtBytes, h } from "./dom.js";
-import { iconButton, info, inlineIcon } from "./icons.js";
+import { iconButton, info } from "./icons.js";
 import { stateBadge } from "./inspector.js";
 import { t, type MessageKey } from "../../../src/i18n/index.js";
 
@@ -60,9 +60,9 @@ export function cachePanel(o: { message: (text: string, kind?: "ok" | "error") =
   let usage: CacheUsage | null = null;
   let disposed = false;
   let working = false;
-  /** What the person checked or unchecked (a kind not here follows its default: checked unless costly). */
+  /** What the person checked or unchecked (a kind not here is checked). */
   const choice = new Map<string, boolean>();
-  const checked = (k: CacheKindUsage) => !k.busy && (choice.get(k.id) ?? !k.costly);
+  const checked = (k: CacheKindUsage) => !k.busy && (choice.get(k.id) ?? true);
 
   const total = h("small", { class: "cache-total" });
   const rows = h("div", { class: "cache-rows" });
@@ -84,10 +84,9 @@ export function cachePanel(o: { message: (text: string, kind?: "ok" | "error") =
           };
           return h(
             "label",
-            { class: `cache-row${k.costly ? " costly" : ""}${k.busy ? " busy" : ""}`, "data-kind": k.id },
+            { class: `cache-row${k.busy ? " busy" : ""}`, "data-kind": k.id },
             box,
             h("span", { class: "n" }, label(k.id)),
-            k.costly ? inlineIcon("warning", 13, whyCostly(k.id)) : null,
             k.busy ? stateBadge("cache-busy", "working", t("cache.busyTip")) : null,
             h("span", { class: "sz" }, fmtBytes(k.bytes)),
           );
@@ -122,8 +121,6 @@ export function cachePanel(o: { message: (text: string, kind?: "ok" | "error") =
     try {
       const r = await api.cleanCache(picked.map((k) => k.id));
       usage = r.usage;
-      // A costly kind is cleaned once: it goes back to unchecked.
-      for (const k of costly) choice.delete(k.id);
       const freed = r.cleaned.reduce((n, c) => n + c.bytes, 0);
       if (r.skipped.length) o.message(t("cache.skipped", { list: r.skipped.map((s) => label(s.id)).join(", ") }), freed ? "ok" : "error");
       else o.message(t("cache.done", { size: fmtBytes(freed) }), "ok");
