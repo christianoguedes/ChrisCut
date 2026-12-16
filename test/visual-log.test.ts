@@ -340,3 +340,231 @@ describe("visual log: the assistant's tools", () => {
     expect((await api("DELETE", "/api/visual-log/ghost")).status).toBe(404);
   });
 });
+
+// ------------------------------------------------------------------ the automatic logs
+
+/** A scripted one-shot runtime: answers with a caption for every scene the prompt lists, and remembers what it was sent. */
+function fakeVision() {
+  const v = {
+    calls: [] as { images: { mediaType: string; jpeg: boolean }[]; text: string; system: string; options: Options }[],
+    /** ok: a good answer. fail: the request fails. bad: an answer that leaves scenes out. bad-once: bad, then good. */
+    mode: "ok" as "ok" | "fail" | "bad" | "bad-once",
+    query: null as unknown as VisionQuery,
+    files: () => v.calls.map((c) => /^File: (.+?) \(/.exec(c.text)?.[1]),
+  };
+  v.query = ({ prompt, options }) =>
+    (async function* () {
+      let content: { type: string; text?: string; source?: { type: string; media_type: string; data: string } }[] = [];
+      for await (const m of prompt) content = m.message.content as typeof content;
+      const text = content.find((b) => b.type === "text")?.text ?? "";
+      const images = content.filter((b) => b.type === "image").map((b) => ({ mediaType: b.source!.media_type, jpeg: Buffer.from(b.source!.data, "base64").subarray(0, 2).toString("hex") === "ffd8" }));
+      v.calls.push({ images, text, system: String(options.systemPrompt), options });
+      yield msg({ type: "system", subtype: "init", session_id: "v1" });
+      if (v.mode === "fail") throw new Error("the model fell over");
+      const bad = v.mode === "bad" || (v.mode === "bad-once" && !text.includes("Your previous answer was invalid"));
+      const scenes = [...text.matchAll(/^(\d+): [\d.]+–[\d.]+ s/gm)].map((x) => ({ index: Number(x[1]), caption: `Fake caption of scene ${x[1]}.`, tags: ["Fake", "fake"] }));
+      const answer = { scenes: bad ? [] : scenes, ...(text.includes('Also write "summary"') ? { summary: "A fake summary." } : {}) };
+      yield msg({ type: "result", subtype: "success", is_error: false, result: "", structured_output: answer, session_id: "v1" });
+    })();
+  return v;
+}
+
+describe("visual log: made automatically for the media on the timeline", () => {
+  let srv: RunningServer;
+  let dir: string;
+  let signedIn = false;
+  const vision = fakeVision();
+  /** Quiet time before automatic logs are queued (short here). */
+  const SETTLE = 150;
+  const { api, snap, state } = client(() => srv);
+  /** Long enough for a log that should not be made to have been queued and started. */
+  const wouldHaveStarted = () => new Promise((r) => setTimeout(r, SETTLE * 4));
+  const lane = async () => (await api<LaneState>("GET", "/api/background")).json;
+  const pause = (paused: boolean) => api("POST", "/api/background", { paused });
+  const put = async (change: (p: ProjectSnapshot["project"]) => void) => {
+    const project = (await snap()).project;
+    change(project);
+    expect((await api("PUT", "/api/project", project)).status).toBe(200);
+  };
+  const addClip = (asset: string, start: number, extra: Record<string, unknown> = { in: 0, out: 1.5 }) =>
+    put((p) => void p.clips.push({ id: `c-${asset}`, asset, track: "v1", start, ...extra } as never));
+
+  beforeAll(async () => {
+    dir = path.join(root, "auto");
+    await mkdir(path.join(dir, "media"), { recursive: true });
+    for (const f of ["shots.mp4", "green.mp4", "yellow.mp4", "purple.mp4", "still.png"]) await copyFile(path.join(root, "media", f), path.join(dir, "media", f));
+    const projFile = path.join(dir, "auto.chris");
+    await writeFile(
+      projFile,
+      JSON.stringify({
+        format: FORMAT,
+        assets: [
+          { id: "a1", type: "video", path: "media/shots.mp4" },
+          { id: "g", type: "video", path: "media/green.mp4" },
+          { id: "y", type: "video", path: "media/yellow.mp4" },
+          { id: "p", type: "video", path: "media/purple.mp4" },
+          { id: "img", type: "image", path: "media/still.png" },
+        ],
+        tracks: [{ id: "v1" }],
+        clips: [{ id: "c1", asset: "a1", track: "v1", start: 0, in: 0, out: 12 }],
+      }),
+    );
+    // The fake ACP agent that accepts images, where a download of Gemini would be; signed in by its credential file.
+    const agentsDir = path.join(dir, "agentes");
+    await mkdir(path.join(agentsDir, "gemini", "0.0.1"), { recursive: true });
+    await copyFile(path.resolve(import.meta.dirname, "fake-acp-vision.mjs"), path.join(agentsDir, "gemini", "0.0.1", "agent.mjs"));
+    await writeFile(path.join(agentsDir, "gemini", "installed.json"), JSON.stringify({ version: "0.0.1", file: "agent.mjs", runner: "node" }));
+    await mkdir(path.join(dir, "home", ".gemini"), { recursive: true });
+    await writeFile(path.join(dir, "home", ".gemini", "oauth_creds.json"), "{}");
+    srv = await startServer({
+      projectFile: projFile,
+      port: 0,
+      log: false,
+      renderHyperframes: false,
+      encoderProbe: async () => false,
+      visualLog: { query: vision.query, settleMs: SETTLE },
+      agentAuthStatus: async () => ({ loggedIn: signedIn }),
+      agents: { dir: agentsDir, searchSystem: false, env: {}, home: path.join(dir, "home") },
+    });
+  });
+
+  afterAll(async () => {
+    delete process.env.FAKE_VISION_LOG;
+    delete process.env.FAKE_VISION_IMAGES;
+    await srv?.close();
+  });
+
+  it("makes nothing while no assistant is signed in", async () => {
+    expect((await api<{ loggedIn: boolean }>("GET", "/api/agent")).json.loggedIn).toBe(false);
+    await wouldHaveStarted();
+    expect(vision.calls).toHaveLength(0);
+    expect((await snap()).visualLog).toBeUndefined();
+    expect(await api("POST", "/api/visual-log/a1", {})).toMatchObject({ status: 409, json: { code: "no-assistant" } });
+  });
+
+  it("queues the file on the timeline once signed in, holds while the background lane is paused, then describes it from the sheets", async () => {
+    await pause(true);
+    signedIn = true;
+    expect((await api<{ loggedIn: boolean }>("GET", "/api/agent")).json.loggedIn).toBe(true);
+    await expect.poll(() => state("a1")).toEqual({ state: "queued" });
+    await expect.poll(lane).toMatchObject({ paused: true, hold: "user", running: { kind: "visual-log", label: t("visualLog.job", { label: "shots.mp4" }) } });
+    await wouldHaveStarted();
+    expect(vision.calls).toHaveLength(0);
+    expect(await state("a1")).toEqual({ state: "queued" });
+    await pause(false);
+    await expect.poll(() => state("a1"), { timeout: 60_000 }).toEqual({ state: "ready", scenes: 4 });
+    // One request: the sheet as a JPEG image block before the text, a strict JSON answer, no tools.
+    expect(vision.calls).toHaveLength(1);
+    const c = vision.calls[0];
+    expect(c.images).toEqual([{ mediaType: "image/jpeg", jpeg: true }]);
+    expect(c.system).toContain("what is SEEN, not of what is said");
+    expect(c.text).toContain("File: shots.mp4 (video, 12.0 s). Contact sheets: page 1 of 1.");
+    expect(c.text.split("\n")).toEqual(expect.arrayContaining(["0: 0.0–2.0 s", "1: 2.0–5.0 s", "2: 5.0–7.5 s", "3: 7.5–12.0 s"]));
+    expect(c.text).toContain('Also write "summary"');
+    // No transcript here: the captions are written in the app's language.
+    expect(c.text).toContain("Write in English.");
+    expect(c.options.tools).toEqual([]);
+    expect(c.options.outputFormat).toMatchObject({ type: "json_schema" });
+    expect(c.options.persistSession).toBe(false);
+    const log = (await api<VisualLog>("GET", "/api/visual-log/a1")).json;
+    expect(log).toMatchObject({ by: "claude", summary: "A fake summary.", duration: 12 });
+    expect(log.scenes.map((s) => s.caption)).toEqual([0, 1, 2, 3].map((i) => `Fake caption of scene ${i}.`));
+    expect(log.scenes[0].tags).toEqual(["fake"]);
+    // Only what is on the timeline: the other files of the project are left alone.
+    expect(Object.keys((await snap()).visualLog ?? {})).toEqual(["a1"]);
+    expect(await lane()).toMatchObject({ running: null, queued: 0 });
+  });
+
+  it("respects the setting: off makes nothing, on again picks up what waits", async () => {
+    expect((await api<SettingsView>("GET", "/api/settings")).json.visualLogAuto).toBe(true);
+    expect((await api<SettingsView>("PUT", "/api/settings", { visualLogAuto: false })).json.visualLogAuto).toBe(false);
+    await addClip("img", 12, { duration: 2 });
+    await wouldHaveStarted();
+    expect(vision.calls).toHaveLength(1);
+    expect(await state("img")).toBeUndefined();
+    expect((await api<SettingsView>("PUT", "/api/settings", { visualLogAuto: true })).json.visualLogAuto).toBe(true);
+    await expect.poll(() => state("img"), { timeout: 60_000 }).toEqual({ state: "ready", scenes: 1 });
+    expect(vision.calls).toHaveLength(2);
+    expect(vision.calls[1].images).toHaveLength(1);
+    expect(vision.calls[1].text).toContain("File: still.png (an image).");
+  });
+
+  it("a log the person asks for goes first in the lane", async () => {
+    await pause(true);
+    await addClip("g", 14);
+    await addClip("y", 16);
+    await expect.poll(async () => [await state("g"), await state("y")]).toEqual([{ state: "queued" }, { state: "queued" }]);
+    // The green file is already the lane's task (holding); the yellow one waits behind it.
+    await expect.poll(lane).toMatchObject({ running: { label: t("visualLog.job", { label: "green.mp4" }) }, queued: 1 });
+    const asked = await api<VisualLogStatus>("POST", "/api/visual-log/a1", { redo: true });
+    expect(asked).toMatchObject({ status: 202, json: { state: "queued" } });
+    expect(await lane()).toMatchObject({ queued: 2 });
+    await pause(false);
+    await expect.poll(async () => [await state("g"), await state("y"), await state("a1")], { timeout: 60_000 }).toEqual([{ state: "ready", scenes: 1 }, { state: "ready", scenes: 1 }, { state: "ready", scenes: 4 }]);
+    expect(vision.files().slice(2)).toEqual(["green.mp4", "shots.mp4", "yellow.mp4"]);
+  });
+
+  it("a failure stays on the file with its reason and is not tried again by itself; asking again retries", async () => {
+    vision.mode = "fail";
+    await addClip("p", 18);
+    await expect.poll(() => state("p"), { timeout: 60_000 }).toEqual({ state: "error", error: "the model fell over" });
+    const calls = vision.calls.length;
+    // The project changes again: the failed file is not queued again.
+    await put((p) => void (p.clips.find((c) => c.id === "c-p")!.start = 19));
+    await wouldHaveStarted();
+    expect(vision.calls).toHaveLength(calls);
+    expect(await state("p")).toEqual({ state: "error", error: "the model fell over" });
+    // An answer that leaves scenes out is sent back once with the problem…
+    vision.mode = "bad-once";
+    expect((await api("POST", "/api/visual-log/p", {})).status).toBe(202);
+    await expect.poll(() => state("p"), { timeout: 60_000 }).toEqual({ state: "ready", scenes: 1 });
+    expect(vision.calls).toHaveLength(calls + 2);
+    expect(vision.calls.at(-1)!.text).toContain("Your previous answer was invalid:\nno description for scene 0");
+    expect(vision.calls.at(-1)!.images).toHaveLength(1);
+    // …and a second bad one is the file's error.
+    vision.mode = "bad";
+    expect((await api("POST", "/api/visual-log/p", { redo: true })).status).toBe(202);
+    await expect.poll(() => state("p"), { timeout: 60_000 }).toEqual({ state: "error", error: t("visualLog.badAnswer", { detail: "no description for scene 0" }) });
+    expect((await api("GET", "/api/visual-log/p")).status).toBe(404);
+    vision.mode = "ok";
+  });
+
+  it("a removed log is not made again by itself", async () => {
+    expect((await api("DELETE", "/api/visual-log/img")).status).toBe(200);
+    await expect.poll(() => state("img")).toBeUndefined();
+    const calls = vision.calls.length;
+    await put((p) => void (p.clips.find((c) => c.id === "c-img")!.start = 12.5));
+    await wouldHaveStarted();
+    expect(vision.calls).toHaveLength(calls);
+    expect(await state("img")).toBeUndefined();
+    // Asked for, it comes back.
+    expect((await api("POST", "/api/visual-log/img", {})).status).toBe(202);
+    await expect.poll(() => state("img"), { timeout: 60_000 }).toEqual({ state: "ready", scenes: 1 });
+  });
+
+  it("another assistant describes through ACP when it accepts images, and is left alone when it does not", async () => {
+    const seen = path.join(dir, "acp-prompts.jsonl");
+    process.env.FAKE_VISION_LOG = seen;
+    expect((await api<SettingsView>("PUT", "/api/settings", { agent: "gemini" })).json.agent).toBe("gemini");
+    const calls = vision.calls.length;
+    expect((await api("POST", "/api/visual-log/g", { redo: true })).status).toBe(202);
+    await expect.poll(() => state("g"), { timeout: 60_000 }).toEqual({ state: "ready", scenes: 1 });
+    expect(vision.calls).toHaveLength(calls); // not Claude's runtime
+    const log = (await api<VisualLog>("GET", "/api/visual-log/g")).json;
+    expect(log).toMatchObject({ by: "gemini", summary: "A summary written over ACP." });
+    expect(log.scenes.map((s) => s.caption)).toEqual(["ACP saw scene 0."]);
+    const prompts = (await readFile(seen, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { images: number; mimeTypes: string[]; jpeg: boolean; text: string });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatchObject({ images: 1, mimeTypes: ["image/jpeg"], jpeg: true });
+    expect(prompts[0].text).toContain("what is SEEN, not of what is said");
+    expect(prompts[0].text).toContain("Answer only with JSON that follows this JSON Schema");
+    expect(prompts[0].text).toContain("File: green.mp4 (video, 1.5 s).");
+    // The same agent without image support: the request says why, and no more are sent to it.
+    process.env.FAKE_VISION_IMAGES = "0";
+    expect((await api("POST", "/api/visual-log/y", { redo: true })).status).toBe(202);
+    await expect.poll(() => state("y"), { timeout: 60_000 }).toEqual({ state: "error", error: t("visualLog.noImages", { name: "Gemini" }) });
+    expect((await readFile(seen, "utf8")).trim().split("\n")).toHaveLength(1);
+    expect(await api("POST", "/api/visual-log/y", {})).toMatchObject({ status: 409, json: { code: "no-assistant" } });
+    expect((await api<SettingsView>("PUT", "/api/settings", { agent: "claude" })).json.agent).toBe("claude");
+  });
+});
