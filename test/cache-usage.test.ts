@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import type { MediaInfo } from "../src/core/probe.js";
@@ -53,8 +53,13 @@ async function fabricate(name: string): Promise<string> {
   await put(dir, "tts/1a2b.json", 50);
   await put(dir, "waveforms/9999.json", 40);
   await put(dir, "legendas/k1/frames/0001.png", 120);
+  // What a render that broke and an old screenshot left behind…
+  const old = new Date(Date.now() - 3_600_000);
   await put(dir, "render-1700000000-1-abcd/part.mp4", 800);
-  await put(dir, "chat-frame-1700000000-abcd.png", 30);
+  await utimes(path.join(dir, ".chris-cache", "render-1700000000-1-abcd"), old, old);
+  await utimes(await put(dir, "chat-frame-1700000000-abcd.png", 30), old, old);
+  // …and a frame the assistant is looking at right now (rendered outside the job queue): in use.
+  await put(dir, "render-1800000000-1-ffff/graph.txt", 77);
   // A folder this version does not know (another feature's, a newer app's).
   await put(dir, "visual-log/talk.json", 222);
   // Not cache: the conversations with the assistant.
@@ -152,6 +157,10 @@ describe("project cache: cleaning", () => {
     expect(existsSync(path.join(cache, "visual-log", "talk.json"))).toBe(true);
     expect(existsSync(path.join(cache, "chats", "c1.json"))).toBe(true);
     expect(existsSync(path.join(cache, "chat.json"))).toBe(true);
+    // The old temporary files went; the one made a moment ago was neither counted nor touched.
+    expect(existsSync(path.join(cache, "render-1700000000-1-abcd"))).toBe(false);
+    expect(existsSync(path.join(cache, "chat-frame-1700000000-abcd.png"))).toBe(false);
+    expect(existsSync(path.join(cache, "render-1800000000-1-ffff", "graph.txt"))).toBe(true);
   });
 
   it("a costly kind goes when it is named", async () => {

@@ -10,7 +10,9 @@
  *    (transcripts, text to speech, the ElevenLabs Voice Isolator's output, and
  *    "other", which may hold such things) is `costly`: the interface asks
  *    before removing it, and `all: true` ("everything") leaves it alone.
- *  - What a running or waiting job writes is left alone (`busy`).
+ *  - What a running or waiting job writes is left alone (`busy`), and so is a
+ *    temporary file touched in the last minutes (a frame the assistant is
+ *    looking at is rendered outside the job queue).
  *  - The conversations with the assistant live in the same folder and are not
  *    cache: never counted, never cleaned.
  *  - After a clean the app looks again at what it needs (`cleaned`): proxies
@@ -63,6 +65,9 @@ export const CACHE_KINDS: CacheKind[] = [
   { id: "temp", pattern: /^(render-|chat-frame-)/, writers: ["render", "export"] },
   { id: "other", costly: true },
 ];
+
+/** A temporary file this young may be in use by work that is not a job (the assistant's frame of the timeline): not counted, not cleaned. */
+const TEMP_FRESH_MS = 2 * 60_000;
 
 /** In `.chris-cache` but not cache: the conversations with the assistant (server/chat.ts). */
 const KEPT = new Set(["chats", "chat.json"]);
@@ -134,6 +139,7 @@ async function scan(host: CacheHost): Promise<Map<string, Found>> {
     if (KEPT.has(name)) continue;
     const full = path.join(root, name);
     const kind = kindOf(name);
+    if (kind === "temp" && Date.now() - ((await lstat(full).catch(() => null))?.mtimeMs ?? 0) < TEMP_FRESH_MS) continue;
     if (kind !== "voice" || !paid.size) {
       await add(kind, full);
       continue;
