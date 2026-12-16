@@ -11,6 +11,9 @@ export default {
   "reframe.badTime": { en: "Give the frame's time in seconds.", pt: "Informe o tempo do quadro em segundos.", es: "Indica el tiempo del fotograma en segundos.", zh: "请以秒为单位给出画面的时间。" },
   "reframe.noFrames": { en: "No picture to analyse in this part of the video.", pt: "Não há imagem para analisar neste trecho do vídeo.", es: "No hay imagen que analizar en este tramo del video.", zh: "视频的这一段没有可分析的画面。" },
   "reframe.noRuntime": { en: "Could not start the auto reframe model: {message}", pt: "Não deu para iniciar o modelo de enquadramento automático: {message}", es: "No se pudo iniciar el modelo de encuadre automático: {message}", zh: "无法启动自动构图模型：{message}" },
+  // ----- the assistant's tools (src/server/reframe-chat.ts): what the chat shows while one runs
+  "reframe.toolPeople": { en: "Looked for the people in {name}", pt: "Procurou as pessoas em {name}", es: "Buscó a las personas en {name}", zh: "查找了 {name} 中的人物" },
+  "reframe.toolStart": { en: "Auto reframe of {name}", pt: "Enquadramento automático de {name}", es: "Encuadre automático de {name}", zh: "自动构图：{name}" },
   // ----- the person-choice dialog (web/src/ui/reframe-dialog.ts) and the timeline
   "reframe.menu": { en: "Auto reframe…", pt: "Enquadramento automático…", es: "Encuadre automático…", zh: "自动构图…" },
   "reframe.title": { en: "Auto reframe", pt: "Enquadramento automático", es: "Encuadre automático", zh: "自动构图" },

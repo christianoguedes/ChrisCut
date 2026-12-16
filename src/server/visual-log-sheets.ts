@@ -152,13 +152,13 @@ const ADVANCE = GLYPH_W + FONT_SCALE;
 const LABEL_PAD = 5;
 
 /** A frame buffer (RGB24). */
-interface Canvas {
+export interface Canvas {
   data: Buffer;
   width: number;
   height: number;
 }
 
-function fill(c: Canvas, x0: number, y0: number, w: number, h: number, rgb: readonly [number, number, number]): void {
+export function fill(c: Canvas, x0: number, y0: number, w: number, h: number, rgb: readonly [number, number, number]): void {
   const x1 = Math.min(c.width, x0 + w);
   const y1 = Math.min(c.height, y0 + h);
   for (let y = Math.max(0, y0); y < y1; y++) {
@@ -215,7 +215,7 @@ async function frameAt(src: PictureSource, time: number, w: number, h: number, s
 }
 
 /** RGB24 → JPEG. */
-async function jpeg(c: Canvas, signal?: AbortSignal): Promise<Buffer> {
+export async function jpeg(c: Canvas, signal?: AbortSignal): Promise<Buffer> {
   const r = await ffmpeg(
     [
       "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", `${c.width}x${c.height}`, "-i", "pipe:0", "-frames:v", "1",

@@ -118,6 +118,7 @@ import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from ".
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
 import { Reframes, registerReframeRoutes } from "./reframe.js";
+import { reframeChatExtension } from "./reframe-chat.js";
 import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
@@ -380,6 +381,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "reframe", snapshot: snapshot() }),
   });
   registerReframeRoutes(app, reframes, () => lp.dir);
+  chatExtensions.push(reframeChatExtension(reframes, { project: () => lp.project, jobs }));
   // Automatic ducking: speech of the files that speak (speech.ts).
   const speechIndex = new SpeechIndex({
     dir: () => lp.dir,

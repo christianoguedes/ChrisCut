@@ -1,6 +1,6 @@
 ---
 name: chriscut-auto-edit
-description: Build a finished edit in the ChrisCut video editor from everything on the timeline. Read this first when the message has an <auto-edit> block (the person pressed Auto edit) or asks for an automatic edit ("edit this for me", "make a 30 s video from these files"), and for its follow-ups (shorter, another music, cover a sentence with b-roll, the best take, cut on the beat, chapters, a cover frame, follow a reference video). Covers the checkpoint and progress card, preparing the media (transcripts, visual logs), planning, building with the editor's tools in the right order, checking and reporting.
+description: Build a finished edit in the ChrisCut video editor from everything on the timeline. Read this first when the message has an <auto-edit> block (the person pressed Auto edit) or asks for an automatic edit ("edit this for me", "make a 30 s video from these files"), and for its follow-ups (shorter, another music, cover a sentence with b-roll, the best take, cut on the beat, chapters, a cover frame, follow a reference video, reframe on the person who speaks). Covers the checkpoint and progress card, preparing the media (transcripts, visual logs), planning, building with the editor's tools in the right order, checking and reporting.
 ---
 
 # Auto edit in ChrisCut
@@ -86,7 +86,7 @@ Later steps depend on the timing of the earlier ones, so keep the order.
    - The material is what is on the timeline. With `library_media` on, the files of the library that are not on the timeline (the block counts them as "library files not on the timeline"; `assets` in `get_project`) may be used too, as b-roll; with it off, leave them alone.
    - Shots over speech go on a track above the speaking clip, with `audio.muted: true` (or a low `audio.volume`), from the start to the end of what they illustrate. Find them with `search_footage` (a description of what you want to see) or `find_similar` when you have them; otherwise by the visual logs' scene times. Cover jump cuts with them.
    - Framing is the clip's `transform` (`fit`, `scale`, `x`, `y`), `crop`, `backdrop` (`{ "blur": 0.5 }`: a blurred copy behind a clip that does not fill the frame) and `keyframes` (a slow push-in: `scale` from 1 to 1.08 over the clip). `speech_zoom` on: a punch-in (`transform.scale` about 1.15, or `scale` keyframes) on the key sentences; never set `autoZoom` yourself.
-   - `reframe` on: change `/format/aspect` to the target the block names (and drop a custom `width`/`height`), then frame every clip for it: `transform.fit: "cover"` with `x` placed so the subject stays in the frame (check each with `screenshot`), `x` keyframes when the subject moves, or `backdrop` when cropping would lose what matters. Auto reframe (the camera following a person, `clip.reframe`) is started by the person from the clip's menu on the timeline unless `get_capabilities` lists a tool for it: suggest it in the report for clips where a person moves a lot. Move the captions for the new frame (`subtitles.style.y`, `fontSize`, `maxWidth`).
+   - `reframe` on: change `/format/aspect` to the target the block names (and drop a custom `width`/`height`), then frame every clip for it. A clip with a person: auto reframe (see "Auto reframe" below), when you have `auto_reframe`. Anything else (no person, a landscape, a screen recording, or no tool): `transform.fit: "cover"` with `x` placed so the subject stays in the frame (check each with `screenshot`), `x` keyframes when the subject moves, or `backdrop` when cropping would lose what matters. Move the captions for the new frame (`subtitles.style.y`, `fontSize`, `maxWidth`). Reframe **after** the cuts and the order are final: the analysis covers what each clip plays.
    - `remove_background` on: `"cutout": {}` on the clip of the person, over other footage or over its own `backdrop`.
 3. **Voice.** `voice` on (or the memory asks for it): `audio.voice: { "engine": "local" }` on the clips with speech (free, on the computer). The `"elevenlabs"` engine spends credits: only when asked.
 4. **Narration** (`narrator` on, or asked in the text; when you have the tools). Write the script first, for the ear: short sentences, the length the footage allows. `list_voices` gives the voices: use the one the person named, else the one the memories name, else pick one that fits, say which, and note it in the memory (`voice_sample` plays a voice for the person, free). `estimate_narration` tells how long a text will run **before** paying; fit the text to the edit, then `generate_narration` with `voice` (the only call that spends credits): the speech becomes an audio clip on the timeline with a transcript of exact word timings, so captions and the script work on it. Lay the footage over it and duck the music under it.
@@ -100,6 +100,7 @@ Later steps depend on the timing of the earlier ones, so keep the order.
 
 - `get_project`: the length against the target, the timeline warnings.
 - `screenshot` at several instants: the opening (0.5 s), each transition and each cut covered by b-roll, a caption being said (`phrase`), each animation and lower third, the last second. Look for: black gaps, a subject out of the frame, captions over a lower third or cut by the frame's edge, an animation of the wrong size, a clip left muted (or left loud) by mistake.
+- **Every auto reframe is validated** (rule, not advice): the steps of "Auto reframe" below, for each reframed clip, before the report. A reframe you did not look at is not done.
 - `hyperframes_status` when you made animations. Fix what you find and look again.
 - Do not start a final render: only a draft, and only when it helps (`render_video` with `draft: true`).
 
@@ -113,6 +114,20 @@ Finish with `auto_edit_progress({ steps, report })`: every step in its final sta
 - credits spent (transcription, narration), music credits (CC BY).
 
 Then one short chat message: where to look first and two to four refinements worth trying ("shorter", "another opening", "calmer music"). Save lasting preferences the person stated (not one-off choices of this video) in the project memory.
+
+## Auto reframe
+
+The camera of a video clip follows a person: what a horizontal recording needs in a vertical edit. Two tools, when you have them (`get_capabilities`: `reframe`); the model they use is on the computer and free.
+
+1. **Who to follow.** One person in the picture: `auto_reframe({ clip })` is enough. More than one: `reframe_people({ clip, time })` returns a frame with a numbered box on each person; choose and pass that person's `target` on. The right person is, in this order: the one the person named or described ("the woman on the left"; the memories may say who the host is), the one **speaking** in that clip, the main subject. To know who speaks, take the sentence from `get_script` (its timeline times; a transcript with speakers names them per block) and look at two or three instants inside it: the speaker's mouth moves and the others listen or look at them. When you cannot tell, do not guess: ask once, with the numbered picture's description ("1 on the left in blue, 2 on the right").
+2. **One clip, one person.** Two people speaking in turns, each to be seen while speaking: split the clip at each change of speaker (two clips of the same asset with their own `in`/`out`, between sentences, never mid-word) and reframe each piece with its own target. Pieces of the same file that show the same person: `all: true` does them in one analysis. Quick back-and-forth (turns under about 2 s) or people talking over each other: do not jump between them; use `framing: "wide"`, or frame both by hand (`fit: "cover"`, `scale`, `x`).
+3. **Validate, always.** `auto_reframe` answers with `check` times per clip (start, middle, end, after every shot cut and every `switches` entry). `screenshot` each one and confirm:
+   - the framed person is the **right one**: the one who speaks at that instant (compare with `get_script`), not the one listening, not a passer-by;
+   - they are whole in the frame: head not cut, not glued to an edge, captions and lower thirds not over the face;
+   - `target_found: false`, a `switches` entry or a `nobody` range each mean the tracker lost the person there: look at those instants first.
+4. **Fix and look again.** Wrong person: `reframe_people` at an instant where the right one is clearly seen (not hidden, not at the edge), then `auto_reframe` with that target. Right at the start and wrong later: split the clip at the instant it goes wrong and reframe the second piece. Camera too nervous or too slow: `smoothness`; too close or too far: `framing` (both reuse the analysis, instant). Still wrong after two tries: frame that clip by hand and say so in the report.
+
+In the report, name which clips were auto reframed, who is followed in each, and any clip you framed by hand instead.
 
 ## Refinements and undo
 
@@ -145,4 +160,4 @@ These are requests, not buttons: the editor gives you the tools, you do the work
 
 ## Tools that may be missing
 
-Some tools belong to features that are not on every computer or version: `get_capabilities`, `make_visual_log` / `save_visual_log` / `read_visual_log`, `search_footage` / `find_similar`, `estimate_narration` / `generate_narration` (and `list_voices` / `voice_sample` for the voices), `find_beats`. Call `get_capabilities` first when you have it. When a tool is not in your list, or answers that something is missing (no key, a model not downloaded), carry on without it: use the transcripts, `screenshot` and the project file instead, leave out what cannot be done, and say so in the report. Each tool's own description gives its exact fields.
+Some tools belong to features that are not on every computer or version: `get_capabilities`, `make_visual_log` / `save_visual_log` / `read_visual_log`, `search_footage` / `find_similar`, `estimate_narration` / `generate_narration` (and `list_voices` / `voice_sample` for the voices), `find_beats`, `reframe_people` / `auto_reframe`. Call `get_capabilities` first when you have it. When a tool is not in your list, or answers that something is missing (no key, a model not downloaded), carry on without it: use the transcripts, `screenshot` and the project file instead, leave out what cannot be done, and say so in the report. Each tool's own description gives its exact fields.

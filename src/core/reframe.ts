@@ -70,6 +70,8 @@ export interface ReframeTrack {
   target?: ReframeTarget;
   /** Whether the target was found among the tracked people (false: the most prominent person was followed instead). */
   targetFound?: boolean;
+  /** Fraction (0..1) of the analysed frames that show two people or more (absent in tracks made before it was recorded). */
+  crowded?: number;
 }
 
 // ------------------------------------------------------------------ tracking
@@ -651,6 +653,71 @@ export function reframeClip(track: ReframeTrack, clip: ReframeClipInfo, frame: S
   if (moving(kx)) keyframes.x = kx;
   if (moving(ky)) keyframes.y = ky;
   return { transform: { fit: "cover", scale: r4(g.scale), x, y }, keyframes };
+}
+
+// ------------------------------------------------------------------ review
+
+/** A detection counts as a person of the picture (for `crowded`) from this score. */
+export const CROWD_SCORE = 0.5;
+/** Nobody followed for at least this long is told (s). */
+const EMPTY_MIN_S = 0.5;
+/** The followed box moved to another place of the picture: IoU below this and centres this far apart (fraction of the frame). */
+const SWITCH_IOU = 0.05;
+const SWITCH_DISTANCE = 0.15;
+
+/** Fraction of the frames that show two people or more. */
+export function crowdedFraction(frames: readonly ReframeFrame[]): number {
+  if (!frames.length) return 0;
+  const n = frames.filter((f) => f.boxes.filter((b) => (b[4] ?? 1) >= CROWD_SCORE).length >= 2).length;
+  return Math.round((n / frames.length) * 1000) / 1000;
+}
+
+/** What a track says about its own result, over a source range: where to look before trusting it. */
+export interface ReframeReview {
+  /** Fraction of the analysed frames with someone followed. */
+  followed: number;
+  /** Source seconds where the camera goes to another place of the picture inside a shot: maybe another person. */
+  switches: number[];
+  /** Source ranges with nobody followed (the camera holds its place). */
+  empty: { from: number; to: number }[];
+  /** Source seconds of the shot cuts. */
+  cuts: number[];
+}
+
+/**
+ * Reads a track for the signs of a wrong result: frames with nobody, and the
+ * followed box leaving for another place of the picture inside a shot (the
+ * target was lost and someone else taken, or the same person found again
+ * farther away: only the picture tells which).
+ */
+export function reviewTrack(track: ReframeTrack, range: { start: number; end: number } = track.range): ReframeReview {
+  const step = track.fps > 0 ? 1 / track.fps : 1 / ANALYSIS_FPS;
+  const samples = track.samples.filter((s) => s.t >= range.start - 1e-6 && s.t < range.end - 1e-6);
+  const cuts = track.cuts.filter((c) => c > range.start + 1e-6 && c < range.end - 1e-6);
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const switches: number[] = [];
+  const empty: { from: number; to: number }[] = [];
+  let last: ReframeSample | null = null;
+  let gap: number | null = null;
+  const closeGap = (to: number) => {
+    if (gap !== null && to - gap >= EMPTY_MIN_S) empty.push({ from: r3(gap), to: r3(to) });
+    gap = null;
+  };
+  samples.forEach((s, i) => {
+    if (i > 0 && cuts.some((c) => c > samples[i - 1].t && c <= s.t)) last = null;
+    if (!s.box) {
+      gap ??= s.t;
+      return;
+    }
+    closeGap(s.t);
+    if (last?.box) {
+      const d = Math.hypot((s.box[0] + s.box[2] - last.box[0] - last.box[2]) / 2, (s.box[1] + s.box[3] - last.box[1] - last.box[3]) / 2);
+      if (iou(s.box, last.box) < SWITCH_IOU && d > SWITCH_DISTANCE) switches.push(r3(s.t));
+    }
+    last = s;
+  });
+  if (samples.length) closeGap(samples[samples.length - 1].t + step);
+  return { followed: samples.length ? r3(samples.filter((s) => s.box).length / samples.length) : 0, switches, empty, cuts: cuts.map(r3) };
 }
 
 /** Source seconds a clip plays: what its reframe analyses. */

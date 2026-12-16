@@ -33,10 +33,10 @@ import path from "node:path";
 import { getAcceleration } from "../core/gpu.js";
 import type { MediaInfo } from "../core/probe.js";
 import {
-  analyzeClip, detectFrame, findReframeTrack, frameJpeg, REFRAME_TRACK_NAME, reframeFolder, reframeTagFor, yoloxDetector,
+  analyzeClip, detectFrame, findReframeTrack, frameJpeg, readReframeTrack, REFRAME_TRACK_NAME, reframeFolder, reframeTagFor, yoloxDetector,
   type ReframeDetector, type ReframeRange,
 } from "../core/reframe-analyze.js";
-import { applyReframe, reframeRange, reframeSettings, type ReframeSettings, type ReframeTarget } from "../core/reframe.js";
+import { applyReframe, reframeRange, reframeSettings, type ReframeSettings, type ReframeTarget, type ReframeTrack } from "../core/reframe.js";
 import type { Clip, Project } from "../schema/project.js";
 import type { Job, JobQueue } from "./jobs.js";
 import type { ReframeStatus } from "./types.js";
@@ -159,6 +159,30 @@ export class Reframes {
       ids: [clip.id, ...others.map((c) => c.id)],
       range: { start: Math.min(...ranges.map((r) => r.start)), end: Math.max(...ranges.map((r) => r.end)) },
     };
+  }
+
+  /** The clip, its file and the source range it plays (the assistant's tools, reframe-chat.ts); throws a ReframeError. */
+  source(clipId: string): { clip: Clip; info: MediaInfo; range: ReframeRange } {
+    this.checkProject();
+    return this.clipOf(clipId);
+  }
+
+  /** The clips an analysis started on `clipId` writes: itself and, with `all`, the other clips of its file. */
+  group(clipId: string, all: boolean): string[] {
+    return this.clipsOf(clipId, all).ids;
+  }
+
+  /** The cached track a reframed clip was made from; null when the clip has no reframe or its track is gone. */
+  async trackOf(clipId: string): Promise<ReframeTrack | null> {
+    const { clip, info, range } = this.clipOf(clipId);
+    if (!clip.reframe) return null;
+    const found = await findReframeTrack(this.host.dir(), reframeTagFor(info, clip.reframe.target), range);
+    return found ? readReframeTrack(found.file).catch(() => null) : null;
+  }
+
+  /** The state of a clip, as in the snapshot. */
+  stateOf(clipId: string): ReframeStatus | undefined {
+    return this.snapshot()[clipId];
   }
 
   /** The detector to use, or a 409 when the model is not downloaded. */

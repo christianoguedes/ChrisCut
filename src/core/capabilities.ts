@@ -174,8 +174,9 @@ export const CAPABILITIES: Capability[] = [
     what: "The camera follows a person, e.g. a horizontal video in a vertical edit: a detector finds the people on this computer and the path is written as ordinary x/y keyframes on the clip.",
     how: {
       fields: ["clips[].reframe"],
+      tools: ["reframe_people", "auto_reframe"],
       manual: ["reframe"],
-      note: "the PERSON starts it (right click on the clip › Auto reframe…, choosing who to follow); no tool starts it and writing `reframe` alone runs nothing (it only records the settings). To frame a clip yourself, write what it writes: transform.fit \"cover\", transform.scale and x/y keyframes, checked with screenshot",
+      note: "reframe_people shows the people of a frame, numbered, to choose who to follow; auto_reframe runs the analysis with that person's target and writes the keyframes (writing `reframe` by hand runs nothing: it only records the settings). One clip follows one person: split the clip where the speaker changes. Always look at the `check` times it returns with screenshot before saying it is done. The person can do the same from the clip's menu (Auto reframe…). Without the model, frame by hand: transform.fit \"cover\", transform.scale and x/y keyframes, checked with screenshot",
     },
     ways: [{ needs: ["reframeModel"], cost: "local, slow (the clip's frames are analysed once, then cached)" }],
   },

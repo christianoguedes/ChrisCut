@@ -32,7 +32,7 @@ import { contentKey, hashString } from "./content-key.js";
 import { ffmpegPath } from "./ffmpeg.js";
 import type { MediaInfo } from "./probe.js";
 import { CACHE_DIR } from "./proxy.js";
-import { ANALYSIS_FPS, clampBox, findCuts, followSubject, frameHistogram, histogramDistance, iou, REFRAME_TRACK_VERSION, type ReframeFrame, type ReframeTarget, type ReframeTrack } from "./reframe.js";
+import { ANALYSIS_FPS, clampBox, crowdedFraction, findCuts, followSubject, frameHistogram, histogramDistance, iou, REFRAME_TRACK_VERSION, type ReframeFrame, type ReframeTarget, type ReframeTrack } from "./reframe.js";
 import { t } from "../i18n/index.js";
 
 /** Changes when the detector or the way frames are read changes (older tracks are then made again). */
@@ -189,6 +189,24 @@ export async function frameJpeg(info: MediaInfo, time: number, maxSide = 960, si
   const out = Buffer.concat(chunks);
   if (!out.length) throw new Error(t("reframe.noFrames"));
   return out;
+}
+
+/** The frame at `time` (source seconds) as RGB24, its longest side at most `maxSide`: a picture to draw on. */
+export async function frameRgb(info: MediaInfo, time: number, maxSide = 960, signal?: AbortSignal): Promise<{ data: Buffer; width: number; height: number; t: number }> {
+  const at = inside(info, time);
+  const k = Math.min(1, maxSide / Math.max(1, info.width, info.height));
+  const ev = (x: number) => Math.max(2, Math.round((x * k) / 2) * 2);
+  const width = ev(info.width);
+  const height = ev(info.height);
+  const dec = ffmpegProcess(
+    ["-ss", String(at), "-i", info.path, "-frames:v", "1", "-an", "-sn", "-vf", `${colourFilters(info)}scale=${width}:${height}:flags=bicubic,format=rgb24`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+    signal,
+  );
+  let fr: Buffer | null = null;
+  for await (const f of frames(dec.child.stdout, 3 * width * height)) fr ??= Buffer.from(f);
+  await dec.done;
+  if (!fr) throw new Error(t("reframe.noFrames"));
+  return { data: fr, width, height, t: at };
 }
 
 // ---------------------------------------------------------------------------
@@ -492,6 +510,7 @@ export async function analyzeClip(
     samples: follow.samples,
     cuts,
     ...(target ? { target: { t: target.t, box: clampBox(target.box) }, targetFound: follow.targetFound } : {}),
+    crowded: crowdedFraction(found),
   };
   const dir = reframeFolder(projectDir);
   await mkdir(dir, { recursive: true });

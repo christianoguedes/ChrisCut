@@ -94,7 +94,10 @@ describe("Agent Skills", () => {
     expect(fm.description.length).toBeLessThanOrEqual(1024);
     // Its own tools, the editor's, and the ones of features that may be missing (checked with get_capabilities).
     for (const s of ["<auto-edit>", "begin_auto_edit", "auto_edit_progress", "ensure_transcripts", "get_script", "cut_script_ranges", "read_transcript", "screenshot", "search_music", "use_music", "add_hyperframes", "chriscut-subtitles"]) expect(md).toContain(s);
-    for (const s of ["get_capabilities", "make_visual_log", "save_visual_log", "read_visual_log", "search_footage", "find_similar", "list_voices", "estimate_narration", "generate_narration", "find_beats"]) expect(md).toContain(s);
+    for (const s of ["get_capabilities", "make_visual_log", "save_visual_log", "read_visual_log", "search_footage", "find_similar", "list_voices", "estimate_narration", "generate_narration", "find_beats", "reframe_people", "auto_reframe"]) expect(md).toContain(s);
+    // Every auto reframe is validated: the rule is in the check step and has its own section.
+    expect(md).toContain("## Auto reframe");
+    expect(md.slice(md.indexOf("### 7. Check"), md.indexOf("### 8. Report"))).toContain("Every auto reframe is validated");
     // Every option of the card is explained by the key the <auto-edit> block uses.
     for (const chip of AUTO_EDIT_CHIPS) expect(md, chip.key).toContain("`" + chip.key);
     // The steps in order, then the defaults and the requests it covers.
