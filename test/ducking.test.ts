@@ -328,6 +328,8 @@ describe("ducking in the render and the editor", () => {
     expect(await page.locator(".tl-gain.duck").count()).toBe(1);
 
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "m" }));
+    // A music clip has only the Audio tab (no tab bar).
+    await page.locator('.insp-tab[data-tab="audio"]').waitFor();
     const insp = page.locator("#inspector");
     expect(await insp.locator('[data-act="duck-toggle"]').isChecked()).toBe(true);
     const n = s.length;

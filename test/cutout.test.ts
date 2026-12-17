@@ -25,7 +25,7 @@ import { parseProject } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { CutoutStatus, JobSummary, ProjectSnapshot } from "../src/server/types.js";
 import { comparePreview } from "./compare.js";
-import { freshDir, near, pixelAt } from "./helpers.js";
+import { freshDir, inspTab, near, pixelAt } from "./helpers.js";
 
 const BLUE = [0x20, 0x50, 0xc0];
 const RED = [0xd0, 0x20, 0x20];
@@ -200,6 +200,7 @@ describe("remove background", () => {
     await page.goto(srv.url);
     await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "top" }));
+    await inspTab(page, "effects");
     const insp = page.locator("#inspector");
     expect(await insp.locator('[data-act="cutout-toggle"]').isChecked()).toBe(true);
     await expect.poll(() => insp.locator(".cutout-state").getAttribute("data-state")).toBe("ready");
@@ -293,6 +294,7 @@ describe("remove background", () => {
 
   it("a photo in the editor: the preview draws the cut-out (as the render) and the inspector saves the PNG", async () => {
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "photo" }));
+    await inspTab(page, "effects");
     const insp = page.locator("#inspector");
     await expect.poll(() => insp.locator(".cutout-state").getAttribute("data-state")).toBe("ready");
     const save = insp.locator('[data-act="cutout-save"]');

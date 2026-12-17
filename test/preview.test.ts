@@ -285,6 +285,7 @@ describe("preview matches the render: clip speed", () => {
 
   it("the inspector sets the speed and the timeline shows it", async () => {
     await spage.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "fast" }));
+    await spage.locator('#inspector [data-act="speed-more"]').click();
     await spage.locator('#inspector .speed-presets button[data-speed="0.5"]').click();
     const fast = await spage.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "fast"));
     expect(fast).toMatchObject({ in: 0, out: 3, speed: 0.5 });
@@ -453,6 +454,7 @@ describe("preview matches the render: animation at another speed", () => {
 
   it("the inspector offers the speed on an animation clip", async () => {
     await apage.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "a" }));
+    await apage.locator('#inspector [data-act="speed-more"]').click();
     await expect.poll(() => apage.locator('#inspector .speed-presets button[data-speed="2"].on').count()).toBe(1);
   });
 

@@ -22,7 +22,7 @@ import { render } from "../src/render/render.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import type { JobSummary, ProjectSnapshot, VoiceStatus } from "../src/server/types.js";
-import { freshDir } from "./helpers.js";
+import { freshDir, inspTab } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
 
 const FAKE_DF = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-deep-filter.mjs");
@@ -278,6 +278,7 @@ describe("improve voice in the editor", () => {
 
   it("Improve voice opens the choice; Local cleans it; the preview mutes the video and plays the cleaned file; Restore goes back", async () => {
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "c1" }));
+    await inspTab(page, "audio");
     const insp = page.locator("#inspector");
     await insp.locator('[data-act="voice-open"]').click();
     await insp.locator(".voice-card").first().waitFor();

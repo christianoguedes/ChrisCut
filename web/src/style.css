@@ -1804,3 +1804,61 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .cache-row .sz { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cache-row.busy { cursor: default; opacity: .75; }
 .cache-rows .cache-empty { grid-column: 1 / -1; margin: 0; }
+
+/* ---------- Clip inspector in tabs (web/src/ui/inspector.ts, docs/PLAN-INSPECTOR-TABS.md) ---------- */
+.insp-top { position: sticky; top: 0; z-index: 3; background: var(--panel); }
+.panel.right > .insp > .insp-top { padding-right: 0; }
+.insp-top > .insp-head { padding-right: 34px; border-bottom: 0; } /* room for the panel's collapse button */
+.insp-head-row { display: flex; align-items: center; gap: 4px; }
+.insp-head-row .insp-name { flex: 1; min-width: 0; }
+.ib.danger { color: #e88a8a; }
+.insp-top section.tgrid { border-bottom: 0; padding-top: 2px; }
+.insp-top:not(:has(.insp-tabs)) { border-bottom: 1px solid var(--line); } /* an audio clip: no tab bar */
+.tcell > label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.speed-val { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.speed-val .sc { min-width: 0; flex: 1; }
+.insp .tgrid .speed-presets { grid-column: 1 / -1; display: flex; }
+.insp .tgrid .speed-presets button { flex: 1; }
+
+.insp-tabs { display: flex; padding: 0 6px; border-bottom: 1px solid var(--line); }
+.insp-tabs button { flex: 1; min-width: 0; height: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); cursor: pointer; font-size: 12.5px; }
+.insp-tabs button:hover { color: var(--text); }
+.insp-tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.tab-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #14161a; font-size: 10.5px; font-weight: 600; line-height: 16px; text-align: center; }
+
+.quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.quick button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 52px; padding: 0 2px; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; color: var(--muted); cursor: pointer; font-size: 11px; }
+.quick button span:last-child { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quick button:hover { color: var(--text); }
+.quick button.on { color: var(--text); border-color: var(--accent-line); background: var(--accent-bg); }
+
+.insp section.fold > h3.fold-head { margin: -4px 0; gap: 6px; min-height: 26px; }
+.insp section.fold.open > h3.fold-head { margin-bottom: 6px; }
+.fold-title { flex: 1; min-width: 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fold-head .ib, .fold-head .state-badge, .fold-sum { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.fold-sum { color: var(--muted); font-size: 11.5px; }
+.rf-sec h3 .state-badge { margin-left: 0; }
+
+.insp section.fx-list { padding-top: 4px; padding-bottom: 4px; }
+.fx-head { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+.fx-head > .ii { color: var(--muted); }
+.fx.on > .fx-head > .ii { color: var(--accent); }
+.fx-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-body { padding: 0 0 8px 24px; }
+.insp .fx-list > .fx.duck, .insp .fx-list > .fx.voice { margin-top: 0; border-top: 0; padding-top: 0; } /* the older line styles of ducking and voice */
+
+.sw { position: relative; flex: none; width: 30px; height: 17px; cursor: pointer; }
+.sw input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.sw i { position: absolute; inset: 0; border-radius: 9px; background: #4a5160; transition: background .12s; pointer-events: none; } /* clicks land on the real checkbox under it */
+.sw i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: transform .12s; }
+.sw input:checked + i { background: var(--accent); }
+.sw input:checked + i::after { transform: translateX(13px); }
+.sw input:focus-visible + i { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .sw i, .sw i::after { transition: none; } }
+
+.tr-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.tr-card { min-width: 0; padding: 4px 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; }
+.tr-card .f.prow { flex-wrap: wrap; margin: 0; }
+.tr-card .f.prow > span:first-child { width: 100%; font-size: 11px; }
+.vol-range { flex: 1; min-width: 40px; }
+/* ---------- end of clip inspector in tabs ---------- */

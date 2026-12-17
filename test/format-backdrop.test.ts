@@ -18,7 +18,7 @@ import { render } from "../src/render/render.js";
 import { frameSize, parseProject, type Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { comparePreview } from "./compare.js";
-import { freshDir } from "./helpers.js";
+import { freshDir, inspTab } from "./helpers.js";
 
 const base = (): Project =>
   parseProject({
@@ -152,7 +152,8 @@ describe("4:5 with a blurred backdrop: preview matches the render", () => {
 
   it("turns the backdrop off and on from the inspector, and switches formats from the top bar", async () => {
     await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "c1" }));
-    const toggle = page.locator("label.check", { hasText: t("inspector.backdropOn") }).locator("input");
+    await inspTab(page, "effects");
+    const toggle = page.locator('[data-act="backdrop-toggle"]');
     await expect.poll(() => toggle.isChecked()).toBe(true);
     await toggle.uncheck();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips[0].backdrop)).toBeUndefined();
