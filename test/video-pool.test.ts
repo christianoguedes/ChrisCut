@@ -190,6 +190,20 @@ describe("video pool: an element that falls behind the clock", () => {
     expect(Math.abs(el.currentTime - t)).toBeLessThan(0.1);
   });
 
+  it("an HQ original without a picture gives way to the proxy (a rested preview never shows a kept frame)", () => {
+    const list = clips();
+    pool.hqEnabled = true;
+    // Resting: after a moment the original is loaded at the same instant and shown.
+    run(list, 5, 1, false);
+    const [proxy, original] = FakeVideo.made as [FakeVideo, FakeVideo];
+    expect(FakeVideo.made.length).toBe(2);
+    expect(pool.frameFor("c1")).toBe(original);
+    expect(pool.settled(list, 5, FPS)).toBe(true);
+    original.readyState = 1;
+    expect(pool.frameFor("c1")).toBe(proxy);
+    expect(proxy.readyState).toBe(4);
+  });
+
   it("keeps giving the element while it has no picture, so the last frame drawn stays", () => {
     const list = clips();
     FakeVideo.latency = 0.4;

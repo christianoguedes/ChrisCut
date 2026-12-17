@@ -191,14 +191,16 @@ export class VideoPool {
   }
 
   /**
-   * Element to draw for a clip: the HQ original when it is ready, else the proxy. While that one
+   * Element to draw for a clip: the HQ original when it is ready, else the proxy. While the proxy
    * seeks or loads (`readyState` under 2) it has no picture, and the compositor keeps the last
    * one it drew of the clip: a late element holds a frame, it never blinks to the background.
+   * Only the proxy is held that way: `settled` is true only once it has its picture, so a rested
+   * preview never shows a kept one. An HQ original without a picture gives way to the proxy.
    */
   frameFor(clipId: string): HTMLVideoElement | null {
     const s = this.slots.get(clipId);
     if (!s) return null;
-    if (s.hq?.ready && Math.abs(s.hq.el.currentTime - s.hq.target) < 0.02) return s.hq.el;
+    if (s.hq?.ready && s.hq.el.readyState >= 2 && Math.abs(s.hq.el.currentTime - s.hq.target) < 0.02) return s.hq.el;
     return s.el;
   }
 
