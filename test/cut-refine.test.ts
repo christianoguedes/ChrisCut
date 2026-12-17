@@ -1,7 +1,9 @@
 /** The cut refiner (src/core/cut-refine.ts): where a cut lands for the sound. Pure. */
 import { describe, expect, it } from "vitest";
 import { dbAt, decodeEnvelope, makeEnvelope, maxDb } from "../src/core/audio-envelope.js";
-import { edgeLimits, LISTEN, nearestOnGrid, refineByWords, refineEdge, WORD_SLACK, type EdgeRequest } from "../src/core/cut-refine.js";
+import { auditSeams, edgeLimits, joinQualities, LISTEN, nearestOnGrid, refineByWords, refineEdge, widenToClean, WORD_SLACK, type EdgeRequest, type SeamQuality } from "../src/core/cut-refine.js";
+import { splitClip } from "../src/core/edit.js";
+import { parseProject } from "../src/schema/project.js";
 import { fakeEnvelope } from "./helpers.js";
 
 const frames30 = { origin: 0, step: 1 / 30 };
@@ -134,5 +136,53 @@ describe("refineByWords", () => {
     expect(r.seamIn!.quality).toBe("clean");
     // The clip's own edge does not move.
     expect(refineByWords(env, frames30, words, 0, 2.15, { lo: 0, hi: 4 }, { fixedFrom: true }).from).toBe(0);
+  });
+});
+
+describe("what the assistant is told", () => {
+  // Words 0.5–0.9, 1.0–1.4, 1.5–1.9, 2.0–2.4; the 2nd and 3rd said in one breath.
+  const words = [{ start: 0.5, end: 0.9 }, { start: 1, end: 1.4 }, { start: 1.5, end: 1.9 }, { start: 2, end: 2.4 }];
+  const env = fakeEnvelope(4, [[0.5, 0.9], [1, 1.9], [2, 2.4]]);
+
+  it("joinQualities: the join where the sound runs on is hard, the others clean; no envelope: unknown", () => {
+    expect(joinQualities(words, env)).toEqual(["clean", "hard", "clean"]);
+    expect(joinQualities(words, undefined)).toEqual(["unknown", "unknown", "unknown"]);
+    // Cached per words and envelope.
+    expect(joinQualities(words, env)).toBe(joinQualities(words, env));
+  });
+
+  it("widenToClean: the nearest range whose two ends are good, at most 4 items out", () => {
+    const q: SeamQuality[] = ["clean", "hard", "clean", "hard", "hard", "hard", "hard", "hard", "clean"];
+    const join = (i: number) => q[i] ?? "clean";
+    // Cutting item 2 alone: the join before it (1|2) is hard → widen left to 1; after it (2|3) clean.
+    expect(widenToClean(10, 2, 2, join)).toEqual({ from: 1, to: 2 });
+    // Already good on both sides: nothing to suggest.
+    expect(widenToClean(10, 1, 2, join)).toBeUndefined();
+    // Item 4: the first good join on the right is 4 items out (8|9).
+    expect(widenToClean(10, 4, 4, join)).toEqual({ from: 3, to: 8 });
+    // With hard joins further than 4 items: none near enough.
+    const far = (i: number): SeamQuality => (i >= 3 && i <= 12 ? "hard" : "clean");
+    expect(widenToClean(20, 4, 4, far)).toBeUndefined();
+    expect(widenToClean(20, 4, 4, far, 9)).toEqual({ from: 3, to: 13 });
+  });
+
+  it("auditSeams: a new edge in the middle of speech is hard; a split or renamed clips are nothing new", () => {
+    const sources = new Map([["a", { kind: "video" as const, duration: 4, width: 10, height: 10, hasAudio: true }]]);
+    const envs = new Map([["a", env]]);
+    const p0 = parseProject({ format: { fps: 30 }, assets: [{ id: "a", type: "video", path: "a.mp4" }], tracks: [{ id: "v1" }], clips: [{ id: "c1", asset: "a", track: "v1", start: 0, in: 0, out: 4 }] });
+    // A split with nothing removed: the two new edges are a continuous join.
+    const split = splitClip(p0, sources, "c1", 1.7).project;
+    expect(auditSeams(p0, split, sources, envs)).toEqual([]);
+    // The clip now ends in the middle of the breath at 1.7.
+    const short = structuredClone(p0);
+    short.clips[0]!.out = 1.7;
+    expect(auditSeams(p0, short, sources, envs)).toEqual([{ clip: "c1", side: "out", at: 1.7, quality: "hard" }]);
+    // Ending in a silence is clean.
+    short.clips[0]!.out = 1.96;
+    expect(auditSeams(p0, short, sources, envs)[0]!.quality).toBe("clean");
+    // The same edges under other clip ids: nothing new.
+    const renamed = structuredClone(split);
+    for (const c of renamed.clips) c.id = `x${c.id}`;
+    expect(auditSeams(split, renamed, sources, envs)).toEqual([]);
   });
 });

@@ -758,6 +758,8 @@ Test: `test/chat-examples.test.ts` (pure): each condition; never more than four;
 | style ids `reels`, `talking_head`, `interview`, `institutional`, `documentary`, `vlog`, `tutorial`, `event`, `promo` | values | 2.1 |
 | `learning.autoEdit.last` (the marks that stay) | field of `learning.json` | 2.3 |
 | option keys `broll`, `beat_cuts` | lines of the `<auto-edit>` block | 5.4 |
+| `cut_time_ranges` | tool | cuts that respect the sound (`docs/PLAN-AUDIO-CUTS.md`) |
+| `seams`, `rough` (with `suggest`), `roughCuts`; the `word=` mark of `get_script` | fields of the cut tools' and `patch_project`'s answers; a mark in the script | cuts that respect the sound |
 
 ## Appendix C. Why no external memory library
 

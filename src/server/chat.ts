@@ -45,15 +45,16 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { CACHE_DIR } from "../core/proxy.js";
 import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion, type TranscriptBundle } from "../core/transcript.js";
-import { ProjectValidationError, type Project } from "../schema/project.js";
+import { clipSpeed, ProjectValidationError, type Project } from "../schema/project.js";
 import { CustomCaptionError } from "../core/caption-custom-file.js";
 import { withCustomCaption, type CustomCaptionRequest } from "./caption-animation.js";
 import { memoryForPrompt, type MemoryFiles } from "./memory.js";
 import type { SkillInfo } from "./agent-skills.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { AudioEnvelope } from "../core/audio-envelope.js";
-import { buildScript, captionOf, correctCaptions, deleteTokens, noteWordTexts, restoreTokens, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
-import { lengthOf, type Sources } from "../core/edit.js";
+import { auditSeams, joinQualities, refineEdge, edgeLimits, clipGrid, wordsAround, widenToClean, type SeamQuality } from "../core/cut-refine.js";
+import { buildScript, captionOf, correctCaptions, deleteTokens, noteWordTexts, restoreTokens, cutReport, cutSource, type CutReport, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
+import { lengthOf, syncLinked, type Sources } from "../core/edit.js";
 import { LEVEL_KINDS, PAUSE_CUT_DEFAULT, type TextScreenId } from "../core/text-journey.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { animationLibs, installAnimationLibs } from "./animation-libs.js";
@@ -302,17 +303,29 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         'Edits parts of the project file (the .chris JSON) with JSON Patch operations (RFC 6902: replace, add, remove; JSON Pointer paths, e.g. "/clips/2/start", "/clips/-" to append, "/subtitles/items/0/text"). Applied at once and validated; if the result is invalid nothing changes and the error names the field. Prefer this tool for targeted changes. The change shows in the interface at once and the user can undo it.',
       shape: { ops: z.array(PatchOp).min(1) },
       run: async (i) => {
-        await h.setProject(applyPatch(h.project(), i.ops as z.infer<typeof PatchOp>[]));
-        return text({ ok: true, summary: h.describe() });
+        const prev = h.project();
+        await h.setProject(applyPatch(prev, i.ops as z.infer<typeof PatchOp>[]));
+        return text({ ok: true, ...(await roughCuts(h, prev)), summary: h.describe() });
       },
     },
     update_project: {
       description: "Replaces the whole content of the project file (the .chris JSON; validated before saving). Use it for large restructurings; for adjustments, use patch_project.",
       shape: { project: z.record(z.string(), z.unknown()) },
       run: async (i) => {
+        const prev = h.project();
         await h.setProject(i.project);
-        return text({ ok: true, summary: h.describe() });
+        return text({ ok: true, ...(await roughCuts(h, prev)), summary: h.describe() });
       },
+    },
+    cut_time_ranges: {
+      description:
+        "CUTS stretches of one clip by TIME, for what is not words: a clip whose file has no transcript (music, ambience, b-roll sound), or a stretch chosen by time. ranges are TIMELINE seconds inside the clip (from < to). Each end moves up to 0.15 s to the quietest frame near it (snap: false keeps them on the nearest frame), the cut is faded by itself, and everything after moves left to close the gap (ripple, on every track; linked captions follow). Undoable (Ctrl+Z). Returns the seconds removed, how each cut sounds (seams) and the new duration. To remove SPEECH use get_script + cut_script_ranges (ranges of words): a range that cuts into a word of a transcribed clip is refused.",
+      shape: {
+        clip: z.string().min(1),
+        ranges: z.array(z.object({ from: z.number().min(0), to: z.number().min(0) })).min(1),
+        snap: z.boolean().optional(),
+      },
+      run: async (i) => cutTimeRanges(h, i),
     },
     screenshot: {
       description:
@@ -614,8 +627,13 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         // The file's loudness: each clip's ends land where it is quiet (core/cut-refine.ts).
         const envelope = await h.envelope?.(i.asset as string).catch(() => undefined);
         const next = insertTranscribed(h.project(), { assetId: i.asset as string, transcript: bundle.transcript, analysis: bundle.analysis, cuts, options: { ...options, envelope }, at, captions: i.captions !== false });
+        const prev = h.project();
         await h.setProject(next);
         const added = next.clips.filter((c) => !before.has(c.id));
+        // How the new clips' joins sound (the file's envelope; nothing without one).
+        const audit = envelope ? auditSeams(prev, next, new Map(), new Map([[i.asset as string, envelope]])).filter((x) => added.some((c) => c.id === x.clip)) : [];
+        const counts = { clean: 0, soft: 0, hard: 0 };
+        for (const x of audit) if (x.quality !== "unknown") counts[x.quality]++;
         const total = keptRanges(bundle.transcript, cuts, options).reduce((s, k) => s + k.end - k.start, 0);
         return text({
           ok: true,
@@ -625,13 +643,15 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
           duration: Math.round(total * 100) / 100,
           removedSeconds: Math.round((bundle.transcript.duration - total) * 100) / 100,
           captions: i.captions !== false,
+          ...(audit.length ? { seams: counts } : {}),
+          ...(counts.hard ? { rough: audit.filter((x) => x.quality === "hard").map(({ clip, side, at }) => ({ clip, side, at })) } : {}),
           summary: h.describe(),
         });
       },
     },
     get_script: {
       description:
-        "Reads the script of the edit: every word spoken in the clips of transcribed files, in timeline order, numbered. Each entry is index@time (timeline seconds) and the word; [pause N s] marks a silence of 1 s or more; ~~word~~ is a word that the edit does not play (cut, restorable); {caption: \"x\"} shows when the caption displays a different text for that word. Sentences end where the words carry . ! or ?. Also gives the edit's duration, the revision of the script and the files on the timeline that have no transcript yet. Indices change after every cut or restore: read again before the next change. from/to limit the listing to a range of indices.",
+        "Reads the script of the edit: every word spoken in the clips of transcribed files, in timeline order, numbered. Each entry is index@time (timeline seconds) and the word; [pause N s] marks a silence of 1 s or more; ~~word~~ is a word that the edit does not play (cut, restorable); {caption: \"x\"} shows when the caption displays a different text for that word; word= (an = right after the word) means it runs straight into the next word, so a cut between the two is audible: cut at another join when you can. Sentences end where the words carry . ! or ?. Also gives the edit's duration, the revision of the script and the files on the timeline that have no transcript yet. Indices change after every cut or restore: read again before the next change. from/to limit the listing to a range of indices.",
       shape: { from: z.number().int().min(0).optional(), to: z.number().int().min(0).optional() },
       run: async (i) => {
         const s = await scriptState(h);
@@ -641,7 +661,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     cut_script_ranges: {
       description:
-        "CUTS the edit by the script: removes the words (and pauses) of each range of indices (from get_script, inclusive) from the video. The clips are cut at word boundaries (never mid-word) and everything after moves left to close the gap (ripple, on every track; captions linked to the clips follow). Live and undoable (Ctrl+Z) like any edit. All ranges refer to the same reading of the script; pass revision from get_script so a script changed in the meantime is refused. Words already cut are ignored. Returns what was cut (text, seconds) and the new duration. This is for removing speech; to fix the spelling of a word use correct_script_words.",
+        "CUTS the edit by the script: removes the words (and pauses) of each range of indices (from get_script, inclusive) from the video. The clips are cut at word boundaries (never mid-word), each cut placed by the editor where the sound is quietest near the boundary and faded, and everything after moves left to close the gap (ripple, on every track; captions linked to the clips follow). Live and undoable (Ctrl+Z) like any edit. All ranges refer to the same reading of the script; pass revision from get_script so a script changed in the meantime is refused. Words already cut are ignored. Returns what was cut (text, seconds), the new duration and how the cuts sound: seams (counts clean/soft/hard) and rough (each hard seam: the kept word next to it and, when there is one, suggest: a slightly wider range of indices whose two ends are clean). This is for removing speech; to fix the spelling of a word use correct_script_words.",
       shape: {
         ranges: z.array(z.object({ from: z.number().int().min(0), to: z.number().int().min(0) })).min(1),
         revision: z.string().optional(),
@@ -760,6 +780,36 @@ function editEnd(p: Project, sources: Sources): number {
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const tokenWord = (k: ScriptToken) => (k.kind === "pause" ? `[pause ${k.text}]` : k.text);
 
+/** What the `=` after a word means (get_script, the Text AI jobs). */
+export const RUNS_ON_LEGEND = "word= runs straight into the next word: a cut between the two is audible; cut at another join when you can.";
+
+/**
+ * How a cut between played token i and the next one would sound (indices of
+ * `doc.tokens`): a pause, a clip's edge or a word already cut next to it is a
+ * fine place; two neighbouring words of one clip are judged by the file's sound.
+ */
+function joinAfterOf(s: ScriptState): (i: number) => SeamQuality {
+  const { doc } = s;
+  return (i) => {
+    const a = doc.tokens[i];
+    const b = doc.tokens[i + 1];
+    if (!a || !b || a.cut || b.cut || a.kind === "pause" || b.kind === "pause" || a.clipId !== b.clipId) return "clean";
+    const src = s.scripts.get(a.assetId);
+    if (!src || a.wordId === undefined || b.wordId !== a.wordId + 1) return "unknown";
+    return joinQualities(src.transcript.words, src.envelope)[a.wordId] ?? "unknown";
+  };
+}
+
+/** Keys of the played words whose join with the next played word cannot be cut cleanly (the `=` of get_script). */
+function runsOnMarks(s: ScriptState): Set<string> {
+  const out = new Set<string>();
+  const join = joinAfterOf(s);
+  s.doc.tokens.forEach((k, i) => {
+    if (!k.cut && k.kind !== "pause" && join(i) === "hard") out.add(k.key);
+  });
+  return out;
+}
+
 /** The script as compact text for the model (see get_script). */
 export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number.MAX_SAFE_INTEGER): string {
   const { doc } = s;
@@ -768,7 +818,9 @@ export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number
   const lines = [
     `Script of the edit, revision ${scriptRevision(doc)}: ${played.length} words played (${doc.tokens.filter((k) => k.cut && k.kind !== "pause").length} cut), ${doc.blocks.length} paragraph(s); the edit lasts ${editEnd(p, s.sources).toFixed(2)} s (words alone: ${spoken.toFixed(1)} s).`,
     "Legend: index@start text (timeline seconds); [pause N s]; ~~text~~ cut (not in the video, restorable); {caption: \"x\"} when the caption shows another text. Indices change after every cut or restore.",
+    `${RUNS_ON_LEGEND}`,
   ];
+  const runsOn = runsOnMarks(s);
   let n = 0;
   for (const [bi, b] of doc.blocks.entries()) {
     const parts: string[] = [];
@@ -779,7 +831,7 @@ export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number
       else {
         const cap = captionOf(p, k);
         const capNote = cap && cap.text !== k.text ? ` {caption: "${cap.text}"}` : "";
-        parts.push(`${i}@${k.start.toFixed(2)} ${tokenWord(k)}${capNote}`);
+        parts.push(`${i}@${k.start.toFixed(2)} ${tokenWord(k)}${runsOn.has(k.key) ? "=" : ""}${capNote}`);
       }
     }
     if (!parts.length) continue;
@@ -787,6 +839,132 @@ export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number
   }
   if (doc.untranscribed.length) lines.push("", `On the timeline without a transcript (not in the script): ${doc.untranscribed.join(", ")} (transcribe_video).`);
   return lines.join("\n");
+}
+
+/**
+ * How the cuts of a deletion sound, for the tool's answer: counts per quality
+ * and each hard seam with the kept word next to it (index of the reading the
+ * model cut from) and a computed `suggest` (a slightly wider range whose two
+ * ends are clean). Nothing when the files have no envelope.
+ */
+function seamReport(s: ScriptState, ranges: { from: number; to: number }[], report: CutReport[]): { seams?: Record<string, number>; rough?: unknown[] } {
+  const idx = new Map(s.doc.tokens.map((k, n) => [k.key, n]));
+  const counts = { clean: 0, soft: 0, hard: 0 };
+  const rough: { after?: number; before?: number; word: string; suggest?: { from: number; to: number } }[] = [];
+  const join = joinAfterOf(s);
+  const suggestFor = (at: number) => {
+    const r = ranges.find((x) => at >= x.from - 1 && at <= x.to + 1);
+    return r ? widenToClean(s.doc.tokens.length, r.from, r.to, join) : undefined;
+  };
+  for (const c of report) {
+    for (const [seam, kept, side] of [[c.seamOut, c.before, "after"], [c.seamIn, c.after, "before"]] as const) {
+      if (!seam || seam.quality === "unknown") continue;
+      counts[seam.quality]++;
+      if (seam.quality !== "hard" || !kept) continue;
+      const at = idx.get(kept.key)!;
+      const suggest = suggestFor(at);
+      rough.push({ [side]: at, word: kept.text, ...(suggest ? { suggest } : {}) });
+    }
+  }
+  if (!counts.clean && !counts.soft && !counts.hard) return {};
+  return { seams: counts, ...(rough.length ? { rough } : {}) };
+}
+
+/**
+ * After a project edit by hand (patch_project / update_project): the seams it
+ * left in the middle of speech, to tell the model. Reports only: nothing is
+ * refused or moved (the seam fade already removes the click; a patch often
+ * sets in/out for reasons that are not speech cuts; a refusal makes weaker
+ * models loop).
+ */
+async function roughCuts(h: ChatHost, prev: Project): Promise<Record<string, unknown>> {
+  if (!h.script) return {};
+  const got = await h.script().catch(() => null);
+  if (!got) return {};
+  const envs = new Map([...got.scripts].map(([id, s]) => [id, s.envelope]));
+  if (![...envs.values()].some(Boolean)) return {};
+  const hard = auditSeams(prev, h.project(), got.sources, envs).filter((x) => x.quality === "hard");
+  if (!hard.length) return {};
+  return {
+    roughCuts: hard.map(({ clip, side, at }) => ({ clip, side, at })),
+    roughCutsNote:
+      "These clips now start or end in the middle of speech. Speech is cut with get_script + cut_script_ranges, which place the cut by the sound; times typed into in/out are not checked against the audio.",
+  };
+}
+
+/** Seconds an end of cut_time_ranges may move to a quiet frame. */
+const TIME_CUT_REACH = 0.15;
+
+/** cut_time_ranges: cuts stretches of one clip by timeline time, each end at the quietest frame near it. */
+async function cutTimeRanges(h: ChatHost, i: Record<string, unknown>): Promise<ToolResult> {
+  const fail = (msg: string): ToolResult => ({ isError: true, content: [{ type: "text", text: msg }] });
+  const p = h.project();
+  const c = p.clips.find((x) => x.id === i.clip);
+  if (!c) return fail(`No clip "${String(i.clip)}". Nothing was changed.`);
+  const got = h.script ? await h.script().catch(() => null) : null;
+  const sources: Sources = got?.sources ?? new Map();
+  const len = lengthOf(c, sources, p.assets);
+  if (!(len > 0)) return fail(`The clip "${c.id}" has no length the editor knows yet. Nothing was changed.`);
+  const sp = clipSpeed(c);
+  const fps = p.format.fps;
+  const toSrc = (t: number) => c.in + (t - c.start) * sp;
+  const ranges = (i.ranges as { from: number; to: number }[]).map((r) => ({ from: Math.min(r.from, r.to), to: Math.max(r.from, r.to) }));
+  const outside = ranges.filter((r) => r.from < c.start - 1e-6 || r.to > c.start + len + 1e-6 || r.to - r.from < 1 / fps);
+  if (outside.length) return fail(`Each range must lie inside the clip (${c.start.toFixed(3)}–${(c.start + len).toFixed(3)} s on the timeline) and last at least one frame. Nothing was changed.`);
+  const sorted = [...ranges].sort((a, b) => a.from - b.from);
+  if (sorted.some((r, n) => n > 0 && r.from < sorted[n - 1]!.to)) return fail("The ranges overlap. Nothing was changed.");
+  const script = got?.scripts.get(c.asset);
+  const words = script?.transcript.words ?? [];
+  // Speech is cut by words: a range that cuts into a word of a transcribed clip is refused.
+  if (script) {
+    const partial = sorted.some((r) => {
+      const a = toSrc(r.from);
+      const b = toSrc(r.to);
+      return words.some((w) => w.start < b && w.end > a && (w.start < a - 1e-3 || w.end > b + 1e-3));
+    });
+    if (partial) return fail("This clip has a transcript: cut speech with get_script + cut_script_ranges (ranges of words), not by time. A time range must hold whole words only. Nothing was changed.");
+  }
+  const env = script?.envelope ?? (await h.envelope?.(c.asset).catch(() => undefined));
+  const grid = clipGrid(c, fps);
+  const lo = c.in;
+  const hi = c.in + len * sp;
+  const snap = i.snap !== false;
+  const placed = sorted.map((r) => {
+    const a = toSrc(r.from);
+    const b = toSrc(r.to);
+    const edge = (side: "in" | "out", wanted: number, fixed: boolean) => {
+      if (fixed) return undefined;
+      const reach = snap ? TIME_CUT_REACH * sp : 0;
+      const near = wordsAround(words, wanted);
+      const l = words.length ? edgeLimits(side, wanted, side === "out" ? near.before : near.after, undefined) : { lo: -Infinity, hi: Infinity };
+      return refineEdge(env, { side, wanted, lo: Math.max(lo, wanted - reach, l.lo), hi: Math.min(hi, wanted + reach, l.hi), grid });
+    };
+    const out = edge("out", a, a <= lo + 1e-6);
+    const inn = edge("in", b, b >= hi - 1e-6);
+    let from = out?.time ?? a;
+    let to = inn?.time ?? b;
+    if (to - from < 1e-6) ((from = a), (to = b));
+    return { from, to, out, inn };
+  });
+  let next = p;
+  // Last first: earlier positions do not move.
+  for (const r of [...placed].reverse()) next = cutSource(next, sources, c.id, r.from, r.to);
+  if (next === p) return fail("Nothing was cut (each range must cover at least one frame of the clip).");
+  next = syncLinked(p, next);
+  const before = editEnd(p, sources);
+  await h.setProject(next);
+  const after = editEnd(h.project(), sources);
+  const counts = { clean: 0, soft: 0, hard: 0 };
+  for (const r of placed) for (const e of [r.out, r.inn]) if (e && e.quality !== "unknown") counts[e.quality]++;
+  return text({
+    ok: true,
+    cut: placed.map((r) => ({ from: r2(c.start + (r.from - c.in) / sp), to: r2(c.start + (r.to - c.in) / sp) })),
+    removedSeconds: r2(before - after),
+    ...(counts.clean || counts.soft || counts.hard ? { seams: counts } : {}),
+    durationBefore: r2(before),
+    durationAfter: r2(after),
+    summary: h.describe(),
+  });
 }
 
 /** Cuts or restores ranges of the script (one reading, one project edit). */
@@ -804,6 +982,7 @@ async function scriptEdit(h: ChatHost, i: Record<string, unknown>, mode: "cut" |
   if (!keys.length) return { isError: true, content: [{ type: "text", text: mode === "cut" ? "Nothing to cut: the words in these ranges are already cut." : "Nothing to restore: the words in these ranges are played." }] };
   const p = h.project();
   const before = editEnd(p, s.sources);
+  const seams = mode === "cut" ? seamReport(s, ranges, cutReport(p, s.sources, s.doc, keys, s.scripts)) : {};
   const next = mode === "cut" ? deleteTokens(p, s.sources, s.doc, keys, s.scripts) : restoreTokens(p, s.sources, s.doc, keys, s.scripts);
   if (next === p) return { isError: true, content: [{ type: "text", text: "The edit did not change (the words may sit on clips that cannot be cut here)." }] };
   await h.setProject(next);
@@ -820,7 +999,8 @@ async function scriptEdit(h: ChatHost, i: Record<string, unknown>, mode: "cut" |
     durationBefore: r2(before),
     durationAfter: r2(after),
     [mode === "cut" ? "removedSeconds" : "addedSeconds"]: r2(Math.abs(before - after)),
-    note: "Indices changed: call get_script again before the next script edit. The user can undo with Ctrl+Z.",
+    ...seams,
+    note: `Indices changed: call get_script again before the next script edit. The user can undo with Ctrl+Z.${"rough" in seams ? ' "rough" seams were cut at the best point available and faded; widen the range to "suggest" only if it does not change the meaning (the indices of "suggest" are of the reading you cut from: read the script again first).' : ""}`,
   });
 }
 
@@ -922,6 +1102,7 @@ ${skillsSection(remotion)}
 ## Subtitles, script and transcription (edit by text)
 The edit has a script: the words spoken in the clips of transcribed files, in timeline order. The person sees it, with the captions, in the Text screen (the <editor> block says "screen: Text" while they talk to you from there). Read the \`chriscut-subtitles\` skill (read_skill, unless it is in your message as a <skill> block) before working on the script, the captions or a transcription: it has the models, the tools and the workflow.
 - Two different things, never mix them up: fixing the TEXT (a misheard word, the spelling of a name, punctuation) changes only what the captions say: mcp__${EDITOR_SERVER}__correct_script_words, no timing or cut moves. CUTTING (remove words, filler, repetitions, a sentence; summarize to a target length) re-cuts the clips with ripple and moves everything after: mcp__${EDITOR_SERVER}__cut_script_ranges (restore with mcp__${EDITOR_SERVER}__restore_script_ranges).
+- Speech is cut only with mcp__${EDITOR_SERVER}__cut_script_ranges (words) or mcp__${EDITOR_SERVER}__cut_time_ranges (a clip with no transcript): they put the cut where the sound allows and it is faded by itself. Never cut speech by writing clips[].in/out with patch_project, and never add fades by hand to hide a cut.
 - ALWAYS ask for the user's approval before inserting a transcribed video (mcp__${EDITOR_SERVER}__apply_transcript_cuts) or cutting: show the plan first (what goes and why, how many seconds, the new length); a request that names exactly what to change is that approval. Transcribing (mcp__${EDITOR_SERVER}__transcribe_video) needs an ElevenLabs key or the local model, set up in ⚙ Settings → Transcription (if it is missing, explain that to the user).
 - The Text screen offers five cut levels; the person may name one. Manual: no automatic cuts. Light: pauses longer than ${PAUSE_CUT_DEFAULT} s, fillers and sounds (reasons ${LEVEL_KINDS.light.join(", ")}). Standard: Light plus repetitions (the best take stays) and mistakes (${LEVEL_KINDS.standard.filter((k) => !LEVEL_KINDS.light.includes(k)).join(", ")}). Tight: Standard plus off-topic passages and digressions (${LEVEL_KINDS.tight.filter((k) => !LEVEL_KINDS.standard.includes(k)).join(", ")}, and "outro"). Summary: what stays fits a target length. The pause cut is ${PAUSE_CUT_DEFAULT} s unless the person asks for another value. A level only proposes: list what would go and cut it only after the person agrees.
 ${extensionsPrompt(h)}
@@ -2253,6 +2434,8 @@ export function describeCall(name: string, input: unknown): string {
       return t("chatSrv.toolGetScript");
     case "cut_script_ranges":
       return t("chatSrv.toolCutScript", { ranges: tn("chatSrv.ranges", Array.isArray(i.ranges) ? i.ranges.length : 0) });
+    case "cut_time_ranges":
+      return t("chatSrv.toolCutTime", { ranges: tn("chatSrv.ranges", Array.isArray(i.ranges) ? i.ranges.length : 0) });
     case "restore_script_ranges":
       return t("chatSrv.toolRestoreScript", { ranges: tn("chatSrv.ranges", Array.isArray(i.ranges) ? i.ranges.length : 0) });
     case "correct_script_words":

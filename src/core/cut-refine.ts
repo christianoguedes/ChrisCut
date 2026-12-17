@@ -10,8 +10,9 @@
  *
  * Pure (no Node): the browser's Text screen cuts with it too.
  */
-import { clipSpeed, type Clip } from "../schema/project.js";
-import { maxDb, type AudioEnvelope } from "./audio-envelope.js";
+import { clipSpeed, type Clip, type Project } from "../schema/project.js";
+import { envelopeDuration, maxDb, type AudioEnvelope } from "./audio-envelope.js";
+import { lengthOf, type Sources } from "./edit.js";
 
 export type SeamQuality = "clean" | "soft" | "hard" | "unknown";
 
@@ -220,4 +221,132 @@ export function refineByWords(
     { wanted: to, kept: b.after, removed: b.before && mid(b.before) > from ? b.before : undefined, fixed: o.fixedTo },
     bounds,
   );
+}
+
+// ------------------------------------------------------------------ what the assistant is told
+
+const RANK: Record<SeamQuality, number> = { unknown: 0, clean: 1, soft: 2, hard: 3 };
+/** The worse of two qualities ("unknown" only when both are). */
+export const worse = (a: SeamQuality, b: SeamQuality): SeamQuality => (RANK[a] >= RANK[b] ? a : b);
+
+const joins = new WeakMap<readonly WordSpan[], { env: AudioEnvelope | undefined; q: SeamQuality[] }>();
+
+/**
+ * For each join between word i and word i+1 of a transcript: how cleanly a cut
+ * there can sound, at best (the worse of cutting out after word i and cutting
+ * in before word i+1, each placed by `refineEdge` on a 30 fps grid). Cached
+ * per words array and envelope.
+ */
+export function joinQualities(words: readonly WordSpan[], env: AudioEnvelope | undefined): SeamQuality[] {
+  const c = joins.get(words);
+  if (c && c.env === env) return c.q;
+  const q: SeamQuality[] = [];
+  const grid = { origin: 0, step: 1 / 30 };
+  for (let i = 0; i + 1 < words.length; i++) {
+    if (!envelopeUseful(env)) {
+      q.push("unknown");
+      continue;
+    }
+    const a = words[i]!;
+    const b = words[i + 1]!;
+    const wanted = Math.max(a.end, Math.min(b.start, (a.end + b.start) / 2));
+    const out = refineEdge(env, { side: "out", wanted, ...edgeLimits("out", wanted, a, b), grid });
+    const inn = refineEdge(env, { side: "in", wanted, ...edgeLimits("in", wanted, b, a), grid });
+    q.push(worse(out.quality, inn.quality));
+  }
+  joins.set(words, { env, q });
+  return q;
+}
+
+/**
+ * The nearest range that contains [from, to] (indices of a list) and whose two
+ * limits are good places to cut, looking at most `maxWords` items outward on
+ * each side. `joinAfter(i)`: how a cut between item i and item i+1 sounds
+ * (before the first item and after the last: always fine). Undefined when the
+ * range is already good on both sides, or no such range is near.
+ */
+export function widenToClean(
+  count: number,
+  from: number,
+  to: number,
+  joinAfter: (i: number) => SeamQuality,
+  maxWords = 4,
+): { from: number; to: number } | undefined {
+  const ok = (q: SeamQuality) => q === "clean" || q === "soft" || q === "unknown";
+  const leftOk = (f: number) => f <= 0 || ok(joinAfter(f - 1));
+  const rightOk = (e: number) => e >= count - 1 || ok(joinAfter(e));
+  let left: number | undefined;
+  for (let d = 0; d <= maxWords && from - d >= 0; d++) {
+    if (leftOk(from - d)) {
+      left = from - d;
+      break;
+    }
+  }
+  let right: number | undefined;
+  for (let d = 0; d <= maxWords && to + d <= count - 1; d++) {
+    if (rightOk(to + d)) {
+      right = to + d;
+      break;
+    }
+  }
+  if (left === undefined || right === undefined || (left === from && right === to)) return undefined;
+  return { from: left, to: right };
+}
+
+/** A clip edge the change made: where its sound starts (in) or ends (out), and how it sounds. */
+export interface AuditedSeam {
+  clip: string;
+  side: "in" | "out";
+  /** Timeline seconds. */
+  at: number;
+  quality: SeamQuality;
+}
+
+/**
+ * The seams a change created on clips that speak (their file has an envelope
+ * in `envelopes`), with how each sounds: measured where it is, never moved.
+ * An edge is (file, side, source time to the millisecond): one that already
+ * existed before the change (on any clip id: splitting renames clips) is left
+ * out, as are the two sides of a continuous join (a split with nothing
+ * removed) and the file's own start and end. Muted clips and tracks are left out.
+ */
+export function auditSeams(prev: Project, next: Project, sources: Sources, envelopes: Map<string, AudioEnvelope | undefined>): AuditedSeam[] {
+  type Edge = { clip: Clip; side: "in" | "out"; src: number; at: number; track: string };
+  const edgesOf = (p: Project): Edge[] => {
+    const muted = new Set(p.tracks.filter((tr) => tr.muted).map((tr) => tr.id));
+    const out: Edge[] = [];
+    for (const c of p.clips) {
+      if (c.audio.muted || muted.has(c.track) || !envelopeUseful(envelopes.get(c.asset))) continue;
+      const len = lengthOf(c, sources, p.assets);
+      if (len <= 0) continue;
+      const sp = clipSpeed(c);
+      out.push({ clip: c, side: "in", src: c.in, at: c.start, track: c.track });
+      out.push({ clip: c, side: "out", src: c.in + len * sp, at: c.start + len, track: c.track });
+    }
+    return out;
+  };
+  const key = (e: Edge) => `${e.clip.asset}|${e.side}|${Math.round(e.src * 1000)}`;
+  const before = new Set(edgesOf(prev).map(key));
+  const all = edgesOf(next);
+  // Continuous joins: an out edge and an in edge of the same file, track, source time and timeline time.
+  const joined = new Set<Edge>();
+  for (const a of all) {
+    if (a.side !== "out") continue;
+    for (const b of all) {
+      if (b.side === "in" && b.clip.asset === a.clip.asset && b.track === a.track && Math.abs(b.src - a.src) < 1e-3 && Math.abs(b.at - a.at) < 1e-3 && clipSpeed(b.clip) === clipSpeed(a.clip)) {
+        joined.add(a);
+        joined.add(b);
+      }
+    }
+  }
+  const out: AuditedSeam[] = [];
+  for (const e of all) {
+    if (joined.has(e) || before.has(key(e))) continue;
+    const env = envelopes.get(e.clip.asset)!;
+    const end = envelopeDuration(env);
+    if (e.src <= 1e-3 || e.src >= end - 1e-3) continue;
+    const level = heardAt(env, e.side, e.src);
+    out.push({ clip: e.clip.id, side: e.side, at: Math.round(e.at * 1000) / 1000, quality: qualityOf(env, level) });
+  }
+  return out;
 }
