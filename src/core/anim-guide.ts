@@ -278,7 +278,7 @@ export function guideBlock(picks: GuidePicks | undefined): string {
   } else lines.push("- Narration: off (no voice-over; do not offer one)");
   if (sound.includes("sfx")) lines.push("- Sound effects: yes");
   lines.push(
-    "Before building, show a short script for approval: the beats with their times, what is seen in each, the text on screen and, with narration, the line said in each. Build right away only if the person asked for that. Make it editable in the editor unless they say otherwise (do not ask which).",
+    "Before building, show a short script for approval: the beats with their times, what is seen in each, the text on screen and, with narration, the line said in each. Build right away only if the person asked for that. Make it editable in the editor unless they say otherwise (do not ask which), and bind every text on screen to a variable.",
   );
   return `<animation-guide>\n${lines.join("\n")}\n</animation-guide>\n\n`;
 }

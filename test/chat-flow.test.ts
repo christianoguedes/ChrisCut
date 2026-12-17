@@ -65,6 +65,10 @@ describe("the base skill and the trimmed prompt", () => {
     const BEFORE = 78_454;
     const rest = prompt.split(dir).join("<dir>").length - base.length;
     expect(rest).toBeLessThan(BEFORE - 3000);
+    // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).
+    expect(prompt).toContain("- A simple animation (a banner or strip with text, a lower third, a title, a label, a dialog box or speech bubble, a callout, a simple end card) is always made editable in the editor, every piece a layer: do not ask.");
+    expect(prompt).toContain("- Texts of an animation are variables whenever possible (every text a person reads:");
+    expect(prompt).not.toContain("Before making a new animation, ask whether");
     // An ordinary message brings no skill.
     expect(agent.calls.at(-1)!.prompt).not.toContain("<skill");
   });

@@ -72,6 +72,8 @@ describe("animation guide: what the model reads", () => {
     const b = guideBlock(mark({}, ["what", "number"], ["duration", "range"], ["where", "over"], ["style", "d3"], ["style", "cartoon"], ["characters", "mascot"], ["motion", "counter"], ["motion", "zoomIn"]));
     expect(b.startsWith("<animation-guide>\n")).toBe(true);
     expect(b.endsWith("</animation-guide>\n\n")).toBe(true);
+    // Editable without the question, and no text written as fixed code.
+    expect(b).toContain("Make it editable in the editor unless they say otherwise (do not ask which), and bind every text on screen to a variable.");
     expect(b).toContain("hints, not a form");
     expect(b).toContain("- What it is: a number or data point");
     expect(b).toContain("- Length: the marked range");
