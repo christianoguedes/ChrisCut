@@ -7,7 +7,9 @@
  * - `injectLive` adds to the composition's HTML what the editor needs: the
  *   page is muted (the composition's sound is the mixer's job), the per-clip
  *   variable values (`window.__hfVariables`, read by the HyperFrames runtime;
- *   `window.__chrisSetVariables` changes them later without a reload) and
+ *   `window.__chrisSetVariables` changes them later without a reload), a
+ *   style that keeps each `<canvas>` in its place when the page is captured
+ *   (`CANVAS_PLACE`) and
  *   the HyperFrames runtime itself, the same one the render injects,
 
  *   which registers the timelines and exposes `window.__player` (seek) and
@@ -69,11 +71,21 @@ document.querySelectorAll("[data-var-src]").forEach(function(e){var k=e.getAttri
 [document.documentElement,root].forEach(function(el){if(!el)return;for(var k in all){var x=all[k];if(typeof x==="string"&&x!==""||typeof x==="number")el.style.setProperty("--"+k,String(x))}});
 return true}})();</script>`;
 
+/**
+ * A `<canvas>` of a page drawn with HTML-in-Canvas is put at the corner of its
+ * transform space, whatever its place in the layout (Chromium, still so in
+ * 158): one moved by left/top, a margin or its parent's box showed cut, in the
+ * wrong place. `backface-visibility: hidden` gives the canvas a transform space
+ * of its own at its place, without the stacking context a transform would make
+ * (so nothing changes order). `:where` keeps the rule under any of the page's own.
+ */
+const CANVAS_PLACE = `<style data-chris-live>:where(canvas){backface-visibility:hidden}</style>`;
+
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 
 /** The composition HTML as the live preview loads it. */
 export function injectLive(html: string, o: LiveInjectOptions): string {
-  let head = MUTE + SET_VARIABLES;
+  let head = CANVAS_PLACE + MUTE + SET_VARIABLES;
   if (o.variables && Object.keys(o.variables).length) head += `<script data-chris-live>window.__hfVariables=${json(o.variables)};</script>`;
   const runtime = `<script data-chris-live src="${o.runtimeUrl.replace(/"/g, "&quot;")}"></script>`;
   // Already carries a runtime (e.g. a compiled composition): do not add a second one.

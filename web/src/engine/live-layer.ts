@@ -17,6 +17,15 @@
  *   the composition size times the preview quality (`scale`: about the size
  *   the clip has on the preview canvas, never more than 1), which is what
  *   makes several compositions affordable.
+ * - The page is laid out at devicePixelRatio 1, like the render's browser: its
+ *   iframe carries a CSS zoom that cancels the display scaling (and the
+ *   app's own zoom). Besides making what depends on devicePixelRatio match
+ *   the video, this is what makes a <canvas> inside the composition (three.js,
+ *   2D drawings) fill its place: Chromium 156 (Electron 45) draws a canvas
+ *   of a captured page at its backing size in device pixels, so at 200%
+ *   scaling a 3D scene showed at half size, up and left, until its video was
+ *   ready (at 125%: 80%). The server's injected style does the other half
+ *   (src/core/hf-live.ts: a canvas that is not at the page's corner).
  * - A canvas outside the viewport never paints, and an invisible one
  *   (opacity 0) captures nothing: the capture canvases live in a 1×1 px
  *   clipped box at the top-left corner, behind the interface.
@@ -80,6 +89,22 @@ export function captureScale(wanted: number): number {
   return SCALE_STEPS.find((s) => s >= wanted - 1e-6) ?? 1;
 }
 
+/**
+ * The CSS zoom that cancels the display scaling for a composition's page
+ * (1 on a plain display): inside, one CSS pixel is one device pixel.
+ */
+export function pageZoom(dpr: number = window.devicePixelRatio): number {
+  return dpr > 0 && Number.isFinite(dpr) && Math.abs(dpr - 1) > 1e-6 ? 1 / dpr : 1;
+}
+
+/**
+ * The iframe's CSS size (in its own zoomed pixels) for a composition `size` wide or high.
+ * Layout keeps 1/64 px, so `size` × zoom can land a hair under the whole device pixel and the
+ * page would get a viewport one pixel short (1079 at 175%): a margin under a tenth of a device
+ * pixel keeps it whole.
+ */
+const zoomedSize = (size: number, zoom: number): string => `${zoom === 1 ? size : size + 1 / (32 * zoom)}px`;
+
 interface HfWindow extends Window {
   __player?: { renderSeek?: (t: number) => void; seek?: (t: number) => void };
   __timelines?: Record<string, { seek: (t: number, suppress?: boolean) => unknown; totalTime?: (t: number, suppress?: boolean) => unknown }>;
@@ -98,6 +123,8 @@ interface Instance {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   iframe: HTMLIFrameElement;
+  /** Composition size and zoom the page is laid out with (`place`). */
+  box: string;
   ready: boolean;
   failed: boolean;
   /** Composition time of the frame in the canvas (null: nothing captured yet). */
@@ -234,11 +261,12 @@ export class LiveLayer {
     const k = captureScale(c.scale ?? 1);
     canvas.width = Math.max(1, Math.round(c.width * k));
     canvas.height = Math.max(1, Math.round(c.height * k));
-    Object.assign(canvas.style, { position: "absolute", left: "0", top: "0", width: `${c.width}px`, height: `${c.height}px` });
+    Object.assign(canvas.style, { position: "absolute", left: "0", top: "0" });
     if (this.form === "layoutsubtree") canvas.setAttribute("layoutsubtree", "");
     else canvas.setAttribute("content", "drawable");
     const iframe = document.createElement("iframe");
-    Object.assign(iframe.style, { width: `${c.width}px`, height: `${c.height}px`, border: "0", display: "block", colorScheme: "light" });
+    Object.assign(iframe.style, { border: "0", display: "block", colorScheme: "light" });
+    const box = this.place(canvas, iframe, c);
     if (this.form === "drawable") iframe.setAttribute("drawable", "");
     iframe.setAttribute("aria-hidden", "true");
     iframe.tabIndex = -1;
@@ -246,8 +274,7 @@ export class LiveLayer {
     iframe.src = withVars(c.url, vars);
     canvas.appendChild(iframe);
     this.box.appendChild(canvas);
-    const inst: Instance = { url: c.url, vars, canvas,
- ctx: canvas.getContext("2d")!, iframe, ready: false, failed: false, captured: null, pending: null, pendingAt: 0 };
+    const inst: Instance = { url: c.url, vars, canvas, ctx: canvas.getContext("2d")!, iframe, box, ready: false, failed: false, captured: null, pending: null, pendingAt: 0 };
     canvas.addEventListener("paint", () => this.onPaint(inst));
     void this.waitReady(inst);
     return inst;
@@ -281,17 +308,30 @@ export class LiveLayer {
     inst.ready = true;
   }
 
+  private boxKey(c: LiveClip): string {
+    return `${c.width}x${c.height}@${pageZoom()}`;
+  }
+
+  /**
+   * Sizes the capture canvas and its page: the composition's size in CSS pixels, the page
+   * zoomed so that it is laid out and painted at devicePixelRatio 1. Returns the key of what was set.
+   */
+  private place(canvas: HTMLCanvasElement, iframe: HTMLIFrameElement, c: LiveClip): string {
+    const zoom = pageZoom();
+    Object.assign(canvas.style, { width: `${c.width}px`, height: `${c.height}px` });
+    Object.assign(iframe.style, { width: zoomedSize(c.width, zoom), height: zoomedSize(c.height, zoom), zoom: zoom === 1 ? "" : String(zoom) });
+    return this.boxKey(c);
+  }
+
   /** Follows the preview quality: a new backing size, captured again at once. */
   private resize(inst: Instance, c: LiveClip): void {
     const k = captureScale(c.scale ?? 1);
     const w = Math.max(1, Math.round(c.width * k));
     const h = Math.max(1, Math.round(c.height * k));
-    // The composition's own size changed (its root's data-width/height): the page follows.
-    const cw = `${c.width}px`;
-    const ch = `${c.height}px`;
-    if (inst.iframe.style.width !== cw || inst.iframe.style.height !== ch) {
-      Object.assign(inst.canvas.style, { width: cw, height: ch });
-      Object.assign(inst.iframe.style, { width: cw, height: ch });
+    // The composition's own size changed (its root's data-width/height), or the display scaling
+    // did (another monitor, the app's zoom): the page follows.
+    if (inst.box !== this.boxKey(c)) {
+      inst.box = this.place(inst.canvas, inst.iframe, c);
       if (inst.captured !== null) inst.captured = -1;
     }
     if (inst.canvas.width === w && inst.canvas.height === h) return;

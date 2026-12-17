@@ -40,6 +40,7 @@ renderAt(0);
 - No `requestAnimationFrame`, `setTimeout`/`setInterval`, `Clock`, `performance.now()`, `Date.now()`, `Matter.Runner`, `world.fixedStep()`, `d3.timer` or `d3.transition` as the clock.
 - No `Math.random()`: seed a small PRNG (mulberry32) so every render is the same.
 - Put `data-duration` on the root element (there may be no GSAP timeline to give the length).
+- A `<canvas>` is drawn in composition pixels: its `width`/`height` attributes are its size on screen (no CSS size that differs from them, no `devicePixelRatio`, `renderer.setPixelRatio(1)`). The render has a pixel ratio of 1, and the editor's live preview draws a canvas whose inner size is not its CSS size at the wrong scale until its video is made.
 - Slow setup (a model, a simulation): do it once at load. If it is asynchronous, register a promise so the render waits: `window.__hf = window.__hf || {}; window.__hf.buildReady = window.__hf.buildReady || {}; window.__hf.buildReady.scene = loadSomething();`
 - Official reference for the protocol: `../hyperframes/references/runtimes.md` ("The seek protocol") and `../hyperframes/references/types/3d.md`.
 

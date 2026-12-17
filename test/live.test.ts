@@ -40,6 +40,8 @@ describe("live compositions: path safety and injection", () => {
     const out = injectLive(html, { runtimeUrl: "/hf/_lib/runtime.js", variables: { nome: "Ana </script>" } });
     expect(out.indexOf("muted=true")).toBeGreaterThan(out.indexOf("<head>"));
     expect(out.indexOf("muted=true")).toBeLessThan(out.indexOf("<title>"));
+    // A canvas keeps its place when the page is captured (see CANVAS_PLACE), under any rule of the page's own.
+    expect(out).toContain("<style data-chris-live>:where(canvas){backface-visibility:hidden}</style>");
     expect(out).toContain('window.__hfVariables={"nome":"Ana \\u003c/script>"}');
     expect(out).toMatch(/<script data-chris-live src="\/hf\/_lib\/runtime\.js"><\/script><\/body>/);
     // A composition that already carries the runtime does not get a second one.
@@ -164,6 +166,8 @@ describe("live animations in the preview", () => {
 <style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transparent}#box{position:absolute;left:100px;top:300px;width:300px;height:300px;background:#8040c0;border-radius:40px}</style></head>
 <body><div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1080" data-height="1920">
 <div id="box"></div>
+<canvas id="tela" width="200" height="200" style="position:absolute;left:700px;top:1300px"></canvas>
+<script>(function(){var x=document.getElementById("tela").getContext("2d");[["#ff0000",0,0],["#00aa00",100,0],["#0000ff",0,100],["#ffaa00",100,100]].forEach(function(q){x.fillStyle=q[0];x.fillRect(q[1],q[2],100,100)})})();</script>
 <script>window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.from("#box",{x:-400,rotation:-30,duration:1,ease:"none"});tl.set({},{},2);window.__timelines["main"]=tl;</script>
 </div></body></html>`,
     );
@@ -267,6 +271,44 @@ describe("live animations in the preview", () => {
     // Still captured at the composition's size (without it, display scaling draws it at 80%, up and left).
     expect(await p2.evaluate(() => (window as unknown as { sizedAfterFailure: number }).sizedAfterFailure)).toBeGreaterThan(0);
     await p2.close();
+  });
+
+  it("a canvas inside the animation shows in its place and size, whatever the display scaling", async () => {
+    // A display at 200% (a Retina Mac; Windows at 125% is the same case): Chromium 156 drew a
+    // canvas of the captured page at half size, up and left, and every version puts a canvas
+    // that is not at the page's corner in the wrong place.
+    const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, deviceScaleFactor: 2 });
+    const p2 = await ctx.newPage();
+    await p2.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+    await p2.goto(srv.url);
+    await p2.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+    expect(await p2.evaluate(() => devicePixelRatio)).toBe(2);
+    await p2.evaluate(() => window.chrisCut.seek(2.0));
+    await p2.evaluate(() => window.chrisCut.engine.ready());
+    expect(await p2.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
+    await expect.poll(async () => near(await previewPixel(p2, 250, 450), MAGENTA, 12), { timeout: 10_000 }).toBe(true);
+    // The canvas (200×200 at 700, 1300): its four quarters where the composition puts them.
+    for (const [x, y, color] of [
+      [750, 1350, [0xff, 0, 0]],
+      [850, 1350, [0, 0xaa, 0]],
+      [750, 1450, [0, 0, 0xff]],
+      [850, 1450, [0xff, 0xaa, 0]],
+    ] as [number, number, number[]][]) {
+      expect(near(await previewPixel(p2, x, y), color, 12), `canvas at ${x},${y}`).toBe(true);
+    }
+    // Nothing of it outside its box (drawn at another size or place, it would spill or fall short).
+    for (const [x, y] of [[690, 1350], [910, 1350], [800, 1290], [800, 1510], [350, 650], [100, 100]]) {
+      const px = await previewPixel(p2, x, y);
+      for (const color of [[0xff, 0, 0], [0, 0xaa, 0], [0, 0, 0xff], [0xff, 0xaa, 0]]) expect(near(px, color, 40), `no canvas at ${x},${y}`).toBe(false);
+    }
+    // The page is laid out as in the render: devicePixelRatio 1, the composition's size.
+    const inner = await p2.evaluate(() => {
+      const w = (document.querySelector(".live-capture iframe") as HTMLIFrameElement).contentWindow!;
+      return { dpr: w.devicePixelRatio, width: w.innerWidth, height: w.innerHeight };
+    });
+    expect(inner.dpr).toBeCloseTo(1, 4);
+    expect(inner).toMatchObject({ width: 1080, height: 1920 });
+    await ctx.close();
   });
 
   it("a browser without HTML-in-Canvas falls back to the rendered video, as before", async () => {

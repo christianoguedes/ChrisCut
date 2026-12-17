@@ -6,12 +6,17 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
+import { saveProject } from "../src/core/project-io.js";
 import { t } from "../src/i18n/index.js";
 import { APP_RELEASES_URL } from "../src/schema/doc-version.js";
+import { near } from "./helpers.js";
+
+const require = createRequire(import.meta.url);
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const MAIN = path.join(ROOT, "dist", "electron", "main.js");
@@ -180,5 +185,92 @@ describe.skipIf(!canRun)("desktop app", () => {
     await w.click("#recent li .forget");
     await w.waitForFunction(() => document.querySelector("#recent li .name")?.textContent === "Exemplo");
     expect(existsSync(made)).toBe(true);
+  });
+  it("on a scaled display (200%), an animation drawn in a canvas fills the preview before its video is made", async () => {
+    if (!existsSync(MAIN)) throw new Error("run `npm run build` first");
+    const dir = path.join(ROOT, "test", ".tmp", "desktop-scale");
+    await rm(dir, { recursive: true, force: true });
+    const anim = path.join(dir, "proj", "animacoes", "cena");
+    await mkdir(anim, { recursive: true });
+    await mkdir(path.join(dir, "settings"), { recursive: true });
+    await writeFile(path.join(dir, "settings", "settings.json"), JSON.stringify({ onboarded: true }));
+    await copyFile(require.resolve("gsap/dist/gsap.min.js"), path.join(anim, "gsap.min.js"));
+    // A 3D scene's shape: one WebGL canvas the size of the composition (its four quarters in four
+    // colours), and a small 2D canvas away from the page's corner.
+    await writeFile(
+      path.join(anim, "index.html"),
+      `<!doctype html><html><head><meta charset="UTF-8"/><script src="gsap.min.js"></script>
+<style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:#000}canvas{display:block}#mark{position:absolute;left:440px;top:860px}</style></head>
+<body><div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1080" data-height="1920">
+<canvas id="gl" width="1080" height="1920"></canvas>
+<canvas id="mark" width="200" height="200"></canvas>
+<script>(function(){var g=document.getElementById("gl").getContext("webgl2",{preserveDrawingBuffer:true,alpha:false});g.enable(g.SCISSOR_TEST);
+[[0,960,1,0,0],[540,960,0,0.667,0],[0,0,0,0,1],[540,0,1,0.667,0]].forEach(function(q){g.scissor(q[0],q[1],540,960);g.clearColor(q[2],q[3],q[4],1);g.clear(g.COLOR_BUFFER_BIT)});
+var x=document.getElementById("mark").getContext("2d");x.fillStyle="#ffffff";x.fillRect(0,0,200,200)})();</script>
+<script>window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.set({},{},2);window.__timelines["main"]=tl;</script>
+</div></body></html>`,
+    );
+    const file = path.join(dir, "proj", "Cena.chris");
+    await saveProject(file, {
+      format: { aspect: "9:16", width: 1080, height: 1920 },
+      assets: [{ id: "cena", type: "hyperframes", path: path.join("animacoes", "cena", "index.html") }],
+      tracks: [{ id: "v1" }],
+      clips: [{ id: "A", asset: "cena", track: "v1", start: 0 }],
+      duration: 2,
+    });
+    const env = { ...process.env, CHRISCUT_SETTINGS: path.join(dir, "settings", "settings.json"), CHRISCUT_RECURSOS: path.join(dir, "rec"), CHRISCUT_AGENTS_SYSTEM: "0" };
+    // A Retina Mac's scaling, then Windows at 125% and at 175% (where the page's size in device
+    // pixels is not a whole number of layout units).
+    for (const scale of [2, 1.25, 1.75]) {
+      app = await electron.launch({ args: [ROOT, "--no-sandbox", `--force-device-scale-factor=${scale}`, file], env });
+      const w = await app.firstWindow();
+      await w.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 30000 });
+      expect(await w.evaluate(() => devicePixelRatio)).toBe(scale);
+      // Live even if its video gets ready meanwhile: this is the picture shown before the render.
+      await w.evaluate(() => (window.chrisCut.engine.preferLive = true));
+      await w.evaluate(() => window.chrisCut.seek(1.0));
+      await w.evaluate(() => window.chrisCut.engine.ready());
+      expect(await w.evaluate(() => window.chrisCut.engine.liveClips)).toEqual(["A"]);
+      const pixel = (x: number, y: number) =>
+        w.evaluate(
+          ([x, y]) => {
+            const c = document.getElementById("preview") as HTMLCanvasElement;
+            const k = c.width / 1080;
+            const cv = document.createElement("canvas");
+            cv.width = c.width;
+            cv.height = c.height;
+            const ctx = cv.getContext("2d")!;
+            ctx.drawImage(c, 0, 0);
+            return [...ctx.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data].slice(0, 3);
+          },
+          [x, y],
+        );
+      // The scene fills the frame: each quarter in its place, to the corners (it was drawn at half
+      // size, up and left, the rest of the frame empty).
+      const quarters: [number, number, number[]][] = [
+        [270, 480, [0xff, 0, 0]],
+        [810, 480, [0, 0xaa, 0]],
+        [270, 1440, [0, 0, 0xff]],
+        [810, 1440, [0xff, 0xaa, 0]],
+        [20, 20, [0xff, 0, 0]],
+        [1060, 20, [0, 0xaa, 0]],
+        [20, 1900, [0, 0, 0xff]],
+        [1060, 1900, [0xff, 0xaa, 0]],
+      ];
+      await expect.poll(async () => near(await pixel(810, 1440), [0xff, 0xaa, 0], 12), { timeout: 15_000 }).toBe(true);
+      for (const [x, y, color] of quarters) expect(near(await pixel(x, y), color, 12), `${scale}×: scene at ${x},${y}`).toBe(true);
+      // The small canvas in the middle (200×200 at 440, 860), not at the page's corner.
+      for (const [x, y] of [[460, 880], [620, 880], [460, 1040], [620, 1040]]) expect(near(await pixel(x, y), [0xff, 0xff, 0xff], 12), `${scale}×: mark at ${x},${y}`).toBe(true);
+      for (const [x, y] of [[420, 960], [660, 960], [540, 840], [540, 1080], [100, 100]]) expect(near(await pixel(x, y), [0xff, 0xff, 0xff], 40), `${scale}×: no mark at ${x},${y}`).toBe(false);
+      // The page is laid out as in the render: devicePixelRatio 1, the composition's size.
+      const inner = await w.evaluate(() => {
+        const f = (document.querySelector(".live-capture iframe") as HTMLIFrameElement).contentWindow!;
+        return { dpr: f.devicePixelRatio, width: f.innerWidth, height: f.innerHeight };
+      });
+      expect(inner.dpr, `${scale}×`).toBeCloseTo(1, 4);
+      expect(inner, `${scale}×`).toMatchObject({ width: 1080, height: 1920 });
+      await app.close();
+      app = undefined;
+    }
   });
 });
