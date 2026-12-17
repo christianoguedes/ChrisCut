@@ -712,9 +712,9 @@ describe("with the model", () => {
     const card = page.locator("dialog.settings .rfm-panel");
     const line = card.locator(".ftm-row");
     await line.waitFor();
-    // Under the auto reframe model, in the same card.
+    // Under the auto reframe and face models, in the same card.
     expect(await card.locator(".set-label").textContent()).toBe(t("reframe.localModels"));
-    expect(await card.locator(".set-row").count()).toBe(3);
+    expect(await card.locator(".set-row").count()).toBe(4);
     expect((await line.locator("span").first().textContent())?.trim()).toBe(t("footage.title"));
     const status = await call<FootageModelStatus>(r, "GET", "/api/settings/footage-model");
     expect(status.state).toBe("ready");

@@ -443,6 +443,8 @@ export class Reframes {
     this.checkProject();
     const had = this.cancelJob(clipId) || this.errors.delete(clipId);
     this.host.changed();
+    // The clip goes back to what its cache says (a track may have been written or removed meanwhile).
+    void this.sync().then(() => this.host.changed(), () => undefined);
     return had;
   }
 }

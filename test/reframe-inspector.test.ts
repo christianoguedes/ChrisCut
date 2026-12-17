@@ -311,9 +311,10 @@ describe("the inspector's auto reframe section", () => {
     slow = true;
     expect(await post({ target: { t: 1, box: PERSON_B.slice(0, 4) }, smoothness: 0.5, framing: "tight" })).toBe(202);
     await page.locator('.insp .rf-sec[data-reframe="working"]').waitFor({ timeout: 10_000 });
+    // Back before the stop: the states read after it see the cached track again.
+    await restore();
     await sec().locator('[data-act="reframe-cancel"]').click();
     slow = false;
-    await restore();
     await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 20_000 });
     expect((await clipC()).reframe?.framing).toBe("wide");
   });
