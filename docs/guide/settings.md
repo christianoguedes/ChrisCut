@@ -12,7 +12,7 @@ The ⚙ button at the top (or **File → Settings** in the app) keeps preference
 - **Remotion animations:** install or remove Remotion, after declaring the license.
 - **Transcription:** the ElevenLabs key list, in order (add, remove, reorder, test); the **local Whisper model** (download about 550 MB with progress, pause and resume, remove; with it, transcription works offline); and the **default engine** (ElevenLabs or Local). The same ElevenLabs keys pay for the assistant's narration (text to speech) and for the online "Improve voice".
 - **Google Drive:** the OAuth client, the picker key, connect and disconnect (see [Google Drive](export-and-drive.md#google-drive)).
-- **Memories:** the permanent one and the project's, to read, edit or clear.
+- **Memories:** the permanent one and the project's, to read, edit or clear. **Learn by itself**: after a conversation, the assistant takes one more short look for preferences worth saving (on by default; it is one extra request to the AI provider).
 - **Default model** and **default effort** of the chat.
 - **Resources folder** (transitions, logos, intros/outros, music).
 - **Files dragged in** (General, in the app): *Use where they are* (default: nothing is copied, so a large file is ready at once; it must stay on that computer or drive) or *Copy into the project* (slower and takes the same disk space again, but the project folder holds everything). The **＋** button always uses files where they are.

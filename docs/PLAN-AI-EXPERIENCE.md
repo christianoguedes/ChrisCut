@@ -1,6 +1,18 @@
 # Plan: a better assistant (skills by flow, creativity, dynamic options, a memory that learns)
 
-Status: **skills written, code not started.** This document is the work plan for the agent that will write the code. Read all of it before the first change, then do the phases in order: each one ends with the repository green (`npm run typecheck`, `npm test`).
+Status: **done.** Every phase (0.4 to 7) is in the code; what follows is kept as the record of the decisions and of how each part was meant. `docs/ARCHITECTURE.md` ("The assistant: skills, memory, learning") describes what was built.
+
+What differs from the text below, and why:
+
+- **1.2, the prompt's length.** The acceptance "the system prompt with the base skill is shorter than before" cannot hold: the base skill alone is about 14,800 characters. Measured on the sample project: 78,454 characters before, 86,317 after with the base skill, about 71,500 without it. `test/chat-flow.test.ts` asserts the part that can hold: the prompt without the base skill is at least 3,000 characters shorter than it was.
+- **1.3, the 60,000-character budget.** A skill block that does not fit is left out and named in a "Read these too with read_skill: …" line, and the blocks after it that do fit still go (the text says "drop from the end"). With the Auto edit card this is what happens to `chriscut-subtitles` when the auto edit and footage skills (and audio) are already in the message.
+- **2.3, `optionsFromLast`.** It takes the custom options that exist and show in the project (`custom: AutoEditCustom[]`), not their ids (`customIds`): the options it returns need their label and meaning. The card's marks are written to `learning.json` 300 ms after the last click (and on the way out of the page), not on every click.
+- **3, two fixes to the skills** (a sentence wrong against the code, said in the commit title): two facts that were only in the system prompt moved to `chriscut-subtitles`.
+- **5.5, the cap of 24 custom options.** The tool answers the assistant in English with the way out; the card's "＋" answers in the person's language (`autoEdit.chipsFull`, HTTP 409).
+- **7, the guide.** No screenshots: the guide's pages have none of the Auto edit card or of the memories and the repository has no tooling to make them.
+- **Terms.** `assets/terms/terms.txt` has the sentence about the automatic request after a conversation; the public site (`chriscut-site`: `terms.html`, `privacy.html`) needs the same one.
+
+The original instruction to the agent that wrote the code: read all of it before the first change, then do the phases in order: each one ends with the repository green (`npm run typecheck`, `npm test`).
 
 Decisions already taken with the user (do not reopen them):
 
