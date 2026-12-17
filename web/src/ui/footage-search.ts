@@ -8,9 +8,10 @@
  *    time when that part is not in the edit), the file's name, an icon for how
  *    it was found (picture, speech, visual log) and the matched text; a weak
  *    hit is dimmed and says so in its tooltip;
- *  - Enter or a click moves the playhead there and selects the clip (the first
- *    place when the clip is used more than once: the other places are small
- *    chips on the hit); ↑/↓ walk the list, Esc closes;
+ *  - Enter or a click moves the playhead there, selects the clip and puts the
+ *    search away (the first place when the clip is used more than once: the
+ *    other places are small chips on the hit); ↑/↓ walk the list, Esc closes;
+ *    opened again, the field shows the same list, the hit gone to marked;
  *  - a hit that is not in the edit opens the media window at that moment
  *    (media-window.ts);
  *  - one quiet line under the list says how much was looked at;
@@ -266,7 +267,7 @@ export class FootageSearch {
     this.input.addEventListener("focus", () => this.showDrop());
     this.input.addEventListener("keydown", (e) => this.onKey(e));
     // The keys stay in the field after a press on one of the buttons around it (some of them go away when pressed).
-    for (const el of [this.box, this.drop]) el.addEventListener("click", () => this.input.focus());
+    for (const el of [this.box, this.drop]) el.addEventListener("click", () => void (this.box.hidden || this.input.focus()));
     // A press elsewhere puts the list away (an empty field goes back to its button).
     document.addEventListener(
       "pointerdown",
@@ -533,6 +534,7 @@ export class FootageSearch {
   private go(row: Row): void {
     if (row.place) return this.goTo(row, row.place);
     this.setActive(this.rows.indexOf(row));
+    this.close();
     // Not in the edit: the file opens at that moment, with the hit's range ready to add.
     this.env.openMedia(row.hit.asset, { time: row.hit.peak, range: [row.hit.start, row.hit.end], query: this.answered });
   }
@@ -542,6 +544,7 @@ export class FootageSearch {
     for (const r of this.rows) r.el.classList.toggle("went", r === row);
     this.env.seek(place.time);
     if (this.env.store.project.clips.some((c) => c.id === place.clip)) this.env.store.select({ kind: "clip", id: place.clip });
-    this.input.focus();
+    // The person is where they wanted to be: the search gets out of the way, and the keys go back to the timeline.
+    this.close();
   }
 }

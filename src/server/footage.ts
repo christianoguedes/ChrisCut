@@ -32,16 +32,19 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
-  fileTimeToTimeline,
+  hitPlaces,
   mergeHits,
   searchIndexes,
   searchText,
   unit,
   usedRanges,
   vectorAt,
+  visualSupport,
   type FootageIndex,
   type FootageIndexHeader,
   type SearchFile,
+  type Seen,
+  type TextHit,
   type TextSource,
   type TimeRange,
   type VisualHit,
@@ -76,7 +79,7 @@ export const FOOTAGE_TEXT_IDLE_MS = 5 * 60_000;
  * "More like this" compares pictures with pictures, whose scores sit much
  * higher and closer together than a text's: on the one video measured, moments
  * with a true match elsewhere had a lift of 0.09 to 0.42 and moments without
- * one about 0.07. A rule of thumb, like WEAK_LIFT.
+ * one about 0.07. A rule of thumb (a text query's hits go by WEAK_SIMILARITY).
  */
 export const LIKE_WEAK_LIFT = 0.08;
 /** Seconds around the moment itself that "more like this" leaves out. */
@@ -561,6 +564,7 @@ export class Footage {
     }
     let visual: VisualHit[] = [];
     let vector: Float32Array | null = null;
+    let picture: ((hit: TextHit) => Seen | null) | undefined;
     const embedder = this.embedder();
     if (like && !q) {
       const f = this.files.get(like.asset);
@@ -583,8 +587,10 @@ export class Footage {
         const fp = this.files.get(f.asset)!.fingerprint;
         return seen.has(fp) ? false : (seen.add(fp), true);
       });
-      const found = searchIndexes(unique, vector, { limit, ...(like && !q ? { weakLift: LIKE_WEAK_LIFT } : {}) });
+      const found = searchIndexes(unique, vector, { limit, ...(like && !q ? { weakLift: LIKE_WEAK_LIFT, weakSimilarity: 0 } : {}) });
       visual = found.hits;
+      // A described scene that matches the words is shown at its frame that looks most like them.
+      if (q) picture = visualSupport(files, vector, found);
       looked.seconds = indexed;
     }
 
@@ -597,15 +603,17 @@ export class Footage {
         if (words?.length || log?.scenes.length) sources.push({ asset: s.asset, ...(words?.length ? { words } : {}), ...(log?.scenes.length ? { scenes: log.scenes } : {}), ranges: s.ranges });
       }
     }
-    const text = q ? searchText(sources, q, { limit }) : [];
+    // Every text hit, so that the pictures order them before the list is cut.
+    const text = q ? searchText(sources, q, { limit: Infinity }) : [];
 
-    const hits: FootageSearchHit[] = mergeHits(visual, text, limit).map((h) => {
-      const places = fileTimeToTimeline(project, h.asset, h.peak, media);
+    const hits: FootageSearchHit[] = mergeHits(visual, text, limit, picture).map((h) => {
+      // Its best moment was cut out but another part of it plays: that part is where it is in the edit.
+      const { peak, places } = hitPlaces(project, h.asset, h, media);
       return {
         asset: h.asset,
         start: r3(h.start),
         end: r3(h.end),
-        peak: r3(h.peak),
+        peak: r3(peak),
         score: h.score,
         ...(h.weak ? { weak: true } : {}),
         source: h.source,
@@ -738,7 +746,7 @@ export function footageChatExtension(footage: Footage, project: () => Project): 
     tools: {
       search_footage: {
         description:
-          "Finds moments in the project's media by a description of what is SEEN (semantic search over the footage index: one picture per second) and by what is SAID (the transcripts' words; also the visual logs' descriptions when there are any). query: a short descriptive phrase of what the picture shows (\"two people sitting on rocks by the sea\", \"aerial view of a street\"), in any language, or words that were spoken. scope: \"library\" (default, every file of the project) or \"timeline\" (only the parts the clips play). assets: only these asset ids. Returns hits best first: asset, file, at (the best moment, seconds IN THE FILE), range [start, end] in the file, by (\"visual\", \"speech\" or \"log\"), score (0..1, relative to the best hit of this search), weak (close to the footage's typical score: it may not be there at all, check before relying on it), text (the words or the description) and timeline (where that moment is in the edit: clip id and timeline seconds; empty when that part of the file is not on the timeline). `searched` says how much footage was looked at; `note` says when the index or the model is missing.",
+          "Finds moments in the project's media by a description of what is SEEN (semantic search over the footage index: one picture per second) and by what is SAID (the transcripts' words; also the visual logs' descriptions when there are any). query: a short descriptive phrase of what the picture shows (\"two people sitting on rocks by the sea\", \"aerial view of a street\"), in any language, or words that were spoken. scope: \"library\" (default, every file of the project) or \"timeline\" (only the parts the clips play). assets: only these asset ids. Returns hits best first: asset, file, at (the best moment, seconds IN THE FILE; for a \"log\" hit, the frame of the described scene that looks most like the query), range [start, end] in the file, by (\"visual\", \"speech\" or \"log\"), score (0..1, relative to the best hit of this search), weak (it scores low against the query: it may not be there at all, check before relying on it), text (the words or the description) and timeline (where that moment is in the edit: clip id and timeline seconds; empty when that part of the file is not on the timeline). `searched` says how much footage was looked at; `note` says when the index or the model is missing.",
         shape: { query: z.string().min(1), scope, assets: z.array(z.string()).optional(), limit: z.number().int().min(1).max(LIMIT_MAX).optional() },
         run: async (i) => {
           try {

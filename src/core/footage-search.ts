@@ -20,13 +20,26 @@
  * The search (`searchIndexes`): the cosine of every sample against the query
  * vector (a text's or a frame's), the best ones as peaks at least
  * `minSpacing` apart, each grown into a range over the neighbours that score
- * nearly as well. There is no fixed "not found" score (measured: things that
- * are not in the video score 0.01–0.07, true hits 0.07–0.20), so every query
- * answers and a hit says how sure it is in relative terms: `score` is its
- * lift over the footage's typical score (the median of everything searched)
- * as a fraction of the best hit's, and `weak` marks a hit that is close to
- * that median (lift under `WEAK_LIFT`: on the test video 7 of 8 absent
- * queries and none of the 16 found ones).
+ * nearly as well. Every query answers, and a hit says how sure it is: `score`
+ * is its lift over the footage's typical score (the median of everything
+ * searched) as a fraction of the best hit's, and `weak` marks a hit that may
+ * not be there at all.
+ *
+ * `weak` for a text query is the cosine itself, under `WEAK_SIMILARITY`.
+ * Measured with the real model on two videos (a home decoration short and a
+ * city walk; 51 queries of things in them and 44 of things that are not,
+ * Portuguese and English; 705 hits, each checked by eye): the cosine tells a
+ * right hit from a wrong one better than the lift does (area under the curve
+ * 0.978 and 0.966, against 0.920 and 0.917), and under 0.075 are 4 of the 110
+ * right hits and 510 of the 595 wrong ones. The lift under 0.06, the rule
+ * before, called half of the right hits weak (57 of 110). "More like this"
+ * compares pictures with pictures, whose cosines sit much higher: there the
+ * lift is what tells (`weakLift`).
+ *
+ * One list (`mergeHits`): a scene whose description has the query's words is
+ * shown at the frame of it that looks most like the query (`visualSupport`),
+ * and scenes that match the words equally are ordered by that picture, not by
+ * their place in the file.
  */
 import { clipSpeed, speedApplies, type Project } from "../schema/project.js";
 import { lengthOf, type Sources } from "./edit.js";
@@ -34,8 +47,8 @@ import { lengthOf, type Sources } from "./edit.js";
 export const FOOTAGE_INDEX_VERSION = 1;
 /** Seconds between two samples. */
 export const FOOTAGE_INTERVAL = 1;
-/** A hit whose cosine is less than this above the median of what was searched is flagged `weak`. */
-export const WEAK_LIFT = 0.06;
+/** A text query's hit whose cosine is under this is flagged `weak` (see the top of this file). */
+export const WEAK_SIMILARITY = 0.075;
 
 export interface FootageIndex {
   /** The model and the way frames are read: an index made with another one is made again. */
@@ -257,7 +270,9 @@ export interface SearchOptions {
   rangeKeep?: number;
   /** Most seconds a range reaches on each side of its peak (default 15). */
   maxRange?: number;
-  /** Lift under which a hit is `weak` (default WEAK_LIFT). */
+  /** Cosine under which a hit is `weak` (default WEAK_SIMILARITY; 0: not looked at). */
+  weakSimilarity?: number;
+  /** Lift over the typical score under which a hit is `weak` (default: not looked at). */
   weakLift?: number;
 }
 
@@ -272,7 +287,7 @@ export interface VisualHit {
   similarity: number;
   /** 0..1: the peak's lift over the footage's typical score, as a fraction of the best hit's. */
   score: number;
-  /** Close to the typical score: maybe not there at all. */
+  /** Scores low against the query: maybe not there at all. */
   weak?: boolean;
 }
 
@@ -327,7 +342,8 @@ export function searchIndexes(files: SearchFile[], query: ArrayLike<number>, opt
   const minSpacing = opts.minSpacing ?? 3;
   const rangeKeep = opts.rangeKeep ?? 0.7;
   const maxRange = opts.maxRange ?? 15;
-  const weakLift = opts.weakLift ?? WEAK_LIFT;
+  const weakSimilarity = opts.weakSimilarity ?? WEAK_SIMILARITY;
+  const weakLift = opts.weakLift ?? -Infinity;
   const q = unit(query);
   const scored = files.map((f) => ({ f, scores: scoreIndex(f, q), taken: new Uint8Array(f.index.times.length) }));
   // Every sample searched, pooled: the typical score, and the candidates best first.
@@ -373,7 +389,7 @@ export function searchIndexes(files: SearchFile[], query: ArrayLike<number>, opt
       peak: r3(peak),
       similarity: r4(c.s),
       score: r3(bestLift > 0 ? Math.max(0, Math.min(1, lift / bestLift)) : 1),
-      ...(lift < weakLift ? { weak: true } : {}),
+      ...(c.s < weakSimilarity || lift < weakLift ? { weak: true } : {}),
     });
   }
   return { hits, baseline: r4(baseline), samples: all.length, seconds: r3(seconds) };
@@ -382,6 +398,45 @@ export function searchIndexes(files: SearchFile[], query: ArrayLike<number>, opt
 /** The best moments of one file. */
 export function searchIndex(index: FootageIndex, query: ArrayLike<number>, opts: SearchOptions & { ranges?: TimeRange[]; skip?: TimeRange[] } = {}): VisualSearch {
   return searchIndexes([{ asset: "", index, ranges: opts.ranges, skip: opts.skip }], query, opts);
+}
+
+/** The picture that stands for a part of a file: its best sample against the query. */
+export interface Seen {
+  /** File seconds of the sample. */
+  peak: number;
+  /** Its cosine against the query. */
+  similarity: number;
+  /** 0..1, as a visual hit's `score`: its lift as a fraction of the search's best hit's. */
+  score: number;
+}
+
+/**
+ * For a search already made (`found`, over these `files` with this `query`):
+ * the sample that looks most like the query inside a part of a file, or null
+ * when the index has no sample there (the file is not indexed, or that part is
+ * outside its `ranges`). What a text hit uses to show the right frame of its
+ * scene and to be ordered among equals.
+ */
+export function visualSupport(files: SearchFile[], query: ArrayLike<number>, found: Pick<VisualSearch, "hits" | "baseline">): (part: { asset: string; start: number; end: number }) => Seen | null {
+  const q = unit(query);
+  const scores = new Map<string, Float32Array | null>();
+  const bestLift = found.hits.length ? found.hits[0].similarity - found.baseline : 0;
+  return (part) => {
+    const file = files.find((f) => f.asset === part.asset);
+    if (!file) return null;
+    if (!scores.has(part.asset)) scores.set(part.asset, file.index.dim === q.length ? scoreIndex(file, q) : null);
+    const s = scores.get(part.asset);
+    if (!s) return null;
+    const { times } = file.index;
+    let best = -1;
+    for (let i = 0; i < times.length; i++) {
+      // A sample at the very end of a scene is the next scene's first frame.
+      if (Number.isNaN(s[i]) || times[i] < part.start || (times[i] >= part.end && part.end > part.start) || times[i] > part.end) continue;
+      if (best < 0 || s[i] > s[best]) best = i;
+    }
+    if (best < 0) return null;
+    return { peak: r3(times[best]), similarity: r4(s[best]), score: r3(bestLift > 0 ? Math.max(0, Math.min(1, (s[best] - found.baseline) / bestLift)) : 0) };
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -468,6 +523,36 @@ export function usedRanges(project: Project, assetId: string, sources: Sources =
   return out;
 }
 
+/**
+ * Where a hit shows on the timeline. At its best moment when a clip plays
+ * it; else, when that moment was cut out but a clip plays another part of the
+ * hit's range (a scene whose first seconds were trimmed, a sample half a
+ * second before a clip's start), at the played moment nearest to it, which
+ * then is the hit's `peak`. No place: nothing of the hit is in the edit.
+ */
+export function hitPlaces(project: Project, assetId: string, hit: { start: number; end: number; peak: number }, sources: Sources = {}): { peak: number; places: TimelinePlace[] } {
+  const direct = fileTimeToTimeline(project, assetId, hit.peak, sources);
+  if (direct.length) return { peak: hit.peak, places: direct };
+  let near: { t: number; clip: string; time: number }[] = [];
+  for (const c of project.clips) {
+    if (c.asset !== assetId) continue;
+    const s = clipSource(project, c.id, sources);
+    if (!s) continue;
+    const lo = Math.max(s.from, hit.start);
+    const hi = Math.min(s.to, hit.end);
+    if (hi - lo <= 1e-6) continue;
+    // The last instant belongs to the clip that follows: stay just before it.
+    const t = hit.peak < lo ? lo : Math.max(lo, hi - 1e-3);
+    const d = Math.abs(t - hit.peak);
+    const best = near.length ? Math.abs(near[0].t - hit.peak) : Infinity;
+    if (d > best + 1e-3) continue;
+    if (d < best - 1e-3) near = [];
+    near.push({ t, clip: c.id, time: r6(c.start + (t - s.from) / s.speed) });
+  }
+  if (!near.length) return { peak: hit.peak, places: [] };
+  return { peak: r3(near[0].t), places: near.map((n) => ({ clip: n.clip, time: n.time })).sort((a, b) => a.time - b.time) };
+}
+
 // ---------------------------------------------------------------------------
 // Text search (always there: transcripts and visual logs)
 
@@ -486,7 +571,7 @@ export interface TextHit {
   asset: string;
   start: number;
   end: number;
-  /** Where to jump: the first matching word, or the scene's start. */
+  /** Where to jump: the first matching word, or the middle of the scene (of the part of it that is searched). */
   peak: number;
   /** 1: every word of the query, in a row. Less: some of them, or not in a row. */
   score: number;
@@ -559,9 +644,9 @@ function findPhrase(tokens: string[], phrase: string, tight: boolean): [number, 
 function speechHits(src: TextSource, q: string[], phrase: string): TextHit[] {
   const words = (src.words ?? []).filter((w) => foldText(w.text));
   if (!words.length) return [];
-  const pad = FOOTAGE_INTERVAL / 2;
   const folded = words.map((w) => foldText(w.text));
-  const allowed = (i: number) => !src.ranges || inAny(words[i].start, src.ranges, pad);
+  // A word is in a searched part when some of it is (a word that only ends there is heard there).
+  const allowed = (i: number) => !src.ranges || src.ranges.some(([a, b]) => (words[i].start < b && words[i].end > a) || (words[i].start >= a && words[i].start <= b));
   const hits: (TextHit & { from: number; to: number })[] = [];
   const add = (from: number, to: number, score: number) => {
     const a = Math.max(0, from - SPEECH_CONTEXT);
@@ -602,11 +687,32 @@ function speechHits(src: TextSource, q: string[], phrase: string): TextHit[] {
   return hits.map(({ from: _from, to: _to, ...h }) => h);
 }
 
+/**
+ * The moment that stands for a scene: its middle, which is where the frames
+ * its description was written from come from (its first instant may still
+ * show the shot before). With `ranges`, the middle of the searched part that
+ * holds it, else of the longest one; null when none of the scene is searched.
+ */
+function sceneMoment(scene: { start: number; end: number }, ranges: TimeRange[] | undefined): number | null {
+  const mid = (scene.start + scene.end) / 2;
+  if (!ranges) return mid;
+  let best: TimeRange | null = null;
+  for (const [a, b] of ranges) {
+    const lo = Math.max(a, scene.start);
+    const hi = Math.min(b, scene.end);
+    // A photo's scene and its range have no length.
+    if (hi < lo || (hi === lo && scene.end > scene.start)) continue;
+    if (mid >= lo && mid <= hi) return mid;
+    if (!best || hi - lo > best[1] - best[0]) best = [lo, hi];
+  }
+  return best && (best[0] + best[1]) / 2;
+}
+
 function logHits(src: TextSource, q: string[], phrase: string): TextHit[] {
-  const pad = FOOTAGE_INTERVAL / 2;
   const hits: TextHit[] = [];
   for (const scene of src.scenes ?? []) {
-    if (src.ranges && !src.ranges.some(([a, b]) => scene.start <= b + pad && scene.end >= a - pad)) continue;
+    const peak = sceneMoment(scene, src.ranges);
+    if (peak === null) continue;
     const text = foldText(scene.caption);
     if (!text) continue;
     const parts = text.split(" ");
@@ -614,7 +720,7 @@ function logHits(src: TextSource, q: string[], phrase: string): TextHit[] {
     const n = q.filter((x) => parts.some((p) => wordMatches(p, x))).length;
     const score = whole ? 1 : (n / q.length) * 0.9;
     if (!whole && n / q.length < MIN_FRACTION) continue;
-    hits.push({ asset: src.asset, start: r3(scene.start), end: r3(Math.max(scene.end, scene.start)), peak: r3(scene.start), score: r3(score), source: "log", text: scene.caption.trim() });
+    hits.push({ asset: src.asset, start: r3(scene.start), end: r3(Math.max(scene.end, scene.start)), peak: r3(peak), score: r3(score), source: "log", text: scene.caption.trim() });
   }
   return hits;
 }
@@ -646,20 +752,47 @@ export interface FootageHit {
   source: "visual" | "speech" | "log";
   /** Speech: the words around the match. Log: the scene's description. */
   text?: string;
-  /** Visual: cosine against the query. */
+  /** Visual, and a described scene shown at its best frame: that frame's cosine against the query. */
   similarity?: number;
   /** Where the peak shows on the timeline (absent: not in the edit). */
   timeline?: TimelinePlace[];
 }
 
+/** How much of a rank the picture of a described scene is worth: enough to order equal text matches, never to pass a better one. */
+const SEEN_BONUS = 0.1;
+
 /**
  * Visual and text hits in one list, best first. Text matches are exact and
  * visual ones relative, so on the same score the text one comes first; a weak
  * visual hit goes under every sure one.
+ *
+ * With `seen` (`visualSupport`), a scene whose description matched is shown at
+ * the frame of it that looks most like the query, scenes that match the words
+ * equally are ordered by that frame's score (without it: in file order), and a
+ * visual hit inside such a scene is that scene, so it is not listed twice.
  */
-export function mergeHits(visual: VisualHit[], text: TextHit[], limit = 8): FootageHit[] {
-  const rank = (h: FootageHit) => (h.source === "visual" ? (h.weak ? h.score * 0.4 : h.score) : h.score);
-  const all: FootageHit[] = [...text.map((h) => ({ ...h })), ...visual.map((h) => ({ ...h, source: "visual" as const }))];
+export function mergeHits(visual: VisualHit[], text: TextHit[], limit = 8, seen?: (hit: TextHit) => Seen | null): FootageHit[] {
+  const visualRank = (h: { score: number; weak?: boolean }) => (h.weak ? h.score * 0.4 : h.score);
+  /** A described scene shown at its best frame → what that picture adds to its rank. */
+  const bonus = new Map<FootageHit, number>();
+  const texts: FootageHit[] = text.map((h) => {
+    const s = h.source === "log" && seen ? seen(h) : null;
+    if (!s) return { ...h };
+    const out: FootageHit = { ...h, peak: s.peak, similarity: s.similarity };
+    bonus.set(out, SEEN_BONUS * s.score);
+    return out;
+  });
+  // A picture hit inside such a scene is listed as the scene, which then ranks at least as it would have
+  // (a description with only some of the query's words must not bury the moment the pictures found).
+  const floor = new Map<FootageHit, number>();
+  const alone = visual.filter((v) => {
+    const scene = texts.find((h) => bonus.has(h) && h.asset === v.asset && v.peak >= h.start && (v.peak < h.end || h.end === h.start));
+    if (!scene) return true;
+    floor.set(scene, Math.max(floor.get(scene) ?? 0, visualRank(v)));
+    return false;
+  });
+  const rank = (h: FootageHit) => (h.source === "visual" ? visualRank(h) : Math.max(h.score + (bonus.get(h) ?? 0), floor.get(h) ?? 0));
+  const all: FootageHit[] = [...texts, ...alone.map((h) => ({ ...h, source: "visual" as const }))];
   return all
     .map((h, i) => ({ h, i }))
     .sort((a, b) => rank(b.h) - rank(a.h) || a.i - b.i)
