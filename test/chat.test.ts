@@ -9,7 +9,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
-import { applyPatch, CHAT_MODELS, matchModels, needsApproval, sequenceLines } from "../src/server/chat.js";
+import { applyPatch, CHAT_MODELS, deletedPaths, matchModels, needsApproval, sequenceLines } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ChatItem, ChatSessionInfo, ChatState, MemoryView } from "../src/server/types.js";
 import { fakeAgent } from "./fake-agent.js";
@@ -93,6 +93,34 @@ describe("needsApproval", () => {
     expect(needsApproval("Bash", { command: "rm -rf animacoes" }, allowed)).toMatch(/deletes files/);
     expect(needsApproval("PowerShell", { command: "Remove-Item x.mp4" }, allowed)).toMatch(/deletes files/);
     expect(needsApproval("Bash", { command: "cp a b" }, allowed, path.resolve("/outro/b"))).toMatch(/outside the project folder/);
+  });
+
+  it("deleting inside an animation's folder (kept before the turn) is not asked; the folder itself, around it or what cannot be read is", () => {
+    const proj = path.resolve("/proj");
+    const safe = [path.join(proj, "animacoes", "azeitona")];
+    const ask = (command: string) => needsApproval("Bash", { command }, allowed, undefined, safe, proj);
+    expect(ask("rm -f animacoes/azeitona/old.html animacoes/azeitona/frames/*.png")).toBeNull();
+    expect(ask(`rm -rf "${path.join(proj, "animacoes", "azeitona", "tmp")}" 2>/dev/null && ls`)).toBeNull();
+    expect(ask("cd animacoes/azeitona && rm -rf build lib/old.js")).toBeNull();
+    expect(ask("find animacoes/azeitona/snap -name '*.png' -delete")).toBeNull();
+    expect(ask("rm -f animacoes/azeitona/frame-*.png")).toBeNull();
+    expect(needsApproval("PowerShell", { command: "Remove-Item -Recurse -Force animacoes/azeitona/old" }, allowed, undefined, safe, proj)).toBeNull();
+    // The whole animation, the folder of all animations, another one, the project: asked.
+    expect(ask("rm -rf animacoes/azeitona")).toMatch(/deletes files/);
+    expect(ask("rm -rf animacoes/azeitona/*")).toBeNull();
+    expect(ask("rm -rf animacoes/*")).toMatch(/deletes files/);
+    expect(ask("rm -rf animacoes/outra/x.html")).toMatch(/deletes files/);
+    expect(ask("rm animacoes/azeitona/a.html ../fora.txt")).toMatch(/deletes files/);
+    expect(ask("rm -rf animacoes/azeitona/../../x")).toMatch(/deletes files/);
+    // What cannot be read for sure: asked.
+    expect(ask("rm -rf $DIR/x")).toMatch(/deletes files/);
+    expect(ask("rm -rf `pwd`/x")).toMatch(/deletes files/);
+    expect(ask("rm -rf ~/x")).toMatch(/deletes files/);
+    expect(ask("git clean -fdx animacoes/azeitona")).toMatch(/deletes files/);
+    expect(ask("find animacoes/azeitona -exec rm {} \\;")).toMatch(/deletes files/);
+    // Without folders kept (no turn running), every delete is asked.
+    expect(needsApproval("Bash", { command: "rm animacoes/azeitona/a.html" }, allowed, undefined, [], proj)).toMatch(/deletes files/);
+    expect(deletedPaths("rm -f a b; rmdir c", proj)).toEqual([path.join(proj, "a"), path.join(proj, "b"), path.join(proj, "c")]);
   });
 });
 

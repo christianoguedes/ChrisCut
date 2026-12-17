@@ -40,7 +40,7 @@ export interface NarrationHost {
   project(): Project;
   /** The playhead as last saved by the editor. */
   playhead(): number;
-  tts: Pick<Tts, "voice" | "speak" | "cached" | "keyCount">;
+  tts: Pick<Tts, "voice" | "speak" | "cached" | "keyCount" | "refusal">;
   /** ElevenLabs keys are set up (Settings › Transcription). */
   hasKey(): boolean;
   /**
@@ -143,7 +143,7 @@ export function narrationExtension(h: NarrationHost): ChatExtension {
       },
       generate_narration: {
         description:
-          `Says a text with a synthetic voice (ElevenLabs text to speech) and puts it in the edit: an audio file in the project's narration folder, an asset, an audio clip on the timeline and a transcript with the exact time of every word, so captions and the script (get_script) work on it like on a transcribed recording. SPENDS the account's credits (about one per character; the same text with the same voice and settings is never paid twice): call estimate_narration first when the text is long or must fit a duration, and generate the text the person agreed to. voice: id or name from list_voices (default: the first voice the account can use; when the person chose one, pass it every time and note it in the memory); voice_sample plays one for the person, free. model: "expressive" (default; reads tone tags written in the text such as [excited], [whispers], [laughs]) or "fast" (half the credits, no tags). speed 0.7–1.2 (default 1). place: { start (timeline seconds; default: the playhead), track (a track id; default: a free narration track, made at the bottom when needed) }, or false to only add the file to the project. captions: true also makes the captions of this clip from its words (in the project's caption style). name: the file's and the clip's name (default: the first words). language: the text's language code (default: the app's), kept with the transcript. At most ${NARRATION_MAX_CHARS} characters a call: narrate longer texts paragraph by paragraph, each placed at the end of the one before (the answer gives \`end\`). One Ctrl+Z removes the clip and the asset.`,
+          `Says a text with a synthetic voice (ElevenLabs text to speech) and puts it in the edit: an audio file in the project's narration folder, an asset, an audio clip on the timeline and a transcript with the exact time of every word, so captions and the script (get_script) work on it like on a transcribed recording. SPENDS the account's credits (about one per character; the same text with the same voice and settings is never paid twice): call estimate_narration first when the text is long or must fit a duration, and generate the text the person agreed to. voice: id or name from list_voices (default: the best voice the account can use, list_voices' first recommended; when the person chose one, pass it every time and note it in the memory); voice_sample plays one for the person, free. model: "expressive" (default; reads tone tags written in the text such as [excited], [whispers], [laughs]) or "fast" (half the credits, no tags). speed 0.7–1.2 (default 1). place: { start (timeline seconds; default: the playhead), track (a track id; default: a free narration track, made at the bottom when needed) }, or false to only add the file to the project. captions: true also makes the captions of this clip from its words (in the project's caption style). name: the file's and the clip's name (default: the first words). language: the text's language code (default: the app's), kept with the transcript. At most ${NARRATION_MAX_CHARS} characters a call: narrate longer texts paragraph by paragraph, each placed at the end of the one before (the answer gives \`end\`). One Ctrl+Z removes the clip and the asset.`,
         shape: {
           text: z.string().min(1),
           voice: z.string().min(1).max(128).optional(),
@@ -172,7 +172,8 @@ export function narrationExtension(h: NarrationHost): ChatExtension {
           try {
             voice = await h.tts.voice(langOf(o.language), o.voice);
             if (!voice) return errorResult(o.voice ? `No voice "${o.voice}": see list_voices. Nothing was generated.` : "The account has no voice it can use: see list_voices. Nothing was generated.");
-            if (!voice.usable && h.tts.keyCount < 2) return errorResult(`The person's ElevenLabs plan cannot use the voice "${voice.name}" through the API: pick one with usable=true in list_voices. Nothing was generated.`);
+            const no = await h.tts.refusal(langOf(o.language), voice);
+            if (no) return errorResult(`${no} Nothing was generated.`);
             r = await h.tts.speak({ voiceId: voice.id, text, model, speed: o.speed ?? 1, variation: "natural" });
           } catch (e) {
             return errorResult(`The narration was not generated: ${(e as Error).message}`);

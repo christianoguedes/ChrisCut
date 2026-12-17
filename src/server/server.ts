@@ -132,6 +132,7 @@ import { visualLogDescriber, type VisionQuery } from "./visual-log-ai.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
+import { AnimationVersions, registerAnimationVersionRoutes } from "./animation-versions.js";
 import { beatsExtension } from "./beats.js";
 import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
@@ -381,6 +382,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // Text to speech: the assistant's narration tools, for an animation (chat.ts) and for the timeline (narration.ts).
   const tts = new Tts({ settings, fetch: opts.elevenLabsFetch ?? netFetch, projectDir: () => lp.dir });
   registerTtsRoutes(app, tts);
+  // What the assistant changes in the animations' files: kept per turn, so Ctrl+Z brings the last version back (animation-versions.ts).
+  const animVersions = new AnimationVersions({
+    dir: () => lp.dir,
+    folders: () => {
+      const out: string[] = [];
+      const root = localizedPath(lp.dir, "animations");
+      if (existsSync(root))
+        for (const e of readdirSync(root, { withFileTypes: true })) if (e.isDirectory() && !e.name.startsWith(".")) out.push(path.join(root, e.name));
+      for (const a of lp.project.assets) {
+        const entry = media.get(a.id)?.hyperframes?.entry;
+        const d = entry ? path.dirname(entry) : "";
+        const rel = d ? path.relative(lp.dir, d) : "";
+        // Only a folder of its own inside the project (never the project folder itself).
+        if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) out.push(d);
+      }
+      return out;
+    },
+    recorded: (version) => broadcast({ type: "animation-version", version }),
+  });
+  registerAnimationVersionRoutes(app, () => animVersions);
   // "Remove background": masks of the video clips that ask for it (cutout.ts).
   const cutouts = new Cutouts({
     dir: () => lp.dir,
@@ -582,7 +603,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const job = jobs.add("proxy", t("server.jobAnimation", { name: path.basename(path.dirname(info.path)) }), ({ progress, signal }) =>
       // Lower priority: it keeps going while the person works, without competing with them.
       ensureProxy(dir, info, (f) => progress(f), signal, { performance: "balanced" })
-        .then(() => void hfErrors.delete(info.path))
+        .then(() => {
+          hfErrors.delete(info.path);
+          // Its render is what the footage search indexes: look again now that it exists.
+          void footage?.sync().catch(() => {});
+        })
         .catch((e: Error) => {
           // Cancelled (new version, export, its sequence opened): not an error, it starts again later.
           if (!signal.aborted) hfErrors.set(info.path, `${info.hyperframes!.key}|${e.message}`);
@@ -1362,6 +1387,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (kinds.includes("visualLog")) await visualLogs.forget();
       if (kinds.includes("footageIndex")) await footage?.forget();
       if (kinds.includes("autoEdit")) await autoEdit.reload();
+      if (kinds.includes("animationVersions")) animVersions.forget();
     },
   });
   app.get("/api/jobs/:id", (req, res) => {
@@ -1868,6 +1894,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       turnEnded: (turn) => {
         reflection.turnEnded(turn, memories.touched);
       },
+      animationsBefore: () => animVersions.begin(),
+      animationsAfter: async (label) => void (await animVersions.end(label)),
+      safeFolders: () => animVersions.noted(),
       extraDirs: () => [recursos.dir, os.tmpdir()],
       extensions: () => chatExtensions,
       autoEdit: (options, o) => autoEdit.request(options, o),

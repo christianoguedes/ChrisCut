@@ -54,6 +54,9 @@ export async function errorFrom(res: Response, feature: "stt" | "isolation" | "t
     /* not JSON */
   }
   const s = res.status;
+  // A Library voice on the Free plan answers 402 too: that is the plan, not the credits.
+  if (feature === "tts" && (s === 402 || s === 403) && /paid_plan|library|shared voice|subscription|upgrade/i.test(status + " " + message) && !/quota|credit|insufficient/i.test(status + " " + message))
+    return new ElevenLabsError(t("eleven.paidVoice"), s, true);
   const quota = s === 402 || /quota|credit|insufficient|payment/i.test(status + " " + message);
   if (quota) return new ElevenLabsError(t("eleven.noCredits"), s, true);
   if (s === 401 && /missing_permissions|permission/i.test(status + message)) return new ElevenLabsError(t(feature === "isolation" ? "eleven.noIsolation" : feature === "tts" ? "eleven.noTts" : "eleven.noStt"), s, true);

@@ -49,6 +49,7 @@ export default {
   "footageUi.bgFootage": { en: "Indexing for the search: {label} ({pct}%)", pt: "Indexando para a busca: {label} ({pct}%)", es: "Indexando para la búsqueda: {label} ({pct}%)", zh: "正在为搜索建立索引：{label}（{pct}%）" },
   "footageUi.bgVisualLog": { en: "Visual log: {label} ({pct}%)", pt: "Decupagem: {label} ({pct}%)", es: "Minutado: {label} ({pct}%)", zh: "画面记录：{label}（{pct}%）" },
   "footageUi.bgOther": { en: "{label} ({pct}%)", pt: "{label} ({pct}%)", es: "{label} ({pct}%)", zh: "{label}（{pct}%）" },
+  "footageUi.indexWaiting": { en: "Waiting to index for the search", pt: "Aguardando para indexar para a busca", es: "Esperando para indexar para la búsqueda", zh: "等待为搜索建立索引" },
   "footageUi.bgWaiting.one": { en: "{n} more waiting", pt: "Mais {n} aguardando", es: "{n} más en espera", zh: "还有 {n} 项在等待" },
   "footageUi.bgWaiting.other": { en: "{n} more waiting", pt: "Mais {n} aguardando", es: "{n} más en espera", zh: "还有 {n} 项在等待" },
   "footageUi.bgHoldUser": { en: "Paused by you", pt: "Pausado por você", es: "En pausa por ti", zh: "已由你暂停" },

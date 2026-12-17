@@ -150,7 +150,7 @@ export default {
   "inspector.quickCenter": { en: "Center", pt: "Centralizar", es: "Centrar", zh: "居中" },
   "inspector.quickFill": { en: "Fill", pt: "Preencher", es: "Llenar", zh: "填满" },
   "inspector.quickCrop": { en: "Crop", pt: "Recortar", es: "Recortar", zh: "裁剪" },
-  "inspector.quickFollow": { en: "Follow person", pt: "Seguir pessoa", es: "Seguir persona", zh: "跟随人物" },
+  "inspector.quickFollow": { en: "Follow", pt: "Seguir", es: "Seguir", zh: "跟随" },
   "inspector.fold": { en: "Show or hide", pt: "Mostrar ou ocultar", es: "Mostrar u ocultar", zh: "显示或隐藏" },
   "inspector.speedPresets": { en: "Speed presets", pt: "Atalhos de velocidade", es: "Atajos de velocidad", zh: "速度预设" },
   "inspector.cropNone": { en: "No crop", pt: "Sem recorte", es: "Sin recorte", zh: "未裁剪" },

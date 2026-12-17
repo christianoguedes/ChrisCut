@@ -1074,7 +1074,26 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
 
-// One mark for the work the app does on its own (the footage index, the automatic visual log), next to "Saved".
+/**
+ * A change the assistant made to an animation's files (one per folder and turn): one step of the
+ * same undo history, so Ctrl+Z goes back to the version before the last change asked for. The
+ * server writes the folder back only when it is still as that step left it (else the step goes).
+ */
+function pushAnimationVersion(v: { id: string; folder: string; label: string }): void {
+  const name = v.folder.split("/").pop() || v.folder;
+  const run = (to: "before" | "after") => async (): Promise<boolean> => {
+    try {
+      await api.restoreAnimationVersion(v.id, to);
+      return true;
+    } catch {
+      showMessage(t("animVersion.cannot", { name }), "warn");
+      return false;
+    }
+  };
+  store.pushExternal({ external: true, label: t("animVersion.label", { name }), undo: run("before"), redo: run("after") });
+}
+
+// One mark for the work the app does on its own (the footage index, the automatic visual log), next to the preview copies mark.
 const backgroundMark = new BackgroundMark({ message: showMessage });
 $("prep").after(backgroundMark.el);
 
@@ -1096,6 +1115,7 @@ connectEvents(
       text.onTranscript(ev.assetId);
     }
     else if (ev.type === "chat") chat.onEvent(ev.event);
+    else if (ev.type === "animation-version") pushAnimationVersion(ev.version);
     else if (ev.type === "auto-edit") autoEdit.onRun(ev.run);
     else if (ev.type === "learning") void autoEdit.loadLearning();
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();

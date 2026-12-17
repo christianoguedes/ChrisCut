@@ -1,7 +1,7 @@
 /**
  * The one activity mark for the work the app does on its own (the background
- * lane: the footage index, the automatic visual log), in the top bar next to
- * "Saved". It is there only while the lane has work or is paused:
+ * lane: the footage index, the automatic visual log), in the top bar on the right, next to
+ * the preview copies mark (away from "Saved"). It is there only while the lane has work or is paused:
  *
  *  - working: a spinner with the progress of the file being done;
  *  - holding: a pause mark;

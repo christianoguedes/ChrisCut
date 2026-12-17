@@ -424,6 +424,8 @@ export type ServerEvent =
   /** A footage index moved on (progress of the file being indexed; a change of state comes with a "project" event). */
   | { type: "footage"; state: FootageState }
   | { type: "chat"; event: ChatEvent }
+  /** The assistant's turn changed an animation's files: one undo step (POST /api/animation-versions/:id/restore). */
+  | { type: "animation-version"; version: { id: string; folder: string; label: string } }
   /** The auto edit's run changed (checkpoint, steps, report, undone): GET /api/auto-edit gives the same. */
   | { type: "auto-edit"; run: AutoEditRun | null }
   | { type: "recursos" }

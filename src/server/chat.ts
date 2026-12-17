@@ -14,7 +14,9 @@
  *
  * Autonomy with brakes: it acts without asking, except that deleting files
  * and changing anything outside the project, the recursos folder and its
- * memory files need the user's OK in the chat panel.
+ * memory files need the user's OK in the chat panel. Deleting inside an
+ * animation's folder is not asked: the folder as it was before the turn is
+ * kept (animation-versions.ts) and one Ctrl+Z brings it back.
  *
  * Every message carries the exact edit time and what is on screen. The two
  * memories (global and project, see memory.ts) go into the system prompt.
@@ -169,6 +171,14 @@ export interface ChatHost {
   memoryCandidates?(): Promise<string[]>;
   /** A turn begins, before anything of it runs (told in order, unlike the "busy" events: a turn's last one may come after the next turn began). */
   turnStarted?(): void;
+  /**
+   * The animations' files before the turn runs (src/server/animation-versions.ts): kept so
+   * what the turn changes in them is one undo step, recorded by `animationsAfter` at its end.
+   */
+  animationsBefore?(): Promise<void>;
+  animationsAfter?(label: string): Promise<void>;
+  /** Folders whose files this turn can bring back (the animations noted before it): deleting inside them is not asked. */
+  safeFolders?(): string[];
   /**
    * A turn ended (after the chat stopped being busy): the memory's reflection pass may run
    * (src/server/memory-reflect.ts). Not told when the person already sent another message.
@@ -408,7 +418,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     list_voices: {
       description:
-        "Lists the ElevenLabs voices the person's account can use for the narration (voice-over) of an animation: id, name, gender, age, accent, language, description, usable (false: their plan cannot use it through the API) and hasSample, plus the account's plan and credits (used and limit, in characters). Spends no credits. hasKey=false: no ElevenLabs key is set up; tell the person to add one in Settings › Transcription.",
+        "Lists the ElevenLabs voices the person's account can use for the narration (voice-over) of an animation: id, name, gender, age, accent, language, description, usable (false: their plan may not use it through the API) and hasSample; recommended (the best voices for this language and plan, best first); account (plan: \"free\" | \"paid\" | \"unknown\", tier, credits used and limit in characters) and a note on what the plan allows. On Free only the account's own and premade voices are listed (paidOnly counts the Library voices left out). Offer only usable voices, the recommended first: on a paid plan the best one (a Library narrator in the language), on Free one of these; never one the plan cannot use. Spends no credits. hasKey=false: no ElevenLabs key is set up; tell the person to add one in Settings › Transcription.",
       shape: {},
       run: async () => {
         const tts = h.tts?.();
@@ -429,6 +439,9 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         try {
           const v = await tts.voice(voiceLang(), String(i.voice));
           if (!v) return fail(`No voice "${i.voice}": see list_voices.`);
+          // A voice the plan cannot use is not played as an option: the person would choose it for nothing.
+          const no = await tts.refusal(voiceLang(), v);
+          if (no) return fail(no);
           if (!(await tts.sample(v.id))) return fail(`The voice "${v.name}" has no sample.`);
           h.play?.({ src: `/api/tts/sample/${v.id}`, label: v.name });
           return text({ played: v.name, note: "The sample is in the chat for the person to hear." });
@@ -439,7 +452,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     narrate: {
       description:
-        `Says a text with an ElevenLabs voice and saves the audio inside an animation's folder (<folder>/sounds/<name>.mp3): the narration (voice-over) of an animation. Returns the file (relative to the folder: play it in the composition with <audio src="sounds/<name>.mp3" data-start="…">), its length in seconds, every word's start and end (build the animation's timing on them) and the credits spent. It SPENDS THE PERSON'S ELEVENLABS CREDITS (about 1 per character; the same text with the same voice and settings again is free, from the cache): call it only after the person approved the narration text. folder: the animation's folder, inside the project folder (created if missing). text: up to ${TTS_MAX_CHARS} characters, the whole narration or one beat per call; tags in square brackets such as [calm], [excited], [curious], [whispers] steer the delivery (expressive model only). name: the file's name (default "narration"; one per beat: "beat-1"…). voice: id or name from list_voices (default: the first voice the account can use; when the person chose one, pass it every time and note it in the memory). speed 0.7–1.2 (default 1). model: "expressive" (default) or "fast" (half the credits, ignores the tags). The audio also shows in the chat for the person to hear.`,
+        `Says a text with an ElevenLabs voice and saves the audio inside an animation's folder (<folder>/sounds/<name>.mp3): the narration (voice-over) of an animation. Returns the file (relative to the folder: play it in the composition with <audio src="sounds/<name>.mp3" data-start="…">), its length in seconds, every word's start and end (build the animation's timing on them) and the credits spent. It SPENDS THE PERSON'S ELEVENLABS CREDITS (about 1 per character; the same text with the same voice and settings again is free, from the cache): call it only after the person approved the narration text. folder: the animation's folder, inside the project folder (created if missing). text: up to ${TTS_MAX_CHARS} characters, the whole narration or one beat per call; tags in square brackets such as [calm], [excited], [curious], [whispers] steer the delivery (expressive model only). name: the file's name (default "narration"; one per beat: "beat-1"…). voice: id or name from list_voices (default: the best voice the account can use, list_voices' first recommended; when the person chose one, pass it every time and note it in the memory). speed 0.7–1.2 (default 1). model: "expressive" (default) or "fast" (half the credits, ignores the tags). The audio also shows in the chat for the person to hear.`,
       shape: {
         folder: z.string().min(1),
         text: z.string().min(1).max(TTS_MAX_CHARS),
@@ -460,7 +473,8 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
           if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return fail("The folder must be an animation folder inside the project folder.");
           const v = await tts.voice(voiceLang(), o.voice);
           if (!v) return fail(o.voice ? `No voice "${o.voice}": see list_voices.` : "The account has no voice it can use: see list_voices.");
-          if (!v.usable && tts.keyCount < 2) return fail(`The person's ElevenLabs plan cannot use the voice "${v.name}" through the API: pick one with usable=true in list_voices.`);
+          const no = await tts.refusal(voiceLang(), v);
+          if (no) return fail(no);
           const r = await tts.speak({ voiceId: v.id, text: o.text.trim(), model: o.model ?? "expressive", speed: o.speed ?? 1, variation: "natural" });
           const file = path.join(SOUNDS_DIR, `${o.name ?? "narration"}.mp3`);
           await mkdir(path.join(dir, SOUNDS_DIR), { recursive: true });
@@ -880,7 +894,7 @@ function systemPrompt(h: ChatHost, memory: { global: string; project: string }, 
   return lang + `
 # ChrisCut
 
-You are Claude Code running inside ChrisCut, a video editor on the user's computer (usually Windows or a Mac). The user talks to you through the editor's chat panel. You have autonomy: you may create files, run commands, download things and use the internet to do what was asked. Deleting files and touching anything outside the project folder, the resources folder and your memories need the user's approval in the panel (they see a request and click Allow); if they deny it, carry on without it.
+You are Claude Code running inside ChrisCut, a video editor on the user's computer (usually Windows or a Mac). The user talks to you through the editor's chat panel. You have autonomy: you may create files, run commands, download things and use the internet to do what was asked. Deleting files and touching anything outside the project folder, the resources folder and your memories need the user's approval in the panel (they see a request and click Allow); if they deny it, carry on without it. The exception: deleting files inside an animation's own folder (with plain paths, e.g. \`rm -f <animations>/<name>/old.html\`, no variables) is not asked, because the editor keeps that folder as it was before your turn and the person's Ctrl+Z brings it back; when you adjust an animation, change it in place (no copies of the whole folder) and delete what you replaced.
 
 ## The project
 - Project folder (current directory): ${h.dir()}
@@ -1148,8 +1162,97 @@ function inside(file: string, dirs: string[]): boolean {
   });
 }
 
-/** null: allowed; otherwise what to ask the user. */
-export function needsApproval(toolName: string, input: Record<string, unknown>, allowed: string[], blockedPath?: string): string | null {
+/** Strictly inside one of `dirs` (not the folder itself). */
+function within(file: string, dirs: string[]): boolean {
+  const f = path.resolve(file).toLowerCase();
+  return dirs.some((d) => {
+    const r = path.relative(path.resolve(d).toLowerCase(), f);
+    return r !== "" && !r.startsWith("..") && !path.isAbsolute(r);
+  });
+}
+
+/** A command's words, with quotes read; null when it holds something that cannot be read for sure. */
+function shellWords(seg: string): string[] | null {
+  const out: string[] = [];
+  let cur = "";
+  let has = false;
+  let q: '"' | "'" | null = null;
+  for (let i = 0; i < seg.length; i++) {
+    const c = seg[i]!;
+    if (q) {
+      if (c === q) q = null;
+      else cur += c;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      q = c;
+      has = true;
+    } else if (/\s/.test(c)) {
+      if (has || cur) out.push(cur);
+      cur = "";
+      has = false;
+    } else if (c === "\\" && /[\s"']/.test(seg[i + 1] ?? "")) {
+      cur += seg[++i];
+      has = true;
+    } else if (/[<>(){}]/.test(c)) return null;
+    else {
+      cur += c;
+      has = true;
+    }
+  }
+  if (q) return null;
+  if (has || cur) out.push(cur);
+  return out;
+}
+
+const RM_COMMANDS = new Set(["rm", "rmdir", "unlink", "del", "erase", "rd", "remove-item", "ri", "shred"]);
+
+/**
+ * The paths a shell command deletes, read from its words (`cd` followed, a
+ * glob counted as its folder), or null when that cannot be said for sure:
+ * variables, command substitution, `~`, or another way of deleting.
+ */
+export function deletedPaths(cmd: string, cwd: string): string[] | null {
+  if (/`|\$[({A-Za-z_]|%[A-Za-z_]+%|(^|\s)~/.test(cmd)) return null;
+  let dir = cwd;
+  const out: string[] = [];
+  // Output redirections (2>/dev/null, >&2, > log.txt) do not delete anything.
+  const plain = cmd.replace(/\d*>>?&?\d*\s*(?:"[^"]*"|'[^']*'|[^\s;&|]*)/g, " ");
+  for (const seg of plain.split(/&&|\|\||[;\n|&]/)) {
+    const words = shellWords(seg.trim());
+    if (!words) return null;
+    if (!words.length) continue;
+    const [first, ...rest] = words;
+    const name = first!.toLowerCase();
+    if (name === "cd" || name === "pushd" || name === "set-location") {
+      if (rest.length !== 1) return null;
+      dir = path.resolve(dir, rest[0]!);
+      continue;
+    }
+    if (RM_COMMANDS.has(name)) {
+      // Flags (-rf, --force, -Recurse) and cmd's switches (/q /s) are not paths.
+      const args = rest.filter((a) => !a.startsWith("-") && !/^\/[a-z]$/i.test(a));
+      if (!args.length) return null;
+      for (const a of args) {
+        const glob = a.search(/[*?[]/);
+        const p = glob < 0 ? a : a.slice(0, glob);
+        // A glob stands for what is in its folder ("dir/*" → inside dir; "dir/frame-*" → dir/frame-…).
+        out.push(glob >= 0 && (!p || /[\\/]$/.test(p)) ? path.join(path.resolve(dir, p || "."), "x") : path.resolve(dir, p));
+      }
+      continue;
+    }
+    if (name === "find" && /(^|\s)-delete(\s|$)/.test(seg)) {
+      const start = rest.find((a) => !a.startsWith("-"));
+      out.push(path.join(path.resolve(dir, start ?? "."), "x"));
+      continue;
+    }
+    if (DELETES.test(seg)) return null;
+  }
+  return out;
+}
+
+/** null: allowed; otherwise what to ask the user. `safe`: folders whose files can be brought back (deleting inside them is not asked); `cwd`: where commands run. */
+export function needsApproval(toolName: string, input: Record<string, unknown>, allowed: string[], blockedPath?: string, safe: string[] = [], cwd?: string): string | null {
   if (toolName.startsWith(`mcp__${EDITOR_SERVER}__`) || READ_ONLY_TOOLS.has(toolName)) return null;
   if (WRITE_TOOLS.has(toolName)) {
     const file = String(input.file_path ?? input.notebook_path ?? blockedPath ?? "");
@@ -1157,7 +1260,12 @@ export function needsApproval(toolName: string, input: Record<string, unknown>, 
   }
   if (SHELL_TOOLS.has(toolName)) {
     const cmd = String(input.command ?? "");
-    if (DELETES.test(cmd)) return t("chatSrv.permDelete", { cmd: cmd });
+    if (DELETES.test(cmd)) {
+      // Deleting inside an animation's folder: its version before this turn is kept (Ctrl+Z brings it back).
+      const gone = safe.length && cwd ? deletedPaths(cmd, cwd) : null;
+      if (gone?.length && gone.every((p) => within(p, safe))) return blockedPath && !inside(blockedPath, allowed) ? t("chatSrv.permOutside", { blockedPath: blockedPath, cmd: cmd }) : null;
+      return t("chatSrv.permDelete", { cmd: cmd });
+    }
     if (blockedPath && !inside(blockedPath, allowed)) return t("chatSrv.permOutside", { blockedPath: blockedPath, cmd: cmd });
     return null;
   }
@@ -1656,7 +1764,7 @@ export class ChatSession {
       append: (i: number, d: string) => this.append(i, d),
       item: (i: number) => this.items[i],
       ask: (summary: string) => this.askUser(summary),
-      needsApproval: (toolName: string, input: Record<string, unknown>) => needsApproval(toolName, input, this.allowedDirs()),
+      needsApproval: (toolName: string, input: Record<string, unknown>) => needsApproval(toolName, input, this.allowedDirs(), undefined, this.host.safeFolders?.() ?? [], this.host.dir()),
       allowedDirs: () => this.allowedDirs(),
     };
   }
@@ -1914,7 +2022,7 @@ export class ChatSession {
       if (toolName === "AskUserQuestion") return this.askQuestions(input, signal, opts.signal);
       const mf = this.host.memoryFiles();
       const allowed = [this.host.dir(), ...this.host.extraDirs(), mf.global, mf.project];
-      const ask = needsApproval(toolName, input, allowed, opts.blockedPath);
+      const ask = needsApproval(toolName, input, allowed, opts.blockedPath, this.host.safeFolders?.() ?? [], this.host.dir());
       if (!ask) return { behavior: "allow", updatedInput: input, decisionClassification: "config" } as PermissionResult;
       const id = String(this.nextPermission++);
       const idx = this.push({ kind: "permission", id, summary: ask, status: "pending" });
@@ -1953,6 +2061,7 @@ export class ChatSession {
     this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}), ...(check ? { speakerCheck: { clips: check.clips } } : {}), ...(guideIsEmpty(guide) ? {} : { guide }) });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
+      await this.host.animationsBefore?.().catch(() => {});
       const memory = await this.host.readMemory();
       const candidates = (await this.host.memoryCandidates?.().catch(() => [])) ?? [];
       // What the person changed by hand since the assistant's last turn (never in a conversation's first message).
@@ -2029,6 +2138,8 @@ export class ChatSession {
       this.afterTurn = { project: structuredClone(this.host.project()), at: Date.now() };
       // This turn's items, taken now: from here on another message may arrive and add its own.
       const turn = this.items.slice(firstItem);
+      // What it changed in the animations' files: one undo step each (before "busy" ends, so the step is there when the person looks).
+      await this.host.animationsAfter?.(userText).catch(() => {});
       await this.save().catch(() => {});
       this.host.emit({ op: "state", state: await this.state() });
       this.host.emit({ op: "busy", busy: false });

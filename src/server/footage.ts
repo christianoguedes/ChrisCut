@@ -54,6 +54,8 @@ import { errorResult, textResult, type ChatExtension } from "./chat-extensions.j
 import { fileFingerprint } from "./file-fingerprint.js";
 import {
   canIndex,
+  indexedFile,
+  readyToIndex,
   expectedSamples,
   footageFolder,
   frameSource,
@@ -291,8 +293,9 @@ export class Footage {
     const files = new Map<string, FileEntry>();
     for (const a of this.host.project().assets) {
       const info = media.get(a.id);
-      if (!canIndex(info)) continue;
-      const fingerprint = await fileFingerprint(info.path).catch(() => null);
+      // An animation waits for its render (the editor makes it when idle; the sync runs again then).
+      if (!readyToIndex(dir, info)) continue;
+      const fingerprint = await fileFingerprint(indexedFile(dir, info)).catch(() => null);
       if (fingerprint) files.set(a.id, { fingerprint, info });
     }
     this.files = files;
@@ -624,7 +627,8 @@ export class Footage {
     const at = Number(time ?? 0);
     if (!Number.isFinite(at) || at < 0) throw new FootageError(400, t("footage.badTime"));
     const second = info.kind === "image" ? 0 : Math.round(Math.min(at, info.duration) * 10) / 10;
-    const fp = this.files.get(assetId)?.fingerprint ?? (await fileFingerprint(info.path));
+    if (!readyToIndex(this.host.dir(), info)) throw new FootageError(404, t("footage.noAsset"));
+    const fp = this.files.get(assetId)?.fingerprint ?? (await fileFingerprint(indexedFile(this.host.dir(), info)));
     const key = `${fp}@${second}`;
     const hit = this.thumbs.get(key);
     if (hit) {

@@ -10,8 +10,19 @@
  *
  * What the plan allows (December 2026): the Free plan uses the API, but only the
  * account's own and premade voices; shared Voice Library voices need a paid
- * plan (`usable: false` on Free). A key without permission to read the
- * subscription still lists voices (tier unknown).
+ * plan. The plan is read from every key (`account.plan`): "paid" when one of
+ * them is on a paid plan, "free" when all are on Free, "unknown" when a key
+ * cannot read its subscription (it lacks the User › Read permission). So the
+ * assistant only offers what the account can say:
+ *
+ *  - Free: the Library voices are left out of the list (`paidOnly` counts
+ *    them) and `narrate` refuses one by name before spending anything;
+ *  - unknown: they are listed with `usable: false` (not verified) and tried
+ *    only when the person picks one;
+ *  - paid: all of them, the Library's narrators in the language first.
+ *
+ * `recommended` names the best voices for the language and the plan (the
+ * default of `narrate` is the first).
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -36,17 +47,26 @@ export interface TtsVoice {
   language?: string;
   description?: string;
 }
+/** What the account's keys allow: "paid" when one key is on a paid plan, "free" when all are on Free, else "unknown". */
+export type TtsPlan = "free" | "paid" | "unknown";
 export interface TtsAccount {
-  /** `"free"`, `"starter"`, `"creator"`… null when the key cannot read it. */
+  /** `"free"`, `"starter"`, `"creator"`… of the key that listed the voices; null when it cannot read it. */
   tier: string | null;
   used: number | null;
   limit: number | null;
+  plan: TtsPlan;
 }
 export interface TtsVoiceList {
   /** False when no ElevenLabs key is set up. */
   hasKey: boolean;
   account: TtsAccount | null;
   voices: TtsVoice[];
+  /** The best voices for the language and the plan, best first (ids of `voices`, all usable). */
+  recommended?: string[];
+  /** On Free: how many Library voices were left out (they need a paid plan). */
+  paidOnly?: number;
+  /** What the assistant must know about the plan, in a sentence. */
+  note?: string;
 }
 export interface TtsWord {
   text: string;
@@ -78,6 +98,38 @@ export const ttsCredits = (text: string, model: TtsModel): number => Math.ceil(t
 
 export const isFreeTier = (tier: string | null | undefined): boolean => !!tier && /^free$/i.test(tier);
 
+/** The plan of several keys' tiers (null: that key could not read it). */
+export function planOf(tiers: (string | null)[]): TtsPlan {
+  if (tiers.some((t) => !!t && !isFreeTier(t))) return "paid";
+  if (tiers.length && tiers.every((t) => isFreeTier(t))) return "free";
+  return "unknown";
+}
+
+/**
+ * The best voices for a narration in `lang` on this plan, best first: the
+ * person's own voices, then (paid) the Library's narrators in the language,
+ * then voices that speak the language or say they narrate, then the premade
+ * ones. Only usable voices.
+ */
+export function recommendVoices(voices: TtsVoice[], lang: string, plan: TtsPlan, max = 3): string[] {
+  const l = lang.toLowerCase().split(/[-_]/)[0]!;
+  const score = (v: TtsVoice): number => {
+    let n = 0;
+    if (v.category === "own") n += 8;
+    if (v.category === "library" && plan === "paid") n += 4;
+    if (v.language && v.language.toLowerCase().split(/[-_]/)[0] === l) n += 3;
+    if (/narrat|storytell|documentar|audiobook|deep|warm/i.test(`${v.name} ${v.description ?? ""}`)) n += 1;
+    if (v.hasSample) n += 0.5;
+    return n;
+  };
+  return voices
+    .filter((v) => v.usable)
+    .map((v, i) => ({ v, i, s: score(v) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .slice(0, max)
+    .map((x) => x.v.id);
+}
+
 /** ElevenLabs' stability for each variation (the expressive model takes only these three). */
 export const VARIATION_STABILITY = { creative: 0, natural: 0.5, robust: 1 } as const;
 
@@ -99,13 +151,14 @@ type ApiVoice = {
   language?: string;
 };
 
-function voiceFrom(v: ApiVoice, category: TtsVoiceCategory, free: boolean): TtsVoice {
+function voiceFrom(v: ApiVoice, category: TtsVoiceCategory, plan: TtsPlan): TtsVoice {
   const l = v.labels ?? {};
   const out: TtsVoice = {
     id: v.voice_id,
     name: v.name ?? v.voice_id,
     category,
-    usable: !(free && category === "library"),
+    // A Library voice is sure only on a paid plan; with the plan unknown it may work, but it is not offered as sure.
+    usable: category !== "library" || plan === "paid",
     hasSample: !!v.preview_url,
   };
   const gender = v.gender ?? l.gender;
@@ -134,8 +187,8 @@ export interface TtsOptions {
 export class Tts {
   /** Sample URLs of the voices listed last (id → url): the sample route only fetches these. */
   private samples = new Map<string, string>();
-  /** The last list of voices by language, kept a few minutes (a narration asks for it at every line). */
-  private listed = new Map<string, { at: number; list: TtsVoiceList }>();
+  /** The last list of voices by language and keys, kept a few minutes (a narration asks for it at every line). */
+  private listed = new Map<string, { at: number; list: TtsVoiceList; hidden: TtsVoice[] }>();
 
   constructor(private readonly o: TtsOptions) {}
 
@@ -156,55 +209,106 @@ export class Tts {
 
   /** The voices, from the last few minutes' list when there is one (`fresh` asks ElevenLabs again: the credits change). */
   async voices(lang: string, fresh = true): Promise<TtsVoiceList> {
-    if (!this.hasKey) return { hasKey: false, account: null, voices: [] };
-    const kept = this.listed.get(lang);
-    if (!fresh && kept && Date.now() - kept.at < 5 * 60_000) return kept.list;
-    const list = await this.fetchVoices(lang);
-    this.listed.set(lang, { at: Date.now(), list });
-    return list;
+    return (await this.listing(lang, fresh)).list;
+  }
+
+  private async listing(lang: string, fresh: boolean): Promise<{ list: TtsVoiceList; hidden: TtsVoice[] }> {
+    if (!this.hasKey) return { list: { hasKey: false, account: null, voices: [] }, hidden: [] };
+    // Another key (added, removed) may change the plan: the list is kept per set of keys.
+    const id = `${lang}|${this.o.settings.elevenLabsKeys.map((k) => k.id).join(",")}`;
+    const kept = this.listed.get(id);
+    if (!fresh && kept && Date.now() - kept.at < 5 * 60_000) return kept;
+    const got = await this.fetchVoices(lang);
+    this.listed.set(id, { at: Date.now(), ...got });
+    return got;
+  }
+
+  /** The plan of the keys, from the last list (listing again when there is none). */
+  async plan(lang: string): Promise<TtsPlan> {
+    return (await this.listing(lang, false)).list.account?.plan ?? "unknown";
   }
 
   /**
    * The voice a tool call names, by id or by name (any case); with none, the
-   * first the account can use. Null: no such voice, or none usable.
+   * best the account can use (`recommended`). Null: no such voice, or none usable.
+   * A Library voice left out of the list on Free is still found by name, so the
+   * refusal can say why.
    */
   async voice(lang: string, wanted?: string): Promise<TtsVoice | null> {
-    const { voices } = await this.voices(lang, false);
+    const { list, hidden } = await this.listing(lang, false);
+    const voices = list.voices;
     const w = wanted?.trim();
-    if (!w) return voices.find((v) => v.usable) ?? null;
+    if (!w) return voices.find((v) => v.id === list.recommended?.[0]) ?? voices.find((v) => v.usable) ?? null;
     const low = w.toLowerCase();
-    return voices.find((v) => v.id === w) ?? voices.find((v) => v.name.toLowerCase() === low) ?? voices.find((v) => v.name.toLowerCase().startsWith(low)) ?? null;
+    const all = [...voices, ...hidden];
+    return all.find((v) => v.id === w) ?? all.find((v) => v.name.toLowerCase() === low) ?? all.find((v) => v.name.toLowerCase().startsWith(low)) ?? null;
   }
 
-  private async fetchVoices(lang: string): Promise<TtsVoiceList> {
+  /**
+   * Why a voice cannot be used on this plan (before any credit is spent), or null.
+   * Only a sure refusal: every key on Free and a Library voice. With the plan
+   * unknown the call is tried (a paid plan may say it).
+   */
+  async refusal(lang: string, v: TtsVoice): Promise<string | null> {
+    if (v.usable || (await this.plan(lang)) !== "free") return null;
+    return `"${v.name}" is a Voice Library voice and the person's ElevenLabs plan is Free, which cannot use Library voices through the API: offer one of list_voices (the recommended ones first), or tell the person it needs a paid plan.`;
+  }
+
+  /** Each key's tier (null: the key cannot read it), read at the same time, never failing. */
+  private async tiers(): Promise<Map<string, { tier: string | null; used: number | null; limit: number | null }>> {
+    const out = new Map<string, { tier: string | null; used: number | null; limit: number | null }>();
+    await Promise.all(
+      this.o.settings.elevenLabsKeys.map(async (k) => {
+        try {
+          const sub = await this.o.fetch(`${ELEVENLABS_API}/v1/user/subscription`, { headers: { "xi-api-key": k.key, accept: "application/json" } });
+          if (!sub.ok) return void out.set(k.id, { tier: null, used: null, limit: null });
+          const s = (await sub.json()) as { tier?: string; character_count?: number; character_limit?: number };
+          out.set(k.id, { tier: s.tier ?? null, used: s.character_count ?? null, limit: s.character_limit ?? null });
+        } catch {
+          out.set(k.id, { tier: null, used: null, limit: null });
+        }
+      }),
+    );
+    return out;
+  }
+
+  private async fetchVoices(lang: string): Promise<{ list: TtsVoiceList; hidden: TtsVoice[] }> {
+    const tiers = await this.tiers();
+    const plan = planOf(this.o.settings.elevenLabsKeys.map((k) => tiers.get(k.id)?.tier ?? null));
     return withKeyFailover(this.o.settings, async (k) => {
       const headers = { "xi-api-key": k.key, accept: "application/json" };
-      let account: TtsAccount | null = null;
-      const sub = await this.o.fetch(`${ELEVENLABS_API}/v1/user/subscription`, { headers });
-      if (sub.ok) {
-        const s = (await sub.json()) as { tier?: string; character_count?: number; character_limit?: number };
-        account = { tier: s.tier ?? null, used: s.character_count ?? null, limit: s.character_limit ?? null };
-      } else if (sub.status !== 401 && sub.status !== 403) throw await errorFrom(sub);
-      const free = isFreeTier(account?.tier);
+      const mineTier = tiers.get(k.id) ?? { tier: null, used: null, limit: null };
+      const account: TtsAccount = { ...mineTier, plan };
       const res = await this.o.fetch(`${ELEVENLABS_API}/v1/voices`, { headers });
       if (!res.ok) throw await errorFrom(res, "tts");
       const mine = ((await res.json()) as { voices?: ApiVoice[] }).voices ?? [];
-      const out: TtsVoice[] = [];
+      const all: TtsVoice[] = [];
       for (const v of mine) {
-        out.push(voiceFrom(v, categoryOf(v), free));
+        all.push(voiceFrom(v, categoryOf(v), plan));
         if (v.preview_url) this.samples.set(v.voice_id, v.preview_url);
       }
-      // A few shared voices in the interface's language (the Library): usable on paid plans.
+      // Shared voices in the interface's language (the Library): the best narrators of a paid plan.
       const lib = await this.o.fetch(`${ELEVENLABS_API}/v1/shared-voices?page_size=24&language=${encodeURIComponent(lang)}&sort=trending`, { headers });
       if (lib.ok) {
         const shared = ((await lib.json()) as { voices?: ApiVoice[] }).voices ?? [];
         for (const v of shared) {
-          if (out.some((x) => x.id === v.voice_id)) continue;
-          out.push(voiceFrom(v, "library", free));
+          if (all.some((x) => x.id === v.voice_id)) continue;
+          all.push(voiceFrom(v, "library", plan));
           if (v.preview_url) this.samples.set(v.voice_id, v.preview_url);
         }
       }
-      return { hasKey: true, account, voices: out };
+      // On Free the Library voices are not offered at all: the assistant sees only what the account can say.
+      const voices = plan === "free" ? all.filter((v) => v.category !== "library") : all;
+      const hidden = plan === "free" ? all.filter((v) => v.category === "library") : [];
+      const list: TtsVoiceList = { hasKey: true, account, voices, recommended: recommendVoices(voices, lang, plan) };
+      if (hidden.length) list.paidOnly = hidden.length;
+      list.note =
+        plan === "free"
+          ? "Free plan: only these voices (the account's own and the premade ones) can speak through the API. Offer only them, the recommended first; Library voices need a paid plan."
+          : plan === "paid"
+            ? "Paid plan: every voice here is usable, Library narrators included. Offer the best for the subject, the recommended first."
+            : "The plan could not be read (a key without the User › Read permission): only voices with usable=true are sure; offer those. A Library voice (usable=false) works only if the plan is paid: use it only when the person picks it.";
+      return { list, hidden };
     }, undefined, "tts");
   }
 
