@@ -1,6 +1,6 @@
 # Plan: cuts that respect the sound
 
-Status: **not started**. This file is the work order. Read it whole before touching code.
+Status: **done** (L1, L2 and L3; section 11 lists what differs from the order below). This file was the work order and stays as the record of the decisions.
 It was written for agents that did not take part in the investigation, so it repeats
 things on purpose.
 
@@ -455,30 +455,41 @@ export function auditSeams(prev: Project, next: Project, sources: Sources, scrip
 ## 10. Checklist
 
 **L1**
-- [ ] `SEAM_FADE`, `seamIn`/`seamOut`, `continuousJoin`, `seamGainAt` in `src/core/timeline.ts`
-- [ ] `afade` in both audio chains of `src/render/plan.ts`, only at real clip edges
-- [ ] preview pools use the wider preview ramp
-- [ ] pure test + real render test with a sine
-- [ ] `docs/PROJECT-FORMAT.md`, `chriscut-audio` skill, `CLAUDE.md`
+- [x] `SEAM_FADE`, `seamIn`/`seamOut`, `continuousJoin`, `seamGainAt` in `src/core/timeline.ts`
+- [x] `afade` in both audio chains of `src/render/plan.ts`, only at real clip edges
+- [x] preview pools use the wider preview ramp
+- [x] pure test + real render test with a sine
+- [x] `docs/PROJECT-FORMAT.md`, `chriscut-audio` skill, `CLAUDE.md`
 
 **L2**
-- [ ] `src/core/audio-envelope.ts` (pure) and `src/core/audio-envelope-node.ts`
-- [ ] `src/server/envelope.ts`: route, compute after transcription, `forget()`, `envelopeOf` test option
-- [ ] `CACHE_KINDS` line + label in four languages
-- [ ] `ScriptSource.envelope` filled on the server (awaited) and in the web
-- [ ] `src/core/cut-refine.ts`: `refineEdge`, `edgeLimits`
-- [ ] wired into `selectionRuns`/`deleteTokens`, `restoreTokens`, `insertTranscribed`, `keepOnly`
-- [ ] every existing test passes unchanged; new tests of 6.4
+- [x] `src/core/audio-envelope.ts` (pure) and `src/core/audio-envelope-node.ts`
+- [x] `src/server/envelope.ts`: route, compute after transcription, `forget()`, `envelopeOf` test option
+- [x] `CACHE_KINDS` line + label in four languages
+- [x] `ScriptSource.envelope` filled on the server (awaited) and in the web
+- [x] `src/core/cut-refine.ts`: `refineEdge`, `edgeLimits`
+- [x] wired into `selectionRuns`/`deleteTokens`, `restoreTokens`, `insertTranscribed`, `keepOnly`
+- [x] every existing test passes unchanged; new tests of 6.4
 
 **L3**
-- [ ] `joinQualities` + `=` in `get_script` and the Text AI prompts
-- [ ] `seams` / `rough` / `suggest` in the cut tools' answers
-- [ ] `cut_time_ranges` (tool, labels, capabilities catalog, ACP)
-- [ ] `auditSeams` in `patch_project` / `update_project`
-- [ ] system prompt line, four skills, Appendix B, `CLAUDE.md`
-- [ ] tests of 7.6
+- [x] `joinQualities` + `=` in `get_script` and the Text AI prompts
+- [x] `seams` / `rough` / `suggest` in the cut tools' answers
+- [x] `cut_time_ranges` (tool, labels, capabilities catalog, ACP)
+- [x] `auditSeams` in `patch_project` / `update_project`
+- [x] system prompt line, four skills, Appendix B, `CLAUDE.md`
+- [x] tests of 7.6
 
 **Always**
-- [ ] `npm run typecheck`, `npm test` (Linux: `xvfb-run -a npm test`)
-- [ ] no Node import in `audio-envelope.ts` and `cut-refine.ts`
-- [ ] Windows and Mac: paths with Node's `path`, nothing but numbers in the filter graph
+- [x] `npm run typecheck`, `npm test` (Linux: `xvfb-run -a npm test`)
+- [x] no Node import in `audio-envelope.ts` and `cut-refine.ts`
+- [x] Windows and Mac: paths with Node's `path`, nothing but numbers in the filter graph
+
+## 11. As built (differences from the order above)
+
+- `audioGainAt(c, t, seam?)` takes the seam length as an optional third argument (the preview passes `PREVIEW_SEAM_FADE`); `clipSoundGainAt` passes it on. No `withSeam` helper.
+- The clip grid is `clipGrid(c, fps)` = `{ origin: c.in − c.start × speed, step: speed / fps }`, so a refined time lands exactly on the frame `cutSource` snaps to even when a clip does not start on a whole frame.
+- `edgeLimits(side, wanted, kept?, removed?)` takes the two neighbouring words as spans; `refineRange` / `refineByWords` refine both edges of a removed range (the second finds the words by time, for passages and `cut_time_ranges`). When the two refined edges cross, both fall back to the wanted times.
+- Moving words (`moveTokens`) and copying (`copyTokens`) still cut on word times: the pasted piece must match what was cut.
+- The Passages job (`text-ai.ts`) reads the transcript, not the script, so it gets no `=` marks; Summary and Highlights do (they read `scriptForModel`), with one prompt line each.
+- `cut_time_ranges` moves each end by at most 0.15 s × the clip's speed (source seconds), and also refuses ranges outside the clip or overlapping.
+- The envelope is switched off in tests (`CHRISCUT_ENVELOPE=off`) unless the server is given `envelopeOf`; the Text screen gets it with `withEnvelope` (`web/src/api.ts`), keeping the one it had when a transcript is fetched again.
+- `apply_transcript_cuts` answers `seams` (and `rough` with clip, side and time) from `auditSeams`, since its clips are new.
