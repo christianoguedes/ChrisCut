@@ -180,8 +180,16 @@ export class Compositor {
     const src = it.source;
     const w = src instanceof HTMLVideoElement ? src.videoWidth : src instanceof HTMLImageElement ? src.naturalWidth : src.width;
     const h = src instanceof HTMLVideoElement ? src.videoHeight : src instanceof HTMLImageElement ? src.naturalHeight : src.height;
-    if (!w || !h) return null;
     let t = this.textures.get(it.key);
+    // A video that is seeking or loading has no picture now: the last one drawn stays
+    // (a frame held for an instant, never a blink to the background).
+    if (!w || !h || (src instanceof HTMLVideoElement && src.readyState < 2)) {
+      if (!t?.w) return null;
+      t.used = true;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+      return t;
+    }
     if (!t) {
       const tex = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, tex);

@@ -266,7 +266,8 @@ export class PreviewEngine {
     const c = this.timeline?.clips.find((c) => c.clip.id === clipId);
     if (!c) return null;
     const src = this.sourceFor(c);
-    if (!src) return null;
+    // A video that is seeking or loading has no picture to read.
+    if (!src || (src instanceof HTMLVideoElement && src.readyState < 2)) return null;
     const w = src instanceof HTMLVideoElement ? src.videoWidth : src instanceof HTMLImageElement ? src.naturalWidth : src.width;
     const h = src instanceof HTMLVideoElement ? src.videoHeight : src instanceof HTMLImageElement ? src.naturalHeight : src.height;
     if (!w || !h) return null;

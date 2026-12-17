@@ -2,8 +2,11 @@
  * One hidden <video> per clip that is on screen now or starts soon.
  *
  * - Active clips follow the master clock: while playing, small drift is
- *   corrected by nudging playbackRate, big drift by seeking; while paused, the
- *   element is seeked to the exact source time.
+ *   corrected by nudging playbackRate, big drift by one seek that lands where
+ *   the clock will be when it is done; while paused, the element is seeked to
+ *   the exact source time.
+ * - An element that is seeking or loading has no picture: the compositor keeps
+ *   the last one it drew, so the preview holds a frame instead of going black.
  * - Upcoming clips (start within LOOKAHEAD seconds) are pre-seeked to their
  *   `in` point and paused, so the cut is seamless when they become active.
  * - "HQ when paused": after the playhead rests for a moment, a second element
@@ -18,13 +21,30 @@ import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 
 export const LOOKAHEAD = 2.0;
 const HARD_DRIFT = 0.15;
+/** Longest lead of a catch-up seek (timeline seconds): a slower element is left to land late. */
+const MAX_LEAD = 1;
+/** A hair past the frame start so the decoder lands on the intended frame. */
+const NUDGE = 0.0005;
+/** The clock moved this far (timeline seconds) between two frames: the person jumped on the timeline. */
+const JUMP = 0.5;
 const HQ_DELAY_MS = 350;
 
 /** An element that follows the clock (seeks, plays, nudges its rate). */
 interface Follower {
   el: HTMLVideoElement;
   seekingTo: number | null;
+  /**
+   * Timeline seconds the clock moves while this element seeks and starts again, learned from
+   * how late each catch-up seek landed: the next one aims that far ahead.
+   */
+  lead: number;
+  /** A catch-up seek is on its way: where it lands says how good `lead` was. */
+  catching: boolean;
+  /** Source time asked for on the last playing frame (null: it was not playing). */
+  at: number | null;
 }
+
+const follower = (el: HTMLVideoElement): Follower => ({ el, seekingTo: null, lead: 0, catching: false, at: null });
 
 interface Slot extends Follower {
   clipId: string;
@@ -82,7 +102,7 @@ export class VideoPool {
       if (wantsPlain && !slot.plain) {
         const p = this.makeVideo(this.opts.urlFor(c, "proxy"));
         p.muted = true;
-        const plain: Follower = { el: p, seekingTo: null };
+        const plain = follower(p);
         p.addEventListener("seeked", () => (plain.seekingTo = null));
         slot.plain = plain;
       } else if (!wantsPlain && slot.plain) {
@@ -116,40 +136,70 @@ export class VideoPool {
   private drive(f: Follower, target: number, playing: boolean, tolerance: number, rate = 1): void {
     const el = f.el;
     if (!playing) {
+      f.catching = false;
+      f.at = null;
       if (!el.paused) el.pause();
       this.seek(f, target, tolerance);
       return;
     }
+    const jumped = f.at !== null && Math.abs(target - f.at) / rate > JUMP;
+    f.at = target;
     if (el.paused) {
-      this.seek(f, target, 0);
+      // Resting on this frame already (the paused preview put it there): it starts as it is.
+      this.seek(f, target, tolerance);
       el.playbackRate = rate;
       void el.play().catch(() => {
         /* autoplay blocked: the clock keeps going, frames follow by seeking */
       });
       return;
     }
+    // A seek on its way lands first: asking again would start it over, and an element that
+    // seeks slower than the clock runs would never show a frame. Unless the person jumped:
+    // then where it was going is no longer wanted.
+    if (el.seeking || el.readyState < 1) {
+      if (jumped) this.catchUp(f, target, rate);
+      return;
+    }
     // Drift in timeline seconds (the source runs `rate` times as fast).
     const drift = (el.currentTime - target) / rate;
-    if (Math.abs(drift) > HARD_DRIFT) {
-      this.seek(f, target, 0);
-      el.playbackRate = rate;
-    } else {
-      el.playbackRate = rate * Math.min(1.05, Math.max(0.95, 1 - drift * 0.5));
+    if (f.catching) {
+      // The catch-up seek landed `drift` away from the clock: aim that much better next time.
+      f.catching = false;
+      if (!jumped) f.lead = Math.min(MAX_LEAD, Math.max(0, f.lead - drift));
     }
+    if (Math.abs(drift) > HARD_DRIFT) this.catchUp(f, target, rate);
+    else el.playbackRate = rate * Math.min(1.05, Math.max(0.95, 1 - drift * 0.5));
   }
 
-  /** The proxy as it is, for the backdrop of a clip whose background is removed (null when not needed or not ready). */
+  /**
+   * One jump, while playing, to where the clock will be when the seek is done (`lead`): seeking
+   * to where the clock is now lands late by the time the seek took, and when that is more than
+   * HARD_DRIFT the element would seek again and again without ever showing a frame.
+   */
+  private catchUp(f: Follower, target: number, rate: number): void {
+    const el = f.el;
+    const end = Number.isFinite(el.duration) ? el.duration : Infinity;
+    f.catching = true;
+    f.seekingTo = Math.min(target + f.lead * rate, Math.max(target, end - NUDGE));
+    el.currentTime = f.seekingTo + NUDGE;
+    el.playbackRate = rate;
+  }
+
+  /** The proxy as it is, for the backdrop of a clip whose background is removed (null when not needed); held like `frameFor`. */
   plainFor(clipId: string): HTMLVideoElement | null {
-    const p = this.slots.get(clipId)?.plain;
-    return p && p.el.readyState >= 2 ? p.el : null;
+    return this.slots.get(clipId)?.plain?.el ?? null;
   }
 
-  /** Element to draw for a clip: the HQ original when it is ready, else the proxy. */
+  /**
+   * Element to draw for a clip: the HQ original when it is ready, else the proxy. While that one
+   * seeks or loads (`readyState` under 2) it has no picture, and the compositor keeps the last
+   * one it drew of the clip: a late element holds a frame, it never blinks to the background.
+   */
   frameFor(clipId: string): HTMLVideoElement | null {
     const s = this.slots.get(clipId);
     if (!s) return null;
     if (s.hq?.ready && Math.abs(s.hq.el.currentTime - s.hq.target) < 0.02) return s.hq.el;
-    return s.el.readyState >= 2 ? s.el : null;
+    return s.el;
   }
 
   /** True when every active element shows the frame for time t (used by ready()). */
@@ -186,12 +236,13 @@ export class VideoPool {
       s.url = url;
       s.offset = offset;
       s.seekingTo = null;
+      s.catching = false;
       s.el.currentTime = Math.max(0, pos);
       this.dropHq(s);
     }
     if (!s) {
       const el = this.makeVideo(url);
-      s = { clipId: c.clip.id, el, url, offset, seekingTo: null };
+      s = { ...follower(el), clipId: c.clip.id, url, offset };
       const slot = s;
       el.addEventListener("seeked", () => {
         slot.seekingTo = null;
@@ -214,10 +265,10 @@ export class VideoPool {
   private seek(s: Follower, target: number, tolerance: number): void {
     const el = s.el;
     if (s.seekingTo !== null && Math.abs(s.seekingTo - target) <= tolerance + 1e-4) return;
-    if (s.seekingTo === null && Math.abs(el.currentTime - target) <= tolerance + 1e-4 && el.readyState >= 1) return;
+    // `currentTime` reads back with the nudge of the seek that put it there.
+    if (s.seekingTo === null && Math.abs(el.currentTime - target) <= tolerance + NUDGE + 1e-4 && el.readyState >= 1) return;
     s.seekingTo = target;
-    // A hair past the frame start so the decoder lands on the intended frame.
-    el.currentTime = target + 0.0005;
+    el.currentTime = target + NUDGE;
   }
 
   private ensureHq(s: Slot, c: ResolvedClip, target: number): void {
@@ -240,7 +291,7 @@ export class VideoPool {
     }
     s.hq.target = target;
     s.hq.ready = false;
-    s.hq.el.currentTime = target + 0.0005;
+    s.hq.el.currentTime = target + NUDGE;
   }
 
   private dropHq(s: Slot): void {
