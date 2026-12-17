@@ -48,6 +48,14 @@
 .fq-empty { padding: 12px 10px; color: var(--muted); font-size: 12.5px; }
 .fq-empty.error { color: #ff9a92; white-space: pre-line; }
 .fq-foot { padding: 5px 12px 6px; border-top: 1px solid #262b33; color: #6f7680; font-size: 11px; cursor: default; }
+/* The index being made: the file, its % and a bar (like the transcription's notice), under the results. */
+.fq-prog { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 9px; border-top: 1px solid #262b33; color: #a9b0ba; font-size: 11.5px; cursor: default; }
+.fq-prog-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fq-prog-row .ii { flex: none; color: var(--accent); animation: spin 1.4s linear infinite; }
+.fq-prog-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fq-prog-wait { flex: none; color: #6f7680; }
+.fq-prog-bar { height: 4px; border-radius: 2px; background: #262b33; overflow: hidden; }
+.fq-prog-bar > div { height: 100%; background: var(--accent); border-radius: 2px; transition: width .3s; }
 
 /* The model's offer: one quiet row between the list and the line under it. */
 .fq-offer { display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 12px; border-top: 1px solid #262b33; color: #b9c0ca; font-size: 12px; }

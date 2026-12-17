@@ -133,9 +133,23 @@ async function writeFootageIndex(file: string, index: FootageIndex): Promise<voi
 // ---------------------------------------------------------------------------
 // Frames
 
-/** Files the index covers: videos and photos (not animations, not sound). */
+/** Files the index covers: videos, photos and animations (from their render; not sound). */
 export function canIndex(info: MediaInfo | undefined): info is MediaInfo {
-  return !!info && (info.kind === "video" || info.kind === "image") && !info.hyperframes && info.width > 0 && info.height > 0;
+  return !!info && (info.kind === "video" || info.kind === "image") && info.width > 0 && info.height > 0;
+}
+
+/**
+ * The file whose pictures are indexed: an animation's render (made by the editor
+ * when it is idle; a new version of the animation is a new render, so a new index),
+ * else the file itself.
+ */
+export function indexedFile(projectDir: string, info: MediaInfo): string {
+  return info.hyperframes ? proxyPath(projectDir, info) : info.path;
+}
+
+/** It can be read now: an animation only once its render exists. */
+export function readyToIndex(projectDir: string, info: MediaInfo | undefined): info is MediaInfo {
+  return canIndex(info) && (!info.hyperframes || existsSync(proxyPath(projectDir, info)));
 }
 
 /** Where a file's frames are read from. */
@@ -152,6 +166,8 @@ export interface FrameSource {
 
 export function frameSource(projectDir: string, info: MediaInfo): FrameSource {
   if (info.kind === "image") return { file: info.path, image: true, keyframes: false, colour: "", duration: 0 };
+  // An animation: its render (WebM, every frame decoded: its keyframes are few), drawn in BT.709 by the browser.
+  if (info.hyperframes) return { file: proxyPath(projectDir, info), image: false, keyframes: false, colour: untaggedAsBt709("bt709"), duration: info.duration };
   const tone = isHdrTransfer(info.transfer) ? `${toneMapFilters(info.transfer)},` : "";
   const proxy = proxyPath(projectDir, info);
   // The proxy of an HDR file is already tone mapped and tagged BT.709; any other keeps its source's tags.

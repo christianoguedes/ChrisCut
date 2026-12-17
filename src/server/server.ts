@@ -603,7 +603,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const job = jobs.add("proxy", t("server.jobAnimation", { name: path.basename(path.dirname(info.path)) }), ({ progress, signal }) =>
       // Lower priority: it keeps going while the person works, without competing with them.
       ensureProxy(dir, info, (f) => progress(f), signal, { performance: "balanced" })
-        .then(() => void hfErrors.delete(info.path))
+        .then(() => {
+          hfErrors.delete(info.path);
+          // Its render is what the footage search indexes: look again now that it exists.
+          void footage?.sync().catch(() => {});
+        })
         .catch((e: Error) => {
           // Cancelled (new version, export, its sequence opened): not an error, it starts again later.
           if (!signal.aborted) hfErrors.set(info.path, `${info.hyperframes!.key}|${e.message}`);

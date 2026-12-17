@@ -21,7 +21,7 @@
  * says the whole project; remembered in this browser.
  */
 import "../styles/footage.css";
-import type { FootageModelStatus, FootageSearchHit, FootageSearchResponse, ServerEvent } from "../../../src/server/types.js";
+import type { FootageFileStatus, FootageModelStatus, FootageSearchHit, FootageSearchResponse, ServerEvent } from "../../../src/server/types.js";
 import { t, tn } from "../../../src/i18n/index.js";
 import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
@@ -83,6 +83,26 @@ export function lookedLine(res: FootageSearchResponse): HTMLElement | null {
   const pct = l.total > 0 ? Math.min(100, Math.round((l.seconds / l.total) * 100)) : l.indexed >= l.files ? 100 : 0;
   const tip = t("footageUi.lookedTip", { pct });
   return h("div", { class: "fq-foot", "data-looked": `${l.indexed}/${l.files}`, ...(l.indexed < l.files || pct < 100 ? { "data-tip": tip, "aria-label": tip } : {}) }, tn("footageUi.looked", l.files, { indexed: l.indexed }));
+}
+
+/**
+ * The index being made, under the results: the file being indexed with its
+ * progress bar, and how many wait (nothing when no file waits). The search
+ * answers from what is already indexed meanwhile, so the person knows more is coming.
+ */
+export function indexProgress(files: Record<string, FootageFileStatus>, nameOf: (assetId: string) => string): HTMLElement | null {
+  const all = Object.entries(files);
+  const running = all.find(([, f]) => f.state === "running");
+  const waiting = all.filter(([, f]) => f.state === "queued").length;
+  if (!running && !waiting) return null;
+  const pct = Math.round((running?.[1].progress ?? 0) * 100);
+  const text = running ? t("footageUi.bgFootage", { label: nameOf(running[0]), pct }) : t("footageUi.indexWaiting");
+  return h(
+    "div",
+    { class: "fq-prog", role: "status", "data-indexing": running ? running[0] : "", "data-pct": String(pct) },
+    h("div", { class: "fq-prog-row" }, inlineIcon("refresh", 12), h("span", { class: "fq-prog-text" }, text), waiting ? h("span", { class: "fq-prog-wait" }, tn("footageUi.bgWaiting", waiting)) : null),
+    h("div", { class: "fq-prog-bar" }, h("div", { style: `width:${running ? pct : 0}%` })),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -208,6 +228,10 @@ export class FootageSearch {
   private readonly drop = h("div", { class: "fq-drop", role: "listbox", hidden: true });
   private readonly list = h("div", { class: "fq-list" });
   private readonly foot = h("div", { class: "fq-foot-slot" });
+  /** The index being made (footage events), shown under the results. */
+  private readonly progress = h("div", { class: "fq-prog-slot" });
+  private indexFiles: Record<string, FootageFileStatus> = {};
+  private indexLoaded = false;
   private readonly offer: ModelOffer;
   private scope: "timeline" | "library" = localStorage.getItem(SCOPE_KEY) === "library" ? "library" : "timeline";
   private rows: Row[] = [];
@@ -235,7 +259,7 @@ export class FootageSearch {
     );
     this.el = h("div", { class: "fq" }, this.button, this.box);
     this.offer = new ModelOffer({ ready: () => this.run(true), message: env.message });
-    this.drop.append(this.list, this.offer.el, this.foot);
+    this.drop.append(this.list, this.progress, this.offer.el, this.foot);
     this.showScope();
 
     this.input.addEventListener("input", () => this.changed());
@@ -271,6 +295,15 @@ export class FootageSearch {
     this.input.focus();
     this.input.select();
     this.showDrop();
+    if (!this.indexLoaded) {
+      this.indexLoaded = true;
+      void api.footage().then((st) => ((this.indexFiles = st.files), this.drawProgress())).catch(() => {});
+    }
+  }
+
+  private drawProgress(): void {
+    const el = indexProgress(this.indexFiles, (id) => this.nameOf(id));
+    this.progress.replaceChildren(...(el ? [el] : []));
   }
 
   close(): void {
@@ -288,6 +321,12 @@ export class FootageSearch {
 
   /** The project or an index changed: the list on show is asked for again (times move with the clips, hits come as the index grows). */
   onEvent(ev: ServerEvent): void {
+    // The index's progress (each step of the file being indexed, and the queue with each project change).
+    if (ev.type === "footage" || ev.type === "project") {
+      this.indexFiles = ev.type === "footage" ? ev.state.files : (ev.snapshot.footage ?? {});
+      this.indexLoaded = true;
+      this.drawProgress();
+    }
     if (ev.type !== "project" || this.box.hidden || this.drop.hidden || !this.answered) return;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => this.run(true), 600);

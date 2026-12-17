@@ -332,6 +332,16 @@ describe("with the model", () => {
     expect(tip).toContain(t("footageUi.bgPause"));
     await shot(r, "activity-mark-working");
 
+    // The search says the index is being made: the file, its % and a bar, under the results.
+    const drop = await ask(r, "green");
+    const prog = drop.locator(".fq-prog");
+    await prog.waitFor({ state: "visible" });
+    await expect.poll(async () => (await prog.locator(".fq-prog-text").textContent()) ?? "").toMatch(/(shots|long)\.mp4/);
+    expect(await prog.getAttribute("role")).toBe("status");
+    expect(await prog.locator(".fq-prog-bar > div").count()).toBe(1);
+    await shot(r, "search-index-progress");
+    await closeSearch(r);
+
     // Another click pauses it again.
     await mark().click();
     await expect.poll(async () => (await lane(r)).paused).toBe(true);
