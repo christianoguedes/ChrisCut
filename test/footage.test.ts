@@ -42,7 +42,7 @@ const COLOURS: Record<string, [number, number, number]> = {
   magenta: [1, 0, 1],
 };
 /** A colour as a direction (not unit length: the index must normalise). */
-const vector = ([r, g, b]: number[], scale = 1) => [r - 0.5, g - 0.5, b - 0.5, 0.05].map((x) => x * scale);
+const vector = ([r, g, b]: number[], scale = 1) => [r - 0.5, g - 0.5, b - 0.5, 0.02].map((x) => x * scale);
 
 interface EmbedderLog {
   frames: number;

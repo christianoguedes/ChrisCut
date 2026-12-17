@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  appendSamples, decodeIndex, decodeIndexHeader, emptyIndex, encodeIndex, fileTimeToTimeline, float16Table, foldText, mergeHits, queryWords, scoreIndex, searchIndex, searchIndexes, searchText,
-  timelineToFileTime, toFloat16, unit, usedRanges, vectorAt, WEAK_LIFT, type FootageIndex, type TextSource,
+  appendSamples, decodeIndex, decodeIndexHeader, emptyIndex, encodeIndex, fileTimeToTimeline, float16Table, foldText, hitPlaces, mergeHits, queryWords, scoreIndex, searchIndex, searchIndexes, searchText,
+  timelineToFileTime, toFloat16, unit, usedRanges, vectorAt, visualSupport, WEAK_SIMILARITY, type FootageIndex, type TextSource,
 } from "../src/core/footage-search.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import { parseProject } from "../src/schema/project.js";
@@ -139,14 +139,46 @@ describe("the search", () => {
     expect(short.hits[0].end - short.hits[0].start).toBeLessThanOrEqual(11);
   });
 
-  it("flags a hit that is close to the typical score as weak, and still answers", () => {
+  it("flags a hit that scores low against the query as weak, and still answers", () => {
     // Nothing like the query: every frame scores about the same, one a hair more.
     const flat = Array.from({ length: 30 }, (_, t) => vec(0, [[1, t === 12 ? 0.05 : 0.02]]));
     const res = searchIndex(indexOf(flat), vec(1));
     expect(res.hits[0]).toMatchObject({ peak: 12, weak: true, score: 1 });
-    expect(res.hits[0].similarity - res.baseline).toBeLessThan(WEAK_LIFT);
-    // The same lift is not weak when asked for less.
-    expect(searchIndex(indexOf(flat), vec(1), { weakLift: 0.01 }).hits[0].weak).toBeUndefined();
+    expect(res.hits[0].similarity).toBeLessThan(WEAK_SIMILARITY);
+    // The same score is not weak when asked for less.
+    expect(searchIndex(indexOf(flat), vec(1), { weakSimilarity: 0.01 }).hits[0].weak).toBeUndefined();
+    // A thing that is there is sure however little it stands out from the rest (the score itself tells, not the lift):
+    // here it shows a little in every frame and well in one.
+    const everywhere = Array.from({ length: 30 }, (_, t) => vec(0, [[1, t === 12 ? 0.14 : 0.1]]));
+    const there = searchIndex(indexOf(everywhere), vec(1));
+    expect(there.hits[0]).toMatchObject({ peak: 12 });
+    expect(there.hits[0].similarity - there.baseline).toBeLessThan(0.06);
+    expect(there.hits[0].weak).toBeUndefined();
+    // "More like this" goes by the lift: pictures score high against pictures.
+    expect(searchIndex(indexOf(everywhere), vec(1), { weakSimilarity: 0, weakLift: 0.08 }).hits[0].weak).toBe(true);
+    expect(searchIndex(idx, vec(1), { weakSimilarity: 0, weakLift: 0.08 }).hits[0].weak).toBeUndefined();
+  });
+
+  it("gives the frame of a part of a file that looks most like the query", () => {
+    const found = searchIndex(idx, vec(1));
+    const files = [{ asset: "v", index: idx }];
+    const seen = visualSupport(files, vec(1), found);
+    // The beach shot: its middle is the most beach.
+    expect(seen({ asset: "v", start: 10, end: 20 })).toMatchObject({ peak: 15, score: 1 });
+    expect(seen({ asset: "v", start: 10, end: 20 })!.similarity).toBeGreaterThan(0.9);
+    // A scene of something else still has a best frame, with nothing over the typical score.
+    expect(seen({ asset: "v", start: 30, end: 40 })).toMatchObject({ score: 0 });
+    // The sample at a scene's end is the next scene's first frame: 20 is street, not beach.
+    expect(seen({ asset: "v", start: 16, end: 20 })!.peak).toBe(16);
+    // A photo: its one sample.
+    const photo = { ...appendSamples(emptyIndex("test-model", DIM, 0), [0], vec(1)), complete: true };
+    expect(visualSupport([{ asset: "p", index: photo }], vec(1), found)({ asset: "p", start: 0, end: 0 })).toMatchObject({ peak: 0 });
+    // Only the parts searched; a file that is not indexed, or a part with no sample: nothing.
+    const scoped = visualSupport([{ asset: "v", index: idx, ranges: [[17, 40]] }], vec(1), found);
+    expect(scoped({ asset: "v", start: 10, end: 20 })!.peak).toBe(17);
+    expect(scoped({ asset: "v", start: 0, end: 9 })).toBeNull();
+    expect(seen({ asset: "other", start: 0, end: 9 })).toBeNull();
+    expect(seen({ asset: "v", start: 70, end: 80 })).toBeNull();
   });
 
   it("searches only the parts asked (the timeline's scope) and skips what is left out", () => {
@@ -175,8 +207,10 @@ describe("the search", () => {
     expect(res.hits[1].score).toBeLessThan(1);
     expect(res.seconds).toBe(38);
     expect(searchIndexes([], vec(1))).toEqual({ hits: [], baseline: 0, samples: 0, seconds: 0 });
-    // One photo alone still answers (weak: there is nothing to compare it with).
-    expect(searchIndexes([{ asset: "photo", index: photo }], vec(1)).hits).toMatchObject([{ asset: "photo", weak: true }]);
+    // One photo alone still answers, and how much it looks like the query says how sure.
+    expect(searchIndexes([{ asset: "photo", index: photo }], vec(1)).hits).toMatchObject([{ asset: "photo", score: 1 }]);
+    expect(searchIndexes([{ asset: "photo", index: photo }], vec(1)).hits[0].weak).toBeUndefined();
+    expect(searchIndexes([{ asset: "photo", index: photo }], vec(3)).hits).toMatchObject([{ asset: "photo", weak: true }]);
   });
 
   it("searches a partial index as far as it goes", () => {
@@ -241,6 +275,27 @@ describe("file time and timeline time", () => {
     for (const t of [0, 3.25, 12.5, 31, 44.9]) for (const f of timelineToFileTime(project, t, sources)) expect(fileTimeToTimeline(project, f.asset, f.time, sources)).toContainEqual({ clip: f.clip, time: t });
   });
 
+  it("places a hit whose best moment was cut out at the part of it that still plays", () => {
+    // In a clip: there, the moment unchanged.
+    expect(hitPlaces(project, "v", { start: 14, end: 16, peak: 15 }, sources)).toEqual({ peak: 15, places: [{ clip: "a", time: 5 }, { clip: "c", time: 36 }] });
+    // A scene from 8 s whose first two seconds were trimmed: where the clip starts.
+    expect(hitPlaces(project, "v", { start: 8, end: 14, peak: 8 }, sources)).toEqual({ peak: 10, places: [{ clip: "a", time: 0 }] });
+    // A sample half a second before a clip's first frame (the picture search reaches that far).
+    expect(hitPlaces(project, "v", { start: 29, end: 30.5, peak: 29.5 }, sources)).toEqual({ peak: 30, places: [{ clip: "b", time: 10 }] });
+    // The best moment after the clip's end: the clip's last instant.
+    const tail = hitPlaces(project, "v", { start: 18, end: 24, peak: 22 }, sources);
+    expect(tail.peak).toBeCloseTo(20, 2);
+    expect(tail.places).toHaveLength(1);
+    expect(tail.places[0].clip).toBe("a");
+    expect(tail.places[0].time).toBeCloseTo(10, 2);
+    // Two clips play parts of it: the one nearest to the moment.
+    expect(hitPlaces(project, "v", { start: 18, end: 32, peak: 28 }, sources)).toEqual({ peak: 30, places: [{ clip: "b", time: 10 }] });
+    // Nothing of it plays: not in the edit, the moment stays.
+    expect(hitPlaces(project, "v", { start: 21, end: 29, peak: 25 }, sources)).toEqual({ peak: 25, places: [] });
+    expect(hitPlaces(project, "v", { start: 20, end: 25, peak: 20 }, sources)).toEqual({ peak: 20, places: [] });
+    expect(hitPlaces(project, "pic", { start: 0, end: 0, peak: 0 }, sources)).toEqual({ peak: 0, places: [{ clip: "p", time: 50 }] });
+  });
+
   it("gives the parts of a file the edit uses, merged", () => {
     expect(usedRanges(project, "v", sources)).toEqual([[10, 20], [30, 50], [55, 60]]);
     expect(usedRanges(project, "pic", sources)).toEqual([[0, 0]]);
@@ -303,7 +358,8 @@ describe("the text search", () => {
 
   it("finds what a visual log describes", () => {
     const hits = searchText([logged], "beach at sunset");
-    expect(hits[0]).toEqual({ asset: "broll", start: 0, end: 4, peak: 0, score: 1, source: "log", text: "Wide shot of a beach at sunset, two people walking." });
+    // The moment of a scene is its middle: what its description was written from (its first instant may still show the shot before).
+    expect(hits[0]).toEqual({ asset: "broll", start: 0, end: 4, peak: 2, score: 1, source: "log", text: "Wide shot of a beach at sunset, two people walking." });
     // "beach" alone is in two scenes; "sunset" only in one.
     expect(searchText([logged], "beach").map((h) => h.start)).toEqual([0, 9]);
     expect(searchText([logged], "dog ball")[0]).toMatchObject({ start: 9, score: 0.9, source: "log" });
@@ -320,6 +376,12 @@ describe("the text search", () => {
   it("keeps to the parts asked, orders best first then by file and time, and cuts at the limit", () => {
     expect(searchText([{ ...talk, ranges: [[30, 60]] }], "cachorro").map((h) => h.start)).toEqual([41]);
     expect(searchText([{ ...logged, ranges: [[5, 8]] }], "beach")).toEqual([]);
+    // A scene that only touches a searched part is not in it; one partly in it answers from that part.
+    expect(searchText([{ ...logged, ranges: [[4, 9]] }], "beach")).toEqual([]);
+    expect(searchText([{ ...logged, ranges: [[3, 8]] }], "beach").map((h) => [h.start, h.end, h.peak])).toEqual([[0, 4, 3.5]]);
+    expect(searchText([{ ...logged, ranges: [[0, 1], [10, 12], [13, 15]] }], "beach").map((h) => [h.start, h.peak])).toEqual([[0, 0.5], [9, 12]]);
+    // A word cut by the start of a part is still heard in it.
+    expect(searchText([{ ...talk, ranges: [[41.2, 60]] }], "cachorros").map((h) => h.start)).toEqual([41]);
     const both = searchText([logged, talk], "bola ball dog cachorro");
     expect(both.map((h) => h.asset)).toEqual(["broll", "talk"]);
     expect(searchText([talk, logged], "cachorro beach", { limit: 2 })).toHaveLength(2);
@@ -343,5 +405,48 @@ describe("one list of hits", () => {
     expect(weak.map((h) => h.source)).toEqual(["speech", "log", "visual"]);
     expect(weak[2]).toMatchObject({ weak: true, score: 1, similarity: 0.12 });
     expect(mergeHits(visual, text, 2)).toHaveLength(2);
+  });
+
+  it("shows a described scene at its best frame and orders equal descriptions by the picture", () => {
+    // Three scenes say "wreath"; the picture search likes the third most, then the first.
+    const text = [
+      { asset: "v", start: 30, end: 36, peak: 33, score: 1, source: "log" as const, text: "A wall with a TV and, above it, a wreath." },
+      { asset: "v", start: 36, end: 47, peak: 41.5, score: 1, source: "log" as const, text: "A door, a wreath." },
+      { asset: "v", start: 47, end: 52, peak: 49.5, score: 1, source: "log" as const, text: "Two stockings and a wreath." },
+      { asset: "v", start: 60, end: 62, peak: 60, score: 1, source: "speech" as const, text: "the wreath" },
+      { asset: "other", start: 0, end: 5, peak: 2.5, score: 1, source: "log" as const, text: "A wreath." },
+    ];
+    const visual = [
+      { asset: "v", start: 48.5, end: 50.5, peak: 49, similarity: 0.11, score: 1 },
+      { asset: "v", start: 65.5, end: 66.5, peak: 66, similarity: 0.1, score: 0.9 },
+      { asset: "v", start: 31.5, end: 32.5, peak: 32, similarity: 0.08, score: 0.5 },
+    ];
+    const frames: Record<number, { peak: number; similarity: number; score: number }> = { 30: { peak: 32, similarity: 0.08, score: 0.5 }, 36: { peak: 42, similarity: 0.06, score: 0.1 }, 47: { peak: 49, similarity: 0.11, score: 1 } };
+    const seen = (h: { asset: string; start: number }) => (h.asset === "v" ? frames[h.start] ?? null : null);
+    const merged = mergeHits(visual, text, 8, seen);
+    expect(merged.map((h) => [h.source, h.asset, h.peak])).toEqual([
+      ["log", "v", 49],
+      ["log", "v", 32],
+      ["log", "v", 42],
+      // No picture to go by: after the ones with one, in the order given.
+      ["speech", "v", 60],
+      ["log", "other", 2.5],
+      // The picture hits inside those scenes are those scenes; the one elsewhere stays.
+      ["visual", "v", 66],
+    ]);
+    expect(merged[0]).toMatchObject({ start: 47, end: 52, score: 1, similarity: 0.11, text: "Two stockings and a wreath." });
+    expect(merged[3].similarity).toBeUndefined();
+    // Without pictures: the order given (file order), every visual hit listed.
+    expect(mergeHits(visual, text).map((h) => h.peak)).toEqual([33, 41.5, 49.5, 60, 2.5, 49, 66, 32]);
+    // The picture never lifts a partial description over a full one.
+    const partial = mergeHits([], [{ ...text[2], score: 0.9 }, text[1]], 8, seen);
+    expect(partial.map((h) => h.peak)).toEqual([42, 49]);
+    // A description with only some of the words does not bury the moment the pictures found in its scene:
+    // the scene stands where that picture hit would have.
+    const some = mergeHits(visual, [{ ...text[2], score: 0.45 }], 8, seen);
+    expect(some.map((h) => [h.source, h.peak])).toEqual([["log", 49], ["visual", 66], ["visual", 32]]);
+    // A weak picture hit lifts it no more than a weak hit is worth.
+    const dim = mergeHits([{ ...visual[0], weak: true }, visual[1]], [{ ...text[2], score: 0.45 }], 8, seen);
+    expect(dim.map((h) => [h.source, h.peak])).toEqual([["visual", 66], ["log", 49]]);
   });
 });

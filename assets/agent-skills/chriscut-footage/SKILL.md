@@ -26,7 +26,7 @@ Times in a log, a transcript and a search hit are seconds **in the file**. On th
 `search_footage({ query })`: write a short description of the picture you want, as a phrase: "a hand opening a door", "wide shot of the city at night", "two people laughing at a table". Not a question, not a list of keywords. Words that were spoken work too.
 
 - `scope: "library"` (default) looks at every file of the project, also the ones not on the timeline; `"timeline"` only at what the clips play. `assets` limits it to some files.
-- Each hit: `asset`, `at` (the best second), `range` (start and end of the moment), `by` (`"visual"`, `"speech"` or `"log"`), `score`, `weak`.
+- Each hit: `asset`, `at` (the best second; for a `"log"` hit, the frame of the described scene that looks most like the query), `range` (start and end of the moment), `by` (`"visual"`, `"speech"` or `"log"`), `score`, `weak`. Scenes whose description matches equally come ordered by how much their picture looks like the query.
 - The picture search is good at scenes, people, actions and places. It is weak at colours, visual style, small objects and text on screen. It always answers its best guess: a `weak` hit may not be there at all. **Look before you rely on it**: for a moment on the timeline, `screenshot` at its timeline time; otherwise the visual log's line for that scene.
 - The answer says how much of the footage it looked at: while the index is being made, some files are not searched yet. Say so rather than "there is no such shot".
 - `find_similar({ asset, time })` finds moments that look like one you have: more of the same place or subject, and the near-duplicates of a shot.

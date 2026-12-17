@@ -2,7 +2,7 @@
  * Footage search in the editor, driven in headless Chrome: the activity mark of
  * the background work (appears while indexing, says why it holds, a click
  * pauses and resumes), the timeline's search field (button and Ctrl+F, hits
- * with pictures, Enter moves the playhead and selects the clip, the other
+ * with pictures, Enter moves the playhead, selects the clip and puts the search away, the other
  * places of a moment, what is said, weak hits, the line that says how much was
  * looked at, the two scopes), the media window (from a hit that is not in the
  * edit, from the library's menu and a double click: a hit seeks, the visual
@@ -43,7 +43,7 @@ import { freshDir } from "./helpers.js";
 // The fake embedder (as in footage.test.ts): colours in, colours out.
 
 const COLOURS: Record<string, [number, number, number]> = { red: [1, 0, 0], green: [0, 1, 0], blue: [0, 0, 1], yellow: [1, 1, 0], white: [1, 1, 1], magenta: [1, 0, 1] };
-const vector = ([r, g, b]: number[], scale = 1) => [r - 0.5, g - 0.5, b - 0.5, 0.05].map((x) => x * scale);
+const vector = ([r, g, b]: number[], scale = 1) => [r - 0.5, g - 0.5, b - 0.5, 0.02].map((x) => x * scale);
 /** How slow the fake is now (ms per batch): slow while the activity mark is looked at. */
 const mode = { slowMs: 0 };
 function fakeEmbedder(): FootageEmbedder {
@@ -430,8 +430,18 @@ describe("with the model", () => {
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await editor(r)).time).toBeCloseTo(places[0].time, 1);
     expect((await editor(r)).selection).toEqual({ kind: "clip", id: "c1" });
-    // The list stays, to walk on.
-    expect(await drop.isVisible()).toBe(true);
+    // The person is there: the search goes away (field and list), and the keys are the timeline's again.
+    const box = page.locator(".tl-toolbar .fq-box");
+    await expect.poll(() => box.isVisible()).toBe(false);
+    expect(await drop.isVisible()).toBe(false);
+    expect(await page.locator('[data-act="footage-search"]').isVisible()).toBe(true);
+    expect(await page.evaluate(() => document.activeElement?.classList.contains("fq-input"))).toBe(false);
+    // Opened again it shows the same list, the query selected, the hit gone to marked.
+    await page.keyboard.press("Control+f");
+    await drop.waitFor({ state: "visible" });
+    expect(await page.locator(".fq-input").inputValue()).toBe("green");
+    expect(await page.locator(".fq-input").evaluate((el: HTMLInputElement) => el.selectionEnd! - el.selectionStart!)).toBe(5);
+    expect(await row.evaluate((el) => el.classList.contains("went"))).toBe(true);
 
     // The same moment plays again in the second clip: its place is a chip on the hit.
     expect(places.length).toBe(2);
@@ -442,21 +452,30 @@ describe("with the model", () => {
     await chip.click();
     await expect.poll(async () => (await editor(r)).time).toBeCloseTo(places[1].time, 1);
     expect((await editor(r)).selection).toEqual({ kind: "clip", id: "c2" });
+    await expect.poll(() => box.isVisible()).toBe(false);
 
     // The arrows walk the list; Enter goes to the hit on show; a click too.
     if (res.hits.length > 1 && res.hits[1].timeline?.length) {
-      await page.locator(".fq-input").focus();
+      await page.keyboard.press("Control+f");
+      await drop.waitFor({ state: "visible" });
       await page.keyboard.press("ArrowDown");
       expect(await rows.nth(1).evaluate((el) => el.classList.contains("on"))).toBe(true);
       expect(await rows.first().evaluate((el) => el.classList.contains("on"))).toBe(false);
       await page.keyboard.press("Enter");
       await expect.poll(async () => (await editor(r)).time).toBeCloseTo(res.hits[1].timeline![0].time, 1);
+      await expect.poll(() => box.isVisible()).toBe(false);
+      await page.keyboard.press("Control+f");
+      await drop.waitFor({ state: "visible" });
       await page.keyboard.press("ArrowUp");
       expect(await rows.first().evaluate((el) => el.classList.contains("on"))).toBe(true);
+    } else {
+      await page.keyboard.press("Control+f");
+      await drop.waitFor({ state: "visible" });
     }
     await row.click();
     await expect.poll(async () => (await editor(r)).time).toBeCloseTo(places[0].time, 1);
     expect((await editor(r)).selection).toEqual({ kind: "clip", id: "c1" });
+    await expect.poll(() => box.isVisible()).toBe(false);
     await closeSearch(r);
     expect(await page.locator(".fq-drop").count()).toBe(0);
   });
@@ -687,6 +706,18 @@ describe("with the model", () => {
     const res = await search(r, { q: "fake caption", scope: "timeline" });
     const described = res.hits.filter((h) => h.source === "log");
     expect(described.length).toBeGreaterThan(0);
+    // Searched in the timeline, a described scene is in the edit even when its first seconds were trimmed (the first
+    // scene starts at 0, the clips play the file from 2 s): it is shown at a frame the clips play, the one of the scene
+    // that looks most like the query, and the picture hits inside it are not listed again.
+    expect(described.some((h) => h.start < 2)).toBe(true);
+    for (const h of described) {
+      expect(h.timeline?.length, h.text).toBeGreaterThan(0);
+      expect(h.peak, h.text).toBeGreaterThanOrEqual(Math.max(2, h.start));
+      expect(h.peak, h.text).toBeLessThanOrEqual(h.end);
+      expect(typeof h.similarity, h.text).toBe("number");
+    }
+    expect(res.hits.filter((v) => v.source === "visual" && described.some((d) => d.asset === v.asset && v.peak >= d.start && v.peak <= d.end))).toEqual([]);
+    expect(await drop.locator('.fq-hit[data-source="log"].out').count()).toBe(0);
     const row = drop.locator('.fq-hit[data-source="log"]').first();
     expect(await drop.locator('.fq-hit[data-source="log"]').count()).toBe(described.length);
     // (The list puts what is in the edit first: the same hits, maybe in another order.)
