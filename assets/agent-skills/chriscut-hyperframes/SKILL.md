@@ -7,14 +7,16 @@ description: How HyperFrames works inside the ChrisCut video editor. Read this f
 
 ChrisCut is a video editor. A HyperFrames animation is a clip on its timeline (an overlay with transparency, like a lower third, a title, a chart, a transition or a full-screen card), not a standalone HyperFrames project or film. The official HyperFrames skills (`hyperframes`, `hyperframes-cli`, `media-use`, shipped with the same CLI version the editor runs) are the reference for writing good compositions and motion; this skill says what is different here.
 
-## First: ask how it will be adjusted
+## First: how it will be adjusted
 
-Before writing a **new** animation, unless the user already said it (in this conversation or in the memories), ask one short question and wait for the answer; recommend one of the two for the job at hand:
+**Simple animations are always editable in the editor. Do not ask.** A banner or strip with text, a lower third, a title, a label or tag, a dialog box, speech bubble or balloon, a quote card, a callout with an arrow, a simple end card, a logo with a line of text: write each of these the editable way ("Write it so the user can edit it without code"), with its texts as variables ("Texts are variables"). The person will want to nudge a position, a time or a word by hand, and that must not cost a new request.
+
+For anything else that is **new**, unless the user already said it (in this conversation or in the memories), ask one short question and wait for the answer; recommend one of the two for the job at hand:
 
 - **Editable in the editor**: every visible piece (text, shape, image, logo) is its own element, a layer of its own in the sequence editor, with its timing and motion written the way the editor can edit (see "Write it so the user can edit it without code"). The user moves, times, crops, hides and animates each piece by hand, without asking again. More code and more layers: it takes longer to make and is a little heavier to play.
 - **Adjusted by the AI**: a compact animation, few layers, effects computed in code (loops, functions, generated elements). Lighter and quicker to make, but changes other than texts and variables go through a new request to the AI.
 
-A lower third, title or card the user will reuse and tweak fits the first; a one-off complex effect (particles, generative motion, data-driven charts) fits the second. Do not ask for a small change to an existing animation: keep the way it is written. When the user picks one, save it as a project memory so later animations follow it without asking.
+A piece the user will reuse and tweak fits the first; a one-off complex effect (particles, generative motion, data-driven charts) fits the second, and only that kind is worth asking about. Even then, the texts on screen stay variables. Do not ask for a small change to an existing animation: keep the way it is written. When the user picks one, save it as a project memory so later animations follow it without asking; a memory that says "adjusted by the AI" does not turn a simple banner or dialog box into a compact one unless it names that kind of piece.
 
 ## Workflow
 
@@ -70,11 +72,13 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 
 ## The animation guide
 
-A message with an `<animation-guide>` block comes from the editor's **Animation** button: the person marked a few options (what it is, length, where it shows, style, colors and mood, characters, motion, text on screen, narration) before writing. They are hints for that request: follow them, decide what is not marked, and let the message win where the two disagree. The block says what to do about the narration and asks for a short script to approve before building; with it, do not ask the "how it will be adjusted" question above (editable, unless they say otherwise).
+A message with an `<animation-guide>` block comes from the editor's **Animation** button: the person marked a few options (what it is, length, where it shows, style, colors and mood, characters, motion, text on screen, narration) before writing. They are hints for that request: follow them, decide what is not marked, and let the message win where the two disagree. The block says what to do about the narration and asks for a short script to approve before building; with it, do not ask the "how it will be adjusted" question above (editable, unless they say otherwise), and the text on screen is variables as always.
 
-## Per-clip texts (variables)
+## Texts are variables
 
-When a text changes from one use to another (name and role on a lower third, a title, a number), declare a variable on the root and bind it:
+**Use variables for the text on screen whenever it is possible, not only when you expect a second use.** Every text a person reads in the animation (a name, a role, a title, a line of a banner, what a dialog box says, a number, a date, a call to action) is a variable with the real text as its default. Then the person fixes a word in the inspector (Texts / Variables) without opening the code or asking you, and the same animation serves the next clip with other words. One variable per piece of text (`title`, `subtitle`, `line1`, `line2`), with a `label` in the user's language. Leave as literal text only what cannot be bound: text drawn by code (letters split and animated one by one by a script, text on a canvas or in 3D) and text that is part of the artwork (a logo). When you leave a text literal, say so in your answer.
+
+Declare each variable on the root and bind it:
 
 ```html
 <div id="root" data-composition-id="lower-third" data-width="1080" data-height="1920" data-duration="5"
@@ -83,7 +87,7 @@ When a text changes from one use to another (name and role on a lower third, a t
 </div>
 ```
 
-Types: `string`, `number` (`min`, `max`, `step`), `color`, `boolean`, `enum` (`options: [{value, label}]`); `var(--id)` in CSS and `data-var-src` on images also work. Each clip of the same animation gives its own values in `clips[].variables` of the project (`patch_project`); the user edits them in the inspector (Texts / Variables). To change one clip's text, set its variables instead of editing the HTML (the HTML is shared by every clip of the animation).
+Types: `string`, `number` (`min`, `max`, `step`), `color`, `boolean`, `enum` (`options: [{value, label}]`); `var(--id)` in CSS and `data-var-src` on images also work. Each clip of the same animation gives its own values in `clips[].variables` of the project (`patch_project`); the user edits them in the inspector (Texts / Variables). To change one clip's text, set its variables instead of editing the HTML (the HTML is shared by every clip of the animation). A text of several lines is one variable per line. Size the box for longer words than your default (no fixed width that cuts the text): a `screenshot` with a long value on the clip shows whether it still fits.
 
 ## Write it so the user can edit it without code
 
@@ -92,7 +96,7 @@ Double clicking the clip opens its sequence editor: every timed element is a tra
 - **Elements**: written in the HTML (not created by script), each with a stable `id`, `class="clip"`, `data-start` and `data-duration` as numbers. Moving, trimming and reordering them changes those attributes.
 - **Tweens**: `tl.to(…)`, `tl.from(…)`, `tl.fromTo(…)` and `tl.set(…)` on one `#id` selector, with literal numbers for `x`, `y`, `scale`, `rotation`, `opacity`, `width`, `height`, `duration` and the position (`tl.to("#title", { x: 0, opacity: 1, duration: 0.6, ease: "power3.out" }, 0.4)`). Keyframes, values, timing and ease become editable.
 - **Crop**: the inspector's Crop section cuts an element's edges inside the animation. Each edge is a CSS variable in percent of the element's box (`--crop-left`, `--crop-top`, `--crop-right`, `--crop-bottom`, 0–100) and `--crop-feather` (px, 0–500) softens them. The editor writes the values like any other property (`gsap.set("#photo", { "--crop-left": 20 })`, `tl.to("#photo", { "--crop-top": 40, duration: 1 }, 0.5)`, keys quoted) and adds once, in the element's `style`, the variables at 0 and a `mask-image` of two gradients (with `mask-composite: intersect`) that reads them. The inspector shows one stopwatch for the whole crop: once animated, each edit keys all five variables at the same time, so prefer keyframes that set every crop variable together. To crop or reveal an element, use the same variables and mask instead of `clip-path`, so the user can keep editing it.
-- **Texts and variables**: literal text inside an element, or `data-var-text`.
+- **Texts and variables**: `data-var-text` (the default, see "Texts are variables"), or literal text inside an element.
 - **Structure**: the user can delete, duplicate, split, hide (`data-chriscut-hidden` plus an inline `display: none !important`), mute (`muted` on `<audio>`/`<video>`) and reorder layers (top layer = highest `data-track-index` and an inline `z-index`). Duplicating or splitting copies the element with a new id (`<id>-2`) and copies its tweens retargeted to it, so keep each tween on one `#id` (a statement that animates several elements together blocks deleting and copying them). Leave `data-chriscut-hidden` and these inline styles as they are: they are the user's choices.
 
 - **Layers**: give every piece its own `data-track-index` (0 at the bottom, counting up; the highest is drawn on top), so each one is a layer the user can hide, lock and move up or down. Keep the HTML order the same as the layer order. Sounds take their own indexes too, above the visuals.
