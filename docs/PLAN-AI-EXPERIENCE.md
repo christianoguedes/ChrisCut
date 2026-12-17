@@ -10,9 +10,10 @@ Decisions already taken with the user (do not reopen them):
 | The other skills | Stay, complete and independent. A flow that already knows the subject (Auto edit button, Create animation, the Text screen) **injects** the specialist skill into the message, so the assistant does not spend a call reading it. |
 | New specialist skills | `chriscut-framing`, `chriscut-audio`, `chriscut-footage`. |
 | Creativity | Four levels on the Auto edit card. Default 2. The card always opens on the **last level the person used** (in any project). It is a prompt level, not a model temperature: the assistants' CLIs expose no temperature. |
+| The marked options | The card opens with the options that were marked in the **last auto edit, in any project**, the same way as the creativity level. A new project no longer starts from the factory marks. |
 | Memory | The assistant saves by itself, without asking. Every save shows in the chat as a card (undo, move to the other memory). Every use shows as "Memory applied". |
-| Options (chips) | Dynamic: ordered and pre-marked by the person's use, hidden when they cannot apply, and new ones created **by the assistant by itself** (they appear without a confirmation; the person removes one with its ✕). |
-| Auto reframe by the assistant | **Already built** in the branch `claude/assistant-auto-reframe` (tools `reframe_people`, `auto_reframe`, "Who speaks"). Do not build it again: see phase 0. |
+| Options (chips) | Dynamic: placed in the main row or behind "more…" by the person's use, hidden when they cannot apply, and new ones created **by the assistant by itself** (they appear without a confirmation; the person removes one with its ✕). |
+| Auto reframe by the assistant | **Already built and finished** in the branch `claude/assistant-auto-reframe` (tools `reframe_people`, `auto_reframe`, "Who speaks"; last commit `7249f67`), not yet in `main` when this plan was written. Do not build it again: see phase 0. The skills of this branch were checked against that branch's final tool descriptions. |
 
 ---
 
@@ -74,6 +75,8 @@ export interface Learning {
   autoEdit: {
     creativity: 1 | 2 | 3 | 4;
     style: string;
+    /** The options as the person left them the last time, in any project (phase 2.3). Absent until they touch the card. */
+    last?: LastOptions;
     /** One entry per auto edit sent from the card, newest last, at most 30. */
     runs: LearnedRun[];
     /** Options created by the assistant or the person. At most 24. */
@@ -83,6 +86,15 @@ export interface Learning {
   memory: Record<string, MemoryMeta>;
   /** Preferences saved in ONE project that may be general: shown to the assistant in other projects. At most 40. */
   candidates: MemoryCandidate[];
+}
+
+export interface LastOptions {
+  on: string[];               // ids of the options that are on: built-in toggle ids and custom chip ids ("duration" is NOT here)
+  duration: number | null;    // the target length when the Duration chip is on
+  seconds: number;            // the last length typed, kept while the chip is off
+  /** The format the "reframe" option pointed at when it was marked; it is only marked again in a project with the same target. */
+  reframeTarget?: "9:16" | "16:9";
+  more: boolean;              // the "more…" row was open
 }
 
 export interface LearnedRun {
@@ -143,7 +155,7 @@ export class LearningStore {
 Routes in `src/server/server.ts` (next to `/api/memory`):
 
 - `GET /api/learning` → the whole `Learning` (the card needs creativity, style, runs, chips).
-- `PATCH /api/learning/auto-edit` body `{ creativity?, style? }` → validated, saved, returns `Learning`.
+- `PATCH /api/learning/auto-edit` body `{ creativity?, style?, last? }` → validated (`last` with the `LastOptions` zod schema: `on` at most 60 ids of at most 40 characters), saved, returns `Learning`.
 - `DELETE /api/learning/chips/:id` → removes a custom chip, returns `Learning`.
 - After every write, `broadcast({ type: "learning" })`; add `| { type: "learning" }` to `ServerEvent` in `src/server/types.ts`.
 
@@ -261,21 +273,51 @@ Where the values live:
 
 - The card reads `api.learning()` when it opens and on the `learning` socket event. The control shows `learning.autoEdit.creativity` and `.style`: **the last used, whatever the project**. A first-time user sees 2 and "auto".
 - Changing either one calls `api.setAutoEditPrefs({ creativity })` / `({ style })` at once (so it is remembered even if the person closes the card without sending) and is included in the options sent with the message.
-- Remove nothing from the existing per-project `localStorage` memory of the toggles in this phase (phase 5 replaces it).
+- The marks of the toggles follow the same idea, with their own rules: 2.3.
 
 The person's message keeps showing the options as tags: add two tags, the creativity label (only when it is not 2) and the style label (only when it is not "auto"). The function is `tags…` near line 82 of `web/src/ui/auto-edit.ts`.
 
 Labels (pt in brackets, write all four languages): 1 Faithful (Fiel), 2 Balanced (Equilibrado), 3 Creative (Criativo), 4 Bold (Ousado). Tooltips, pt: 1 "Faz só o que está marcado, sem inventar"; 2 "Monta a história e sugere ideias, sem aplicar o que não foi pedido"; 3 "Escolhe um conceito e pode usar recursos gratuitos que não foram marcados"; 4 "Pode reinventar a ordem e o estilo; tudo continua desfazível". Style labels, pt: Automático, Reels/Shorts, Pessoa falando, Entrevista, Institucional, Documentário, Vlog, Tutorial, Evento, Promo.
 
-### 2.3 Server
+### 2.3 The marked options stay for the next edit
+
+Today the marks are remembered **per project** in `localStorage` (`chrisCut.autoEdit`, keyed by the project file: `readSaved` / `save` in `web/src/ui/auto-edit.ts`), so every new project starts again from the factory marks (captions and cut pauses). The user wants the same behaviour as the creativity level: **what was marked last time is marked next time, whatever the project.**
+
+Rule: there is one remembered set of marks per user, `learning.autoEdit.last` (0.4). The card always opens on it.
+
+1. **Reading.** `readSaved()` becomes: `learning.autoEdit.last` when present → `options` built from it (below); otherwise, **once**, migrate: the current project's entry of the old `localStorage` key when it exists, else `autoEditDefaults()`. Delete the per-project read after that (keep `localStorage.removeItem("chrisCut.autoEdit")` out: leave the old key alone, simply stop reading it once `last` exists).
+2. **Building the options from `last`** (a pure function in `src/core/auto-edit.ts`, so it is tested without a browser):
+
+```ts
+/** The card's options for this project from what was marked last time. */
+export function optionsFromLast(last: LastOptions, ctx: { format: { width: number; height: number }; customIds: string[] }): { options: AutoEditOptions; seconds: number; more: boolean }
+```
+
+   - every built-in toggle: on when its id is in `last.on`; ids that no longer exist are ignored; the excluding pair (`calmPace` / `dynamicPace`) can never both be on (`parseAutoEditOptions` already resolves it);
+   - `duration`: `last.duration` (a number means the chip is on with that value), `seconds`: `last.seconds`;
+   - **`reframe` is the one exception**: it is on only when `last.on` has it **and** `reframeTarget(ctx.format).aspect === last.reframeTarget`. Reason: the option flips the format (horizontal → 9:16, vertical → 16:9); marked for a horizontal project, it must not silently turn the next, already vertical, project into 16:9;
+   - custom chips (phase 5.5): on when their id is in `last.on` and in `ctx.customIds` (the chips that exist and show in this project);
+   - `creativity` and `style` are not part of `last`: they come from `learning.autoEdit.creativity` / `.style` as in 2.2.
+3. **Writing.** Every change on the card (a toggle, the duration field, the "more…" row) calls `api.setAutoEditPrefs({ last })` with the whole new `LastOptions`, debounced by 300 ms; sending the request writes it once more without waiting for the debounce. `last.on` is written from the person's marks **before** phase 5.3 hides inapplicable options: an option hidden because this timeline has no speech keeps its remembered state for the next project (it is sent as off for this one, not forgotten). `reframeTarget` is written only when `reframe` is on.
+4. **Two windows.** The card listens to the `learning` socket event and re-reads `last`, unless the person is typing in the duration field (do not steal the focus: skip the re-render while `document.activeElement` is inside the card's inputs).
+5. **Paid options.** `narrator` stays marked like the others when it was marked last time: the person asked for the marks to stay. Because it spends credits, a remembered-on `narrator` chip shows the small coin/warning mark with the tooltip `autoEdit.tip.narrator` (it already says it uses ElevenLabs credits). No dialog, no extra sentence.
+6. **"Reset" affordance.** With marks that persist, the person needs one click back to the factory set: a small icon button at the end of the chips row (`data-tip` `autoEdit.resetMarks`: "Factory options" / "Opções de fábrica") that sets the marks to `autoEditDefaults()` (creativity 2, style auto included) and writes them.
+
+Tests:
+
+- `test/auto-edit.test.ts` (pure): `optionsFromLast` — marks come back; an unknown id is ignored; both paces in `last.on` give one; `reframe` marked with target `9:16` is on for a 1920×1080 project and **off** for a 1080×1920 one; duration and seconds; custom ids.
+- `test/learning.test.ts`: `PATCH /api/learning/auto-edit` with `last` saves it; an invalid `last` (an `on` of 61 ids) is refused with 400.
+- `test/auto-edit-ui.test.ts` (Playwright): mark Music and Hook in project A, send; open project B (another folder): Music and Hook are marked, and the request body sent from B has them on. Mark nothing else, press the reset button: only the factory marks are on. A project that had old per-project marks in `localStorage` and no `last` opens with those marks once (migration).
+
+### 2.4 Server
 
 `POST /api/chat` already validates `autoEdit` with `parseAutoEditOptions`: nothing to add for the two fields. In `AutoEdit.request` (`src/server/auto-edit.ts`), after `begin`, also record the run in the learning store (phase 5.1 gives the exact entry; in this phase write only `creativity` and `style` back: `learning.update(l => { l.autoEdit.creativity = options.creativity; l.autoEdit.style = options.style; })`). `AutoEditHost` gains `learning: LearningStore`.
 
-### 2.4 "More creative" as a refinement
+### 2.5 "More creative" as a refinement
 
 Add two refinement ids to `REFINEMENTS` in `web/src/ui/auto-edit.ts`: `creative` ("More creative" / "Mais criativo": message "Redo this edit one creativity level up: take more liberties with the opening, the pace and the graphics.") and `simpler` ("Simpler" / "Mais simples": "Redo this edit one creativity level down: closer to the material, fewer effects."). The skill's "Refinements and undo" already tells the assistant what to do with them.
 
-### 2.5 Tests
+### 2.6 Tests
 
 - `test/auto-edit.test.ts`: `parseAutoEditOptions({})` gives `creativity: 2, style: "auto"`; `creativity: 5` and `style: "x"` are refused naming the field; the block contains `creativity: 3 (creative)` and `style=reels`.
 - `test/auto-edit-ui.test.ts` (Playwright): the control starts on 2; choosing 3 and sending puts `creativity: 3` in the request body; opening **another project** shows 3; the style select the same.
@@ -529,7 +571,7 @@ The reflection pass sends the person's message, the assistant's answer and the m
 
 ## Phase 5. Dynamic options (chips)
 
-Today: 18 options fixed in `AUTO_EDIT_CHIPS`, 7 of them behind "more…", the marks remembered per project in `localStorage`, 6 fixed refinement buttons. A new project always starts from the same two marks (captions, cut pauses), whatever the person always turns on.
+Today: 18 options fixed in `AUTO_EDIT_CHIPS`, 7 of them behind "more…", 6 fixed refinement buttons. Which options are **marked** is already settled by phase 2.3 (the last marks stay). This phase decides which options **exist and where they sit**.
 
 ### 5.1 Record every run
 
@@ -537,24 +579,19 @@ In `AutoEdit.request` (`src/server/auto-edit.ts`), push a `LearnedRun` (see 0.4)
 
 `POST /api/auto-edit/undo` sets `undone: true` on the newest run of this project. A refinement button press: `POST /api/chat` body gets `refine?: string` (the label), which is appended to the newest run's `refinements`.
 
-### 5.2 Order and marks by use (pure, `src/core/learning.ts`)
+### 5.2 Main row or "more…", by use (pure, `src/core/learning.ts`)
+
+The marks themselves are not computed from statistics: they are the last ones the person used (2.3). Use decides only the **row** an option sits in.
 
 ```ts
 export interface ChipRank { id: string; uses: number; shown: number; rate: number }
 /** For each option id: how often it was on in the last 10 runs that showed it. */
 export function chipStats(runs: LearnedRun[]): Map<string, ChipRank>
-/** The options a NEW project starts with: on in at least 60% of the runs that showed it, with at least 3 such runs; with fewer than 3 runs in all, the built-in defaults. */
-export function learnedDefaults(runs: LearnedRun[], builtinDefaults: string[]): string[]
-/** Ids behind "more…" that go to the main row: on in at least 3 of the last 10 runs. Ids of the main row that go behind "more…": shown 8 times or more and never on. `captions`, `duration` and `music` never leave the main row. */
-export function chipPlacement(runs: LearnedRun[], chips: { id: string; more?: boolean }[]): { main: string[]; more: string[] }
+/** Ids behind "more…" that go to the main row: on in at least 3 of the last 10 runs. Ids of the main row that go behind "more…": shown 8 times or more and never on. `captions`, `duration` and `music` never leave the main row. An option that is on right now is always drawn in the main row, whatever its statistics, so a remembered mark is never hidden. */
+export function chipPlacement(runs: LearnedRun[], chips: { id: string; more?: boolean }[], on: string[]): { main: string[]; more: string[] }
 ```
 
-The card (`web/src/ui/auto-edit.ts`):
-
-- A project that has saved marks in `localStorage` keeps them (the person's choice for that video).
-- A project without saved marks starts from `learnedDefaults` instead of `autoEditDefaults()`. Excluding options (`calmPace` / `dynamicPace`): if both would be on, keep the one with the higher rate.
-- The order inside each row stays the built-in order (people find buttons by position); only the row (main or "more…") changes, by `chipPlacement`.
-- Never auto-mark an option that spends credits (`narrator`) or changes the format (`reframe`): `learnedDefaults` filters them out even at 100%.
+The card (`web/src/ui/auto-edit.ts`): the order inside each row stays the built-in order (people find buttons by position); only the row changes, by `chipPlacement`. Replace the current rule that opens "more…" when a hidden option is on (`AUTO_EDIT_CHIPS.some((c) => c.more && chipOn(options, c.id))` in `readSaved`) by the "on is always in the main row" rule above.
 
 ### 5.3 Hide what cannot apply (pure, `src/core/auto-edit.ts`)
 
@@ -568,7 +605,7 @@ export function inapplicableChips(ctx: AutoEditContext): AutoEditChipId[]
 - `ctx.offTimeline === 0`: `libraryMedia`.
 - Only one clip on the timeline: `keepOrder`.
 
-The card removes those chips (they come back when the timeline changes: it already re-renders on project changes) and sends them as `false`. `shown` (5.1) is the list after this filter, so a hidden option does not count as "shown and never used".
+The card removes those chips (they come back when the timeline changes: it already re-renders on project changes) and sends them as `false`. Their remembered mark in `learning.autoEdit.last` is **not** cleared (2.3, step 3). `shown` (5.1) is the list after this filter, so a hidden option does not count as "shown and never used".
 
 Needing something that is missing is different from not applying: `narrator` without an ElevenLabs key stays visible with a small warning mark and the tooltip `autoEdit.needsKey`. The card can know it from `GET /api/auto-edit`: add `capabilities: { narration: boolean }` to its answer, from `capabilitiesNow` (`src/server/capabilities.ts`): the `narration` capability's `ready`.
 
@@ -597,7 +634,7 @@ Add it to the `autoEdit` capability's `tools` in `src/core/capabilities.ts` and 
 
 **The person creates one too:** on the card, a small "＋" chip at the end of the "more…" row (`data-tip` `autoEdit.newChip`). It opens an inline two-field form (label; what it should do) and a scope toggle (this project / every project). `POST /api/learning/chips` → `by: "person"`. The `meaning` may be in the person's language: it goes into the block as written.
 
-**On the card:** custom chips are drawn after the built-in ones of the main row, with the small sparkle mark the "✦ … · AI" caption animations use, the `meaning` as tooltip, and a ✕ that appears on hover (`DELETE /api/learning/chips/:id`, no confirmation; the person can undo by adding it again). A project-scoped chip shows only in its project. They are toggles like the others and are remembered with the project's marks.
+**On the card:** custom chips are drawn after the built-in ones of the main row, with the small sparkle mark the "✦ … · AI" caption animations use, the `meaning` as tooltip, and a ✕ that appears on hover (`DELETE /api/learning/chips/:id`, no confirmation; the person can undo by adding it again). A project-scoped chip shows only in its project. They are toggles like the others and their marks are remembered in `learning.autoEdit.last.on` by id (2.3). A project-scoped chip that is marked simply does not apply in another project (`optionsFromLast` drops ids that do not show there).
 
 **In the request:** `AutoEditOptions` gains `custom: { id: string; label: string; meaning: string }[]` (zod: at most 12, same length limits; default `[]`) — the custom chips that are **on**. `autoEditBlock`: under `on:`, one line each: `- custom "${label}": ${meaning}`; and in the `options:` line `custom=${n}` when n > 0. The server does not trust the body's `meaning`: in `AutoEdit.request`, replace each entry by the stored chip with that id (drop ids that do not exist).
 
@@ -613,13 +650,13 @@ recent requests (what the person typed in earlier auto edits; when this message 
 
 `auto_edit_progress` (`src/server/auto-edit.ts`): add to its shape `refinements: z.array(z.object({ label: z.string().min(2).max(40), message: z.string().min(5).max(300) })).max(4).optional()`. `AutoEditRun` gains `refinements?: { label: string; message: string }[]`; `progress()` stores them when given with the report (a later call without the field keeps the earlier ones). Extend the tool's description with one sentence: `refinements (with the report): two to four follow-ups made for this edit, each a short label and the full request it sends, in the interface language.`
 
-The card's done face: the run's own refinements first (each a button that sends its `message`, with `refine: label` in the body), then the fixed ones the run did not cover, at most 6 buttons in all (drop fixed ones from the end; always keep "Shorter" and, from phase 2.4, "More creative").
+The card's done face: the run's own refinements first (each a button that sends its `message`, with `refine: label` in the body), then the fixed ones the run did not cover, at most 6 buttons in all (drop fixed ones from the end; always keep "Shorter" and, from phase 2.5, "More creative").
 
 ### 5.7 Tests
 
-- `test/learning.test.ts`: `chipStats`, `learnedDefaults` (under 3 runs → built-in; 60% rule; never `narrator` / `reframe`; the excluding pair), `chipPlacement`.
+- `test/learning.test.ts`: `chipStats`, `chipPlacement` (promotion at 3 of 10; demotion at 8 shown and never on; the three that never leave; an option that is on is in the main row).
 - `test/auto-edit.test.ts`: `inapplicableChips` for a timeline of only music and photos, only one clip, no library files; the block with a custom chip, with `recent requests`; `save_auto_edit_chip` through the tool caller (saved, duplicate, the cap); the server replaces a forged `meaning` by the stored one; `refinements` stored on the run; a run is recorded with `on`, `shown`, `text`; undo marks it.
-- `test/auto-edit-ui.test.ts`: a new project after three runs with `music` on starts with `music` marked; a timeline without speech shows no Captions chip; a custom chip appears after the tool call, with its mark, and ✕ removes it; the done card shows the run's refinement buttons and a press sends the message.
+- `test/auto-edit-ui.test.ts`: after three runs with `bestTakes` on, that option is in the main row; a timeline without speech shows no Captions chip, and Captions is marked again in the next project that has speech; a custom chip appears after the tool call, with its mark, and ✕ removes it; the done card shows the run's refinement buttons and a press sends the message.
 - `test/capabilities.test.ts`: `save_auto_edit_chip` is in the catalog.
 
 ---
@@ -692,6 +729,7 @@ Test: `test/chat-examples.test.ts` (pure): each condition; never more than four;
 | memory ids `[g4]`, `[p2]`; candidate ids `[c……]` | in the prompt | 3.1, 4.2 |
 | memory kinds `style`, `workflow`, `people`, `brand`, `voice`, `avoid`, `decision` | values | 3.2 |
 | style ids `reels`, `talking_head`, `interview`, `institutional`, `documentary`, `vlog`, `tutorial`, `event`, `promo` | values | 2.1 |
+| `learning.autoEdit.last` (the marks that stay) | field of `learning.json` | 2.3 |
 | option keys `broll`, `beat_cuts` | lines of the `<auto-edit>` block | 5.4 |
 
 ## Appendix C. Why no external memory library
