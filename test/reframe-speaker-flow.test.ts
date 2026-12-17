@@ -15,6 +15,8 @@ import path from "node:path";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { folderName } from "../src/core/folder-names.js";
 import { probe } from "../src/core/probe.js";
+import { loadProject } from "../src/core/project-io.js";
+import { prepareRender } from "../src/render/render.js";
 import type { ReframeDetector } from "../src/core/reframe-analyze.js";
 import type { MouthReaderFactory } from "../src/core/reframe-face.js";
 import { vadFile } from "../src/core/speech.js";
@@ -193,6 +195,20 @@ describe("Who speaks on the server", () => {
     } finally {
       ws.close();
     }
+  });
+
+  it("the render plays every piece on the cheap covering pan (no perspective canvas)", async () => {
+    const p = await onDisk();
+    const pieces = p.clips.filter((c) => c.asset === "a");
+    const only = { ...p, assets: p.assets.filter((a) => a.id === "a"), tracks: p.tracks.filter((tr) => pieces.some((c) => c.track === tr.id)), clips: pieces, render: { output: "out/pieces.mp4" } };
+    const file = path.join(projDir, "pieces.chris");
+    await writeFile(file, JSON.stringify(only));
+    const { plan } = await prepareRender(await loadProject(file));
+    expect(plan.filterGraph).not.toContain("perspective");
+    // The pieces that glide in from the one before move (x keyframes): those pan with the exact crop.
+    const moving = pieces.filter((c) => (c.keyframes?.x?.length ?? 0) > 1).length;
+    expect(moving).toBeGreaterThanOrEqual(2);
+    expect(plan.filterGraph.split(":exact=1").length - 1).toBeGreaterThanOrEqual(moving);
   });
 
   it("another person for a piece: from the cached track, no new analysis; it is no longer 'by speaker'", async () => {

@@ -274,13 +274,22 @@ Removes the background around the people in a video clip, without a green screen
 "reframe": { "target": { "t": 12.4, "box": [0.41, 0.18, 0.55, 0.97] }, "smoothness": 0.5, "framing": "medium" }
 ```
 
-"Auto reframe": the camera follows a person, e.g. a horizontal video in a vertical edit. A small AI model (YOLOX-s, Apache-2.0, downloaded on demand in Settings, ~36 MB) finds the people in the clip's frames on the computer, offline; a tracker follows the chosen one, and the result is written as **ordinary keyframes on the clip**: `transform.fit` becomes `"cover"`, `transform.scale` the framing's zoom (`wide` 1, `medium` 1.3, `tight` 1.75; more if the clip's `crop` would not cover the frame), and `keyframes.x` (plus `keyframes.y` when the zoom leaves room to move vertically) the camera path, replacing earlier `x`, `y` and `scale` keyframes; `transform.x`/`y` hold the first value. The path is smoothed within each shot, never across a shot cut (the camera jumps exactly at the cut: a `"hold"` key on the last frame before it and a key at it), stays inside the source and its crop, and a nearly still shot gets a fixed camera. The keyframes are what plays: `reframe` only records what made them, nothing runs again by itself because of it (the editor recomputes the keyframes from the cached analysis, `.chris-cache/reframe/`, when smoothness or framing change). Video clips only.
+"Auto reframe": the camera follows a person, e.g. a horizontal video in a vertical edit. A small AI model (YOLOX-s, Apache-2.0, downloaded on demand in Settings, ~36 MB) finds the people in the clip's frames on the computer, offline; a tracker follows the chosen one, and the result is written as **ordinary keyframes on the clip**: `transform.fit` becomes `"cover"`, `transform.scale` the framing's zoom (`wide` 1, `medium` 1.3, `tight` 1.75; more if the clip's `crop` would not cover the frame), and `keyframes.x` (plus `keyframes.y` when the zoom leaves room to move vertically) the camera path, replacing earlier `x`, `y` and `scale` keyframes; `transform.x`/`y` hold the first value. The path is smoothed within each shot, never across a shot cut (the camera jumps exactly at the cut: a `"hold"` key on the last frame before it and a key at it), stays inside the source and its crop, and a nearly still shot gets a fixed camera. The keyframes are what plays: `reframe` only records what made them, nothing runs again by itself because of it (the editor recomputes the keyframes from the cached analysis, `.chris-cache/reframe/`, when smoothness, framing or the person change: the analysis keeps every person of every frame). Video clips only.
+
+**One clip follows one person.** "Who speaks" (the reframe window's Follow choice, or the assistant's `auto_reframe` with `follow: "speaker"`) cuts a clip at every change of speaker into ordinary clips of the same asset (each with its `in`/`out`) and reframes each piece on the person who speaks in it; who speaks comes from the transcript (with speaker ids when it was made online) or the voice detector, and from how much each person's mouth moves (a second small model, MediaPipe Face Landmarker, ~5 MB, downloaded on demand). The pieces carry the three fields below. Example of a piece:
+
+```json
+"reframe": { "target": { "t": 37.2, "box": [0.58, 0.21, 0.79, 0.98] }, "smoothness": 0.5, "framing": "medium", "by": "speaker", "enter": "smooth", "unsure": true }
+```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `target` | — | The person followed: `box` `[x1, y1, x2, y2]` in fractions (0–1) of the source frame, at source time `t` (s). When that person is lost (hidden, out of frame) a person reappearing nearby within ~1.5 s is taken as them; otherwise, and after a shot cut, the most prominent person. Absent: the most prominent person of each shot. |
 | `smoothness` | `0.5` | 0 (responsive) to 1 (smooth): how slowly the camera follows. |
 | `framing` | `"medium"` | `"tight"`, `"medium"` or `"wide"`: how close the person is framed. |
+| `by` | — | `"speaker"`: the person was chosen by "Who speaks". Removed when someone (the person or the assistant) chooses the person of the piece. |
+| `enter` | — | `"smooth"`: the piece starts with the camera gliding from where the previous piece left it (0.5 s, ease), when the previous piece is the same asset, contiguous on the same track and with the same framing; otherwise a plain cut. Kept when the person of the piece changes. |
+| `unsure` | — | `true`: "Who speaks" was not sure who speaks in this piece (the editor shows a "?" on it). Removed when someone chooses the person of the piece. |
 
 ### `chromaKey`
 

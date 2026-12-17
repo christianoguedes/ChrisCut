@@ -57,6 +57,8 @@ What this fixes in the design (do not change these without a new measurement):
 
 **Not measured** (first values, to be checked in package P10 against that video and written back here): `MOUTH_FLOOR`, `MOUTH_WIN_RATIO`, `SPEAKER_VOTE`, `LEAD_S`, the cut-time rule of 3.7 and the share of pieces that end up unsure.
 
+**Status after P10 (built, still not measured):** the feature was built and is covered by tests with fake detectors, fake mouth readers and fake model servers, but the session that built it had neither the real models nor the two-person recording, so none of the numbers above has been checked on real footage yet. Whoever first runs "Who speaks" on that recording with the real models writes the measured values here and changes a constant only with the reason next to it.
+
 The model files were checked against Google's official `face_landmarker.task` (repository `litert-community/MediaPipe-FaceLandmarker`, commit `cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1`) with the LiteRT interpreter on 40 face crops of that video: landmarks differ by at most 0.0014 px (of 256), the face detector's regressors by at most 0.0002.
 
 ---
