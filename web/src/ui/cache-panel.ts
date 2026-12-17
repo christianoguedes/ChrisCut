@@ -29,6 +29,7 @@ const LABEL: Record<string, MessageKey> = {
   reframe: "cache.kindReframe",
   tts: "cache.kindTts",
   waveforms: "cache.kindWaveforms",
+  envelope: "cache.kindEnvelope",
   beats: "cache.kindBeats",
   visualLog: "cache.kindVisualLog",
   footageIndex: "cache.kindFootageIndex",

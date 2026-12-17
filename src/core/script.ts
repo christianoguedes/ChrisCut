@@ -22,6 +22,8 @@ import { clipSpeed, type Clip, type Project, type SubtitleItem } from "../schema
 import { idMaker, lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
 import { captionItemLimits, groupWords, type CaptionWord } from "./captions.js";
+import { clipGrid, edgeLimits, refineEdge, refineRange, type EdgeResult, type WordSpan } from "./cut-refine.js";
+import type { AudioEnvelope } from "./audio-envelope.js";
 
 /** Silences at least this long (s) get their own token, to read and delete. */
 export const PAUSE_MIN = 1;
@@ -31,6 +33,12 @@ const EPS = 1e-6;
 export interface ScriptSource {
   transcript: Transcript;
   analysis?: TranscriptAnalysis | null;
+  /**
+   * The file's loudness, to place cuts where it is quiet (src/core/cut-refine.ts).
+   * Absent: cuts fall back to the word times. A clip with "Improve voice" uses the
+   * original file's envelope too: the quiet places are the same.
+   */
+  envelope?: AudioEnvelope;
 }
 /** Transcripts by asset id. */
 export type ScriptSources = Map<string, ScriptSource>;
@@ -380,6 +388,25 @@ interface Run {
   clip: Clip;
   from: number;
   to: number;
+  /** How the cut sounds at each edge (with an envelope; undefined at the clip's own edge). */
+  seamOut?: EdgeResult;
+  seamIn?: EdgeResult;
+  /** The played tokens next to the cut (the kept side), for the reports. */
+  before?: ScriptToken;
+  after?: ScriptToken;
+}
+
+/** A token's span in source seconds when it is a word or a sound (not a pause). */
+const spanOf = (k: ScriptToken | undefined): WordSpan | undefined => (k && k.kind !== "pause" ? { start: k.srcStart, end: k.srcEnd } : undefined);
+/** `edgeLimits` kept inside [lo, hi] (a range's own other edge, the gap's limits). */
+function edgeBounds(side: "in" | "out", wanted: number, kept: WordSpan | undefined, removed: WordSpan | undefined, lo: number, hi: number): { lo: number; hi: number } {
+  const l = edgeLimits(side, wanted, kept, removed);
+  return { lo: Math.max(lo, l.lo), hi: Math.min(hi, l.hi) };
+}
+/** The nearest word (not a pause) from list[i] going by `dir`, staying within [lo, hi]. */
+function wordNear(list: ScriptToken[], i: number, dir: 1 | -1, lo = 0, hi = list.length - 1): ScriptToken | undefined {
+  for (let x = i; x >= lo && x <= hi; x += dir) if (list[x] && list[x].kind !== "pause") return list[x];
+  return undefined;
 }
 
 /** Played tokens of each clip, in order. */
@@ -418,21 +445,43 @@ function cutEnd(c: Clip, list: ScriptToken[], j: number, len: number): number {
   return Math.min(next.srcStart, Math.max((last.srcEnd + next.srcStart) / 2, next.srcStart - PAD));
 }
 
-/** The source ranges a selection of played tokens covers: one per run of neighbouring tokens of a clip. */
-function selectionRuns(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>): Run[] {
+/**
+ * The source ranges a selection of played tokens covers: one per run of
+ * neighbouring tokens of a clip. With `scripts` holding the file's envelope,
+ * each edge moves to the quietest frame allowed near it (src/core/cut-refine.ts);
+ * the clip's own edges never move.
+ */
+function selectionRuns(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>, scripts?: ScriptSources): Run[] {
   const want = new Set(keys);
   const runs: Run[] = [];
   for (const [clipId, list] of playedByClip(doc)) {
     const c = p.clips.find((x) => x.id === clipId);
     if (!c) continue;
     const len = srcLength(c, sources, p);
+    const env = scripts?.get(c.asset)?.envelope;
     for (let i = 0; i < list.length; i++) {
       if (!want.has(list[i].key)) continue;
       let j = i;
       while (j + 1 < list.length && want.has(list[j + 1].key)) j++;
-      const from = Math.max(c.in, cutStart(c, list, i));
-      const to = Math.min(c.in + len, cutEnd(c, list, j, len));
-      if (to - from > EPS) runs.push({ clip: c, from, to });
+      const wantFrom = Math.max(c.in, cutStart(c, list, i));
+      const wantTo = Math.min(c.in + len, cutEnd(c, list, j, len));
+      const before = list[i - 1];
+      const after = list[j + 1];
+      let from = wantFrom;
+      let to = wantTo;
+      let seamOut: EdgeResult | undefined;
+      let seamIn: EdgeResult | undefined;
+      if (env && wantTo - wantFrom > EPS) {
+        const r = refineRange(
+          env,
+          clipGrid(c, p.format.fps),
+          { wanted: wantFrom, kept: spanOf(wordNear(list, i - 1, -1)), removed: spanOf(wordNear(list, i, 1, i, j)), fixed: !before },
+          { wanted: wantTo, kept: spanOf(wordNear(list, j + 1, 1)), removed: spanOf(wordNear(list, j, -1, i, j)), fixed: !after },
+          { lo: c.in, hi: c.in + len },
+        );
+        ({ from, to, seamOut, seamIn } = r);
+      }
+      if (to - from > EPS) runs.push({ clip: c, from, to, seamOut, seamIn, before, after });
       i = j;
     }
   }
@@ -509,9 +558,33 @@ export function cutSource(p: Project, sources: Sources, clipId: string, from: nu
   return next;
 }
 
-/** Deletes the played words (and pauses) among `keys`: cuts them out of the video, closing the gaps. */
-export function deleteTokens(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>): Project {
-  const runs = selectionRuns(p, sources, doc, keys);
+/** One cut a deletion makes: the source range and how each edge sounds. */
+export interface CutReport {
+  clipId: string;
+  from: number;
+  to: number;
+  /** The kept sound ends at `from` (undefined: the clip's own start, nothing joins there). */
+  seamOut?: EdgeResult;
+  /** The kept sound starts again at `to` (undefined: the clip's own end). */
+  seamIn?: EdgeResult;
+  /** The played tokens kept next to the cut. */
+  before?: ScriptToken;
+  after?: ScriptToken;
+}
+
+/** The cuts `deleteTokens` would make for `keys`, without cutting (same code path). */
+export function cutReport(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>, scripts?: ScriptSources): CutReport[] {
+  return selectionRuns(p, sources, doc, keys, scripts).map((r) => ({ clipId: r.clip.id, from: r.from, to: r.to, seamOut: r.seamOut, seamIn: r.seamIn, before: r.before, after: r.after }));
+}
+
+/**
+ * Deletes the played words (and pauses) among `keys`: cuts them out of the
+ * video, closing the gaps. `scripts`: with the files' envelopes, each cut
+ * lands on the quietest frame allowed near the word times; without, on the
+ * word times as before.
+ */
+export function deleteTokens(p: Project, sources: Sources, doc: ScriptDoc, keys: Iterable<string>, scripts?: ScriptSources): Project {
+  const runs = selectionRuns(p, sources, doc, keys, scripts);
   // Words deleted at the very start or end of a file's played part must stay in the text,
   // struck, so they can be restored: the file's opening and tail show once one of its clips
   // carries a transcription insert id, so a clip without one gets it (spec E1.3, section 7).
@@ -846,7 +919,28 @@ export function restoreTokens(p: Project, sources: Sources, doc: ScriptDoc, keys
       // Next to a silence that stays cut, a little air of it comes back with the words.
       const from = !prev ? gapLo : prev.kind === "pause" ? Math.max(prev.srcStart, list[i].srcStart - PAD) : Math.max(prev.srcEnd, list[i].srcStart - PAD, (prev.srcEnd + list[i].srcStart) / 2);
       const to = !nxt ? gapHi : nxt.kind === "pause" ? Math.min(nxt.srcEnd, list[j].srcEnd + PAD) : Math.min(nxt.srcStart, list[j].srcEnd + PAD);
-      if (to - from > EPS) todo.push({ clipId: c.id, side, from: Math.max(gapLo, from), to: Math.min(gapHi, to) });
+      let a = Math.max(gapLo, from);
+      let b = Math.min(gapHi, to);
+      // With the file's envelope, an edge next to words that stay cut moves to a quiet
+      // point (the gap's own limits join the clip exactly and never move). The restored
+      // words are the kept side. The edge away from the clip is placed on whole frames
+      // from the other one, as the piece's length is.
+      const env = s?.envelope;
+      if (env && b - a > EPS) {
+        const step = clipSpeed(c) / p.format.fps;
+        const restored = list.slice(i, j + 1);
+        const firstWord = spanOf(wordNear(restored, 0, 1));
+        const lastWord = spanOf(wordNear(restored, restored.length - 1, -1));
+        if (side === "after") {
+          if (prev) a = refineEdge(env, { side: "in", wanted: a, ...edgeBounds("in", a, firstWord, spanOf(prev), gapLo, b), grid: { origin: 0, step: env.hop } }).time;
+          if (nxt) b = refineEdge(env, { side: "out", wanted: b, ...edgeBounds("out", b, lastWord, spanOf(nxt), a, gapHi), grid: { origin: a, step } }).time;
+        } else {
+          if (nxt) b = refineEdge(env, { side: "out", wanted: b, ...edgeBounds("out", b, lastWord, spanOf(nxt), a, gapHi), grid: { origin: 0, step: env.hop } }).time;
+          if (prev) a = refineEdge(env, { side: "in", wanted: a, ...edgeBounds("in", a, firstWord, spanOf(prev), gapLo, b), grid: { origin: b, step } }).time;
+        }
+        if (b - a <= EPS) ((a = Math.max(gapLo, from)), (b = Math.min(gapHi, to)));
+      }
+      if (b - a > EPS) todo.push({ clipId: c.id, side, from: a, to: b });
       i = j;
     }
   }

@@ -9,7 +9,8 @@
  */
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
 import { addClip, addTrack, lengthOf, nextId, syncLinked, type Sources } from "./edit.js";
-import { buildScript, cutSource, deleteTokens, insertSegments, moveStretch, suggestedCuts, type ScriptDoc, type ScriptSources, type ScriptToken } from "./script.js";
+import { buildScript, cutSource, deleteTokens, insertSegments, moveStretch, suggestedCuts, type ScriptDoc, type ScriptSource, type ScriptSources, type ScriptToken } from "./script.js";
+import { clipGrid, refineByWords } from "./cut-refine.js";
 import { DEFAULT_PAD, type StepSuggestion } from "./transcript.js";
 
 export type { StepSuggestion } from "./transcript.js";
@@ -90,7 +91,7 @@ function startedChecked(r: SourceRow): boolean {
 }
 
 /** The Sources step as one edit (S1 rules). Returns `p` itself when the draft equals the timeline. */
-export function applySources(p: Project, sources: Sources, rows: SourceRow[]): Project {
+export function applySources(p: Project, sources: Sources, rows: SourceRow[], scripts?: ScriptSources): Project {
   const known = new Set(p.assets.filter((a) => a.type === "video" || a.type === "audio").map((a) => a.id));
   const seen = new Set<string>();
   const draft = rows.filter((r) => {
@@ -123,7 +124,7 @@ export function applySources(p: Project, sources: Sources, rows: SourceRow[]): P
   // 2. Passages of a file already on the timeline: everything else of that file goes.
   for (const r of checked) {
     if (!now.stretch.has(r.assetId) || !r.picks?.length) continue;
-    step((q) => keepOnly(q, sources, r.assetId, picksOf(r)));
+    step((q) => keepOnly(q, sources, r.assetId, picksOf(r), scripts?.get(r.assetId)));
   }
   // 3. Files whose place in the list changed move, with what lies inside their stretch.
   const wanted = checked.filter((r) => now.stretch.has(r.assetId)).map((r) => r.assetId);
@@ -246,10 +247,10 @@ export function recommendLevel(doc: ScriptDoc, scripts: ScriptSources, pauseMin:
   return { level, why };
 }
 
-/** Applies the enabled cuts (and the zoom) as one edit. */
-export function applyReview(p: Project, sources: Sources, doc: ScriptDoc, cuts: ReviewCut[], o: { jumpZoom: boolean }): Project {
+/** Applies the enabled cuts (and the zoom) as one edit. `scripts`: with envelopes, the cuts land where it is quiet. */
+export function applyReview(p: Project, sources: Sources, doc: ScriptDoc, cuts: ReviewCut[], o: { jumpZoom: boolean }, scripts?: ScriptSources): Project {
   const keys = new Set(cuts.filter((c) => c.enabled).flatMap((c) => c.keys));
-  const cut = keys.size ? deleteTokens(p, sources, doc, keys) : p;
+  const cut = keys.size ? deleteTokens(p, sources, doc, keys, scripts) : p;
   return o.jumpZoom ? applyJumpZoom(cut, sources) : cut;
 }
 
@@ -469,8 +470,12 @@ function removeSpeech(p: Project, sources: Sources, assetId: string): Project {
   return next;
 }
 
-/** Cuts out every part of a file's speech clips that falls outside `picks` (source ranges). */
-function keepOnly(p: Project, sources: Sources, assetId: string, picks: { from: number; to: number }[]): Project {
+/**
+ * Cuts out every part of a file's speech clips that falls outside `picks` (source ranges).
+ * With the file's envelope (`script`), each cut lands on the quietest frame allowed near
+ * the passage's edge; the clip's own edges never move.
+ */
+function keepOnly(p: Project, sources: Sources, assetId: string, picks: { from: number; to: number }[], script?: ScriptSource): Project {
   const tracks = new Map(p.tracks.map((tr) => [tr.id, tr]));
   const clips = p.clips.filter((c) => c.asset === assetId && isSpeech(p, sources, c, tracks)).sort((a, b) => b.start - a.start);
   let next = p;
@@ -487,7 +492,12 @@ function keepOnly(p: Project, sources: Sources, assetId: string, picks: { from: 
       at = Math.max(at, r.to);
     }
     if (at < to - EPS) drop.push({ from: at, to });
-    for (const r of drop.reverse()) next = cutSource(next, sources, c0.id, r.from, r.to);
+    const env = script?.envelope;
+    const words = env ? script!.transcript.words : [];
+    for (const r of drop.reverse()) {
+      const x = env ? refineByWords(env, clipGrid(c0, p.format.fps), words, r.from, r.to, { lo: from, hi: to }, { fixedFrom: r.from <= from + EPS, fixedTo: r.to >= to - EPS }) : r;
+      next = cutSource(next, sources, c0.id, x.from, x.to);
+    }
   }
   return next;
 }

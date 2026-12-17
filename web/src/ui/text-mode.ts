@@ -16,7 +16,7 @@ import { captionItemLimits } from "../../../src/core/captions.js";
 import { applyJumpZoom, newJourney, PAUSE_CUT_DEFAULT, stepSuggestions } from "../../../src/core/text-journey.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import { t, tn } from "../../../src/i18n/index.js";
-import { api, type TranscriptListItem } from "../api.js";
+import { api, withEnvelope, type TranscriptListItem } from "../api.js";
 import { askAssistant, type AssistantDock } from "./chat.js";
 import { h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
@@ -250,7 +250,8 @@ class ScriptCache {
         try {
           const b = await api.transcript(id);
           if (b) {
-            this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
+            this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis, envelope: this.scripts.get(id)?.envelope });
+            if (!this.scripts.get(id)!.envelope) void withEnvelope(this.scripts, id);
             // Changed again while this one was on its way (the AI pass stored its analysis right after the
             // transcript): this answer may be the older bundle, so it is fetched again.
             if ((this.gen.get(id) ?? 0) === gen) this.have.set(id, at);

@@ -41,6 +41,8 @@ import type {
   WhisperModelStatus,
 } from "../../src/server/types.js";
 import type { TranscriptBundle } from "../../src/core/transcript.js";
+import type { AudioEnvelope } from "../../src/core/audio-envelope.js";
+import type { ScriptSources } from "../../src/core/script.js";
 import { t } from "../../src/i18n/index.js";
 
 /** One entry of GET /api/transcripts. */
@@ -242,6 +244,12 @@ export const api = {
   orderElevenLabsKeys: (ids: string[]) => req<SettingsView>("PUT", "/api/settings/elevenlabs-keys/order", { ids }),
   testElevenLabsKey: (id: string) => req<{ ok: true; detail?: string }>("POST", `/api/settings/elevenlabs-keys/${encodeURIComponent(id)}/test`, {}),
   transcripts: () => req<TranscriptListItem[]>("GET", "/api/transcripts"),
+  /** The loudness of an asset's sound (to place cuts where it is quiet), or null when it has none. */
+  envelope: async (assetId: string): Promise<AudioEnvelope | null> => {
+    const r = await fetch(`/api/envelope/${encodeURIComponent(assetId)}`);
+    if (!r.ok) return null;
+    return (await r.json().catch(() => null)) as AudioEnvelope | null;
+  },
   /** The transcript of an asset, or null when there is none yet. */
   transcript: async (assetId: string): Promise<TranscriptBundle | null> => {
     const r = await fetch(`/api/transcripts/${encodeURIComponent(assetId)}`);
@@ -418,4 +426,15 @@ export function connectEvents(onEvent: (e: ServerEvent) => void, onStatus: (conn
     stopped = true;
     ws?.close();
   };
+}
+
+/**
+ * Fetches a file's loudness envelope and sets it on its entry of `scripts`
+ * (the one there when it arrives): the Text screen's cuts then land where it
+ * is quiet. Until then (or with none) they fall back to the word times.
+ */
+export async function withEnvelope(scripts: ScriptSources, assetId: string): Promise<void> {
+  const e = await api.envelope(assetId).catch(() => null);
+  const cur = scripts.get(assetId);
+  if (e && cur) cur.envelope = e;
 }

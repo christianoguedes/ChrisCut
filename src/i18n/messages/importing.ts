@@ -36,6 +36,7 @@ export default {
   "cache.kindReframe": { en: "Auto reframe analysis", pt: "Análise do enquadramento automático", es: "Análisis del encuadre automático", zh: "自动构图分析" },
   "cache.kindTts": { en: "Text to speech", pt: "Texto para fala", es: "Texto a voz", zh: "文字转语音" },
   "cache.kindWaveforms": { en: "Waveforms", pt: "Formas de onda", es: "Formas de onda", zh: "波形" },
+  "cache.kindEnvelope": { en: "Sound loudness (where cuts land)", pt: "Volume do som (onde os cortes caem)", es: "Volumen del sonido (dónde caen los cortes)", zh: "声音响度（剪切点位置）" },
   "cache.kindCaptions": { en: "Animated caption renders", pt: "Renders das legendas animadas", es: "Renders de los subtítulos animados", zh: "动态字幕渲染" },
   "cache.kindBeats": { en: "Music beats", pt: "Batidas das músicas", es: "Pulsos de la música", zh: "音乐节拍" },
   "cache.kindAnimationVersions": { en: "Earlier versions of the animations (undo)", pt: "Versões anteriores das animações (desfazer)", es: "Versiones anteriores de las animaciones (deshacer)", zh: "动画的早期版本（撤销）" },

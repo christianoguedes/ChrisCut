@@ -51,6 +51,7 @@ import { withCustomCaption, type CustomCaptionRequest } from "./caption-animatio
 import { memoryForPrompt, type MemoryFiles } from "./memory.js";
 import type { SkillInfo } from "./agent-skills.js";
 import { createHash, randomBytes } from "node:crypto";
+import type { AudioEnvelope } from "../core/audio-envelope.js";
 import { buildScript, captionOf, correctCaptions, deleteTokens, noteWordTexts, restoreTokens, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
 import { lengthOf, type Sources } from "../core/edit.js";
 import { LEVEL_KINDS, PAUSE_CUT_DEFAULT, type TextScreenId } from "../core/text-journey.js";
@@ -145,6 +146,8 @@ export interface ChatHost {
   startTranscription(assetId: string, o: { force?: boolean; language?: string }): Promise<JobSummary>;
   /** What the script tools need: media info and the transcripts of the files on the timeline (core/script.ts). */
   script?(): Promise<{ sources: Sources; scripts: ScriptSources }>;
+  /** A file's loudness envelope (core/audio-envelope.ts), to place cuts where it is quiet; undefined when none. */
+  envelope?(assetId: string): Promise<AudioEnvelope | undefined>;
   /** The stored transcript + analysis of an asset (null: none), and the transcription job running for it. */
   transcript(assetId: string): Promise<{ bundle: TranscriptBundle | null; job?: JobSummary }>;
   /** Text to speech for an animation's narration (ElevenLabs, the person's keys). */
@@ -608,7 +611,9 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         }
         const at = (i.at as number | undefined) ?? h.playhead();
         const before = new Set(h.project().clips.map((c) => c.id));
-        const next = insertTranscribed(h.project(), { assetId: i.asset as string, transcript: bundle.transcript, analysis: bundle.analysis, cuts, options, at, captions: i.captions !== false });
+        // The file's loudness: each clip's ends land where it is quiet (core/cut-refine.ts).
+        const envelope = await h.envelope?.(i.asset as string).catch(() => undefined);
+        const next = insertTranscribed(h.project(), { assetId: i.asset as string, transcript: bundle.transcript, analysis: bundle.analysis, cuts, options: { ...options, envelope }, at, captions: i.captions !== false });
         await h.setProject(next);
         const added = next.clips.filter((c) => !before.has(c.id));
         const total = keptRanges(bundle.transcript, cuts, options).reduce((s, k) => s + k.end - k.start, 0);
@@ -799,7 +804,7 @@ async function scriptEdit(h: ChatHost, i: Record<string, unknown>, mode: "cut" |
   if (!keys.length) return { isError: true, content: [{ type: "text", text: mode === "cut" ? "Nothing to cut: the words in these ranges are already cut." : "Nothing to restore: the words in these ranges are played." }] };
   const p = h.project();
   const before = editEnd(p, s.sources);
-  const next = mode === "cut" ? deleteTokens(p, s.sources, s.doc, keys) : restoreTokens(p, s.sources, s.doc, keys, s.scripts);
+  const next = mode === "cut" ? deleteTokens(p, s.sources, s.doc, keys, s.scripts) : restoreTokens(p, s.sources, s.doc, keys, s.scripts);
   if (next === p) return { isError: true, content: [{ type: "text", text: "The edit did not change (the words may sit on clips that cannot be cut here)." }] };
   await h.setProject(next);
   const after = editEnd(h.project(), s.sources);

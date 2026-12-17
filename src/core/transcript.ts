@@ -21,6 +21,8 @@ import { isAnimationAsset, type Clip, type Project, type SubtitleItem, type Subt
 import { captionItemLimits, groupWords, type CaptionWord } from "./captions.js";
 import { idMaker, nextId, snapFrame } from "./edit.js";
 import { t } from "../i18n/index.js";
+import type { AudioEnvelope } from "./audio-envelope.js";
+import { edgeLimits, refineEdge, wordsAround, type WordSpan } from "./cut-refine.js";
 
 /** One token of the verbatim transcript. */
 export interface TranscriptWord {
@@ -168,6 +170,11 @@ export interface CutOptions {
   pauseMin: number | null;
   /** Silence kept on each side of a cut, seconds (default 0.12). */
   pad?: number;
+  /**
+   * The file's loudness: `insertTranscribed` places each clip's ends at the quietest
+   * point allowed near the kept range's (src/core/cut-refine.ts). `keptRanges` ignores it.
+   */
+  envelope?: AudioEnvelope;
 }
 
 /** What GET /api/transcripts/:assetId returns. */
@@ -381,13 +388,47 @@ export function insertTranscribed(
   const at = snapFrame(Math.max(0, args.at), fps);
 
   const pieces: { start: number; in: number; out: number }[] = [];
-  let cum = 0;
-  for (const k of kept) {
-    const start = snapFrame(at + cum, fps);
-    cum += k.end - k.start;
-    const end = snapFrame(at + cum, fps);
-    if (end - start < 1 / fps - 1e-9) continue;
-    pieces.push({ start: r6(start), in: r6(k.start), out: r6(k.start + (end - start)) });
+  if (args.options.envelope) {
+    // Each clip is new: its start in the file moves freely to a quiet point (5 ms steps),
+    // its end to a quiet point a whole number of frames later; the clips stay butted.
+    const env = args.options.envelope;
+    const words: WordSpan[] = tt.words;
+    const fileEnd = mediaEnd(tt);
+    const wmid = (w: WordSpan) => (w.start + w.end) / 2;
+    /** The word on `dir`'s side of t whose middle lies in (lo, hi): a removed word next to the edge. */
+    const removedNear = (t0: number, lo: number, hi: number, dir: 1 | -1) => {
+      const around = wordsAround(words, t0);
+      const w = dir === 1 ? around.after : around.before;
+      return w && wmid(w) > lo && wmid(w) < hi ? w : undefined;
+    };
+    let cursor = at;
+    kept.forEach((k, i) => {
+      const prevEnd = i > 0 ? kept[i - 1].end : 0;
+      const nextStart = i + 1 < kept.length ? kept[i + 1].start : fileEnd;
+      let a = k.start;
+      if (k.start > 1e-6) {
+        const l = edgeLimits("in", k.start, wordsAround(words, k.start).after, removedNear(k.start, prevEnd, k.start, -1));
+        a = refineEdge(env, { side: "in", wanted: k.start, lo: Math.max(l.lo, prevEnd, 0), hi: Math.min(l.hi, k.end), grid: { origin: 0, step: env.hop } }).time;
+      }
+      let b = a + Math.round((k.end - a) * fps) / fps;
+      if (k.end < fileEnd - 1e-6) {
+        const l = edgeLimits("out", k.end, wordsAround(words, k.end).before, removedNear(k.end, k.end, nextStart, 1));
+        b = refineEdge(env, { side: "out", wanted: k.end, lo: Math.max(l.lo, a + 1 / fps), hi: Math.min(l.hi, nextStart), grid: { origin: a, step: 1 / fps } }).time;
+      }
+      const n = Math.round((b - a) * fps);
+      if (n < 1) return;
+      pieces.push({ start: r6(cursor), in: r6(a), out: r6(a + n / fps) });
+      cursor = snapFrame(cursor + n / fps, fps);
+    });
+  } else {
+    let cum = 0;
+    for (const k of kept) {
+      const start = snapFrame(at + cum, fps);
+      cum += k.end - k.start;
+      const end = snapFrame(at + cum, fps);
+      if (end - start < 1 / fps - 1e-9) continue;
+      pieces.push({ start: r6(start), in: r6(k.start), out: r6(k.start + (end - start)) });
+    }
   }
   if (!pieces.length) throw new Error(t("transcriptCore.nothingLeft"));
   const last = pieces[pieces.length - 1];
