@@ -39,6 +39,8 @@ export interface CapabilitiesHost {
   remotion(): boolean;
   /** Running inside the desktop app (not a browser). */
   desktop(): boolean;
+  /** The face model ("Who speaks") is downloaded; absent: not asked (taken as available). */
+  faceModel?(): boolean | undefined;
   /** The footage search model is downloaded; absent: not asked (taken as available). */
   footageModel?(): boolean | undefined;
   /** Claude Code is signed in; absent or undefined: not known (taken as available). */
@@ -73,6 +75,8 @@ export function requirementState(h: CapabilitiesHost): RequirementState {
     remotion: h.remotion(),
     desktop: h.desktop(),
   };
+  const face = h.faceModel?.();
+  if (face !== undefined) state.faceModel = face;
   const footage = h.footageModel?.();
   if (footage !== undefined) state.footageModel = footage;
   const claude = h.claude?.();

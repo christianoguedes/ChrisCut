@@ -33,7 +33,7 @@ const EDITOR_TOOLS = new Set(["get_project", "patch_project", "update_project", 
 // Auto edit (src/server/auto-edit.ts).
 for (const name of ["begin_auto_edit", "auto_edit_progress", "ensure_transcripts"]) EDITOR_TOOLS.add(name);
 // Tools the other features add to the editor (chat-extensions.ts).
-for (const name of ["search_footage", "find_similar"]) EDITOR_TOOLS.add(name);
+for (const name of ["search_footage", "find_similar", "reframe_people", "auto_reframe"]) EDITOR_TOOLS.add(name);
 const msg = (m: unknown) => m as SDKMessage;
 
 /** `script`: one entry per user message; each a list of model turns. */

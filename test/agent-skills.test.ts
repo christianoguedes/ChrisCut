@@ -97,6 +97,9 @@ describe("Agent Skills", () => {
     for (const s of ["get_capabilities", "make_visual_log", "save_visual_log", "read_visual_log", "search_footage", "find_similar", "list_voices", "estimate_narration", "generate_narration", "find_beats", "reframe_people", "auto_reframe"]) expect(md).toContain(s);
     // Every auto reframe is validated: the rule is in the check step and has its own section.
     expect(md).toContain("## Auto reframe");
+    // "Who speaks": the tool cuts the clip itself; the unclear pieces are checked with spread frames and an instant target.
+    const reframe = md.slice(md.indexOf("## Auto reframe"));
+    for (const s of ['follow: "speaker"', "spread: 4", "sure: false", "<speaker-check>"]) expect(reframe).toContain(s);
     expect(md.slice(md.indexOf("### 7. Check"), md.indexOf("### 8. Report"))).toContain("Every auto reframe is validated");
     // Every option of the card is explained by the key the <auto-edit> block uses.
     for (const chip of AUTO_EDIT_CHIPS) expect(md, chip.key).toContain("`" + chip.key);

@@ -1693,6 +1693,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       elevenLabs: () => settings.elevenLabsKeys.length > 0,
       whisperModel: () => !!whisperModel.file(),
       reframeModel: () => !!reframeModel.file(),
+      faceModel: () => !!faceModel.files(),
       remotion: remotionOn,
       desktop: () => !!opts.desktop,
       footageModel: () => footageModel.ready,

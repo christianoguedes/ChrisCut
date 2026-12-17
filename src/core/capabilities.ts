@@ -19,7 +19,7 @@
  */
 
 /** Something a way of using a capability depends on, checked on this machine by the server. */
-export type Requirement = "elevenlabs" | "whisperModel" | "whisperBinary" | "deepFilter" | "modnet" | "reframeModel" | "footageModel" | "remotion" | "desktop" | "claude";
+export type Requirement = "elevenlabs" | "whisperModel" | "whisperBinary" | "deepFilter" | "modnet" | "reframeModel" | "faceModel" | "footageModel" | "remotion" | "desktop" | "claude";
 
 export interface RequirementInfo {
   kind: "key" | "model" | "bundled" | "engine" | "desktop" | "assistant";
@@ -34,6 +34,7 @@ export const REQUIREMENTS: Record<Requirement, RequirementInfo> = {
   deepFilter: { kind: "bundled", needs: "the deep-filter program (it ships with the installers; this copy of the app does not have it)" },
   modnet: { kind: "bundled", needs: "the MODNet model (it ships with the app; this copy does not have it)" },
   reframeModel: { kind: "model", needs: "the auto reframe model (YOLOX-s, about 36 MB: the person downloads it in Settings › Performance, or from the Auto reframe window)" },
+  faceModel: { kind: "model", needs: "the face model (MediaPipe Face Landmarker, about 5 MB: the person downloads it in Settings › Performance, or from the Auto reframe window when choosing \"Who speaks\")" },
   footageModel: { kind: "model", needs: "the footage search model (SigLIP 2, about 750 MB: the person downloads it in Settings, or at the first search)" },
   remotion: { kind: "engine", needs: "Remotion installed (Settings › Remotion animations)" },
   desktop: { kind: "desktop", needs: "the desktop app (this session runs in a browser)" },
@@ -176,9 +177,10 @@ export const CAPABILITIES: Capability[] = [
       fields: ["clips[].reframe"],
       tools: ["reframe_people", "auto_reframe"],
       manual: ["reframe"],
-      note: "reframe_people shows the people of a frame, numbered, to choose who to follow; auto_reframe runs the analysis with that person's target and writes the keyframes (writing `reframe` by hand runs nothing: it only records the settings). One clip follows one person: split the clip where the speaker changes. Always look at the `check` times it returns with screenshot before saying it is done. The person can do the same from the clip's menu (Auto reframe…). Without the model, frame by hand: transform.fit \"cover\", transform.scale and x/y keyframes, checked with screenshot",
+      note: "reframe_people shows the people of a frame, numbered, to choose who to follow (spread: several frames at once, with how much each mouth moves); auto_reframe runs the analysis with that person's target and writes the keyframes (writing `reframe` by hand runs nothing: it only records the settings); a new target for a clip already analysed is instant. One clip follows one person: with two or more people speaking in turns use auto_reframe with follow \"speaker\" (Who speaks), which cuts the clip at every change of speaker by itself (reframe.by \"speaker\", reframe.enter \"smooth\" for a glide, reframe.unsure on a piece whose speaker was not clear: check those). Always look at the `check` times it returns with screenshot before saying it is done. The person can do the same from the clip's menu (Auto reframe…). Without the model, frame by hand: transform.fit \"cover\", transform.scale and x/y keyframes, checked with screenshot",
     },
     ways: [{ needs: ["reframeModel"], cost: "local, slow (the clip's frames are analysed once, then cached)" }],
+    extras: [{ what: "Who speaks (auto_reframe follow \"speaker\": the clip cut at every change of speaker, read from the mouths)", needs: ["faceModel"] }],
   },
   {
     id: "volume",
