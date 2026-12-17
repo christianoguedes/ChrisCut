@@ -34,6 +34,14 @@ describe("chat markdown", () => {
     expect(html).toContain('<pre data-lang="html"><code>&lt;div data-x=&quot;1&quot;&gt;**no**&lt;/div&gt;</code></pre>');
   });
 
+  it("time links: drawn as a.time-link, anything else that starts with # stays text", () => {
+    expect(markdown("Em [4,4 s](#t=4.4) e [quadro 132](#f=132)")).toBe(
+      '<p>Em <a class="time-link" href="#t=4.4" data-time-link="#t=4.4">4,4 s</a> e <a class="time-link" href="#f=132" data-time-link="#f=132">quadro 132</a></p>',
+    );
+    expect(markdown("[6 s](#t=6&clip=c_3)")).toBe('<p><a class="time-link" href="#t=6&amp;clip=c_3" data-time-link="#t=6&amp;clip=c_3">6 s</a></p>');
+    expect(markdown("[x](#t=abc) [y](#t=1\"onclick=1)")).not.toContain("<a");
+  });
+
   it("links only to http(s); headings, quotes and rules", () => {
     expect(markdown("[ok](https://a.b/c) [no](javascript:alert(1))")).toBe('<p><a href="https://a.b/c" target="_blank" rel="noreferrer">ok</a> [no](javascript:alert(1))</p>');
     expect(markdown("## Title\n> quoted\n\n---")).toBe("<h4>Title</h4><blockquote><p>quoted</p></blockquote><hr>");

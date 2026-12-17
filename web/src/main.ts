@@ -18,6 +18,7 @@ import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/c
 import { AutoEditCard } from "./ui/auto-edit.js";
 import { autoEditContext } from "../../src/core/auto-edit.js";
 import { chatExampleContext, type ChatExampleContext } from "../../src/core/chat-examples.js";
+import { linkSeconds, timeLinkTarget } from "../../src/core/time-link.js";
 import { ReframeCheck } from "./ui/reframe-check.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
@@ -248,6 +249,17 @@ const chat = new ChatPanel($("chat"), {
   context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext, textScreen: textMode.screen ?? undefined }),
   message: showMessage,
   openSettings: (section) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section }),
+  // A time link in an answer: inside the open animation when it names that clip, else on the timeline.
+  seekLink: (link) => {
+    const p = store.project;
+    if (!p) return;
+    if (link.clip && sequence.isOpen && sequence.state.clipId === link.clip) return sequence.seek(linkSeconds(link, p.format.fps));
+    const at = timeLinkTarget(p, link, (id) => engine.timeline?.clips.find((c) => c.clip.id === id)?.duration);
+    if (at === null) return showMessage(t("chat.timeLinkGone"), "warn");
+    if (sequence.isOpen) sequence.close();
+    if (sequence.isOpen) return;
+    seek(Math.min(at, engine.duration));
+  },
   // The start screen's examples follow what the project has.
   examples: (): ChatExampleContext | null => {
     const p = store.project;

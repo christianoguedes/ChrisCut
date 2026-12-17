@@ -26,6 +26,7 @@ import { memoryTags, scopeMark } from "./memory-tags.js";
 import { guideIsEmpty } from "../../../src/core/anim-guide.js";
 import { AnimGuide, guideTagsEl } from "./anim-guide.js";
 import { markdown } from "./markdown.js";
+import { parseTimeLink, type TimeLink } from "../../../src/core/time-link.js";
 
 export { markdown };
 
@@ -36,6 +37,8 @@ export interface ChatEnv {
   openSettings?(section?: "assistentes" | "transcricao" | "memorias"): void;
   /** What the start screen's examples are chosen from (the project, its media, what is ready here). */
   examples?(): ChatExampleContext | null;
+  /** A time link the assistant wrote was clicked (src/core/time-link.ts): put the playhead there. */
+  seekLink?(link: TimeLink): void;
 }
 
 /** The hook another screen calls to host the assistant (the same panel, moved in and back out). */
@@ -169,6 +172,14 @@ export class ChatPanel {
     });
     this.composer = composer;
     this.root.append(head, this.loginNote, this.slot, this.list, this.guide.panel, this.history, composer);
+    // A time link in an answer ("[0:04.4](#t=4.4)") puts the playhead there instead of following the fragment.
+    this.list.addEventListener("click", (e) => {
+      const a = (e.target as HTMLElement | null)?.closest?.("a.time-link") as HTMLAnchorElement | null;
+      if (!a) return;
+      e.preventDefault();
+      const link = parseTimeLink(a.dataset.timeLink ?? "");
+      if (link) this.env.seekLink?.(link);
+    });
     openSettingsHook = () => this.openSettings();
     openMemoriesHook = () => this.env.openSettings?.("memorias");
     memoryErrorHook = (message) => this.env.message(t("memory.error", { message }), "error");
@@ -999,6 +1010,7 @@ function itemEl(item: ChatItem): HTMLElement {
     case "assistant": {
       const d = h("div", { class: "msg assistant" });
       d.innerHTML = markdown(item.text);
+      for (const a of d.querySelectorAll<HTMLElement>("a.time-link")) a.dataset.tip = t("chat.timeLinkTip");
       d.append(msgActions(item.text, false));
       return d;
     }

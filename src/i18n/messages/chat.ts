@@ -68,6 +68,8 @@ export default {
   "chat.steps.other": { en: "+{n} earlier steps", pt: "+{n} etapas anteriores", es: "+{n} pasos anteriores", zh: "+{n} 个之前的步骤" },
   "chat.stepsHide": { en: "Hide steps", pt: "Ocultar etapas", es: "Ocultar pasos", zh: "隐藏步骤" },
   "chat.thinking": { en: "Reasoning", pt: "Raciocínio", es: "Razonamiento", zh: "推理过程" },
+  "chat.timeLinkGone": { en: "That clip is no longer on the timeline", pt: "Esse clipe não está mais na timeline", es: "Ese clip ya no está en la línea de tiempo", zh: "该片段已不在时间线上" },
+  "chat.timeLinkTip": { en: "Go to this moment", pt: "Ir para este momento", es: "Ir a este momento", zh: "跳转到此时刻" },
   "chat.permWants": { en: "The assistant wants to:", pt: "O assistente quer:", es: "El asistente quiere:", zh: "助手想要：" },
   "chat.permAllowed": { en: "Allowed:", pt: "Permitido:", es: "Permitido:", zh: "已允许：" },
   "chat.permDenied": { en: "Not allowed:", pt: "Não permitido:", es: "No permitido:", zh: "未允许：" },
