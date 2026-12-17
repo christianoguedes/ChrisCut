@@ -21,6 +21,8 @@ import { h } from "./dom.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 import type { AutoEditOptions } from "../../../src/core/auto-edit.js";
 import { autoEditMark } from "./auto-edit.js";
+import { chatExamples, type ChatExampleContext } from "../../../src/core/chat-examples.js";
+import { memoryTags, scopeMark } from "./memory-tags.js";
 import { guideIsEmpty } from "../../../src/core/anim-guide.js";
 import { AnimGuide, guideTagsEl } from "./anim-guide.js";
 
@@ -28,7 +30,9 @@ export interface ChatEnv {
   context(): ChatContext;
   message(text: string, kind?: "error" | "warn" | "info"): void;
   /** Opens Settings (at the assistants, or at the transcription keys). */
-  openSettings?(section?: "assistentes" | "transcricao"): void;
+  openSettings?(section?: "assistentes" | "transcricao" | "memorias"): void;
+  /** What the start screen's examples are chosen from (the project, its media, what is ready here). */
+  examples?(): ChatExampleContext | null;
 }
 
 /** The hook another screen calls to host the assistant (the same panel, moved in and back out). */
@@ -163,6 +167,8 @@ export class ChatPanel {
     this.composer = composer;
     this.root.append(head, this.loginNote, this.slot, this.list, this.guide.panel, this.history, composer);
     openSettingsHook = () => this.openSettings();
+    openMemoriesHook = () => this.env.openSettings?.("memorias");
+    memoryErrorHook = (message) => this.env.message(t("memory.error", { message }), "error");
     host.appendChild(this.root);
     void this.load();
   }
@@ -629,12 +635,8 @@ export class ChatPanel {
         h("span", {}, this.costText()),
       ),
       h("p", { class: "chat-lead" }, t("chat.tryThis")),
-      ...[
-        t("chat.example1"),
-        t("chat.example2"),
-        t("chat.example3"),
-        t("chat.example4"),
-      ].map((ex) => this.exampleButton(ex)),
+      // The first four examples that make sense for what the project has.
+      ...chatExamples(this.env.examples?.() ?? null).map((id) => this.exampleButton(t(EXAMPLE_TEXT[id]), id)),
       sentNotice(),
     );
   }
@@ -668,8 +670,8 @@ export class ChatPanel {
   }
 
   /** An example prompt: a click puts it in the box, ready to send or adjust. */
-  private exampleButton(text: string): HTMLElement {
-    return h("button", { class: "chat-example", onclick: () => ((this.input.value = text), this.autosize(), this.input.focus()) }, text);
+  private exampleButton(text: string, id?: string): HTMLElement {
+    return h("button", { class: "chat-example", ...(id ? { "data-example": id } : {}), onclick: () => ((this.input.value = text), this.autosize(), this.input.focus()) }, text);
   }
 
   private renderItem(i: number): void {
@@ -806,11 +808,11 @@ export class ChatPanel {
    * Sends a message written elsewhere (the auto edit card: its request with the options, a refinement;
    * the "Who speaks" check of the pieces not sure); false when it could not be sent.
    */
-  async sendMessage(text: string, o: { autoEdit?: AutoEditOptions; speakerCheck?: { clips: string[] } } = {}): Promise<boolean> {
+  async sendMessage(text: string, o: { autoEdit?: AutoEditOptions; speakerCheck?: { clips: string[] }; shown?: string[]; refine?: string } = {}): Promise<boolean> {
     if (this.state?.busy) return false;
     if (!this.history.hidden) await this.toggleHistory(false);
     try {
-      await api.chatSend(text, this.context(), [], o.autoEdit, o.speakerCheck);
+      await api.chatSend(text, this.context(), [], o.autoEdit, o.speakerCheck, { shown: o.shown, refine: o.refine });
       return true;
     } catch (e) {
       this.env.message(t("chat.error", { message: (e as Error).message }), "error");
@@ -923,6 +925,51 @@ let agentNameOf = (id: string): string => id;
 /** How an error item opens Settings (set by the panel). */
 let openSettingsHook: (() => void) | null = null;
 
+/** How a memory tag opens Settings on the memories, and how a card's button reports a failure (set by the panel). */
+let openMemoriesHook: (() => void) | null = null;
+let memoryErrorHook: ((message: string) => void) | null = null;
+
+/** The text of each start screen example (the ids and their conditions: src/core/chat-examples.ts). */
+const EXAMPLE_TEXT = {
+  autoEdit: "chat.ex.autoEdit",
+  cutText: "chat.ex.cutText",
+  vertical: "chat.ex.vertical",
+  broll: "chat.ex.broll",
+  findShot: "chat.ex.findShot",
+  music: "chat.ex.music",
+  lowerThird: "chat.example1",
+  captionLook: "chat.example2",
+  narration: "chat.ex.narration",
+  check: "chat.example4",
+  whatsHere: "chat.ex.whatsHere",
+} as const;
+
+/**
+ * A memory the assistant saved, changed, removed or said it is following: one compact line.
+ * Saved and updated ones carry two icon buttons, undo and move to the other memory.
+ */
+function memoryEl(item: Extract<ChatItem, { kind: "memory" }>): HTMLElement {
+  if (item.action === "applied") return h("div", { class: "msg memory applied", "data-memory-action": "applied" }, memoryTags(item.items, () => openMemoriesHook?.(), { label: true }));
+  const gone = item.action === "removed" || !!item.undone;
+  const act = (fn: () => Promise<unknown>) => () => void fn().catch((e: unknown) => memoryErrorHook?.((e as Error).message));
+  const tip = t(item.action === "saved" ? "memory.saved" : item.action === "updated" ? "memory.updated" : "memory.removed");
+  return h(
+    "div",
+    { class: `msg memory${gone ? " gone" : ""}`, "data-memory": item.id, "data-memory-action": item.action, ...(item.undone ? { "data-undone": "" } : {}) },
+    h("span", { class: "mem-ico", "data-tip": tip, role: "img", "aria-label": tip }, inlineIcon("bookmark", 13)),
+    scopeMark(item.scope),
+    h("span", { class: "mem-text", "data-tip": item.text }, item.text),
+    gone
+      ? null
+      : h(
+          "span",
+          { class: "mem-actions" },
+          iconButton("undo", t("memory.undo"), act(() => api.memoryUndo(item.id)), { cls: "sm flat", data: { act: "memory-undo" } }),
+          iconButton(item.scope === "project" ? "globe" : "folder", t(item.scope === "project" ? "memory.moveToGlobal" : "memory.moveToProject"), act(() => api.memoryMove(item.id)), { cls: "sm flat", data: { act: "memory-move" } }),
+        ),
+  );
+}
+
 function itemEl(item: ChatItem): HTMLElement {
   switch (item.kind) {
     case "user":
@@ -976,6 +1023,8 @@ function itemEl(item: ChatItem): HTMLElement {
       );
     case "question":
       return questionEl(item);
+    case "memory":
+      return memoryEl(item);
     case "summary":
       return h(
         "details",

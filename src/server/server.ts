@@ -71,7 +71,7 @@ import { randomUUID } from "node:crypto";
 import { bundledAssetsDir, gsapFile } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
-import { createWriteStream, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { createWriteStream, existsSync, readdirSync, readFileSync, watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import { Readable } from "node:stream";
@@ -91,10 +91,16 @@ import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
 import { addClip, addTrack } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
-import { ChatSession, type AgentQuery } from "./chat.js";
+import { CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
 import type { ScriptSources } from "../core/script.js";
 import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
-import { memoryFiles, readMemory, writeMemory } from "./memory.js";
+import { memoryFiles, readMemory, readMemoryWithIds, writeMemory } from "./memory.js";
+import { Memories, registerMemoryItemRoutes } from "./memory-tools.js";
+import { MemoryReflection } from "./memory-reflect.js";
+import { learningFile, LearningStore, registerLearningRoutes } from "./learning.js";
+import { candidateLines } from "../core/learning.js";
+import { BUILTIN_SKILLS } from "./agent-skills.js";
+import type { VisionQuery as ReflectQuery } from "./visual-log-ai.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
 import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
 import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
@@ -241,6 +247,12 @@ export interface ServerOptions {
    * CHRISCUT_VISUAL_LOG_AUTO=off (the tests), so no test ever reaches a real assistant.
    */
   visualLog?: { query?: VisionQuery; settleMs?: number };
+  /**
+   * The memory's reflection pass (memory-reflect.ts): `query` replaces the Agent SDK for its
+   * one-shot request (tests: a scripted answer, never the real CLI). Without `query` it is off
+   * when `agentQuery` is given or CHRISCUT_MEMORY_REFLECT=off (the tests).
+   */
+  memoryReflect?: { query?: ReflectQuery };
 }
 
 export interface RunningServer {
@@ -1644,6 +1656,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   // ---------- auto edit (auto-edit.ts): the checkpoint, the run the chat card shows, its tools ----------
 
+  // What the app learns about the person's use (learning.ts): next to settings.json.
+  const learning = new LearningStore(
+    () => learningFile(settings.file),
+    () => broadcast({ type: "learning" }),
+  );
+  registerLearningRoutes(app, { store: learning, projectFile: () => lp.file, emit: (ev) => broadcast(ev) });
+
   const autoEdit = new AutoEdit({
     dir: () => lp.dir,
     file: () => lp.file,
@@ -1659,8 +1678,25 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
     restore: (doc) => setProject(doc, "auto-edit-undo"),
     emit: (ev) => broadcast(ev),
+    learning,
+    // The narrator option needs an ElevenLabs key (the card marks it when there is none).
+    capabilities: () => ({ narration: settings.elevenLabsKeys.length > 0 }),
   });
   chatExtensions.push(autoEdit.extension());
+
+  // The assistant's memories as items: its tools, the chat cards and their buttons (memory-tools.ts).
+  const memories = new Memories({
+    files: () => memoryFiles(path.dirname(settings.file), lp.dir),
+    projectFile: () => lp.file,
+    learning,
+    // The chat is created below; these run during a turn or from a route.
+    show: (item) => chat.note(item),
+    mark: (id, scope, patch) => chat.markMemory(id, scope, patch),
+    changed: () => broadcast({ type: "memory" }),
+    applied: (items) => (autoEdit.running ? autoEdit.addMemories(items) : undefined),
+  });
+  chatExtensions.push(memories.extension());
+  registerMemoryItemRoutes(app, memories);
   registerAutoEditRoutes(app, autoEdit);
 
   // ---------- chat with Claude ----------
@@ -1701,6 +1737,35 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
+  /** The base skill without its front matter: part of every system prompt (the file does not change while the app runs). */
+  let baseSkillText: string | null = null;
+  const baseSkill = (): string => {
+    if (baseSkillText === null) {
+      try {
+        baseSkillText = readFileSync(path.join(BUILTIN_SKILLS, "chriscut", "SKILL.md"), "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim();
+      } catch {
+        baseSkillText = "";
+      }
+    }
+    return baseSkillText ?? "";
+  };
+  const readMemories = async () => {
+    const f = memoryFiles(path.dirname(settings.file), lp.dir);
+    return { global: await readMemoryWithIds(f.global, "global"), project: await readMemoryWithIds(f.project, "project") };
+  };
+  // After a turn: one more look for preferences worth saving (memory-reflect.ts).
+  const reflection = new MemoryReflection({
+    enabled: !!opts.memoryReflect?.query || (!opts.agentQuery && process.env.CHRISCUT_MEMORY_REFLECT !== "off"),
+    auto: () => settings.value.memoryAuto,
+    agents,
+    claude: { query: opts.memoryReflect?.query, executable: claudeExe, env: envFor },
+    claudeModel: () => (CHAT_MODELS.find((m) => m.id.includes("haiku")) ?? CHAT_MODELS[0]).id,
+    agentModel: (agent) => settings.value.agentModels[agent],
+    cwd: () => lp.dir,
+    memories,
+    readMemory: readMemories,
+  });
+
   const chat = new ChatSession(
     {
       dir: () => lp.dir,
@@ -1725,6 +1790,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       importFiles,
       captureWindow: opts.captureWindow,
       skills: () => ({
+        base: baseSkill,
         list: () => agentSkills.list(),
         read: (name, file) => agentSkills.read(name, file),
         remotion: () => ({ installed: remotionOn(), skills: !!(remotionKit.skillsDir() ?? devSkills()) }),
@@ -1790,9 +1856,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       },
       tts: () => tts,
       memoryFiles: () => memoryFiles(path.dirname(settings.file), lp.dir),
-      readMemory: async () => {
-        const f = memoryFiles(path.dirname(settings.file), lp.dir);
-        return { global: await readMemory(f.global), project: await readMemory(f.project) };
+      // Every bullet gets its id here (a file the person wrote by hand is written back once).
+      readMemory: readMemories,
+      memoryCandidates: async () => candidateLines(await learning.read(), lp.file),
+      autoEditUndoneSince: (at) => autoEdit.undoneSince(at),
+      turnEnded: (turn) => {
+        reflection.turnEnded(turn, memories.touched);
       },
       extraDirs: () => [recursos.dir, os.tmpdir()],
       extensions: () => chatExtensions,
@@ -1855,6 +1924,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (wasBusy && !busy) {
       void checkHyperframes().catch(() => {});
       broadcast({ type: "memory" });
+    }
+    // A new turn: the reflection pass of the last one is dropped, and what this one saves is counted from here.
+    if (busy && !wasBusy) {
+      reflection.cancel();
+      memories.resetTouched();
     }
     // An auto edit whose turn ended without a report was stopped. Asked on every "not busy" (a turn's
     // last event may come after the next turn began, and then that turn's own end is no edge here),
@@ -1935,15 +2009,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     wrap(async (req, res) => {
       let text = String(req.body?.text ?? "").trim();
       // An auto edit request (the card's options): the options alone are a request, the text is optional.
-      let auto: { options: ReturnType<typeof parseAutoEditOptions>; hasText: boolean } | undefined;
+      let auto: { options: ReturnType<typeof parseAutoEditOptions>; hasText: boolean; shown?: string[] } | undefined;
       if (req.body?.autoEdit !== undefined && req.body.autoEdit !== null) {
         try {
           auto = { options: parseAutoEditOptions(req.body.autoEdit), hasText: !!text };
         } catch (e) {
           throw new HttpError(400, t("autoEdit.badOptions", { message: (e as Error).message }));
         }
+        // The custom options as stored (the body's label and meaning are not trusted), and the options the card showed.
+        auto.options = await autoEdit.resolve(auto.options);
+        const shown = z.array(z.string().min(1).max(40)).max(60).safeParse(req.body.shown);
+        if (shown.success) auto.shown = shown.data;
         if (!text) text = t("autoEdit.title");
       }
+      // A refinement button of the Auto edit card: its label is noted on the run it refines.
+      const refine = typeof req.body?.refine === "string" ? req.body.refine : "";
       // A "Who speaks" check: 1 to SPEAKER_CHECK_MAX reframed clips of this project.
       let check: { clips: string[] } | undefined;
       if (req.body?.speakerCheck !== undefined && req.body.speakerCheck !== null) {
@@ -1955,6 +2035,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!text) throw new HttpError(400, "mensagem vazia");
       if ((await chat.state()).busy) throw new HttpError(409, t("server.chatBusy"));
       const files = Array.isArray(req.body?.files) ? (req.body.files as unknown[]).filter((f): f is string => typeof f === "string" && !f.includes("..")).slice(0, 20) : [];
+      if (refine) await autoEdit.refined(refine);
       void chat.send(text, req.body?.context, files, auto, check).catch((e: Error) => broadcast({ type: "error", message: e.message }));
       res.status(202).json({ ok: true });
     }),
@@ -2083,6 +2164,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       visualLogs.close();
       stopFootageModel();
       footage?.dispose();
+      reflection.cancel();
       chat.dispose();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);

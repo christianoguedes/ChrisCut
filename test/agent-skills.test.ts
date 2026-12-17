@@ -13,10 +13,8 @@ import { REMOTION_VERSION } from "../src/core/remotion-kit-lock.js";
 import { AgentSkills, BUILTIN_SKILLS, frontMatter, hyperframesSkillsDir, installSkills, RAW_GITHUB, SkillError } from "../src/server/agent-skills.js";
 import { RemotionKit } from "../src/server/remotion-kit.js";
 import { engineBlocks } from "../src/server/chat.js";
-import { AUTO_EDIT_CHIPS } from "../src/core/auto-edit.js";
+import { AUTO_EDIT_CHIPS, AUTO_EDIT_STYLES } from "../src/core/auto-edit.js";
 
-/** The style ids of the base skill's references/styles.md (the values of the auto edit option `style`: docs/PLAN-AI-EXPERIENCE.md moves this list to src/core/auto-edit.ts). */
-const AUTO_EDIT_STYLE_IDS = ["reels", "talking_head", "interview", "institutional", "documentary", "vlog", "tutorial", "event", "promo"];
 import { JUMP_ZOOM, PAUSE_CUT_DEFAULT } from "../src/core/text-journey.js";
 import { t } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
@@ -135,7 +133,7 @@ describe("Agent Skills", () => {
     const base = await read("chriscut");
     for (const s of ["chriscut-auto-edit", "chriscut-subtitles", "chriscut-framing", "chriscut-audio", "chriscut-footage", "chriscut-3d", "## Memories", "`remember(", "memory_applied", "<since-last-turn>", "<memory-candidates>", "references/styles.md", "## How creative to be"]) expect(base, s).toContain(s);
     const styles = await read("chriscut", path.join("references", "styles.md"));
-    for (const id of AUTO_EDIT_STYLE_IDS) expect(styles, id).toContain("## `" + id + "`");
+    for (const id of AUTO_EDIT_STYLES) expect(styles, id).toContain("## `" + id + "`");
     // The specialists name the tools of their subject.
     const framing = await read("chriscut-framing");
     for (const s of ["reframe_people", "auto_reframe", 'follow: "speaker"', "spread: 4", "sure: false", "<speaker-check>", "backdrop", "cutout", "screenshot", "subtitles.style.y"]) expect(framing, s).toContain(s);

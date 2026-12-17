@@ -60,6 +60,8 @@ export default {
   "settings.memories": { en: "Memories", pt: "Memórias", es: "Memorias", zh: "记忆" },
   "settings.memoriesTitle": { en: "Claude's memories", pt: "Memórias do Claude", es: "Memorias de Claude", zh: "Claude 的记忆" },
   "settings.memoriesLead": { en: "Claude reads both memories with every message and writes down what it learns by itself. You can edit or clear them whenever you want.", pt: "O Claude lê as duas memórias em toda mensagem e anota sozinho o que aprender. Você pode editar ou limpar quando quiser.", es: "Claude lee las dos memorias en cada mensaje y anota por su cuenta lo que aprende. Puedes editarlas o borrarlas cuando quieras.", zh: "Claude 每条消息都会读取这两份记忆，并自行记下学到的内容。你可以随时编辑或清空。" },
+  "settings.memoryAuto": { en: "Learn by itself", pt: "Aprender sozinho", es: "Aprender solo", zh: "自动学习" },
+  "settings.memoryAutoTip": { en: "After a conversation, looks once more for preferences worth saving (uses the assistant)", pt: "Depois de uma conversa, procura mais uma vez preferências que valem ser salvas (usa o assistente)", es: "Después de una conversación, busca una vez más preferencias que valga la pena guardar (usa el asistente)", zh: "对话结束后再检查一次是否有值得保存的偏好（会使用助手）" },
   "settings.memGlobalTitle": { en: "Permanent memory (all projects)", pt: "Memória permanente (todos os projetos)", es: "Memoria permanente (todos los proyectos)", zh: "永久记忆（所有项目）" },
   "settings.memGlobal": { en: "Permanent memory", pt: "Memória permanente", es: "Memoria permanente", zh: "永久记忆" },
   "settings.memProjectTitle": { en: "This project's memory", pt: "Memória deste projeto", es: "Memoria de este proyecto", zh: "本项目的记忆" },

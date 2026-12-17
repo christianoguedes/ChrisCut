@@ -21,13 +21,19 @@
  * automatic edit asked for in plain words). While a run is running a second
  * `begin_auto_edit` is the same run: the checkpoint is never taken twice.
  *
+ * A request from the card is also recorded in learning.json (src/core/learning.ts):
+ * which options were on and shown, what the person typed, the creativity level and
+ * the style. The card's next opening, the row each option sits in and the
+ * `recent requests` of the next block come from there.
+ *
  * Tools (a ChatExtension, src/server/chat-extensions.ts):
  *   begin_auto_edit({title?})                      → { id, at }
- *   auto_edit_progress({steps, report?})           the card's step list; `report` ends the run
+ *   auto_edit_progress({steps, report?, refinements?})  the card's step list; `report` ends the run
  *   ensure_transcripts({assets?, wait_seconds?})   transcribes what has no transcript yet (no cut suggestions)
+ *   save_auto_edit_chip({label, meaning, scope})   an option on the card for next time, created by the assistant
  *
  * HTTP API (registerAutoEditRoutes):
- *   GET  /api/auto-edit        { run: AutoEditRun | null, visualLog: boolean }
+ *   GET  /api/auto-edit        { run: AutoEditRun | null, visualLog: boolean, capabilities: { narration: boolean } }
  *   POST /api/auto-edit/undo   { run }   (404: nothing to undo; 409: the assistant is still working)
  */
 import type { Express, NextFunction, Request, Response } from "express";
@@ -36,17 +42,24 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import { z } from "zod";
 import {
+  AUTO_EDIT_CHIPS,
   autoEditBlock,
   autoEditContext,
+  chipOn,
   likelyMusic,
+  reframeTarget,
+  type AutoEditMemory,
   type AutoEditOptions,
+  type AutoEditRefinement,
   type AutoEditRun,
   type AutoEditStep,
 } from "../core/auto-edit.js";
+import { addChip, addRun, chipsFor, findChip, lastRunOf, recentRequests } from "../core/learning.js";
+import type { LearningStore } from "./learning.js";
 import type { Sources } from "../core/edit.js";
 import { CACHE_DIR } from "../core/proxy.js";
 import type { TranscriptBundle } from "../core/transcript.js";
-import { t } from "../i18n/index.js";
+import { t, type MessageKey } from "../i18n/index.js";
 import { frameSize, type Project } from "../schema/project.js";
 import { errorResult, textResult, type ChatExtension } from "./chat-extensions.js";
 import { localizedPath } from "./localized-paths.js";
@@ -72,6 +85,10 @@ export interface AutoEditHost {
   /** Writes a whole project through the same path as `PUT /api/project`. */
   restore(doc: unknown): Promise<void>;
   emit(ev: ServerEvent): void;
+  /** What the app learns about the person's use (learning.json); absent: nothing is recorded. */
+  learning?: LearningStore;
+  /** What an option of the card needs on this machine (narration: an ElevenLabs key). */
+  capabilities?(): { narration: boolean };
 }
 
 /** An error with the HTTP status the routes answer with. */
@@ -89,6 +106,9 @@ const WAIT_DEFAULT = 600;
 const WAIT_MAX = 1800;
 /** Steps and texts the assistant sends are bounded (they are drawn in the card and stored). */
 const MAX_STEPS = 24;
+
+const RefinementShape = z.object({ label: z.string().min(2).max(40), message: z.string().min(5).max(300) });
+const MAX_MEMORIES = 12;
 
 const StepShape = z.object({
   id: z.string().min(1).max(40),
@@ -215,13 +235,85 @@ export class AutoEdit {
    * An auto edit request from the card (a chat message with its options): starts the run
    * and returns the `<auto-edit>` block for the assistant's prompt.
    */
-  async request(options: AutoEditOptions, o: { hasText: boolean }): Promise<string> {
-    await this.begin({ options });
-    return this.block(options, o);
+  async request(options: AutoEditOptions, o: { hasText: boolean; text?: string; shown?: string[] }): Promise<string> {
+    const opts = await this.resolve(options);
+    await this.begin({ options: opts });
+    const learning = this.host.learning;
+    let recent: string[] = [];
+    if (learning) {
+      const project = this.host.file();
+      // What was typed before this request (this one is not one of its own "recent requests").
+      recent = recentRequests(await learning.read());
+      const builtIn = AUTO_EDIT_CHIPS.map((c) => c.id as string);
+      const on = [...AUTO_EDIT_CHIPS.filter((c) => chipOn(opts, c.id)).map((c) => c.id as string), ...opts.custom.map((c) => c.id)];
+      const shown = [...new Set([...(o.shown?.length ? o.shown : builtIn), ...on])];
+      await learning
+        .update((l) => {
+          l.autoEdit.creativity = opts.creativity;
+          l.autoEdit.style = opts.style;
+          addRun(l, { at: Date.now(), project, on, shown, text: o.hasText ? (o.text ?? "").trim().slice(0, 300) : "", creativity: opts.creativity, style: opts.style, refinements: [] });
+        })
+        .catch(() => {});
+    }
+    return this.block(opts, { hasText: o.hasText, recent });
+  }
+
+  /**
+   * The options with their custom entries as stored: what a request body says a custom option
+   * means is not trusted (ids that do not exist, or that belong to another project, are dropped).
+   */
+  async resolve(options: AutoEditOptions): Promise<AutoEditOptions> {
+    if (!options.custom?.length) return { ...options, custom: [] };
+    const learning = this.host.learning;
+    if (!learning) return { ...options, custom: [] };
+    const chips = chipsFor(await learning.read(), this.host.file());
+    const custom = options.custom.flatMap((c) => {
+      const chip = chips.find((x) => x.id === c.id);
+      return chip ? [{ id: chip.id, label: chip.label, meaning: chip.meaning }] : [];
+    });
+    return { ...options, custom };
+  }
+
+  /** A refinement button was pressed: noted on the newest run of this project. */
+  async refined(label: string): Promise<void> {
+    const text = label.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!text || !this.host.learning) return;
+    const project = this.host.file();
+    await this.host.learning
+      .update((l) => {
+        const run = lastRunOf(l, project);
+        if (run && run.refinements.length < 10) run.refinements.push(text);
+      })
+      .catch(() => {});
+  }
+
+  /** The memories the assistant said it is following in this run (memory_applied), merged by id. */
+  async addMemories(items: AutoEditMemory[]): Promise<void> {
+    await this.ready();
+    const run = this.current;
+    if (!run || run.state !== "running" || !items.length) return;
+    const merged = [...(run.memories ?? [])];
+    for (const it of items) {
+      const at = merged.findIndex((m) => m.id === it.id && m.scope === it.scope);
+      if (at >= 0) merged[at] = it;
+      else merged.push(it);
+    }
+    this.current = { ...run, memories: merged.slice(0, MAX_MEMORIES) };
+    await this.save();
+  }
+
+  /** Was "Undo auto edit" pressed after this instant (ms)? */
+  undoneSince(at: number): boolean {
+    return this.loadedFor === this.host.file() && !!this.current?.undone && (this.current.undoneAt ?? 0) > at;
+  }
+
+  /** What an option needs on this machine. */
+  capabilities(): { narration: boolean } {
+    return this.host.capabilities?.() ?? { narration: true };
   }
 
   /** The `<auto-edit>` block: the options and the timeline's media with what is known about each file. */
-  async block(options: AutoEditOptions, o: { hasText?: boolean } = {}): Promise<string> {
+  async block(options: AutoEditOptions, o: { hasText?: boolean; recent?: string[] } = {}): Promise<string> {
     const p = this.host.project();
     const transcribed: string[] = [];
     for (const id of new Set(p.clips.map((c) => c.asset))) {
@@ -232,18 +324,20 @@ export class AutoEdit {
   }
 
   /** The assistant's step list (it replaces the earlier one); `report` ends the run. */
-  async progress(steps: AutoEditStep[], report?: string): Promise<AutoEditRun> {
+  async progress(steps: AutoEditStep[], report?: string, refinements?: AutoEditRefinement[]): Promise<AutoEditRun> {
     await this.ready();
     if (!this.current) throw new AutoEditError(409, "No auto edit is running: call begin_auto_edit first.");
     const text = report?.trim();
     // Work after an undo starts from the checkpoint again: it can be undone again.
-    const { undone: _undone, ...run } = this.current;
+    const { undone: _undone, undoneAt: _undoneAt, ...run } = this.current;
     this.current = {
       ...run,
       steps: steps.slice(0, MAX_STEPS),
       // A follow-up request (a refinement) works on the same run: same checkpoint, running again.
       state: text ? "done" : "running",
       ...(text ? { report: text.slice(0, 6000) } : {}),
+      // Given with the report; a later call without them keeps the earlier ones.
+      ...(refinements?.length ? { refinements: refinements.slice(0, 4).map((r) => ({ label: r.label.trim(), message: r.message.trim() })) } : {}),
     };
     if (!text) delete this.current.report;
     await this.save();
@@ -272,9 +366,36 @@ export class AutoEdit {
       throw new AutoEditError(404, t("autoEdit.noCheckpoint"));
     }
     await this.host.restore(doc);
-    this.current = { ...run, undone: true };
+    this.current = { ...run, undone: true, undoneAt: Date.now() };
     await this.save();
+    const project = this.host.file();
+    await this.host.learning
+      ?.update((l) => {
+        const last = lastRunOf(l, project);
+        if (last) last.undone = true;
+      })
+      .catch(() => {});
     return this.current;
+  }
+
+  /**
+   * An option for the card, created by the assistant. Returns the chip's id, or `already` when
+   * one with that label exists (a custom one in that scope, or a built-in option).
+   */
+  async saveChip(o: { label: string; meaning: string; scope: "global" | "project" }): Promise<{ id?: string; already?: boolean }> {
+    const learning = this.host.learning;
+    if (!learning) throw new AutoEditError(409, "Options cannot be saved in this editor.");
+    const label = o.label.replace(/\s+/g, " ").trim();
+    const key = label.toLowerCase();
+    const format = reframeTarget(frameSize(this.host.project())).aspect;
+    if (AUTO_EDIT_CHIPS.some((c) => t(`autoEdit.chip.${c.id}` as MessageKey, { format }).trim().toLowerCase() === key)) return { already: true };
+    const project = this.host.file();
+    let out: { id?: string; already?: boolean } = {};
+    await learning.update((l) => {
+      const found = findChip(l, label, o.scope, project);
+      out = found ? { id: found.id, already: true } : { id: addChip(l, { label, meaning: o.meaning, scope: o.scope, project, by: "assistant" }).id };
+    });
+    return out;
   }
 
   /**
@@ -384,14 +505,15 @@ export class AutoEdit {
         },
         auto_edit_progress: {
           description:
-            'Shows your steps in the auto edit card of the chat. Send the WHOLE list every time (it replaces the earlier one), in order, labels short and in the interface language: e.g. [{id:"memories",label:"Memories",state:"done"},{id:"transcripts",label:"Transcription",state:"running"},{id:"visual-log",label:"Visual log",state:"pending"},{id:"plan",…},{id:"build",…},{id:"check",…}]. state: pending | running | done | error; progress 0–1 for a running step that knows how far it is (a running step with id "transcripts" is moved by ensure_transcripts itself); note: a few words (what failed, "3 of 5"). Call it when a step starts or ends, not for every tool call. When the edit is finished, send the final list with report: the short report the person reads in the card (Markdown: the length, what you did, what you left out and why); that ends the run. A later refinement of the same edit reports its steps the same way.',
+            'Shows your steps in the auto edit card of the chat. Send the WHOLE list every time (it replaces the earlier one), in order, labels short and in the interface language: e.g. [{id:"memories",label:"Memories",state:"done"},{id:"transcripts",label:"Transcription",state:"running"},{id:"visual-log",label:"Visual log",state:"pending"},{id:"plan",…},{id:"build",…},{id:"check",…}]. state: pending | running | done | error; progress 0–1 for a running step that knows how far it is (a running step with id "transcripts" is moved by ensure_transcripts itself); note: a few words (what failed, "3 of 5"). Call it when a step starts or ends, not for every tool call. When the edit is finished, send the final list with report: the short report the person reads in the card (Markdown: the length, what you did, what you left out and why); that ends the run. A later refinement of the same edit reports its steps the same way. refinements (with the report): two to four follow-ups made for this edit, each a short label and the full request it sends, in the interface language.',
           shape: {
             steps: z.array(StepShape).max(MAX_STEPS).describe("The whole step list, in order"),
             report: z.string().max(6000).optional().describe("The final report (Markdown, interface language); ends the run"),
+            refinements: z.array(RefinementShape).max(4).optional().describe("With the report: follow-ups made for this edit (label: a few words; message: the request the button sends)"),
           },
           run: async (i) => {
             try {
-              const run = await this.progress(i.steps as AutoEditStep[], typeof i.report === "string" ? i.report : undefined);
+              const run = await this.progress(i.steps as AutoEditStep[], typeof i.report === "string" ? i.report : undefined, i.refinements as AutoEditRefinement[] | undefined);
               return textResult({ ok: true, state: run.state });
             } catch (e) {
               if (e instanceof AutoEditError) return errorResult(e.message);
@@ -409,6 +531,23 @@ export class AutoEdit {
           },
           run: async (i) => textResult(await this.ensureTranscripts({ assets: i.assets as string[] | undefined, wait: i.wait_seconds as number | undefined, engine: i.engine as "elevenlabs" | "local" | undefined })),
         },
+        save_auto_edit_chip: {
+          description:
+            'Adds an option to the Auto edit card for next time, by yourself, when the person\'s request repeats something they asked for before (see "recent requests" in the <auto-edit> block) or when they ask for a button. label: two or three words in the interface language ("Logo in the corner"). meaning: what the option asks of the assistant, in English, as precise as a built-in one ("the person\'s logo from the resources in the top right corner for the whole video, 80% opacity"). scope "global": useful in any video; "project": only for this video\'s material. Not for one-off requests.',
+          shape: {
+            label: z.string().min(2).max(40).describe("Two or three words, interface language"),
+            meaning: z.string().min(10).max(300).describe("What the option asks for, in English"),
+            scope: z.enum(["global", "project"]),
+          },
+          run: async (i) => {
+            try {
+              const r = await this.saveChip(i as { label: string; meaning: string; scope: "global" | "project" });
+              return textResult({ ok: true, ...r });
+            } catch (e) {
+              return errorResult((e as Error).message);
+            }
+          },
+        },
       },
       label: (name, input) =>
         name === "begin_auto_edit"
@@ -419,7 +558,9 @@ export class AutoEdit {
               : t("autoEdit.toolProgress", { step: runningLabel(input.steps) })
             : name === "ensure_transcripts"
               ? t("autoEdit.toolTranscripts")
-              : undefined,
+              : name === "save_auto_edit_chip"
+                ? t("autoEdit.toolChip", { label: typeof input.label === "string" ? input.label : "…" })
+                : undefined,
     };
   }
 }
@@ -440,7 +581,7 @@ export function registerAutoEditRoutes(app: Express, ae: AutoEdit): void {
   app.get(
     "/api/auto-edit",
     wrap(async (_req, res) => {
-      res.json({ run: await ae.run(), visualLog: ae.hasVisualLog() });
+      res.json({ run: await ae.run(), visualLog: ae.hasVisualLog(), capabilities: ae.capabilities() });
     }),
   );
   app.post(

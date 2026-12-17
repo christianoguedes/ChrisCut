@@ -54,7 +54,7 @@ import { lengthOf, type Sources } from "../core/edit.js";
 import { LEVEL_KINDS, PAUSE_CUT_DEFAULT, type TextScreenId } from "../core/text-journey.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { animationLibs, installAnimationLibs } from "./animation-libs.js";
-import { cleanGuide, guideBlock, guideIsEmpty } from "../core/anim-guide.js";
+import { cleanGuide, guideBlock, guideIsEmpty, type GuidePicks } from "../core/anim-guide.js";
 import { TTS_MAX_CHARS, type Tts } from "./tts.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -62,6 +62,8 @@ import { AGENT_IDS, AGENTS, type AgentId, type AgentManager } from "./agents.js"
 import { openAcpSession, runAcpTurn, setAcpModel, type AcpSessionState } from "./chat-acp.js";
 import { extensionLabel, registerExtensionLabels, type ChatExtension, type ToolDef, type ToolResult } from "./chat-extensions.js";
 import type { AutoEditOptions } from "../core/auto-edit.js";
+import { projectChanges } from "../core/project-diff.js";
+import { SkillError } from "./agent-skills.js";
 import type {
   CatalogQuery,
   CatalogResult,
@@ -157,7 +159,16 @@ export interface ChatHost {
    * An auto edit request (a message sent from the Auto edit card with its options): makes the
    * checkpoint and returns the `<auto-edit>` block for the prompt (src/server/auto-edit.ts).
    */
-  autoEdit?(options: AutoEditOptions, o: { hasText: boolean }): Promise<string>;
+  autoEdit?(options: AutoEditOptions, o: { hasText: boolean; text?: string; shown?: string[] }): Promise<string>;
+  /** "Undo auto edit" was pressed after this instant (ms): what changed since then is the undo, not edits by hand. */
+  autoEditUndoneSince?(at: number): boolean;
+  /**
+   * The lines of the `<memory-candidates>` block: preferences the person showed in OTHER projects
+   * (src/core/learning.ts, `candidateLines`).
+   */
+  memoryCandidates?(): Promise<string[]>;
+  /** A turn ended (after the chat stopped being busy): the memory's reflection pass may run (src/server/memory-reflect.ts). */
+  turnEnded?(turn: { ok: boolean; agent: AgentId; text: string; answer: string; changes: string[]; refinement: boolean }): void;
   /**
    * A "Who speaks" check (pieces of a cut clip whose person is not clear, sent by the interface
    * when the job ends): returns the `<speaker-check>` block for the prompt (src/server/reframe-chat.ts).
@@ -168,6 +179,8 @@ export interface ChatHost {
 
 /** What the skill tools need from the editor. */
 export interface SkillsHost {
+  /** The base skill (`chriscut/SKILL.md`) without its front matter: it is part of every system prompt. */
+  base?(): string;
   list(): Promise<SkillInfo[]>;
   read(name: string, file?: string): Promise<{ path: string; text?: string; files?: string[] }>;
   /** Remotion installed (the kit), and its official skills there. */
@@ -834,7 +847,25 @@ function projectFileNote(file: string): string {
     : "an older project, project.json: the same JSON format as .chris files";
 }
 
-function systemPrompt(h: ChatHost, memory: { global: string; project: string }): string {
+/** The base skill as a section of the system prompt (its title becomes the section's). */
+function baseSkillSection(h: ChatHost): string {
+  const text = h.skills?.().base?.().trim();
+  if (!text) return "";
+  return `\n${text.replace(/^# .*$/m, "## The base skill (chriscut)")}\n`;
+}
+
+/** The `<memory-candidates>` block (omitted when there are none). */
+function candidatesBlock(lines: string[]): string {
+  if (!lines.length) return "";
+  return `
+<memory-candidates>
+Preferences the person showed in OTHER projects. When this project shows the same one (they ask for it, or correct your work toward it), save it as global with remember({ scope: "global", promotes: "<id>", … }).
+${lines.join("\n")}
+</memory-candidates>
+`;
+}
+
+function systemPrompt(h: ChatHost, memory: { global: string; project: string }, candidates: string[] = []): string {
   // Remotion is installed by the user: until then the assistant does not hear of it (prompt, manual, skills).
   const remotion = h.skills?.().remotion().installed ?? false;
   const manual = engineBlocks(existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "", { remotion });
@@ -854,41 +885,23 @@ You are Claude Code running inside ChrisCut, a video editor on the user's comput
 - Each user message starts with an <editor> block: the EXACT time of the playhead on the timeline and what is on screen at that instant (clips top to bottom, subtitle, audio), plus the selection (the clip, subtitle or transition selected on the timeline, with track and times), the active track (the layer the user is working on) and the marked range (I/O). "Here", "now", "this clip", "on this layer" and "this range" refer to it: what you create without other directions goes on the active track, and "this clip" is the selected one.
 - To check something visually, call mcp__${EDITOR_SERVER}__screenshot when you think it is needed: by time (seconds), by frame number, by spoken phrase (subtitle) or at the playhead's current position.
 - Final renders take time: only call render_video with draft=false when the user asks.
-${enginesSection(h, remotion)}
+${baseSkillSection(h)}${enginesSection(h, remotion)}
 ## HyperFrames animations
 The \`hyperframes\` command is available in the terminal (the HyperFrames CLI: HTML + GSAP compositions rendered to video). To create or download an animation:
 - create it in ${path.join(localizedPath(h.dir(), "animations"), "<name>")} (\`hyperframes init --skip-skills\`, or write the index.html: a root element with data-composition-id, data-width/data-height equal to the video's size, data-duration; a paused GSAP timeline registered in window.__timelines); to download ready-made blocks: \`hyperframes catalog\` / \`hyperframes add <block>\`; \`hyperframes docs\` explains the format;
 - check it with \`hyperframes lint\` and, to see frames, \`hyperframes snapshot\`;
 - then call mcp__${EDITOR_SERVER}__add_hyperframes: the animation becomes a block on the timeline (a video with a transparent background) and the editor takes care of the render. Transparent background: do not paint the body.
-- Libraries that come with the editor (no CDN, work offline): three.js (3D), Matter.js (2D physics), cannon-es (3D physics), D3 (data graphics) and toy3d (animated "toy 3D" scenes with characters, on three.js). mcp__${EDITOR_SERVER}__list_animation_libs lists them; mcp__${EDITOR_SERVER}__add_animation_libs copies the ones you pick into the animation's folder (\`lib/\`) and gives the \`<script>\` tags. Read \`chriscut-hyperframes\` › references/libs.md first: every one must be driven by the paused GSAP timeline so the render is frame-exact.
-- Sound in the animation: you can put sound effects and music inside the composition with \`<audio src="sounds/whoosh.mp3" data-start="0.5" data-duration="1.2" data-volume="0.8" data-fade-in="0.1" data-fade-out="0.3"></audio>\` (data-start in composition seconds; data-duration optional, without it it plays to the end of the file; data-playback-start skips the start of the file; data-volume is a gain, 1 = original, up to ~4; fades in seconds; \`loop\` repeats). A \`<video>\` with sound counts too (\`muted\` silences it). The file must be inside the animation's folder (relative path). The editor plays these sounds in the preview and mixes them in the export together with the animation clip's volume, fades and mute, and the waveform shows on the block. Volume animated by GSAP and sound generated by script are not included.
-- Narration (voice-over) for an animation: mcp__${EDITOR_SERVER}__narrate says a text with an ElevenLabs voice, saves it in the animation's folder and returns each word's timing, so the animation follows the voice; mcp__${EDITOR_SERVER}__list_voices lists the voices and mcp__${EDITOR_SERVER}__voice_sample plays one for the person (free). narrate spends the person's ElevenLabs credits: show the narration text and wait for their OK first, and never add a voice-over nobody asked for. A script with narration names the voice (with its tone and pace) and comes with that voice's sample played in the chat (voice_sample), so the person hears it before approving.
-- Texts editable per clip (variables): when a text of the animation should change from one use to another (name and role in a lower third, title, number), declare the variable on the root element and bind the text to it: \`data-composition-variables='[{"id":"name","type":"string","label":"Name","default":"Ana Souza"}]'\` on the element with data-composition-id and \`<h1 data-var-text="name">Ana Souza</h1>\` (leave the default text inside the element). Types: string, number, color, boolean, enum (options: [{value,label}]); \`var(--id)\` in CSS and \`data-var-src\` on img/video work too. Ids: letters, digits, _ and -, starting with a letter. One animation, several clips: each clip gives its values in clips[].variables (e.g. patch_project with {"op":"add","path":"/clips/3/variables","value":{"name":"João Lima","role":"Dean"}}); a missing id uses the default. The user sees these fields in the inspector (Texts / Variables) and creates variables by typing $name in a text of the sequence. The preview and the render use each clip's values. To change the text of a single clip, prefer variables to editing the HTML (the HTML applies to every clip of the animation).
-- Animated subtitles: subtitles.style.animation picks the animation of every subtitle that has each word's timing (subtitles.items[].words, from the transcription): "palavra" (Highlight, the default: the spoken word takes highlightColor), "subir" (Rise), "maquina" (Typewriter), "negrito" (Bold on speech; dimOpacity dims the others), "karaoke" (Karaoke), "caixa" (Box on the word; boxColor), "foco" (Word in focus; emphasisScale), "cor" (Color only: nothing moves, the spoken word takes highlightColor), "custom" (one you made with set_caption_animation, see below) or "none". subtitles.style.lines: "one" (default: the words that fit in one line, up to wordsPerGroup), "two" (two lines) or "word" (only the spoken word); letterSpacing is in px; uppercase (true: capital letters on screen, the text stays as typed); shadow (false: no drop shadow; unset: on for animated, off for static). A line break in an item's text starts a new phrase; editing an item's text keeps its words' timings (matched by word), so words need not be rewritten for a small text fix. Subtitles without words stay still. The preview, the drafts and the render show the same animation. Default style: Work Sans, highlight #FC831E, outline #0D2428. Subtitles with "clip" are linked to that clip (they move, split and go away with it); removing "clip" unlinks them. For word timings without ElevenLabs: \`hyperframes transcribe <video>\` gives word timings; convert them to timeline time and write them in subtitles.items[].words.
-- Dissolve: transitionIn/transitionOut { type: "dissolve", duration, cross }. cross: true blends with the clip touching that end; cross: false fades from/to transparent even if another clip touches it later. For a cross-fade between two clips, put cross: true on the right clip's transitionIn.
+- Libraries, sound, narration and per-clip texts: \`chriscut-hyperframes\` (read it before writing an animation).
 
 ${skillsSection(remotion)}
-## Transcription and automatic cuts
-For spoken videos (interviews, testimonials, lessons), you can transcribe and suggest cuts:
-1. mcp__${EDITOR_SERVER}__transcribe_video (a library asset): ElevenLabs transcribes word by word (verbatim, with fillers and sounds) and Claude suggests cuts (mistakes, repetitions — the last good take stays —, hesitations, sounds, off-topic speech) and the clean text. Runs in the background; it needs an ElevenLabs key in ⚙ Settings → Transcription (if it is missing, explain that to the user).
-2. mcp__${EDITOR_SERVER}__read_transcript: see the transcript, the cuts (ids c1, c2…; pauses p<id of the word before>) and the clean text. Give the user a clear summary of the suggested cuts (what goes and why, how much time is left).
-3. ALWAYS ask for the user's approval before inserting. Afterwards they can review everything on the Text screen, where struck words come back with a click.
-4. With their OK, mcp__${EDITOR_SERVER}__apply_transcript_cuts inserts the video already cut on the timeline (with word-by-word subtitles, if they want them), following the cuts they turned on or off.
-
-## Subtitles and script (edit by text)
-The edit has a script: the words spoken in the clips of transcribed files, in timeline order. The person sees it, with the captions, in the Text screen (the <editor> block says "screen: Text" while they talk to you from there). Read the \`chriscut-subtitles\` skill (read_skill) before working on the script or the captions: it explains the subtitle and script models and which tool fits each request.
+## Subtitles, script and transcription (edit by text)
+The edit has a script: the words spoken in the clips of transcribed files, in timeline order. The person sees it, with the captions, in the Text screen (the <editor> block says "screen: Text" while they talk to you from there). Read the \`chriscut-subtitles\` skill (read_skill, unless it is in your message as a <skill> block) before working on the script, the captions or a transcription: it has the models, the tools and the workflow.
 - Two different things, never mix them up: fixing the TEXT (a misheard word, the spelling of a name, punctuation) changes only what the captions say: mcp__${EDITOR_SERVER}__correct_script_words, no timing or cut moves. CUTTING (remove words, filler, repetitions, a sentence; summarize to a target length) re-cuts the clips with ripple and moves everything after: mcp__${EDITOR_SERVER}__cut_script_ranges (restore with mcp__${EDITOR_SERVER}__restore_script_ranges).
-- Always start from mcp__${EDITOR_SERVER}__get_script (word indices, times, cut words, pauses, revision) and read it again after each change: indices move.
-- Summarizing to ~N seconds means choosing whole sentences to cut until the edit reaches the target, keeping the story natural; never cut mid-word or mid-sentence. Show the plan first (which sentences go, how many seconds, the new length) and cut after the person agrees. Every cut is live and undoable (Ctrl+Z): afterwards say what you cut and the new duration.
+- ALWAYS ask for the user's approval before inserting a transcribed video (mcp__${EDITOR_SERVER}__apply_transcript_cuts) or cutting: show the plan first (what goes and why, how many seconds, the new length); a request that names exactly what to change is that approval. Transcribing (mcp__${EDITOR_SERVER}__transcribe_video) needs an ElevenLabs key or the local model, set up in ⚙ Settings → Transcription (if it is missing, explain that to the user).
 - The Text screen offers five cut levels; the person may name one. Manual: no automatic cuts. Light: pauses longer than ${PAUSE_CUT_DEFAULT} s, fillers and sounds (reasons ${LEVEL_KINDS.light.join(", ")}). Standard: Light plus repetitions (the best take stays) and mistakes (${LEVEL_KINDS.standard.filter((k) => !LEVEL_KINDS.light.includes(k)).join(", ")}). Tight: Standard plus off-topic passages and digressions (${LEVEL_KINDS.tight.filter((k) => !LEVEL_KINDS.standard.includes(k)).join(", ")}, and "outro"). Summary: what stays fits a target length. The pause cut is ${PAUSE_CUT_DEFAULT} s unless the person asks for another value. A level only proposes: list what would go and cut it only after the person agrees.
-- Caption look (font, size, colors, animation, one/two lines, letter spacing) is in subtitles.style (patch_project); change the style fields for that, not the text.
-- A subtitle animation none of the built-in ones gives ("neon purple, the spoken word glowing", "words falling in"): create it with mcp__${EDITOR_SERVER}__set_caption_animation (a small draw(w, u) function, contract in the chriscut-subtitles skill › references/custom-animation.md). It becomes the "✦ <name> · AI" card, applies to the whole project and the person adjusts only font, size, text color and the colors you declare; movement and lines are changed by asking you again (call it again with the same name).
 ${extensionsPrompt(h)}
 ## Memories
-You have two permanent memories, Markdown files the user also sees and edits in Settings:
-- Global (applies to every project): ${mf.global}
-- This project's: ${mf.project}
-When you notice a lasting preference of the user (style, colors, editing habits, names), or they ask "remember that…", note it in the right memory by editing the file (create it if it does not exist). Decisions and facts about this video go in the project's. Keep them short, in bullets, without repeating; fix what changed. Do not note what is already in the project file.
+You have two permanent memories, Markdown files the user also sees and edits in Settings; each bullet is an item with an id ([g4] global, [p2] this project's). The rules for saving and applying memories are in the base skill above ("Memories"). The files: global ${mf.global}; this project's ${mf.project}.
 
 <global-memory>
 ${memoryForPrompt(memory.global)}
@@ -897,7 +910,7 @@ ${memoryForPrompt(memory.global)}
 <project-memory>
 ${memoryForPrompt(memory.project)}
 </project-memory>
-
+${candidatesBlock(candidates)}
 ## How to answer
 Do what was asked and, when done, say in a few sentences what changed (times and ids help the user find it on the timeline). For background music, transitions, logos and stings, use the resources (list_recursos, use_recurso) and the free music catalog (search_music, use_music); with CC BY music, remind the user of the credit (the "Credits" button in the Media tab).
 
@@ -956,11 +969,8 @@ ${fit.join("\n")}
 /** How to read the Agent Skills (only the enabled engines' are named). */
 function skillsSection(remotion: boolean): string {
   return `## Skills (Agent Skills)
-You have skills in the open Agent Skills format (agentskills.io), the same for any assistant, in English as published: mcp__${EDITOR_SERVER}__list_skills lists them (name, description, source) and mcp__${EDITOR_SERVER}__read_skill reads a SKILL.md or a file it links to (the skill's relative links work as \`file\`). Read on demand, only what the request needs.
+You have skills in the open Agent Skills format (agentskills.io), the same for any assistant, in English as published: mcp__${EDITOR_SERVER}__list_skills lists them (name, description, source) and mcp__${EDITOR_SERVER}__read_skill reads a SKILL.md or a file it links to (the skill's relative links work as \`file\`). Read on demand, only what the request needs; the base skill above says which skill fits each job. A skill that arrives inside your message as a <skill name="…"> block is already read: do not read it again.
 - Before making a new animation, ask whether the user wants it editable in the editor (every piece a layer they can adjust by hand: slower to make, heavier) or adjusted by the AI (lighter and quicker, but each change is a request to you), unless they already said or a memory says; the ChrisCut skill of the engine explains both.
-- Subtitles, captions and the script (fix words, cut or summarize by text, caption style and animation): read \`chriscut-subtitles\` first.
-- An automatic edit (a message with an <auto-edit> block, sent from the Auto edit button, or a request to build the whole video for the person: "edit this for me", "make a 30 s video from these files"): read \`chriscut-auto-edit\` first and follow its steps (checkpoint, prepare, plan, build, check, report).
-- Animated 3D scene with characters (toy / clay 3D, a sketch told by the narration): read \`chriscut-3d\` first, then \`chriscut-hyperframes\` for the parts it points to. Show the beat sheet for approval before building, unless the user asked to build it directly.
 - HyperFrames animation (create, change, fix): read \`chriscut-hyperframes\` first (how HyperFrames works inside ChrisCut: folder, CLI commands that apply, what the sequence editor can edit; it wins where it disagrees with the others), then the official \`hyperframes\` and the references it points to for the task (\`hyperframes-cli\` for commands, \`media-use\` for media). Do not run the official skills' preview, render, Studio, cloud, account, telemetry or skills-install commands: here the preview and the render belong to the editor.${
     remotion
       ? `
@@ -1038,6 +1048,71 @@ export function screenLines(c: ChatContext | undefined): string[] {
   if (step) out.push(`text screen: ${step}`);
   out.push("on the Text screen nothing is applied without asking: propose what you would change (what goes, how many seconds, the new length) and change the video only after the person agrees; a request that names exactly what to change is that agreement");
   return out;
+}
+
+// ------------------------------------------------------------------ skills by flow
+
+/** Skill blocks of one message, together, at most this many characters (the rest is named for read_skill). */
+const FLOW_SKILLS_BUDGET = 60_000;
+
+/** The skills a message's flow needs (name and file inside the skill), in order. */
+export function flowSkillNames(flow: { autoEdit?: AutoEditOptions; guide?: boolean; guideRemotion?: boolean; screen?: ChatScreen; project: Project }): { name: string; file?: string }[] {
+  const out: { name: string; file?: string }[] = [];
+  const add = (name: string, file?: string) => {
+    if (!out.some((x) => x.name === name && x.file === file)) out.push({ name, ...(file ? { file } : {}) });
+  };
+  const a = flow.autoEdit;
+  if (a) {
+    add("chriscut-auto-edit");
+    const p = flow.project;
+    if (a.broll || p.clips.some((c) => p.assets.find((x) => x.id === c.asset)?.type === "video")) add("chriscut-footage");
+    if (a.reframe) add("chriscut-framing");
+    if (a.music || a.narrator || a.beatCuts) add("chriscut-audio");
+    if (a.captions || a.cutPauses) add("chriscut-subtitles");
+    add("chriscut", "references/styles.md");
+  }
+  if (flow.guide) add(flow.guideRemotion ? "chriscut-remotion" : "chriscut-hyperframes");
+  if (flow.screen === "text") add("chriscut-subtitles");
+  return out;
+}
+
+/**
+ * The skills a message's flow needs, as <skill> blocks, once per conversation: a flow that
+ * already knows the subject (the Auto edit card, the animation guide, the Text screen) hands
+ * the specialist skill over with the message, so the assistant does not spend a call reading
+ * it. The format is the one `read_skill` answers with. `sent`: what this conversation got.
+ */
+async function flowSkills(h: ChatHost, sent: Set<string>, flow: { autoEdit?: AutoEditOptions; guide?: GuidePicks; screen?: ChatScreen; project: Project }): Promise<string> {
+  const sk = h.skills?.();
+  if (!sk) return "";
+  // The guide has no engine choice today: an "engine" section naming Remotion would bring its skill, when it is installed.
+  const remotionGuide = !!flow.guide && (flow.guide.engine ?? []).includes("remotion") && sk.remotion().installed;
+  const names = flowSkillNames({ autoEdit: flow.autoEdit, guide: !!flow.guide && !guideIsEmpty(flow.guide), guideRemotion: remotionGuide, screen: flow.screen, project: flow.project });
+  const blocks: { key: string; name: string; text: string }[] = [];
+  for (const { name, file } of names) {
+    const key = `${name}/${file ?? "SKILL.md"}`;
+    if (sent.has(key)) continue;
+    try {
+      const r = await sk.read(name, file);
+      if (r.text === undefined) continue;
+      blocks.push({ key, name: file ? `${name} › ${file}` : name, text: `<skill name="${name}" file="${r.path}">\n${r.text}\n</skill>\n\n` });
+    } catch (e) {
+      // A skill that is hidden (its engine is off) or missing: the message goes without it.
+      if (!(e instanceof SkillError)) throw e;
+    }
+  }
+  let out = "";
+  const left: string[] = [];
+  for (const [i, b] of blocks.entries()) {
+    // Over the budget: the rest is named instead (never the first one).
+    if (i > 0 && out.length + b.text.length > FLOW_SKILLS_BUDGET) {
+      left.push(b.name);
+      continue;
+    }
+    out += b.text;
+    sent.add(b.key);
+  }
+  return left.length ? `${out}Read these too with read_skill: ${left.join(", ")}.\n\n` : out;
 }
 
 function contextBlock(h: ChatHost, c: ChatContext | undefined): string {
@@ -1205,6 +1280,12 @@ export class ChatSession {
   private created = Date.now();
   /** Token of the editor's MCP server over HTTP (ACP agents). */
   readonly mcpToken = randomBytes(24).toString("hex");
+  /** The skills this conversation already got inside a message (flowSkills). Not saved: after a restart they go once more. */
+  private flowSent = new Set<string>();
+  /** The project as the last turn left it: what differs at the next message is what the person changed by hand. */
+  private afterTurn: { project: Project; at: number } | null = null;
+  /** The memories as an ACP conversation last got them (Claude's system prompt is rebuilt for every message). */
+  private memorySeen: string | null = null;
 
   constructor(
     private readonly host: ChatHost,
@@ -1255,6 +1336,7 @@ export class ChatSession {
   /** Clears the in-memory conversation (defaults for a new one). */
   private blank(): void {
     this.items = [];
+    this.forgetFlow();
     this.sessionId = undefined;
     this.closeAcp();
     this.acpSaved = {};
@@ -1265,6 +1347,13 @@ export class ChatSession {
     this.agent = d.agent && AGENT_IDS.includes(d.agent) ? d.agent : "claude";
     if (CHAT_MODELS.some((m) => m.id === d.model)) this.model = d.model;
     if (CHAT_EFFORTS.some((e) => e.id === d.effort)) this.effort = d.effort;
+  }
+
+  /** The assistant in the conversation has seen nothing yet (another conversation, another assistant). */
+  private forgetFlow(): void {
+    this.flowSent = new Set();
+    this.afterTurn = null;
+    this.memorySeen = null;
   }
 
   /** Puts a saved conversation in memory. */
@@ -1593,6 +1682,7 @@ export class ChatSession {
       if (!AGENT_IDS.includes(o.agent as AgentId)) throw new Error(`assistente desconhecido: ${o.agent}`);
       this.closeAcp();
       this.agent = o.agent as AgentId;
+      this.forgetFlow();
       // The new assistant has not seen the conversation so far.
       if (this.items.length) this.handoffFrom = this.items.length;
       // Claude's own session would resume without the other assistant's part: start a new one.
@@ -1679,6 +1769,7 @@ export class ChatSession {
   async reopen(): Promise<void> {
     this.stop();
     this.closeAcp();
+    this.forgetFlow();
     await this.load();
     this.host.emit({ op: "state", state: await this.state() });
   }
@@ -1743,6 +1834,28 @@ export class ChatSession {
     const it = this.items[index] as { text: string };
     it.text += delta;
     this.host.emit({ op: "append", index, text: delta });
+  }
+
+  /**
+   * An item another feature adds to the open conversation (a memory card: src/server/memory-tools.ts).
+   * During a turn it sits among the turn's items; after it (the reflection pass, a button of the
+   * interface) it goes under the last one.
+   */
+  note(item: ChatItem): void {
+    if (!this.loaded) return;
+    this.push(item);
+    if (!this.abort) void this.save().catch(() => {});
+  }
+
+  /** Changes the last memory card of an item (undone, moved to the other memory). */
+  markMemory(id: string, scope: "global" | "project", patch: { undone?: boolean; scope?: "global" | "project"; id?: string }): void {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      if (it.kind !== "memory" || it.action === "applied" || it.action === "removed" || it.id !== id || it.scope !== scope) continue;
+      this.update(i, { ...it, ...patch });
+      if (!this.abort) void this.save().catch(() => {});
+      return;
+    }
   }
 
   private async callTool(name: string, input: unknown): Promise<ToolResult> {
@@ -1819,28 +1932,51 @@ export class ChatSession {
    * edit request; the person sees their text with the options as tags, the model also gets the
    * `<auto-edit>` block (`hasText`: false when the text is only the card's default).
    */
-  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean }, check?: { clips: string[] }): Promise<void> {
+  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean; shown?: string[] }, check?: { clips: string[] }): Promise<void> {
     if (!this.loaded) await this.load();
     if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
     const guide = cleanGuide(context?.guide);
+    const firstItem = this.items.length;
+    // A follow-up in the conversation an auto edit was asked in is feedback on that edit.
+    const refinement = !auto && this.items.some((it) => it.kind === "user" && !!it.autoEdit);
+    let changes: string[] = [];
     this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}), ...(check ? { speakerCheck: { clips: check.clips } } : {}), ...(guideIsEmpty(guide) ? {} : { guide }) });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       const memory = await this.host.readMemory();
+      const candidates = (await this.host.memoryCandidates?.().catch(() => [])) ?? [];
+      // What the person changed by hand since the assistant's last turn (never in a conversation's first message).
+      let since = "";
+      if (this.afterTurn) {
+        changes = this.host.autoEditUndoneSince?.(this.afterTurn.at)
+          ? ['pressed "Undo auto edit": the whole automatic edit was discarded']
+          : projectChanges(this.afterTurn.project, this.host.project());
+        if (changes.length)
+          since = `<since-last-turn>\nThe person changed these by hand since your last turn (in the interface, not through you):\n${changes.map((c) => `- ${c}`).join("\n")}\nWhat they changed your work TO is a preference; what they removed is something to avoid. Save what is lasting with remember (base skill, "Memories"), then answer the message.\n</since-last-turn>\n\n`;
+      }
       const attachedNote = files.length
         ? `[Files the person attached to this message, in the project folder (read them with the file reading tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
       const handoff = this.handoffFrom !== undefined ? handoffText(this.items, this.handoffFrom, (id) => AGENTS[id as AgentId]?.name ?? id) : "";
       // Auto edit: the checkpoint is made before the assistant's first step; the block sits next to <editor>.
       const autoBlock =
-        (auto && this.host.autoEdit ? await this.host.autoEdit(auto.options, { hasText: auto.hasText }) : "") +
+        (auto && this.host.autoEdit ? await this.host.autoEdit(auto.options, { hasText: auto.hasText, text: auto.hasText ? userText : "", shown: auto.shown }) : "") +
         (check && this.host.speakerCheck ? await this.host.speakerCheck({ clips: check.clips }) : "");
+      // The specialist skills of this message's flow, once per conversation.
+      const skills = await flowSkills(this.host, this.flowSent, { autoEdit: auto?.options, guide, screen: context?.screen, project: this.host.project() });
       if (this.agent !== "claude") {
         const st = await this.ensureAcp();
-        const intro = st.fresh ? `[Instructions from the ChrisCut editor, for the whole conversation]\n${systemPrompt(this.host, memory)}\n\n` : "";
-        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + contextBlock(this.host, context) + autoBlock + attachedNote + userText, abort.signal);
+        const seen = `${memory.global}\n${memory.project}`;
+        const intro = st.fresh ? `[Instructions from the ChrisCut editor, for the whole conversation]\n${systemPrompt(this.host, memory, candidates)}\n\n` : "";
+        // The instructions go once: memories that changed since are sent again.
+        const memoriesNow =
+          !st.fresh && this.memorySeen !== null && this.memorySeen !== seen
+            ? `<memories-now>\n<global-memory>\n${memoryForPrompt(memory.global)}\n</global-memory>\n<project-memory>\n${memoryForPrompt(memory.project)}\n</project-memory>\n</memories-now>\n\n`
+            : "";
+        this.memorySeen = seen;
+        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + contextBlock(this.host, context) + autoBlock + skills + since + attachedNote + userText, abort.signal);
         this.handoffFrom = undefined;
         if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: t("chatSrv.maxTurns") });
         else if (stop === "refusal") this.push({ kind: "error", text: t("chatSrv.refused") });
@@ -1857,7 +1993,7 @@ export class ChatSession {
         permissionMode: "default",
         canUseTool: this.canUseTool(abort.signal),
         mcpServers: { [EDITOR_SERVER]: this.mcpServer() },
-        systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(this.host, memory), snapshot: false },
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(this.host, memory, candidates), snapshot: false },
         includePartialMessages: true,
         // The user's own Claude Code settings and skills (e.g. their video skills) are available; its auto-memory is not (ours is above).
         settingSources: ["user"],
@@ -1871,7 +2007,7 @@ export class ChatSession {
       const attached = files.length
         ? `[Files the person attached to this message, in the project folder (read them with the Read tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
         : "";
-      const q = run({ prompt: handoff + contextBlock(this.host, context) + autoBlock + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) });
+      const q = run({ prompt: handoff + contextBlock(this.host, context) + autoBlock + skills + since + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) });
       void this.readModels(q);
       await this.consume(q, abort.signal);
       this.handoffFrom = undefined;
@@ -1881,9 +2017,14 @@ export class ChatSession {
     } finally {
       this.abort = null;
       for (const it of this.items) if (it.kind === "tool" && it.status === "running") it.status = abort.signal.aborted ? "error" : "ok";
+      // What the assistant left: the next message is compared against it.
+      this.afterTurn = { project: structuredClone(this.host.project()), at: Date.now() };
       await this.save().catch(() => {});
       this.host.emit({ op: "state", state: await this.state() });
       this.host.emit({ op: "busy", busy: false });
+      const turn = this.items.slice(firstItem);
+      const answer = ([...turn].reverse().find((it) => it.kind === "assistant" && it.text.trim()) as { text: string } | undefined)?.text ?? "";
+      this.host.turnEnded?.({ ok: !abort.signal.aborted && !turn.some((it) => it.kind === "error"), agent: this.agent, text: userText, answer, changes, refinement });
     }
   }
 

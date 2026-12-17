@@ -340,7 +340,7 @@ describe("the assistant in Text mode", () => {
     for (const level of ["Manual:", "Light:", "Standard:", "Tight:", "Summary:"]) expect(prompt).toContain(level);
     expect(prompt).toContain(`Light: pauses longer than ${PAUSE_CUT_DEFAULT} s, fillers and sounds (reasons pausa, hesitacao, som)`);
     expect(prompt).toContain(`The pause cut is ${PAUSE_CUT_DEFAULT} s unless the person asks for another value`);
-    expect(prompt).toContain("Show the plan first");
+    expect(prompt).toContain("show the plan first");
     await closeTextMode(page);
     await page.waitForSelector("#chat > .chat:not(.docked)");
   });

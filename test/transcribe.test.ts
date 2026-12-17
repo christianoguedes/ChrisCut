@@ -305,7 +305,7 @@ describe("transcription", () => {
       await new Promise((r) => setTimeout(r, 50));
     }
     const sys = (agent.calls.at(-1)!.options.systemPrompt as { append: string }).append;
-    expect(sys).toContain("## Transcription and automatic cuts");
+    expect(sys).toContain("## Subtitles, script and transcription (edit by text)");
     expect(sys).toContain("ALWAYS ask for the user's approval before inserting");
     const [read, apply, unknown] = agent.results.at(-1)!.map((x) => x.result as { content: { text: string }[]; isError?: boolean });
     expect(read.content[0].text).toContain("~~olá~~");

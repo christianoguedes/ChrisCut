@@ -1,0 +1,29 @@
+/* Memories in the chat (web/src/ui/chat.ts) and on the Auto edit card: what the assistant saved, removed or is following. */
+
+.msg.memory {
+  display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 6px 3px 8px; border-left: 2px solid var(--accent);
+  background: var(--accent-bg); border-radius: 0 6px 6px 0; color: var(--text); font-size: 12px;
+}
+.msg.memory .mem-ico { display: inline-grid; place-items: center; color: var(--accent); flex: none; cursor: default; }
+.msg.memory .mem-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg.memory .mem-actions { display: inline-flex; gap: 2px; flex: none; }
+.msg.memory.gone { border-left-color: var(--line); background: none; color: var(--muted); }
+.msg.memory.gone .mem-text { text-decoration: line-through; }
+.msg.memory.gone .mem-ico { color: var(--muted); }
+
+.mem-scope {
+  flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted);
+  font-size: 10px; line-height: 14px; text-transform: uppercase; letter-spacing: .03em;
+}
+.mem-scope.global { border-color: var(--accent-line); color: var(--text); }
+
+.msg.memory.applied { flex-wrap: wrap; border-left-color: var(--line); background: none; padding-left: 6px; }
+.mem-applied { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.mem-applied .mem-ico { display: inline-grid; place-items: center; color: var(--muted); cursor: default; }
+.mem-applied-label { color: var(--muted); font-size: 12px; margin-right: 2px; }
+.mem-tag {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 7px 1px 2px; border: 1px solid var(--line); border-radius: 999px;
+  background: none; color: var(--muted); font-size: 11px; cursor: pointer;
+}
+.mem-tag > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mem-tag:hover { border-color: var(--accent-line); color: var(--text); }

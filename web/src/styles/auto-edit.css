@@ -54,6 +54,36 @@
 .ae-seconds input { width: 58px; padding: 2px 5px; border-radius: 999px; text-align: right; }
 .ae-seconds input:focus { border-color: var(--ae); }
 
+/* A small mark inside a chip: made by the assistant (sparkle), spends credits, needs a key. */
+.ae-chip-mark { display: inline-grid; place-items: center; opacity: .75; }
+.ae-chip-mark.warn { color: #e0b060; opacity: 1; }
+/* An option the assistant or the person made: the ✕ shows on hover (or with the keyboard). */
+.ae-custom { position: relative; gap: 0; }
+.ae-chip-x {
+  display: inline-grid; place-items: center; width: 0; height: 18px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted);
+  overflow: hidden; opacity: 0; cursor: pointer; transition: width .12s, opacity .12s;
+}
+.ae-custom:hover .ae-chip-x, .ae-chip-x:focus-visible { width: 18px; opacity: 1; }
+.ae-chip-x:hover { color: var(--text); }
+.ae-chip.ae-add { padding: 3px 7px; border-style: dashed; }
+.ae-chips .ae-reset { margin-left: auto; color: var(--muted); }
+/* The person's own option: name, what it does, where it shows. */
+.ae-new { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; flex-basis: 100%; padding: 6px; border: 1px dashed var(--ae-line); border-radius: 8px; }
+.ae-new input { min-width: 0; padding: 3px 8px; border-radius: 6px; font-size: 12px; }
+.ae-new input:focus { border-color: var(--ae); }
+.ae-new .ae-new-label { flex: 1 1 110px; }
+.ae-new .ae-new-meaning { flex: 3 1 200px; }
+.ae-new .seg button { padding: 3px 8px; font-size: 11.5px; }
+
+/* Creativity and style: one compact row under the options. */
+.ae-tune { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ae-tune-ico { display: inline-grid; place-items: center; color: var(--ae-text); cursor: default; }
+.ae-tune .seg button { padding: 3px 9px; font-size: 12px; color: var(--muted); }
+.ae-tune .seg button.on { background: var(--ae-bg); color: var(--ae-text); box-shadow: inset 0 0 0 1px var(--ae-line); }
+.ae-style { margin-left: auto; max-width: 46%; padding: 3px 6px; border-radius: 6px; font-size: 12px; }
+.ae-style:focus { border-color: var(--ae); }
+.ae-run .mem-applied { border-top: 1px solid #ffffff14; padding-top: 7px; }
+
 .ae-request { width: 100%; min-height: 64px; resize: vertical; border-radius: 8px; padding: 7px 9px; line-height: 1.4; }
 .ae-request:focus { border-color: var(--ae); }
 .ae-actions { display: flex; justify-content: flex-end; gap: 6px; }

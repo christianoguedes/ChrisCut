@@ -356,11 +356,15 @@ describe("an assistant builds an animation with the libraries (fake agent, real 
     expect(s.media[assetId]).toMatchObject({ kind: "video", duration: 3, width: 1080, height: 1920 });
   });
 
-  it("the system prompt tells the assistant about them", async () => {
+  it("the system prompt points the assistant at the skill that tells about them", async () => {
     const sys = (agent.calls[0].options.systemPrompt as { append: string }).append;
-    expect(sys).toContain("Libraries that come with the editor");
-    expect(sys).toContain("add_animation_libs");
-    expect(sys).toContain("references/libs.md");
+    // One line in the prompt; the tool and the recipes are the skill's.
+    expect(sys).toContain("- Libraries, sound, narration and per-clip texts: `chriscut-hyperframes` (read it before writing an animation).");
+    const folder = path.resolve(import.meta.dirname, "..", "assets", "agent-skills", "chriscut-hyperframes");
+    const skill = await readFile(path.join(folder, "SKILL.md"), "utf8");
+    expect(skill).toContain("add_animation_libs");
+    expect(skill).toContain("references/libs.md");
+    expect(existsSync(path.join(folder, "references", "libs.md"))).toBe(true);
   });
 
   it("the preview (live page) draws each library's content from the seek time", async () => {

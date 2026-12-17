@@ -252,6 +252,9 @@ export type ChatItem =
   | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; detail?: string; image?: string }
   /** A sound for the person to hear in the chat (a narration just generated, a voice's sample): `src` is a URL of this server. */
   | { kind: "audio"; src: string; label: string }
+  /** A memory the assistant saved, changed, removed or applied (src/server/memory-tools.ts). */
+  | { kind: "memory"; action: "saved" | "updated" | "removed"; scope: "global" | "project"; id: string; text: string; memoryKind?: string; undone?: boolean }
+  | { kind: "memory"; action: "applied"; items: { scope: "global" | "project"; id: string; text: string }[] }
   | { kind: "error"; text: string }
   /** The agent wants to delete files or change something outside the project: the user allows or denies. */
   | { kind: "permission"; id: string; summary: string; status: "pending" | "allowed" | "denied" }
@@ -427,6 +430,8 @@ export type ServerEvent =
   | { type: "agent"; status: AgentStatus }
   | { type: "agents" }
   | { type: "memory" }
+  /** learning.json changed (GET /api/learning to read it): the Auto edit card's marks, creativity, style and custom options. */
+  | { type: "learning" }
   /** Google Drive connection changed (GET /api/drive/status to read it). */
   | { type: "drive" }
   /**
@@ -561,6 +566,8 @@ export interface SettingsView {
   importCopy: boolean;
   /** The visual log of the media on the timeline is made automatically (default true). */
   visualLogAuto: boolean;
+  /** "Learn by itself": after a conversation the app looks once more for preferences worth saving. */
+  memoryAuto: boolean;
   /** First-run setup choice: download the footage search model (about 750 MB) when the setup is finished (default false). */
   downloadFootageModel: boolean;
   /** Index the project's footage on its own, in the background, once the model is downloaded (default true). */

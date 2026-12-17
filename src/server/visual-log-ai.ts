@@ -161,7 +161,8 @@ export async function askAcpWithImages(o: AcpVision, req: VisionRequest): Promis
   const onAbort = () => st.conn.cancel(st.sessionId);
   req.signal.addEventListener("abort", onAbort, { once: true });
   try {
-    if (!st.conn.info?.agentCapabilities?.promptCapabilities?.image) throw new NoImageSupport(t("visualLog.noImages", { name: o.agents.def(o.agent).name }));
+    // A request without images (the memory's reflection pass, src/server/memory-reflect.ts) needs no image support.
+    if (req.images.length && !st.conn.info?.agentCapabilities?.promptCapabilities?.image) throw new NoImageSupport(t("visualLog.noImages", { name: o.agents.def(o.agent).name }));
     let text = "";
     st.conn.setHandlers({
       onUpdate: (n: SessionNotification) => {

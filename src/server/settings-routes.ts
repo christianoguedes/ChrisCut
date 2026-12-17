@@ -151,6 +151,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       backgroundOnBattery: v.backgroundOnBattery,
       importCopy: v.importCopy,
       visualLogAuto: v.visualLogAuto,
+      memoryAuto: v.memoryAuto,
       downloadFootageModel: v.downloadFootageModel,
       footageIndexAuto: v.footageIndexAuto,
       settingsFile: settings.file,
@@ -206,6 +207,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.backgroundOnBattery === "boolean") patch.backgroundOnBattery = b.backgroundOnBattery;
       if (typeof b.importCopy === "boolean") patch.importCopy = b.importCopy;
       if (typeof b.visualLogAuto === "boolean") patch.visualLogAuto = b.visualLogAuto;
+      if (typeof b.memoryAuto === "boolean") patch.memoryAuto = b.memoryAuto;
       if (typeof b.downloadFootageModel === "boolean") patch.downloadFootageModel = b.downloadFootageModel;
       if (typeof b.footageIndexAuto === "boolean") patch.footageIndexAuto = b.footageIndexAuto;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;

@@ -67,7 +67,8 @@ const EXTENSION_TOOLS: Record<string, string[]> = {
   beats: ["find_beats"],
   visualLog: ["make_visual_log", "save_visual_log", "read_visual_log"],
   footageSearch: ["search_footage", "find_similar"],
-  autoEdit: ["begin_auto_edit", "auto_edit_progress", "ensure_transcripts"],
+  autoEdit: ["begin_auto_edit", "auto_edit_progress", "ensure_transcripts", "save_auto_edit_chip"],
+  memory: ["remember", "forget", "memory_applied"],
 };
 
 type Zod = { shape?: Record<string, Zod>; def?: { innerType?: Zod; element?: Zod; in?: Zod } };
@@ -246,7 +247,7 @@ describe("capability catalog: the state of a machine", () => {
 
     const line = (id: string) => capabilityLine(byId(states, id)!);
     expect(line("cutout")).toContain("How: `clips[].cutout`;");
-    expect(line("cutout")).toContain("(read: manual «cutout»)");
+    expect(line("cutout")).toContain("(read: skill `chriscut-framing`, manual «cutout»)");
     expect(line("cutout")).toMatch(/State: ready · local, slow/);
     expect(line("captionStyle")).toContain("(read: skill `chriscut-subtitles`, manual «subtitles»)");
     expect(line("narration")).toContain(`State: needs: ${REQUIREMENTS.elevenlabs.needs} · credits`);

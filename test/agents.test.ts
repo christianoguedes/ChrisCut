@@ -315,6 +315,24 @@ describe("chat with an ACP agent", () => {
     expect(r.status).toBe(401);
   });
 
+  it("memories that changed after the instructions were sent go again with the next message, once", async () => {
+    const prompt = async () => {
+      expect((await post("/api/chat", { text: "oi" })).status).toBe(202);
+      await idle();
+      const prompts = (await readFile(logFile(), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === "session/prompt");
+      return prompts.at(-1).params.prompt[0].text as string;
+    };
+    // Written by the person in Settings (the project's own memory: nothing of another test's).
+    const put = await fetch(srv.url + "/api/memory", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ project: "- [p1] Captions always in yellow\n" }) });
+    expect(put.status).toBe(200);
+    const first = await prompt();
+    expect(first).not.toContain("[Instructions from the ChrisCut editor");
+    expect(first).toMatch(/^<memories-now>\n<global-memory>\n[\s\S]*<\/global-memory>\n<project-memory>\n[\s\S]*- \[p1\] Captions always in yellow[\s\S]*<\/project-memory>\n<\/memories-now>\n\n/);
+    expect(first.endsWith("oi")).toBe(true);
+    // Nothing changed since: not sent again.
+    expect(await prompt()).not.toContain("<memories-now>");
+  });
+
   it("any vendor reads the same Agent Skills through the editor's tools: ChrisCut's and the official HyperFrames and Remotion ones", async () => {
     expect((await post("/api/chat", { text: "leia as skills" })).status).toBe(202);
     const st = await idle();

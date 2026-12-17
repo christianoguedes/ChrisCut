@@ -39,7 +39,7 @@ export function settingsMemoryChanged(): void {
 
 export interface SettingsOptions {
   /** Scrolls to a section when the dialog opens. */
-  section?: "transcricao" | "desempenho" | "drive" | "assistentes" | "remotion";
+  section?: "transcricao" | "desempenho" | "drive" | "assistentes" | "remotion" | "memorias";
   /** Called when the dialog closes (e.g. to try a transcription again). */
   onClose?: () => void;
 }
@@ -133,6 +133,10 @@ export async function openSettings(
   };
   model.onchange = () => void savePref({ model: model.value }, t("settings.defaultModel"));
   effort.onchange = () => void savePref({ effort: effort.value as SettingsView["effort"] }, t("settings.defaultEffort"));
+
+  // ---- "Learn by itself": after a conversation, one more look for preferences worth saving.
+  const memoryAuto = h("input", { type: "checkbox", class: "set-memory-auto", checked: s.memoryAuto });
+  memoryAuto.onchange = () => void savePref({ memoryAuto: memoryAuto.checked }, t("settings.memoryAuto"));
 
   // ---- Visual log of the media on the timeline, made in the background by the assistant in use.
   const visualLogAuto = h("input", { type: "checkbox", class: "set-visual-log", checked: s.visualLogAuto });
@@ -416,6 +420,7 @@ export async function openSettings(
       t("settings.memories"),
       title(t("settings.memoriesTitle")),
       [t("settings.memoriesLead")],
+      group(row(t("settings.memoryAuto"), memoryAuto, info(t("settings.memoryAutoTip")))),
       group(
         h("label", { class: "set-mem" }, h("span", {}, t("settings.memGlobalTitle")), memGlobal, memButtons("global", memGlobal, t("settings.memGlobal"))),
         h("label", { class: "set-mem" }, h("span", {}, t("settings.memProjectTitle")), memProject, memButtons("project", memProject, t("settings.memProject"))),

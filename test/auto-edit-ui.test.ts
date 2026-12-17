@@ -7,13 +7,20 @@
  * (toggles, the duration field, "more…", remembered per project), sending the
  * request with the options, the steps while the assistant works, the report
  * with its refinement chips, the card drawn again after a reload, "Undo auto
- * edit" bringing the timeline back, and the empty timeline.
+ * edit" bringing the timeline back, and the empty timeline. Then what the card
+ * learns (learning.json, shared by every project of the person): the marks,
+ * the creativity and the style in another project, the old per-project marks
+ * taken over once, the reset button, an option that moves to the main row by
+ * use, the options a timeline cannot use, the options the assistant or the
+ * person created, and the follow-ups the assistant made for one edit.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import type { AutoEditRun } from "../src/core/auto-edit.js";
+import type { Learning } from "../src/core/learning.js";
 import { t, tn } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
@@ -181,7 +188,7 @@ describe("auto edit in the editor", () => {
     await expect.poll(() => setup.isVisible()).toBe(true);
   });
 
-  it("the chips toggle, the duration has its field in seconds, \"more…\" shows the rest, and the choices stay with the project", async () => {
+  it("the chips toggle, the duration has its field in seconds, \"more…\" shows the rest, and the choices stay for the next edit", async () => {
     // Defaults: captions and cut pauses.
     expect(await on()).toEqual(["captions", "cutPauses"]);
     expect((await chip("captions").textContent())!.trim()).toBe(t("autoEdit.chip.captions"));
@@ -218,17 +225,21 @@ describe("auto edit in the editor", () => {
     expect(await more.textContent()).toBe(t("autoEdit.more"));
     await more.click();
     expect(await more.textContent()).toBe(t("autoEdit.less"));
-    for (const id of ["removeBackground", "endLogo", "calmPace", "dynamicPace", "bestTakes", "speechZoom", "libraryMedia"]) expect(await chip(id).count(), id).toBe(1);
+    for (const id of ["removeBackground", "endLogo", "calmPace", "dynamicPace", "bestTakes", "speechZoom", "broll", "beatCuts"]) expect(await chip(id).count(), id).toBe(1);
+    // Every file of the library is on the timeline: "use library media too" has nothing to offer here.
+    expect(await chip("libraryMedia").count()).toBe(0);
     await chip("dynamicPace").click();
     await chip("calmPace").click();
     expect(await pressed("calmPace")).toBe(true);
     expect(await pressed("dynamicPace")).toBe(false);
     expect(await on()).toEqual(["captions", "narrator", "duration", "cutPauses", "calmPace"]);
 
-    // Remembered for this project (by its file), in this browser.
-    const file = (await get<ProjectSnapshot>("/api/project")).file;
-    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("chrisCut.autoEdit")!));
-    expect(saved[file]).toMatchObject({ options: { captions: true, narrator: true, duration: 30, cutPauses: true, calmPace: true, dynamicPace: false, music: false }, seconds: 30, more: true });
+    // Remembered for the next edit, in any project (learning.json, not this browser).
+    await expect.poll(async () => [...((await get<Learning>("/api/learning")).autoEdit.last?.on ?? [])].sort()).toEqual(["calmPace", "captions", "cutPauses", "narrator"]);
+    const last = (await get<Learning>("/api/learning")).autoEdit.last!;
+    expect(last).toMatchObject({ duration: 30, seconds: 30, more: true });
+    expect(last.reframeTarget).toBeUndefined();
+    expect(await page.evaluate(() => localStorage.getItem("chrisCut.autoEdit"))).toBeNull();
     await page.reload();
     await booted();
     expect(await chatOpen()).toBe(true);
@@ -306,7 +317,9 @@ describe("auto edit in the editor", () => {
     const prompt = agent.calls.at(-1)!.prompt;
     expect(prompt).toContain("options: captions=on narrator=on animations=off duration=30 ");
     expect(prompt).toContain("calm_pace=on");
-    expect(prompt.endsWith("</auto-edit>\n\nUm vídeo curto e animado")).toBe(true);
+    // The flow's skills come with the block, once, and the person's words stay last.
+    expect(prompt).toContain('</auto-edit>\n\n<skill name="chriscut-auto-edit" file="SKILL.md">');
+    expect(prompt.endsWith("\n\nUm vídeo curto e animado")).toBe(true);
     // The missing transcripts were made (the fake ElevenLabs), once per file with sound.
     expect(scribes).toBe(2);
 
@@ -337,7 +350,8 @@ describe("auto edit in the editor", () => {
   it("a refinement chip sends a follow-up message: the same auto edit, the same checkpoint", async () => {
     const id = (await run())!.id;
     const refine = ran().locator("[data-refine]");
-    expect(await refine.allTextContents()).toEqual(["shorter", "dynamic", "calmer", "music", "captions", "opening"].map((k) => t(`autoEdit.refine.${k}` as "autoEdit.refine.shorter")));
+    // At most six: "Shorter" and "More creative" first, the last fixed ones give way.
+    expect(await refine.allTextContents()).toEqual(["shorter", "creative", "simpler", "dynamic", "calmer", "music"].map((k) => t(`autoEdit.refine.${k}` as "autoEdit.refine.shorter")));
     agent.script.push([{ text: "Mais curto agora." }]);
     await ran().locator('[data-refine="shorter"]').click();
     const mine = page.locator(".chat .msg.user").last();
@@ -418,5 +432,253 @@ describe("auto edit in the editor", () => {
     await expect.poll(() => card().locator(".ae-go").isEnabled()).toBe(true);
     expect(await card().locator(".ae-empty").isVisible()).toBe(false);
     expect(errors).toEqual([]);
+  });
+});
+
+describe("what the card learns goes to every project", () => {
+  const bot = fakeAgent();
+  let a: RunningServer;
+  let b: RunningServer;
+  /** A project with no speech: only the logo on the timeline. */
+  let silent: RunningServer;
+  let tab: Page;
+  let chrome: Browser;
+  const bad: string[] = [];
+  let at: RunningServer;
+
+  const learned = async () => (await (await fetch(a.url + "/api/learning")).json()) as Learning;
+  const box = () => tab.locator(".chat .ae-card");
+  const opt = (id: string) => box().locator(`.ae-chips [data-chip="${id}"]`);
+  const marked = () => box().locator('.ae-chips [data-chip][aria-pressed="true"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.chip));
+  const quiet = (s: RunningServer) => expect.poll(async () => ((await (await fetch(s.url + "/api/chat")).json()) as ChatState).busy, { timeout: 60_000 }).toBe(false);
+  /** Opens a project's editor with the card in its setup face. */
+  const open = async (s: RunningServer) => {
+    at = s;
+    await tab.goto(s.url);
+    await tab.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+    await tab.locator('.tl-toolbar [data-act="auto-edit"]').click();
+    await tab.locator('.ae-card[data-mode="setup"]').waitFor();
+  };
+  /** One auto edit, answered at once with a report. */
+  const edit = async (more: Record<string, unknown> = {}) => {
+    bot.script.push([{ tools: [{ name: "begin_auto_edit", input: { title: "Edit" } }, { name: "auto_edit_progress", input: { steps: [{ id: "build", label: "Build", state: "done" }], report: "Done.", ...more } }] }, { text: "ok" }]);
+    await box().locator(".ae-go").click();
+    await tab.locator('.ae-card[data-mode="run"][data-state="done"]').waitFor({ timeout: 60_000 });
+    await quiet(at);
+    return bot.calls.at(-1)!.prompt;
+  };
+
+  beforeAll(async () => {
+    const dir = await freshDir("auto-edit-ui-learned");
+    const file = await makeSample(path.join(dir, "a"), { long: false });
+    const name = path.basename(file);
+    await cp(path.join(dir, "a"), path.join(dir, "b"), { recursive: true });
+    await cp(path.join(dir, "a"), path.join(dir, "silent"), { recursive: true });
+    const quietFile = path.join(dir, "silent", name);
+    const doc = JSON.parse(await readFile(quietFile, "utf8")) as { clips: { id: string }[] };
+    doc.clips = doc.clips.filter((c) => c.id === "logo1");
+    await writeFile(quietFile, JSON.stringify(doc));
+    // One person, three projects: the same settings folder, so the same learning.json.
+    const start = async (f: string) => startServer({ projectFile: f, port: 0, log: false, renderHyperframes: false, encoderProbe: async () => false, settings: await new UserSettings(path.join(dir, "user", "settings.json")).load(), agentQuery: bot.query, elevenLabsFetch: fakeEleven as never });
+    a = await start(file);
+    b = await start(path.join(dir, "b", name));
+    silent = await start(quietFile);
+    chrome = await chromium.launch();
+    tab = await chrome.newPage({ viewport: { width: 1440, height: 900 } });
+    tab.on("pageerror", (e) => bad.push(e.message));
+  });
+
+  afterAll(async () => {
+    await chrome?.close();
+    await Promise.all([a, b, silent].map((s) => s?.close()));
+  });
+
+  it("marks kept per project by an older version are taken over once", async () => {
+    await tab.goto(a.url);
+    await tab.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+    expect((await learned()).autoEdit.last).toBeUndefined();
+    const file = ((await (await fetch(a.url + "/api/project")).json()) as ProjectSnapshot).file;
+    await tab.evaluate((f) => localStorage.setItem("chrisCut.autoEdit", JSON.stringify({ [f]: { options: { captions: false, cutPauses: true, voice: true, duration: 45 }, seconds: 45, more: false } })), file);
+    await open(a);
+    expect(await marked()).toEqual(["duration", "cutPauses", "voice"]);
+    expect(await box().locator(".ae-seconds input").inputValue()).toBe("45");
+    // From now on they are the person's marks, wherever the project is.
+    await expect.poll(async () => (await learned()).autoEdit.last).toEqual({ on: ["cutPauses", "voice"], duration: 45, seconds: 45, more: false });
+    await open(b);
+    expect(await marked()).toEqual(["duration", "cutPauses", "voice"]);
+  });
+
+  it("the marks of one project are on in the next; the reset button brings the factory ones back", async () => {
+    await open(a);
+    await opt("music").click();
+    await opt("hook").click();
+    const sent = await edit();
+    expect(sent).toContain("music=on");
+    expect(sent).toContain("hook=on");
+    // Another project, another folder: the same marks, and the request carries them.
+    await open(b);
+    expect(await marked()).toEqual(["duration", "music", "cutPauses", "hook", "voice"]);
+    const again = await edit();
+    expect(again).toContain("duration=45 ");
+    expect(again).toContain("music=on");
+    expect(again).toContain("hook=on");
+    expect(again).toContain("voice=on");
+    expect(again).toContain("captions=off");
+
+    await open(b);
+    const reset = box().locator('[data-act="reset"]');
+    expect(await reset.getAttribute("data-tip")).toBe(t("autoEdit.resetMarks"));
+    await reset.click();
+    expect(await marked()).toEqual(["captions", "cutPauses"]);
+    await expect.poll(async () => (await learned()).autoEdit.last?.on).toEqual(["captions", "cutPauses"]);
+    await open(a);
+    expect(await marked()).toEqual(["captions", "cutPauses"]);
+  });
+
+  it("creativity starts balanced; the level and the style chosen go with the request and to the next project", async () => {
+    await open(a);
+    const level = (n: number) => box().locator(`.ae-creativity [data-level="${n}"]`);
+    const style = box().locator("select.ae-style");
+    expect(await box().locator('.ae-creativity [aria-pressed="true"]').getAttribute("data-level")).toBe("2");
+    expect(await level(2).textContent()).toBe(t("autoEdit.creativity.2"));
+    expect(await level(3).getAttribute("data-tip")).toBe(t("autoEdit.creativityTip.3"));
+    expect(await style.inputValue()).toBe("auto");
+    expect(await style.locator("option").count()).toBe(10);
+    await level(3).click();
+    expect(await box().locator('.ae-creativity [aria-pressed="true"]').getAttribute("data-level")).toBe("3");
+    await style.selectOption("interview");
+    await expect.poll(async () => (await learned()).autoEdit).toMatchObject({ creativity: 3, style: "interview" });
+    const sent = await edit();
+    expect(sent).toContain("creativity: 3 ");
+    expect(sent).toContain("style=interview");
+    // The person's message says so too, as tags.
+    const tags = await tab.locator(".chat .msg.user .ae-sent").last().locator(".ae-tag").allTextContents();
+    expect(tags).toContain(t("autoEdit.creativity.3"));
+    expect(tags).toContain(t("autoEdit.style.interview"));
+
+    await open(b);
+    expect(await box().locator('.ae-creativity [aria-pressed="true"]').getAttribute("data-level")).toBe("3");
+    expect(await box().locator("select.ae-style").inputValue()).toBe("interview");
+    // Reset brings these two back as well.
+    await box().locator('[data-act="reset"]').click();
+    expect(await box().locator('.ae-creativity [aria-pressed="true"]').getAttribute("data-level")).toBe("2");
+    expect(await box().locator("select.ae-style").inputValue()).toBe("auto");
+    await expect.poll(async () => (await learned()).autoEdit).toMatchObject({ creativity: 2, style: "auto" });
+  });
+
+  it("an option used three times leaves \"more…\" for the main row", async () => {
+    await open(a);
+    expect(await opt("bestTakes").count()).toBe(0);
+    await box().locator('[data-act="more"]').click();
+    await opt("bestTakes").click();
+    for (let i = 0; i < 3; i++) {
+      if (i) await open(a);
+      expect(await edit()).toContain("best_takes=on");
+    }
+    expect((await learned()).autoEdit.runs.slice(-3).every((r) => r.on.includes("bestTakes") && r.shown.includes("bestTakes"))).toBe(true);
+    // Off and with "more…" closed, it is still in the first row now.
+    await open(a);
+    await opt("bestTakes").click();
+    expect(await opt("bestTakes").getAttribute("aria-pressed")).toBe("false");
+    await box().locator('[data-act="more"]').click();
+    expect(await box().locator('[data-act="more"]').textContent()).toBe(t("autoEdit.more"));
+    expect(await opt("bestTakes").count()).toBe(1);
+    expect(await opt("calmPace").count()).toBe(0);
+    await expect.poll(async () => (await learned()).autoEdit.last).toMatchObject({ on: ["captions", "cutPauses"], more: false });
+  });
+
+  it("a timeline with no speech has no Captions option; the mark waits for the next project that has speech", async () => {
+    await open(silent);
+    expect(await opt("captions").count()).toBe(0);
+    expect(await opt("cutPauses").count()).toBe(0);
+    expect(await opt("music").count()).toBe(1);
+    await opt("music").click();
+    const sent = await edit();
+    expect(sent).toContain("captions=off");
+    expect(sent).toContain("music=on");
+    // What could not show was not forgotten.
+    expect([...(await learned()).autoEdit.last!.on].sort()).toEqual(["captions", "cutPauses", "music"]);
+    await open(b);
+    expect(await marked()).toEqual(["captions", "music", "cutPauses"]);
+    await opt("music").click();
+    await expect.poll(async () => (await learned()).autoEdit.last?.on).toEqual(["captions", "cutPauses"]);
+  });
+
+  it("an option the assistant saved shows on the card with its mark, goes with the request, and ✕ removes it", async () => {
+    await open(a);
+    expect(await box().locator(".ae-custom").count()).toBe(0);
+    const meaning = "the person's logo from the resources in the top right corner for the whole video";
+    bot.script.push([{ tools: [{ name: "save_auto_edit_chip", input: { label: "Logo in the corner", meaning, scope: "global" } }] }, { text: "ok" }]);
+    expect((await fetch(a.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "save that as an option" }) })).status).toBe(202);
+    await quiet(a);
+    const id = (await learned()).autoEdit.chips[0].id;
+    // The open card draws it by itself (the server's "learning" event).
+    const mine = opt(id);
+    await mine.waitFor();
+    expect((await mine.textContent())!.trim()).toBe("Logo in the corner");
+    expect(await mine.evaluate((el) => el.parentElement!.classList.contains("ae-custom"))).toBe(true);
+    expect(await mine.getAttribute("data-custom")).toBe("assistant");
+    expect(await mine.locator(".ae-chip-mark").count()).toBe(1);
+    expect(await mine.getAttribute("data-tip")).toBe(meaning);
+    expect(await mine.getAttribute("aria-pressed")).toBe("false");
+    await mine.click();
+    const sent = await edit();
+    expect(sent).toContain(`- custom "Logo in the corner": ${meaning}`);
+    expect(await tab.locator(".chat .msg.user .ae-sent").last().locator(".ae-tag").allTextContents()).toContain("Logo in the corner");
+    // On in the other project too (a general option), and gone everywhere once removed.
+    await open(b);
+    expect(await opt(id).getAttribute("aria-pressed")).toBe("true");
+    // The ✕ shows with the pointer over the option.
+    const x = box().locator(`.ae-custom:has([data-chip="${id}"]) .ae-chip-x`);
+    expect(await x.getAttribute("data-tip")).toBe(t("autoEdit.removeChip"));
+    await opt(id).hover();
+    await x.click();
+    await expect.poll(() => opt(id).count()).toBe(0);
+    await expect.poll(async () => (await learned()).autoEdit.chips).toEqual([]);
+    await expect.poll(async () => (await learned()).autoEdit.last?.on).toEqual(["captions", "cutPauses"]);
+  });
+
+  it("the person adds an option with ＋: a label, what it means, this project or all", async () => {
+    await open(a);
+    await box().locator('[data-act="more"]').click();
+    const add = box().locator('[data-act="new-chip"]');
+    expect(await add.getAttribute("data-tip")).toBe(t("autoEdit.newChip"));
+    await add.click();
+    const form = box().locator(".ae-new");
+    await form.waitFor();
+    const save = form.locator('[data-act="save-chip"]');
+    expect(await save.isDisabled()).toBe(true);
+    await form.locator(".ae-new-label").fill("Client sting");
+    await form.locator(".ae-new-meaning").fill("end with the client's sting from the resources folder");
+    // For every project unless told otherwise.
+    expect(await form.locator('[data-scope][aria-pressed="true"]').getAttribute("data-scope")).toBe("global");
+    await form.locator('[data-scope="project"]').click();
+    expect(await form.locator(".ae-new-label").inputValue()).toBe("Client sting");
+    await save.click();
+    await expect.poll(async () => (await learned()).autoEdit.chips.map((c) => [c.label, c.by, c.scope])).toEqual([["Client sting", "person", "project"]]);
+    const id = (await learned()).autoEdit.chips[0].id;
+    await opt(id).waitFor();
+    expect(await opt(id).getAttribute("data-custom")).toBe("person");
+    expect(await form.count()).toBe(0);
+    // This project's own: the other one does not show it.
+    await open(b);
+    expect(await opt(id).count()).toBe(0);
+    expect((await fetch(a.url + `/api/learning/chips/${id}`, { method: "DELETE" })).status).toBe(200);
+  });
+
+  it("the finished card offers the follow-ups the assistant made for this edit, and a press sends one", async () => {
+    await open(a);
+    await edit({ refinements: [{ label: "Drop the intro", message: "Remove the first shot and start on the second sentence." }, { label: "Calmer", message: "Slow the middle part down." }] });
+    const buttons = tab.locator(".chat .ae-card .ae-run [data-refine]");
+    // The edit's own first; a fixed one with the same label gives way; six at most.
+    expect(await buttons.allTextContents()).toEqual(["Drop the intro", "Calmer", t("autoEdit.refine.shorter"), t("autoEdit.refine.creative"), t("autoEdit.refine.simpler"), t("autoEdit.refine.dynamic")]);
+    bot.script.push([{ text: "Sem a abertura." }]);
+    await tab.locator('.chat .ae-card .ae-run [data-refine="own-0"]').click();
+    await expect.poll(() => tab.locator(".chat .msg.user").last().textContent()).toContain("Remove the first shot and start on the second sentence.");
+    await quiet(a);
+    expect(bot.calls.at(-1)!.prompt.endsWith("Remove the first shot and start on the second sentence.")).toBe(true);
+    // Counted on the run as a refinement, by its label.
+    expect((await learned()).autoEdit.runs.at(-1)!.refinements).toEqual(["Drop the intro"]);
+    expect(bad).toEqual([]);
   });
 });

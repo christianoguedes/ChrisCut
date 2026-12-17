@@ -323,16 +323,19 @@ describe("chat in the editor", () => {
     expect(sys).toContain("read `chriscut-3d` first");
     expect(sys).toContain("beat sheet to approve before building, unless they asked to build it directly");
     // Narration for an animation: the voice tools, and never a recording before the person's OK.
-    expect(sys).toContain("mcp__editor__narrate says a text with an ElevenLabs voice");
-    expect(sys).toContain("show the narration text and wait for their OK first");
-    expect(sys).toContain("comes with that voice's sample played in the chat (voice_sample)");
+    expect(sys).toContain("Libraries, sound, narration and per-clip texts: `chriscut-hyperframes` (read it before writing an animation).");
+    const hf = await readFile(path.join(import.meta.dirname, "..", "assets", "agent-skills", "chriscut-hyperframes", "SKILL.md"), "utf8");
+    expect(hf).toContain("Show the narration text and wait for the OK before recording");
+    expect(hf).toContain("call `voice_sample` for it in the same answer");
     // Remotion is not installed here: the prompt, the manual and the skills never mention it.
     expect(sys).not.toMatch(/remotion/i);
     const [list, read, outside, rm] = agent.results.at(-1)!.map((r) => r.result as { isError?: boolean; content: { text: string }[] });
     const listed = JSON.parse(list.content[0].text) as { skills: { name: string; source: string }[]; note?: string };
-    expect(listed.skills.map((s) => s.source)).toEqual(["chriscut", "chriscut", "chriscut", "chriscut", "hyperframes", "hyperframes", "hyperframes"]);
-    expect(listed.skills.map((s) => s.name).slice(0, 4)).toEqual(["chriscut-3d", "chriscut-auto-edit", "chriscut-hyperframes", "chriscut-subtitles"]);
-    expect(listed.skills[2]).toEqual({ name: "chriscut-hyperframes", description: expect.any(String), source: "chriscut" });
+    // ChrisCut's own: the base skill, the specialists by subject and the engine's; then the engine's official ones.
+    const own = ["chriscut", "chriscut-3d", "chriscut-audio", "chriscut-auto-edit", "chriscut-footage", "chriscut-framing", "chriscut-hyperframes", "chriscut-subtitles"];
+    expect(listed.skills.map((s) => s.source)).toEqual([...own.map(() => "chriscut"), "hyperframes", "hyperframes", "hyperframes"]);
+    expect(listed.skills.map((s) => s.name).slice(0, own.length)).toEqual(own);
+    expect(listed.skills.find((s) => s.name === "chriscut-hyperframes")).toEqual({ name: "chriscut-hyperframes", description: expect.any(String), source: "chriscut" });
     expect(JSON.stringify(listed)).not.toMatch(/remotion/i);
     expect(read.content[0].text).toMatch(/^<skill name="chriscut-hyperframes" file="SKILL.md">\n---\nname: chriscut-hyperframes/);
     expect(outside.isError).toBe(true);
@@ -365,8 +368,10 @@ describe("chat in the editor", () => {
     await post("/api/chat", { text: "oi" });
     await idle();
     const sys = (agent.calls.at(-1)!.options.systemPrompt as { append: string }).append;
-    expect(sys).toMatch(/<global-memory>\n- Prefiro cortes secos\.\n<\/global-memory>/);
-    expect(sys).toContain("- Locutora: Ana Souza, reitora.");
+    // Hand-written bullets become items: each gets its id, written back to the file the person sees.
+    expect(sys).toMatch(/<global-memory>\n- \[g1\] Prefiro cortes secos\.\n<\/global-memory>/);
+    expect(sys).toContain("- [p1] Locutora: Ana Souza, reitora.");
+    expect(((await (await fetch(srv.url + "/api/memory")).json()) as MemoryView).global).toContain("- [g1] Prefiro cortes secos.");
 
     page.once("dialog", (d) => void d.accept());
     await page.locator("dialog.settings .set-mem").nth(1).locator(`button:has-text('${t("settings.clear")}')`).click();

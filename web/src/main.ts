@@ -16,6 +16,8 @@ import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
 import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { AutoEditCard } from "./ui/auto-edit.js";
+import { autoEditContext } from "../../src/core/auto-edit.js";
+import { chatExampleContext, type ChatExampleContext } from "../../src/core/chat-examples.js";
 import { ReframeCheck } from "./ui/reframe-check.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
@@ -38,7 +40,7 @@ import { openMediaWindow, type MediaWindowAt } from "./ui/media-window.js";
 import { BackgroundMark } from "./ui/background-mark.js";
 import type { ReframeSettings } from "../../src/core/reframe.js";
 import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
-import { KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
+import { frameSize, KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t } from "../../src/i18n/index.js";
 // The screens of Text mode register themselves (web/src/ui/text-mode.ts).
@@ -245,20 +247,28 @@ const chat = new ChatPanel($("chat"), {
   context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext, textScreen: textMode.screen ?? undefined }),
   message: showMessage,
   openSettings: (section) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section }),
+  // The start screen's examples follow what the project has.
+  examples: (): ChatExampleContext | null => {
+    const p = store.project;
+    if (!p) return null;
+    const ctx = autoEditContext(p, store.media, { transcribed: [], visualLogs: null }, frameSize(p));
+    return chatExampleContext(ctx, { videoFiles: p.assets.filter((a) => a.type === "video").length, libraryFiles: p.assets.length, captions: p.subtitles.items.length > 0, narrationReady: autoEdit.narrationReady });
+  },
 });
 
 // Auto edit: its card lives in the chat panel (the green button of the timeline toolbar opens it).
-const autoEdit = new AutoEditCard(chat.slot, {
+const autoEdit: AutoEditCard = new AutoEditCard(chat.slot, {
   store,
   // The checkpoint is the project file as it is when the request arrives: what is still waiting to be saved goes first.
-  send: async (text, options) => {
+  send: async (text, options, more) => {
     if (options) await store.flush().catch(() => {});
-    return chat.sendMessage(text, { autoEdit: options });
+    return chat.sendMessage(text, { autoEdit: options, ...more });
   },
   busy: () => chat.busy,
   inConversation: () => chat.hasAutoEdit,
   markdown,
   message: showMessage,
+  openMemories: () => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section: "memorias" }),
 });
 // "Who speaks": the pieces not sure go to the assistant (or a toast says how many are left).
 const reframeCheck = new ReframeCheck({
@@ -1081,6 +1091,7 @@ connectEvents(
     }
     else if (ev.type === "chat") chat.onEvent(ev.event);
     else if (ev.type === "auto-edit") autoEdit.onRun(ev.run);
+    else if (ev.type === "learning") void autoEdit.loadLearning();
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
     else if (ev.type === "agent") {
       chat.onAgent(ev.status);

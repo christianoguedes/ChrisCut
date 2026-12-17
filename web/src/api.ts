@@ -2,6 +2,7 @@
 import type { Project, ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
 import type { CaptionPreset, SavedCaptionStyle } from "../../src/core/captions.js";
 import type { AutoEditOptions, AutoEditRun } from "../../src/core/auto-edit.js";
+import type { LastOptions, Learning } from "../../src/core/learning.js";
 import type {
   CacheCleanResult,
   CacheUsage,
@@ -180,6 +181,7 @@ export type SettingsPatch = Partial<
     | "backgroundOnBattery"
     | "importCopy"
     | "visualLogAuto"
+    | "memoryAuto"
     | "downloadFootageModel"
     | "footageIndexAuto"
   >
@@ -323,10 +325,26 @@ export const api = {
   agentLogout: () => req<AgentStatus>("POST", "/api/agent/logout", {}),
   memory: () => req<MemoryView>("GET", "/api/memory"),
   saveMemory: (m: { global?: string; project?: string }) => req<MemoryView>("PUT", "/api/memory", m),
-  chatSend: (text: string, context: ChatContext, files: string[] = [], autoEdit?: AutoEditOptions, speakerCheck?: { clips: string[] }) =>
-    req<{ ok: true }>("POST", "/api/chat", { text, context, files, ...(autoEdit ? { autoEdit } : {}), ...(speakerCheck ? { speakerCheck } : {}) }),
-  /** Auto edit: the current or last run (steps, report), and whether this editor makes visual logs. */
-  autoEdit: () => req<{ run: AutoEditRun | null; visualLog: boolean }>("GET", "/api/auto-edit"),
+  chatSend: (text: string, context: ChatContext, files: string[] = [], autoEdit?: AutoEditOptions, speakerCheck?: { clips: string[] }, more: { shown?: string[]; refine?: string } = {}) =>
+    req<{ ok: true }>("POST", "/api/chat", {
+      text,
+      context,
+      files,
+      ...(autoEdit ? { autoEdit } : {}),
+      ...(speakerCheck ? { speakerCheck } : {}),
+      ...(more.shown ? { shown: more.shown } : {}),
+      ...(more.refine ? { refine: more.refine } : {}),
+    }),
+  /** Auto edit: the current or last run (steps, report), whether this editor makes visual logs, and what is ready here. */
+  autoEdit: () => req<{ run: AutoEditRun | null; visualLog: boolean; capabilities?: { narration: boolean } }>("GET", "/api/auto-edit"),
+  /** What the app learned about how the person works (the Auto edit card's marks, runs and custom options). */
+  learning: () => req<Learning>("GET", "/api/learning"),
+  setAutoEditPrefs: (p: { creativity?: 1 | 2 | 3 | 4; style?: string; last?: LastOptions }) => req<Learning>("PATCH", "/api/learning/auto-edit", p),
+  addChip: (c: { label: string; meaning: string; scope: "global" | "project" }) => req<Learning>("POST", "/api/learning/chips", c),
+  removeChip: (id: string) => req<Learning>("DELETE", `/api/learning/chips/${encodeURIComponent(id)}`),
+  /** A memory card's buttons: undo (forget the item) and move (to the other memory). */
+  memoryUndo: (id: string) => req<{ ok: true }>("DELETE", `/api/memory/items/${encodeURIComponent(id)}`),
+  memoryMove: (id: string) => req<{ ok: true }>("POST", `/api/memory/items/${encodeURIComponent(id)}/move`, {}),
   /** Auto edit: the project goes back to the checkpoint of the last run. */
   autoEditUndo: () => req<{ run: AutoEditRun }>("POST", "/api/auto-edit/undo", {}),
   chatAttach: async (file: File): Promise<{ path: string; name: string; size: number }> => {
