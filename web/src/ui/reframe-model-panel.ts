@@ -1,19 +1,20 @@
 /**
  * Settings › Performance › Local models: the auto reframe model (the YOLOX-s
- * person detector, ~36 MB, downloaded on demand into the settings folder).
+ * person detector, ~36 MB, downloaded on demand into the settings folder) and
+ * the face model "Who speaks" reads the mouths with (MediaPipe, ~5 MB).
  *
- * One line, like the Whisper model (whisper-panel.ts): its state (not
+ * One line each, like the Whisper model (whisper-panel.ts): its state (not
  * downloaded / paused at N% / downloading N% / downloaded, with the size) and
  * icon buttons to download, pause and remove it; the sentences go in
  * tooltips. Polls while a download runs (the page may have no WebSocket).
  */
-import type { ReframeModelStatus } from "../../../src/server/types.js";
+import type { ModelDownloadStatus } from "../../../src/server/types.js";
 import { api } from "../api.js";
 import { h } from "./dom.js";
 import { iconButton, inlineIcon, info } from "./icons.js";
 import { stateBadge } from "./inspector.js";
 import { fmtMB } from "./whisper-panel.js";
-import { t } from "../../../src/i18n/index.js";
+import { t, type MessageKey } from "../../../src/i18n/index.js";
 
 export interface ReframeModelPanel {
   el: HTMLElement;
@@ -21,8 +22,69 @@ export interface ReframeModelPanel {
   dispose(): void;
 }
 
+/** What differs between the two lines: the routes, the texts and the `data-act` prefix. */
+interface ModelLine {
+  act: string;
+  status(): Promise<ModelDownloadStatus>;
+  download(): Promise<ModelDownloadStatus>;
+  cancel(): Promise<ModelDownloadStatus>;
+  remove(): Promise<ModelDownloadStatus>;
+  tip: MessageKey;
+  remove_: MessageKey;
+  removeConfirm: MessageKey;
+  removed: MessageKey;
+  downloaded: MessageKey;
+}
+
+const call = async (method: string, url: string): Promise<ModelDownloadStatus> => {
+  const r = await fetch(url, { method, headers: { "content-type": "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((data as { error?: string }).error ?? `HTTP ${r.status}`);
+  return data as ModelDownloadStatus;
+};
+
+const REFRAME_LINE: ModelLine = {
+  act: "reframe-model",
+  status: () => api.reframeModel(),
+  download: () => api.reframeModelDownload(),
+  cancel: () => api.reframeModelCancel(),
+  remove: () => api.reframeModelRemove(),
+  tip: "reframe.modelTip",
+  remove_: "reframe.modelRemove",
+  removeConfirm: "reframe.modelRemoveConfirm",
+  removed: "reframe.modelRemoved",
+  downloaded: "reframe.modelDownloaded",
+};
+
+const FACE_LINE: ModelLine = {
+  act: "face-model",
+  status: () => call("GET", "/api/settings/face-model"),
+  download: () => call("POST", "/api/settings/face-model/download"),
+  cancel: () => call("DELETE", "/api/settings/face-model/download"),
+  remove: () => call("DELETE", "/api/settings/face-model"),
+  tip: "reframe.faceModelTip",
+  remove_: "reframe.faceModelRemove",
+  removeConfirm: "reframe.faceModelRemoveConfirm",
+  removed: "reframe.faceModelRemoved",
+  downloaded: "reframe.faceModelDownloaded",
+};
+
 export function reframeModelPanel(o: { message: (text: string, kind?: "ok" | "error") => void }): ReframeModelPanel {
-  let st: ReframeModelStatus | null = null;
+  const lines = [modelLine(REFRAME_LINE, o, t("reframe.title"), "YOLOX-s", "target"), modelLine(FACE_LINE, o, t("reframe.faceModelName"), "MediaPipe", "name")];
+  const el = h("div", { class: "set-card rfm-panel" }, h("div", { class: "set-label" }, t("reframe.localModels")), ...lines.map((l) => l.el));
+  return {
+    el,
+    refresh: async () => {
+      await Promise.all(lines.map((l) => l.refresh()));
+    },
+    dispose() {
+      for (const l of lines) l.dispose();
+    },
+  };
+}
+
+function modelLine(L: ModelLine, o: { message: (text: string, kind?: "ok" | "error") => void }, name: string, code: string, icon: string) {
+  let st: ModelDownloadStatus | null = null;
   let timer: number | undefined;
   let disposed = false;
   let wasDownloading = false;
@@ -33,15 +95,15 @@ export function reframeModelPanel(o: { message: (text: string, kind?: "ok" | "er
     b.dataset.tip = tip;
     b.setAttribute("aria-label", tip);
   };
-  const downloadBtn = iconButton("download", t("reframe.modelDownload", { size: "" }), () => void act(() => api.reframeModelDownload()), { cls: "sm flat", data: { act: "reframe-model-download" } });
-  const cancelBtn = iconButton("pause", t("reframe.modelPause"), () => void act(() => api.reframeModelCancel()), { cls: "sm flat", data: { act: "reframe-model-cancel" } });
+  const downloadBtn = iconButton("download", t("reframe.modelDownload", { size: "" }), () => void act(() => L.download()), { cls: "sm flat", data: { act: `${L.act}-download` } });
+  const cancelBtn = iconButton("pause", t("reframe.modelPause"), () => void act(() => L.cancel()), { cls: "sm flat", data: { act: `${L.act}-cancel` } });
   const removeBtn = iconButton(
     "trash",
-    t("reframe.modelRemoved"),
+    t(L.removed),
     () => {
-      if (confirm(t("reframe.modelRemoveConfirm"))) void act(() => api.reframeModelRemove(), t("reframe.modelRemoved"));
+      if (confirm(t(L.removeConfirm))) void act(() => L.remove(), t(L.removed));
     },
-    { cls: "sm flat", data: { act: "reframe-model-remove" } },
+    { cls: "sm flat", data: { act: `${L.act}-remove` } },
   );
   for (const b of [downloadBtn, cancelBtn, removeBtn]) b.hidden = true;
   const actions = h("span", { class: "wh-actions" }, downloadBtn, cancelBtn, removeBtn);
@@ -49,7 +111,7 @@ export function reframeModelPanel(o: { message: (text: string, kind?: "ok" | "er
   bar.hidden = true;
   const tip = info("");
 
-  const act = async (fn: () => Promise<ReframeModelStatus>, ok?: string) => {
+  const act = async (fn: () => Promise<ModelDownloadStatus>, ok?: string) => {
     try {
       st = await fn();
       if (ok) o.message(ok, "ok");
@@ -65,7 +127,7 @@ export function reframeModelPanel(o: { message: (text: string, kind?: "ok" | "er
     timer = window.setTimeout(async () => {
       if (disposed) return;
       try {
-        st = await api.reframeModel();
+        st = await L.status();
         render();
       } catch {
         /* next refresh */
@@ -77,7 +139,7 @@ export function reframeModelPanel(o: { message: (text: string, kind?: "ok" | "er
   function render(): void {
     if (!st) return;
     const size = fmtMB(st.size);
-    tip.dataset.tip = t("reframe.modelTip", { size });
+    tip.dataset.tip = t(L.tip, { size });
     tip.setAttribute("aria-label", tip.dataset.tip);
     const dl = st.downloading;
     const pct = dl ? Math.floor((dl.received / Math.max(1, dl.total)) * 100) : st.partial ? Math.floor((st.partial / Math.max(1, st.size)) * 100) : 0;
@@ -97,14 +159,14 @@ export function reframeModelPanel(o: { message: (text: string, kind?: "ok" | "er
     downloadBtn.hidden = !!dl || st.installed;
     retitle(downloadBtn, st.partial ? t("reframe.modelResume", { pct }) : t("reframe.modelDownload", { size }));
     removeBtn.hidden = !(st.installed || (st.partial && !dl));
-    retitle(removeBtn, t("reframe.modelRemove", { size: st.installed ? size : fmtMB(st.partial ?? 0) }));
-    if (wasDownloading && !dl && st.installed) o.message(t("reframe.modelDownloaded"), "ok");
+    retitle(removeBtn, t(L.remove_, { size: st.installed ? size : fmtMB(st.partial ?? 0) }));
+    if (wasDownloading && !dl && st.installed) o.message(t(L.downloaded), "ok");
     wasDownloading = !!dl;
   }
 
   async function refresh(): Promise<void> {
     try {
-      st = await api.reframeModel();
+      st = await L.status();
     } catch (e) {
       o.message((e as Error).message, "error");
       return;
@@ -115,13 +177,12 @@ export function reframeModelPanel(o: { message: (text: string, kind?: "ok" | "er
 
   const el = h(
     "div",
-    { class: "set-card rfm-panel" },
-    h("div", { class: "set-label" }, t("reframe.localModels")),
+    { class: "rfm-line", "data-model": L.act },
     h(
       "div",
       { class: "set-row" },
-      h("span", {}, t("reframe.title"), " ", tip),
-      h("div", { class: "set-field wh-line" }, inlineIcon("target", 16), h("code", {}, "YOLOX-s"), state, h("span", { class: "spacer" }), actions),
+      h("span", {}, name, " ", tip),
+      h("div", { class: "set-field wh-line" }, inlineIcon(icon, 16), h("code", {}, code), state, h("span", { class: "spacer" }), actions),
     ),
     bar,
   );

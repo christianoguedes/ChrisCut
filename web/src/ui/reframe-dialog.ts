@@ -18,14 +18,27 @@
  *
  * Without the detector model the frame shows the download offer (size,
  * progress, pause) through /api/settings/reframe-model, then detects.
+ *
+ * Follow: "One person" (the above) or "Who speaks" (`follow: "speaker"`, no
+ * target: the server cuts the clip at every change of speaker; a second row
+ * chooses the change of person, Cut or Smooth; the boxes are only shown). It
+ * needs the face model: the same download card, on /api/settings/face-model.
+ * One hint under the controls says what each choice does.
+ *
+ * Opened on a clip already reframed (changing the person of a piece): the
+ * target's frame, the current person's box tagged "current", only the person
+ * chip on the right; confirming recomputes the keyframes in the browser from
+ * the cached track (one `store.apply`, `by` and `unsure` dropped), or, with no
+ * track, posts the target (a new analysis).
  */
-import { DEFAULT_FRAMING, DEFAULT_SMOOTHNESS, iou, reframeGeometry, reframeRange, type ReframeFraming, type ReframeSettings } from "../../../src/core/reframe.js";
+import { applyReframe, DEFAULT_FRAMING, DEFAULT_SMOOTHNESS, followSubject, iou, reframeGeometry, reframeRange, type ReframeFraming, type ReframeSettings, type ReframeTrack } from "../../../src/core/reframe.js";
 import { fmtNumber, t } from "../../../src/i18n/index.js";
 import { clipSpeed, frameSize, isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { MediaSummary, ModelDownloadStatus } from "../../../src/server/types.js";
 import type { EditorStore } from "../state/store.js";
 import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
+import { fetchReframeTrack } from "./reframe-tracks.js";
 
 export interface ReframeDialogEnv {
   store: EditorStore;
@@ -151,6 +164,10 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     env.message(t("reframe.notVideo"), "error");
     return;
   }
+  // Reopened on a clip that already follows someone: changing the person of that piece.
+  const reframed = clip.reframe?.target ? clip.reframe : undefined;
+  const changing = !!reframed;
+  if (reframed) initial = { ...reframed, ...initial, target: initial.target ?? reframed.target };
   const asset = store.project.assets.find((a) => a.id === clip.asset);
   const source = { width: media.width, height: media.height };
   const frame = frameSize(store.project);
@@ -184,6 +201,13 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   let modelTimer: number | undefined;
   let closed = false;
   let starting = false;
+  let follow: "person" | "speaker" = "person";
+  let transition: "cut" | "smooth" = "cut";
+  /** The face model's state ("Who speaks" needs it); null until asked. */
+  let face: ModelDownloadStatus | null = null;
+  /** Changing: the cached track and the box of the person followed now at the frame shown. */
+  let track: ReframeTrack | null = null;
+  let currentBox: readonly number[] | null = null;
 
   // ---------------------------------------------------------------- the frame
   const fitStage = () => {
@@ -205,10 +229,11 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   const tc = h("span", { class: "rf-tc" });
   const prev = iconButton("prevFrame", t("reframe.prevFrame"), (e) => go(e.shiftKey ? -1 : -step), { cls: "sm", key: "←" });
   const next = iconButton("nextFrame", t("reframe.nextFrame"), (e) => go(e.shiftKey ? 1 : step), { cls: "sm", key: "→" });
+  const ask = h("div", { class: "rf-ask" }, t("reframe.pick"));
   const left = h(
     "div",
     { class: "rf-left" },
-    h("div", { class: "rf-ask" }, t("reframe.pick")),
+    ask,
     stage,
     h("div", { class: "rf-nav", style: { width: `${size.w}px` } }, prev, scrub, next, tc),
   );
@@ -250,22 +275,40 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
         h("button", { type: "button", "data-scope": "all", "data-tip": t("reframe.scopeAllTip", { n: siblings + 1 }), role: "radio", onclick: () => setScope(true) }, t("reframe.scopeAll", { n: siblings + 1 })),
       )
     : null;
-  const controls = h(
+  // One person, or whoever speaks (the clip is cut at each change of speaker).
+  const followSeg = h(
     "div",
-    { class: "rf-controls" },
-    h("span", { class: "rf-k" }, t("reframe.follow")),
-    chip,
-    h("span", { class: "rf-k" }, t("reframe.smoothness")),
-    h("div", { class: "rf-slider" }, smoothIn, smoothVal),
-    h("span", { class: "rf-k" }, t("reframe.framing")),
-    seg,
-    ...(scope ? [h("span", { class: "rf-k" }, t("reframe.scope")), scope] : []),
+    { class: "seg rf-follow", role: "radiogroup", "aria-label": t("reframe.follow") },
+    h("button", { type: "button", "data-follow": "person", role: "radio", onclick: () => setFollow("person") }, t("reframe.followPerson")),
+    h("button", { type: "button", "data-follow": "speaker", role: "radio", onclick: () => setFollow("speaker") }, t("reframe.followSpeaker")),
   );
-  const right = h("div", { class: "rf-right" }, mini, controls);
+  const transSeg = h(
+    "div",
+    { class: "seg rf-trans", role: "radiogroup", "aria-label": t("reframe.transition"), "data-tip": t("reframe.transTip") },
+    h("button", { type: "button", "data-trans": "cut", role: "radio", onclick: () => setTransition("cut") }, t("reframe.transCut")),
+    h("button", { type: "button", "data-trans": "smooth", role: "radio", onclick: () => setTransition("smooth") }, t("reframe.transSmooth")),
+  );
+  const transK = h("span", { class: "rf-k rf-trans-k" }, t("reframe.transition"));
+  const hintText = h("span", {});
+  const hint = h("div", { class: "rf-hint" }, inlineIcon("info", 13), hintText);
+  const row = (k: string, v: HTMLElement) => [h("span", { class: "rf-k" }, k), v];
+  const controls = changing
+    ? h("div", { class: "rf-controls" }, ...row(t("reframe.follow"), chip))
+    : h(
+        "div",
+        { class: "rf-controls" },
+        ...row(t("reframe.follow"), followSeg),
+        transK,
+        transSeg,
+        ...row(t("reframe.smoothness"), h("div", { class: "rf-slider" }, smoothIn, smoothVal)),
+        ...row(t("reframe.framing"), seg),
+        ...(scope ? row(t("reframe.scope"), scope) : []),
+      );
+  const right = h("div", { class: "rf-right" }, mini, controls, changing ? null : hint);
 
   // ---------------------------------------------------------------- dialog
   const cancel = h("button", { type: "button", class: "btn rf-cancel", onclick: () => close() }, t("common.cancel"));
-  const goBtn = h("button", { type: "button", class: "btn primary rf-go", disabled: true, onclick: () => void start() }, inlineIcon("target", 15), h("span", {}, t("reframe.go")));
+  const goBtn = h("button", { type: "button", class: "btn primary rf-go", disabled: true, onclick: () => void start() }, inlineIcon("target", 15), h("span", {}, changing ? t("reframe.followThis") : t("reframe.go")));
   const name = clip.name ?? asset?.name ?? asset?.path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? clip.asset;
   const dlg = h(
     "dialog",
@@ -352,6 +395,35 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     drawWindow();
   }
 
+  function setFollow(v: "person" | "speaker"): void {
+    follow = v;
+    for (const b of followSeg.querySelectorAll<HTMLButtonElement>("button")) {
+      const on = b.dataset.follow === v;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    }
+    const speaker = v === "speaker";
+    transK.hidden = transSeg.hidden = !speaker;
+    hintText.textContent = speaker ? t("reframe.hintSpeaker") : t("reframe.hintPerson");
+    ask.textContent = speaker ? t("reframe.askSpeaker") : t("reframe.pick");
+    if (speaker) void showFace();
+    else if (modelKind === "face") {
+      modelBox.hidden = true;
+      modelKind = null;
+      void showModel();
+    }
+    drawPeople();
+  }
+
+  function setTransition(v: "cut" | "smooth"): void {
+    transition = v;
+    for (const b of transSeg.querySelectorAll<HTMLButtonElement>("button")) {
+      const on = b.dataset.trans === v;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    }
+  }
+
   function setScope(v: boolean): void {
     all = v;
     for (const b of scope?.querySelectorAll<HTMLButtonElement>("button") ?? []) {
@@ -363,7 +435,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
 
   function pick(i: number): void {
     const p = people[i];
-    if (!p) return;
+    if (!p || follow === "speaker") return;
     picked = { t: peopleT, box: p.box, n: i + 1 };
     wanted = null;
     drawPeople();
@@ -378,6 +450,21 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   }
 
   function drawWindow(): void {
+    if (follow === "speaker" && !changing) {
+      // Whoever speaks: the mini preview shows the frame's centre.
+      const g = reframeGeometry(source, frame, framing, clipNow()?.crop ?? clip!.crop);
+      const u = clamp(0.5, g.u[0], g.u[1]);
+      const v = clamp(0.5, g.v[0], g.v[1]);
+      const r = { x: u - g.halfU, y: v - g.halfV, w: 2 * g.halfU, h: 2 * g.halfV };
+      win.hidden = false;
+      Object.assign(win.style, { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+      miniImg.hidden = false;
+      miniLabel.hidden = true;
+      const iw = mw / r.w;
+      const ih = mh / r.h;
+      Object.assign(miniImg.style, { width: `${iw}px`, height: `${ih}px`, left: `${-r.x * iw}px`, top: `${-r.y * ih}px` });
+      return;
+    }
     if (!picked) {
       win.hidden = true;
       miniImg.hidden = true;
@@ -395,15 +482,19 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   }
 
   function drawPeople(): void {
+    const speaker = follow === "speaker";
+    const cur = currentBox ? samePerson(people, currentBox) : -1;
     boxes.replaceChildren(
       ...people.map((p, i) => {
-        const sel = !!picked && picked.n === i + 1;
+        const sel = !speaker && !!picked && picked.n === i + 1;
         const [x1, y1, x2, y2] = p.box;
+        const tag = sel ? t("reframe.following") : i === cur ? `${i + 1} · ${t("reframe.current")}` : String(i + 1);
         return h(
           "button",
           {
             type: "button",
-            class: `rf-box${sel ? " sel" : ""}${picked ? "" : " pulse"}${y1 < 0.06 ? " low-tag" : ""}`,
+            class: `rf-box${sel ? " sel" : ""}${picked || speaker ? "" : " pulse"}${speaker ? " dim" : ""}${i === cur ? " current" : ""}${y1 < 0.06 ? " low-tag" : ""}`,
+            disabled: speaker,
             "data-person": String(i + 1),
             "data-tip": t("reframe.followThis"),
             "aria-label": t("reframe.person", { n: i + 1 }),
@@ -411,14 +502,31 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
             style: { left: `${x1 * 100}%`, top: `${y1 * 100}%`, width: `${(x2 - x1) * 100}%`, height: `${(y2 - y1) * 100}%` },
             onclick: () => pick(i),
           },
-          h("span", { class: "rf-tag" }, sel ? t("reframe.following") : String(i + 1)),
+          h("span", { class: "rf-tag" }, tag),
         );
       }),
     );
     chip.textContent = picked ? t("reframe.person", { n: picked.n }) : "—";
     chip.classList.toggle("on", !!picked);
-    goBtn.disabled = !picked || starting;
+    goBtn.disabled = starting || (speaker ? !face?.installed : !picked);
     drawWindow();
+  }
+
+  /** Changing: who the cached track follows at the frame shown (tagged "current"). */
+  async function loadCurrent(): Promise<void> {
+    const snap = store.snapshot.reframe?.[clipId];
+    if (!changing || snap?.state !== "ready") return;
+    try {
+      track = await fetchReframeTrack(snap.track);
+    } catch {
+      return;
+    }
+    if (closed) return;
+    const follow_ = followSubject(track.frames, track.cuts, reframed!.target, { fps: track.fps });
+    let best: (typeof follow_.samples)[number] | null = null;
+    for (const smp of follow_.samples) if (!best || Math.abs(smp.t - peopleT) < Math.abs(best.t - peopleT)) best = smp;
+    currentBox = best?.box ?? null;
+    drawPeople();
   }
 
   async function detect(): Promise<void> {
@@ -432,7 +540,11 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
       if (closed || seq !== detectSeq) return;
       people = d.people;
       peopleT = d.t;
-      modelBox.hidden = true;
+      // The detector works: its card goes (the face model's stays until that one is there).
+      if (modelKind !== "face") {
+        modelBox.hidden = true;
+        modelKind = null;
+      }
       empty.hidden = people.length > 0;
       // Pick again the person chosen before (the reopened target, or the pick on the previous frame).
       if (wanted) {
@@ -441,6 +553,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
         if (best >= 0) picked = { t: peopleT, box: people[best].box, n: best + 1 };
       }
       drawPeople();
+      if (changing) void loadCurrent();
     } catch (e) {
       if (closed || seq !== detectSeq) return;
       if (e instanceof CallError && e.code === "model-missing") void showModel();
@@ -450,7 +563,39 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     }
   }
 
-  // ---------------------------------------------------------------- the model
+  // ---------------------------------------------------------------- the models
+  /** Which model the card offers now (the person detector first; the face model for "Who speaks"). */
+  let modelKind: "reframe" | "face" | null = null;
+
+  async function faceStatus(): Promise<ModelDownloadStatus | null> {
+    try {
+      return await call<ModelDownloadStatus>("GET", "/api/settings/face-model");
+    } catch (e) {
+      env.message((e as Error).message, "error");
+      return null;
+    }
+  }
+
+  async function showFace(st?: ModelDownloadStatus | null): Promise<void> {
+    st ??= await faceStatus();
+    if (closed || !st) return;
+    face = st;
+    if (follow !== "speaker") return;
+    if (modelKind === "reframe") return; // the person detector first
+    if (st.installed) {
+      if (modelKind === "face") modelBox.hidden = true;
+      modelKind = null;
+    } else {
+      modelKind = "face";
+      drawModel(st, "face");
+      if (st.downloading) {
+        clearTimeout(modelTimer);
+        modelTimer = window.setTimeout(() => void showFace(), 400);
+      }
+    }
+    drawPeople();
+  }
+
   async function modelStatus(): Promise<ModelDownloadStatus | null> {
     try {
       return await call<ModelDownloadStatus>("GET", "/api/settings/reframe-model");
@@ -465,17 +610,22 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     if (closed || !st) return;
     if (st.installed) {
       modelBox.hidden = true;
+      modelKind = null;
       void detect();
+      if (follow === "speaker") void showFace();
       return;
     }
-    drawModel(st);
+    modelKind = "reframe";
+    drawModel(st, "reframe");
     if (st.downloading) {
       clearTimeout(modelTimer);
       modelTimer = window.setTimeout(() => void showModel(), 400);
     }
   }
 
-  function drawModel(st: ModelDownloadStatus): void {
+  function drawModel(st: ModelDownloadStatus, kind: "reframe" | "face"): void {
+    const url = kind === "face" ? "/api/settings/face-model" : "/api/settings/reframe-model";
+    const after = (next: ModelDownloadStatus) => (kind === "face" ? showFace(next) : showModel(next));
     modelBox.hidden = false;
     empty.hidden = true;
     busy.hidden = true;
@@ -483,7 +633,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     const pct = dl ? Math.floor((dl.received / Math.max(1, dl.total)) * 100) : st.partial ? Math.floor((st.partial / Math.max(1, st.size)) * 100) : 0;
     const action = async (method: string, url: string) => {
       try {
-        await showModel(await call<ModelDownloadStatus>(method, url));
+        await after(await call<ModelDownloadStatus>(method, url));
       } catch (e) {
         env.message((e as Error).message, "error");
       }
@@ -494,20 +644,20 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
           { class: "rf-model-row" },
           h("div", { class: "rf-model-bar", role: "progressbar", "aria-valuenow": String(pct), "aria-valuemin": "0", "aria-valuemax": "100" }, h("i", { style: { width: `${pct}%` } })),
           h("small", { class: "rf-model-pct" }, `${pct}%`),
-          iconButton("pause", t("reframe.modelPause"), () => void action("DELETE", "/api/settings/reframe-model/download"), { cls: "sm flat", data: { act: "reframe-model-cancel" } }),
+          iconButton("pause", t("reframe.modelPause"), () => void action("DELETE", `${url}/download`), { cls: "sm flat", data: { act: `${kind}-model-cancel` } }),
         )
       : h(
           "button",
-          { type: "button", class: "btn primary rf-model-get", "data-act": "reframe-model-download", onclick: () => void action("POST", "/api/settings/reframe-model/download") },
+          { type: "button", class: "btn primary rf-model-get", "data-act": `${kind}-model-download`, onclick: () => void action("POST", `${url}/download`) },
           inlineIcon("download", 14),
           h("span", {}, st.partial ? t("reframe.modelResume", { pct }) : t("reframe.modelDownload", { size: MB(st.size) })),
         );
     modelBox.replaceChildren(
       h(
         "div",
-        { class: "rf-model-card" },
+        { class: "rf-model-card", "data-model": kind },
         inlineIcon("download", 22),
-        h("p", {}, t("reframe.modelNeeded", { size: MB(st.size) })),
+        h("p", {}, kind === "face" ? t("reframe.faceModelAsk") : t("reframe.modelNeeded", { size: MB(st.size) })),
         row,
         dl ? h("small", { class: "rf-model-size" }, t("reframe.modelProgress", { received: MB(dl.received), total: MB(dl.total) })) : null,
         st.error && !dl ? h("p", { class: "rf-model-err" }, inlineIcon("warning", 13), st.error) : null,
@@ -517,12 +667,21 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
 
   // ---------------------------------------------------------------- start
   async function start(): Promise<void> {
-    if (!picked || starting) return;
+    const speaker = follow === "speaker" && !changing;
+    if ((!picked && !speaker) || starting) return;
+    const target = picked ? { t: picked.t, box: picked.box.map((v) => clamp(v, 0, 1)) as [number, number, number, number] } : undefined;
+    // Another person for a piece already analysed: the keyframes again, here, one undo step ("by" and "unsure" dropped).
+    if (changing && target && track && clipNow()) {
+      const r = clipNow()!.reframe ?? reframed!;
+      store.apply(applyReframe(store.project, clipId, track, { smoothness: r.smoothness, framing: r.framing, target, ...(r.enter ? { enter: r.enter } : {}) }));
+      close();
+      return;
+    }
     starting = true;
     goBtn.disabled = true;
     try {
       await call("POST", `/api/reframe/${encodeURIComponent(clipId)}`, {
-        target: { t: picked.t, box: picked.box.map((v) => clamp(v, 0, 1)) },
+        ...(speaker ? { follow: "speaker", transition } : { target }),
         smoothness: Math.round(smoothness * 100) / 100,
         framing,
         ...(all ? { all: true } : {}),
@@ -532,6 +691,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
       starting = false;
       goBtn.disabled = !picked;
       if (e instanceof CallError && e.code === "model-missing") void showModel();
+      else if (e instanceof CallError && e.code === "face-model-missing") void showFace();
       else env.message((e as Error).message, "error");
     }
   }
@@ -541,6 +701,10 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   dlg.showModal();
   setFraming(framing);
   setScope(false);
+  if (!changing) {
+    setFollow("person");
+    setTransition("cut");
+  }
   drawTime();
   drawPeople();
   loadImage();

@@ -9,17 +9,23 @@
  * and reopening the dialog with the clip's settings; a second clip of the same
  * video reframed together with it ("All 2": one job, one undo step); and the
  * timeline's keyframe diamonds drawn with a level of detail (a reframed clip
- * has many keyframes).
+ * has many keyframes). Then the person of a reframed clip changed in the
+ * browser (no new analysis), "Who speaks" with the face model offered first
+ * (a FAKE download) and a FAKE mouth reader: the clip cut into pieces, each
+ * with its person's dot; an unclear piece's "?" opening the window.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
-import type { ReframeDetector } from "../src/core/reframe-analyze.js";
+import { reframeFolder, type ReframeDetector } from "../src/core/reframe-analyze.js";
 import { t } from "../src/i18n/index.js";
 import type { ModelSpec } from "../src/server/model-download.js";
+import type { FaceModelSpec } from "../src/server/face-model.js";
+import type { MouthReaderFactory } from "../src/core/reframe-face.js";
+import { folderName } from "../src/core/folder-names.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { freshDir } from "./helpers.js";
 
@@ -37,8 +43,10 @@ const personA = (time: number) => {
 const PERSON_B = [0.8, 0.4, 0.9, 0.8, 0.6];
 const detectedAt: number[] = [];
 let slow = false;
+let lastTime = 0;
 const fakeDetector: ReframeDetector = async (_rgb, _w, _h, time) => {
   detectedAt.push(time);
+  lastTime = time;
   if (slow) await new Promise((r) => setTimeout(r, 70));
   return [personA(time), PERSON_B];
 };
@@ -47,6 +55,23 @@ const fakeDetector: ReframeDetector = async (_rgb, _w, _h, time) => {
 const MODEL = Buffer.alloc(2_000_000, 7);
 const spec: ModelSpec = { name: "yolox_test", file: "yolox_test.onnx", url: "http://fake.invalid/yolox.onnx", sha256: createHash("sha256").update(MODEL).digest("hex"), size: MODEL.length };
 const ranges: (string | undefined)[] = [];
+// The face model: two files of the same fake bytes, from the same fake server.
+const sha = createHash("sha256").update(MODEL).digest("hex");
+const faceSpec: FaceModelSpec = {
+  name: "face_test",
+  base: "http://fake.invalid/",
+  files: [
+    { part: "detector", path: "face_detector.onnx", size: MODEL.length, sha256: sha },
+    { part: "landmarks", path: "face_landmarks_detector.onnx", size: MODEL.length, sha256: sha },
+  ],
+};
+/** Mouths: A (the surer box) speaks for the first 2 s of the source, then B. */
+const fakeMouth: MouthReaderFactory = () => ({
+  read: async (_rgb, _w, _h, boxes) => {
+    const swing = Math.round(lastTime * 12) % 2 ? 0.35 : 0.05;
+    return boxes.map((b) => ((b[4] > 0.75) === lastTime < 2 ? swing : 0.03));
+  },
+});
 const fakeFetch = async (_url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => {
   const range = init?.headers?.range ?? init?.headers?.Range;
   ranges.push(range);
@@ -82,15 +107,29 @@ beforeAll(async () => {
       assets: [
         { id: "v", type: "video", path: "media/walk.mp4" },
         { id: "img", type: "image", path: "media/still.png" },
+        // The same video again, for "Who speaks" (its own group of clips).
+        { id: "w", type: "video", path: "media/walk.mp4" },
       ],
-      tracks: [{ id: "v1" }, { id: "v2" }],
+      tracks: [{ id: "v1" }, { id: "v2" }, { id: "v3" }],
       clips: [
         { id: "c", asset: "v", track: "v1", start: 0, in: 0, out: 4 },
         { id: "pic", asset: "img", track: "v2", start: 0, duration: 2 },
         { id: "c2", asset: "v", track: "v2", start: 2, in: 1, out: 3 },
+        { id: "s", asset: "w", track: "v3", start: 0, in: 0, out: 4 },
       ],
       editor: { playhead: 1 },
     }),
+  );
+  // What is said in "w": one speaker before 2 s, the other after.
+  const words = [
+    ...["so", "what", "do", "you", "think"].map((text, i) => ({ text, start: 0.2 + i * 0.3, end: 0.4 + i * 0.3, speaker: "speaker_0" })),
+    ...["well", "I", "think", "it", "works"].map((text, i) => ({ text, start: 2.2 + i * 0.3, end: 2.4 + i * 0.3, speaker: "speaker_1" })),
+  ].map((w, id) => ({ id, type: "word", ...w }));
+  const trDir = path.join(dir, "proj", ".chris-cache", folderName("transcripts"));
+  await mkdir(trDir, { recursive: true });
+  await writeFile(
+    path.join(trDir, "w.json"),
+    JSON.stringify({ transcript: { assetId: "w", language: "en", duration: 4, words, model: "scribe_v1", engine: "elevenlabs", createdAt: new Date().toISOString() }, analysis: null }),
   );
   srv = await startServer({
     projectFile: file,
@@ -100,6 +139,8 @@ beforeAll(async () => {
     encoderProbe: async () => false,
     reframeModel: { dir: path.join(dir, "model"), spec, fetch: fakeFetch, override: () => null },
     reframeDetector: () => fakeDetector,
+    faceModel: { dir: path.join(dir, "face"), spec: faceSpec, fetch: fakeFetch, override: () => null },
+    reframeMouth: fakeMouth,
   });
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -113,6 +154,12 @@ afterAll(async () => {
   await browser?.close();
   await srv?.close();
 });
+
+/** The analyses are cached per file (every person in them): a test that needs a new analysis clears them first. */
+async function clearTracks(): Promise<void> {
+  const folder = reframeFolder(path.join(dir, "proj"));
+  for (const n of await readdir(folder).catch(() => [] as string[])) await rm(path.join(folder, n), { force: true });
+}
 
 const dlg = () => page.locator("dialog.reframe-dlg");
 async function menuOf(clipId: string): Promise<string[]> {
@@ -177,7 +224,10 @@ describe("auto reframe dialog", () => {
     expect(await dlg().locator(".rf-box.pulse").count()).toBe(2);
     expect(await dlg().locator(".rf-box .rf-tag").allTextContents()).toEqual(["1", "2"]);
     expect(await dlg().locator(".rf-win").isHidden()).toBe(true);
-    expect(await dlg().locator(".rf-chip").textContent()).toBe("—");
+    // One person (the default) and its hint; no change of person row.
+    expect(await dlg().locator(".rf-follow button.on").getAttribute("data-follow")).toBe("person");
+    expect(await dlg().locator(".rf-trans").isHidden()).toBe(true);
+    expect(await dlg().locator(".rf-hint").textContent()).toBe(t("reframe.hintPerson"));
     // Person 1 is A (the best score), drawn where the detector put it.
     expect(await pct('.rf-box[data-person="1"]', "left")).toBeCloseTo((0.35 - 0.06) * 100, 1);
   });
@@ -188,7 +238,6 @@ describe("auto reframe dialog", () => {
     expect(await box.getAttribute("class")).toContain("sel");
     expect(await box.locator(".rf-tag").textContent()).toBe(t("reframe.following"));
     expect(await dlg().locator(".rf-box.pulse").count()).toBe(0);
-    expect(await dlg().locator(".rf-chip").textContent()).toBe(t("reframe.person", { n: 1 }));
     expect(await dlg().locator(".rf-go").isEnabled()).toBe(true);
     expect(await dlg().locator(".rf-win").isVisible()).toBe(true);
     expect(await dlg().locator(".rf-mini-img").isVisible()).toBe(true);
@@ -243,24 +292,48 @@ describe("auto reframe dialog", () => {
     expect(await page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "c2")!.reframe)).toBeUndefined();
   });
 
-  it("reopened with the clip's settings: the target's frame, the person picked, the same smoothness and framing", async () => {
+  it("reopened on the reframed clip: the target's frame, the person picked, only the person to change", async () => {
     const before = detectedAt.length;
-    await page.evaluate(() => {
-      const c = window.chrisCut.store.project.clips.find((x) => x.id === "c")!;
-      window.chrisCut.reframe("c", c.reframe);
-    });
+    await page.evaluate(() => window.chrisCut.reframe("c"));
     await dlg().waitFor();
     await dlg().locator(".rf-box.sel").waitFor();
     expect(detectedAt.length).toBe(before + 1);
     expect(detectedAt.at(-1)).toBeCloseTo(2 + 1 / 30, 3);
     expect(await dlg().locator(".rf-box.sel").getAttribute("data-person")).toBe("1");
     expect(await dlg().locator(".rf-go").isEnabled()).toBe(true);
-    expect(await dlg().locator(".rf-val").textContent()).toBe("80%");
-    expect(await dlg().locator(".rf-framing button.on").getAttribute("data-framing")).toBe("wide");
+    expect(await dlg().locator(".rf-go").textContent()).toBe(t("reframe.followThis"));
+    expect(await dlg().locator(".rf-chip").textContent()).toBe(t("reframe.person", { n: 1 }));
+    for (const gone of [".rf-follow", ".rf-hint", ".rf-scope", ".rf-framing", ".rf-smooth"]) expect(await dlg().locator(gone).count()).toBe(0);
     // Escape closes it, nothing changes.
     await page.keyboard.press("Escape");
     await dlg().waitFor({ state: "detached" });
     expect(errors).toEqual([]);
+  });
+
+  it("another person for the reframed clip: 'current' on the one followed now, the keyframes at once, no new analysis", async () => {
+    const posts: string[] = [];
+    const onRequest = (r: { method(): string; url(): string }) => {
+      if (r.method() === "POST" && /\/api\/reframe\/c(\?|$)/.test(new URL(r.url()).pathname)) posts.push(r.url());
+    };
+    page.on("request", onRequest);
+    try {
+      const keysBefore = await page.evaluate(() => JSON.stringify(window.chrisCut.store.project.clips.find((x) => x.id === "c")!.keyframes?.x));
+      await page.evaluate(() => window.chrisCut.reframe("c"));
+      await dlg().locator(".rf-box.sel").waitFor();
+      await dlg().locator('.rf-box[data-person="2"]').click();
+      // The one followed now keeps a tag that says so.
+      await expect.poll(() => dlg().locator('.rf-box[data-person="1"] .rf-tag').textContent()).toBe(`1 · ${t("reframe.current")}`);
+      expect(await dlg().locator('.rf-box[data-person="2"] .rf-tag').textContent()).toBe(t("reframe.following"));
+      await dlg().locator(".rf-go").click();
+      await dlg().waitFor({ state: "detached" });
+      const c = await page.evaluate(() => window.chrisCut.store.project.clips.find((x) => x.id === "c")!);
+      expect(c.reframe!.target!.box[0]).toBeCloseTo(PERSON_B[0], 3);
+      expect(c.reframe).toMatchObject({ smoothness: 0.8, framing: "wide" });
+      expect(JSON.stringify(c.keyframes?.x)).not.toBe(keysBefore);
+      expect(posts).toEqual([]);
+    } finally {
+      page.off("request", onRequest);
+    }
   });
 
   it("the clips of the same video: 'All 2' reframes both from one job, in one undo step", async () => {
@@ -277,6 +350,8 @@ describe("auto reframe dialog", () => {
     expect(await scope.locator('[data-scope="all"]').getAttribute("aria-checked")).toBe("true");
     await dlg().locator('.rf-framing button[data-framing="tight"]').click();
     const before = await page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "c")!.reframe);
+    // A new analysis (one for both): nothing cached.
+    await clearTracks();
     slow = true;
     await dlg().locator(".rf-go").click();
     await dlg().waitFor({ state: "detached" });
@@ -298,6 +373,68 @@ describe("auto reframe dialog", () => {
     await page.keyboard.press("Control+z");
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((x) => x.id === "c2")!.reframe)).toBeUndefined();
     expect(await page.evaluate(() => window.chrisCut.store.project.clips.find((x) => x.id === "c")!.reframe)).toEqual(before);
+  });
+
+  it("Who speaks: the face model first, then the clip cut where the speaker changes, each piece with its person's dot", async () => {
+    await page.evaluate(() => window.chrisCut.reframe("s"));
+    await dlg().waitFor();
+    await dlg().locator('.rf-follow [data-follow="speaker"]').click();
+    expect(await dlg().locator(".rf-trans").isVisible()).toBe(true);
+    expect(await dlg().locator(".rf-trans button.on").getAttribute("data-trans")).toBe("cut");
+    expect(await dlg().locator(".rf-trans").getAttribute("data-tip")).toBe(t("reframe.transTip"));
+    expect(await dlg().locator(".rf-hint").textContent()).toBe(t("reframe.hintSpeaker"));
+    expect(await dlg().locator(".rf-ask").textContent()).toBe(t("reframe.askSpeaker"));
+    // No face model yet: the card offers it, and the button waits for it.
+    const get = dlg().locator('[data-act="face-model-download"]');
+    await get.waitFor();
+    expect(await dlg().locator(".rf-model-card p").textContent()).toBe(t("reframe.faceModelAsk"));
+    expect(await dlg().locator(".rf-go").isDisabled()).toBe(true);
+    await get.click();
+    await dlg().locator(".rf-model").waitFor({ state: "hidden", timeout: 30_000 });
+    await expect.poll(() => dlg().locator(".rf-go").isEnabled()).toBe(true);
+    // The people are shown, not chosen.
+    await dlg().locator(".rf-box").first().waitFor();
+    expect(await dlg().locator(".rf-box.dim").count()).toBe(await dlg().locator(".rf-box").count());
+    await dlg().locator('.rf-trans [data-trans="smooth"]').click();
+    await dlg().locator(".rf-go").click();
+    await dlg().waitFor({ state: "detached" });
+    await page.waitForFunction(() => window.chrisCut.store.project.clips.filter((c) => c.asset === "w").length >= 2, null, { timeout: 60_000 });
+    const pieces = await page.evaluate(() => window.chrisCut.store.project.clips.filter((c) => c.asset === "w").sort((a, b) => a.start - b.start));
+    expect(pieces).toHaveLength(2);
+    for (const p of pieces) expect(p.reframe).toMatchObject({ by: "speaker" });
+    // The first piece is selected when the job ends.
+    await expect.poll(() => page.evaluate(() => (window.chrisCut.state().selection as { id?: string } | null)?.id)).toBe(pieces[0].id);
+    // Two people: two colours.
+    const colours = await Promise.all(pieces.map((p) => page.locator(`[data-clip="${p.id}"] .tl-rf-who`).evaluate((e) => (e as HTMLElement).style.background)));
+    expect(colours[0]).not.toBe(colours[1]);
+    expect(await page.locator(`[data-clip="${pieces[0].id}"] .tl-rf-who`).getAttribute("data-tip")).toBe(t("reframe.whoTip", { n: 1 }));
+    expect(errors).toEqual([]);
+  });
+
+  it("an unclear piece shows '?', which opens the window; choosing someone clears it", async () => {
+    const id = await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      const p = structuredClone(s.project);
+      const c = p.clips.filter((x) => x.asset === "w").sort((a, b) => b.start - a.start)[0];
+      c.reframe = { ...c.reframe!, unsure: true };
+      s.apply(p);
+      return c.id;
+    });
+    const q = page.locator(`[data-clip="${id}"] .tl-rf-unsure`);
+    await q.waitFor();
+    expect(await q.textContent()).toBe("?");
+    expect(await q.getAttribute("data-tip")).toBe(t("reframe.unsureTip"));
+    expect(await page.locator(`[data-clip="${id}"] .tl-rf-who`).count()).toBe(0);
+    await q.click();
+    await dlg().waitFor();
+    await dlg().locator(".rf-box.sel").waitFor();
+    await dlg().locator(".rf-box:not(.sel)").first().click();
+    await dlg().locator(".rf-go").click();
+    await dlg().waitFor({ state: "detached" });
+    await expect.poll(() => page.evaluate((cid) => window.chrisCut.store.project.clips.find((x) => x.id === cid)!.reframe?.unsure, id)).toBeUndefined();
+    expect(await page.evaluate((cid) => window.chrisCut.store.project.clips.find((x) => x.id === cid)!.reframe?.by, id)).toBeUndefined();
+    await q.waitFor({ state: "detached" });
+    expect(errors).toEqual([]);
   });
 
   it("keyframe diamonds: zoomed out only some, never overlapping; all at the maximum zoom; a shown one drags its real keyframe", async () => {

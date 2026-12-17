@@ -15,13 +15,14 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
-import type { ReframeDetector } from "../src/core/reframe-analyze.js";
+import { reframeFolder, type ReframeDetector } from "../src/core/reframe-analyze.js";
 import { t, tn } from "../src/i18n/index.js";
 import type { ModelSpec } from "../src/server/model-download.js";
+import type { FaceModelSpec } from "../src/server/face-model.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import { startSetupServer } from "../src/server/setup-server.js";
@@ -76,6 +77,17 @@ function modelFetch(calls: (string | undefined)[]) {
   };
 }
 const ranges: (string | undefined)[] = [];
+// The face model: two files, both the same fake bytes.
+const sha = createHash("sha256").update(MODEL).digest("hex");
+const faceSpec: FaceModelSpec = {
+  name: "face_test",
+  base: "http://fake.invalid/",
+  files: [
+    { part: "detector", path: "face_detector.onnx", size: MODEL.length, sha256: sha },
+    { part: "landmarks", path: "face_landmarks_detector.onnx", size: MODEL.length, sha256: sha },
+  ],
+};
+const faceCalls: (string | undefined)[] = [];
 
 const TARGET = { t: 1, box: personA(1).slice(0, 4) };
 
@@ -102,6 +114,7 @@ beforeAll(async () => {
     renderHyperframes: false,
     encoderProbe: async () => false,
     reframeModel: { dir: path.join(dir, "model"), spec, fetch: modelFetch(ranges), override: () => null },
+    faceModel: { dir: path.join(dir, "face"), spec: faceSpec, fetch: modelFetch(faceCalls), override: () => null },
     reframeDetector: () => fakeDetector,
   });
   browser = await chromium.launch();
@@ -117,6 +130,22 @@ afterAll(async () => {
   await srv?.close();
 });
 
+/**
+ * The analyses are cached per file (every person in them): a test that needs a
+ * new analysis puts them aside first; the returned function brings them back.
+ */
+async function stashTracks(): Promise<() => Promise<void>> {
+  const folder = reframeFolder(path.join(dir, "proj"));
+  const aside = path.join(dir, `tracks-aside-${Date.now()}`);
+  await mkdir(aside, { recursive: true });
+  const names = await readdir(folder).catch(() => [] as string[]);
+  for (const n of names) await rename(path.join(folder, n), path.join(aside, n));
+  return async () => {
+    for (const n of names) await rename(path.join(aside, n), path.join(folder, n)).catch(() => undefined);
+    await rm(aside, { recursive: true, force: true });
+  };
+}
+
 const sec = () => page.locator(".insp .rf-sec");
 const clipC = () => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "c")!);
 const keyX = async () => JSON.stringify((await clipC()).keyframes?.x);
@@ -131,9 +160,10 @@ const undo = async () => {
 describe("Settings › Local models", () => {
   it("downloads the auto reframe model: progress, pause, resume, downloaded", async () => {
     await page.locator("#settings").click();
-    const panel = page.locator("dialog.settings .rfm-panel");
+    const card = page.locator("dialog.settings .rfm-panel");
+    const panel = card.locator('[data-model="reframe-model"]');
     await panel.locator(".wh-state[data-state=none]").waitFor();
-    expect(await panel.locator(".set-label").textContent()).toBe(t("reframe.localModels"));
+    expect(await card.locator(".set-label").textContent()).toBe(t("reframe.localModels"));
     expect(await panel.locator(".wh-none").textContent()).toBe(t("reframe.stateNone"));
     // In the Performance section.
     expect(await page.locator('dialog.settings .set-sec[data-sec="desempenho"] .rfm-panel').count()).toBe(1);
@@ -152,6 +182,17 @@ describe("Settings › Local models", () => {
     expect(ranges.at(-1)).toMatch(/^bytes=\d+-$/);
     expect(await panel.locator(".state-badge.ready").getAttribute("data-tip")).toBe(t("reframe.stateInstalled", { size: "2 MB" }));
     expect(await get.isHidden()).toBe(true);
+
+    // The face model "Who speaks" reads the mouths with: its own line, the same buttons.
+    const face = card.locator('[data-model="face-model"]');
+    expect(await face.locator(".set-row > span").first().textContent()).toBe(t("reframe.faceModelName") + " ");
+    await face.locator(".wh-state[data-state=none]").waitFor();
+    await face.locator('[data-act="face-model-download"]').click();
+    await face.locator(".wh-state[data-state=installed]").waitFor({ timeout: 30_000 });
+    expect(faceCalls.length).toBeGreaterThanOrEqual(2);
+    page.once("dialog", (d) => void d.accept());
+    await face.locator('[data-act="face-model-remove"]').click();
+    await face.locator(".wh-state[data-state=none]").waitFor();
     await page.locator("dialog.settings header .ib").click();
     await page.locator("dialog.settings").waitFor({ state: "detached" });
   });
@@ -252,24 +293,28 @@ describe("the inspector's auto reframe section", () => {
   });
 
   it("a failed analysis shows a warning with retry; stop cancels a running one", async () => {
+    let restore = await stashTracks();
     fail = true;
-    // Another target: not in the cache, so the (broken) detector runs.
+    // Nothing in the cache, so the (broken) detector runs.
     expect(await post({ target: { t: 2, box: personA(2).slice(0, 4) }, smoothness: 0.3, framing: "medium" })).toBe(202);
     await page.locator('.insp .rf-sec[data-reframe="error"]').waitFor({ timeout: 20_000 });
     expect(await sec().locator(".rf-state.error").getAttribute("data-tip")).toContain("detector broke");
     fail = false;
-    // Retry with the clip's own settings: it was reframed before (wide), so the cached track is reused.
+    await restore();
+    // Retry with the clip's own settings (wide): the cached track is back, so it is reused.
     await sec().locator('[data-act="reframe-retry"]').click();
     await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 20_000 });
     expect((await clipC()).reframe?.framing).toBe("wide");
 
-    // A new analysis (another target), stopped from the section.
+    // A new analysis (nothing cached), stopped from the section.
+    restore = await stashTracks();
     slow = true;
     expect(await post({ target: { t: 1, box: PERSON_B.slice(0, 4) }, smoothness: 0.5, framing: "tight" })).toBe(202);
     await page.locator('.insp .rf-sec[data-reframe="working"]').waitFor({ timeout: 10_000 });
     await sec().locator('[data-act="reframe-cancel"]').click();
-    await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 20_000 });
     slow = false;
+    await restore();
+    await page.locator('.insp .rf-sec[data-reframe="ready"]').waitFor({ timeout: 20_000 });
     expect((await clipC()).reframe?.framing).toBe("wide");
   });
 

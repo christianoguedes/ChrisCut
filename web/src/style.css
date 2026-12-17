@@ -1524,6 +1524,9 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 /* Speed badge on a clip (slow motion in blue, faster in amber). */
 .tl-speed { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 14px; background: #f2c14e33; color: #f6d27a; vertical-align: 1px; }
 .tl-speed.slow { background: #5aa8ff33; color: #9ccaff; }
+.tl-rf-who { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; vertical-align: 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
+.tl-rf-unsure { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-right: 5px; border-radius: 50%; background: #e0b060; color: #1b1b1b; font-size: 10px; font-weight: 800; line-height: 14px; vertical-align: -2px; cursor: pointer; pointer-events: auto; }
+.tl-rf-unsure.checking .ii { animation: spin 1s linear infinite; }
 /* ---------- Text mode: the editor of the text ---------- */
 .script { position: relative; display: flex; flex-direction: column; min-height: 0; height: 100%; outline: none; }
 .script-findbar { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
@@ -1750,6 +1753,16 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .rf-framing, .rf-scope { justify-self: start; }
 .rf-framing button, .rf-scope button { font-size: 12px; padding: 5px 9px; color: #c9ced5; }
 .rf-framing button.on, .rf-scope button.on { color: #fff; }
+.rf-framing, .rf-scope, .rf-follow, .rf-trans { justify-self: start; }
+.rf-follow button, .rf-trans button { font-size: 12px; padding: 5px 9px; color: #c9ced5; }
+.rf-follow button.on, .rf-trans button.on { color: #fff; }
+.rf-controls > [hidden] { display: none; }
+.rf-box.dim { cursor: default; border-color: rgba(255, 255, 255, .7); }
+.rf-box.dim:hover { border-color: rgba(255, 255, 255, .7); background: transparent; }
+.rf-box.dim .rf-tag { background: rgba(255, 255, 255, .78); }
+.rf-box.current:not(.sel) { border-style: dashed; }
+.rf-hint { align-self: stretch; display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--panel-2); color: #c9ced5; font-size: 12px; line-height: 1.5; }
+.rf-hint > .ii { flex: none; margin: 2px 0 0; color: var(--accent); }
 .tl-reframe-bar { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent); border-radius: 0 2px 2px 0; z-index: 3; pointer-events: none; transition: width .3s; }
 /* ---------- end of auto reframe dialog ---------- */
 
@@ -1763,6 +1776,7 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .rf-sec .f.prow .vals .ib.sm { margin-left: 0; }
 .rf-sec .f.prow .vals .ib.sm:first-of-type { margin-left: auto; }
 .rf-sec .rf-chip .rf-dot { width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--accent); flex: none; }
+.rf-sec .rf-chip .rf-who-dot { width: 8px; height: 8px; margin: 0 2px 0 5px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35); }
 .rf-sec .rf-chip .rf-face { width: 18px; height: 18px; border-radius: 50%; flex: none; background-color: var(--panel-3); background-repeat: no-repeat; box-shadow: 0 0 0 1px var(--accent); }
 .rf-sec .rf-chip.lost { border-color: #8a6a2a; background: rgba(224, 176, 96, .1); cursor: help; }
 .rf-sec .rf-chip.lost .ii { color: #e0b060; margin: 0; }

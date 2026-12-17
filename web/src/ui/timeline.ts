@@ -27,6 +27,8 @@ import {
 } from "../../../src/core/edit.js";
 import { openMenu } from "./menu.js";
 import { canReframeClip } from "./reframe-dialog.js";
+import { checkingClip } from "./reframe-check.js";
+import { PERSON_COLOURS, reframeWho } from "../../../src/core/reframe.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import { duckGainAt, ducking, duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
@@ -642,6 +644,7 @@ export class TimelineView {
   private trackLanes(p: Project): HTMLElement[] {
     const sel = this.store.selection;
     this.updateActiveTrack(p);
+    const who = reframeWho(p);
     const out: HTMLElement[] = [];
     for (let i = p.tracks.length - 1; i >= 0; i--) {
       const track = p.tracks[i];
@@ -710,6 +713,28 @@ export class TimelineView {
           label.prepend(inlineIcon("link", 11));
           b.classList.add("tl-linked");
           b.title += t("timeline.linkedNote");
+        }
+        if (c.reframe?.unsure) {
+          // "Who speaks" was not sure here: a "?" (a spinner while the assistant checks it); a click opens the window on it.
+          const q = div(`tl-rf-unsure${checkingClip(c.id) ? " checking" : ""}`);
+          q.dataset.tip = t("reframe.unsureTip");
+          q.setAttribute("role", "button");
+          if (checkingClip(c.id)) q.append(inlineIcon("refresh", 10));
+          else q.textContent = "?";
+          q.addEventListener("pointerdown", (e) => e.stopPropagation());
+          q.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.env.reframe?.(c.id);
+          });
+          label.prepend(q);
+        } else if (who.has(c.id)) {
+          // The person this clip follows: the same colour on every piece of theirs.
+          const n = who.get(c.id)!;
+          const dot = div("tl-rf-who");
+          dot.style.background = PERSON_COLOURS[n % PERSON_COLOURS.length];
+          dot.dataset.who = String(n + 1);
+          dot.dataset.tip = t("reframe.whoTip", { n: n + 1 });
+          label.prepend(dot);
         }
         b.append(div("tl-edge l"), label, div("tl-edge r"));
         if (sound && len * this.pps > 46) {

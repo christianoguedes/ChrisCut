@@ -16,6 +16,7 @@ import { Inspector } from "./ui/inspector.js";
 import { Library } from "./ui/library.js";
 import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { AutoEditCard } from "./ui/auto-edit.js";
+import { ReframeCheck } from "./ui/reframe-check.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
 import { TextMode, type PreviewMap } from "./ui/text-mode.js";
@@ -258,7 +259,22 @@ const autoEdit = new AutoEditCard(chat.slot, {
   markdown,
   message: showMessage,
 });
-chat.onBusy = (busy) => autoEdit.setBusy(busy);
+// "Who speaks": the pieces not sure go to the assistant (or a toast says how many are left).
+const reframeCheck = new ReframeCheck({
+  store,
+  chat,
+  openChat: () => {
+    if (textMode.isOpen) textMode.close();
+    focusChat();
+    chat.showConversation();
+  },
+  message: showMessage,
+  redraw: () => timeline.render(),
+});
+chat.onBusy = (busy) => {
+  autoEdit.setBusy(busy);
+  reframeCheck.onBusy(busy);
+};
 // One thing at a time in the conversation's place: the auto edit card or the animation guide.
 chat.onGuideOpen = () => autoEdit.dismiss();
 chat.onState = () => autoEdit.conversationChanged();
@@ -1054,6 +1070,7 @@ connectEvents(
     if (ev.type === "project" && ev.reason !== "hello" && store.project) store.receive(ev.snapshot);
     else if (ev.type === "job") {
       showJob(ev.job);
+      reframeCheck.onJob(ev.job);
       text.onJob(ev.job);
       exportDialog.onJob(ev.job);
       renderDialog.onJob(ev.job);

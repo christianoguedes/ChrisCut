@@ -30,8 +30,9 @@ import { parseSrt, toSrt } from "../../../src/core/srt.js";
 import { coerceValue, type VariableDecl, type VariableValue } from "../../../src/core/hf-variables.js";
 import { CHROMA_PRESETS, CROP_PROPS, clipSpeed, frameSize, isAnimationAsset, MAX_SPEED, MIN_SPEED, speedApplies, resolveKeyColor, type Aspect, type KeyProp as Animatable, type Clip, type Ease, type Project } from "../../../src/schema/project.js";
 import { canHaveBackdrop } from "../../../src/core/layout.js";
-import { applyReframe, reframeSettings, type ReframeFraming, type ReframeSettings, type ReframeTrack } from "../../../src/core/reframe.js";
+import { applyReframe, PERSON_COLOURS, reframeSettings, reframeWho, reviewTrack, type ReframeFraming, type ReframeSettings, type ReframeTarget, type ReframeTrack } from "../../../src/core/reframe.js";
 import { canReframeClip, openReframeDialog } from "./reframe-dialog.js";
+import { fetchReframeTrack, loadedTracks, loadReframeTrack } from "./reframe-tracks.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
@@ -207,32 +208,15 @@ export function section(title: string | [string, string], ...children: (HTMLElem
 
 
 /** Analyses (`/reframe/<name>.json`) fetched by the auto reframe section; a name never changes content. */
-const loadedTracks = new Map<string, ReframeTrack>();
-const pendingTracks = new Map<string, Promise<ReframeTrack>>();
-
-function fetchReframeTrack(url: string): Promise<ReframeTrack> {
-  let p = pendingTracks.get(url);
-  if (!p) {
-    p = fetch(url).then(async (r) => {
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const track = (await r.json()) as ReframeTrack;
-      loadedTracks.set(url, track);
-      return track;
-    });
-    pendingTracks.set(url, p);
-    p.catch(() => pendingTracks.delete(url));
-  }
-  return p;
-}
-
-/** The track if already here; else starts fetching it and calls `loaded` when it arrives. */
-function loadReframeTrack(url: string, loaded: () => void): ReframeTrack | undefined {
-  const tr = loadedTracks.get(url);
-  if (tr) return tr;
-  const first = !pendingTracks.has(url);
-  const p = fetchReframeTrack(url);
-  if (first) p.then(loaded, () => undefined);
-  return undefined;
+/** The chosen person is found in the cached track (worked out once per track and target). */
+const foundCache = new WeakMap<ReframeTrack, Map<string, boolean>>();
+function targetFoundIn(track: ReframeTrack, target: ReframeTarget): boolean {
+  let m = foundCache.get(track);
+  if (!m) foundCache.set(track, (m = new Map()));
+  const key = JSON.stringify(target);
+  let v = m.get(key);
+  if (v === undefined) m.set(key, (v = reviewTrack(track, track.range, target).targetFound !== false));
+  return v;
 }
 
 async function reframeCall(method: string, url: string, body?: unknown): Promise<unknown> {
@@ -983,9 +967,11 @@ export class Inspector {
       const times = new Set([...(c.keyframes?.x ?? []), ...(c.keyframes?.y ?? [])].map((k) => k.t));
       badge = stateBadge("rf-state", "ready", tn("reframe.ready", times.size), String(times.size));
     } else badge = stateBadge("rf-state", "error", t("reframe.stale"));
+    // "Who speaks" was not sure who speaks in this piece: that is what the title says.
+    if (c.reframe?.unsure && st !== "working" && st !== "error") badge = stateBadge("rf-state", "error", t("reframe.unsureTip"));
 
     // Who is followed: the chosen person's head, cut from the frame they were picked on.
-    const lost = st === "ready" && track?.targetFound === false;
+    const lost = st === "ready" && !!track && !!c.reframe?.target && !targetFoundIn(track, c.reframe.target);
     const target = c.reframe ? s.target : undefined;
     const chip = h("span", { class: `rf-chip${lost ? " lost" : ""}`, "data-act": "reframe-who" });
     const media = this.store.media[c.asset];
@@ -1001,7 +987,15 @@ export class Inspector {
       face.style.backgroundPosition = `${-x1 * W * k}px ${-y1 * H * k}px`;
       chip.append(face);
     } else chip.append(h("i", { class: "rf-dot" }));
-    const who = !c.reframe && st !== "working" ? null : c.reframe && !s.target ? t("reframe.auto") : t("reframe.chosen");
+    // The person's number and colour, the same as the dot on the timeline.
+    const n = c.reframe?.target ? reframeWho(this.store.project).get(id) : undefined;
+    if (n !== undefined) {
+      const dot = h("i", { class: "rf-who-dot" });
+      dot.style.background = PERSON_COLOURS[n % PERSON_COLOURS.length];
+      chip.prepend(dot);
+      chip.dataset.tip = [t("reframe.whoTip", { n: n + 1 }), c.reframe?.by === "speaker" ? t("reframe.bySpeakerTip") : ""].filter(Boolean).join(" · ");
+    }
+    const who = !c.reframe && st !== "working" ? null : c.reframe && !s.target ? t("reframe.auto") : n !== undefined ? t("reframe.who", { n: n + 1 }) : t("reframe.chosen");
     chip.append(h("span", {}, who ?? "—"));
     if (lost) {
       chip.dataset.tip = t("reframe.targetLost");

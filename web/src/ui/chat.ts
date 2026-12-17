@@ -797,6 +797,11 @@ export class ChatPanel {
     return !!this.state?.busy;
   }
 
+  /** A message can go now: the conversation is loaded, no turn runs and the assistant is not waiting for a sign-in. */
+  get ready(): boolean {
+    return !!this.state && !this.state.busy && this.loginNote.hidden;
+  }
+
   /**
    * Sends a message written elsewhere (the auto edit card: its request with the options, a refinement;
    * the "Who speaks" check of the pieces not sure); false when it could not be sent.
