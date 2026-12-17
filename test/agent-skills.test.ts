@@ -115,6 +115,13 @@ describe("Agent Skills", () => {
     expect(await readFile(path.join(BUILTIN_SKILLS, "chriscut-subtitles", "SKILL.md"), "utf8")).toContain("chriscut-auto-edit");
   });
 
+  it("the animation skills make simple pieces editable without asking and bind the texts to variables", async () => {
+    for (const name of ["chriscut-hyperframes", "chriscut-remotion"]) {
+      const text = await readFile(path.join(BUILTIN_SKILLS, name, "SKILL.md"), "utf8");
+      for (const s of ["Simple animations are always editable in the editor. Do not ask.", "dialog box", "banner", "for the text on screen whenever it is possible"]) expect(text, `${name}: ${s}`).toContain(s);
+    }
+  });
+
   it("the base skill and the framing, audio and footage skills ship with the app, always visible, and name real tools", async () => {
     const read = (name: string, file = "SKILL.md") => readFile(path.join(BUILTIN_SKILLS, name, file), "utf8");
     for (const name of ["chriscut", "chriscut-framing", "chriscut-audio", "chriscut-footage"]) {

@@ -42,8 +42,8 @@ A skill that is "already in the message" comes inside a `<skill name="…">` blo
 | Music under speech | `search_music` + `use_music`, always with `audio.duck` | free catalog; CC BY needs the credit line |
 | No speech, only pictures | music first, then cut the shots on its beats (`find_beats`) | `chriscut-audio` |
 | A voice that does not exist in the footage | narration: `estimate_narration`, then `generate_narration` | spends credits: the person agrees to the text first |
-| Names on screen | a lower third animation, one animation reused with each clip's `variables` | names come from the memories or the person, never guessed from the picture |
-| A title, a number that matters, an end card | a motion graphic of the animation engine | slow to render: use where it helps the story |
+| Names on screen | a lower third animation, one animation reused with each clip's `variables` (every text of an animation is a variable when it can be) | names come from the memories or the person, never guessed from the picture |
+| A title, a number that matters, an end card, a banner with text, a dialog box or speech bubble | a motion graphic of the animation engine, made **editable in the editor** without asking (simple pieces always are) | slow to render: use where it helps the story |
 | The person's own logo, sting or transition | `list_recursos` + `use_recurso` | their resources folder is shared between projects: look there before drawing a new one |
 | Slow motion, a time-lapse | `clips[].speed` (0.1 to 10) | the sound keeps its pitch; mute it under 0.5 and over 2 |
 | Check anything visual | `screenshot` (time, frame, `phrase`, or the playhead) | before you say it is done |

@@ -201,6 +201,20 @@ Do **not** touch the project file manual at the end of the prompt.
 
 Acceptance: `systemPrompt` output is shorter than before by at least 3,000 characters with the base skill included (write that as a test in `test/chat.test.ts`: build the prompt through `test/tool-caller.ts` `prompt()` and compare its length against a constant you measure before the change and note in a comment).
 
+### 1.2b Animations: simple pieces editable, texts as variables (the user's rule)
+
+The user found the assistant writing animation texts as fixed HTML and asking "editable or adjusted by the AI?" for trivial pieces. Two rules, already written in `chriscut-hyperframes` and `chriscut-remotion` ("First: how it will be adjusted", "Texts are variables" / "Per-clip texts (variables)") and in the base skill's feature table, and guarded by `test/agent-skills.test.ts` ("the animation skills make simple pieces editable…"):
+
+1. **Text on screen is a variable whenever it can be**, not only when a second use is expected. Literal only when it cannot be bound (text drawn by code, part of the artwork).
+2. **Simple animations (a banner or strip with text, lower third, title, label, dialog box / speech bubble, quote card, callout, simple end card) are always made editable in the editor, without the question.** The question stays only for complex one-off effects.
+
+The fixed prompt in `src/server/chat.ts` still says the old thing and outweighs a skill, so change it in this phase (keep the engine-neutral wording):
+
+- The bullet that starts "Before making a new animation, ask whether the user wants it editable in the editor…" becomes: "A simple animation (a banner or strip with text, a lower third, a title, a label, a dialog box or speech bubble, a callout, a simple end card) is always made editable in the editor, every piece a layer: do not ask. For a complex one-off effect (particles, generative motion, data-driven charts), ask whether the user wants it editable in the editor (slower to make, heavier) or adjusted by the AI (lighter and quicker, but each change is a request to you), unless they already said or a memory says; the ChrisCut skill of the engine explains both."
+- The bullet that starts "Texts editable per clip (variables): when a text of the animation should change from one use to another…" starts instead: "Texts of an animation are variables whenever possible (every text a person reads: name, role, title, banner line, what a dialog box says, number), so the person changes a word in the inspector without code: declare the variable on the root element and bind the text to it: …" (the rest of the bullet stays).
+- `src/core/anim-guide.ts`: read the `<animation-guide>` block's text; where it tells the model how to write text on screen, add "bind every text to a variable". Do not change the catalog or its labels.
+- If `test/chat.test.ts` or `test/anim-guide.test.ts` compare those sentences, update them.
+
 ### 1.3 Inject the specialist skill by flow
 
 New function in `src/server/chat.ts`:

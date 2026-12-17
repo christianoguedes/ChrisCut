@@ -7,14 +7,16 @@ description: How Remotion works inside the ChrisCut video editor. Read this firs
 
 ChrisCut is a video editor. A Remotion animation is a clip on its timeline (an overlay with transparency, like a lower third, a title or a chart), not a standalone Remotion project. The official Remotion skills (`remotion-best-practices` and the ones it links to) are the reference for writing good Remotion markup; this skill says what is different here.
 
-## First: ask how it will be adjusted
+## First: how it will be adjusted
 
-Before writing a **new** animation, unless the user already said it (in this conversation or in the memories), ask one short question and wait for the answer; recommend one of the two for the job at hand:
+**Simple animations are always editable in the editor. Do not ask.** A banner or strip with text, a lower third, a title, a label or tag, a dialog box, speech bubble or balloon, a quote card, a callout with an arrow, a simple end card, a logo with a line of text: write each of these the editable way ("Write it so the user can edit it without code"), with its texts as variables ("Per-clip texts (variables)" under "The composition"). The person will want to nudge a position, a time or a word by hand, and that must not cost a new request.
+
+For anything else that is **new**, unless the user already said it (in this conversation or in the memories), ask one short question and wait for the answer; recommend one of the two for the job at hand:
 
 - **Editable in the editor**: every visible piece (text, shape, image, logo) is its own element, a layer of its own in the sequence editor, with its timing and motion written the way the editor can edit (see "Write it so the user can edit it without code": each piece in its own `<Sequence>` with literal `from`, `durationInFrames` and `style` values, or one `interpolate()` with literal arrays). The user moves, times, crops, hides and animates each piece by hand, without asking again. More code and more layers: it takes longer to make and is a little heavier to play.
 - **Adjusted by the AI**: a compact animation, few layers, effects computed in code (loops, functions, generated elements). Lighter and quicker to make, but changes other than texts and variables go through a new request to the AI.
 
-A lower third, title or card the user will reuse and tweak fits the first; a one-off complex effect (particles, generative motion, data-driven charts) fits the second. Do not ask for a small change to an existing animation: keep the way it is written. When the user picks one, save it as a project memory so later animations follow it without asking.
+A piece the user will reuse and tweak fits the first; a one-off complex effect (particles, generative motion, data-driven charts) fits the second, and only that kind is worth asking about. Even then, the texts on screen stay variables. Do not ask for a small change to an existing animation: keep the way it is written. When the user picks one, save it as a project memory so later animations follow it without asking; a memory that says "adjusted by the AI" does not turn a simple banner or dialog box into a compact one unless it names that kind of piece.
 
 ## Workflow
 
@@ -52,7 +54,7 @@ A lower third, title or card the user will reuse and tweak fits the first; a one
 
 - **Size**: the same as the video (read it with `get_project`; a vertical video is usually 1080×1920). **fps**: 30 unless the project uses another rate. **Duration**: `durationInFrames` for the time it is on screen at normal speed; the user can trim the clip or change its speed in the editor, which retimes the whole animation.
 - **Transparent background**: do not paint the root (`AbsoluteFill` without `backgroundColor`) unless the animation is meant to cover the video.
-- **Per-clip texts (variables)**: the first-level props of the composition are fields in the editor's inspector, and each clip of the same animation can have its own values (`clips[].variables` in the project, passed as `inputProps`). Declare a zod `schema` on `<Composition>` for labels, limits, enums and colors (`zColor()` from `@remotion/zod-types`); without it, the types of `defaultProps` are used. Use them for names, roles, titles, numbers, colors.
+- **Per-clip texts (variables)**: the first-level props of the composition are fields in the editor's inspector, and each clip of the same animation can have its own values (`clips[].variables` in the project, passed as `inputProps`). Declare a zod `schema` on `<Composition>` for labels, limits, enums and colors (`zColor()` from `@remotion/zod-types`); without it, the types of `defaultProps` are used. **Use them for the text on screen whenever it is possible, not only when you expect a second use**: every text a person reads (a name, a role, a title, a line of a banner, what a dialog box says, a number, a call to action) is a prop with the real text as its default, one prop per piece of text, with a label in the user's language. Then the person fixes a word in the inspector (Texts / Variables) without opening the code or asking you. Leave literal only what cannot be a prop (text built letter by letter in code, text that is part of the artwork), and say so in your answer. Colors the person may want to change are props too.
 
 ## Write it so the user can edit it without code
 
@@ -65,7 +67,7 @@ The editor reads the code and shows each `<Sequence>` and `<Interactive.*>` elem
   - Input ranges: numbers, `fps` multiples (`0.5 * fps`), or `durationInFrames - 15`; outputs: numbers, or `"Npx Npx"` / `"Ndeg"` strings. The options (easing, extrapolate) are kept as written.
   - `frame` is `useCurrentFrame()` of the component that writes the element; the style counts in the parent's frames.
 - **Crop** on the same `style`: CSS variables in percent of the element's box, `"--crop-left"`, `"--crop-top"`, `"--crop-right"`, `"--crop-bottom"` (0–100), and `"--crop-feather"` (px), each a number or one `interpolate()` (`"--crop-left": interpolate(frame, [0, 20], [100, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })` reveals from the left), read by `maskImage` (two linear gradients) with `maskComposite: "intersect"` and `maskRepeat: "no-repeat"`. The inspector's Crop section (and its crop mode on the preview) writes exactly that, with one stopwatch for the whole crop (each keyframe sets every crop key at the same frames); use it instead of `clipPath` for crops and reveals the user may adjust. On a plain `<Sequence>` the box is the whole frame; on `<Interactive.Div>` it is the element.
-- **Texts**: a literal text inside an element, or `{propName}` of a composition prop (then it is a variable).
+- **Texts**: `{propName}` of a composition prop (a variable: the default, see "Per-clip texts (variables)"), or a literal text inside an element.
 - **spring()**: `spring({ frame, fps, delay: 10, durationInFrames: 20, from: 0, to: 1 })` with literal numbers.
 - **Audio**: `volume` as above.
 - **Structure**: the user can delete and duplicate an element (its whole JSX, children included), hide a `<Sequence>` (`display: "none"` in its `style`), mute an `<Audio>`/`<Video>`/`<OffthreadVideo>` (the `muted` attribute) and change the order of sibling `<Sequence>`s (later siblings paint on top). Keep each `<Sequence>` written in the JSX (not produced by `.map()`) when the user may want to do this, and leave those `display: "none"` and `muted` as they are: they are the user's choices.
