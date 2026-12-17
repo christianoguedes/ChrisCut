@@ -88,8 +88,17 @@ describe("the animation guide in the chat", () => {
     await idle();
     expect((await chatState()).items.length).toBeGreaterThan(0);
 
-    await page.click("#newAnimation");
+    // "Create animation" lives on the timeline's toolbar, next to auto edit (no longer in the top bar).
+    expect(await page.locator("#newAnimation").count()).toBe(0);
+    const create = page.locator('#timeline [data-act="new-animation"]');
+    expect((await create.textContent())!.trim()).toBe(t("animGuide.create"));
+    expect(await create.evaluate((e) => e.previousElementSibling?.getAttribute("data-act"))).toBe("auto-edit");
+    await create.click();
     await expect.poll(() => guide().isVisible()).toBe(true);
+    // A card like auto edit's: its title and what an animation is.
+    expect(await guide().locator(".guide-title").textContent()).toBe(t("animGuide.create"));
+    expect(await guide().locator(".guide-explain").textContent()).toBe(t("animGuide.explain"));
+    expect(await guide().evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe("solid");
     await expect.poll(async () => (await chatState()).items.length).toBe(0);
     expect(await page.locator(".chat-list").isVisible()).toBe(false);
     const sessions = (await (await fetch(srv.url + "/api/chat/sessions")).json()) as { sessions: ChatSessionInfo[] } | ChatSessionInfo[];
@@ -185,7 +194,7 @@ describe("the animation guide in the chat", () => {
 
   it("without an ElevenLabs key the narration is not marked: the person is sent to Settings", async () => {
     await settings.removeElevenLabsKey(keyId);
-    await page.click("#newAnimation");
+    await page.click('[data-act="new-animation"]');
     await expect.poll(() => guide().isVisible()).toBe(true);
     await openSec("sound");
     await opt("sound", "narration").click();

@@ -2,9 +2,14 @@ import type { Msgs } from "./types.js";
 
 /** The animation guide of the assistant panel (see src/core/anim-guide.ts: every section, group and option there has its label here). */
 export default {
-  "animGuide.button": { en: "Animation", pt: "Animação", es: "Animación", zh: "动画" },
   "animGuide.openTip": { en: "New animation: a new conversation with options to mark (the current one stays in the history)", pt: "Nova animação: uma conversa nova com opções para marcar (a atual fica no histórico)", es: "Nueva animación: una conversación nueva con opciones para marcar (la actual queda en el historial)", zh: "新动画：带可选项的新对话（当前对话保留在历史记录中）" },
-  "animGuide.title": { en: "New animation", pt: "Nova animação", es: "Nueva animación", zh: "新动画" },
+  "animGuide.create": { en: "Create animation", pt: "Criar animação", es: "Crear animación", zh: "创建动画" },
+  "animGuide.explain": {
+    en: "An animation is a clip the assistant makes with code: titles, lower thirds, charts, motion graphics or 3D scenes. It goes on the timeline like a video and can be changed later. Describe it below or mark some options; nothing is required.",
+    pt: "Uma animação é um clipe que o assistente cria com código: títulos, tarjas, gráficos, motion graphics ou cenas 3D. Ela entra na linha do tempo como um vídeo e pode ser alterada depois. Descreva abaixo ou marque algumas opções; nada é obrigatório.",
+    es: "Una animación es un clip que el asistente crea con código: títulos, rótulos, gráficos, motion graphics o escenas 3D. Entra en la línea de tiempo como un video y se puede cambiar después. Descríbela abajo o marca algunas opciones; nada es obligatorio.",
+    zh: "动画是助手用代码制作的片段：标题、字幕条、图表、动态图形或 3D 场景。它像视频一样放到时间线上，之后还可以修改。在下方描述，或勾选一些选项；都不是必需的。",
+  },
   "animGuide.chip": { en: "new animation", pt: "nova animação", es: "nueva animación", zh: "新动画" },
   "animGuide.chipTip": { en: "What you mark goes with your message as hints. Nothing is required: the assistant decides the rest", pt: "O que você marcar vai junto com a mensagem, como dica. Nada é obrigatório: o assistente decide o resto", es: "Lo que marques va con tu mensaje, como pista. Nada es obligatorio: el asistente decide el resto", zh: "勾选的内容会作为提示随消息发送。都不是必填：其余由助手决定" },
   "animGuide.options": { en: "Animation options", pt: "Opções de animação", es: "Opciones de animación", zh: "动画选项" },

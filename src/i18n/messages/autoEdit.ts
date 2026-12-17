@@ -125,6 +125,8 @@ export default {
   "autoEdit.undo": { en: "Undo auto edit", pt: "Desfazer auto edição", es: "Deshacer autoedición", zh: "撤销自动剪辑" },
   "autoEdit.undoTip": { en: "The project goes back to how it was before the auto edit\n(Ctrl+Z still undoes it step by step)", pt: "O projeto volta a como estava antes da auto edição\n(Ctrl+Z continua desfazendo passo a passo)", es: "El proyecto vuelve a como estaba antes de la autoedición\n(Ctrl+Z sigue deshaciendo paso a paso)", zh: "项目恢复到自动剪辑之前的状态\n（Ctrl+Z 仍可逐步撤销）" },
   "autoEdit.undoConfirm": { en: "Undo the whole auto edit? The project goes back to how it was before it started.", pt: "Desfazer toda a auto edição? O projeto volta a como estava antes de ela começar.", es: "¿Deshacer toda la autoedición? El proyecto vuelve a como estaba antes de que empezara.", zh: "撤销整个自动剪辑？项目将恢复到开始之前的状态。" },
+  "autoEdit.details": { en: "Show details", pt: "Mostrar detalhes", es: "Mostrar detalles", zh: "显示详情" },
+  "autoEdit.detailsHide": { en: "Hide details", pt: "Ocultar detalhes", es: "Ocultar detalles", zh: "隐藏详情" },
   "autoEdit.hide": { en: "Hide", pt: "Ocultar", es: "Ocultar", zh: "隐藏" },
   "autoEdit.error": { en: "Auto edit: {message}", pt: "Auto edição: {message}", es: "Autoedición: {message}", zh: "自动剪辑：{message}" },
   // ----- refinements (the chip, and the message it sends)

@@ -1,5 +1,5 @@
 /**
- * The animation guide of the assistant panel (top bar › Animation): sections of
+ * The animation guide of the assistant panel ("Create animation" on the timeline): sections of
  * options the person may mark before asking for an animation. Nothing is
  * required and nothing is a form: the marked options travel with the message
  * (`ChatContext.guide`) and reach the model as an `<animation-guide>` block of

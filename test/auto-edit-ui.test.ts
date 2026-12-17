@@ -60,6 +60,18 @@ const button = () => page.locator('.tl-toolbar [data-act="auto-edit"]');
 const card = () => page.locator(".chat .ae-card");
 /** The card's run face (steps, report, undo). */
 const ran = () => card().locator(".ae-run");
+/** A finished run is one line: its arrow opens the details. */
+async function expand(): Promise<void> {
+  await ran().locator('[data-act="expand"]').waitFor();
+  if (await card().evaluate((e) => e.classList.contains("compact"))) await ran().locator('[data-act="expand"]').click();
+  await expect.poll(() => card().evaluate((e) => e.classList.contains("compact"))).toBe(false);
+}
+/** Opens a past conversation of the history: the first one that is not the open one. */
+async function openPast(): Promise<void> {
+  await page.locator(".chat-history-btn").click();
+  await page.locator(".chat-session:not(.current)").first().click();
+  await expect.poll(() => page.locator(".chat-history").isVisible()).toBe(false);
+}
 const chip = (id: string) => card().locator(`.ae-chips [data-chip="${id}"]`);
 const pressed = async (id: string) => (await chip(id).getAttribute("aria-pressed")) === "true";
 const seconds = () => card().locator(".ae-seconds input");
@@ -117,10 +129,10 @@ describe("auto edit in the editor", () => {
     expect((await b.textContent())!.trim()).toBe(t("autoEdit.title"));
     expect(await b.getAttribute("data-tip")).toBe(t("autoEdit.buttonTip"));
     expect(await b.getAttribute("data-icon")).toBe("wand");
-    // Green, unlike every other button of the toolbar.
+    // Green, like "Create animation" beside it (each opens a job of its own in the assistant), unlike every other button of the toolbar.
     const colors = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".tl-toolbar .ib")].map((el) => [el.dataset.act ?? "", getComputedStyle(el).color] as const));
     expect(colors.find(([act]) => act === "auto-edit")![1]).toBe("rgb(143, 227, 184)");
-    expect(colors.filter(([, c]) => c === "rgb(143, 227, 184)")).toHaveLength(1);
+    expect(colors.filter(([, c]) => c === "rgb(143, 227, 184)").map(([act]) => act)).toEqual(["auto-edit", "new-animation"]);
     expect(await card().isVisible()).toBe(false);
     // Closed, the card adds no second message box to the panel.
     expect(await page.locator(".chat textarea").count()).toBe(1);
@@ -170,8 +182,8 @@ describe("auto edit in the editor", () => {
     const setup = page.locator('.ae-card[data-mode="setup"]');
     const guide = page.locator(".chat-guide");
     await setup.waitFor();
-    // The top bar's Animation: the guide opens, the card's setup face leaves.
-    await page.click("#newAnimation");
+    // "Create animation": the guide opens, the card's setup face leaves.
+    await page.click('[data-act="new-animation"]');
     await guide.waitFor();
     await expect.poll(() => setup.count()).toBe(0);
     expect(await page.locator(".chat .chat-composer").isVisible()).toBe(true);
@@ -327,6 +339,11 @@ describe("auto edit in the editor", () => {
     await page.locator('.ae-card[data-state="done"]').waitFor({ timeout: 60_000 });
     await idle();
     expect(await ran().locator(".ae-title").textContent()).toBe(t("autoEdit.done"));
+    // Finished: one compact line with the undo and the arrow; the details open on demand.
+    expect(await card().evaluate((e) => e.classList.contains("compact"))).toBe(true);
+    expect(await ran().locator(".ae-step").count()).toBe(0);
+    expect(await ran().locator('[data-act="undo"]').getAttribute("data-tip")).toBe(t("autoEdit.undo"));
+    await expand();
     expect(await steps.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.state))).toEqual(["done", "done"]);
     const report = ran().locator(".ae-report");
     expect(await report.locator("b").textContent()).toBe("30 s");
@@ -337,18 +354,23 @@ describe("auto edit in the editor", () => {
     await expect.poll(() => page.locator('#timeline [data-clip="logo1"]').count()).toBe(0);
     // The conversation went on below the card, as always.
     expect(await page.locator(".chat .msg.assistant").last().textContent()).toContain("Pronto.");
-    // The transcripts made on the way count on the next visit to the card.
+    // The transcripts made on the way count on the next visit to the card, in a new conversation.
     await button().click();
+    await expect.poll(() => page.locator(".chat .msg.user").count()).toBe(0);
     await page.locator('.ae-card[data-mode="setup"]').waitFor();
     const tr = card().locator(".ae-mark.transcribed");
     await expect.poll(() => tr.textContent()).toBe(t("autoEdit.transcribed", { ready: 2, total: 2 }));
     expect(await tr.evaluate((el) => el.classList.contains("ready"))).toBe(true);
     await card().locator('[data-act="close"]').click();
+    // The run belongs to its own conversation: not over the new one; back in it from the history.
+    await expect.poll(() => card().isVisible()).toBe(false);
+    await openPast();
     await page.locator('.ae-card[data-mode="run"][data-state="done"]').waitFor();
   });
 
   it("a refinement chip sends a follow-up message: the same auto edit, the same checkpoint", async () => {
     const id = (await run())!.id;
+    await expand();
     const refine = ran().locator("[data-refine]");
     // At most six: "Shorter" and "More creative" first, the last fixed ones give way.
     expect(await refine.allTextContents()).toEqual(["shorter", "creative", "simpler", "dynamic", "calmer", "music"].map((k) => t(`autoEdit.refine.${k}` as "autoEdit.refine.shorter")));
@@ -363,22 +385,25 @@ describe("auto edit in the editor", () => {
     expect(agent.calls.at(-1)!.prompt.endsWith(t("autoEdit.refineMsg.shorter"))).toBe(true);
     expect((await run())!.id).toBe(id);
     await expect.poll(() => ran().locator('[data-refine="shorter"]').isEnabled()).toBe(true);
-    // The follow-ups belong to the conversation that made the edit: in a new one they leave, the undo stays.
+    // The card belongs to the conversation that made the edit: a new one is free of it; back there, it returns.
     await page.locator(`.chat [data-tip="${t("chat.newChat")}"]`).click();
-    await expect.poll(() => ran().locator("[data-refine]").count()).toBe(0);
-    expect(await ran().locator('[data-act="undo"]').isVisible()).toBe(true);
-    expect(await ran().locator(".ae-report").textContent()).toContain("abre com o b-roll");
+    await expect.poll(() => card().isVisible()).toBe(false);
+    await openPast();
+    await page.locator('.ae-card[data-mode="run"][data-state="done"]').waitFor();
+    await expand();
+    expect(await ran().locator("[data-refine]").count()).toBe(6);
   });
 
   it("after a reload the card is drawn again; \"Undo auto edit\" asks first and brings the timeline back", async () => {
     await page.reload();
     await booted();
     await page.locator('.ae-card[data-mode="run"][data-state="done"]').waitFor();
+    await expand();
     expect(await ran().locator(".ae-report").textContent()).toContain("abre com o b-roll");
     expect(await ran().locator(".ae-step").count()).toBe(2);
     expect(await clips()).toHaveLength(4);
 
-    const undo = ran().locator('[data-act="undo"]');
+    const undo = ran().locator('.ae-undo[data-act="undo"]');
     expect((await undo.textContent())!.trim()).toBe(t("autoEdit.undo"));
     expect(await undo.getAttribute("data-tip")).toBe(t("autoEdit.undoTip"));
     // "Cancel" in the confirmation: nothing changes.
@@ -669,6 +694,8 @@ describe("what the card learns goes to every project", () => {
   it("the finished card offers the follow-ups the assistant made for this edit, and a press sends one", async () => {
     await open(a);
     await edit({ refinements: [{ label: "Drop the intro", message: "Remove the first shot and start on the second sentence." }, { label: "Calmer", message: "Slow the middle part down." }] });
+    // Finished, the card is one line: its arrow opens the follow-ups.
+    await tab.locator('.chat .ae-card.compact [data-act="expand"]').click();
     const buttons = tab.locator(".chat .ae-card .ae-run [data-refine]");
     // The edit's own first; a fixed one with the same label gives way; six at most.
     expect(await buttons.allTextContents()).toEqual(["Drop the intro", "Calmer", t("autoEdit.refine.shorter"), t("autoEdit.refine.creative"), t("autoEdit.refine.simpler"), t("autoEdit.refine.dynamic")]);

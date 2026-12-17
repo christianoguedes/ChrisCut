@@ -69,7 +69,7 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 - **Variables**: type `$name` in a text and each clip of that animation gets its own value (two identical lower thirds, two names).
 - **Code editor** next to the preview, with syntax colors, search, type checking and completions for Remotion, hot reload on save.
 - Import animation scripts (`.html`, `.tsx`, `.jsx`), validated before anything runs.
-- **Animation guide**: the Animation button starts a conversation with options to mark (what it is, length, style, colors, characters, motion, text). They go to the assistant as hints with your message; nothing is required, and it shows a short script before building.
+- **Animation guide**: "Create animation" on the timeline starts a conversation with options to mark (what it is, length, style, colors, characters, motion, text). They go to the assistant as hints with your message; nothing is required, and it shows a short script before building.
 - **Narration**: an optional ElevenLabs voice-over the assistant records after you approve the text (it drafts one when you give none), with the animation timed on each word.
 - **3D scenes with characters**: a bundled "toy 3D" kit on three.js for short sketches told by a narration, planned as a beat sheet you approve first.
 
