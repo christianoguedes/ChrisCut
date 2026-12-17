@@ -758,6 +758,9 @@ Test: `test/chat-examples.test.ts` (pure): each condition; never more than four;
 | style ids `reels`, `talking_head`, `interview`, `institutional`, `documentary`, `vlog`, `tutorial`, `event`, `promo` | values | 2.1 |
 | `learning.autoEdit.last` (the marks that stay) | field of `learning.json` | 2.3 |
 | option keys `broll`, `beat_cuts` | lines of the `<auto-edit>` block | 5.4 |
+| `list_recursos`, `use_recurso`, `add_recurso`, `update_recurso` | tools | the Library plan (`docs/PLAN-LIBRARY.md`) |
+| `<resources>`, `<resources-now>` | blocks in the system prompt / message | the Library plan |
+| `resources (` line | line of the `<auto-edit>` block | the Library plan |
 
 ## Appendix C. Why no external memory library
 

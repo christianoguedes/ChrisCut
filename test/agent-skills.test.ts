@@ -138,7 +138,7 @@ describe("Agent Skills", () => {
     }
     // The base skill: the routing table names every specialist, the memory rules and the styles.
     const base = await read("chriscut");
-    for (const s of ["chriscut-auto-edit", "chriscut-subtitles", "chriscut-framing", "chriscut-audio", "chriscut-footage", "chriscut-3d", "## Memories", "`remember(", "memory_applied", "<since-last-turn>", "<memory-candidates>", "references/styles.md", "## How creative to be"]) expect(base, s).toContain(s);
+    for (const s of ["chriscut-auto-edit", "chriscut-subtitles", "chriscut-framing", "chriscut-audio", "chriscut-footage", "chriscut-3d", "## Memories", "`remember(", "memory_applied", "<since-last-turn>", "<memory-candidates>", "references/styles.md", "## How creative to be", "## Resources", "add_recurso", "update_recurso", "<resources>"]) expect(base, s).toContain(s);
     const styles = await read("chriscut", path.join("references", "styles.md"));
     for (const id of AUTO_EDIT_STYLES) expect(styles, id).toContain("## `" + id + "`");
     // The specialists name the tools of their subject.
@@ -150,7 +150,7 @@ describe("Agent Skills", () => {
     for (const s of ["read_visual_log", "make_visual_log", "save_visual_log", "search_footage", "find_similar", "get_script", "read_transcript", "cut_script_ranges", "import_media", "screenshot"]) expect(footage, s).toContain(s);
     // The auto edit skill: the creativity levels, the style, learning and the options it may create.
     const auto = await read("chriscut-auto-edit");
-    for (const s of ["## Creativity", "| 1 | Faithful |", "| 2 | Balanced |", "| 3 | Creative |", "| 4 | Bold |", "`creativity:`", "`style=`", "`recent requests:`", "save_auto_edit_chip", "`refinements`", "remember", "memory_applied", "chriscut-framing", "chriscut-audio", "chriscut-footage"]) expect(auto, s).toContain(s);
+    for (const s of ["## Creativity", "| 1 | Faithful |", "| 2 | Balanced |", "| 3 | Creative |", "| 4 | Bold |", "`creativity:`", "`style=`", "`recent requests:`", "save_auto_edit_chip", "`refinements`", "remember", "memory_applied", "chriscut-framing", "chriscut-audio", "chriscut-footage", "resources"]) expect(auto, s).toContain(s);
     const sk = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: false, remotion: false }) });
     expect((await sk.read("chriscut", "references/styles.md")).text).toContain("# Styles");
   });

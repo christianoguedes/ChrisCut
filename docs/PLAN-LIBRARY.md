@@ -1,6 +1,6 @@
 # Plan: the Library (a generic resources folder, files that come ready)
 
-Status: **not started**. This document is the work order. It is written for an
+Status: **implemented** (phases 1 to 5, branch `claude/library`). This document is the work order. It is written for an
 implementing agent that has not seen the conversation that produced it: every
 decision is stated, every file to touch is named, and each phase ends with the
 checks that prove it is done.

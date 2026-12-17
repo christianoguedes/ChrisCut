@@ -360,7 +360,7 @@ function clipLine(c: AutoEditClip, i: number, logs: boolean): string {
  * The `<auto-edit>` block of an auto edit request, written into the assistant's prompt next to the
  * `<editor>` block. `hasText`: the person wrote something besides marking the options.
  */
-export function autoEditBlock(options: AutoEditOptions, ctx: AutoEditContext, o: { hasText?: boolean; recent?: string[] } = {}): string {
+export function autoEditBlock(options: AutoEditOptions, ctx: AutoEditContext, o: { hasText?: boolean; recent?: string[]; resources?: string[] } = {}): string {
   const target = reframeTarget(ctx.format);
   const meaning = (c: AutoEditChip) =>
     c.meaning.replace("{n}", String(options.duration ?? "")).replace("{format}", `${target.aspect} (${target.width}×${target.height})`);
@@ -391,6 +391,9 @@ export function autoEditBlock(options: AutoEditOptions, ctx: AutoEditContext, o:
     ]
       .filter(Boolean)
       .join(" · "),
+    ...(o.resources?.length
+      ? ["resources (the person's own reusable media, not on the timeline; use what fits before making or downloading anything new; place with use_recurso):", ...o.resources]
+      : []),
     `format: ${ctx.format.width}×${ctx.format.height}, ${ctx.format.fps} fps · current length: ${sec(ctx.duration)}`,
     ...(recent.length
       ? [

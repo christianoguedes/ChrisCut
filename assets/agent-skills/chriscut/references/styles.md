@@ -44,7 +44,7 @@ The ids below are the values of the auto edit option `style`.
 - **Captions**: on, sober. `animation: "cor"` or `"none"`, `lines: "two"`, the brand's font and colours from the memories.
 - **Framing**: stable; slow push-ins (scale 1 → 1.06 over the shot) instead of punch-ins.
 - **Music**: on, the brand's own when the resources have one; otherwise uplifting and neutral, 15 to 20%, ducked.
-- **Graphics**: the brand's lower third, logo, sting and palette from the memories and the resources folder (`list_recursos`) before anything new. Nothing that the brand manual in the memories forbids.
+- **Graphics**: the brand's lower third, logo, sting and palette from the memories and the resources folder (see the `<resources>` block; `list_recursos`) before anything new. Nothing that the brand manual in the memories forbids.
 
 ## `documentary` — a story told with pictures and voices
 

@@ -12,7 +12,7 @@ How to use every part of ChrisCut. Start with [installing](install.md), then pic
 | [Sequences](sequences.md) | Opening an animation from the inside: layers, keyframes, variables, the code editor |
 | [Animated subtitles](animated-subtitles.md) | The 7 word-by-word styles, their parameters, subtitles linked to the video |
 | [Text mode: transcription and editing by text](transcription.md) | The Text mode next to the timeline: the short journey (sources, transcription with ElevenLabs or Whisper, how much to cut with the AI's review, captions), then the editor of the text, its captions, More actions and highlights |
-| [Resources and music](resources-and-music.md) | Your folder of transitions, logos, intros and music; background music catalogs |
+| [Library and music](resources-and-music.md) | Your own folder of reusable media (logos, transitions, music, animations), ready to use in any project; background music catalogs |
 | [Export and Google Drive](export-and-drive.md) | Exporting a project (folder or .zip), Google Drive export and open, the OAuth client |
 | [Settings and About](settings.md) | Every setting, where it is stored, open source licenses |
 | [Command line](cli.md) | `chriscut` commands: init, import, validate, render, snapshot, serve… |

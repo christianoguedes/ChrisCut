@@ -14,7 +14,8 @@ import type {
   ChatScreen,
   JobSummary,
   ProjectSnapshot,
-  RecursoCategory,
+  MetaPatch,
+  RecursosAddResult,
   BackgroundState,
   FootageModelStatus,
   FootageSearchRequest,
@@ -203,19 +204,24 @@ export const api = {
   outputUrl: (id: string) => `/api/jobs/${id}/output`,
   recursos: () => req<RecursosState>("GET", "/api/recursos"),
   recursoUrl: (path: string) => `/api/recursos/file?path=${encodeURIComponent(path)}`,
-  recursosAdd: (category: RecursoCategory, paths: string[]) => req<{ paths: string[] }>("POST", "/api/recursos/add", { category, paths }),
-  recursosFromAsset: (category: RecursoCategory, assetId: string) => req<{ paths: string[] }>("POST", "/api/recursos/from-asset", { category, assetId }),
-  recursosRemove: (path: string) => req<{ ok: true }>("DELETE", `/api/recursos?path=${encodeURIComponent(path)}`),
+  recursosAdd: (folder: string, paths: string[], allowDuplicates = false) => req<RecursosAddResult>("POST", "/api/recursos/add", { folder, paths, allowDuplicates }),
+  recursosAddAnimation: (folder: string, path: string) => req<{ paths: string[] }>("POST", "/api/recursos/add-animation", { folder, path }),
+  recursosFromAsset: (folder: string, assetId: string, clip?: string) => req<RecursosAddResult>("POST", "/api/recursos/from-asset", { folder, assetId, clip }),
+  recursosFolder: (path: string) => req<{ path: string }>("POST", "/api/recursos/folder", { path }),
+  recursosMove: (from: string, to: string) => req<{ path: string }>("POST", "/api/recursos/move", { from, to }),
+  recursosMeta: (path: string, patch: MetaPatch) => req<{ ok: true }>("PATCH", "/api/recursos/meta", { path, ...patch }),
+  recursosDetect: (path: string) => req<{ chroma: { color: string; similarity: number; blend: number } | null }>("POST", "/api/recursos/detect", { path }),
+  recursosRemove: (path: string, recursive = false) => req<{ ok: true }>("DELETE", `/api/recursos?path=${encodeURIComponent(path)}${recursive ? "&recursive=1" : ""}`),
   recursosImport: (path: string) => req<{ assetId: string }>("POST", "/api/recursos/import", { path }),
-  recursosUpload: async (category: RecursoCategory, file: File): Promise<{ path: string }> => {
-    const r = await fetch(`/api/recursos/upload?category=${category}&name=${encodeURIComponent(file.name)}`, {
+  recursosUpload: async (folder: string, file: File, allowDuplicates = false): Promise<RecursosAddResult & { path?: string }> => {
+    const r = await fetch(`/api/recursos/upload?folder=${encodeURIComponent(folder)}&name=${encodeURIComponent(file.name)}${allowDuplicates ? "&dup=1" : ""}`, {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
       body: file,
     });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error((data as ApiError).error || `HTTP ${r.status}`);
-    return data as { path: string };
+    return data as RecursosAddResult & { path?: string };
   },
   catalogSearch: (q: CatalogQuery) => {
     const params = new URLSearchParams();

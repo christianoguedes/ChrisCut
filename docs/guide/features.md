@@ -56,7 +56,7 @@
 | Open an animation as a sequence (double-click, like nesting in Premiere): layers, keyframes, inspector and live preview, written back to the code | ✅ |
 | Code editor for animations next to the preview (HTML, CSS, JS, TSX and JSON with colors, search, undo; type checking and completions for Remotion), saving with Ctrl+S and the preview following | ✅ |
 | Variables in animations: type `$name` in a text of the sequence and each clip of that animation gets its own field (Texts / Variables in the inspector), live preview and per-clip render | ✅ |
-| Resources: a folder of transitions, logos, intros/outros and music shared between projects, with "Use" placing each type | ✅ |
+| Library: your own folder of reusable media shared between projects (any folders; each file or folder can come with clip settings: chroma key, corner and size, volume…; animations as models; used by the assistant) | ✅ |
 | Background music from public catalogs (Kevin MacLeod, Openverse): search, listen first, download only the chosen one, automatic credit | ✅ |
 | `snapshot` (image of a frame) and range render (`--from/--to`, or the I/O marks) | ✅ |
 | Animated word-by-word subtitles in 7 styles, made with HyperFrames; the preview shows the real composition | ✅ |

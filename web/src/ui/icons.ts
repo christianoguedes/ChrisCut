@@ -174,6 +174,8 @@ const PATHS: Record<string, string> = {
   drop: `<path d="M12 3.5c3.8 4.6 5.8 7.7 5.8 10.6a5.8 5.8 0 0 1-11.6 0c0-2.9 2-6 5.8-10.6Z"/>`,
   waves: `<path d="M4 14v-4M8 17V7M12 14.5v-5M16 16V8M20 13.5v-3"/>`,
   // An outline sparkle (effects, "Improve voice"): the filled spark stays the assistant's.
+  // Three dots: more actions.
+  more: `<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/>`,
   sparkle: `<path d="M11 4c.6 4.2 2 5.6 6.2 6.2-4.2.6-5.6 2-6.2 6.2-.6-4.2-2-5.6-6.2-6.2C9 9.6 10.4 8.2 11 4Z"/><path d="M18 15v4.5M15.75 17.25h4.5"/>`,
 };
 

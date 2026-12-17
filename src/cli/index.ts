@@ -46,7 +46,7 @@ Usage: chriscut <command> [options]
   serve <project.chris> [--port 4800] [--host 127.0.0.1] [--open] [--recursos folder]
         Opens the editor: local server + interface in the browser (http://127.0.0.1:4800).
         --open opens the browser automatically.
-        --recursos picks the resources folder (transitions, logos, stings, music);
+        --recursos picks the library folder (the person's reusable media, any folders);
         default: Documents/ChrisCut/Recursos.
   setup [--port 4801] [--open]
         First-run setup in the browser: AI assistants (download, sign in, keys),

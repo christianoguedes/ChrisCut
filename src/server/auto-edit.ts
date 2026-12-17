@@ -89,6 +89,8 @@ export interface AutoEditHost {
   learning?: LearningStore;
   /** What an option of the card needs on this machine (narration: an ElevenLabs key). */
   capabilities?(): { narration: boolean };
+  /** The library's files, one line each (src/core/resources-text.ts, `resourcesLines`). */
+  resources?(): Promise<string[]>;
 }
 
 /** An error with the HTTP status the routes answer with. */
@@ -314,13 +316,14 @@ export class AutoEdit {
 
   /** The `<auto-edit>` block: the options and the timeline's media with what is known about each file. */
   async block(options: AutoEditOptions, o: { hasText?: boolean; recent?: string[] } = {}): Promise<string> {
+    const resources = (await this.host.resources?.().catch(() => [] as string[])) ?? [];
     const p = this.host.project();
     const transcribed: string[] = [];
     for (const id of new Set(p.clips.map((c) => c.asset))) {
       const a = p.assets.find((x) => x.id === id);
       if (a && (a.type === "video" || a.type === "audio") && (await this.host.transcripts.read(id).catch(() => null))) transcribed.push(id);
     }
-    return autoEditBlock(options, autoEditContext(p, this.host.sources(), { transcribed, visualLogs: this.host.visualLogs?.() ?? null }, frameSize(p)), o);
+    return autoEditBlock(options, autoEditContext(p, this.host.sources(), { transcribed, visualLogs: this.host.visualLogs?.() ?? null }, frameSize(p)), { ...o, resources });
   }
 
   /** The assistant's step list (it replaces the earlier one); `report` ends the run. */

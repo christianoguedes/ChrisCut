@@ -66,7 +66,7 @@ export default {
   "onboarding.sumEl": { en: "ElevenLabs set up", pt: "ElevenLabs configurado", es: "ElevenLabs configurado", zh: "已设置 ElevenLabs" },
   "onboarding.sumNoEl": { en: "No ElevenLabs key", pt: "Sem chave do ElevenLabs", es: "Sin clave de ElevenLabs", zh: "没有 ElevenLabs 密钥" },
   "onboarding.sumPerf": { en: "{how} · preview {size}p", pt: "{how} · preview {size}p", es: "{how} · preview {size}p", zh: "{how} · 预览 {size}p" },
-  "onboarding.sumRecursos": { en: "Resources", pt: "Recursos", es: "Recursos", zh: "素材" },
+  "onboarding.sumRecursos": { en: "Library", pt: "Biblioteca", es: "Biblioteca", zh: "素材库" },
   "onboarding.savedTitle": { en: "Settings saved", pt: "Configuração salva", es: "Configuración guardada", zh: "设置已保存" },
   "onboarding.closeTab": { en: "You can close this tab and open a project with ", pt: "Pode fechar esta aba e abrir um projeto com ", es: "Puedes cerrar esta pestaña y abrir un proyecto con ", zh: "你可以关闭此标签页，然后用以下命令打开项目：" },
   "onboarding.skipConfirm": { en: "Skip the setup? You can do everything later in Settings.", pt: "Pular a configuração? Dá para fazer tudo depois em Configurações.", es: "¿Omitir la configuración? Puedes hacerlo todo después en Configuración.", zh: "跳过设置吗？之后可以在“设置”中完成所有操作。" },

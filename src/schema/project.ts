@@ -261,6 +261,20 @@ export const ReframeSchema = z
   })
   .describe("Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing");
 
+/**
+ * Crops the clip's edges, like Premiere's Crop effect: each side is a
+ * fraction of the source (0–1) taken off that edge; the rest of the
+ * picture stays where it was. `feather` softens the edges (output px).
+ */
+export const CropSchema = z.object({
+  left: z.number().min(0).max(1).default(0),
+  top: z.number().min(0).max(1).default(0),
+  right: z.number().min(0).max(1).default(0),
+  bottom: z.number().min(0).max(1).default(0),
+  /** Soft edge width in output px (0 = hard edge). */
+  feather: z.number().min(0).max(500).default(0),
+});
+
 export const ClipSchema = z
   .object({
     id,
@@ -306,15 +320,7 @@ export const ClipSchema = z
      * fraction of the source (0–1) taken off that edge; the rest of the
      * picture stays where it was. `feather` softens the edges (output px).
      */
-    crop: z
-      .object({
-        left: z.number().min(0).max(1).default(0),
-        top: z.number().min(0).max(1).default(0),
-        right: z.number().min(0).max(1).default(0),
-        bottom: z.number().min(0).max(1).default(0),
-        /** Soft edge width in output px (0 = hard edge). */
-        feather: z.number().min(0).max(500).default(0),
-      })
+    crop: CropSchema
       .optional()
       .describe("Crop of the clip's edges (fractions of the source) with an optional soft edge"),
     /**

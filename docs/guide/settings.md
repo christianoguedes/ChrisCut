@@ -14,7 +14,7 @@ The ⚙ button at the top (or **File → Settings** in the app) keeps preference
 - **Google Drive:** the OAuth client, the picker key, connect and disconnect (see [Google Drive](export-and-drive.md#google-drive)).
 - **Memories:** the permanent one and the project's, to read, edit or clear. **Learn by itself**: after a conversation, the assistant takes one more short look for preferences worth saving (on by default; it is one extra request to the AI provider).
 - **Default model** and **default effort** of the chat.
-- **Resources folder** (transitions, logos, intros/outros, music).
+- **Library folder** (your reusable media, shared between projects; also changed from the Library tab).
 - **Files dragged in** (General, in the app): *Use where they are* (default: nothing is copied, so a large file is ready at once; it must stay on that computer or drive) or *Copy into the project* (slower and takes the same disk space again, but the project folder holds everything). The **＋** button always uses files where they are.
 - **Preview quality:** 480p, 720p or 1080p. The light preview copies are remade at the new size.
 - **Animations in the preview:** *live while their video is prepared* (default) or *wait for the video* (slower computers: the animation shows once its video is ready). Either way, what is being prepared shows next to "Saved" (hover it for the list).

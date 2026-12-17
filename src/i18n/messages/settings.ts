@@ -14,7 +14,7 @@ export default {
   "settings.saved": { en: "{what} saved.", pt: "{what} salvo.", es: "Guardado: {what}.", zh: "已保存：{what}。" },
   "settings.defaultModel": { en: "Default model", pt: "Modelo padrão", es: "Modelo predeterminado", zh: "默认模型" },
   "settings.defaultEffort": { en: "Default effort", pt: "Esforço padrão", es: "Esfuerzo predeterminado", zh: "默认思考强度" },
-  "settings.recursosDir": { en: "Resources folder", pt: "Pasta de recursos", es: "Carpeta de recursos", zh: "素材文件夹" },
+  "settings.recursosDir": { en: "Library folder", pt: "Pasta da biblioteca", es: "Carpeta de la biblioteca", zh: "素材库文件夹" },
   "settings.resetDirTip": { en: "Back to Documents\\ChrisCut\\Resources", pt: "Voltar para Documentos\\ChrisCut\\Recursos", es: "Volver a Documentos\\ChrisCut\\Recursos", zh: "恢复为 Documents\\ChrisCut\\素材" },
   "settings.proxyLight": { en: "Light (480p): slower computers", pt: "Leve (480p): computadores mais fracos", es: "Ligera (480p): computadoras más lentas", zh: "轻量（480p）：适合性能较弱的电脑" },
   "settings.proxyNormal": { en: "Normal (720p)", pt: "Normal (720p)", es: "Normal (720p)", zh: "标准（720p）" },

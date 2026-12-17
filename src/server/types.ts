@@ -6,6 +6,7 @@ import type { TextScreenId } from "../core/text-journey.js";
 import type { CutSuggestion } from "../core/transcript.js";
 import type { AutoEditOptions, AutoEditRun } from "../core/auto-edit.js";
 import type { GuidePicks } from "../core/anim-guide.js";
+import type { ResolvedPreset, ResourcePreset } from "../core/resource-preset.js";
 
 export interface MediaSummary {
   kind: "video" | "image" | "audio";
@@ -154,31 +155,92 @@ export interface JobSummary {
 
 // ---------------------------------------------------------------- recursos (reusable assets)
 
-export type RecursoCategory = "transicoes" | "logos" | "vinhetas" | "musicas";
-
 export interface RecursoItem {
-  category: RecursoCategory;
-  /** Path relative to the recursos folder, with "/" (e.g. "Músicas/Sneaky Snitch.mp3"). */
+  /** Path relative to the library root, "/" separators. */
   path: string;
+  /** File name (for an animation: its folder's name). */
   name: string;
-  kind: "video" | "image" | "audio" | null;
+  /** Path of the folder it is in, "/" separators; "" = the root. */
+  folder: string;
+  /** undefined: the file could not be read as media. */
+  kind?: "video" | "image" | "audio" | "animation";
+  /** Animations. */
+  engine?: "hyperframes" | "remotion";
+  /** Animations whose engine is not installed. */
+  unavailable?: "remotion";
+  /** Animations: the variables the composition declares (its texts), with their defaults. */
+  variables?: { name: string; value: string }[];
   size: number;
   duration?: number;
   width?: number;
   height?: number;
+  hasAudio?: boolean;
+  /** The picture has transparency of its own (a PNG with alpha, an alpha video). */
+  alpha?: boolean;
   /** Text to put in the video credits (CC BY etc.). */
   credit?: string;
   license?: string;
   source?: string;
   /** Catalog track id, for downloaded music. */
   catalogId?: string;
-  /** Asset id when the file is already in the open project. */
+  tags?: string[];
+  description?: string;
+  /** The file's own preset, as stored (what the item dialog edits). */
+  own?: ResourcePreset;
+  /** What a clip gets: the folders' presets and the file's, merged. Absent when empty. */
+  preset?: ResolvedPreset;
+  /** A sound of the library that plays together. */
+  with?: string;
+  /** Asset id if this file is already in the open project. */
   assetId?: string;
 }
 
+export interface RecursoFolder {
+  /** "" for the root. */
+  path: string;
+  /** Last segment; for the root, the folder's own name on disk. */
+  name: string;
+  note?: string;
+  /** The folder's own preset, as stored. */
+  own?: ResourcePreset;
+  folders: RecursoFolder[];
+  items: RecursoItem[];
+}
+
 export interface RecursosState {
+  /** Absolute path of the library folder. */
   dir: string;
-  categories: { id: RecursoCategory; label: string; folder: string; hint: string; items: RecursoItem[] }[];
+  /** The folder is the default one (Documents/ChrisCut/<Resources>). */
+  isDefault: boolean;
+  /** The folder was given on the command line or by a test (`recursosDir` option): the panel cannot change it. */
+  fixed: boolean;
+  root: RecursoFolder;
+  /** Files in the whole tree. */
+  total: number;
+  /** The scan stopped at a limit. */
+  truncated?: boolean;
+}
+
+/** A change to a library file's or folder's entry in `.recursos.json` (undefined: unchanged; null or empty: removed). */
+export interface MetaPatch {
+  tags?: string[] | null;
+  description?: string | null;
+  /** Folders only. */
+  note?: string | null;
+  /** Replaces the item's OWN preset. {} or null: no preset of its own. */
+  preset?: ResourcePreset | null;
+  credit?: string | null;
+  license?: string | null;
+  source?: string | null;
+  /** Files only: a sound of the library that plays together. */
+  with?: string | null;
+}
+
+/** What adding to the library noticed: a solid background colour, or a file that was already there. */
+export interface RecursosAddResult {
+  paths: string[];
+  duplicates?: { name: string; existing: string }[];
+  noticed?: { path: string; chroma: { color: string; similarity: number; blend: number } }[];
 }
 
 // ---------------------------------------------------------------- music catalog

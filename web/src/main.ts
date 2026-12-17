@@ -22,8 +22,7 @@ import { ReframeCheck } from "./ui/reframe-check.js";
 import { MusicPanel } from "./ui/music.js";
 import { TextScreen } from "./ui/text-screen.js";
 import { TextMode, type PreviewMap } from "./ui/text-mode.js";
-import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
-import type { RecursoCategory } from "../../src/server/types.js";
+import { pickLibraryFolder, RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
 import { openSettings, settingsMemoryChanged } from "./ui/settings.js";
 import { agentsChanged, agentsClaudeStatus } from "./ui/agents-panel.js";
@@ -78,7 +77,22 @@ const timeline = new TimelineView($("timeline"), store, {
   editSubtitle: (i) => inspector.focusSubtitleText(i),
   timeline: () => engine.timeline,
   marks,
-  dropRecurso: (path, category, trackId, start) => void useRecurso(store, recursosEnv, path, category as RecursoCategory, { trackId, start }),
+  saveToLibrary: (clipId, x, y) =>
+    void (async () => {
+      const c = store.project.clips.find((k) => k.id === clipId);
+      if (!c) return;
+      const folder = await pickLibraryFolder(x, y);
+      if (!folder) return;
+      try {
+        await api.recursosFromAsset(folder.path, c.asset, c.id);
+        showMessage(t("library.kept", { label: folder.label }), "info");
+        void recursos.load();
+      } catch (err) {
+        showMessage((err as Error).message, "error");
+      }
+    })(),
+  dropRecurso: (path, trackId, start) =>
+    void recursos.itemOf(path).then((it) => (it ? useRecurso(store, recursosEnv, it, { trackId, start }) : undefined)),
   editTranscript: (clipId, time) => openText({ clipId, time }),
   openSequence: (clipId) => void openSequence(clipId),
   message: (text) => showMessage(text, "info"),
@@ -189,7 +203,7 @@ function loadTranscripts(): void {
     () => {}, // older server without transcripts
   );
 }
-const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage };
+const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage, showTab: (tab) => showTab(tab) };
 const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
 const music = new MusicPanel($("musicas"), store, recursosEnv);
 // The editor of the text (Text mode's E1 screen): the transcript as the edit. Text mode

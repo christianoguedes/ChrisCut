@@ -135,7 +135,7 @@ ffmpeg and DeepFilterNet (offline voice cleaning) come inside the app; nothing e
 
 ## Guide
 
-[Editing and shortcuts](docs/guide/editing.md) · [The AI assistant](docs/guide/ai-assistant.md) · [Sequences](docs/guide/sequences.md) · [Animated subtitles](docs/guide/animated-subtitles.md) · [Transcription and automatic cuts](docs/guide/transcription.md) · [Resources and music](docs/guide/resources-and-music.md) · [Export and Google Drive](docs/guide/export-and-drive.md) · [Settings](docs/guide/settings.md) · [Command line](docs/guide/cli.md)
+[Editing and shortcuts](docs/guide/editing.md) · [The AI assistant](docs/guide/ai-assistant.md) · [Sequences](docs/guide/sequences.md) · [Animated subtitles](docs/guide/animated-subtitles.md) · [Transcription and automatic cuts](docs/guide/transcription.md) · [Library and music](docs/guide/resources-and-music.md) · [Export and Google Drive](docs/guide/export-and-drive.md) · [Settings](docs/guide/settings.md) · [Command line](docs/guide/cli.md)
 
 ## Build from source
 

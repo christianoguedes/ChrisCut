@@ -28,11 +28,15 @@
  *   POST /api/render         {output?, draft?, range?: {start, end}, performance?: "max"|"balanced"}
  *   GET  /api/render/defaults             default output files {final, draft, sep}
  *   POST /api/export/plan {options} | POST /api/export {dest, folderName?, options}   export the project (see export-project.ts)
- *   GET  /api/recursos                    reusable media folder (transitions, logos, intros/outros, music)
+ *   GET  /api/recursos                    the person's library folder as a tree (any folders; presets, tags, descriptions)
  *   GET  /api/recursos/file?path=         a file from it (range support)
- *   POST /api/recursos/add {category, paths} | /api/recursos/upload?category=&name= | /api/recursos/from-asset {assetId, category}
- *   POST /api/recursos/import {path}      add a recurso to the project → {assetId}
- *   DELETE /api/recursos?path=
+ *   POST /api/recursos/add {folder, paths, allowDuplicates?} | /api/recursos/upload?folder=&name=&dup=1 (raw bytes)
+ *   POST /api/recursos/from-asset {folder, assetId, clip?}   a project file (with a clip: its look as the preset)
+ *   POST /api/recursos/add-animation {folder, path}   an animation file or folder, as one item
+ *   POST /api/recursos/folder {path} | /api/recursos/move {from, to} | /api/recursos/detect {path}
+ *   PATCH /api/recursos/meta {path, tags?, description?, note?, preset?, with?, credit?, license?, source?}
+ *   POST /api/recursos/import {path}      add a library file to the project → {assetId}
+ *   DELETE /api/recursos?path=&recursive=1
  *   GET  /api/catalog/search?provider=incompetech|openverse&q=&genre=&mood=&length=&commercial=&sort=&page=
  *   GET  /api/catalog/preview?id=         stream a track before downloading (range support)
  *   POST /api/catalog/download {id}       save a track into the resources music folder
@@ -71,8 +75,8 @@ import { randomUUID } from "node:crypto";
 import { bundledAssetsDir, gsapFile } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
-import { createWriteStream, existsSync, readdirSync, readFileSync, watch, type FSWatcher } from "node:fs";
-import { mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { createWriteStream, existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from "node:fs";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -88,7 +92,10 @@ import { resolveTimeline } from "../core/timeline.js";
 import { APP_RELEASES_URL, isDocVersionError } from "../schema/doc-version.js";
 import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
-import { placeRecurso } from "../core/place-recurso.js";
+import { placeMusic, placeRecurso } from "../core/place-recurso.js";
+import { presetFromClip, type ResolvedPreset, type ResourcePreset } from "../core/resource-preset.js";
+import { resourcesLines, resourcesSummary } from "../core/resources-text.js";
+import { recursosChatExtension } from "./recursos-chat.js";
 import { addClip, addTrack } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
 import { CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
@@ -103,7 +110,7 @@ import { BUILTIN_SKILLS } from "./agent-skills.js";
 import type { VisionQuery as ReflectQuery } from "./visual-log-ai.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
 import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
-import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
+import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, REMOTION_MARKER, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
 import { AgentSkills, hyperframesSkillsDir } from "./agent-skills.js";
@@ -129,7 +136,8 @@ import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
 import { visualLogDescriber, type VisionQuery } from "./visual-log-ai.js";
-import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
+import { animationEngine, defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
+import { detectChroma } from "./recurso-detect.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
 import { beatsExtension } from "./beats.js";
@@ -154,7 +162,7 @@ import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
-import type { CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest } from "./types.js";
+import type { CatalogQuery, JobSummary, MediaSummary, MemoryView, MetaPatch, ProjectSnapshot, RecursosAddResult, RenderDefaults, RenderRequest } from "./types.js";
 import { cleanAdvanced, type RenderAdvanced } from "../core/render-format.js";
 import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
@@ -196,6 +204,8 @@ export interface ServerOptions {
   renderHyperframes?: boolean;
   /** Folder of reusable media (default: Documents/ChrisCut/Recursos). */
   recursosDir?: string;
+  /** Measures a library file's background colour on adding (default: ffmpeg, src/server/recurso-detect.ts); null: never. */
+  recursosDetect?: ((file: string, info: MediaInfo) => Promise<{ color: string } | null>) | null;
   /** Remotion install: overrides for tests (fake registry, small package set). */
   remotionKit?: Partial<RemotionKitOptions>;
   /** The official Remotion skills when the kit is not installed (tests, development; else CHRISCUT_REMOTION_SKILLS). */
@@ -316,13 +326,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** HyperFrames renders that failed (entry → message), shown on the clip. */
   const hfErrors = new Map<string, string>();
   const recursosDirFor = () => path.resolve(opts.recursosDir ?? settings.value.recursosDir ?? defaultRecursosDir());
-  let recursos = new Recursos(recursosDirFor(), probes);
+  const recursosOpts = { engines: () => ({ remotion: remotionOn() }), detect: opts.recursosDetect === null ? undefined : (opts.recursosDetect ?? detectChroma) };
+  let recursos = new Recursos(recursosDirFor(), probes, recursosOpts);
   let catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
   settings.on((s) => {
     setProxyShortSide(s.proxySize);
     setAcceleration(s.acceleration);
     if (recursosDirFor() !== recursos.dir) {
-      recursos = new Recursos(recursosDirFor(), probes);
+      recursos = new Recursos(recursosDirFor(), probes, recursosOpts);
       catalog = new MusicCatalog(path.join(recursos.dir, ".catalogo"), opts.catalogFetch);
       broadcast({ type: "recursos" });
     }
@@ -1438,17 +1449,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
     });
 
+  const recursosState = async () => ({ ...(await recursos.list(assetOf)), isDefault: !settings.value.recursosDir && !opts.recursosDir, fixed: !!opts.recursosDir });
   app.get(
     "/api/recursos",
     rwrap(async (_req, res) => {
-      res.json(await recursos.list(assetOf));
+      res.json(await recursosState());
     }),
   );
   app.get(
     "/api/recursos/file",
     rwrap(async (req, res) => {
       const file = recursos.resolve(String(req.query.path ?? ""));
-      if (!existsSync(file)) throw new HttpError(404, t("server.notFound"));
+      if (!existsSync(file) || !statSync(file).isFile()) throw new HttpError(404, t("server.notFound"));
       res.setHeader("Cache-Control", "no-cache");
       res.sendFile(file, { dotfiles: "allow", acceptRanges: true });
     }),
@@ -1458,42 +1470,161 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     rwrap(async (req, res) => {
       const paths: string[] = Array.isArray(req.body?.paths) ? req.body.paths.map(String) : [];
       if (!paths.length) throw new HttpError(400, "missing `paths`");
-      const added = await recursos.addFiles(String(req.body?.category ?? ""), paths);
+      const r = await recursos.addFiles(String(req.body?.folder ?? ""), paths, { allowDuplicates: !!req.body?.allowDuplicates });
       recursosChanged();
-      res.status(201).json({ paths: added });
+      res.status(201).json(addResult(r));
     }),
   );
   app.post(
     "/api/recursos/upload",
     rwrap(async (req, res) => {
-      const rel = await recursos.addStream(String(req.query.category ?? ""), String(req.query.name ?? ""), req);
+      const r = await recursos.addStream(String(req.query.folder ?? ""), String(req.query.name ?? ""), req, { allowDuplicates: req.query.dup === "1" });
       recursosChanged();
-      res.status(201).json({ path: rel });
+      res.status(201).json({
+        path: r.path,
+        ...addResult({ paths: r.path ? [r.path] : [], duplicates: r.duplicate ? [r.duplicate] : [], noticed: r.noticed && r.path ? [{ path: r.path, chroma: r.noticed }] : [] }),
+      });
     }),
   );
   app.post(
     "/api/recursos/from-asset",
     rwrap(async (req, res) => {
-      const asset = lp.project.assets.find((a) => a.id === req.body?.assetId);
-      if (!asset) throw new HttpError(404, t("server.noAsset"));
-      const added = await recursos.addFiles(String(req.body?.category ?? ""), [assetPath(lp.dir, asset.path)]);
+      const r = await recursosFromAsset({ asset: String(req.body?.assetId ?? ""), clip: req.body?.clip ? String(req.body.clip) : undefined, folder: String(req.body?.folder ?? ""), name: req.body?.name ? String(req.body.name) : undefined, allowDuplicates: !!req.body?.allowDuplicates });
       recursosChanged();
-      res.status(201).json({ paths: added });
+      res.status(201).json(addResult(r));
+    }),
+  );
+  app.post(
+    "/api/recursos/add-animation",
+    rwrap(async (req, res) => {
+      const src = String(req.body?.path ?? "");
+      if (!src) throw new HttpError(400, "missing `path`");
+      const abs = path.resolve(lp.dir, src);
+      const st = await stat(abs).catch(() => null);
+      if (!st) throw new HttpError(400, t("server.fileNotFound", { file: abs }));
+      const rel = await recursos.addFolder(String(req.body?.folder ?? ""), async (dest) => {
+        const o = { dest, ...frameSize(lp.project), fps: lp.project.format.fps };
+        const anim = await importingAnimation(() => (st.isDirectory() ? importAnimationFolder(abs, o) : importAnimationFile(abs, o)));
+        return anim.folder;
+      });
+      recursosChanged();
+      res.status(201).json({ paths: [rel] });
+    }),
+  );
+  app.post(
+    "/api/recursos/folder",
+    rwrap(async (req, res) => {
+      const rel = await recursos.mkdir(String(req.body?.path ?? ""));
+      recursosChanged();
+      res.status(201).json({ path: rel });
+    }),
+  );
+  app.post(
+    "/api/recursos/move",
+    rwrap(async (req, res) => {
+      const rel = await recursos.move(String(req.body?.from ?? ""), String(req.body?.to ?? ""));
+      recursosChanged();
+      res.json({ path: rel });
+    }),
+  );
+  app.patch(
+    "/api/recursos/meta",
+    rwrap(async (req, res) => {
+      const { path: rel, ...patch } = (req.body ?? {}) as { path?: string } & MetaPatch;
+      if (typeof rel !== "string") throw new HttpError(400, "missing `path`");
+      await recursos.update(rel, patch);
+      recursosChanged();
+      res.json({ ok: true });
+    }),
+  );
+  app.post(
+    "/api/recursos/detect",
+    rwrap(async (req, res) => {
+      res.json({ chroma: await recursos.detect(String(req.body?.path ?? "")) });
     }),
   );
   app.delete(
     "/api/recursos",
     rwrap(async (req, res) => {
-      await recursos.remove(String(req.query.path ?? ""));
+      await recursos.remove(String(req.query.path ?? ""), { recursive: req.query.recursive === "1" });
       recursosChanged();
       res.json({ ok: true });
     }),
   );
-  /** Adds a recurso to the project (by path, no copy), with its credit and license. */
-  async function importRecurso(rel: string): Promise<string> {
+  /** Only what was noticed or found twice goes back (empty lists are left out). */
+  function addResult(r: { paths: string[]; duplicates?: { name: string; existing: string }[]; noticed?: { path: string; chroma: { color: string; similarity: number; blend: number } }[] }): RecursosAddResult {
+    return { paths: r.paths, ...(r.duplicates?.length ? { duplicates: r.duplicates } : {}), ...(r.noticed?.length ? { noticed: r.noticed } : {}) };
+  }
+  /** Copies a file of the project (an asset, or the asset a clip plays) into the library; with a clip, its look becomes the file's preset. */
+  async function recursosFromAsset(o: { asset?: string; clip?: string; folder: string; name?: string; allowDuplicates?: boolean; meta?: MetaPatch }): Promise<{ paths: string[]; duplicates: { name: string; existing: string }[]; noticed: { path: string; chroma: { color: string; similarity: number; blend: number } }[] }> {
+    const clip = o.clip ? lp.project.clips.find((c) => c.id === o.clip) : undefined;
+    if (o.clip && !clip) throw new HttpError(400, t("edit.noClip", { id: o.clip }));
+    const assetId = o.asset || clip?.asset;
+    const asset = lp.project.assets.find((a) => a.id === assetId);
+    if (!asset) throw new HttpError(404, t("server.noAsset"));
+    if (clip && clip.asset !== asset.id) throw new HttpError(400, t("edit.noClip", { id: o.clip! }));
+    const file = assetPath(lp.dir, asset.path);
+    let r: { paths: string[]; duplicates: { name: string; existing: string }[]; noticed: { path: string; chroma: { color: string; similarity: number; blend: number } }[] };
+    if (isAnimationAsset(asset)) {
+      const folderAbs = path.dirname(file);
+      const rel = await recursos.addFolder(o.folder, async (dest) => {
+        const anim = await importingAnimation(() => importAnimationFolder(folderAbs, { dest, ...frameSize(lp.project), fps: lp.project.format.fps }));
+        return anim.folder;
+      });
+      r = { paths: [rel], duplicates: [], noticed: [] };
+    } else r = await recursos.addFiles(o.folder, [file], { allowDuplicates: o.allowDuplicates, name: o.name });
+    const rel = r.paths[0];
+    if (rel) {
+      let preset: ResourcePreset | undefined;
+      if (clip) {
+        const info = snapshot().media[asset.id];
+        const kind = isAnimationAsset(asset) ? "animation" : info?.kind === "image" || info?.kind === "audio" ? info.kind : "video";
+        preset = presetFromClip(clip, { source: { width: info?.width ?? 0, height: info?.height ?? 0 }, frame: frameSize(lp.project), kind });
+        r.noticed = [];
+      }
+      const meta: MetaPatch = { ...o.meta };
+      if (asset.credit && meta.credit === undefined) meta.credit = asset.credit;
+      if (asset.license && meta.license === undefined) meta.license = asset.license;
+      if (asset.source && meta.source === undefined) meta.source = asset.source;
+      if (preset && Object.keys(preset).length && meta.preset === undefined) meta.preset = preset;
+      if (Object.values(meta).some((v) => v !== undefined)) await recursos.update(rel, meta);
+    }
+    return r;
+  }
+  /** The `.library.json` of the project's animations folder: which library item each copy came from. */
+  const libraryCopies = async (): Promise<{ file: string; map: Record<string, string> }> => {
+    const file = path.join(localizedPath(lp.dir, "animations"), ".library.json");
+    try {
+      return { file, map: JSON.parse(await readFile(file, "utf8")) as Record<string, string> };
+    } catch {
+      return { file, map: {} };
+    }
+  };
+  /** Adds a library item to the project (a file by path, no copy; an animation copied once into the project's animations folder), with its credit and license. */
+  async function importRecurso(rel0: string): Promise<string> {
+    const rel = rel0.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
     const file = recursos.resolve(rel);
     if (!existsSync(file)) throw new HttpError(404, t("server.notFound"));
-    const [id] = await importFiles([file]);
+    let entry = file;
+    if (statSync(file).isDirectory()) {
+      const engine = animationEngine(file);
+      if (!engine) throw new HttpError(400, t("recursos.badType", { name: path.basename(file) }));
+      if (engine === "remotion" && !remotionOn()) throw new HttpError(409, t("recursos.needsEngine"));
+      const { file: lib, map } = await libraryCopies();
+      const animDir = path.dirname(lib);
+      const have = Object.entries(map).find(([name, from]) => from === rel && existsSync(path.join(animDir, name)));
+      let folder: string;
+      if (have) folder = path.join(animDir, have[0]);
+      else {
+        const anim = await importingAnimation(() => importAnimationFolder(file, animationImport()));
+        folder = anim.folder;
+        map[path.basename(folder)] = rel;
+        await mkdir(animDir, { recursive: true });
+        await writeFile(lib, JSON.stringify(map, null, 2), "utf8");
+      }
+      entry = path.join(folder, engine === "remotion" ? REMOTION_MARKER : "index.html");
+    }
+    const [id] = await importFiles([entry]);
     const meta = await recursos.meta(rel);
     if (meta.credit || meta.license || meta.source) {
       await updateProject((project) => {
@@ -1504,6 +1635,36 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     recursosChanged();
     return id;
+  }
+  /** A library item on the timeline for the assistant: imported, placed with its preset (one updateProject), its sound too. */
+  async function useRecursoFor(o: { path: string; playhead: number; start?: number; track?: string }): Promise<{ clipId: string; also?: string; applied: ResolvedPreset; start: number }> {
+    const it = await recursos.item(o.path, assetOf);
+    if (!it?.kind) throw new RecursosError(t("recursos.notFound", { f: o.path }), 404);
+    if (it.unavailable) throw new RecursosError(t("recursos.needsEngine"), 409);
+    const assetId = await importRecurso(it.path);
+    const companion = it.with ? await recursos.item(it.with, assetOf).catch(() => undefined) : undefined;
+    const withAsset = companion?.kind === "audio" ? await importRecurso(companion.path) : undefined;
+    await waitForMediaInfo([assetId, ...(withAsset ? [withAsset] : [])]);
+    let r: { clipId: string; also?: string } = { clipId: "" };
+    await updateProject((project) => {
+      const placed = placeRecurso(project, snapshot().media, {
+        assetId,
+        playhead: o.playhead,
+        start: o.start,
+        trackId: o.track,
+        preset: it.preset,
+        trackName: it.folder ? it.folder.split("/").pop() : undefined,
+        with: withAsset ? { assetId: withAsset, preset: companion?.preset } : undefined,
+      });
+      r = { clipId: placed.clipId, also: placed.also };
+      return placed.project;
+    }, "chat");
+    const clip = lp.project.clips.find((c) => c.id === r.clipId);
+    return { ...r, applied: it.preset ?? {}, start: clip?.start ?? o.start ?? o.playhead };
+  }
+  /** Waits until the media info of these assets is known (importFiles probes them). */
+  async function waitForMediaInfo(ids: string[]): Promise<void> {
+    for (let i = 0; i < 200 && ids.some((id) => !media.has(id)); i++) await new Promise((r) => setTimeout(r, 50));
   }
   app.post(
     "/api/recursos/import",
@@ -1681,6 +1842,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     learning,
     // The narrator option needs an ElevenLabs key (the card marks it when there is none).
     capabilities: () => ({ narration: settings.elevenLabsKeys.length > 0 }),
+    resources: async () => resourcesLines(await recursos.list(assetOf), { engines: { remotion: remotionOn() } }),
   });
   chatExtensions.push(autoEdit.extension());
 
@@ -1721,6 +1883,69 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       storeTranscript: (transcript) => transcripts.store(transcript),
     }),
     beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),
+  );
+  // The library ("resources") for the assistant: list, use, add, edit (recursos-chat.ts).
+  const recursosEngines = () => ({ remotion: remotionOn() });
+  chatExtensions.push(
+    recursosChatExtension({
+      state: recursosState,
+      engines: recursosEngines,
+      project: () => lp.project,
+      projectDir: () => lp.dir,
+      playhead: () => lp.project.editor?.playhead ?? 0,
+      describe: () => {
+        const s = snapshot();
+        return { file: s.file, timeline: s.timeline, media: s.media, missing: s.missing, error: s.error };
+      },
+      use: (o) => useRecursoFor({ path: o.path, playhead: lp.project.editor?.playhead ?? 0, start: o.start, track: o.track }),
+      add: async (o) => {
+        let path0: string;
+        if (o.from.path) {
+          if (statSync(o.from.path).isDirectory()) {
+            const abs = o.from.path;
+            path0 = await recursos.addFolder(o.folder, async (dest) => (await importingAnimation(() => importAnimationFolder(abs, { dest, ...frameSize(lp.project), fps: lp.project.format.fps }))).folder);
+            if (Object.values(o.meta).some((v) => v !== undefined)) await recursos.update(path0, o.meta);
+            recursosChanged();
+            return { path: path0 };
+          }
+          const r = await recursos.addFiles(o.folder, [o.from.path], { allowDuplicates: o.allowDuplicate, name: o.name });
+          if (r.duplicates.length) return { path: "", duplicateOf: r.duplicates[0].existing };
+          path0 = r.paths[0];
+          const noticed = r.noticed[0]?.chroma;
+          if (Object.values(o.meta).some((v) => v !== undefined)) await recursos.update(path0, o.meta);
+          let keyed: string | undefined;
+          if (noticed && o.noticeChroma) {
+            await recursos.setPresetKey(path0, "chromaKey", { color: noticed.color });
+            keyed = noticed.color;
+          }
+          recursosChanged();
+          return { path: path0, ...(keyed ? { noticed: { chroma: keyed } } : {}) };
+        }
+        const r = await recursosFromAsset({ asset: o.from.asset, clip: o.from.clip, folder: o.folder, name: o.name, allowDuplicates: o.allowDuplicate, meta: o.meta });
+        if (r.duplicates.length) return { path: "", duplicateOf: r.duplicates[0].existing };
+        path0 = r.paths[0];
+        let keyed: string | undefined;
+        const noticed = r.noticed[0]?.chroma;
+        if (noticed && o.noticeChroma) {
+          await recursos.setPresetKey(path0, "chromaKey", { color: noticed.color });
+          keyed = noticed.color;
+        }
+        recursosChanged();
+        return { path: path0, ...(keyed ? { noticed: { chroma: keyed } } : {}) };
+      },
+      update: async (o) => {
+        await recursos.update(o.path, o.meta);
+        if (o.detectChroma) {
+          const found = await recursos.detect(o.path);
+          if (!found) throw new RecursosError("No solid background colour found in the first frame.");
+          await recursos.setPresetKey(o.path, "chromaKey", { color: found.color });
+        }
+        const rel = o.moveTo ? await recursos.move(o.path, o.moveTo) : o.path;
+        recursosChanged();
+        return { path: rel };
+      },
+      resolved: (rel) => recursos.resolvedOf(rel),
+    }),
   );
   // What the editor can do on this machine, told in every prompt (capabilities.ts). First: its section leads the others'.
   // A feature with a model of its own gives its state here (e.g. `footageModel: () => !!model.file()`).
@@ -1883,23 +2108,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
       },
       startRender,
-      listRecursos: () => recursos.list(assetOf),
       searchMusic: (q) => catalog.search(q),
       downloadMusic: async (id) => {
         const rel = await recursos.download(catalog, id);
         recursosChanged();
         return rel;
       },
-      useRecurso: async (o) => {
-        const assetId = await importRecurso(o.path);
+      placeMusic: async (rel) => {
+        const assetId = await importRecurso(rel);
         let clipId = "";
         await updateProject((project) => {
-          const r = placeRecurso(project, snapshot().media, { category: o.category, assetId, playhead: o.playhead, duration: snapshot().timeline?.duration ?? 0, where: o.where });
+          const r = placeMusic(project, snapshot().media, { assetId, duration: snapshot().timeline?.duration ?? 0 });
           clipId = r.clipId;
           return r.project;
         }, "chat");
         return { clipId };
       },
+      resourcesSummary: async () => resourcesSummary(await recursos.outline(), { engines: recursosEngines() }),
       emit: (event) => {
         if (event.op === "busy") onChat(event.busy);
         broadcast({ type: "chat", event });

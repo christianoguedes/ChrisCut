@@ -242,6 +242,8 @@ describe("chat with an ACP agent", () => {
       renderHyperframes: false,
       agents: { dir: agentsDir(), searchSystem: false },
       remotionSkillsDir: path.resolve(import.meta.dirname, "fixtures", "remotion-skills"),
+      recursosDir: path.join(dir, "library"),
+      recursosDetect: null,
     });
   });
   afterAll(async () => {
@@ -331,6 +333,20 @@ describe("chat with an ACP agent", () => {
     expect(first.endsWith("oi")).toBe(true);
     // Nothing changed since: not sent again.
     expect(await prompt()).not.toContain("<memories-now>");
+  });
+
+  it("the resources that changed after the instructions were sent go again with the next message, once", async () => {
+    const prompt = async () => {
+      expect((await post("/api/chat", { text: "oi" })).status).toBe(202);
+      await idle();
+      const prompts = (await readFile(logFile(), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === "session/prompt");
+      return prompts.at(-1).params.prompt[0].text as string;
+    };
+    const add = await fetch(srv.url + "/api/recursos/add", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folder: "Logos", paths: [path.join(proj, "media", "logo.png")] }) });
+    expect(add.status).toBe(201);
+    const first = await prompt();
+    expect(first).toMatch(/^<resources-now>\n[\s\S]*- Logos\/ · 1 image[\s\S]*<\/resources-now>\n\n/);
+    expect(await prompt()).not.toContain("<resources-now>");
   });
 
   it("any vendor reads the same Agent Skills through the editor's tools: ChrisCut's and the official HyperFrames and Remotion ones", async () => {

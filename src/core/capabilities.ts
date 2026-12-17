@@ -291,14 +291,19 @@ export const CAPABILITIES: Capability[] = [
     title: "Music from the free catalog",
     what: "Find background music by mood, genre or words in free catalogs (Openverse, incompetech) and place it under the edit at 30 % with ducking and a fade out; the licence and the credit line stay with the file.",
     how: { skill: "chriscut-audio", tools: ["search_music", "use_music"], fields: f("assets[]", "credit", "license", "source"), manual: ["assets"], note: "with CC BY music, remind the person of the credit" },
-    ways: [{ needs: [], cost: "instant (needs the internet; the track is downloaded into the resources folder)" }],
+    ways: [{ needs: [], cost: "instant (needs the internet; the track is downloaded into the resources' music folder)" }],
   },
   {
     id: "resources",
-    title: "Resources (transitions, logos, stings, music)",
-    what: "The person's own reusable media, shared between projects: chroma-key transitions over a cut, the logo in a corner, an intro or outro sting, music already downloaded; each is placed with sensible defaults.",
-    how: { tools: ["list_recursos", "use_recurso"] },
+    title: "Resources (the person's own reusable media)",
+    what: "The person's reusable media, shared between projects, in folders they organise: logos, transitions, stings, music, lower thirds, animations, anything they keep. Each file can come with clip settings already applied (a chroma key in its background colour, a size and corner, a volume, a sound that goes with it). List, place at a time, add a file or a clip of the timeline to it, and edit what a file comes with.",
+    how: {
+      skill: "chriscut",
+      tools: ["list_recursos", "use_recurso", "add_recurso", "update_recurso"],
+      note: "the <resources> block of the instructions lists the folders; the whole list is in <auto-edit> during an auto edit",
+    },
     ways: instant,
+    extension: true,
   },
   {
     id: "look",

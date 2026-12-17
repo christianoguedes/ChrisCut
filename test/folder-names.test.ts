@@ -52,19 +52,25 @@ describe("folder names in the app's language", () => {
     expect(localizedPath(dir, "animations")).toBe(path.join(dir, "动画"));
   });
 
-  it("resources: new subfolders in the app's language; old ones listed too", async () => {
-    const dir = path.join(await freshDir("folder-names-res"), "Recursos");
-    await mkdir(path.join(dir, "Músicas"), { recursive: true });
-    await writeFile(path.join(dir, "Músicas", "old.mp3"), "");
+  it("resources: starter folders in the app's language; an old one keeps its name and its preset", async () => {
+    const base = await freshDir("folder-names-res");
     setLocale("en-US");
+    // An empty library gets the four starter folders, named in the app's language.
+    const fresh = new Recursos(path.join(base, "New"), new ProbeCache());
+    const s0 = await fresh.list(() => undefined);
+    expect(s0.root.folders.map((f) => f.name).sort()).toEqual(["Bumpers", "Logos", "Music", "Transitions"].sort());
+    expect(s0.root.folders.find((f) => f.name === "Transitions")!.own?.chromaKey?.enabled).toBe(true);
+    // A library made in Portuguese: nothing new is created next to it, and its folders keep their presets.
+    const dir = path.join(base, "Recursos");
+    await mkdir(path.join(dir, "Músicas"), { recursive: true });
+    await mkdir(path.join(dir, "Transições"), { recursive: true });
+    await writeFile(path.join(dir, "Músicas", "old.mp3"), "");
     const r = new Recursos(dir, new ProbeCache());
-    await r.ensureFolders();
-    // Music exists in Portuguese: kept; the others are created in English.
-    expect(r.folderOf("musicas")).toBe(path.join(dir, "Músicas"));
-    expect(r.folderOf("transicoes")).toBe(path.join(dir, "Transitions"));
-    await mkdir(path.join(dir, "Music"));
-    await writeFile(path.join(dir, "Music", "new.mp3"), "");
+    expect(await r.musicFolder()).toBe(path.join(dir, "Músicas"));
     const s = await r.list(() => undefined);
-    expect(s.categories.find((c) => c.id === "musicas")!.items.map((i) => i.path).sort()).toEqual(["Music/new.mp3", "Músicas/old.mp3"]);
+    expect(s.root.folders.map((f) => f.name).sort()).toEqual(["Músicas", "Transições"]);
+    expect(s.root.folders.find((f) => f.name === "Músicas")!.own?.audio?.volume).toBe(0.3);
+    expect(s.root.folders.find((f) => f.name === "Transições")!.own?.chromaKey?.color).toBe("green");
+    expect(s.root.folders.find((f) => f.name === "Músicas")!.items.map((i) => i.path)).toEqual(["Músicas/old.mp3"]);
   });
 });

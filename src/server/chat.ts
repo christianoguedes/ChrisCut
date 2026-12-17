@@ -67,7 +67,6 @@ import { SkillError } from "./agent-skills.js";
 import type {
   CatalogQuery,
   CatalogResult,
-  RecursoCategory,
   ChatContext,
   ChatEffort,
   ChatEvent,
@@ -128,11 +127,13 @@ export interface ChatHost {
   /** PNG of the editor window (desktop app only). */
   captureWindow?(): Promise<Buffer>;
   startRender(o: { draft: boolean; range?: { start: number; end: number } }): JobSummary;
-  listRecursos(): Promise<unknown>;
   searchMusic(q: CatalogQuery): Promise<CatalogResult>;
   /** Downloads a catalog track into the recursos folder; returns its relative path there. */
   downloadMusic(id: string): Promise<string>;
-  useRecurso(o: { path: string; category: RecursoCategory; where?: "start" | "end"; playhead: number }): Promise<{ clipId: string }>;
+  /** Puts a library music file on the timeline as the background track (the Music tab's behaviour). */
+  placeMusic(path: string): Promise<{ clipId: string }>;
+  /** The `<resources>` outline of the library for the system prompt (src/core/resources-text.ts). */
+  resourcesSummary?(): Promise<string>;
   /** Puts a HyperFrames composition on the timeline (or refreshes it). */
   addHyperframes(o: { path: string; start?: number; track?: string; duration?: number; role?: "tarja"; name?: string }): Promise<{ assetId: string; clipId?: string; status: string }>;
   /** Render state of the HyperFrames animations in the project. */
@@ -488,12 +489,6 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         return text({ job: job.id, status: job.status, note: "The render runs in the background; the user sees the progress and the file link in the interface." });
       },
     },
-    list_recursos: {
-      description:
-        "Lists the user's resources folder, shared between projects: transitions (videos on a green/blue background), logos (PNG), stings and music already downloaded, with duration, resolution and license.",
-      shape: {},
-      run: async () => text(await h.listRecursos()),
-    },
     search_music: {
       description:
         'Searches free background music. provider "incompetech" (default): ~1,400 tracks by Kevin MacLeod, CC BY 4.0; the result brings the genre and mood ids (e.g. "Uplifting", "Calming", "Epic") to filter by. provider "openverse": Creative Commons music by many artists, searches in English work best; commercial=true excludes NC licenses. length: short (<1 min), medium (1–3 min), long (>3 min).',
@@ -536,7 +531,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
       shape: { id: z.string().min(1) },
       run: async (i) => {
         const p = await h.downloadMusic(i.id as string);
-        const r = await h.useRecurso({ path: p, category: "musicas", playhead: h.playhead() });
+        const r = await h.placeMusic(p);
         return text({ ok: true, recurso: p, clip: r.clipId, summary: h.describe() });
       },
     },
@@ -687,20 +682,6 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         }
         await h.setProject(next);
         return text({ ok: true, custom: next.subtitles.style.custom, note: "Applied to every caption with word timings. Check it with screenshot (phrase: …)." });
-      },
-    },
-    use_recurso: {
-      description:
-        'Puts a file from the resources folder (path from list_recursos) into the edit with its category\'s default: a transition with green chroma key centred on the cut nearest the playhead; a logo in the top right corner for the whole video; a sting at the start (where="start") or the end (where="end"); music as the background track.',
-      shape: {
-        path: z.string().min(1),
-        category: z.enum(["transicoes", "logos", "vinhetas", "musicas"]),
-        where: z.enum(["start", "end"]).optional(),
-      },
-      run: async (i) => {
-        const o = i as { path: string; category: RecursoCategory; where?: "start" | "end" };
-        const r = await h.useRecurso({ ...o, playhead: h.playhead() });
-        return text({ ok: true, clip: r.clipId, summary: h.describe() });
       },
     },
   };
@@ -870,7 +851,7 @@ ${lines.join("\n")}
 `;
 }
 
-function systemPrompt(h: ChatHost, memory: { global: string; project: string }, candidates: string[] = []): string {
+function systemPrompt(h: ChatHost, memory: { global: string; project: string }, candidates: string[] = [], resources = ""): string {
   // Remotion is installed by the user: until then the assistant does not hear of it (prompt, manual, skills).
   const remotion = h.skills?.().remotion().installed ?? false;
   const manual = engineBlocks(existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "", { remotion });
@@ -904,7 +885,7 @@ The edit has a script: the words spoken in the clips of transcribed files, in ti
 - Two different things, never mix them up: fixing the TEXT (a misheard word, the spelling of a name, punctuation) changes only what the captions say: mcp__${EDITOR_SERVER}__correct_script_words, no timing or cut moves. CUTTING (remove words, filler, repetitions, a sentence; summarize to a target length) re-cuts the clips with ripple and moves everything after: mcp__${EDITOR_SERVER}__cut_script_ranges (restore with mcp__${EDITOR_SERVER}__restore_script_ranges).
 - ALWAYS ask for the user's approval before inserting a transcribed video (mcp__${EDITOR_SERVER}__apply_transcript_cuts) or cutting: show the plan first (what goes and why, how many seconds, the new length); a request that names exactly what to change is that approval. Transcribing (mcp__${EDITOR_SERVER}__transcribe_video) needs an ElevenLabs key or the local model, set up in ⚙ Settings → Transcription (if it is missing, explain that to the user).
 - The Text screen offers five cut levels; the person may name one. Manual: no automatic cuts. Light: pauses longer than ${PAUSE_CUT_DEFAULT} s, fillers and sounds (reasons ${LEVEL_KINDS.light.join(", ")}). Standard: Light plus repetitions (the best take stays) and mistakes (${LEVEL_KINDS.standard.filter((k) => !LEVEL_KINDS.light.includes(k)).join(", ")}). Tight: Standard plus off-topic passages and digressions (${LEVEL_KINDS.tight.filter((k) => !LEVEL_KINDS.standard.includes(k)).join(", ")}, and "outro"). Summary: what stays fits a target length. The pause cut is ${PAUSE_CUT_DEFAULT} s unless the person asks for another value. A level only proposes: list what would go and cut it only after the person agrees.
-${extensionsPrompt(h)}
+${extensionsPrompt(h)}${resources ? `\n## The person's resources\n<resources>\n${resources}\n</resources>\n` : ""}
 ## Memories
 You have two permanent memories, Markdown files the user also sees and edits in Settings; each bullet is an item with an id ([g4] global, [p2] this project's). The rules for saving and applying memories are in the base skill above ("Memories"). The files: global ${mf.global}; this project's ${mf.project}.
 
@@ -917,7 +898,7 @@ ${memoryForPrompt(memory.project)}
 </project-memory>
 ${candidatesBlock(candidates)}
 ## How to answer
-Do what was asked and, when done, say in a few sentences what changed (times and ids help the user find it on the timeline). For background music, transitions, logos and stings, use the resources (list_recursos, use_recurso) and the free music catalog (search_music, use_music); with CC BY music, remind the user of the credit (the "Credits" button in the Media tab).
+Do what was asked and, when done, say in a few sentences what changed (times and ids help the user find it on the timeline). For background music use the free catalog (search_music, use_music); the person's own reusable media (logos, transitions, stings, music, anything they keep) is in the resources folder (list_recursos, use_recurso); with CC BY music, remind the user of the credit (the "Credits" button in the Media tab).
 
 # Project file manual (.chris)
 
@@ -1292,6 +1273,7 @@ export class ChatSession {
   private afterTurn: { project: Project; at: number } | null = null;
   /** The memories as an ACP conversation last got them (Claude's system prompt is rebuilt for every message). */
   private memorySeen: string | null = null;
+  private resourcesSeen: string | null = null;
 
   constructor(
     private readonly host: ChatHost,
@@ -1360,6 +1342,7 @@ export class ChatSession {
     this.flowSent = new Set();
     this.afterTurn = null;
     this.memorySeen = null;
+    this.resourcesSeen = null;
   }
 
   /** Puts a saved conversation in memory. */
@@ -1955,6 +1938,7 @@ export class ChatSession {
     try {
       const memory = await this.host.readMemory();
       const candidates = (await this.host.memoryCandidates?.().catch(() => [])) ?? [];
+      const resources = (await this.host.resourcesSummary?.().catch(() => "")) ?? "";
       // What the person changed by hand since the assistant's last turn (never in a conversation's first message).
       let since = "";
       if (this.afterTurn) {
@@ -1977,14 +1961,17 @@ export class ChatSession {
       if (this.agent !== "claude") {
         const st = await this.ensureAcp();
         const seen = `${memory.global}\n${memory.project}`;
-        const intro = st.fresh ? `[Instructions from the ChrisCut editor, for the whole conversation]\n${systemPrompt(this.host, memory, candidates)}\n\n` : "";
+        const intro = st.fresh ? `[Instructions from the ChrisCut editor, for the whole conversation]\n${systemPrompt(this.host, memory, candidates, resources)}\n\n` : "";
         // The instructions go once: memories that changed since are sent again.
         const memoriesNow =
           !st.fresh && this.memorySeen !== null && this.memorySeen !== seen
             ? `<memories-now>\n<global-memory>\n${memoryForPrompt(memory.global)}\n</global-memory>\n<project-memory>\n${memoryForPrompt(memory.project)}\n</project-memory>\n</memories-now>\n\n`
             : "";
         this.memorySeen = seen;
-        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + contextBlock(this.host, context) + autoBlock + skills + since + attachedNote + userText, abort.signal);
+        // The same for the outline of the resources folder.
+        const resourcesNow = !st.fresh && this.resourcesSeen !== null && this.resourcesSeen !== resources ? `<resources-now>\n${resources}\n</resources-now>\n\n` : "";
+        this.resourcesSeen = resources;
+        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + resourcesNow + contextBlock(this.host, context) + autoBlock + skills + since + attachedNote + userText, abort.signal);
         this.handoffFrom = undefined;
         if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: t("chatSrv.maxTurns") });
         else if (stop === "refusal") this.push({ kind: "error", text: t("chatSrv.refused") });
@@ -2001,7 +1988,7 @@ export class ChatSession {
         permissionMode: "default",
         canUseTool: this.canUseTool(abort.signal),
         mcpServers: { [EDITOR_SERVER]: this.mcpServer() },
-        systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(this.host, memory, candidates), snapshot: false },
+        systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt(this.host, memory, candidates, resources), snapshot: false },
         includePartialMessages: true,
         // The user's own Claude Code settings and skills (e.g. their video skills) are available; its auto-memory is not (ours is above).
         settingSources: ["user"],
@@ -2162,14 +2149,10 @@ export function describeCall(name: string, input: unknown): string {
       return t("chatSrv.toolSkills");
     case "read_skill":
       return t("chatSrv.toolReadSkill", { name: short(i.file ? `${i.name} › ${i.file}` : i.name, 60) });
-    case "list_recursos":
-      return t("chatSrv.toolRecursos");
     case "search_music":
       return t("chatSrv.toolMusic", { q: i.q ? `: “${i.q}”` : "", mood: i.mood ? ` (${i.mood})` : "" });
     case "use_music":
       return t("chatSrv.toolUseMusic");
-    case "use_recurso":
-      return t("chatSrv.toolUseRecurso", { base: base(i.path) });
     case "transcribe_video":
       return t("chatSrv.toolTranscribe", { short: short(i.asset, 40) });
     case "read_transcript":

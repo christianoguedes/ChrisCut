@@ -20,7 +20,7 @@ export default {
   "top.renderTip": { en: "Render the video: high quality or draft (Ctrl+Shift+M: quick draft)", pt: "Renderizar o vídeo: alta qualidade ou rascunho (Ctrl+Shift+M: rascunho rápido)", es: "Renderizar el video: alta calidad o borrador (Ctrl+Shift+M: borrador rápido)", zh: "渲染视频：高质量或草稿（Ctrl+Shift+M：快速草稿）" },
   "top.chatTip": { en: "Chat with the AI assistant", pt: "Conversar com o assistente de IA", es: "Conversar con el asistente de IA", zh: "与 AI 助手对话" },
   "top.mediaTab": { en: "This project's files", pt: "Arquivos deste projeto", es: "Archivos de este proyecto", zh: "本项目的文件" },
-  "top.recursosTab": { en: "Transitions, logos, bumpers and music kept to use in any project", pt: "Transições, logos, vinhetas e músicas guardadas para usar em qualquer projeto", es: "Transiciones, logos, cortinillas y música guardados para usar en cualquier proyecto", zh: "保存下来可用于任何项目的转场、标志、片头片尾和音乐" },
+  "top.recursosTab": { en: "Your own media, kept to use in any project", pt: "Suas mídias, guardadas para usar em qualquer projeto", es: "Tus medios, guardados para usar en cualquier proyecto", zh: "你自己的素材，保存下来可用于任何项目" },
   "top.musicTab": { en: "Search free background music, listen and download", pt: "Buscar músicas de fundo livres, ouvir e baixar", es: "Buscar música de fondo libre, escuchar y descargar", zh: "搜索免费背景音乐、试听和下载" },
   "top.start": { en: "Start", pt: "Início", es: "Inicio", zh: "开头" },
   "top.prevFrame": { en: "Previous frame", pt: "Quadro anterior", es: "Fotograma anterior", zh: "上一帧" },

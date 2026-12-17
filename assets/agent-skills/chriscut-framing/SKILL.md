@@ -83,7 +83,7 @@ A reframe you did not look at is not done. In your answer name which clips were 
 - **Split screen**: two clips on two tracks, each with `crop` taking off the half it does not use and `x` / `y` moving its visible half into place. Vertical frame: one above the other (each `fit: "cover"` in half the height: use `scale` and `crop.top` / `crop.bottom`).
 - **A person over other footage**: `cutout: {}` on the person's clip, on a track above the footage; or over their own picture blurred: `cutout: {}` plus `backdrop: { "blur": 0.6 }` (a portrait look). The mask is made in the background, per clip range, free and slow; the preview shows the clip uncut until it is ready and an export waits for it. Best with one or a few people facing the camera; hair and fast motion are its weak points: look before promising.
 - **A green or blue background**: `chromaKey` (instant), not `cutout`.
-- **A logo**: `fit: "none"`, a corner, `opacity` 0.8 to 1; the person's own from the resources (`list_recursos`, `use_recurso`).
+- **A logo**: `fit: "none"`, a corner, `opacity` 0.8 to 1; the person's own from the resources (`use_recurso` applies the size and corner the file carries; move it with `transform` only for this video).
 
 ## Captions and graphics after framing
 

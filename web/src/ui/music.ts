@@ -9,7 +9,7 @@ import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { player } from "./player.js";
-import { useRecurso, type RecursosEnv } from "./recursos.js";
+import { useMusic, type RecursosEnv } from "./recursos.js";
 import { fmtNumber, t } from "../../../src/i18n/index.js";
 
 const PROVIDERS: { id: CatalogProvider; label: string; note: string }[] = [
@@ -199,7 +199,7 @@ export class MusicPanel {
     try {
       const r = await api.catalogDownload(tt.id);
       tt.downloaded = r.path;
-      if (andUse) await useRecurso(this.store, this.env, r.path, "musicas");
+      if (andUse) await useMusic(this.store, this.env, r.path);
     } catch (e) {
       this.env.message(`${tt.title}: ${(e as Error).message}`, "error");
     } finally {
@@ -211,7 +211,7 @@ export class MusicPanel {
   private async use(tt: CatalogTrack): Promise<void> {
     this.busy.add(tt.id);
     this.renderList();
-    await useRecurso(this.store, this.env, tt.downloaded!, "musicas");
+    await useMusic(this.store, this.env, tt.downloaded!);
     this.busy.delete(tt.id);
     this.renderList();
   }

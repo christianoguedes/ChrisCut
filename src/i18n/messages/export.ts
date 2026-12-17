@@ -12,7 +12,7 @@ export default {
   "export.copyWhole": { en: " Copy the whole videos and audio files", pt: " Copiar os vídeos e áudios inteiros", es: " Copiar los videos y audios completos", zh: " 复制完整的视频和音频" },
   "export.trimTo": { en: " Take only the part used of each one, with a margin of ", pt: " Levar só o trecho usado de cada um, com margem de ", es: " Llevar solo el fragmento usado de cada uno, con un margen de ", zh: " 只带走每个文件用到的片段，前后留出" },
   "export.trimHint": { en: "Re-encodes the parts in high quality; the exported project already points to them.", pt: "Recodifica os trechos em alta qualidade; o projeto exportado já aponta para eles.", es: "Recodifica los fragmentos en alta calidad; el proyecto exportado ya apunta a ellos.", zh: "以高质量重新编码这些片段；导出的项目会直接指向它们。" },
-  "export.unused": { en: " Also include library media that are not on the timeline", pt: " Incluir também mídias da biblioteca que não estão na timeline", es: " Incluir también medios de la biblioteca que no están en la línea de tiempo", zh: " 同时包含媒体库中未在时间线上使用的文件" },
+  "export.unused": { en: " Also include project media that are not on the timeline", pt: " Incluir também mídias do projeto que não estão na timeline", es: " Incluir también medios del proyecto que no están en la línea de tiempo", zh: " 同时包含项目中未在时间线上使用的媒体" },
   "export.title": { en: "Export project", pt: "Exportar projeto", es: "Exportar proyecto", zh: "导出项目" },
   "export.what": { en: "What to take", pt: "O que levar", es: "Qué llevar", zh: "要带走的内容" },
   "export.asZip": { en: " Export as .zip", pt: " Exportar como .zip", es: " Exportar como .zip", zh: " 导出为 .zip" },

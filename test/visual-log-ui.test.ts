@@ -53,11 +53,12 @@ const api = async <T,>(method: string, url: string, body?: unknown): Promise<T> 
 const stateOf = async (id: string) => (await api<ProjectSnapshot>("GET", "/api/project")).visualLog?.[id];
 const item = (name: string): Locator => page.locator("#library .lib-item", { has: page.locator(".name", { hasText: new RegExp(`^${name}$`) }) });
 const markState = (name: string) => item(name).locator(".vl-mark").getAttribute("data-state", { timeout: 500 }).catch(() => null);
-/** The visual log's entries of an item's menu (the first entry, the media window, is the footage search's). */
+/** The visual log's entries of an item's menu (the first entry, the media window, is the footage search's; the last, "Save to library…", the Library's). */
 const menuLabels = async () => {
   const all = await page.locator(".ctx-menu .ctx-item .ctx-label").allTextContents();
   expect(all[0]).toBe(t("footageUi.mediaMenu"));
-  return all.slice(1);
+  expect(all.at(-1)).toBe(t("recursos.saveClip"));
+  return all.slice(1, -1);
 };
 
 beforeAll(async () => {
@@ -113,13 +114,16 @@ afterAll(async () => {
 });
 
 describe("visual log in the editor", () => {
-  it("a file without a log has no mark; a sound has neither mark nor menu", async () => {
+  it("a file without a log has no mark; a sound has neither mark nor log entries in its menu", async () => {
     expect(await item("shots").locator(".vl-slot").count()).toBe(1);
     expect(await item("shots").locator(".vl-mark").count()).toBe(0);
     expect(await item("still").locator(".vl-mark").count()).toBe(0);
     expect(await item("beep").locator(".vl-slot").count()).toBe(0);
     await item("beep").click({ button: "right" });
-    expect(await page.locator(".ctx-menu").count()).toBe(0);
+    // Only the Library's entry.
+    expect(await page.locator(".ctx-menu .ctx-item .ctx-label").allTextContents()).toEqual([t("recursos.saveClip")]);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator(".ctx-menu").count()).toBe(0);
   });
 
   it("the mark follows the log being made, in place: waiting, being made with its %, ready", async () => {

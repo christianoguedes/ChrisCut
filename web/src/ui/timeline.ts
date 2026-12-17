@@ -46,8 +46,10 @@ export interface TimelineEnv {
   timeline(): ResolvedTimeline | null;
   /** In/out marks (I / O). */
   marks(): { in?: number; out?: number };
-  /** A recurso (from the Recursos tab) dropped on the timeline. */
-  dropRecurso(path: string, category: string, trackId: string | undefined, start: number): void;
+  /** A file of the Library tab dropped on the timeline. */
+  dropRecurso(path: string, trackId: string | undefined, start: number): void;
+  /** "Save to library…" on a clip: keeps its file (and its look as the file's preset) in a Library folder. */
+  saveToLibrary?(clipId: string, x: number, y: number): void;
   /** Reopen the transcription screen of a clip that came from it ("Edit transcript"). */
   /** Opens the Text screen at a clip's words (or at the word said at a timeline time). */
   editTranscript(clipId: string, time?: number): void;
@@ -289,6 +291,7 @@ export class TimelineView {
       isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
       kind === "video" || kind === "audio" ? { label: t("timeline.editTranscript"), icon: "transcript", key: "T", run: () => this.env.editTranscript(id, tt > c.start && tt < c.start + len ? tt : undefined) } : "-",
       ...(this.env.reframe && canReframeClip(p, this.store.media, c) ? [{ label: t("reframe.menu"), icon: "target", run: () => this.env.reframe?.(id) }] : []),
+      ...(this.env.saveToLibrary ? [{ label: t("recursos.saveClip"), icon: "folder", run: () => this.env.saveToLibrary?.(id, e.clientX, e.clientY) }] : []),
       linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
       kind !== "image"
@@ -1566,10 +1569,10 @@ export class TimelineView {
     const rec = e.dataTransfer?.getData("application/x-chris-recurso");
     if (rec) {
       e.preventDefault();
-      const { path, category } = JSON.parse(rec) as { path: string; category: string };
+      const { path } = JSON.parse(rec) as { path: string };
       const lane = this.laneAt(e.clientY);
       const tt = this.magnet ? snapTo(this.timeAt(e.clientX), snapPoints(this.store.project, this.store.media, { playhead: this.env.time() }), SNAP_PX / this.pps).t : this.timeAt(e.clientX);
-      this.env.dropRecurso(path, category, lane && lane !== "subs" && lane !== "new" ? lane : undefined, tt);
+      this.env.dropRecurso(path, lane && lane !== "subs" && lane !== "new" ? lane : undefined, tt);
       return;
     }
     const assetId = e.dataTransfer?.getData("application/x-chris-asset");

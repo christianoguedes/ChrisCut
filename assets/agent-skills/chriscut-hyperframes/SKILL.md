@@ -87,7 +87,7 @@ Declare each variable on the root and bind it:
 </div>
 ```
 
-Types: `string`, `number` (`min`, `max`, `step`), `color`, `boolean`, `enum` (`options: [{value, label}]`); `var(--id)` in CSS and `data-var-src` on images also work. Each clip of the same animation gives its own values in `clips[].variables` of the project (`patch_project`); the user edits them in the inspector (Texts / Variables). To change one clip's text, set its variables instead of editing the HTML (the HTML is shared by every clip of the animation). A text of several lines is one variable per line. Size the box for longer words than your default (no fixed width that cuts the text): a `screenshot` with a long value on the clip shows whether it still fits.
+Types: `string`, `number` (`min`, `max`, `step`), `color`, `boolean`, `enum` (`options: [{value, label}]`); `var(--id)` in CSS and `data-var-src` on images also work. Each clip of the same animation gives its own values in `clips[].variables` of the project (`patch_project`); the user edits them in the inspector (Texts / Variables). To change one clip's text, set its variables instead of editing the HTML (the HTML is shared by every clip of the animation). A text of several lines is one variable per line. A finished animation worth reusing can be kept with `add_recurso` (its `clip`); in another project `use_recurso` brings a copy. Size the box for longer words than your default (no fixed width that cuts the text): a `screenshot` with a long value on the clip shows whether it still fits.
 
 ## Write it so the user can edit it without code
 

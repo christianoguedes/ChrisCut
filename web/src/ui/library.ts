@@ -20,6 +20,7 @@ import { iconButton, inlineIcon } from "./icons.js";
 import { addClip, addTrack } from "../../../src/core/edit.js";
 import { isAnimationAsset, type Asset, type Project } from "../../../src/schema/project.js";
 import { api } from "../api.js";
+import { pickLibraryFolder } from "./recursos.js";
 import { pickFiles } from "./filebrowser.js";
 import { FOLDER_MAX_FILES, planDrop, readDrop } from "./import-drop.js";
 import { desktop } from "../desktop.js";
@@ -235,12 +236,13 @@ export class Library {
       e.dataTransfer!.setData("application/x-chris-asset", a.id);
       e.dataTransfer!.effectAllowed = "copy";
     });
-    if (visual)
-      item.addEventListener("contextmenu", (e) => {
-        e.preventDefault();
-        const search: MenuItem[] = this.env.openMedia ? [{ label: t("footageUi.mediaMenu"), icon: "search", run: () => this.env.openMedia!(a.id) }, "-"] : [];
-        openMenu(e.clientX, e.clientY, [...search, ...visualLogMenu(a.id, a.name ?? a.id, this.store.snapshot.visualLog?.[a.id], this.env)]);
-      });
+    item.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const keep: MenuItem = { label: t("recursos.saveClip"), icon: "folder", run: () => void this.saveToRecursos(a.id, e) };
+      if (!visual) return openMenu(e.clientX, e.clientY, [keep]);
+      const search: MenuItem[] = this.env.openMedia ? [{ label: t("footageUi.mediaMenu"), icon: "search", run: () => this.env.openMedia!(a.id) }, "-"] : [];
+      openMenu(e.clientX, e.clientY, [...search, ...visualLogMenu(a.id, a.name ?? a.id, this.store.snapshot.visualLog?.[a.id], this.env), "-", keep]);
+    });
     // A double click opens the file in the media window (not on its buttons).
     if (m && kind !== "animation" && this.env.openMedia)
       item.addEventListener("dblclick", (e) => {
@@ -267,41 +269,15 @@ export class Library {
       this.store.select({ kind: "clip", id: clipId });
   }
 
-  private saveToRecursos(assetId: string, e: MouseEvent): void {
-    document.querySelector(".lib-menu")?.remove();
-    const menu = h(
-      "div",
-      { class: "lib-menu" },
-      h("b", {}, t("library.keepIn")),
-      ...(
-        [
-          ["transicoes", t("cat.transitions")],
-          ["logos", t("cat.logos")],
-          ["vinhetas", t("cat.vinhetas")],
-          ["musicas", t("cat.music")],
-        ] as const
-      ).map(([id, label]) =>
-        h(
-          "button",
-          {
-            onclick: async () => {
-              menu.remove();
-              try {
-                await api.recursosFromAsset(id, assetId);
-                this.env.message(t("library.kept", { label: label }), "info");
-              } catch (err) {
-                this.env.message((err as Error).message, "error");
-              }
-            },
-          },
-          label,
-        ),
-      ),
-    );
-    menu.style.left = `${e.clientX}px`;
-    menu.style.top = `${e.clientY}px`;
-    document.body.appendChild(menu);
-    setTimeout(() => document.addEventListener("pointerdown", (ev) => !menu.contains(ev.target as Node) && menu.remove(), { once: true }));
+  private async saveToRecursos(assetId: string, e: MouseEvent): Promise<void> {
+    const folder = await pickLibraryFolder(e.clientX, e.clientY);
+    if (!folder) return;
+    try {
+      await api.recursosFromAsset(folder.path, assetId);
+      this.env.message(t("library.kept", { label: folder.label }), "info");
+    } catch (err) {
+      this.env.message((err as Error).message, "error");
+    }
   }
 
   /** Credits required by the licenses of the files used in the edit. */

@@ -154,6 +154,11 @@ describe("the chips and the <auto-edit> block (pure)", () => {
     // An empty timeline is said, not listed.
     const empty = autoEditContext({ ...project, clips: [] }, sources, { transcribed: [], visualLogs: null }, { width: 1920, height: 1080 });
     expect(autoEditBlock(autoEditDefaults(), empty)).toContain("media: the timeline is empty");
+    // The library's lines: a heading and the lines when there are some; nothing otherwise.
+    const withRes = autoEditBlock(autoEditDefaults(), ctx, { resources: ["Logos/a.png · image 400×200 · top-right, 22% wide"] });
+    expect(withRes).toContain("resources (the person's own reusable media, not on the timeline;");
+    expect(withRes).toContain("\nLogos/a.png · image 400×200 · top-right, 22% wide\n");
+    expect(autoEditBlock(autoEditDefaults(), ctx)).not.toContain("resources (");
   });
 
   it("creativity and style: defaults, wrong values refused by name, and their lines in the block", () => {
@@ -503,7 +508,11 @@ describe("auto edit through the chat", () => {
     dir = await freshDir("auto-edit");
     file = await makeSample(path.join(dir, "proj"), { long: false });
     const settings = await new UserSettings(path.join(dir, "user", "settings.json")).load();
-    srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, settings, agentQuery: agent.query, elevenLabsFetch: fakeEleven as never });
+    // The person's library: one logo of their own, not on the timeline.
+    const rec = path.join(dir, "library");
+    await mkdir(path.join(rec, "Logos"), { recursive: true });
+    await copyFile(path.join(dir, "proj", "media", "logo.png"), path.join(rec, "Logos", "marca.png"));
+    srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, settings, agentQuery: agent.query, elevenLabsFetch: fakeEleven as never, recursosDir: rec, recursosDetect: null });
     ws = new WebSocket(srv.url.replace("http", "ws") + "/api/events");
     ws.on("message", (d) => {
       const ev = JSON.parse(String(d)) as ServerEvent;
@@ -555,6 +564,9 @@ describe("auto edit through the chat", () => {
     expect(prompt).toContain("Follow the `chriscut-auto-edit` skill (in this message as a <skill> block the first time; otherwise read it with read_skill).");
     expect(prompt).toContain("priority: the person's text (this message, then the conversation so far) > the options that are on (and the style) > the project memory > the global memory > the creativity level > the style's recipe and the skill's defaults.");
     expect(prompt).toContain("creativity: 2 (balanced)");
+    // The person's own library, file by file.
+    expect(prompt).toContain("resources (the person's own reusable media, not on the timeline;");
+    expect(prompt).toContain("\n- Logos/marca.png · image 480×240 · top-right, 22% wide");
     expect(prompt).toContain("options: captions=off narrator=off animations=off duration=30 keep_order=off music=on cut_pauses=on ");
     expect(prompt).toContain("- music: background music");
     expect(prompt).toMatch(/off \(not asked for[^\n]*\): captions, narrator, animations, keep_order, lower_thirds/);

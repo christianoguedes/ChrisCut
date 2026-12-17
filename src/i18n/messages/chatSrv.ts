@@ -41,6 +41,8 @@ export default {
   "chatSrv.toolRecursos": { en: "Looked at the resources folder", pt: "Olhou a pasta de recursos", es: "Miró la carpeta de recursos", zh: "查看了素材文件夹" },
   "chatSrv.toolMusic": { en: "Searched music{q}{mood}", pt: "Buscou músicas{q}{mood}", es: "Buscó música{q}{mood}", zh: "搜索了音乐{q}{mood}" },
   "chatSrv.toolUseMusic": { en: "Added background music", pt: "Colocou uma música de fundo", es: "Puso música de fondo", zh: "添加了背景音乐" },
+  "chatSrv.toolAddRecurso": { en: "Saved {name} in the library", pt: "Guardou {name} na biblioteca", es: "Guardó {name} en la biblioteca", zh: "已将 {name} 保存到素材库" },
+  "chatSrv.toolUpdateRecurso": { en: "Changed {base} in the library", pt: "Alterou {base} na biblioteca", es: "Cambió {base} en la biblioteca", zh: "修改了素材库中的 {base}" },
   "chatSrv.toolUseRecurso": { en: "Used the resource {base}", pt: "Usou o recurso {base}", es: "Usó el recurso {base}", zh: "使用了素材 {base}" },
   "chatSrv.toolTranscribe": { en: "Started transcribing {short}", pt: "Começou a transcrever {short}", es: "Empezó a transcribir {short}", zh: "开始转录 {short}" },
   "chatSrv.toolReadTranscript": { en: "Read the transcription of {short}", pt: "Leu a transcrição de {short}", es: "Leyó la transcripción de {short}", zh: "读取了 {short} 的转录" },

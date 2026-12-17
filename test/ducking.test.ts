@@ -13,7 +13,7 @@ import { valueAt } from "../src/core/animation.js";
 import { duckExpr, duckGainAt, duckKeyframes, duckPlan, duckSettings, mergeSpans, speechOnTimeline, wordsToSpeech, type Span } from "../src/core/ducking.js";
 import { lockDuck, setClipDuck, unlockDuck } from "../src/core/edit.js";
 import { ffmpegPath, runFfmpeg } from "../src/core/ffmpeg.js";
-import { placeRecurso } from "../src/core/place-recurso.js";
+import { placeMusic } from "../src/core/place-recurso.js";
 import { folderName } from "../src/core/folder-names.js";
 import { detectSpeech, fileKeyOf, framesToSpeech, speechOf } from "../src/core/speech.js";
 import { resolveTimeline, type SourceInfo } from "../src/core/timeline.js";
@@ -127,9 +127,9 @@ describe("the ducking curve", () => {
     expect(setClipDuck(p, "c", undefined).clips[0]!.audio.duck).toBeUndefined();
   });
 
-  it("music placed from the resources (and the Music tab) ducks by default", () => {
+  it("music placed from the Music tab ducks by default", () => {
     const p = parseProject({ assets: [{ id: "song", type: "audio", path: "s.mp3" }], tracks: [{ id: "v1" }], clips: [] });
-    const r = placeRecurso(p, { song: { kind: "audio", duration: 30, width: 0, height: 0, hasAudio: true } } as never, { category: "musicas", assetId: "song", playhead: 0, duration: 10 });
+    const r = placeMusic(p, { song: { kind: "audio", duration: 30, width: 0, height: 0, hasAudio: true } } as never, { assetId: "song", duration: 10 });
     expect(r.project.clips.find((c) => c.id === r.clipId)!.audio.duck).toEqual({});
   });
 });

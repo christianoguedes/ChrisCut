@@ -5,19 +5,23 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { ffmpegPath, run } from "../src/core/ffmpeg.js";
-import { placeRecurso } from "../src/core/place-recurso.js";
-import { parseProject, type Project } from "../src/schema/project.js";
+import { placeMusic, placeRecurso } from "../src/core/place-recurso.js";
+import { applyPreset, PRESET_KEYS, presetFromClip, resolvePreset, ResourcePresetSchema, STARTER_PRESETS, type ResourcePreset } from "../src/core/resource-preset.js";
+import { ClipSchema, parseProject, type Clip, type Project } from "../src/schema/project.js";
+import { ProbeCache } from "../src/core/probe.js";
+import { Recursos } from "../src/server/recursos.js";
+import { detectChroma } from "../src/server/recurso-detect.js";
 import { MusicCatalog } from "../src/server/catalog.js";
 import { fakeAgent } from "./fake-agent.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { ProjectSnapshot } from "../src/server/types.js";
 import { freshDir } from "./helpers.js";
-import { t } from "../src/i18n/index.js";
+import { setLocale, t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -116,13 +120,14 @@ describe("music catalog", () => {
 });
 
 describe("placing recursos", () => {
-  const base = (): { p: Project; media: ProjectSnapshot["media"] } => {
+  const m = (kind: "video" | "image" | "audio", duration: number, width = 1920, height = 1080) => ({ kind, duration, width, height, fps: 30, hasAudio: true, hdr: false, proxyReady: true, url: "" });
+  const base = (aspect: "9:16" | "16:9" = "9:16"): { p: Project; media: ProjectSnapshot["media"] } => {
     const p = parseProject({
+      format: { aspect },
       assets: [
         { id: "v", type: "video", path: "v.mp4" },
         { id: "wipe", type: "video", path: "w.mp4", name: "wipe azul.mp4" },
         { id: "logo", type: "image", path: "l.png" },
-        { id: "intro", type: "video", path: "i.mp4" },
         { id: "song", type: "audio", path: "s.mp3" },
       ],
       tracks: [{ id: "v1" }],
@@ -132,48 +137,299 @@ describe("placing recursos", () => {
       ],
       subtitles: { items: [{ start: 1, end: 2, text: "oi" }] },
     });
-    const m = (kind: "video" | "image" | "audio", duration: number, width = 1920, height = 1080) => ({ kind, duration, width, height, fps: 30, hasAudio: true, hdr: false, proxyReady: true, url: "" });
-    return { p, media: { v: m("video", 20), wipe: m("video", 1), logo: m("image", 0, 400, 200), intro: m("video", 3), song: m("audio", 60, 0, 0) } };
+    return { p, media: { v: m("video", 20), wipe: m("video", 1), logo: m("image", 0, 400, 200), song: m("audio", 60, 0, 0) } };
   };
 
-  it("transition: chroma key, centered on the nearest cut, under the logos", () => {
+  it("a file goes at the playhead on a new track, with its preset", () => {
     const { p, media } = base();
-    const r = placeRecurso(p, media, { category: "transicoes", assetId: "wipe", playhead: 4.6, duration: 10 });
+    const preset = resolvePreset([{ chromaKey: { color: "blue" }, fit: "cover" }]);
+    const r = placeRecurso(p, media, { assetId: "wipe", playhead: 4.6, preset, trackName: "Stings" });
     const c = r.project.clips.find((x) => x.id === r.clipId)!;
-    expect(c.start).toBeCloseTo(3.5, 3);
-    expect(c.chromaKey?.color).toBe("blue"); // "azul" in the name
+    expect(c.start).toBeCloseTo(4.6, 3);
+    expect(c.chromaKey).toMatchObject({ enabled: true, color: "blue", similarity: 0.15 });
     expect(c.transform.fit).toBe("cover");
-    expect(r.project.tracks.find((tt4) => tt4.id === c.track)?.name).toBe(t("cat.transitions"));
+    expect(r.project.tracks.length).toBe(2);
+    expect(r.project.tracks.at(-1)).toMatchObject({ id: c.track, name: "Stings" });
   });
 
-  it("logo: top-right corner, ~22% of the width, whole video", () => {
+  it("place: a corner and a width, in any frame", () => {
+    const tall = base("9:16");
+    let r = placeRecurso(tall.p, tall.media, { assetId: "logo", playhead: 0, preset: resolvePreset([STARTER_PRESETS.logos]) });
+    let c = r.project.clips.find((x) => x.id === r.clipId)!;
+    expect(c.transform.fit).toBe("none");
+    expect(c.transform.scale).toBeCloseTo(0.594, 3);
+    expect(Math.abs(c.transform.x! - 918)).toBeLessThanOrEqual(1);
+    expect(Math.abs(c.transform.y! - 102)).toBeLessThanOrEqual(1);
+    expect(c.transform.opacity).toBe(0.9);
+    const wide = base("16:9");
+    r = placeRecurso(wide.p, wide.media, { assetId: "logo", playhead: 0, preset: resolvePreset([STARTER_PRESETS.logos]) });
+    c = r.project.clips.find((x) => x.id === r.clipId)!;
+    const right = c.transform.x! + (400 * c.transform.scale!) / 2;
+    expect(Math.abs(right - (1920 - Math.round(0.04 * 1920)))).toBeLessThanOrEqual(1);
+  });
+
+  it("an explicit track and time are respected", () => {
     const { p, media } = base();
-    const r = placeRecurso(p, media, { category: "logos", assetId: "logo", playhead: 3, duration: 10 });
+    const r = placeRecurso(p, media, { assetId: "wipe", playhead: 9, trackId: "v1", start: 12 });
     const c = r.project.clips.find((x) => x.id === r.clipId)!;
-    expect(c).toMatchObject({ start: 0, duration: 10, transform: { fit: "none", opacity: 0.9 } });
-    const s = c.transform.scale!;
-    expect(400 * s).toBeCloseTo(1080 * 0.22, 0);
-    expect(c.transform.x! + (400 * s) / 2).toBeLessThan(1080);
-    expect(r.project.tracks.at(-1)!.name).toBe(t("cat.logos"));
+    expect(c).toMatchObject({ track: "v1", start: 12 });
+    expect(r.project.tracks.length).toBe(1);
   });
 
-  it("vinheta at the start pushes the edit (and the subtitles) later", () => {
+  it("audio goes on a new track at the bottom; a companion sound too", () => {
     const { p, media } = base();
-    const r = placeRecurso(p, media, { category: "vinhetas", assetId: "intro", playhead: 5, duration: 10, where: "start" });
-    expect(r.project.clips.find((x) => x.id === r.clipId)).toMatchObject({ start: 0, track: "v1" });
-    expect(r.project.clips.find((x) => x.id === "a")!.start).toBe(3);
-    expect(r.project.clips.find((x) => x.id === "b")!.start).toBe(7);
-    expect(r.project.subtitles.items[0]).toMatchObject({ start: 4, end: 5 });
-    const end = placeRecurso(p, media, { category: "vinhetas", assetId: "intro", playhead: 5, duration: 10, where: "end" });
-    expect(end.project.clips.find((x) => x.id === end.clipId)!.start).toBe(10);
+    const r = placeRecurso(p, media, { assetId: "song", playhead: 2 });
+    expect(r.project.tracks[0].id).toBe(r.project.clips.find((x) => x.id === r.clipId)!.track);
+    const w = placeRecurso(p, media, { assetId: "wipe", playhead: 3, with: { assetId: "song", preset: { audio: { volume: 0.5 } } } });
+    const sound = w.project.clips.find((x) => x.id === w.also)!;
+    expect(sound).toMatchObject({ start: 3, audio: { volume: 0.5 } });
+    expect(w.project.tracks[0].id).toBe(sound.track);
+    expect(w.project.tracks.at(-1)!.id).toBe(w.project.clips.find((x) => x.id === w.clipId)!.track);
   });
 
-  it("music: whole video, 30% volume, fade out", () => {
+  it("nothing else moves", () => {
     const { p, media } = base();
-    const r = placeRecurso(p, media, { category: "musicas", assetId: "song", playhead: 5, duration: 10 });
+    const r = placeRecurso(p, media, { assetId: "wipe", playhead: 3.9, preset: resolvePreset([STARTER_PRESETS.transitions]) });
+    expect(r.project.clips.filter((c) => c.id !== r.clipId)).toEqual(p.clips);
+    expect(r.project.subtitles).toEqual(p.subtitles);
+  });
+
+  it("placeMusic: whole video, 30% volume, ducking, fade out", () => {
+    const { p, media } = base();
+    const r = placeMusic(p, media, { assetId: "song", duration: 10 });
     const c = r.project.clips.find((x) => x.id === r.clipId)!;
-    expect(c).toMatchObject({ start: 0, out: 10, audio: { volume: 0.3 }, transitionOut: { type: "dissolve", duration: 2 } });
+    expect(c).toMatchObject({ start: 0, out: 10, audio: { volume: 0.3, duck: {} }, transitionOut: { type: "dissolve", duration: 2 } });
     expect(r.project.tracks[0].name).toBe(t("cat.music"));
+  });
+});
+
+describe("resource presets", () => {
+  it("R1 a nearer preset replaces a key; R2 null removes it; R3 the name hints an inherited colour", () => {
+    const folder: ResourcePreset = { chromaKey: { color: "green", similarity: 0.2 }, fit: "cover", opacity: 0.8 };
+    expect(resolvePreset([folder, { chromaKey: { color: "blue" } }])).toEqual({ chromaKey: { color: "blue" }, fit: "cover", opacity: 0.8 });
+    expect(resolvePreset([folder, { opacity: null }])).toEqual({ chromaKey: { color: "green", similarity: 0.2 }, fit: "cover" });
+    expect(resolvePreset([folder, undefined], "wipe azul.mp4").chromaKey?.color).toBe("blue");
+    // A colour the file itself names is kept.
+    expect(resolvePreset([{ chromaKey: { color: "green" } }, { chromaKey: { color: "green" } }], "wipe azul.mp4").chromaKey?.color).toBe("green");
+  });
+
+  it("applyPreset with every key gives a valid clip; the schema refuses unknown keys", () => {
+    const all: ResourcePreset = {
+      chromaKey: { color: "#123456" },
+      fit: "contain",
+      place: { anchor: "bottom-left", width: 0.3, margin: 0.05 },
+      opacity: 0.5,
+      rotation: 10,
+      duration: 4,
+      speed: 2,
+      audio: { volume: 0.4, muted: false, fadeIn: 0.5, fadeOut: 0.5, duck: true },
+      fadeIn: 0.3,
+      fadeOut: 0.3,
+      crop: { left: 0.1 },
+      backdrop: true,
+      cutout: true,
+      role: "tarja",
+      variables: { name: "Ana" },
+    };
+    for (const k of PRESET_KEYS) expect(all, k).toHaveProperty(k);
+    const clip = ClipSchema.parse({ id: "c", asset: "x", track: "v1", start: 0 });
+    for (const kind of ["video", "image", "audio", "animation"] as const) {
+      const c = applyPreset(clip, resolvePreset([all]), { source: { width: 800, height: 600 }, frame: { width: 1080, height: 1920 }, kind });
+      expect(() => ClipSchema.parse(c)).not.toThrow();
+    }
+    expect(ResourcePresetSchema.safeParse({ zoom: 2 }).success).toBe(false);
+  });
+
+  it("presetFromClip is the inverse of applyPreset for what a clip shows", () => {
+    const clip: Clip = ClipSchema.parse({
+      id: "c",
+      asset: "x",
+      track: "v1",
+      start: 3,
+      chromaKey: { enabled: true, color: "blue", similarity: 0.2, blend: 0.1 },
+      transform: { fit: "none", scale: 0.5, x: 900, y: 130, opacity: 0.7 },
+      audio: { volume: 0.6, duck: {} },
+      transitionIn: { type: "dissolve", duration: 0.4 },
+    });
+    const p = presetFromClip(clip, { source: { width: 400, height: 200 }, frame: { width: 1080, height: 1920 }, kind: "image" });
+    expect(p.chromaKey).toMatchObject({ color: "blue", similarity: 0.2 });
+    expect(p.opacity).toBe(0.7);
+    expect(p.audio).toMatchObject({ volume: 0.6, duck: true });
+    expect(p.fadeIn).toBe(0.4);
+    const back = applyPreset(ClipSchema.parse({ id: "d", asset: "x", track: "v1", start: 0 }), resolvePreset([p]), { source: { width: 400, height: 200 }, frame: { width: 1080, height: 1920 }, kind: "image" });
+    expect(back.transform.scale).toBeCloseTo(0.5, 2);
+    expect(Math.abs(back.transform.x! - 900)).toBeLessThanOrEqual(2);
+    expect(Math.abs(back.transform.y! - 130)).toBeLessThanOrEqual(2);
+    // Keyframes are never captured.
+    const keyed = ClipSchema.parse({ ...clip, keyframes: { opacity: [{ t: 0, v: 0 }, { t: 1, v: 1 }] } });
+    expect(presetFromClip(keyed, { source: { width: 400, height: 200 }, frame: { width: 1080, height: 1920 }, kind: "image" })).not.toHaveProperty("keyframes");
+  });
+});
+
+describe("the resources folder", () => {
+  const touch = async (file: string) => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "x");
+  };
+  const lib = (d: string) => new Recursos(d, new ProbeCache(), { detect: undefined });
+
+  it("the tree: nested folders, an empty one, hidden and unknown files left out, sorted", async () => {
+    const d = path.join(dir, "tree");
+    await touch(path.join(d, "B", "x.png"));
+    await touch(path.join(d, "a", "deep", "deeper", "z.mp4"));
+    await touch(path.join(d, "a", "note.txt"));
+    await touch(path.join(d, ".hidden", "h.png"));
+    await mkdir(path.join(d, "Empty"), { recursive: true });
+    const s = await lib(d).list(() => undefined);
+    expect(s.root.folders.map((f) => f.name)).toEqual(["a", "B", "Empty"]);
+    expect(s.root.folders[0].folders[0].folders[0].items.map((i) => i.path)).toEqual(["a/deep/deeper/z.mp4"]);
+    expect(s.root.folders[0].items).toEqual([]);
+    expect(s.total).toBe(2);
+  });
+
+  it("the migration of the starter folders, once", async () => {
+    setLocale("en-US");
+    const d = path.join(dir, "migrate");
+    await touch(path.join(d, "Transitions", "a.mp4"));
+    await touch(path.join(d, "Transições", "b.mp4"));
+    await touch(path.join(d, "Logos", "l.png"));
+    await writeFile(path.join(d, ".recursos.json"), JSON.stringify({ files: { "Transitions/a.mp4": { credit: "me" } }, folders: { Logos: { preset: {} } } }));
+    const r = lib(d);
+    await r.list(() => undefined);
+    const side = JSON.parse(await readFile(path.join(d, ".recursos.json"), "utf8"));
+    expect(side.version).toBe(2);
+    expect(side.folders.Transitions.preset.chromaKey.color).toBe("green");
+    expect(side.folders["Transições"].preset.chromaKey.color).toBe("green");
+    expect(side.folders.Logos).toEqual({ preset: {} });
+    expect(side.files["Transitions/a.mp4"].credit).toBe("me");
+    const before = (await stat(path.join(d, ".recursos.json"))).mtimeMs;
+    await lib(d).list(() => undefined);
+    expect((await stat(path.join(d, ".recursos.json"))).mtimeMs).toBe(before);
+  });
+
+  it("seeding: an empty folder gets the four starter folders; one with a file gets none", async () => {
+    const d = path.join(dir, "seed-full");
+    await touch(path.join(d, "only.png"));
+    const s = await lib(d).list(() => undefined);
+    expect(s.root.folders).toEqual([]);
+    expect(s.root.items.map((i) => i.path)).toEqual(["only.png"]);
+  });
+
+  it("add copies into a nested folder; a clash gets a free name", async () => {
+    const d = path.join(dir, "add");
+    const src = path.join(dir, "src-file.png");
+    await writeFile(src, "picture");
+    const r = lib(d);
+    await r.mkdir("Brand/Logos");
+    expect((await r.addFiles("Brand/Logos", [src])).paths).toEqual(["Brand/Logos/src-file.png"]);
+    expect(existsSync(src)).toBe(true);
+    const again = await r.addFiles("Brand/Logos", [src], { allowDuplicates: true });
+    expect(again.paths).toEqual(["Brand/Logos/src-file_2.png"]);
+    const dup = await r.addFiles("Brand/Logos", [src]);
+    expect(dup.paths).toEqual([]);
+    expect(dup.duplicates[0]).toMatchObject({ name: "src-file.png" });
+  });
+
+  it("folder, move, delete; and their refusals", async () => {
+    const d = path.join(dir, "ops");
+    const r = lib(d);
+    await r.mkdir("One");
+    await touch(path.join(d, "One", "f.png"));
+    await r.update("One/f.png", { tags: ["logo"] });
+    await r.update("One", { note: "mine", preset: { opacity: 0.5 } });
+    expect(await r.move("One", "Two")).toBe("Two");
+    const side = JSON.parse(await readFile(path.join(d, ".recursos.json"), "utf8"));
+    expect(side.files["Two/f.png"].tags).toEqual(["logo"]);
+    expect(side.folders.Two).toMatchObject({ note: "mine", preset: { opacity: 0.5 } });
+    expect(side.files["One/f.png"]).toBeUndefined();
+    await r.mkdir("Two/Inner");
+    await expect(r.move("Two", "Two/Inner/Two")).rejects.toMatchObject({ status: 400 });
+    await r.mkdir("Three");
+    await expect(r.move("Three", "Two")).rejects.toMatchObject({ status: 409 });
+    await expect(r.mkdir("../out")).rejects.toMatchObject({ status: 400 });
+    await expect(r.mkdir("CON")).rejects.toMatchObject({ status: 400 });
+    expect(() => r.resolve(path.resolve(dir, "elsewhere"))).toThrow();
+    await expect(r.remove("Two")).rejects.toMatchObject({ status: 409 });
+    await r.remove("Three");
+    expect(existsSync(path.join(d, "Three"))).toBe(false);
+    await r.remove("Two/f.png");
+    await r.remove("Two", { recursive: true });
+    expect(existsSync(path.join(d, "Two"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("a link to a folder is not followed", async () => {
+    const d = path.join(dir, "links");
+    await touch(path.join(dir, "outside", "secret.png"));
+    await mkdir(d, { recursive: true });
+    await symlink(path.join(dir, "outside"), path.join(d, "Linked"));
+    await touch(path.join(d, "Real", "r.png"));
+    const s = await lib(d).list(() => undefined);
+    expect(s.root.folders.map((f) => f.name)).toEqual(["Real"]);
+  });
+
+  it("on adding, the background colour is measured: kept by a keyed folder, only noticed elsewhere", async () => {
+    setLocale("en-US");
+    const d = path.join(dir, "measured");
+    const blue = path.join(dir, "blue-wipe.mp4");
+    await run(ffmpegPath(), ["-y", "-f", "lavfi", "-i", "color=c=0x0000FF:s=320x240:r=30:d=1", "-vf", "drawbox=x=100:y=80:w=120:h=80:color=white:t=fill", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", blue]);
+    const r = new Recursos(d, new ProbeCache(), { detect: detectChroma });
+    await r.list(() => undefined); // the starter folders
+    const keyed = await r.addFiles("Transitions", [blue]);
+    expect(keyed.noticed).toEqual([]);
+    const side = JSON.parse(await readFile(path.join(d, ".recursos.json"), "utf8"));
+    expect(side.files["Transitions/blue-wipe.mp4"].preset.chromaKey.color).toBeDefined();
+    expect(side.files["Transitions/blue-wipe.mp4"].fingerprint).toBeDefined();
+    const elsewhere = await r.addFiles("Stings", [blue], { allowDuplicates: true });
+    expect(elsewhere.noticed[0]).toMatchObject({ path: "Stings/blue-wipe.mp4" });
+    expect(elsewhere.noticed[0].chroma.color).toBeDefined();
+    const side2 = JSON.parse(await readFile(path.join(d, ".recursos.json"), "utf8"));
+    expect(side2.files["Stings/blue-wipe.mp4"].preset).toBeUndefined();
+    // The same file again: one copy, unless asked.
+    const twice = await r.addFiles("Stings", [blue]);
+    expect(twice.paths).toEqual([]);
+    expect(twice.duplicates[0].existing).toBeDefined();
+  });
+
+  it("a file renamed on disk keeps its settings", async () => {
+    const d = path.join(dir, "renamed");
+    const src = path.join(dir, "renamed-src.png");
+    await writeFile(src, "a picture of its own");
+    const r = lib(d);
+    await r.mkdir("Logos2");
+    await r.addFiles("Logos2", [src]);
+    await r.update("Logos2/renamed-src.png", { tags: ["kept"], preset: { opacity: 0.4 } });
+    await rename(path.join(d, "Logos2", "renamed-src.png"), path.join(d, "Logos2", "brand new name.png"));
+    const s = await lib(d).list(() => undefined);
+    const it = s.root.folders.find((f) => f.name === "Logos2")!.items[0];
+    expect(it).toMatchObject({ path: "Logos2/brand new name.png", tags: ["kept"] });
+    expect(it.preset?.opacity).toBe(0.4);
+  });
+
+  it("the routes answer with the right status", async () => {
+    const d = path.join(dir, "routes");
+    const pd = path.join(dir, "routes-proj");
+    await mkdir(pd, { recursive: true });
+    const file = await makeSample(pd, { long: false });
+    const s = await startServer({ projectFile: file, port: 0, log: false, recursosDir: d, recursosDetect: null });
+    try {
+      const call = (method: string, url: string, body?: unknown) =>
+        fetch(s.url + url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      expect((await call("POST", "/api/recursos/folder", { path: "Stings" })).status).toBe(201);
+      expect((await call("POST", "/api/recursos/folder", { path: "stings" })).status).toBe(409);
+      const add = await call("POST", "/api/recursos/add", { folder: "Stings", paths: [path.join(pd, "media", "logo.png")] });
+      expect(add.status).toBe(201);
+      expect(((await add.json()) as { paths: string[] }).paths).toEqual(["Stings/logo.png"]);
+      expect((await call("PATCH", "/api/recursos/meta", { path: "Stings/logo.png", tags: ["Brand", "brand"], description: "Our logo" })).status).toBe(200);
+      expect((await call("PATCH", "/api/recursos/meta", { path: "Stings/logo.png", preset: { zoom: 3 } })).status).toBe(400);
+      const st = (await (await call("GET", "/api/recursos")).json()) as { root: { folders: { name: string; items: { tags?: string[]; description?: string }[] }[] } };
+      const it = st.root.folders.find((f) => f.name === "Stings")!.items[0];
+      expect(it).toMatchObject({ tags: ["Brand"], description: "Our logo" });
+      expect((await call("GET", "/api/recursos/file?path=" + encodeURIComponent("../x"))).status).toBe(403);
+      expect((await call("DELETE", "/api/recursos?path=Stings")).status).toBe(409);
+      expect((await call("DELETE", "/api/recursos?path=Stings&recursive=1")).status).toBe(200);
+    } finally {
+      await s.close();
+    }
   });
 });
 
@@ -188,6 +444,7 @@ describe("resources and music in the editor", () => {
   let rec: string;
   let pdir: string;
   const errors: string[] = [];
+  let answer: string | undefined;
   const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 
   beforeAll(async () => {
@@ -195,12 +452,12 @@ describe("resources and music in the editor", () => {
     await mkdir(pdir, { recursive: true });
     const file = await makeSample(pdir, { long: false });
     rec = path.join(dir, "Recursos");
-    srv = await startServer({ projectFile: file, port: 0, log: false, recursosDir: rec, catalogFetch: fakeFetch as never, agentQuery: agent.query });
+    srv = await startServer({ projectFile: file, port: 0, log: false, recursosDir: rec, catalogFetch: fakeFetch as never, agentQuery: agent.query, recursosDetect: async (file) => (path.basename(file).startsWith("keyed") ? { color: "blue" } : null) });
     browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement", "--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    page.on("dialog", (d) => void d.accept());
+    page.on("dialog", (d) => void d.accept(answer));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
     await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
@@ -211,11 +468,11 @@ describe("resources and music in the editor", () => {
     await srv?.close();
   });
 
-  it("creates the category folders", async () => {
+  it("shows the folder tree", async () => {
     await page.click('#leftTabs button[data-tab="recursos"]');
-    await page.waitForSelector(".rec-cat");
-    expect(await page.locator(".rec-cat-head .rec-toggle").allTextContents()).toEqual([t("cat.transitions"), t("cat.logos"), t("cat.vinhetas"), t("cat.music")]);
-    expect(await page.locator('.rec-cat-head .rec-toggle[aria-expanded="true"]').count()).toBe(4);
+    await page.waitForSelector(".rec-folder");
+    expect(await page.locator(".rec-folder .rec-toggle").allTextContents()).toEqual(["Bumpers", "Logos", "Music", "Transitions"]);
+    expect(await page.locator('.rec-folder .rec-toggle[aria-expanded="true"]').count()).toBe(4);
     for (const f of ["Transitions", "Logos", "Bumpers", "Music"]) expect(existsSync(path.join(rec, f))).toBe(true);
   });
 
@@ -250,23 +507,118 @@ describe("resources and music in the editor", () => {
     await page.click("dialog.credits header button");
   });
 
-  it("a logo and a transition from the recursos folder go where they belong", async () => {
+  it("a file is used at the playhead with its folder's preset", async () => {
+    await copyFile(path.join(pdir, "media", "transicao_verde.mp4"), path.join(rec, "Transitions", "transicao_verde.mp4"));
     await copyFile(path.join(pdir, "media", "logo.png"), path.join(rec, "Logos", "logo-ufcat.png"));
-    await (await fetch(srv.url + "/api/recursos/add", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ category: "transicoes", paths: [path.join(pdir, "media", "transicao_verde.mp4")] }) })).json();
     await page.click('#leftTabs button[data-tab="recursos"]');
+    await page.locator(".rec-head .rec-dir").click();
+    await page.locator(".ctx-item", { hasText: t("recursos.menuReload") }).click();
     await page.waitForSelector('.rec-item:has-text("transicao_verde")');
     await page.evaluate(() => window.chrisCut.seek(1.9));
-    await page.locator(".rec-item", { hasText: "transicao_verde" }).locator(`text=${t("music.use")}`).click();
-    await page.waitForFunction((name) => window.chrisCut.store.project.tracks.some((tr) => tr.name === name), t("cat.transitions"), { timeout: 20000 });
-    await page.locator(".rec-item", { hasText: "logo-ufcat" }).locator(`text=${t("music.use")}`).click();
-    await page.waitForFunction(() => window.chrisCut.store.project.tracks.some((tt6) => tt6.name === "Logos"), null, { timeout: 20000 });
-    const p = await project();
-    const trans = p.clips.find((c) => c.track === p.tracks.find((tt7) => tt7.name === t("cat.transitions"))!.id)!;
-    expect(trans.start).toBeCloseTo(1.5, 2); // 1 s clip centered on the cut at 2 s
+    const before = (await project()).clips.length;
+    await page.locator(".rec-item", { hasText: "transicao_verde" }).locator(".rec-use").click();
+    await expect.poll(async () => (await project()).clips.length).toBe(before + 1);
+    let p = await project();
+    const trans = p.clips.find((c) => c.asset === p.assets.find((a) => a.name === "transicao_verde.mp4")?.id)!;
+    expect(Math.abs(trans.start - 1.9)).toBeLessThanOrEqual(1 / 30 + 1e-6);
     expect(trans.chromaKey?.color).toBe("green");
-    const logo = p.clips.find((c) => c.track === p.tracks.find((tt8) => tt8.name === "Logos")!.id)!;
-    expect(logo).toMatchObject({ start: 0, transform: { fit: "none" } });
+    expect(trans.transform.fit).toBe("cover");
+    await page.locator(".rec-item", { hasText: "logo-ufcat" }).locator(".rec-use").click();
+    await expect.poll(async () => (await project()).clips.length).toBe(before + 2);
+    p = await project();
+    const logo = p.clips.find((c) => c.asset === p.assets.find((a) => a.name === "logo-ufcat.png")?.id)!;
+    expect(logo.transform).toMatchObject({ fit: "none", opacity: 0.9 });
+    expect(logo.transform.x!).toBeGreaterThan(540);
     expect((await page.evaluate(() => window.chrisCut.state())).time).toBeCloseTo(1.9, 3);
+  });
+
+  it("a new folder, a file added into it, renamed, deleted", async () => {
+    answer = "Stings";
+    await page.locator(".rec-head .rec-add").click();
+    await page.locator(".ctx-item", { hasText: t("recursos.menuNewFolder") }).click();
+    await page.waitForSelector('.rec-folder[data-path="Stings"]');
+    expect(existsSync(path.join(rec, "Stings"))).toBe(true);
+    await fetch(srv.url + "/api/recursos/add", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folder: "Stings", paths: [path.join(pdir, "media", "logo.png")], allowDuplicates: true }) });
+    await page.locator('.rec-folder[data-path="Stings"] .rec-toggle').click();
+    await page.waitForSelector('.rec-item[data-path="Stings/logo.png"]');
+    answer = "brand.png";
+    await page.locator('.rec-item[data-path="Stings/logo.png"] .rec-more').click();
+    await page.locator(".ctx-item", { hasText: t("recursos.menuRename") }).click();
+    await page.waitForSelector('.rec-item[data-path="Stings/brand.png"]');
+    expect(existsSync(path.join(rec, "Stings", "brand.png"))).toBe(true);
+    answer = undefined;
+    await page.locator('.rec-folder[data-path="Stings"] .rec-more').click();
+    await page.locator(".ctx-item", { hasText: t("recursos.menuDelete") }).click();
+    await expect.poll(() => page.locator('.rec-folder[data-path="Stings"]').count()).toBe(0);
+    expect(existsSync(path.join(rec, "Stings"))).toBe(false);
+  });
+
+  it("search filters by name and tag", async () => {
+    await fetch(srv.url + "/api/recursos/meta", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "Logos/logo-ufcat.png", tags: ["marca"] }) });
+    await page.fill(".rec-search", "verde");
+    await expect.poll(() => page.locator(".rec-item").evaluateAll((els) => els.map((e) => e.getAttribute("data-path")))).toEqual(["Transitions/transicao_verde.mp4"]);
+    await page.fill(".rec-search", "marca");
+    await expect.poll(() => page.locator(".rec-item").evaluateAll((els) => els.map((e) => e.getAttribute("data-path")))).toEqual(["Logos/logo-ufcat.png"]);
+    await page.fill(".rec-search", "");
+  });
+
+  it("the item dialog gives a file a chroma key in another colour", async () => {
+    await page.locator('.rec-item[data-path="Transitions/transicao_verde.mp4"]').dblclick();
+    await page.waitForSelector("dialog.rec-dialog[open]");
+    await page.locator("dialog.rec-dialog select").first().selectOption("blue");
+    await page.locator("dialog.rec-dialog .rec-save").click();
+    await expect.poll(() => page.locator("dialog.rec-dialog[open]").count()).toBe(0);
+    await expect
+      .poll(async () => JSON.parse(await readFile(path.join(rec, ".recursos.json"), "utf8")).files["Transitions/transicao_verde.mp4"]?.preset?.chromaKey?.color)
+      .toBe("blue");
+  });
+
+  it("a file with a sound: one Use places both, one undo removes both", async () => {
+    const song = "Music/Corporate Rise - Kevin MacLeod.mp3";
+    expect((await fetch(srv.url + "/api/recursos/meta", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "Logos/logo-ufcat.png", with: song }) })).status).toBe(200);
+    await page.locator(".rec-head .rec-dir").click();
+    await page.locator(".ctx-item", { hasText: t("recursos.menuReload") }).click();
+    await page.evaluate(() => window.chrisCut.seek(3));
+    const before = (await project()).clips.length;
+    await page.locator('.rec-item[data-path="Logos/logo-ufcat.png"] .rec-use').click();
+    await expect.poll(async () => (await project()).clips.length).toBe(before + 2);
+    const p = await project();
+    const added = p.clips.slice(-2);
+    expect(added[0].start).toBeCloseTo(added[1].start, 3);
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => (await project()).clips.length).toBe(before);
+  });
+
+  it("after adding, a keyed file offers its chroma key; a plain picture asks nothing", async () => {
+    const drop = (name: string, from: string, folder: string) =>
+      page.evaluate(
+        async ({ name, from, folder }) => {
+          const buf = await (await fetch(`/api/recursos/file?path=${encodeURIComponent(from)}`)).arrayBuffer();
+          const dt = new DataTransfer();
+          dt.items.add(new File([buf, new Uint8Array([Math.random() * 255, 7, 7])], name));
+          const row = document.querySelector(`.rec-folder[data-path="${folder}"]`)!;
+          row.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
+          row.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+        },
+        { name, from, folder },
+      );
+    await drop("keyed-sting.mp4", "Transitions/transicao_verde.mp4", "Logos");
+    await page.waitForSelector("dialog.rec-added[open]");
+    expect(await page.locator('dialog.rec-added .rec-added-row[data-path="Logos/keyed-sting.mp4"] input').isChecked()).toBe(true);
+    await page.locator("dialog.rec-added .rec-done").click();
+    await expect.poll(async () => JSON.parse(await readFile(path.join(rec, ".recursos.json"), "utf8")).files["Logos/keyed-sting.mp4"]?.preset?.chromaKey?.color).toBe("blue");
+    await drop("photo.png", "Logos/logo-ufcat.png", "Logos");
+    await expect.poll(() => existsSync(path.join(rec, "Logos", "photo.png"))).toBe(true);
+    expect(await page.locator("dialog.rec-added[open]").count()).toBe(0);
+  });
+
+  it("Save to library on a clip keeps the file and its look", async () => {
+    const p = await project();
+    const trans = p.clips.find((c) => c.asset === p.assets.find((a) => a.name === "transicao_verde.mp4")?.id)!;
+    const r = await fetch(srv.url + "/api/recursos/from-asset", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folder: "Bumpers", assetId: trans.asset, clip: trans.id, allowDuplicates: true }) });
+    expect(r.status).toBe(201);
+    const side = JSON.parse(await readFile(path.join(rec, ".recursos.json"), "utf8"));
+    expect(side.files["Bumpers/transicao_verde.mp4"].preset.chromaKey.color).toBe("green");
   });
 
   it("the chat can search and use music", async () => {
@@ -290,5 +642,28 @@ describe("resources and music in the editor", () => {
 
   it("no errors in the page", () => {
     expect(errors).toEqual([]);
+  });
+});
+
+describe("the folder can be changed", () => {
+  it("follows the recursosDir setting, and back", async () => {
+    const pd = path.join(dir, "switch-proj");
+    await mkdir(pd, { recursive: true });
+    const file = await makeSample(pd, { long: false });
+    const other = path.join(dir, "Other library");
+    await mkdir(path.join(other, "Mine"), { recursive: true });
+    await writeFile(path.join(other, "Mine", "pic.png"), "x");
+    const s = await startServer({ projectFile: file, port: 0, log: false, recursosDetect: null });
+    const names = async () => ((await (await fetch(s.url + "/api/recursos")).json()) as { root: { folders: { name: string }[] } }).root.folders.map((f) => f.name);
+    const put = (recursosDir: string) => fetch(s.url + "/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ recursosDir }) });
+    try {
+      const first = await names();
+      expect((await put(other)).status).toBe(200);
+      await expect.poll(names).toEqual(["Mine"]);
+      await put("");
+      await expect.poll(names).toEqual(first);
+    } finally {
+      await s.close();
+    }
   });
 });

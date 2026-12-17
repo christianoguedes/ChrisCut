@@ -537,7 +537,7 @@ describe("with the model", () => {
     const { page } = r;
     await page.evaluate(() => window.chrisCut.seek(3));
     await item(r, "long.mp4").click({ button: "right" });
-    expect(await menuLabels(r)).toEqual([t("footageUi.mediaMenu"), t("visualLog.menuMake")]);
+    expect(await menuLabels(r)).toEqual([t("footageUi.mediaMenu"), t("visualLog.menuMake"), t("recursos.saveClip")]);
     await page.locator(".ctx-menu .ctx-item", { hasText: t("footageUi.mediaMenu") }).click();
     const dlg = mediaWindow(r);
     await dlg.waitFor();
@@ -662,7 +662,7 @@ describe("with the model", () => {
 
     // A photo opens the same way.
     await item(r, "photo.png").click({ button: "right" });
-    expect(await menuLabels(r)).toEqual([t("footageUi.mediaMenu"), t("visualLog.menuMake")]);
+    expect(await menuLabels(r)).toEqual([t("footageUi.mediaMenu"), t("visualLog.menuMake"), t("recursos.saveClip")]);
     await page.keyboard.press("Escape");
   });
 
@@ -686,7 +686,7 @@ describe("with the model", () => {
 
     // The media window lists the scenes (the menu now also opens the log itself).
     await item(r, "shots.mp4").click({ button: "right" });
-    expect(await menuLabels(r)).toEqual([t("footageUi.mediaMenu"), t("visualLog.menuOpen"), t("visualLog.menuRedo")]);
+    expect(await menuLabels(r)).toEqual([t("footageUi.mediaMenu"), t("visualLog.menuOpen"), t("visualLog.menuRedo"), t("recursos.saveClip")]);
     await page.locator(".ctx-menu .ctx-item", { hasText: t("footageUi.mediaMenu") }).click();
     const dlg = mediaWindow(r);
     await dlg.waitFor();
