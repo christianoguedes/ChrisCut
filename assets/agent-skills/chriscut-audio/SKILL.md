@@ -1,0 +1,97 @@
+---
+name: chriscut-audio
+description: Sound in the ChrisCut video editor. Read this first when the person asks for background music (choose, change, by mood), to lower the music under speech (ducking), to clean or improve a voice, for a narration or voice-over spoken by a synthetic voice (text to speech), to cut on the beat of the music, or to fix volumes, fades and the mix. Covers the free music catalog, ducking, the two voice cleaners, narration on the timeline with its cost, beats, and the levels of a good mix.
+---
+
+# Sound in ChrisCut
+
+Sound is fields of the clip (`clips[].audio`: `volume`, `muted`, `fadeIn`, `fadeOut`, `voice`, `duck`; `keyframes.volume`), changed with `patch_project`, plus tools for music (`search_music`, `use_music`), narration (`list_voices`, `voice_sample`, `estimate_narration`, `generate_narration`) and beats (`find_beats`). Some of these are missing on some computers: «What this editor can do here» in your instructions, or `get_capabilities`, says which are ready and what each costs. The manual's `audio` section has every field's limits.
+
+You cannot hear. Judge the mix by the numbers below and by what the tools answer, and say so when the person should listen to something ("listen to 0:12–0:20: the music comes back up there").
+
+## A mix that works
+
+| Sound | `audio.volume` | Notes |
+|---|---|---|
+| Speech, narration | 1 | the reference; raise up to 1.5 only for a quiet recording, and say so |
+| Music under speech | 0.15 to 0.3, with `duck: {}` | `use_music` places it at 0.3 with ducking |
+| Music alone (montage, opening, end) | 0.6 to 0.8 | with ducking on, it comes up by itself in the pauses: keep the base volume at what it should be when nobody speaks, and let `duck.amount` do the lowering |
+| B-roll over speech | `muted: true`, or 0.05 to 0.1 for ambience | never two voices at once |
+| Sound of an animation | set inside the animation, times the clip's volume | the animation engine's skill |
+
+- Music starts and ends on purpose: `audio.fadeIn` 0.5 to 1 s, `audio.fadeOut` 2 s at the end of the video, and the music clip ends with the picture (`out`).
+- A cut between two speech clips needs no fade; a clip of ambience or music that starts mid-sound needs `fadeIn` 0.1 to 0.3.
+- Volume that changes over time: `keyframes.volume` (0 to 4; seconds from the clip's start). With keys, `audio.volume` is ignored.
+
+## Music
+
+1. **Is there music already?** On the timeline (a clip the `<auto-edit>` block calls `music`, or an audio clip with `duck`) or in the person's resources (`list_recursos`, category music; `use_recurso` places it). Their own music wins over the catalog. A memory may name the track or the mood.
+2. **Search**: `search_music`. The default provider (`"incompetech"`) answers with its `genres` and `moods` ids: call it once to see them, then filter by `mood` and `genre`, and by `length` (`"short"` under 1 min, `"medium"` 1 to 3, `"long"` over 3). `provider: "openverse"` searches many artists by words in English (`q`); `commercial: true` leaves out licenses that forbid commercial use: pass it when the video sells something or is for a company.
+3. **Choose** by the video, not by the first result: the mood of the subject, a `bpm` that fits the pace (under 90 calm, 90 to 120 neutral, over 120 energetic), a `duration` at least as long as the edit (a shorter track has to be repeated: place it twice and cross the join with a dissolve, or choose another). Say which track and why in one line.
+4. **Place**: `use_music({ id })` downloads it and puts it on a "Music" track from the start to the end of the video, at 30%, with ducking and a 2 s fade at the end. Then adjust: the base `volume` by the table above, `out` so it ends with the video.
+5. **Credit**: a CC BY track needs its credit line in the video's description. The asset keeps it (`credit`); remind the person once (the "Credits" button of the Media tab copies them).
+
+Changing the music: remove the old music clip (the file stays in the resources) and place the new one; if shots were cut on the old track's beat, say that the cuts no longer match and offer to redo them.
+
+## Ducking
+
+`audio.duck: {}` on the **music** clip: it goes down while someone speaks in the other clips and comes back in the pauses. It is a rule, worked out again whenever the edit changes, so set it once and leave it.
+
+- `amount` (dB down, default 12): 8 for a soft voice-over feel, 15 to 18 when the speech must be very clear or the music is busy.
+- `lead` (s before the speech, default 0.3), `release` (s to come back, default 0.8), `gap` (pauses shorter than this stay down, default 1). A music that pumps up and down between sentences: raise `gap` to 2 or 3.
+- Speech comes from the transcripts (a narration included); a file without a transcript uses a voice detector. A ducked clip never counts as speech.
+- `"locked": true` means the person turned the curve into volume keyframes: leave it as it is unless they ask.
+
+## A cleaner voice
+
+`audio.voice` on the clips with speech: a cleaned copy plays (noise and room echo out); the file is never changed and removing `voice` brings the original back.
+
+- `{ "engine": "local" }`: on the computer, free. `"strength"`: `"light"` (a good recording with a little hiss), `"medium"` (default), `"strong"` (a noisy room, a street, a fan; may sound thin: say so). Use it without asking when the person wants better sound, when a memory says so, or in an auto edit with the `voice` option.
+- `{ "engine": "elevenlabs" }`: online, spends credits by the minute. Only when the person asks for it.
+- The copy is made in the background per clip; until it is ready the original plays. Put it on every speech clip of the same recording, so the sound does not change from one cut to the next.
+- It does not fix clipping, a far-away microphone or wind hits: say what it will not solve rather than promise.
+
+## Narration (text to speech)
+
+A text you write, spoken by a synthetic voice, as an audio clip on the timeline with the exact time of every word. It gets a transcript, so captions, the script and ducking work on it like on a recording. It **spends the person's ElevenLabs credits** (about one per character; half with the fast model): never add a narration nobody asked for, and generate only the text they agreed to. (The exception is an auto edit with the `narrator` option on: that is the agreement; still estimate first and say the cost in the report.)
+
+1. **Write for the ear.** Short sentences, one idea each, the words people say rather than write, numbers as they are spoken. About 2.5 words per second: 30 s of video is about 75 words. With pictures already cut, write to them: one sentence per shot or group of shots.
+2. **The voice.** `list_voices` (name, gender, accent, language, `usable` for their plan). Use the voice the person named, else the one a memory names, else choose one that fits the subject and say which. `voice_sample` plays a voice in the chat, free: play it when you propose a voice. Once they choose, save it as a memory (project, kind `voice`; global when they say it is their usual voice).
+3. **Fit it.** `estimate_narration({ text, speed })` answers the seconds and the credits, free. Rewrite until it fits the edit (within about 10%); `speed` 0.7 to 1.2 is for small corrections, not for squeezing a long text.
+4. **Show the text and the cost, and wait for the OK** (outside an auto edit).
+5. **Generate.** `generate_narration({ text, voice, … })`: `model` `"expressive"` (default; reads tone tags written in the text such as `[excited]`, `[whispers]`) or `"fast"` (half the credits, no tags); `place: { start, track }` to choose where it goes (`place: false` generates without placing); `captions: true` for captions of it. A long text goes paragraph by paragraph, each call placed at the end of the one before. The same text with the same voice and settings is never paid twice.
+6. **Build around it.** Lay the pictures over it (`chriscut-footage` for choosing them), duck the music under it, and check the length.
+
+To change what a narration says, generate that paragraph again; `correct_script_words` changes only its captions, never the voice.
+
+The voice-over **inside** an animation is another tool (`narrate`): the animation engine's skill covers it.
+
+## Cutting on the beat
+
+For sequences without speech (an event, a trip, a product, the montage part of a vlog).
+
+1. `find_beats({ asset })` on the music's asset: `bpm`, `confidence`, the beats in file seconds and, when the music is on the timeline, in **timeline** seconds (`timeline`): cut on those. Without the tool, or under the confidence it names: there is no steady beat; cut by the picture and say so.
+2. Read it honestly: half and double time are ambiguous (140 may be felt as 70): choose the one that gives shots of a length that suits the pace. `downbeat` (the first beat of a bar) is a guess that assumes 4/4.
+3. A shot changes **on** a beat: move each cut point to the nearest beat. Bigger changes (a new place, a new part of the story) on a downbeat; shots of one, two or four beats, not all the same length.
+4. Never move a cut into the middle of a word: where someone speaks, the speech decides and the beat gives way.
+5. A song that changes tempo: `from` / `to` analyse one part at a time.
+6. Captions and animations can land on beats too: a title entering on a downbeat reads as intended.
+
+## Music by mood, quickly
+
+| The video is | Mood / genre to look for | Tempo |
+|---|---|---|
+| Calm explanation, institutional | uplifting, bright, corporate, acoustic | 80 to 110 |
+| Emotional testimony, documentary | calming, somber, cinematic, piano | under 90 |
+| Energetic short, promo, sports | driving, epic, electronic, rock | over 120 |
+| Vlog, trip, food | happy, funky, pop, world | 100 to 125 |
+| Tutorial | none, or very soft and steady | under 100 |
+
+The catalog's own ids differ from these words: use the ones `search_music` answers.
+
+## Checklist before you answer
+
+- Every music clip under speech has `duck`; no clip is left muted or loud by mistake (`get_project`).
+- The music ends with the video, with a fade.
+- Credits spent (narration, the online cleaner) and music credits (CC BY) are said.
+- You named what the person should listen to, with times.

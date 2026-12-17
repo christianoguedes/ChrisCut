@@ -1,0 +1,98 @@
+---
+name: chriscut-framing
+description: Framing in the ChrisCut video editor. Read this first when the person asks to make a video vertical (or horizontal, square), to change the format, to keep someone in the frame, to follow a person or whoever is speaking (auto reframe, "Who speaks"), to zoom or punch in, for picture in picture, a split screen, a blurred background behind a video that does not fill the frame, a crop, or to remove a background. Covers choosing between cover, backdrop, crop and cutout, auto reframe with its validation, framing by hand with keyframes, and moving captions and lower thirds for the new frame.
+---
+
+# Framing in ChrisCut
+
+Framing is where each clip sits in the frame and how big. Everything here is fields of the clip in the project file (`transform`, `keyframes`, `crop`, `backdrop`, `cutout`, `reframe`), changed with `patch_project`, plus two tools for auto reframe (`reframe_people`, `auto_reframe`) when this editor has them. The manual in your instructions has every field's exact values (sections `format`, `transform`, `keyframes`, `crop`, `backdrop`, `cutout`, `reframe`); this skill says which to use and how to get it right.
+
+The rule that makes framing good: **look**. A frame you did not see with `screenshot` is a guess. Check every clip you framed, at its start, its middle and its end.
+
+## The numbers you need
+
+- The frame is `format.width` × `format.height` px (from `format.aspect`: 9:16 = 1080×1920, 16:9 = 1920×1080, 1:1 = 1080×1080, 4:5 = 1080×1350; `get_project` gives it).
+- `transform.x`, `transform.y`: the clip's **center** in frame px. The frame's center is (`width / 2`, `height / 2`).
+- `transform.fit` decides the size before the zoom: `"contain"` (all of it visible, bars around), `"cover"` (fills the frame, the excess is cropped), `"fill"` (stretched: almost never right), `"none"` (native pixels: logos and PNGs).
+- `transform.scale` multiplies that size. A horizontal 16:9 clip with `fit: "cover"` in a 9:16 frame is 3413 px wide in a 1080 px frame: only 32% of its width shows, and `x` slides which part. To show the source's horizontal position `p` (0 = left edge, 1 = right edge) at the center of the frame: `x = width/2 + (0.5 - p) × shownWidth`, where `shownWidth = height × (sourceWidth / sourceHeight) × scale`. Keep `x` between `width - shownWidth/2` and `shownWidth/2`, or an edge of the picture enters the frame.
+- `keyframes` times are seconds from the clip's `start` on the timeline, not from the file.
+
+## Changing the format
+
+1. Set `/format/aspect` (and remove a custom `width` / `height` when there is one). In the interface a format change moves hand-placed things in proportion; through `patch_project` you place them yourself.
+2. Frame **every** visual clip for the new frame, with the choice below.
+3. Move the captions: `subtitles.style.y` (in a vertical frame, about 70% of the height: above the platform's own buttons, below the face), `maxWidth` (about 85% of the width), `fontSize` (bigger in vertical). Items with their own `x` / `y` too.
+4. Animations and lower thirds were drawn for the old size: a lower third made for 1920×1080 does not fit 1080×1920. Say so and offer to remake it at the new size (the animation engine's skill), or scale and place its clip (`transform.scale`, `x`, `y`) when that is enough.
+5. `screenshot` each clip. Do this **after** the cuts and the order are final: auto reframe analyses what each clip plays.
+
+## Which way to fill the frame
+
+| The clip shows | Use | Why |
+|---|---|---|
+| One person, or one person who matters | **auto reframe** (below); by hand when the tool or the model is missing | the camera follows them through the clip |
+| Two or more people speaking in turns | **auto reframe with `follow: "speaker"`** ("Who speaks") | each one is seen while speaking |
+| Something still that fits the frame's shape after cropping (a face in the middle, an object) | `fit: "cover"` and `x` (or `y`) placed once | simplest; check the edges |
+| Something that moves and is not a person (a car, a ball, a pet) | `fit: "cover"` with `x` keyframes you place every second or two | auto reframe follows people only |
+| A picture that must not lose its sides (a slide, a chart, a wide group, a landscape that is the point, text on screen) | `fit: "contain"` with `backdrop: { "blur": 0.5 }` | nothing is cropped; the blur fills the bars |
+| A screen recording | `contain` + `backdrop`, then zoom on what is pointed at (keyframes) | text stays readable |
+| A photo | `cover` with a slow move: `scale` 1 → 1.08, or `x` across it | a still photo reads as a frozen video |
+
+When in doubt between cover and backdrop, take a `screenshot` of the cover version: if what matters is cut, use the backdrop.
+
+## Auto reframe
+
+The camera of a video clip follows a person: what a horizontal recording needs in a vertical edit. Two tools, when you have them (`get_capabilities`: `reframe`); the detector runs on the computer and is free. The result is ordinary keyframes on the clip (`fit: "cover"`, the framing's `scale`, `x` / `y` keyframes), one undo step; `clips[].reframe` only records the settings, and writing it by hand runs nothing.
+
+1. **Who to follow.** One person in the picture: `auto_reframe({ clip })` is enough. More than one: `reframe_people({ clip, time })` returns a frame with a numbered box on each person; choose and pass that person's `target` on, unchanged. The right person is, in this order: the one the person named or described ("the woman on the left"; the memories may say who the host is), the one **speaking** in that clip, the main subject. To know who speaks, take the sentence from `get_script` (its timeline times) and look at two or three instants inside it: the speaker's mouth moves and the others listen or look at them. When you cannot tell, do not guess: ask once, describing the numbered picture ("1 on the left in blue, 2 on the right").
+2. **One clip, one person.** Two or more people speaking in turns, each to be seen while speaking: `auto_reframe({ clip, follow: "speaker" })` ("Who speaks"). It reads the mouths during the speech, cuts the clip at every change of speaker by itself (one edit, one undo) and frames each piece on the one who speaks; `transition: "smooth"` makes the camera glide to the next person when both are in the same shot (default `"cut"`). It answers `pieces` (`clip`, `timeline`, `followed`: left / centre / right, `sure`, `doubt`, `said`).
+   - Every piece with `sure: false`: `reframe_people({ clip, spread: 4 })` shows four frames of it side by side, with how much each person's mouth moves (`mouth`). Decide who speaks (mouth open and moving, gestures, who the others look at, what is said) and call `auto_reframe({ clip, target })` with that person's target: it is instant and marks the piece as checked. Call it also when the current person is right.
+   - A message with a `<speaker-check>` block asks exactly this for the pieces it lists.
+   - Two people speaking inside one piece for more than about 2 s each: say so; the person can cut it.
+   - Quick back-and-forth (turns under about 2 s) or people talking over each other: do not jump between them. Use `framing: "wide"`, or frame both by hand.
+   - "Who speaks" not available (`get_capabilities` says the face model is missing, or the tool answers that the faces cannot be read): split the clip yourself at each change of speaker (two clips of the same asset with their own `in` / `out`, between sentences, never mid-word) and reframe each piece with its own target.
+3. **Settings.** `framing`: `"tight"` (a face: reels, emotion), `"medium"` (default: head and shoulders), `"wide"` (gestures, two people, a nervous subject). `smoothness` 0 to 1: lower when the person moves fast and leaves the frame, higher when the camera looks nervous. `all: true` reframes every clip of the same file with the same person in one analysis (the pieces of one cut video). A new `target`, `framing` or `smoothness` on a clip already analysed is instant.
+4. **Validate, always.** `auto_reframe` answers with `check` times per clip (start, middle, end, after every shot cut and every `switches` entry). `screenshot` each one and confirm:
+   - the framed person is the **right one**: the one who speaks at that instant (compare with `get_script`), not the one listening, not a passer-by;
+   - they are whole in the frame: head not cut, not glued to an edge, captions and lower thirds not over the face;
+   - `target_found: false`, a `switches` entry or a `nobody` range each mean the tracker lost the person there: look at those instants first.
+5. **Fix and look again.** Wrong person: `reframe_people` at an instant where the right one is clearly seen (not hidden, not at the edge), then `auto_reframe` with that target. Right at the start and wrong later: split the clip at the instant it goes wrong and reframe the second piece. Still wrong after two tries: frame that clip by hand and say so.
+
+A reframe you did not look at is not done. In your answer name which clips were auto reframed, who is followed in each, and any clip you framed by hand instead.
+
+`status: "running"` means the wait ended before the analysis: call `auto_reframe` again with the same arguments. Without the tools, or when `get_capabilities` says the model is missing: frame by hand (next section) and tell the person they can download the model in Settings › Performance, or start Auto reframe from the clip's menu on the timeline.
+
+## Framing by hand
+
+- **A still subject**: `transform: { "fit": "cover", "x": … }`. Find the subject's position with a `screenshot` of the clip as it is, compute `x` with the formula above, look again.
+- **A moving subject**: `keyframes.x` (and `y` when the zoom leaves room): one key where the subject is at the start, one each time it changes direction or about every 1.5 s, `"ease": "ease"` between them. Look at each key's instant. Remove `transform.x` conflicts: a property with keyframes ignores the `transform` value.
+- **A cut inside the clip's source** (the camera angle changes): put two keys 1 frame apart with `"ease": "hold"` on the first, so the framing jumps with the picture instead of sliding.
+- **Never** leave an edge of the picture inside the frame (a black strip): after placing, check `x` against the limits above, or just look.
+
+## Zooms
+
+- **Punch-in** (emphasis, or hiding a jump cut): the clip after the cut at `transform.scale` 1.12 to 1.2, same `x` / `y` relation to the face (zooming moves the face: re-center it). Alternate: one piece at 1.0, the next at 1.15, back to 1.0. More than 1.3 on 1080p footage looks soft.
+- **Slow push-in** (calm emphasis, photos): `keyframes.scale` from 1 to 1.06–1.1 over the whole clip, `"ease": "linear"`.
+- **Zoom on a detail** (tutorials): `scale` and `x` / `y` keys: 0.4 s in (`"easeOut"`), hold while it is talked about, 0.4 s out.
+- `clips[].autoZoom` belongs to the Text screen's "hide the jumps": never set it yourself (`chriscut-subtitles` explains it).
+
+## Layouts
+
+- **Picture in picture**: the small clip on a track above, `fit: "contain"`, `scale` 0.25 to 0.35, its center in a corner with a margin of about 4% of the frame (`x`, `y`). A `crop` makes it square or removes dead space; `crop.feather` softens it.
+- **Split screen**: two clips on two tracks, each with `crop` taking off the half it does not use and `x` / `y` moving its visible half into place. Vertical frame: one above the other (each `fit: "cover"` in half the height: use `scale` and `crop.top` / `crop.bottom`).
+- **A person over other footage**: `cutout: {}` on the person's clip, on a track above the footage; or over their own picture blurred: `cutout: {}` plus `backdrop: { "blur": 0.6 }` (a portrait look). The mask is made in the background, per clip range, free and slow; the preview shows the clip uncut until it is ready and an export waits for it. Best with one or a few people facing the camera; hair and fast motion are its weak points: look before promising.
+- **A green or blue background**: `chromaKey` (instant), not `cutout`.
+- **A logo**: `fit: "none"`, a corner, `opacity` 0.8 to 1; the person's own from the resources (`list_recursos`, `use_recurso`).
+
+## Captions and graphics after framing
+
+- Captions never over a face or a lower third: move `subtitles.style.y`, not the clip.
+- In a vertical frame keep the top 10% and the bottom 20% free of important things: the platforms draw their own interface there.
+- A lower third's clip sits where it was drawn; when the framing puts a face under it, move the lower third's clip (`transform.y`) or choose a wider framing.
+
+## Checklist before you answer
+
+- Every visual clip fills the frame or has a backdrop: no black bars by accident.
+- Every framed clip was looked at, start, middle and end; every auto reframe at its `check` times.
+- The person framed is the one who speaks.
+- Captions and graphics are inside the frame and clear of faces.
+- You said what was auto reframed, what was framed by hand, and what the person may want to adjust (in the clip's inspector, or by asking you).

@@ -14,6 +14,9 @@ import { AgentSkills, BUILTIN_SKILLS, frontMatter, hyperframesSkillsDir, install
 import { RemotionKit } from "../src/server/remotion-kit.js";
 import { engineBlocks } from "../src/server/chat.js";
 import { AUTO_EDIT_CHIPS } from "../src/core/auto-edit.js";
+
+/** The style ids of the base skill's references/styles.md (the values of the auto edit option `style`: docs/PLAN-AI-EXPERIENCE.md moves this list to src/core/auto-edit.ts). */
+const AUTO_EDIT_STYLE_IDS = ["reels", "talking_head", "interview", "institutional", "documentary", "vlog", "tutorial", "event", "promo"];
 import { JUMP_ZOOM, PAUSE_CUT_DEFAULT } from "../src/core/text-journey.js";
 import { t } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
@@ -106,10 +109,39 @@ describe("Agent Skills", () => {
     expect(md).not.toMatch(/remotion/i);
     // Listed and readable with every animation engine off.
     const sk = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: false, remotion: false }) });
-    expect((await sk.list()).map((s) => s.name)).toEqual(["chriscut-3d", "chriscut-auto-edit", "chriscut-subtitles"]);
+    expect((await sk.list()).map((s) => s.name)).toEqual(["chriscut", "chriscut-3d", "chriscut-audio", "chriscut-auto-edit", "chriscut-footage", "chriscut-framing", "chriscut-subtitles"]);
     expect((await sk.read("chriscut-auto-edit")).text).toContain("# Auto edit in ChrisCut");
     // The subtitles skill's "ask before you cut" gives way to an automatic edit.
     expect(await readFile(path.join(BUILTIN_SKILLS, "chriscut-subtitles", "SKILL.md"), "utf8")).toContain("chriscut-auto-edit");
+  });
+
+  it("the base skill and the framing, audio and footage skills ship with the app, always visible, and name real tools", async () => {
+    const read = (name: string, file = "SKILL.md") => readFile(path.join(BUILTIN_SKILLS, name, file), "utf8");
+    for (const name of ["chriscut", "chriscut-framing", "chriscut-audio", "chriscut-footage"]) {
+      const fm = frontMatter(await read(name));
+      expect(fm.name).toBe(name);
+      expect(fm.description).toContain("ChrisCut");
+      expect(fm.description.length).toBeLessThanOrEqual(1024);
+      // No skill names an engine that may be off.
+      expect(await read(name), name).not.toMatch(/remotion/i);
+    }
+    // The base skill: the routing table names every specialist, the memory rules and the styles.
+    const base = await read("chriscut");
+    for (const s of ["chriscut-auto-edit", "chriscut-subtitles", "chriscut-framing", "chriscut-audio", "chriscut-footage", "chriscut-3d", "## Memories", "`remember(", "memory_applied", "<since-last-turn>", "<memory-candidates>", "references/styles.md", "## How creative to be"]) expect(base, s).toContain(s);
+    const styles = await read("chriscut", path.join("references", "styles.md"));
+    for (const id of AUTO_EDIT_STYLE_IDS) expect(styles, id).toContain("## `" + id + "`");
+    // The specialists name the tools of their subject.
+    const framing = await read("chriscut-framing");
+    for (const s of ["reframe_people", "auto_reframe", 'follow: "speaker"', "spread: 4", "sure: false", "<speaker-check>", "backdrop", "cutout", "screenshot", "subtitles.style.y"]) expect(framing, s).toContain(s);
+    const audio = await read("chriscut-audio");
+    for (const s of ["search_music", "use_music", "audio.duck", "audio.voice", "list_voices", "voice_sample", "estimate_narration", "generate_narration", "find_beats", "list_recursos"]) expect(audio, s).toContain(s);
+    const footage = await read("chriscut-footage");
+    for (const s of ["read_visual_log", "make_visual_log", "save_visual_log", "search_footage", "find_similar", "get_script", "read_transcript", "cut_script_ranges", "import_media", "screenshot"]) expect(footage, s).toContain(s);
+    // The auto edit skill: the creativity levels, the style, learning and the options it may create.
+    const auto = await read("chriscut-auto-edit");
+    for (const s of ["## Creativity", "| 1 | Faithful |", "| 2 | Balanced |", "| 3 | Creative |", "| 4 | Bold |", "`creativity:`", "`style=`", "`recent requests:`", "save_auto_edit_chip", "`refinements`", "remember", "memory_applied", "chriscut-framing", "chriscut-audio", "chriscut-footage"]) expect(auto, s).toContain(s);
+    const sk = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: false, remotion: false }) });
+    expect((await sk.read("chriscut", "references/styles.md")).text).toContain("# Styles");
   });
 
   it("the subtitles skill teaches the Text workspace: the five cut levels, summarising to a length, key words, saved styles, the shadow colour and jump zoom", async () => {
@@ -158,9 +190,13 @@ describe("Agent Skills", () => {
 
     const sk = new AgentSkills({ official: () => [{ dir, source: "hyperframes" }], engines: () => ({ hyperframes: true, remotion: false }) });
     const list = await sk.list();
-    expect(list.slice(0, 3)).toMatchObject([
+    expect(list.slice(0, 7)).toMatchObject([
+      { name: "chriscut", source: "chriscut" },
       { name: "chriscut-3d", source: "chriscut" },
+      { name: "chriscut-audio", source: "chriscut" },
       { name: "chriscut-auto-edit", source: "chriscut" },
+      { name: "chriscut-footage", source: "chriscut" },
+      { name: "chriscut-framing", source: "chriscut" },
       { name: "chriscut-hyperframes", source: "chriscut" },
     ]);
     for (const n of ["hyperframes", "hyperframes-cli", "media-use"]) expect(list).toContainEqual(expect.objectContaining({ name: n, source: "hyperframes" }));
@@ -184,8 +220,12 @@ describe("Agent Skills", () => {
 
     const sk = new AgentSkills({ official: () => [{ dir: dest, source: "remotion" }], engines: () => ({ hyperframes: true, remotion: true }) });
     expect(await sk.list()).toEqual([
+      { name: "chriscut", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-3d", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
+      { name: "chriscut-audio", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-auto-edit", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
+      { name: "chriscut-footage", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
+      { name: "chriscut-framing", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-hyperframes", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-remotion", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
       { name: "chriscut-subtitles", description: expect.stringContaining("ChrisCut"), source: "chriscut" },
@@ -206,7 +246,7 @@ describe("Agent Skills", () => {
     await expect(sk.read("remotion-markup", "nope.md")).rejects.toThrow(t("skills.noFile", { name: "remotion-markup", file: "nope.md" }));
     // Without Remotion: nothing of it, not even ChrisCut's Remotion skill (an assistant never hears of an engine that is off).
     const off = new AgentSkills({ official: () => [], engines: () => ({ hyperframes: true, remotion: false }) });
-    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut-3d", "chriscut-auto-edit", "chriscut-hyperframes", "chriscut-subtitles"]);
+    expect((await off.list()).map((s) => s.name)).toEqual(["chriscut", "chriscut-3d", "chriscut-audio", "chriscut-auto-edit", "chriscut-footage", "chriscut-framing", "chriscut-hyperframes", "chriscut-subtitles"]);
     await expect(off.read("chriscut-remotion")).rejects.toThrow(t("skills.notFound", { name: "chriscut-remotion" }));
   });
 

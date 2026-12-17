@@ -112,6 +112,20 @@ The Captions tab's **Translate** button (globe) puts every caption of the projec
 
 When the person asks you to translate the captions, point them to Translate (they can read and fix each line in the Captions tab afterwards), or do it yourself: write every item's `text` and `words` (same `start`/`end`/`clip`; spread the words over the time of the original ones) and set `/subtitles/language`, in one `patch_project`. While `subtitles.language` is set, the captions are not the transcript's words: `correct_script_words` changes the transcript only, so fix a translated caption by editing its item. There is no separate translated `.srt` export.
 
+### Which look for which video
+
+When the person asks for captions and names no look, do not reach for the same one every time. In this order: a look their memories name; the project's own style when they already set one; otherwise choose by the video and say which you chose in one line.
+
+| The video | Look |
+|---|---|
+| A short vertical for social feeds, fast speech | `palavra` or `caixa`, `lines: "one"` (or `"word"` when the speech is very fast), `uppercase: true`, large, `y` about 70 % of the height |
+| One person explaining, an interview, a testimonial | `cor` or `negrito`, `lines: "two"`, sentence case, medium size |
+| Institutional, a documentary, a lesson | `cor` or `none`, `lines: "two"`, the brand's font and colours when the memories have them, smaller |
+| Music or lyrics, a quote read aloud | `karaoke` or `maquina` |
+| An ad, key words rather than sentences | key-word captions (below), `lines: "word"`, `uppercase: true` |
+
+Colours: the highlight (`highlightColor`, `boxColor`) is the brand's colour when the memories give one; otherwise one that stands out from the footage behind the captions (look with `screenshot`), never one that fights the lower thirds. Always check a caption being said with `screenshot({ phrase })`: readable, inside the frame, clear of faces. The `chriscut` skill's `references/styles.md` has the whole recipe per kind of video.
+
 ### Style or text?
 
 "Make the captions bigger / yellow / one line at a time / neon-ish / with a box / letter by letter" is a **style** change: `patch_project` on `/subtitles/style/<field>` (e.g. `{"op":"replace","path":"/subtitles/style/lines","value":"word"}`). It applies to every caption; do not edit items for it. "Split captions into one line" = `lines: "one"` (or `"word"` for single words); fewer words per group = `wordsPerGroup`. In the editor, a style change that fits more or fewer words in a caption (`lines`, `fontSize`, `wordsPerGroup`, `maxWidth`) splits the captions made from the text again (each caption holds one line, or two with `lines: "two"`); through `patch_project` that does not happen: after such a change, make the captions again from the text (the Text screen's captions) or ask the person to. A glow/neon look, a motion none of the animations has, or anything they describe as a new animation is a custom animation (`set_caption_animation`, below). Use `screenshot` (e.g. `phrase: "…"`) to check the result.
