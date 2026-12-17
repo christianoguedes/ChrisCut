@@ -1860,6 +1860,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       readMemory: readMemories,
       memoryCandidates: async () => candidateLines(await learning.read(), lp.file),
       autoEditUndoneSince: (at) => autoEdit.undoneSince(at),
+      // A new turn: the reflection pass of the last one is dropped, and what this one saves is counted from here.
+      turnStarted: () => {
+        reflection.cancel();
+        memories.resetTouched();
+      },
       turnEnded: (turn) => {
         reflection.turnEnded(turn, memories.touched);
       },
@@ -1924,11 +1929,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (wasBusy && !busy) {
       void checkHyperframes().catch(() => {});
       broadcast({ type: "memory" });
-    }
-    // A new turn: the reflection pass of the last one is dropped, and what this one saves is counted from here.
-    if (busy && !wasBusy) {
-      reflection.cancel();
-      memories.resetTouched();
     }
     // An auto edit whose turn ended without a report was stopped. Asked on every "not busy" (a turn's
     // last event may come after the next turn began, and then that turn's own end is no edge here),

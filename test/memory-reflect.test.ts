@@ -133,11 +133,31 @@ describe("the pass after a turn", () => {
     const n = reflect.calls.length;
     await say("Nunca use fusões entre os cortes", [{ tools: [{ name: "remember", input: { scope: "global", text: "Never dissolves between cuts.", kind: "workflow", evidence: "stated" } }] }, { text: "Anotado." }]);
     expect((await get<MemoryView>("/api/memory")).global).toContain("Never dissolves between cuts.");
-    // The next turn that should run it is the next call: nothing ran in between.
+    // Saying it again, when it is there already, is the assistant looking after the memory too.
+    await say("Nunca use fusões entre os cortes, já disse", [{ tools: [{ name: "remember", input: { scope: "global", text: "Never dissolves between cuts.", kind: "workflow", evidence: "stated" } }] }, { text: "Já estava anotado." }]);
+    // The next turn that should run it is the next call: nothing ran in between, even with the
+    // message sent the moment the last turn stopped being busy (its end is still being written).
     reflect.answers.push({ memories: [] });
     await say("Prefiro cortes secos, sempre");
-    await expect.poll(() => reflect.calls.length).toBe(n + 1);
+    await expect.poll(() => reflect.calls.length).toBeGreaterThan(n);
+    expect(reflect.calls).toHaveLength(n + 1);
     expect(reflect.calls.at(-1)!.text).toContain("The person wrote: Prefiro cortes secos, sempre");
+  });
+
+  it("a turn the person did not wait for is not looked at: the pass is for the message that came after", async () => {
+    const n = reflect.calls.length;
+    // Two messages back to back, both with a sign of a preference: the second arrives while the first one's end is still being written.
+    for (let i = 0; i < 5; i++) {
+      agent.script.push([{ text: "Certo." }]);
+      expect((await post("/api/chat", { text: `Sempre comece pelo plano aberto (${i})` })).status).toBe(202);
+      // Not `idle()`: as soon as the chat takes another message.
+      await expect.poll(async () => (await get<ChatState>("/api/chat")).busy).toBe(false);
+    }
+    await expect.poll(() => reflect.calls.at(-1)!.text).toContain("The person wrote: Sempre comece pelo plano aberto (4)");
+    // Never two passes for one message, and the last message always gets its own.
+    const mine = reflect.calls.slice(n).map((c) => /plano aberto \((\d)\)/.exec(c.text)![1]);
+    expect(new Set(mine).size).toBe(mine.length);
+    expect(mine.at(-1)).toBe("4");
   });
 
   it("an answer in the wrong shape saves nothing and shows nothing", async () => {

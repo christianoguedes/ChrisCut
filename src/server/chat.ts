@@ -167,7 +167,12 @@ export interface ChatHost {
    * (src/core/learning.ts, `candidateLines`).
    */
   memoryCandidates?(): Promise<string[]>;
-  /** A turn ended (after the chat stopped being busy): the memory's reflection pass may run (src/server/memory-reflect.ts). */
+  /** A turn begins, before anything of it runs (told in order, unlike the "busy" events: a turn's last one may come after the next turn began). */
+  turnStarted?(): void;
+  /**
+   * A turn ended (after the chat stopped being busy): the memory's reflection pass may run
+   * (src/server/memory-reflect.ts). Not told when the person already sent another message.
+   */
   turnEnded?(turn: { ok: boolean; agent: AgentId; text: string; answer: string; changes: string[]; refinement: boolean }): void;
   /**
    * A "Who speaks" check (pieces of a cut clip whose person is not clear, sent by the interface
@@ -1936,6 +1941,8 @@ export class ChatSession {
     if (!this.loaded) await this.load();
     if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
+    const seq = ++this.turnSeq;
+    this.host.turnStarted?.();
     this.host.emit({ op: "busy", busy: true });
     const guide = cleanGuide(context?.guide);
     const firstItem = this.items.length;
@@ -2019,16 +2026,20 @@ export class ChatSession {
       for (const it of this.items) if (it.kind === "tool" && it.status === "running") it.status = abort.signal.aborted ? "error" : "ok";
       // What the assistant left: the next message is compared against it.
       this.afterTurn = { project: structuredClone(this.host.project()), at: Date.now() };
+      // This turn's items, taken now: from here on another message may arrive and add its own.
+      const turn = this.items.slice(firstItem);
       await this.save().catch(() => {});
       this.host.emit({ op: "state", state: await this.state() });
       this.host.emit({ op: "busy", busy: false });
-      const turn = this.items.slice(firstItem);
       const answer = ([...turn].reverse().find((it) => it.kind === "assistant" && it.text.trim()) as { text: string } | undefined)?.text ?? "";
-      this.host.turnEnded?.({ ok: !abort.signal.aborted && !turn.some((it) => it.kind === "error"), agent: this.agent, text: userText, answer, changes, refinement });
+      // The person already sent another message: that turn is the one to look at.
+      if (seq === this.turnSeq) this.host.turnEnded?.({ ok: !abort.signal.aborted && !turn.some((it) => it.kind === "error"), agent: this.agent, text: userText, answer, changes, refinement });
     }
   }
 
   private stderr = "";
+  /** Counts the turns: a turn that ends after a newer one began says nothing of its end to the host. */
+  private turnSeq = 0;
 
   /** Turns the CLI's messages into chat items. */
   private async consume(stream: AsyncIterable<SDKMessage>, signal: AbortSignal): Promise<void> {

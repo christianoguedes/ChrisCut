@@ -130,6 +130,8 @@ export class Memories {
         if (same) {
           // Already there: nothing to write. A confirmed candidate is settled all the same.
           if (o.scope === "global" && o.promotes) await this.h.learning.update((l) => dropCandidates(l, { id: o.promotes }));
+          // The assistant looked after the memory in this turn: no second look is needed.
+          this.touchedNow = true;
           return { id: same.id, scope: o.scope, already: true };
         }
         let made = "";

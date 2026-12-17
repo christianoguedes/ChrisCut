@@ -520,12 +520,14 @@ describe("a Remotion clip in the editor", () => {
     await expect.poll(() => item.count()).toBe(1);
     expect(await page.locator(".lib-group").textContent()).toContain(t("library.animations"));
     expect(await item.locator(".meta").textContent()).toContain("Remotion · animacoes/tarja-rm/");
-    await item.hover();
-    await item.locator('[data-act="files"]').click();
-    const files = page.locator(".lib-files:not([hidden]) .lib-file .p");
-    await expect.poll(() => files.allTextContents()).toContain("src/Tarja.tsx");
-    expect(await files.allTextContents()).toContain("public/bip.mp3");
-    expect(await page.locator(".lib-files:not([hidden]) .lib-problem").count()).toBe(0);
+    const open = page.locator(".lib-files:not([hidden])");
+    // Opened once (a second click would close it again).
+    if (!(await open.count())) {
+      await item.hover();
+      await item.locator('[data-act="files"]').click();
+    }
+    // One wait for the whole list: the library is drawn again (and the list read again) whenever the editor's state changes.
+    await expect.poll(async () => ({ files: await open.locator(".lib-file .p").allTextContents(), problems: await open.locator(".lib-problem").count() })).toMatchObject({ files: expect.arrayContaining(["src/Tarja.tsx", "public/bip.mp3"]), problems: 0 });
   });
 
   it("without a render, the preview shows it live: the box slides in", async () => {
