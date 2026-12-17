@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { run, ffmpegPath } from "../src/core/ffmpeg.js";
 import { spawn } from "node:child_process";
 import type { Page } from "playwright";
+import { ENVELOPE_HOP, makeEnvelope, type AudioEnvelope } from "../src/core/audio-envelope.js";
 
 export const TMP = path.join(path.dirname(fileURLToPath(import.meta.url)), ".tmp");
 
@@ -89,4 +90,14 @@ export async function inspTab(page: Page, tab: "image" | "effects" | "audio"): P
   const b = page.locator(`.insp-tabs button[data-tab="${tab}"]`);
   await b.click();
   await page.locator(`.insp-tab[data-tab="${tab}"]`).waitFor();
+}
+
+/** An envelope from spans of sound (source seconds): `spans` at `loud` dB, the rest at `quiet` dB. */
+export function fakeEnvelope(duration: number, spans: [number, number][], loud = -20, quiet = -60): AudioEnvelope {
+  const n = Math.round(duration / ENVELOPE_HOP);
+  const levels = new Float64Array(n).fill(quiet);
+  for (const [a, b] of spans) for (let i = Math.max(0, Math.floor(a / ENVELOPE_HOP)); i < Math.min(n, Math.ceil(b / ENVELOPE_HOP)); i++) levels[i] = loud;
+  const e = makeEnvelope(levels);
+  // The floor and speech levels as the spans say (the percentiles of a short fake can miss one of them).
+  return { ...e, floor: quiet, speech: loud };
 }

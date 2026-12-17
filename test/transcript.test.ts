@@ -9,6 +9,7 @@ import { captionGroups } from "../src/core/captions.js";
 import { deleteClip, moveClip, moveSubtitle, splitClip, syncLinked, trimEnd, unlinkCaptions } from "../src/core/edit.js";
 import { cleanText, insertTranscribed, keptRanges, pauseCuts, trimWordsToSpeech, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
+import { fakeEnvelope } from "./helpers.js";
 
 /** Words as [text, start, end] (or [text, start, end, "event"]). */
 function tr(words: [string, number, number, ("word" | "event")?][], duration = 10): Transcript {
@@ -218,6 +219,35 @@ describe("insertTranscribed", () => {
     const last = clips.at(-1)!;
     expect(last.start + last.out! - last.in).toBeCloseTo(2 + 1.2 + 0.5 + 2.8, 1);
     expect(p.subtitles.items).toEqual([]);
+  });
+
+  it("with the file's envelope each clip starts and ends where it is quiet, still butted on whole frames", () => {
+    // The sound as the transcript says, except "pessoal" really runs to 2.15 and "é" starts at 3.33.
+    const env = fakeEnvelope(9, T.words.map((w) => [w.id === 2 ? 3.33 : w.start, w.id === 1 ? 2.15 : w.end] as [number, number]));
+    const p = insertTranscribed(base(), { assetId: "v", transcript: T, analysis: a, cuts, options: { pauseMin: 0.7, pad: 0.1, envelope: env }, at: 2, captions: true });
+    const clips = p.clips;
+    expect(clips).toHaveLength(3);
+    // The first clip starts in the quiet before "olá" (as wanted), and ends after the real tail of "pessoal".
+    expect(clips[0]!.in).toBeCloseTo(0.9, 6);
+    expect(clips[0]!.out!).toBeGreaterThanOrEqual(2.15 + 0.03 - 1e-6);
+    expect(clips[0]!.out!).toBeLessThanOrEqual(2.25);
+    // The second starts before the real attack of "é".
+    expect(clips[1]!.in).toBeLessThanOrEqual(3.33 - 0.03 + 1e-6);
+    expect(clips[1]!.in).toBeGreaterThan(3.1);
+    for (let i = 0; i < clips.length; i++) {
+      const len = clips[i]!.out! - clips[i]!.in;
+      expect(len * 30).toBeCloseTo(Math.round(len * 30), 6);
+      expect(clips[i]!.start * 30).toBeCloseTo(Math.round(clips[i]!.start * 30), 6);
+      if (i + 1 < clips.length) expect(clips[i]!.start + len).toBeCloseTo(clips[i + 1]!.start, 6);
+    }
+    // Every caption word lies inside the clip that plays it.
+    for (const it of p.subtitles.items) {
+      const c = clips.find((x) => x.id === it.clip)!;
+      for (const w of it.words ?? []) {
+        expect(w.start).toBeGreaterThanOrEqual(c.start - 1e-6);
+        expect(w.end).toBeLessThanOrEqual(c.start + c.out! - c.in + 1e-6);
+      }
+    }
   });
 
   it("uses a free track holding video, else a new one on top", () => {

@@ -121,6 +121,13 @@ export function refineEdge(env: AudioEnvelope | undefined, r: EdgeRequest): Edge
 
 const mid = (w: WordSpan) => (w.start + w.end) / 2;
 
+/** How a cut at `t` sounds, without moving it (keeps `was`' quality when the envelope cannot tell). */
+function measureAt(env: AudioEnvelope | undefined, side: "in" | "out", t: number, was: EdgeResult): EdgeResult {
+  if (!envelopeUseful(env)) return { ...was, time: t, moved: 0 };
+  const level = heardAt(env, side, t);
+  return { time: t, quality: qualityOf(env, level), level, moved: 0 };
+}
+
 /**
  * Limits of a cut between kept sound and removed sound.
  * - "out" (the kept word `kept` ends, then the removed `removed` starts): the
@@ -172,7 +179,8 @@ export function refineRange(
   let to = seamIn ? seamIn.time : inn.wanted;
   from = Math.max(bounds.lo, from);
   to = Math.min(bounds.hi, to);
-  if (to - from <= EPS && inn.wanted - out.wanted > EPS) return { from: out.wanted, to: inn.wanted, seamOut, seamIn };
+  // The two edges crossed (bad word times): the wanted range, measured where it is.
+  if (to - from <= EPS && inn.wanted - out.wanted > EPS) return { from: out.wanted, to: inn.wanted, seamOut: seamOut && measureAt(env, "out", out.wanted, seamOut), seamIn: seamIn && measureAt(env, "in", inn.wanted, seamIn) };
   return { from, to, seamOut, seamIn };
 }
 

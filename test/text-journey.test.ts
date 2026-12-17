@@ -14,6 +14,7 @@ import {
 import type { SourceInfo } from "../src/core/timeline.js";
 import { DEFAULT_PAD, type CutSuggestion, type StepSuggestion, type Transcript, type TranscriptAnalysis } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
+import { fakeEnvelope } from "./helpers.js";
 
 const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
 /** 0.4 s words every 0.5 s from 0.5 s, with a 2 s silence after "falar" (word 4). */
@@ -218,6 +219,38 @@ describe("applySources", () => {
     expect(buildScript(p, sources, scripts).blocks.map((b) => b.assetId)).toEqual(["outra", "fala"]);
     ok(p);
     stable(p0, p);
+  });
+
+  it("passages with the file's envelope: a passage's edge lands where it is quiet", () => {
+    const p0 = parseProject({ format: { fps: 30 }, assets, tracks: [{ id: "v1" }], clips: [{ id: "f1", asset: "fala", track: "v1", start: 0, in: 0, out: 10 }] });
+    const w = scripts.get("fala")!.transcript.words;
+    // "hoje" really ends at 1.97 and "vamos" starts right at 2.0: the pad (to 2.02) would let "vamos" in.
+    const env = fakeEnvelope(10, w.map((x) => [x.start, x.id === 2 ? 1.97 : x.end] as [number, number]));
+    const withEnv: ScriptSources = new Map([...scripts, ["fala", { ...scripts.get("fala")!, envelope: env }]]);
+    const picks = [{ from: w[1].start - DEFAULT_PAD, to: w[2].end + DEFAULT_PAD }];
+    const rows = sourceRows(p0, sources, new Set(["fala"]));
+    const plain = applySources(p0, sources, [{ ...rows[0], picks }]);
+    const p = applySources(p0, sources, [{ ...rows[0], picks }], withEnv);
+    const end = (q: Project) => {
+      const c = q.clips.find((x) => x.asset === "fala")!;
+      return c.in + lengthOf(c, sources, q.assets);
+    };
+    expect(end(plain)).toBeCloseTo(61 / 30, 6);
+    expect(end(p)).toBeCloseTo(2, 6);
+    expect(played(buildScript(p, sources, withEnv))).toEqual(["pessoal", "hoje"]);
+    ok(p);
+  });
+
+  it("applyReview with envelopes cuts as deleteTokens does with them", () => {
+    const p0 = parseProject({ format: { fps: 30 }, assets, tracks: [{ id: "v1" }], clips: [{ id: "f1", asset: "fala", track: "v1", start: 0, in: 0, out: 10 }] });
+    const w = scripts.get("fala")!.transcript.words;
+    const env = fakeEnvelope(10, w.map((x) => [x.start, x.end + 0.05] as [number, number]));
+    const withEnv: ScriptSources = new Map([...scripts, ["fala", { ...scripts.get("fala")!, envelope: env }]]);
+    const d = buildScript(p0, sources, withEnv);
+    const keys = d.tokens.filter((k) => k.text === "hoje" || k.text === "vamos").map((k) => k.key);
+    const cuts: ReviewCut[] = [{ id: "x", kind: "repeticao", keys, enabled: true, confident: true } as unknown as ReviewCut];
+    expect(applyReview(p0, sources, d, cuts, { jumpZoom: false }, withEnv)).toEqual(deleteTokens(p0, sources, d, keys, withEnv));
+    expect(applyReview(p0, sources, d, cuts, { jumpZoom: false }, withEnv)).not.toEqual(applyReview(p0, sources, d, cuts, { jumpZoom: false }));
   });
 
   it("passages of a file already on the timeline: only the picked words stay played", () => {

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
 import { syncLinked } from "../src/core/edit.js";
 import {
-  buildScript, captionsFromScript, copyTokens, correctCaptions, correctWords, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, reflowCaptions, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
+  buildScript, captionsFromScript, copyTokens, correctCaptions, correctWords, cutReport, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, reflowCaptions, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
   type ScriptDoc, type ScriptSources,
 } from "../src/core/script.js";
 import { moveStretch } from "../src/core/script.js";
@@ -14,6 +14,7 @@ import { applyCaptionTranslation, spreadWords } from "../src/core/caption-transl
 import type { SourceInfo } from "../src/core/timeline.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
+import { fakeEnvelope } from "./helpers.js";
 
 const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
 /** 0.4 s words every 0.5 s from 0.5 s, with a 2 s silence after "falar". */
@@ -901,5 +902,95 @@ describe("captions split again for a new look (reflowCaptions)", () => {
     const tr = applyCaptionTranslation(p, texts(p).map((x) => `EN ${x}`), "en");
     const trNext = look(tr, { lines: "two" });
     expect(reflowCaptions(tr, trNext, sources, scripts)).toBe(trNext);
+  });
+});
+
+describe("cuts placed by the sound (the file's envelope)", () => {
+  // The transcript says "pessoal" ends at 1.4 and "falar" starts at 2.5; the sound says
+  // "pessoal" really runs to 1.47 and "falar" starts at 2.43 (word times are off by tens of ms).
+  const env = fakeEnvelope(10, [
+    [0.5, 0.9], [1, 1.47], [1.5, 1.9], [2, 2.4], [2.43, 2.9], [5, 5.4], [5.5, 5.9], [6, 6.4], [6.5, 6.9], [7, 7.4],
+  ]);
+  const withEnv: ScriptSources = new Map([["fala", { ...scripts.get("fala")!, envelope: env }], ["outra", scripts.get("outra")!]]);
+  const speechClips = (p: Project) => p.clips.filter((c) => c.asset === "fala").sort((a, b) => a.start - b.start);
+
+  it("without an envelope nothing changes: the cut follows the word times", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, scripts);
+    expect(deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"), scripts)).toEqual(deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos")));
+  });
+
+  it("the cut moves past the real tail of the kept word and before the real attack of the next", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, withEnv);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"), withEnv);
+    const [a, b] = speechClips(p);
+    // Out edge: 1.5 (the first quiet frame after the tail at 1.47), not today's 1.433.
+    expect(a!.in + lengthOf(a!, sources, p.assets)).toBeCloseTo(1.5, 6);
+    // In edge: 2.4 (quiet up to the attack at 2.43), not today's 2.433.
+    expect(b!.in).toBeCloseTo(2.4, 6);
+    // On whole frames of the timeline, butted.
+    expect(b!.start * 30).toBeCloseTo(Math.round(b!.start * 30), 6);
+    expect(b!.start).toBeCloseTo(a!.start + lengthOf(a!, sources, p.assets), 6);
+    // The report says both seams are clean.
+    const r = cutReport(p0, sources, d, keysOf(d, "hoje", "vamos"), withEnv);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.seamOut!.quality).toBe("clean");
+    expect(r[0]!.seamIn!.quality).toBe("clean");
+    expect(r[0]!.before!.text).toBe("pessoal");
+    expect(r[0]!.after!.text).toBe("falar");
+  });
+
+  it("captions still follow the clips", () => {
+    const p0 = captionsFromScript(base(), sources, buildScript(base(), sources, withEnv));
+    const d = buildScript(p0, sources, withEnv);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"), withEnv);
+    const said = p.subtitles.items.flatMap((s) => s.words?.map((w) => w.text) ?? []);
+    expect(said).not.toContain("hoje");
+    expect(said).toContain("falar");
+    const falar = p.subtitles.items.flatMap((s) => s.words ?? []).find((w) => w.text === "falar")!;
+    const b = speechClips(p)[1]!;
+    expect(falar.start).toBeGreaterThanOrEqual(b.start - 1e-6);
+  });
+
+  it("delete then restore gives back the original clip", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, withEnv);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"), withEnv);
+    const d2 = buildScript(p, sources, withEnv);
+    const back = restoreTokens(p, sources, d2, d2.tokens.filter((k) => k.cut && (k.text === "hoje" || k.text === "vamos")).map((k) => k.key), withEnv);
+    expect(speechClips(back)).toHaveLength(1);
+    expect(speechClips(back)[0]).toMatchObject({ id: "c1", in: 0, start: 0 });
+    expect(lengthOf(speechClips(back)[0]!, sources, back.assets)).toBeCloseTo(10, 6);
+  });
+
+  it("restoring part of a cut places the edge next to the words that stay cut where it is quiet", () => {
+    const p0 = base();
+    const d = buildScript(p0, sources, withEnv);
+    const p = deleteTokens(p0, sources, d, keysOf(d, "pessoal", "hoje", "vamos"), withEnv);
+    const d2 = buildScript(p, sources, withEnv);
+    const back = restoreTokens(p, sources, d2, d2.tokens.filter((k) => k.cut && k.text === "pessoal").map((k) => k.key), withEnv);
+    const clips = speechClips(back);
+    // "pessoal" came back after "Olá": its sound runs to 1.47, so the piece ends at a quiet frame after it.
+    const first = clips[0]!;
+    const end = first.in + lengthOf(first, sources, back.assets);
+    expect(end).toBeGreaterThanOrEqual(1.47 + 0.03 - 1e-6);
+    expect(end).toBeLessThanOrEqual(1.54 + 1e-6);
+  });
+
+  it("a clip at another speed and frame rate: the cut stays on the frame grid", () => {
+    for (const fps of [24, 25, 30, 60]) {
+      const p0 = base();
+      p0.format.fps = fps;
+      p0.clips[0]!.speed = 1.5;
+      const d = buildScript(p0, sources, withEnv);
+      const r = cutReport(p0, sources, d, keysOf(d, "hoje", "vamos"), withEnv)[0]!;
+      const p = deleteTokens(p0, sources, d, keysOf(d, "hoje", "vamos"), withEnv);
+      const [a, b] = speechClips(p);
+      // The edges the refiner chose are the ones the cut made (no frame drift).
+      expect(a!.in + lengthOf(a!, sources, p.assets) * 1.5).toBeCloseTo(r.from, 6);
+      expect(b!.in).toBeCloseTo(r.to, 6);
+      expect(b!.start * fps).toBeCloseTo(Math.round(b!.start * fps), 6);
+    }
   });
 });
