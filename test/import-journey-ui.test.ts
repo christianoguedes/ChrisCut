@@ -8,8 +8,8 @@
  *    before;
  *  - in a browser (no bridge) the drop uploads, as before;
  *  - Settings: the "Files dragged in" and "Background work on battery" lines,
- *    and the project's cache block (sizes by kind, costly kinds unchecked with
- *    a warning, Clean for what is checked, a question before a costly kind).
+ *    and the project's cache block (sizes by kind, every kind checked, Clean
+ *    for what is checked, a question before a costly kind).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
@@ -195,7 +195,7 @@ describe("Settings: importing, battery and the project's cache", () => {
     await page.locator("dialog.settings").waitFor({ state: "detached" });
   });
 
-  it("the cache block: sizes by kind, costly kinds kept unless checked, Clean", async () => {
+  it("the cache block: sizes by kind, all checked, a question before a costly kind, Clean", async () => {
     // The proxies of the videos dropped above are made; nothing else is running.
     await expect.poll(jobsDone, { timeout: 90_000 }).toBe(true);
     await cacheFile("waveforms/w.json", 2048);
@@ -214,44 +214,40 @@ describe("Settings: importing, battery and the project's cache", () => {
     expect(await row("proxies").count()).toBe(1);
     expect(await row("cutout").count()).toBe(0);
     expect((await page.locator(".cache-panel .cache-total").textContent())!.length).toBeGreaterThan(0);
-    // What cost money or long work: unchecked, with a warning mark that says why.
-    expect(await row("waveforms").locator("input").isChecked()).toBe(true);
-    expect(await row("proxies").locator("input").isChecked()).toBe(true);
-    expect(await row("transcripts").locator("input").isChecked()).toBe(false);
-    expect(await row("tts").locator("input").isChecked()).toBe(false);
-    expect(await row("transcripts").locator(".ii[data-tip]").getAttribute("data-tip")).toBe(t("cache.costlyTranscripts"));
-    expect(await row("tts").locator(".ii[data-tip]").getAttribute("data-tip")).toBe(t("cache.costlyTts"));
-    expect(await row("waveforms").locator(".ii[data-tip]").count()).toBe(0);
+    // Every kind starts checked, with no warning mark.
+    for (const id of ["waveforms", "proxies", "transcripts", "tts"]) expect(await row(id).locator("input").isChecked()).toBe(true);
+    expect(await page.locator(".cache-panel .cache-row .ii").count()).toBe(0);
 
-    // Clean: what is checked goes, no question asked; the costly kinds stay.
     const dialogs: string[] = [];
+    let answer = false;
     page.on("dialog", (d) => {
       dialogs.push(d.message());
-      void d.accept();
+      void (answer ? d.accept() : d.dismiss());
     });
+    // What cost money or long work is named, with the reason, before it goes; "no" cleans nothing.
     await page.click('.cache-panel [data-act="cache-clean"]');
-    await row("waveforms").waitFor({ state: "detached" });
-    expect(dialogs).toEqual([]);
-    expect(await page.locator("dialog.settings .set-status").textContent()).toContain(t("cache.done", { size: "#" }).split("#")[0]);
-    expect(await row("transcripts").count()).toBe(1);
-    expect(await row("tts").count()).toBe(1);
-    expect(existsSync(transcript)).toBe(true);
-    expect(await bytesOf("waveforms")).toBe(0);
-    // Nothing checked now: nothing to clean.
-    expect(await page.locator('.cache-panel [data-act="cache-clean"]').isDisabled()).toBe(true);
-
-    // A costly kind, checked by the person: asked first, with the reason.
-    await row("transcripts").locator("input").check();
-    expect(await page.locator('.cache-panel [data-act="cache-clean"]').isDisabled()).toBe(false);
-    await page.click('.cache-panel [data-act="cache-clean"]');
-    await row("transcripts").waitFor({ state: "detached" });
-    expect(dialogs).toHaveLength(1);
+    await expect.poll(() => dialogs.length).toBe(1);
     expect(dialogs[0]).toContain(t("cache.kindTranscripts"));
     expect(dialogs[0]).toContain(t("cache.costlyTranscripts"));
-    expect(dialogs[0]).not.toContain(t("cache.kindTts"));
+    expect(dialogs[0]).toContain(t("cache.kindTts"));
+    expect(dialogs[0]).not.toContain(t("cache.kindWaveforms"));
+    expect(await bytesOf("waveforms")).toBe(2048);
+
+    // The text to speech unchecked, then "yes": the rest goes.
+    await row("tts").locator("input").uncheck();
+    answer = true;
+    await page.click('.cache-panel [data-act="cache-clean"]');
+    await row("waveforms").waitFor({ state: "detached" });
+    await row("transcripts").waitFor({ state: "detached" });
+    expect(dialogs).toHaveLength(2);
+    expect(dialogs[1]).toContain(t("cache.kindTranscripts"));
+    expect(dialogs[1]).not.toContain(t("cache.kindTts"));
+    expect(await page.locator("dialog.settings .set-status").textContent()).toContain(t("cache.done", { size: "#" }).split("#")[0]);
     expect(existsSync(transcript)).toBe(false);
-    // The text to speech was never checked: still there.
+    expect(await bytesOf("waveforms")).toBe(0);
+    // The text to speech was unchecked: still there, still unchecked.
     expect(await row("tts").count()).toBe(1);
+    expect(await row("tts").locator("input").isChecked()).toBe(false);
     expect(await bytesOf("tts")).toBe(3 * 1024 * 1024);
 
     // The proxies the project still needs are made again by themselves, and "measure again" shows them.

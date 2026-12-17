@@ -59,6 +59,8 @@ export interface TimelineEnv {
   reframe?(clipId: string): void;
   /** The green "Auto edit" button: opens the assistant with the auto edit card. */
   autoEdit?(): void;
+  /** "Create animation": a new conversation in the assistant with the animation guide. */
+  newAnimation?(): void;
   /** The footage search's button and field (web/src/ui/footage-search.ts), shown among the tools. */
   search?: HTMLElement;
 }
@@ -565,7 +567,9 @@ export class TimelineView {
         }
       }, "add-sub"),
       ...(this.env.search ? [sep(), this.env.search] : []),
-      ...(this.env.autoEdit ? [sep(), this.autoEditButton()] : []),
+      ...(this.env.autoEdit || this.env.newAnimation ? [sep()] : []),
+      ...(this.env.autoEdit ? [this.autoEditButton()] : []),
+      ...(this.env.newAnimation ? [this.newAnimationButton()] : []),
       div("tb-spacer"),
       btn("laneHeight", t("shortcuts.trackHeight"), () => this.cycleLaneHeight(), "flat lane-h", t("timeline.keyAltWheel")),
       btn("zoomOut", t("timeline.zoomOut"), () => this.zoomOut(), "flat", "−"),
@@ -631,7 +635,9 @@ export class TimelineView {
     lane.dataset.lane = "subs";
     const sel = this.store.selection;
     p.subtitles.items.forEach((s, i) => {
-      const b = div(`tl-clip tl-sub${(sel?.kind === "subtitle" && sel.index === i) || this.groupSubs.has(i) ? " sel" : ""}${s.clip && sel?.kind === "clip" && sel.id === s.clip ? " sel-linked" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
+      // A caption linked to a grouped clip shows in the group too: it moves and goes with its clip.
+      const grouped = this.groupSubs.has(i) || (!!s.clip && this.groupClips.has(s.clip));
+      const b = div(`tl-clip tl-sub${(sel?.kind === "subtitle" && sel.index === i) || grouped ? " sel" : ""}${s.clip && sel?.kind === "clip" && sel.id === s.clip ? " sel-linked" : ""}${p.subtitles.hidden ? " off" : ""}${s.clip ? " tl-linked" : ""}`);
       b.dataset.sub = String(i);
       place(b, s.start, s.end, this.pps);
       b.title = t("timeline.captionTip", { text: s.text, from: fmtRuler(s.start, 0.1), to: fmtRuler(s.end, 0.1) });
@@ -1073,7 +1079,9 @@ export class TimelineView {
       return;
     }
     // A member of the group: drag the whole group.
-    if ((clipEl && this.groupClips.has(clipEl.dataset.clip!)) || (subEl && this.groupSubs.has(Number(subEl.dataset.sub)))) {
+    const subIndex = subEl ? Number(subEl.dataset.sub) : -1;
+    const linkedTo = subEl ? p.subtitles.items[subIndex]?.clip : undefined;
+    if ((clipEl && this.groupClips.has(clipEl.dataset.clip!)) || (subEl && (this.groupSubs.has(subIndex) || (!!linkedTo && this.groupClips.has(linkedTo))))) {
       // Undo / edits since the group was made may have removed members.
       for (const id of this.groupClips) if (!p.clips.some((c) => c.id === id)) this.groupClips.delete(id);
       for (const i of this.groupSubs) if (!p.subtitles.items[i]) this.groupSubs.delete(i);
@@ -1429,6 +1437,16 @@ export class TimelineView {
     const label = document.createElement("span");
     label.className = "ae-btn-label";
     label.textContent = t("autoEdit.title");
+    b.append(label);
+    return b;
+  }
+
+  /** "Create animation", next to auto edit: the same look (both open a job of their own in the assistant). */
+  private newAnimationButton(): HTMLButtonElement {
+    const b = iconButton("motion", t("animGuide.openTip"), () => this.env.newAnimation?.(), { cls: "tb-i ae-btn anim-btn", label: t("animGuide.create"), data: { act: "new-animation" } });
+    const label = document.createElement("span");
+    label.className = "ae-btn-label";
+    label.textContent = t("animGuide.create");
     b.append(label);
     return b;
   }

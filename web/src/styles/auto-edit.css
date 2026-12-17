@@ -22,6 +22,9 @@
 .ae-card { margin: 10px 12px 0; border: 1px solid var(--ae-line); border-radius: 10px; background: linear-gradient(180deg, rgba(76, 195, 138, .09), rgba(76, 195, 138, .03)); overflow: auto; min-height: 0; }
 .ae-card[hidden], .ae-run[hidden] { display: none; }
 .ae-card[data-mode="run"] { max-height: 46vh; }
+/* A finished run: one line (its arrow opens the details). */
+.ae-card.compact .ae-run { padding: 5px 6px 5px 11px; }
+.ae-card.compact .ae-title { font-size: 12.5px; }
 /* Choosing the options: the card is the whole panel (its own request box replaces the chat's). */
 .chat:not(.docked):has(.ae-card[data-mode="setup"]) > .chat-list, .chat:not(.docked):has(.ae-card[data-mode="setup"]) > .chat-composer { display: none; }
 .chat:not(.docked):not(.show-history):has(.ae-card[data-mode="setup"]) > .chat-slot { flex: 1; }
