@@ -10,9 +10,12 @@ import {
   hungarian,
   reframeGeometry,
   reframeRange,
+  reframeWho,
   rdp,
+  reviewTrack,
   REFRAME_TRACK_VERSION,
   sigmaSeconds,
+  trackPeople,
   trackSubject,
   type ReframeFrame,
   type ReframeSettings,
@@ -38,17 +41,17 @@ function frames(from: number, to: number, people: (t: number) => number[][]): Re
   return out;
 }
 
-function trackOf(fr: ReframeFrame[], cuts: number[] = [], target?: ReframeTarget): ReframeTrack {
-  const { samples, targetFound } = followSubject(fr, cuts, target);
+/** A track (v2: every frame's people) and, for the tests that read who is followed, the target asked for. */
+type TestTrack = ReframeTrack & { target?: ReframeTarget };
+function trackOf(fr: ReframeFrame[], cuts: number[] = [], target?: ReframeTarget): TestTrack {
   return {
     version: REFRAME_TRACK_VERSION,
     source: SOURCE,
     range: { start: fr[0].t, end: fr[fr.length - 1].t + 1 / FPS },
     fps: FPS,
-    samples,
+    frames: fr,
     cuts,
     target,
-    targetFound,
   };
 }
 
@@ -83,7 +86,7 @@ function expectCovered(p: Project, until: number) {
 const settings = (s: Partial<ReframeSettings> = {}): ReframeSettings => ({ smoothness: 0.5, framing: "medium", ...s });
 
 /** Followed box centre per sample (null: nobody). */
-const centres = (tr: ReframeTrack) => tr.samples.map((s) => (s.box ? (s.box[0] + s.box[2]) / 2 : null));
+const centres = (tr: TestTrack) => followSubject(tr.frames, tr.cuts, tr.target).samples.map((s) => (s.box ? (s.box[0] + s.box[2]) / 2 : null));
 
 describe("reframe math", () => {
   it("Hungarian assignment is optimal (vs brute force), also rectangular", () => {
@@ -328,7 +331,7 @@ describe("camera path and keyframes", () => {
     expect(tight.clips[0].keyframes?.y?.length).toBeGreaterThan(1);
     expectCovered(tight, 6);
     // The head is about a third down from the frame's top.
-    const box = tr.samples[30].box!;
+    const box = followSubject(tr.frames, tr.cuts).samples[30].box!;
     const head = box[1] + 0.1 * (box[3] - box[1]);
     expect(landing(tight, 3, 0.5, head).y / FRAME.height).toBeGreaterThan(0.2);
     expect(landing(tight, 3, 0.5, head).y / FRAME.height).toBeLessThan(0.45);
@@ -379,5 +382,148 @@ describe("camera path and keyframes", () => {
     expect(parseProject(p).clips[0].reframe).toEqual({ smoothness: 0.5, framing: "medium" });
     const withTarget = applyReframe(project(), "c", trackOf(fr), { target: { t: 1, box: [0.3, 0.3, 0.38, 0.9] } });
     expect(withTarget.clips[0].reframe).toEqual({ target: { t: 1, box: [0.3, 0.3, 0.38, 0.9] }, smoothness: 0.5, framing: "medium" });
+  });
+});
+
+describe("track v2: every person on every frame", () => {
+  // Two people; a cut at 3 s. Values recorded from the version-1 code (one followed person in the track) before the change.
+  const twoPeople = (): ReframeFrame[] =>
+    frames(0, 6, (t) => (t < 3 ? [person(0.25 + 0.02 * Math.sin(t)), person(0.7 + (0.05 * t) / 6)] : [person(0.4), person(0.8 - 0.03 * t)]));
+  const right = { t: 1, box: person(0.7 + 0.05 / 6).slice(0, 4) as [number, number, number, number] };
+
+  it("gives the same keyframes as before for a target", () => {
+    const p = applyReframe(project(), "c", trackOf(twoPeople(), [3]), { target: right, smoothness: 0.3, framing: "tight" });
+    const c = p.clips[0];
+    expect(c.transform).toEqual({ fit: "cover", scale: 1.75, rotation: 0, opacity: 1, x: -726.84, y: 1110.4 });
+    expect(c.keyframes).toEqual({
+      x: [
+        { t: 0, v: -726.84, ease: "linear" },
+        { t: 2.9, v: -726.84, ease: "hold" },
+        { t: 3, v: -670.83, ease: "linear" },
+        { t: 3.2, v: -657.39, ease: "linear" },
+        { t: 3.5, v: -618.78, ease: "linear" },
+        { t: 3.9, v: -552.34, ease: "linear" },
+        { t: 4.9, v: -374.35, ease: "linear" },
+        { t: 5.3, v: -306.03, ease: "linear" },
+        { t: 5.6, v: -262.7, ease: "linear" },
+        { t: 5.8, v: -243.47, ease: "linear" },
+        { t: 5.9, v: -238.29, ease: "linear" },
+      ],
+    });
+  });
+
+  it("choosing the other person of the same track centres the camera on them, without a new analysis", () => {
+    const fr = frames(0, 6, () => [person(0.3), person(0.7)]);
+    const tr = trackOf(fr);
+    const left = applyReframe(project(), "c", tr, { target: { t: 2, box: person(0.3).slice(0, 4) as [number, number, number, number] } });
+    const rightP = applyReframe(project(), "c", tr, { target: { t: 2, box: person(0.7).slice(0, 4) as [number, number, number, number] } });
+    for (const tau of [0.5, 3, 5.5]) {
+      expect(landing(left, tau, 0.3).x).toBeCloseTo(FRAME.width / 2, 0);
+      expect(landing(rightP, tau, 0.7).x).toBeCloseTo(FRAME.width / 2, 0);
+    }
+  });
+
+  it("trackPeople: one id per person and shot, in order of appearance; passers-by dropped; the mouth kept", () => {
+    const fr = frames(0, 4, (t) => [
+      [...person(0.3), t < 2 ? 0.02 : 0.05],
+      [...person(0.7), -1],
+      ...(t >= 1 && t < 1.5 ? [person(0.5, 0.05, 0.3)] : []), // 5 of 20 frames of its shot
+    ]);
+    const people = trackPeople(fr, [2]);
+    expect(people.map((p) => [p.id, p.shot])).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 1],
+      [3, 1],
+    ]);
+    expect(people[0].frames).toHaveLength(20);
+    expect((people[0].frames[0].box[0] + people[0].frames[0].box[2]) / 2).toBeCloseTo(0.3, 6);
+    expect(people[0].frames[0].box[5]).toBe(0.02);
+    expect(people[2].frames[0].box[5]).toBe(0.05);
+    expect(people[1].frames[3].box[5]).toBe(-1);
+  });
+
+  it("reviewTrack says whether the target was found", () => {
+    const fr = frames(0, 4, () => [person(0.3), person(0.7)]);
+    expect(reviewTrack(trackOf(fr), undefined, { t: 1, box: [0.26, 0.3, 0.34, 0.9] }).targetFound).toBe(true);
+    expect(reviewTrack(trackOf(fr), undefined, { t: 1, box: [0.45, 0, 0.5, 0.1] }).targetFound).toBe(false);
+    expect(reviewTrack(trackOf(fr)).targetFound).toBeUndefined();
+  });
+});
+
+describe("pieces of one cut clip: the smooth change of person", () => {
+  const fr = frames(0, 6, () => [person(0.3), person(0.7)]);
+  const L = { t: 1, box: person(0.3).slice(0, 4) as [number, number, number, number] };
+  const R = { t: 4, box: person(0.7).slice(0, 4) as [number, number, number, number] };
+  const pieces = (second: Record<string, unknown> = {}) =>
+    parseProject({
+      format: { aspect: "9:16" },
+      assets: [{ id: "a", type: "video", path: "a.mp4" }],
+      tracks: [{ id: "v1" }],
+      clips: [
+        { id: "p1", asset: "a", track: "v1", start: 0, in: 0, out: 3 },
+        { id: "p2", asset: "a", track: "v1", start: 3, in: 3, out: 6, ...second },
+      ],
+    });
+  const xAt = (p: Project, id: string, tau: number) => {
+    const c = p.clips.find((x) => x.id === id)!;
+    return transformAt(c, tau).x!;
+  };
+
+  it("starts from the previous piece's last framing and reaches its own path at 0.5 s", () => {
+    const tr = trackOf(fr);
+    let p = applyReframe(pieces(), "p1", tr, { target: L, by: "speaker" });
+    p = applyReframe(p, "p2", tr, { target: R, by: "speaker", enter: "smooth" });
+    const p1 = p.clips.find((c) => c.id === "p1")!;
+    const p2 = p.clips.find((c) => c.id === "p2")!;
+    expect(p2.reframe).toEqual({ target: R, smoothness: 0.5, framing: "medium", by: "speaker", enter: "smooth" });
+    const kx = p2.keyframes!.x!;
+    expect(kx[0]).toEqual({ t: 0, v: p1.transform.x, ease: "ease" });
+    // Its own path (the same settings without the smooth entry) at 0.5 s.
+    const plain = applyReframe(pieces(), "p2", tr, { target: R });
+    expect(kx[1].t).toBe(0.5);
+    expect(kx[1].v).toBeCloseTo(xAt(plain, "p2", 0.5), 1);
+    expect(xAt(p, "p2", 1)).toBeCloseTo(xAt(plain, "p2", 1), 1);
+  });
+
+  it("no smooth entry when the previous clip does not continue it in the source (a plain cut; `enter` is kept)", () => {
+    const tr = trackOf(fr);
+    let p = parseProject({ ...pieces(), clips: pieces().clips.map((c) => (c.id === "p2" ? { ...c, in: 3.5, out: 6 } : c)) });
+    p = applyReframe(p, "p1", tr, { target: L });
+    p = applyReframe(p, "p2", tr, { target: R, enter: "smooth" });
+    const p2 = p.clips.find((c) => c.id === "p2")!;
+    expect(p2.reframe?.enter).toBe("smooth");
+    expect(p2.transform.x).toBeCloseTo(applyReframe(p, "p2", tr, { target: R }).clips.find((c) => c.id === "p2")!.transform.x!, 6);
+    expect(p2.keyframes?.x?.[0]?.ease).not.toBe("ease");
+  });
+
+  it("changing a piece's person works out the next smooth piece again; setting a target removes by and unsure", () => {
+    const tr = trackOf(fr);
+    let p = applyReframe(pieces(), "p1", tr, { target: L, by: "speaker", unsure: true });
+    p = applyReframe(p, "p2", tr, { target: R, by: "speaker", enter: "smooth" });
+    expect(p.clips.find((c) => c.id === "p1")!.reframe).toMatchObject({ by: "speaker", unsure: true });
+    // The person changes p1 to R: p2 now starts from R's framing.
+    p = applyReframe(p, "p1", tr, { ...p.clips.find((c) => c.id === "p1")!.reframe, target: R, by: undefined, unsure: undefined });
+    const p1 = p.clips.find((c) => c.id === "p1")!;
+    expect(p1.reframe).toEqual({ target: R, smoothness: 0.5, framing: "medium" });
+    const p2 = p.clips.find((c) => c.id === "p2")!;
+    expect(p2.keyframes?.x?.[0]?.v ?? p2.transform.x).toBeCloseTo(p1.keyframes?.x?.at(-1)?.v ?? p1.transform.x!, 6);
+  });
+
+  it("reframeWho numbers the people of a file left to right", () => {
+    const tr = trackOf(fr);
+    let p = parseProject({
+      ...pieces(),
+      clips: [
+        ...pieces().clips,
+        { id: "p3", asset: "a", track: "v1", start: 6, in: 0, out: 2 },
+        { id: "p4", asset: "a", track: "v1", start: 8, in: 2, out: 4 },
+      ],
+    });
+    p = applyReframe(p, "p1", tr, { target: R });
+    p = applyReframe(p, "p2", tr, { target: L });
+    p = applyReframe(p, "p3", tr, { target: { t: 1, box: [0.67, 0.3, 0.75, 0.9] } });
+    const who = reframeWho(p);
+    expect(Object.fromEntries(who)).toEqual({ p1: 1, p2: 0, p3: 1 });
   });
 });

@@ -104,6 +104,8 @@ export interface SettingsRoutesOptions {
   reframeModel?: { download(): Promise<void> };
   /** The footage search model: its download starts when the setup is finished with `downloadFootageModel` on. */
   footageModel?: { download(): Promise<void> };
+  /** The face model of "Who speaks": downloaded with the person detector (the same `downloadReframeModel` choice). */
+  faceModel?: { download(): Promise<void> };
 }
 
 export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): { view(): SettingsView } {
@@ -244,7 +246,10 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       }
       await o.onPatch?.(patch);
       // The setup was finished with "download the reframe model" checked: in the background.
-      if (patch.onboarded === true && settings.value.downloadReframeModel) void o.reframeModel?.download();
+      if (patch.onboarded === true && settings.value.downloadReframeModel) {
+        void o.reframeModel?.download();
+        void o.faceModel?.download();
+      }
       if (patch.onboarded === true && settings.value.downloadFootageModel) void o.footageModel?.download();
       res.json(view());
     }),

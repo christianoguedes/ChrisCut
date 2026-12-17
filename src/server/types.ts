@@ -96,6 +96,20 @@ export interface ProjectSnapshot {
 export type ReframeStatus = { state: "ready"; track: string } | { state: "working"; progress: number } | { state: "error"; error: string };
 
 /**
+ * The result of a "Who speaks" reframe job (`follow: "speaker"`): the clip was
+ * cut at every change of speaker. `pieces`: the clip ids, in timeline order
+ * (the first one is the clip the job was started on); `unsure`: those whose
+ * person was not clear (they carry `reframe.unsure`). `by: "assistant"` when
+ * the assistant started it (the interface then sends no check of its own).
+ */
+export interface ReframeSpeakerResult {
+  track: string;
+  pieces: string[];
+  unsure: string[];
+  by?: "assistant";
+}
+
+/**
  * A file's visual log (src/core/visual-log.ts): `queued` and `running` while the
  * app makes it (`progress` 0–1), `ready` when every scene is described (`scenes`:
  * how many), `error` (why) until it is asked for again.
@@ -228,6 +242,8 @@ export type ChatItem =
       files?: string[];
       /** An auto edit request: the options the person marked on the card (the model got them as the `<auto-edit>` block). */
       autoEdit?: AutoEditOptions;
+      /** A "Who speaks" check: the pieces (clip ids) the model got in the `<speaker-check>` block. */
+      speakerCheck?: { clips: string[] };
       /** Options of the animation guide marked for this message (core/anim-guide.ts). */
       guide?: GuidePicks;
     }
@@ -602,6 +618,15 @@ export type ReframeModelStatus = ModelDownloadStatus;
  * stopped and the next one resumes it (`partial` bytes are here).
  */
 export interface FootageModelStatus extends ModelDownloadStatus {
+  state: "missing" | "downloading" | "paused" | "ready" | "error";
+}
+
+/**
+ * GET /api/settings/face-model: the face model "Who speaks" reads the mouths
+ * with (MediaPipe Face Landmarker, two files downloaded one after the other;
+ * src/server/face-model.ts). As FootageModelStatus.
+ */
+export interface FaceModelStatus extends ModelDownloadStatus {
   state: "missing" | "downloading" | "paused" | "ready" | "error";
 }
 

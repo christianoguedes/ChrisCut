@@ -6,10 +6,12 @@
  * (`reviewTrack`, src/core/reframe.ts). The real model is never run here.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
-import type { ReframeDetector } from "../src/core/reframe-analyze.js";
+import { reframeFolder, type ReframeDetector } from "../src/core/reframe-analyze.js";
+import type { MouthReaderFactory } from "../src/core/reframe-face.js";
+import { folderName } from "../src/core/folder-names.js";
 import { crowdedFraction, REFRAME_TRACK_VERSION, reviewTrack, type ReframeTrack } from "../src/core/reframe.js";
 import { t } from "../src/i18n/index.js";
 import type { Project } from "../src/schema/project.js";
@@ -29,11 +31,31 @@ let calls = 0;
 const LEFT = [0.15, 0.3, 0.35, 0.9, 0.9];
 const RIGHT = [0.65, 0.25, 0.85, 0.9, 0.8];
 
-const fakeDetector: ReframeDetector = async () => {
+/** Source time of the frame the detector saw last (the mouth reader reads that same frame next). */
+let lastTime = 0;
+/** Who moves the mouth: before source 2 s and from it. */
+let talkers: { before: ("left" | "right")[]; after: ("left" | "right")[] } = { before: ["left"], after: ["right"] };
+
+const fakeDetector: ReframeDetector = async (_rgb, _w, _h, time) => {
   calls++;
+  lastTime = time;
   if (slow) await new Promise((r) => setTimeout(r, 60));
   return [RIGHT, LEFT];
 };
+
+/** Mouths: the talkers' open and close every frame, the others stay shut. */
+const fakeMouth: MouthReaderFactory = () => ({
+  read: async (_rgb, _w, _h, boxes) => {
+    const who = lastTime < 2 ? talkers.before : talkers.after;
+    const swing = Math.round(lastTime * 12) % 2 ? 0.35 : 0.05;
+    return boxes.map((b) => (who.includes(b[0] < 0.5 ? "left" : "right") ? swing : 0.03));
+  },
+});
+
+async function clearTracks(): Promise<void> {
+  const folder = reframeFolder(path.dirname(projFile));
+  for (const n of await readdir(folder).catch(() => [] as string[])) await rm(path.join(folder, n), { force: true });
+}
 
 const onDisk = async (): Promise<Project> => JSON.parse(await readFile(projFile, "utf8")) as Project;
 
@@ -83,16 +105,33 @@ beforeAll(async () => {
       assets: [
         { id: "v", type: "video", path: "media/talk.mp4" },
         { id: "img", type: "image", path: "media/still.png" },
+        // The same file again, for "Who speaks" (its own clips: the group of "v" stays c and d).
+        { id: "w", type: "video", path: "media/talk.mp4" },
       ],
-      tracks: [{ id: "v1" }, { id: "v2" }],
+      tracks: [{ id: "v1" }, { id: "v2" }, { id: "v3" }],
       clips: [
         // Timeline 1–4 plays source 0.5–3.5: the cut at source 2 is at timeline 2.5.
         { id: "c", asset: "v", track: "v1", start: 1, in: 0.5, out: 3.5 },
         { id: "d", asset: "v", track: "v2", start: 5, in: 0, out: 1.5 },
         { id: "pic", asset: "img", track: "v2", start: 8, duration: 1 },
+        { id: "s", asset: "w", track: "v3", start: 10, in: 0, out: 4 },
       ],
     }),
   );
+  // Speech of "w": A says something before the cut, B after it.
+  const words = [
+    ...["so", "what", "do", "you", "think"].map((text, i) => ({ text, start: 0.2 + i * 0.3, end: 0.4 + i * 0.3, speaker: "speaker_0" })),
+    ...["well", "I", "think", "it", "works"].map((text, i) => ({ text, start: 2.2 + i * 0.3, end: 2.4 + i * 0.3, speaker: "speaker_1" })),
+  ].map((w, id) => ({ id, type: "word", ...w }));
+  const trDir = path.join(dir, "proj", ".chris-cache", folderName("transcripts"));
+  await mkdir(trDir, { recursive: true });
+  await writeFile(
+    path.join(trDir, "w.json"),
+    JSON.stringify({ transcript: { assetId: "w", language: "en", duration: 4, words, model: "scribe_v1", engine: "elevenlabs", createdAt: new Date().toISOString() }, analysis: null }),
+  );
+  const faceDir = path.join(dir, "face");
+  await mkdir(faceDir, { recursive: true });
+  for (const f of ["face_detector.onnx", "face_landmarks_detector.onnx"]) await writeFile(path.join(faceDir, f), "not a model");
   tools = toolCaller();
   srv = await startServer({
     projectFile: projFile,
@@ -103,6 +142,8 @@ beforeAll(async () => {
     agentQuery: tools.query,
     reframeModel: { override: () => modelFile },
     reframeDetector: () => fakeDetector,
+    reframeMouth: fakeMouth,
+    faceModel: { override: () => faceDir },
   });
   await tools.start(srv.url);
 });
@@ -113,12 +154,13 @@ afterAll(async () => {
 
 describe("reviewTrack (pure)", () => {
   const box = (cx: number): [number, number, number, number] => [cx - 0.05, 0.3, cx + 0.05, 0.9];
-  const track = (samples: ReframeTrack["samples"], cuts: number[] = []): ReframeTrack => ({
+  /** A track of one person per frame (`box` null: nobody in that frame). */
+  const track = (samples: { t: number; box: number[] | null }[], cuts: number[] = []): ReframeTrack => ({
     version: REFRAME_TRACK_VERSION,
     source: { width: 320, height: 180 },
     range: { start: 0, end: samples.length / 10 },
     fps: 10,
-    samples,
+    frames: samples.map((s) => ({ t: s.t, boxes: s.box ? [[...s.box, 0.9, -1]] : [] })),
     cuts,
   });
   const at = (i: number) => Math.round(i * 100) / 1000;
@@ -138,11 +180,12 @@ describe("reviewTrack (pure)", () => {
   });
 
   it("frames with nobody: the share followed and the ranges of half a second or more, inside the asked range", () => {
-    const samples = Array.from({ length: 40 }, (_, i) => ({ t: at(i), box: i >= 10 && i < 20 ? null : box(0.5) }));
+    // Gone for 2.5 s (longer than the tracker bridges), then back at the same place.
+    const samples = Array.from({ length: 40 }, (_, i) => ({ t: at(i), box: i >= 10 && i < 35 ? null : box(0.5) }));
     const r = reviewTrack(track(samples));
-    expect(r.followed).toBe(0.75);
-    expect(r.empty).toEqual([{ from: 1, to: 2 }]);
-    expect(reviewTrack(track(samples), { start: 2, end: 4 })).toEqual({ followed: 1, switches: [], empty: [], cuts: [] });
+    expect(r.followed).toBe(0.375);
+    expect(r.empty).toEqual([{ from: 1, to: 3.5 }]);
+    expect(reviewTrack(track(samples), { start: 3.5, end: 4 })).toEqual({ followed: 1, switches: [], empty: [], cuts: [] });
   });
 
   it("crowdedFraction counts the frames with two confident people or more", () => {
@@ -179,7 +222,7 @@ describe("the assistant's auto reframe tools", () => {
   it("refuses what cannot be reframed, in words the model can act on", async () => {
     const none = await tools.call("reframe_people", { clip: "nope" });
     expect(none.isError).toBe(true);
-    expect(textOf(none)).toContain("Clips: c, d, pic");
+    expect(textOf(none)).toContain("Clips: c, d, pic, s");
     const pic = await tools.call("auto_reframe", { clip: "pic" });
     expect(pic.isError).toBe(true);
     expect(textOf(pic)).toBe(t("reframe.notVideo"));
@@ -256,10 +299,11 @@ describe("the assistant's auto reframe tools", () => {
   });
 
   it("a wait that ends says so, and the same call goes on waiting for the same analysis", async () => {
+    await clearTracks();
     slow = true;
     calls = 0;
     try {
-      // A person nobody asked for yet: a new analysis (40 frames, 60 ms each).
+      // Nothing analysed yet: a new analysis (40 frames, 60 ms each).
       const args = { clip: "c", target: { t: 1.5, box: [0.64, 0.25, 0.86, 0.9] } };
       const first = await tools.json<Answer>("auto_reframe", { ...args, wait_seconds: 1 });
       expect(first.status).toBe("running");
@@ -270,6 +314,104 @@ describe("the assistant's auto reframe tools", () => {
     } finally {
       slow = false;
     }
+  });
+
+  it("a new person on a clip already analysed: at once, no new analysis", async () => {
+    await tools.json<Answer>("auto_reframe", { clip: "c", target: { t: 1.5, box: RIGHT.slice(0, 4) } });
+    calls = 0;
+    const a = await tools.json<Answer>("auto_reframe", { clip: "c", target: { t: 1.5, box: LEFT.slice(0, 4) }, wait_seconds: 1 });
+    expect(a.status).toBe("done");
+    expect(a.clips[0].target_found).toBe(true);
+    expect(calls).toBe(0);
+    expect((await onDisk()).clips.find((x) => x.id === "c")!.reframe?.target?.box[0]).toBeCloseTo(LEFT[0], 3);
+  });
+
+  it("reframe_people with spread: several frames in one picture, each with its people and how much each mouth moves", async () => {
+    const r = await tools.call("reframe_people", { clip: "c", spread: 4 });
+    expect(r.isError).toBeFalsy();
+    expect(r.content.filter((c) => c.type === "image")).toHaveLength(1);
+    const body = JSON.parse(textOf(r)) as { frames: { time: number; people: (Person & { mouth?: number })[] }[] };
+    expect(body.frames).toHaveLength(4);
+    const times = body.frames.map((f) => f.time);
+    expect([...times].sort((x, y) => x - y)).toEqual(times);
+    expect(times[0]).toBeGreaterThan(1.2 - 1e-6);
+    expect(times.at(-1)!).toBeLessThan(3.8 + 1e-6);
+    for (const f of body.frames) expect(f.people.map((p) => p.side)).toEqual(["left", "right"]);
+  });
+
+  describe("Who speaks", () => {
+    interface Piece {
+      clip: string;
+      timeline: { start: number; end: number };
+      followed?: string;
+      sure: boolean;
+      doubt?: string;
+      said?: string;
+    }
+    const pieces = async () => (await onDisk()).clips.filter((x) => x.asset === "w").sort((a, b) => a.start - b.start);
+
+    it("cuts the clip where the speaker changes, each piece on the one who speaks", async () => {
+      talkers = { before: ["left"], after: ["right"] };
+      const a = await tools.json<{ status: string; pieces: Piece[]; next: string }>("auto_reframe", { clip: "s", follow: "speaker" });
+      expect(a.status).toBe("done");
+      expect(a.pieces.map((p) => [p.followed, p.sure])).toEqual([
+        ["left", true],
+        ["right", true],
+      ]);
+      expect(a.pieces[0].said).toContain("what do you think");
+      expect(a.pieces[0].timeline.start).toBeCloseTo(10, 2);
+      expect(a.pieces[1].timeline.end).toBeCloseTo(14, 2);
+      expect(a.next).toContain("screenshot");
+      const clips = await pieces();
+      expect(clips.map((c) => c.id)).toEqual(a.pieces.map((p) => p.clip));
+      for (const c of clips) expect(c.reframe).toMatchObject({ by: "speaker" });
+    });
+
+    it("a piece where both mouths move is not sure; the assistant's choice is instant and marks it checked", async () => {
+      // Back to one clip, nothing cached: both talk after the cut.
+      await clearTracks();
+      const p = await onDisk();
+      const first = p.clips.find((c) => c.id === "s")!;
+      const others = p.clips.filter((c) => c.asset !== "w");
+      await fetch(srv.url + "/api/project", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...p, clips: [...others, { id: "s", asset: "w", track: "v3", start: 10, in: 0, out: 4 }] }),
+      });
+      talkers = { before: ["left"], after: ["left", "right"] };
+      const a = await tools.json<{ status: string; pieces: Piece[]; next: string }>("auto_reframe", { clip: "s", follow: "speaker", transition: "smooth" });
+      const unsure = a.pieces.filter((x) => !x.sure);
+      expect(unsure).toHaveLength(1);
+      expect(unsure[0].doubt).toBe("close");
+      expect(a.next).toContain("reframe_people");
+      const id = unsure[0].clip;
+      expect((await onDisk()).clips.find((c) => c.id === id)!.reframe?.unsure).toBe(true);
+
+      // The <speaker-check> block of a chat message names that piece.
+      const n = tools.agent.calls.length;
+      const r = await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "", speakerCheck: { clips: [id] } }) });
+      expect(r.status).toBe(202);
+      await expect.poll(() => tools.agent.calls.length).toBeGreaterThan(n);
+      const prompt = tools.agent.calls.at(-1)!.prompt;
+      expect(prompt).toContain("<speaker-check>");
+      expect(prompt).toContain(`clip "${id}"`);
+      expect(prompt).toContain("both mouths move");
+      await expect.poll(async () => ((await (await fetch(srv.url + "/api/chat")).json()) as { busy: boolean }).busy).toBe(false);
+      const items = ((await (await fetch(srv.url + "/api/chat")).json()) as { items: { kind: string; speakerCheck?: { clips: string[] } }[] }).items;
+      expect(items.filter((x) => x.kind === "user").at(-1)!.speakerCheck).toEqual({ clips: [id] });
+      // A clip that is not reframed cannot be checked.
+      const bad = await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "", speakerCheck: { clips: ["pic"] } }) });
+      expect(bad.status).toBe(400);
+
+      calls = 0;
+      const fix = await tools.json<Answer>("auto_reframe", { clip: id, target: { t: 3, box: RIGHT.slice(0, 4) } });
+      expect(fix.status).toBe("done");
+      expect(calls).toBe(0);
+      const fixed = (await onDisk()).clips.find((c) => c.id === id)!.reframe!;
+      expect(fixed.unsure).toBeUndefined();
+      expect(fixed.by).toBeUndefined();
+      expect(fixed.target?.box[0]).toBeCloseTo(RIGHT[0], 3);
+    });
   });
 
   it("the chat names the tools in the interface's language", async () => {

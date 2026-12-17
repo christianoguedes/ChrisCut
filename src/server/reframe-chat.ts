@@ -2,16 +2,25 @@
  * Auto reframe for the assistant: the same analysis and keyframes as the
  * person's dialog (src/server/reframe.ts), as two tools of the `editor` server.
  *
- *   reframe_people({ clip, time? })
- *       the people the detector finds in one frame of the clip, numbered on the
- *       picture the model gets, each with the `target` to hand to auto_reframe:
- *       how the assistant does the dialog's "click the person to follow";
- *   auto_reframe({ clip, target?, framing?, smoothness?, all?, wait_seconds? })
+ *   reframe_people({ clip, time?, spread? })
+ *       the people the detector finds in one frame of the clip (or `spread`
+ *       frames side by side), numbered on the picture the model gets, each with
+ *       the `target` to hand to auto_reframe (and, when the mouths were read,
+ *       how much each one's mouth moves): how the assistant does the dialog's
+ *       "click the person to follow";
+ *   auto_reframe({ clip, target?, framing?, smoothness?, all?, follow?, transition?, wait_seconds? })
  *       starts the analysis, waits for it and answers what the track says about
  *       its own result (someone followed all the time? the camera left for
  *       another place of the picture? other people around?) with the timeline
  *       times to look at with `screenshot`: a reframe is never reported as done
- *       before it was looked at.
+ *       before it was looked at. A new target on a clip whose analysis is
+ *       cached is applied at once (no job). `follow: "speaker"` ("Who speaks")
+ *       cuts the clip at every change of speaker and lists the pieces.
+ *
+ * The `<speaker-check>` block (`speakerCheckFor`): when "Who speaks" leaves
+ * pieces whose person is not clear, the interface sends one message to the
+ * open conversation with their clip ids; the block lists them for the model
+ * (src/core/reframe-speaker.ts, `speakerCheckBlock`).
  *
  * Times the model gives and gets are TIMELINE seconds (as `screenshot`); only a
  * `target` carries source seconds, copied as it came. Tool texts are English:
@@ -20,7 +29,11 @@
 import path from "node:path";
 import { z } from "zod";
 import { frameRgb } from "../core/reframe-analyze.js";
-import { reviewTrack, type ReframeTarget } from "../core/reframe.js";
+import { mouthActivity, speakerCheckBlock, targetSide, SPEAKER_CHECK_MAX, type SpeakerCheckLine } from "../core/reframe-speaker.js";
+import { iou, reviewTrack, trackPeople, type ReframeSettings, type ReframeTarget, type ReframeTrack } from "../core/reframe.js";
+import type { MediaInfo } from "../core/probe.js";
+import type { ReframeRange } from "../core/reframe-analyze.js";
+import type { ReframeSpeakerResult } from "./types.js";
 import { t } from "../i18n/index.js";
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
 import { errorResult, textResult, type ChatExtension, type ToolResult } from "./chat-extensions.js";
@@ -31,6 +44,24 @@ import { drawLabel, fill, jpeg, type Canvas } from "./visual-log-sheets.js";
 export interface ReframeChatHost {
   project(): Project;
   jobs: JobQueue;
+}
+
+/** The `<speaker-check>` block for the pieces a chat message names (clip ids), from the project and the last "Who speaks" run. */
+export function speakerCheckFor(reframes: Reframes, project: Project, clips: readonly string[]): string {
+  const lines: SpeakerCheckLine[] = [];
+  for (const id of clips.slice(0, SPEAKER_CHECK_MAX)) {
+    const c = project.clips.find((x) => x.id === id);
+    if (!c?.reframe) continue;
+    let end = c.start;
+    try {
+      end = toTimeline(c, reframes.source(id).range.end);
+    } catch {
+      /* not a video any more: its start only */
+    }
+    const info = reframes.pieceInfo(id);
+    lines.push({ clip: id, start: c.start, end, ...(c.reframe.target ? { target: c.reframe.target } : {}), ...(info?.doubt ? { doubt: info.doubt } : {}), ...(info?.text ? { text: info.text } : {}) });
+  }
+  return speakerCheckBlock(lines);
 }
 
 /** Longest wait of one auto_reframe call (s); the analysis goes on after it. */
@@ -54,7 +85,38 @@ const COLOURS: [number, number, number][] = [
 const MODEL_MISSING =
   "The auto reframe model is not downloaded on this computer (YOLOX-s, about 36 MB). Ask the person to download it in Settings › Performance (or from the Auto reframe window: right click on a clip), then try again. Until then frame the clip yourself: transform.fit \"cover\" with x/y (and keyframes when the subject moves), checked with screenshot.";
 
+const FACE_MODEL_MISSING =
+  'The face model "Who speaks" needs is not downloaded on this computer (MediaPipe Face Landmarker, about 5 MB). Ask the person to download it in Settings › Performance (or from the Auto reframe window, "Who speaks"), then try again. Until then cut the clip yourself where the speaker changes and reframe each piece with its own target (reframe_people, auto_reframe).';
+
+const NEXT_CHECK = "Not finished yet: screenshot the `check` times of each clip and confirm the framed person is the right one before you report it. Fix and check again when it is not.";
+
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** Frames side by side: the longest side of each. */
+const SPREAD_SIDE = 480;
+/** No spread frame this close to the clip's edges (s). */
+const SPREAD_EDGE = 0.2;
+
+/** Copies a picture into a canvas at x. */
+function blit(dst: Canvas, src: Canvas, x0: number): void {
+  for (let y = 0; y < src.height && y < dst.height; y++) {
+    src.data.copy(dst.data, (y * dst.width + x0) * 3, y * src.width * 3, (y + 1) * src.width * 3);
+  }
+}
+
+/** How much a detected person's mouth moves over the second around `t` (the cached track's mouths), or undefined. */
+function mouthNear(track: ReframeTrack | null, box: readonly number[], t: number): number | undefined {
+  if (!track?.mouth) return undefined;
+  let best: { a: number | null; o: number } | null = null;
+  for (const p of trackPeople(track.frames, track.cuts)) {
+    const near = p.frames.reduce<{ t: number; box: number[] } | null>((b, f) => (!b || Math.abs(f.t - t) < Math.abs(b.t - t) ? f : b), null);
+    if (!near || Math.abs(near.t - t) > 0.5) continue;
+    const o = iou(near.box, box);
+    if (o > 0.3 && (!best || o > best.o)) best = { a: mouthActivity(p, { start: t - 0.5, end: t + 0.5 }, track.fps), o };
+  }
+  return best?.a == null ? undefined : r3(best.a);
+}
 
 function outline(c: Canvas, x1: number, y1: number, x2: number, y2: number, rgb: readonly [number, number, number], w = 3): void {
   fill(c, x1, y1, x2 - x1, w, rgb);
@@ -73,8 +135,87 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
   /** The analysis an auto_reframe call is waiting for, by clip: a repeated call goes on waiting. */
   const waiting = new Map<string, { key: string; job: string }>();
   const refusal = (e: unknown): ToolResult => {
-    if (e instanceof ReframeError) return errorResult(e.code === "model-missing" ? MODEL_MISSING : e.status === 404 ? `There is no such clip. Clips: ${h.project().clips.map((c) => c.id).join(", ") || "(none)"}.` : e.message);
+    if (e instanceof ReframeError)
+      return errorResult(e.code === "model-missing" ? MODEL_MISSING : e.code === "face-model-missing" ? FACE_MODEL_MISSING : e.status === 404 ? `There is no such clip. Clips: ${h.project().clips.map((c) => c.id).join(", ") || "(none)"}.` : e.message);
     return errorResult(`Auto reframe failed: ${(e as Error).message}`);
+  };
+
+  /** reframe_people with `spread`: several instants side by side. */
+  const spreadPeople = async (clip: Clip, info: MediaInfo, range: ReframeRange, end: number, n: number): Promise<ToolResult> => {
+    const lo = clip.start + Math.min(SPREAD_EDGE, (end - clip.start) / 4);
+    const hi = end - Math.min(SPREAD_EDGE, (end - clip.start) / 4);
+    const times = Array.from({ length: n }, (_, k) => (n === 1 ? (lo + hi) / 2 : lo + ((hi - lo) * k) / (n - 1)));
+    const track = await reframes.trackOf(clip.id, { any: true }).catch(() => null);
+    const parts: { canvas: Canvas; time: number; people: unknown[] }[] = [];
+    for (const time of times) {
+      const at = Math.min(range.end, Math.max(range.start, toSource(clip, time)));
+      const found = await reframes.detect(clip.id, at);
+      const frame = await frameRgb(info, found.t, SPREAD_SIDE);
+      const canvas: Canvas = { data: frame.data, width: frame.width, height: frame.height };
+      const people = [...found.people].sort((a, b) => a.box[0] + a.box[2] - (b.box[0] + b.box[2]));
+      people.forEach((p, k) => {
+        const [x1, y1, x2, y2] = [p.box[0] * frame.width, p.box[1] * frame.height, p.box[2] * frame.width, p.box[3] * frame.height].map(Math.round);
+        outline(canvas, x1, y1, x2, y2, COLOURS[k % COLOURS.length]);
+        drawLabel(canvas, Math.max(0, Math.min(frame.width - 40, x1)), y1 >= 31 ? y1 - 31 : Math.min(frame.height - 32, y1), String(k + 1));
+      });
+      parts.push({
+        canvas,
+        time: r2(toTimeline(clip, found.t)),
+        people: people.map((p, k) => {
+          const mouth = mouthNear(track, p.box, found.t);
+          return { n: k + 1, side: side((p.box[0] + p.box[2]) / 2), height: r2(p.box[3] - p.box[1]), score: p.score, target: { t: found.t, box: p.box }, ...(mouth !== undefined ? { mouth } : {}) };
+        }),
+      });
+    }
+    const gap = 8;
+    const width = parts.reduce((w, p) => w + p.canvas.width, 0) + gap * (parts.length - 1);
+    const height = Math.max(...parts.map((p) => p.canvas.height));
+    const sheet: Canvas = { data: Buffer.alloc(width * height * 3), width, height };
+    let x = 0;
+    for (const p of parts) {
+      blit(sheet, p.canvas, x);
+      x += p.canvas.width + gap;
+    }
+    const body = {
+      clip: clip.id,
+      frames: parts.map((p) => ({ time: p.time, people: p.people })),
+      note: "The frames are side by side, left to right in time; in each one the people are numbered left to right. `mouth` (when given): how much that person's mouth moves around that instant; the one who speaks moves it more. Pass the chosen person's `target` to auto_reframe as it is.",
+    };
+    return { content: [{ type: "text", text: JSON.stringify(body) }, { type: "image", data: (await jpeg(sheet)).toString("base64"), mimeType: "image/jpeg" }] };
+  };
+
+  /** What "Who speaks" did: the pieces in timeline order, with who each one follows and how sure that is. */
+  const speakerAnswer = (res: ReframeSpeakerResult | undefined) => {
+    const p = h.project();
+    const pieces = (res?.pieces ?? []).flatMap((id) => {
+      const c = p.clips.find((x) => x.id === id);
+      if (!c?.reframe) return [];
+      const info = reframes.pieceInfo(id);
+      let end = c.start;
+      try {
+        end = toTimeline(c, reframes.source(id).range.end);
+      } catch {
+        /* removed meanwhile */
+      }
+      return [
+        {
+          clip: id,
+          timeline: { start: r2(c.start), end: r2(end) },
+          ...(c.reframe.target ? { followed: targetSide(c.reframe.target) } : {}),
+          sure: !c.reframe.unsure,
+          ...(info?.doubt && c.reframe.unsure ? { doubt: info.doubt } : {}),
+          ...(info?.text ? { said: info.text.length > 200 ? `${info.text.slice(0, 200)}…` : info.text } : {}),
+        },
+      ];
+    });
+    const unsure = pieces.filter((x) => !x.sure).length;
+    return {
+      status: "done",
+      pieces,
+      next: unsure
+        ? `The clip was cut into ${pieces.length} pieces. ${unsure} of them are not sure (sure: false): for each, call reframe_people({ clip, spread: 4 }), decide who speaks (mouth open and moving, gestures, who the others look at, what is said) and call auto_reframe({ clip, target }) with that person's target (instant; call it also when the current person is right). When two people speak in one piece for more than about 2 seconds each, say so instead: the person can cut it. Then screenshot a few sure pieces to validate them.`
+        : `The clip was cut into ${pieces.length} pieces, each on the one who speaks. Take a screenshot just after the start of a few of them to validate them before you report it.`,
+    };
   };
 
   /** What the finished reframe of a clip says about itself, in timeline seconds. */
@@ -84,14 +225,14 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
     const start = r2(clip.start);
     const end = r2(toTimeline(clip, range.end));
     if (!track) return { clip: clipId, timeline: { start, end }, note: "No track was found for this clip: look at it with screenshot." };
-    const rv = reviewTrack(track, range);
+    const rv = reviewTrack(track, range, clip.reframe?.target);
     const tl = (s: number) => r2(Math.min(end, Math.max(start, toTimeline(clip, s))));
     const len = end - start;
     const edge = Math.min(0.3, len / 4);
     // After a cut or a switch the camera has landed: look a moment later.
     const check = [...new Set([start + edge, (start + end) / 2, end - edge, ...rv.cuts.map((c) => tl(c) + 0.2), ...rv.switches.map((s) => tl(s) + 0.2)].map((v) => r2(Math.min(end, v))))].sort((a, b) => a - b);
     const notes: string[] = [];
-    if (target && track.targetFound === false) notes.push("The person you chose was NOT found at that time (the box matched nobody the tracker followed), so the most prominent person was followed instead: call reframe_people again at an instant where that person is clearly seen and repeat with its target.");
+    if (target && rv.targetFound === false) notes.push("The person you chose was NOT found at that time (the box matched nobody the tracker followed), so the most prominent person was followed instead: call reframe_people again at an instant where that person is clearly seen and repeat with its target.");
     if (rv.switches.length) notes.push("At `switches` the camera left for another place of the picture inside a shot: the person was lost and someone else may have been taken. Look just after each one.");
     if (rv.empty.length) notes.push("In `nobody` no person was found and the camera holds its place.");
     if ((track.crowded ?? 0) >= CROWDED_NOTE) notes.push("Other people share the picture: check that the framed person is the right one (the one speaking, when someone speaks).");
@@ -99,7 +240,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
       clip: clipId,
       timeline: { start, end },
       followed: rv.followed,
-      ...(target ? { target_found: track.targetFound !== false } : {}),
+      ...(target ? { target_found: rv.targetFound !== false } : {}),
       ...(track.crowded !== undefined ? { crowded: track.crowded } : {}),
       ...(rv.cuts.length ? { cuts: rv.cuts.map(tl) } : {}),
       ...(rv.switches.length ? { switches: rv.switches.map(tl) } : {}),
@@ -113,15 +254,17 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
     tools: {
       reframe_people: {
         description:
-          "Auto reframe, step 1 (who to follow): finds the people in one frame of a video clip and returns that frame as a picture with a numbered box on each person, plus { time, people: [{ n, side, height, score, target }] }. Look at the picture, decide which number is the person the camera must follow (the one speaking in this clip, the one the person named, the main subject) and hand that person's `target` to auto_reframe unchanged. time: TIMELINE seconds inside the clip (default: its middle); choose an instant where the person is clearly seen, and call again at another time when they are not in this frame or you cannot tell who is who. To tell who speaks, compare two or three instants of the same sentence (the mouth moves, the others listen) with what get_script / read_transcript say is being said then. One person only: you may skip this tool and call auto_reframe without a target. Local and free; needs the auto reframe model.",
+          "Auto reframe, step 1 (who to follow): finds the people in one frame of a video clip and returns that frame as a picture with a numbered box on each person, plus { time, people: [{ n, side, height, score, target }] }. Look at the picture, decide which number is the person the camera must follow (the one speaking in this clip, the one the person named, the main subject) and hand that person's `target` to auto_reframe unchanged. time: TIMELINE seconds inside the clip (default: its middle); choose an instant where the person is clearly seen, and call again at another time when they are not in this frame or you cannot tell who is who. To tell who speaks, compare two or three instants of the same sentence (the mouth moves, the others listen) with what get_script / read_transcript say is being said then. One person only: you may skip this tool and call auto_reframe without a target. spread (2 to 6): that many instants evenly spaced inside the clip, side by side in one picture (each with its own numbered boxes); the JSON lists the people per frame and, when the mouths were read (Who speaks), each person's `mouth`: how much it moves in the second around that instant (the one who speaks moves it more). Local and free; needs the auto reframe model.",
         shape: {
           clip: z.string().min(1).describe("Clip id (a video clip)"),
           time: z.number().min(0).optional().describe("Timeline seconds, inside the clip (default: the middle of the clip)"),
+          spread: z.number().int().min(2).max(6).optional().describe("Several instants of the clip side by side instead of one time"),
         },
         run: async (i) => {
           try {
             const { clip, info, range } = reframes.source(String(i.clip));
             const end = toTimeline(clip, range.end);
+            if (typeof i.spread === "number") return await spreadPeople(clip, info, range, end, i.spread);
             if (typeof i.time === "number" && (i.time < clip.start - 1e-6 || i.time > end + 1e-6)) return errorResult(`time ${i.time} is outside clip "${clip.id}", which plays from ${r2(clip.start)} to ${r2(end)} s on the timeline.`);
             const at = typeof i.time === "number" ? toSource(clip, i.time) : (range.start + range.end) / 2;
             const found = await reframes.detect(clip.id, at);
@@ -151,7 +294,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
       },
       auto_reframe: {
         description:
-          'Auto reframe, step 2: the camera of a video clip follows a person (for a horizontal video in a vertical edit, or the reverse). A detector on this computer analyses the clip\'s frames, a tracker follows the person and the result is written as ordinary keyframes on the clip (transform.fit "cover", the framing\'s scale, x/y keyframes; `reframe` records the settings), one undo step. target: the person, exactly as reframe_people gave it; without it the most prominent person of each shot is followed (fine when there is one person, a guess when there are more: use reframe_people first). framing: "tight", "medium" (default) or "wide"; smoothness 0 (the camera sticks to the person) to 1 (it moves less), default 0.5. all: true reframes every clip of the same file at once with the same person (the pieces of one cut video). Waits for the analysis (wait_seconds, default 600) and returns { status, clips: [{ clip, timeline, followed, target_found, crowded, cuts, switches, nobody, check, note }] } in timeline seconds; status "running" means the wait ended: call again with the same arguments to keep waiting. ONE clip follows ONE person: when two people speak in turns in the same clip and each must be framed while speaking, split the clip at the changes of speaker (two clips of the same asset, each with its in/out) and reframe each piece with its own target; when they talk over each other or answer in short turns, prefer framing "wide" or a framing by hand that holds both. ALWAYS validate before saying it is done: screenshot every time in `check` (start, middle, end, after each cut and each switch) and confirm the framed person is the right one (the one who speaks there), whole in the frame and not cut by its edge; when it is wrong, pick the target again at an instant where that person is clearly seen (reframe_people), split the clip, or change the framing, and check again. Changing only framing or smoothness later reuses the analysis (instant). Local and free; slow the first time (every frame of the clip is analysed), then cached.',
+          'Auto reframe, step 2: the camera of a video clip follows a person (for a horizontal video in a vertical edit, or the reverse). A detector on this computer analyses the clip\'s frames, a tracker follows the person and the result is written as ordinary keyframes on the clip (transform.fit "cover", the framing\'s scale, x/y keyframes; `reframe` records the settings), one undo step. target: the person, exactly as reframe_people gave it; without it the most prominent person of each shot is followed (fine when there is one person, a guess when there are more: use reframe_people first). framing: "tight", "medium" (default) or "wide"; smoothness 0 (the camera sticks to the person) to 1 (it moves less), default 0.5. all: true reframes every clip of the same file at once with the same person (the pieces of one cut video). Waits for the analysis (wait_seconds, default 600) and returns { status, clips: [{ clip, timeline, followed, target_found, crowded, cuts, switches, nobody, check, note }] } in timeline seconds; status "running" means the wait ended: call again with the same arguments to keep waiting. ONE clip follows ONE person. When two or more people speak in turns in the same clip, call auto_reframe with follow "speaker" ("Who speaks"): it reads the mouths, cuts the clip at every change of speaker by itself and frames each piece on the one who speaks (transition "cut", or "smooth": the camera glides to the next person when both are in the same shot); it answers { status, pieces: [{ clip, timeline, followed, sure, doubt, said }], next }: check every piece with sure false (reframe_people with spread 4, then auto_reframe with that piece and the target of the one who speaks, which is instant) and validate a few sure ones with screenshot. Only when the face model is missing, split the clip yourself at the changes of speaker (two clips of the same asset, each with its in/out) and reframe each piece with its own target; when they talk over each other or answer in short turns, prefer framing "wide" or a framing by hand that holds both. ALWAYS validate before saying it is done: screenshot every time in `check` (start, middle, end, after each cut and each switch) and confirm the framed person is the right one (the one who speaks there), whole in the frame and not cut by its edge; when it is wrong, pick the target again at an instant where that person is clearly seen (reframe_people), split the clip, or change the framing, and check again. Changing only framing or smoothness, or giving another target to a clip already analysed, reuses the analysis (instant, no job). Local and free; slow the first time (every frame of the clip is analysed), then cached.',
         shape: {
           clip: z.string().min(1).describe("Clip id (a video clip)"),
           target: z
@@ -161,6 +304,8 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
           framing: z.enum(["tight", "medium", "wide"]).optional(),
           smoothness: z.number().min(0).max(1).optional(),
           all: z.boolean().optional().describe("Every clip of the same file, with the same person"),
+          follow: z.enum(["person", "speaker"]).optional().describe('"person" (default): one person for the whole clip; "speaker": cut the clip at every change of speaker, each piece on the one who speaks'),
+          transition: z.enum(["cut", "smooth"]).optional().describe('With follow "speaker": how the camera goes to the next person (default "cut")'),
           wait_seconds: z.number().min(1).max(WAIT_MAX).optional().describe("Longest wait in seconds (default 600)"),
         },
         run: async (i) => {
@@ -168,11 +313,20 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
             const clipId = String(i.clip);
             const target = i.target as ReframeTarget | undefined;
             const all = i.all === true;
+            const speaker = i.follow === "speaker";
             const ids = reframes.group(clipId, all);
-            const wanted = { target, framing: i.framing, smoothness: i.smoothness, all };
+            // A new person on one clip already analysed: at once, no job (it also marks a piece of "Who speaks" as checked).
+            if (target && !all && !speaker && !isLive(h.jobs, waiting.get(clipId)?.job ?? "")) {
+              const framing = i.framing as ReframeSettings["framing"] | undefined;
+              const smoothness = typeof i.smoothness === "number" ? i.smoothness : undefined;
+              if (await reframes.retarget(clipId, target, { ...(framing ? { framing } : {}), ...(smoothness !== undefined ? { smoothness } : {}) })) {
+                return textResult({ status: "done", clips: [await report(clipId, target)], next: NEXT_CHECK });
+              }
+            }
+            const wanted = { target, framing: i.framing, smoothness: i.smoothness, all, ...(speaker ? { follow: "speaker", transition: i.transition === "smooth" ? "smooth" : "cut" } : {}) };
             // Called again while its own analysis runs: keep waiting for that one instead of starting over.
             const running = waiting.get(clipId);
-            const job = running && running.key === JSON.stringify(wanted) && isLive(h.jobs, running.job) ? h.jobs.get(running.job)! : reframes.start(clipId, wanted);
+            const job = running && running.key === JSON.stringify(wanted) && isLive(h.jobs, running.job) ? h.jobs.get(running.job)! : reframes.start(clipId, wanted, { by: "assistant" });
             waiting.set(clipId, { key: JSON.stringify(wanted), job: job.id });
             const until = Date.now() + (typeof i.wait_seconds === "number" ? i.wait_seconds : WAIT_DEFAULT) * 1000;
             while (isLive(h.jobs, job.id) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
@@ -181,6 +335,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
             waiting.delete(clipId);
             if (!now || now.status === "canceled") return errorResult("The auto reframe was canceled (by the person, or by a newer one on the same clip). Nothing was written.");
             if (now.status === "error") return errorResult(`The auto reframe failed: ${now.error ?? "unknown error"}. Nothing was written.`);
+            if (speaker) return textResult(speakerAnswer(now.result as ReframeSpeakerResult | undefined));
             const clips = [];
             for (const id of ids) {
               try {
@@ -189,11 +344,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
                 /* the clip was removed meanwhile */
               }
             }
-            return textResult({
-              status: "done",
-              clips,
-              next: "Not finished yet: screenshot the `check` times of each clip and confirm the framed person is the right one before you report it. Fix and check again when it is not.",
-            });
+            return textResult({ status: "done", clips, next: NEXT_CHECK });
           } catch (e) {
             return refusal(e);
           }

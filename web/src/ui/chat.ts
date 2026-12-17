@@ -797,12 +797,15 @@ export class ChatPanel {
     return !!this.state?.busy;
   }
 
-  /** Sends a message written elsewhere (the auto edit card: its request with the options, a refinement); false when it could not be sent. */
-  async sendMessage(text: string, o: { autoEdit?: AutoEditOptions } = {}): Promise<boolean> {
+  /**
+   * Sends a message written elsewhere (the auto edit card: its request with the options, a refinement;
+   * the "Who speaks" check of the pieces not sure); false when it could not be sent.
+   */
+  async sendMessage(text: string, o: { autoEdit?: AutoEditOptions; speakerCheck?: { clips: string[] } } = {}): Promise<boolean> {
     if (this.state?.busy) return false;
     if (!this.history.hidden) await this.toggleHistory(false);
     try {
-      await api.chatSend(text, this.context(), [], o.autoEdit);
+      await api.chatSend(text, this.context(), [], o.autoEdit, o.speakerCheck);
       return true;
     } catch (e) {
       this.env.message(t("chat.error", { message: (e as Error).message }), "error");
@@ -923,6 +926,7 @@ function itemEl(item: ChatItem): HTMLElement {
         { class: "msg user" },
         item.autoEdit ? autoEditMark(item.autoEdit) : null,
         // An auto edit sent with the options alone carries only its name as text: the mark says it already.
+        item.speakerCheck ? h("div", { class: "ae-sent" }, h("span", { class: "ae-sent-title", "data-speaker-check": "" }, inlineIcon("target", 12), t("reframe.checkTag", { n: item.speakerCheck.clips.length }))) : null,
         item.autoEdit && item.text === t("autoEdit.title") ? null : item.text,
         item.files?.length ? h("div", { class: "msg-files" }, ...item.files.map((f) => h("span", { class: "chat-file" }, inlineIcon("attach", 12), f.split("/").pop()!))) : null,
         item.guide && !guideIsEmpty(item.guide) ? guideTagsEl(item.guide) : null,

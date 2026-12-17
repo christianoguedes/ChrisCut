@@ -158,6 +158,11 @@ export interface ChatHost {
    * checkpoint and returns the `<auto-edit>` block for the prompt (src/server/auto-edit.ts).
    */
   autoEdit?(options: AutoEditOptions, o: { hasText: boolean }): Promise<string>;
+  /**
+   * A "Who speaks" check (pieces of a cut clip whose person is not clear, sent by the interface
+   * when the job ends): returns the `<speaker-check>` block for the prompt (src/server/reframe-chat.ts).
+   */
+  speakerCheck?(o: { clips: string[] }): Promise<string>;
   emit(ev: ChatEvent): void;
 }
 
@@ -1814,13 +1819,13 @@ export class ChatSession {
    * edit request; the person sees their text with the options as tags, the model also gets the
    * `<auto-edit>` block (`hasText`: false when the text is only the card's default).
    */
-  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean }): Promise<void> {
+  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean }, check?: { clips: string[] }): Promise<void> {
     if (!this.loaded) await this.load();
     if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
     this.host.emit({ op: "busy", busy: true });
     const guide = cleanGuide(context?.guide);
-    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}), ...(guideIsEmpty(guide) ? {} : { guide }) });
+    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}), ...(check ? { speakerCheck: { clips: check.clips } } : {}), ...(guideIsEmpty(guide) ? {} : { guide }) });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       const memory = await this.host.readMemory();
@@ -1829,7 +1834,9 @@ export class ChatSession {
         : "";
       const handoff = this.handoffFrom !== undefined ? handoffText(this.items, this.handoffFrom, (id) => AGENTS[id as AgentId]?.name ?? id) : "";
       // Auto edit: the checkpoint is made before the assistant's first step; the block sits next to <editor>.
-      const autoBlock = auto && this.host.autoEdit ? await this.host.autoEdit(auto.options, { hasText: auto.hasText }) : "";
+      const autoBlock =
+        (auto && this.host.autoEdit ? await this.host.autoEdit(auto.options, { hasText: auto.hasText }) : "") +
+        (check && this.host.speakerCheck ? await this.host.speakerCheck({ clips: check.clips }) : "");
       if (this.agent !== "claude") {
         const st = await this.ensureAcp();
         const intro = st.fresh ? `[Instructions from the ChrisCut editor, for the whole conversation]\n${systemPrompt(this.host, memory)}\n\n` : "";

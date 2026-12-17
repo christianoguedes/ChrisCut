@@ -118,7 +118,7 @@ import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from ".
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
 import { Reframes, registerReframeRoutes } from "./reframe.js";
-import { reframeChatExtension } from "./reframe-chat.js";
+import { reframeChatExtension, speakerCheckFor } from "./reframe-chat.js";
 import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
@@ -138,6 +138,11 @@ import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
+import { faceModelDir, faceModelFor, registerFaceModelRoutes, type FaceModelOptions } from "./face-model.js";
+import type { MouthReaderFactory } from "../core/reframe-face.js";
+import { speechFromSpans, speechFromWords, SPEAKER_CHECK_MAX } from "../core/reframe-speaker.js";
+import { z } from "zod";
+import { speechOf } from "../core/speech.js";
 import { Footage, footageChatExtension, registerFootageRoutes, type FootageHost } from "./footage.js";
 import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
@@ -203,6 +208,10 @@ export interface ServerOptions {
   reframeDetector?: (modelPath: string) => ReframeDetector;
   /** Footage search model: overrides for tests (fake model server, small fake files; never the real ones). */
   footageModel?: Partial<FootageModelOptions>;
+  /** The face model of auto reframe's "Who speaks": overrides for tests (fake model server, small fake files; never the real ones). */
+  faceModel?: Partial<FaceModelOptions>;
+  /** Auto reframe's "Who speaks": a scripted mouth reader instead of the face model (tests; the model's files must still be there). */
+  reframeMouth?: MouthReaderFactory;
   /** Footage search: a fake embedder instead of SigLIP 2 (tests; the model's files must still be there). */
   footageEmbedder?: FootageHost["embedder"];
   /** Footage search: smaller batches, a partial index sooner, a shorter idle time (tests). */
@@ -377,6 +386,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     jobs,
     modelPath: () => reframeModel.file(),
     detector: opts.reframeDetector,
+    faceModel: () => faceModel.files(),
+    mouthReader: opts.reframeMouth,
+    // "Who speaks": when someone speaks in the clip. The transcript's words (with the speaker ids of an
+    // online one), else the voice detector (cached, or run now); the app never transcribes by itself here.
+    speech: async (assetId, info, range) => {
+      const bundle = await transcripts.read(assetId).catch(() => null);
+      const words = bundle?.transcript?.words;
+      if (words?.length) return speechFromWords(words, range);
+      const spans = await speechOf(lp.dir, assetId, info, { detect: true }).catch(() => null);
+      return spans ? speechFromSpans(spans, range) : [];
+    },
     updateProject: (fn, reason) => updateProject(fn, reason),
     changed: () => broadcast({ type: "project", reason: "reframe", snapshot: snapshot() }),
   });
@@ -1534,6 +1554,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The auto reframe's detector, downloaded on demand into the settings folder (Settings, first-run setup).
   const reframeModel = reframeModelFor({ dir: reframeModelDir(settings.file), ...opts.reframeModel });
   registerReframeModelRoutes(app, reframeModel);
+  // The face model of "Who speaks" (MediaPipe Face Landmarker), downloaded with the person detector.
+  const faceModel = faceModelFor({ dir: faceModelDir(settings.file), ...opts.faceModel });
+  registerFaceModelRoutes(app, faceModel);
   // The footage search's model (SigLIP 2), downloaded on demand into the settings folder (Settings, the first search, first-run setup).
   const footageModel = footageModelFor({ dir: footageModelDir(settings.file), ...opts.footageModel });
   registerFootageModelRoutes(app, footageModel);
@@ -1541,6 +1564,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     settings,
     reframeModel,
     footageModel,
+    faceModel,
     recursosDir: () => recursos.dir,
     recursosDirIsDefault: () => !settings.value.recursosDir && !opts.recursosDir,
     desktop: opts.desktop,
@@ -1772,6 +1796,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       extraDirs: () => [recursos.dir, os.tmpdir()],
       extensions: () => chatExtensions,
       autoEdit: (options, o) => autoEdit.request(options, o),
+      speakerCheck: async (o) => speakerCheckFor(reframes, lp.project, o.clips),
       frame: async (t) => {
         const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}-${randomUUID().slice(0, 8)}.png`);
         const fps = lp.project.format.fps;
@@ -1918,10 +1943,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         if (!text) text = t("autoEdit.title");
       }
+      // A "Who speaks" check: 1 to SPEAKER_CHECK_MAX reframed clips of this project.
+      let check: { clips: string[] } | undefined;
+      if (req.body?.speakerCheck !== undefined && req.body.speakerCheck !== null) {
+        const parsed = z.object({ clips: z.array(z.string()).min(1).max(SPEAKER_CHECK_MAX) }).safeParse(req.body.speakerCheck);
+        if (!parsed.success || !parsed.data.clips.every((id) => lp.project.clips.some((c) => c.id === id && c.reframe))) throw new HttpError(400, t("reframe.badCheck"));
+        check = { clips: [...new Set(parsed.data.clips)] };
+        if (!text) text = t("reframe.checkAsk");
+      }
       if (!text) throw new HttpError(400, "mensagem vazia");
       if ((await chat.state()).busy) throw new HttpError(409, t("server.chatBusy"));
       const files = Array.isArray(req.body?.files) ? (req.body.files as unknown[]).filter((f): f is string => typeof f === "string" && !f.includes("..")).slice(0, 20) : [];
-      void chat.send(text, req.body?.context, files, auto).catch((e: Error) => broadcast({ type: "error", message: e.message }));
+      void chat.send(text, req.body?.context, files, auto, check).catch((e: Error) => broadcast({ type: "error", message: e.message }));
       res.status(202).json({ ok: true });
     }),
   );

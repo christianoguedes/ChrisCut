@@ -850,6 +850,22 @@
                   "medium",
                   "wide"
                 ]
+              },
+              "by": {
+                "type": "string",
+                "enum": [
+                  "speaker"
+                ]
+              },
+              "enter": {
+                "type": "string",
+                "enum": [
+                  "smooth"
+                ]
+              },
+              "unsure": {
+                "type": "boolean",
+                "const": true
               }
             },
             "description": "Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing"

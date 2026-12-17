@@ -323,7 +323,8 @@ export const api = {
   agentLogout: () => req<AgentStatus>("POST", "/api/agent/logout", {}),
   memory: () => req<MemoryView>("GET", "/api/memory"),
   saveMemory: (m: { global?: string; project?: string }) => req<MemoryView>("PUT", "/api/memory", m),
-  chatSend: (text: string, context: ChatContext, files: string[] = [], autoEdit?: AutoEditOptions) => req<{ ok: true }>("POST", "/api/chat", { text, context, files, ...(autoEdit ? { autoEdit } : {}) }),
+  chatSend: (text: string, context: ChatContext, files: string[] = [], autoEdit?: AutoEditOptions, speakerCheck?: { clips: string[] }) =>
+    req<{ ok: true }>("POST", "/api/chat", { text, context, files, ...(autoEdit ? { autoEdit } : {}), ...(speakerCheck ? { speakerCheck } : {}) }),
   /** Auto edit: the current or last run (steps, report), and whether this editor makes visual logs. */
   autoEdit: () => req<{ run: AutoEditRun | null; visualLog: boolean }>("GET", "/api/auto-edit"),
   /** Auto edit: the project goes back to the checkpoint of the last run. */

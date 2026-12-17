@@ -9,12 +9,12 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { probe } from "../src/core/probe.js";
 import { analysisSize, analyzeClip, decodeYolox, nms, reframeFolder, type ReframeDetector } from "../src/core/reframe-analyze.js";
-import type { ReframeTrack } from "../src/core/reframe.js";
+import { followSubject, type ReframeTrack } from "../src/core/reframe.js";
 import { t } from "../src/i18n/index.js";
 import type { Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
@@ -61,6 +61,12 @@ async function reframeState(id: string, until: (v: ReframeStatus | undefined, s:
     await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(`reframe state did not settle: ${JSON.stringify((await snap()).reframe)}`);
+}
+
+/** Removes the cached tracks (the next request analyses again). */
+async function clearTracks(): Promise<void> {
+  const folder = reframeFolder(path.dirname(projFile));
+  for (const n of await readdir(folder).catch(() => [] as string[])) await rm(path.join(folder, n), { force: true });
 }
 
 async function jobDone(id: string): Promise<JobSummary> {
@@ -168,7 +174,7 @@ describe("shot cuts", () => {
     ]);
     const info = await probe(video);
     const seen: number[] = [];
-    const { track } = await analyzeClip(d, info, { start: 0, end: 3 }, undefined, {
+    const { track } = await analyzeClip(d, info, { start: 0, end: 3 }, {
       detector: async (_rgb, _w, _h, time) => {
         seen.push(time);
         return [];
@@ -273,13 +279,17 @@ describe("auto reframe on the server", () => {
     expect(track.source).toEqual({ width: 320, height: 180 });
     expect(track.range).toEqual({ start: 0, end: 4 });
     expect(track.fps).toBe(10);
-    expect(track.samples).toHaveLength(40);
+    expect(track.version).toBe(2);
+    // Every analysed frame with every person found (no mouth read: -1).
+    expect(track.frames).toHaveLength(40);
+    expect(track.frames.every((f) => f.boxes.length === 2 && f.boxes.every((b) => b.length === 6 && b[5] === -1))).toBe(true);
     expect(track.cuts).toHaveLength(1);
     expect(track.cuts[0]).toBeGreaterThanOrEqual(1.9);
     expect(track.cuts[0]).toBeLessThanOrEqual(2.1);
-    expect(track.targetFound).toBe(true);
-    // Followed: person A, never the small one.
-    expect(track.samples.every((s) => s.box && s.box[0] > 0.1)).toBe(true);
+    // The clip's target is found, and followed: person A, never the small one.
+    const follow = followSubject(track.frames, track.cuts, { t: 1, box: personA(1).slice(0, 4) as [number, number, number, number] });
+    expect(follow.targetFound).toBe(true);
+    expect(follow.samples.every((s) => s.box && s.box[0] > 0.1)).toBe(true);
     expect((await fetch(`${srv.url}/reframe/..%2Fsecret.json`)).status).toBe(404);
     expect((await fetch(`${srv.url}/reframe/abc_0_1.json`)).status).toBe(404);
   });
@@ -294,7 +304,7 @@ describe("auto reframe on the server", () => {
     expect(clip.reframe).toMatchObject({ smoothness: 0.8, framing: "wide" });
     expect(clip.transform!.scale).toBe(1);
     expect((await reframeState("c", (v) => v?.state === "ready"))).toEqual({ state: "ready", track: trackUrl });
-    // c2 plays [0.5, 3.5] of the same file: the track of c covers it; with no target, its own tag.
+    // c2 plays [0.5, 3.5] of the same file: the track of c covers it (a track holds every person: no target in its tag).
     calls = 0;
     const r2 = await api<{ job: JobSummary }>("POST", "/api/reframe/c2", { target });
     expect((await jobDone(r2.json.job.id)).status).toBe("done");
@@ -306,6 +316,8 @@ describe("auto reframe on the server", () => {
   });
 
   it("shows the progress, and cancels", async () => {
+    // A new analysis: the cached tracks go first.
+    await clearTracks();
     mode = "slow";
     try {
       const r = await api<{ job: JobSummary }>("POST", "/api/reframe/c2", {});
@@ -317,8 +329,8 @@ describe("auto reframe on the server", () => {
       expect(job.progress).toBeGreaterThan(0);
       expect((await api("DELETE", "/api/reframe/c2")).status).toBe(200);
       expect((await jobDone(r.json.job.id)).status).toBe("canceled");
-      // Back to what the clip had (its earlier reframe, still cached).
-      expect(await reframeState("c2", (v) => v?.state !== "working")).toEqual({ state: "ready", track: trackUrl });
+      // Back to what the clip had: its earlier reframe (its track was cleaned, so no state).
+      expect(await reframeState("c2", (v) => v?.state !== "working")).toBeUndefined();
       // Nothing written by the canceled job.
       expect((await onDisk()).clips.find((c) => c.id === "c2")!.reframe).toMatchObject({ target: { t: 1 } });
     } finally {
@@ -341,7 +353,7 @@ describe("auto reframe on the server", () => {
       mode = "ok";
     }
     expect((await api("DELETE", "/api/reframe/c2")).status).toBe(200);
-    expect((await snap()).reframe?.c2).toEqual({ state: "ready", track: trackUrl });
+    expect((await snap()).reframe?.c2).toBeUndefined();
     // Started again: works.
     const again = await api<{ job: JobSummary }>("POST", "/api/reframe/c2", { target: { t: 3, box: [0.6, 0.3, 0.7, 0.9] } });
     expect((await jobDone(again.json.job.id)).status).toBe("done");
@@ -360,8 +372,9 @@ describe("auto reframe on the server", () => {
     expect((await jobDone(r.json.job.id)).status).toBe("done");
     // c plays [0, 4] and c2 [0.5, 3.5]: one analysis of [0, 4] (10 frames a second).
     expect(calls).toBe(40);
-    const st = await reframeState("c2", (v) => v?.state === "ready" && v.track !== trackUrl && /_0_4000\.json$/.test(v.track));
-    expect(await reframeState("c", (v) => v?.state === "ready" && v.track !== trackUrl)).toEqual(st);
+    // c's state is the new track; c2 keeps the shortest track that covers it (its own, from before).
+    await reframeState("c", (v) => v?.state === "ready" && /_0_4000\.json$/.test(v.track));
+    expect((await reframeState("c2", (v) => v?.state === "ready"))?.state).toBe("ready");
     const clips = (await onDisk()).clips;
     for (const id of ["c", "c2"]) {
       const c = clips.find((x) => x.id === id)!;
@@ -376,6 +389,7 @@ describe("auto reframe on the server", () => {
   });
 
   it("all: stopping it on one clip stops it for every clip; a clip started on its own leaves it to the others", async () => {
+    await clearTracks();
     mode = "slow";
     try {
       const target = { t: 2.5, box: personA(2.5).slice(0, 4) };
@@ -384,11 +398,11 @@ describe("auto reframe on the server", () => {
       expect((await snap()).reframe?.c?.state).toBe("working");
       expect((await api("DELETE", "/api/reframe/c")).status).toBe(200);
       expect((await jobDone(r.json.job.id)).status).toBe("canceled");
-      const s = await reframeState("c2", (v) => v?.state !== "working");
-      expect(s?.state).toBe("ready");
-      expect((await snap()).reframe?.c?.state).toBe("ready");
+      // No track is cached any more: no state (the clips keep their keyframes).
+      expect(await reframeState("c2", (v) => v?.state !== "working")).toBeUndefined();
+      expect((await snap()).reframe?.c?.state).toBeUndefined();
 
-      // Again, then c on its own (a cached analysis): the shared job goes on for c2 only.
+      // Again, then c on its own: the shared job goes on for c2 only.
       const all = await api<{ job: JobSummary }>("POST", "/api/reframe/c", { target, all: true });
       await reframeState("c2", (v) => v?.state === "working");
       const one = await api<{ job: JobSummary }>("POST", "/api/reframe/c", { target: { t: 1.5, box: personA(1.5).slice(0, 4) }, framing: "wide" });
@@ -424,6 +438,7 @@ describe("auto reframe on the server", () => {
       otherFile,
       JSON.stringify({ format: { aspect: "9:16", width: 180, height: 320, fps: 30 }, assets: [{ id: "v", type: "video", path: "walk.mp4" }], tracks: [{ id: "v1" }], clips: [{ id: "c", asset: "v", track: "v1", start: 0, in: 0, out: 4 }] }),
     );
+    await clearTracks();
     mode = "slow";
     try {
       const r = await api<{ job: JobSummary }>("POST", "/api/reframe/c", {});

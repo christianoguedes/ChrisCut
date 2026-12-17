@@ -252,6 +252,12 @@ export const ReframeSchema = z
     smoothness: unit.default(0.5),
     /** How close the camera frames the person: tight (zoom 1.75), medium (1.3) or wide (1). */
     framing: z.enum(["tight", "medium", "wide"]).default("medium"),
+    /** Who chose `target`: absent = the person (or the assistant) picked it; "speaker" = "Who speaks" picked it. */
+    by: z.enum(["speaker"]).optional(),
+    /** How this clip's camera starts: "smooth" = it glides from the previous contiguous piece's framing. Absent = it starts on its person. */
+    enter: z.enum(["smooth"]).optional(),
+    /** The automatic choice of `target` was not clear and nobody checked it yet. */
+    unsure: z.literal(true).optional(),
   })
   .describe("Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing");
 

@@ -57,7 +57,7 @@ export async function transcriptSpeech(projectDir: string, assetId: string, info
   return null;
 }
 
-function vadFile(projectDir: string, info: FileStamp): string {
+export function vadFile(projectDir: string, info: FileStamp): string {
   return path.join(projectDir, CACHE_DIR, "speech", `${hashString(`${VAD_VERSION}:${fileKeyOf(info)}`)}.json`);
 }
 

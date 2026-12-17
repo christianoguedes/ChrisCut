@@ -1,13 +1,16 @@
 /**
  * Auto reframe, the analysis (Node only: ffmpeg, ONNX Runtime): finds the
- * people in the part of a video a clip plays and the shot cuts, then follows
- * the chosen person with the pure tracker of src/core/reframe.ts. The result
- * (a `ReframeTrack`) is cached as
+ * people in the part of a video a clip plays and the shot cuts (and, for
+ * "Who speaks", how open each mouth is on the frames inside speech). The
+ * result (a `ReframeTrack`, version 2: every frame's people, so any person
+ * can be followed later without a new analysis) is cached as
  * `.chris-cache/reframe/<tag>_<startMs>_<endMs>.json`, where `tag` hashes the
- * file's content key, the target and the detector version and the numbers are
- * the source range analysed: any cached track with the same tag that covers
- * what a clip plays is reused (the web recomputes the keyframes from it when
- * the smoothness or framing change).
+ * file's content key, the detector and track versions and whether the mouths
+ * were read; the numbers are the source range analysed: any cached track with
+ * the same tag that covers what a clip plays is reused (a track with mouths
+ * serves a clip that does not need them; the pieces of a cut clip reuse the
+ * track of the whole clip; the web recomputes the keyframes from it when the
+ * person, the smoothness or the framing change).
  *
  * Detector: YOLOX-s (Apache-2.0, Megvii; downloaded on demand, see
  * src/server/reframe-model.ts), person class only. The picture is decoded by
@@ -32,7 +35,8 @@ import { contentKey, hashString } from "./content-key.js";
 import { ffmpegPath } from "./ffmpeg.js";
 import type { MediaInfo } from "./probe.js";
 import { CACHE_DIR } from "./proxy.js";
-import { ANALYSIS_FPS, clampBox, crowdedFraction, findCuts, followSubject, frameHistogram, histogramDistance, iou, REFRAME_TRACK_VERSION, type ReframeFrame, type ReframeTarget, type ReframeTrack } from "./reframe.js";
+import { ANALYSIS_FPS, clampBox, crowdedFraction, findCuts, frameHistogram, histogramDistance, iou, REFRAME_TRACK_VERSION, type ReframeFrame, type ReframeSpeech, type ReframeTrack } from "./reframe.js";
+import type { MouthReader } from "./reframe-face.js";
 import { t } from "../i18n/index.js";
 
 /** Changes when the detector or the way frames are read changes (older tracks are then made again). */
@@ -65,11 +69,23 @@ export function reframeFolder(projectDir: string): string {
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
 
-/** Reframe tag of a media file as it is now (path, size, modification time) and a target (absent: the most prominent person). */
-export function reframeTagFor(info: { path: string; size: number; mtimeMs: number }, target?: ReframeTarget): string {
+/** Frames read per second when the mouths are read ("Who speaks"; fewer when the source has fewer). */
+export const MOUTH_FPS = 12;
+/** Longest side (px) of the frames the mouths are read on. */
+export const MOUTH_SIZE = 1280;
+/** The mouths are read this long (s) before and after each span of speech. */
+export const MOUTH_PAD_S = 0.3;
+/** Boxes whose mouth is read: score at least this, height at least MOUTH_MIN_HEIGHT of the frame, at most MOUTH_MAX_PEOPLE (the tallest). */
+const MOUTH_MIN_SCORE = 0.5;
+const MOUTH_MIN_HEIGHT = 0.2;
+const MOUTH_MAX_PEOPLE = 4;
+
+type FileStamp = { path: string; size: number; mtimeMs: number };
+
+/** Reframe tag of a media file as it is now (path, size, modification time), with or without the mouths read. No target: a track holds every person. */
+export function reframeTagFor(info: FileStamp, o: { mouth: boolean } = { mouth: false }): string {
   const fileKey = contentKey({ path: path.resolve(info.path), size: info.size, mtime: Math.round(info.mtimeMs) });
-  const tgt = target ? { t: r4(target.t), box: clampBox(target.box).map(r4) } : null;
-  return hashString(contentKey({ fileKey, target: tgt, model: REFRAME_MODEL_VERSION, track: REFRAME_TRACK_VERSION }));
+  return hashString(contentKey({ fileKey, model: REFRAME_MODEL_VERSION, track: REFRAME_TRACK_VERSION, ...(o.mouth ? { mouth: "mouth-1" } : {}) }));
 }
 
 /** File name of a cached track. */
@@ -80,8 +96,16 @@ export function reframeTrackName(tag: string, range: ReframeRange): string {
 /** Names the browser may fetch (/reframe/<name>). */
 export const REFRAME_TRACK_NAME = /^([0-9a-f]+)_(\d+)_(\d+)\.json$/;
 
-/** A cached track with this tag that covers `need` (the shortest one): its file and name, or null. */
-export async function findReframeTrack(projectDir: string, tag: string, need: ReframeRange): Promise<{ file: string; name: string } | null> {
+/**
+ * A cached track of the file that covers `need` (the shortest one): its file
+ * and name, or null. The track with mouths first; without `mouth`, then the
+ * plain one (a track with mouths serves a clip that does not need them).
+ */
+export async function findReframeTrack(projectDir: string, info: FileStamp, need: ReframeRange, o: { mouth: boolean } = { mouth: false }): Promise<{ file: string; name: string } | null> {
+  return (await findTagged(projectDir, reframeTagFor(info, { mouth: true }), need)) ?? (o.mouth ? null : await findTagged(projectDir, reframeTagFor(info, { mouth: false }), need));
+}
+
+async function findTagged(projectDir: string, tag: string, need: ReframeRange): Promise<{ file: string; name: string } | null> {
   const dir = reframeFolder(projectDir);
   let best: { file: string; name: string; len: number } | null = null;
   for (const n of await readdir(dir).catch(() => [] as string[])) {
@@ -95,8 +119,11 @@ export async function findReframeTrack(projectDir: string, tag: string, need: Re
   return best && { file: best.file, name: best.name };
 }
 
+/** A cached track; throws for any other version than REFRAME_TRACK_VERSION (it is then made again). */
 export async function readReframeTrack(file: string): Promise<ReframeTrack> {
-  return JSON.parse(await readFile(file, "utf8")) as ReframeTrack;
+  const track = JSON.parse(await readFile(file, "utf8")) as ReframeTrack;
+  if (track?.version !== REFRAME_TRACK_VERSION || !Array.isArray(track.frames)) throw new Error(`reframe track of another version: ${file}`);
+  return track;
 }
 
 /** Size frames are read at: the longest side the model's (640), as YOLOX's letterbox scales them. */
@@ -108,6 +135,52 @@ export function analysisSize(width: number, height: number): { width: number; he
 /** Analysed frames per second: ANALYSIS_FPS, or the source's rate when lower. */
 export function analysisFps(info: MediaInfo): number {
   return info.fps > 0 ? Math.min(ANALYSIS_FPS, info.fps) : ANALYSIS_FPS;
+}
+
+/** Size the mouths are read at: the source's, its longest side at most MOUTH_SIZE, even numbers. */
+export function mouthSize(width: number, height: number): { width: number; height: number } {
+  const k = Math.min(1, MOUTH_SIZE / Math.max(1, width, height));
+  const ev = (x: number) => Math.max(2, Math.round((x * k) / 2) * 2);
+  return { width: ev(width), height: ev(height) };
+}
+
+/** An RGB24 picture reduced by area averaging (each output pixel the mean of the source pixels it covers). */
+export function shrinkRgb(rgb: Uint8Array, w: number, h: number, toW: number, toH: number): Uint8Array {
+  if (toW === w && toH === h) return rgb;
+  const out = new Uint8Array(toW * toH * 3);
+  const sx = w / toW;
+  const sy = h / toH;
+  for (let y = 0; y < toH; y++) {
+    const y0 = y * sy;
+    const y1 = Math.min(h, (y + 1) * sy);
+    for (let x = 0; x < toW; x++) {
+      const x0 = x * sx;
+      const x1 = Math.min(w, (x + 1) * sx);
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let area = 0;
+      for (let yy = Math.floor(y0); yy < Math.ceil(y1); yy++) {
+        const wy = Math.min(yy + 1, y1) - Math.max(yy, y0);
+        if (wy <= 0) continue;
+        for (let xx = Math.floor(x0); xx < Math.ceil(x1); xx++) {
+          const wx = Math.min(xx + 1, x1) - Math.max(xx, x0);
+          if (wx <= 0) continue;
+          const k = wx * wy;
+          const o = (yy * w + xx) * 3;
+          r += rgb[o] * k;
+          g += rgb[o + 1] * k;
+          b += rgb[o + 2] * k;
+          area += k;
+        }
+      }
+      const o = (y * toW + x) * 3;
+      out[o] = Math.round(r / area);
+      out[o + 1] = Math.round(g / area);
+      out[o + 2] = Math.round(b / area);
+    }
+  }
+  return out;
 }
 
 /** The colour part of the filter graph: untagged video as BT.709, HDR tone mapped (as the proxy and the render). */
@@ -217,7 +290,7 @@ type Session = import("onnxruntime-node").InferenceSession;
 const sessions = new Map<string, Promise<{ ort: Ort; session: Session }>>();
 
 /** Execution providers to try: the graphics card's (Windows: DirectML; Mac: Core ML) when asked, then the processor (as cutout.ts). */
-function providers(gpu: boolean): string[] {
+export function providers(gpu: boolean): string[] {
   if (gpu && process.platform === "win32") return ["dml", "cpu"];
   if (gpu && process.platform === "darwin") return ["coreml", "cpu"];
   return ["cpu"];
@@ -433,46 +506,63 @@ async function refineCut(info: MediaInfo, before: number, cut: number, signal?: 
 
 export interface AnalyzeOptions extends ReframeDetectOptions {
   onProgress?: (fraction: number) => void;
+  /** Read the mouths: the reader and the speech to read them in. */
+  mouth?: { reader: MouthReader; speech: ReframeSpeech[] };
+}
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** The boxes whose mouth is read (indexes): score ≥ 0.5, height ≥ 0.2 of the frame, the 4 tallest. */
+function mouthBoxes(boxes: readonly number[][]): number[] {
+  return boxes
+    .map((b, i) => ({ i, h: b[3] - b[1], s: b[4] ?? 1 }))
+    .filter((x) => x.s >= MOUTH_MIN_SCORE && x.h >= MOUTH_MIN_HEIGHT)
+    .sort((a, b) => b.h - a.h)
+    .slice(0, MOUTH_MAX_PEOPLE)
+    .map((x) => x.i);
 }
 
 /**
- * The followed subject over `range` of `info`'s file: a cached track when one
- * covers it, else ffmpeg reads the frames, the detector finds the people, the
- * colour histograms find the shot cuts and the tracker follows `target` (or
- * the most prominent person). The track is written to the cache.
+ * Every analysed frame's people over `range` of `info`'s file: a cached
+ * track when one covers it, else ffmpeg reads the frames, the detector finds
+ * the people, the colour histograms find the shot cuts and, with `mouth`, the
+ * reader reads the mouths on the frames inside speech (widened by
+ * MOUTH_PAD_S): frames outside speech are not read. The track is written to
+ * the cache.
  */
 export async function analyzeClip(
   projectDir: string,
   info: MediaInfo,
   range: ReframeRange,
-  target: ReframeTarget | undefined,
   opts: AnalyzeOptions,
 ): Promise<{ track: ReframeTrack; file: string; name: string; cached: boolean }> {
-  const tag = reframeTagFor(info, target);
-  const cached = await findReframeTrack(projectDir, tag, range);
+  const withMouth = !!opts.mouth;
+  const cached = await findReframeTrack(projectDir, info, range, { mouth: withMouth });
   if (cached) {
     try {
       const track = await readReframeTrack(cached.file);
-      if (track.version === REFRAME_TRACK_VERSION) {
-        opts.onProgress?.(1);
-        return { track, ...cached, cached: true };
-      }
+      opts.onProgress?.(1);
+      return { track, ...cached, cached: true };
     } catch {
-      /* damaged: made again below */
+      /* damaged or of another version: made again below */
     }
   }
+  const tag = reframeTagFor(info, { mouth: withMouth });
   const detect = detectorOf(opts);
   const p = (f: number) => opts.onProgress?.(Math.max(0, Math.min(1, f)));
   const start = Math.max(0, range.start);
   const len = Math.max(0, range.end - start);
-  const rate = analysisFps(info);
+  const rate = withMouth ? (info.fps > 0 ? Math.min(MOUTH_FPS, info.fps) : MOUTH_FPS) : analysisFps(info);
   const total = Math.max(1, Math.ceil(len * rate - 1e-6));
   const s = analysisSize(info.width, info.height);
-  const bytes = 3 * s.width * s.height;
+  const read = withMouth ? mouthSize(info.width, info.height) : s;
+  const bytes = 3 * read.width * read.height;
+  const speech = opts.mouth?.speech ?? [];
+  const inSpeech = (t: number) => speech.some((x) => t >= x.start - MOUTH_PAD_S && t <= x.end + MOUTH_PAD_S);
   p(0);
 
   const dec = ffmpegProcess(
-    ["-ss", String(start), "-t", String(len), "-i", info.path, "-an", "-sn", "-vf", `${colourFilters(info)}${frameGrid(rate)},scale=${s.width}:${s.height}:flags=bilinear,format=rgb24`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+    ["-ss", String(start), "-t", String(len), "-i", info.path, "-an", "-sn", "-vf", `${colourFilters(info)}${frameGrid(rate)},scale=${read.width}:${read.height}:flags=${withMouth ? "bicubic" : "bilinear"},format=rgb24`, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
     opts.signal,
   );
   const found: ReframeFrame[] = [];
@@ -481,11 +571,23 @@ export async function analyzeClip(
   let count = 0;
   for await (const fr of frames(dec.child.stdout, bytes)) {
     opts.signal?.throwIfAborted();
-    const time = Math.round((start + count / rate) * 10000) / 10000;
-    const rgb = new Uint8Array(fr.buffer, fr.byteOffset, fr.length);
+    const time = r3(start + count / rate);
+    const full = new Uint8Array(fr.buffer, fr.byteOffset, fr.length);
+    const rgb = withMouth ? shrinkRgb(full, read.width, read.height, s.width, s.height) : full;
     hists.push(frameHistogram(rgb, s.width, s.height));
     times.push(time);
-    found.push({ t: time, boxes: (await detect(rgb, s.width, s.height, time)).map((b) => [...clampBox(b), b[4]]) });
+    const boxes = (await detect(rgb, s.width, s.height, time)).map((b) => [...clampBox(b).map(r4), r4(b[4]), -1]);
+    if (opts.mouth && inSpeech(time)) {
+      const pick = mouthBoxes(boxes);
+      if (pick.length) {
+        const values = await opts.mouth.reader.read(full, read.width, read.height, pick.map((i) => boxes[i]));
+        pick.forEach((i, k) => {
+          const v = values[k];
+          if (typeof v === "number" && Number.isFinite(v)) boxes[i][5] = r4(v);
+        });
+      }
+    }
+    found.push({ t: time, boxes });
     count++;
     p((count / total) * 0.97);
   }
@@ -493,7 +595,7 @@ export async function analyzeClip(
   opts.signal?.throwIfAborted();
   if (!count) throw new Error(t("reframe.noFrames"));
 
-  // Found between two analysed frames (0.1 s apart): moved to the first frame of the new shot.
+  // Found between two analysed frames: moved to the first frame of the new shot.
   const cuts: number[] = [];
   for (const cut of findCuts(times, hists)) {
     opts.signal?.throwIfAborted();
@@ -501,16 +603,15 @@ export async function analyzeClip(
     cuts.push(i > 0 ? await refineCut(info, times[i - 1], cut, opts.signal) : cut);
   }
   opts.signal?.throwIfAborted();
-  const follow = followSubject(found, cuts, target, { fps: rate });
   const track: ReframeTrack = {
     version: REFRAME_TRACK_VERSION,
     source: { width: info.width, height: info.height },
     range: { start, end: start + len },
     fps: rate,
-    samples: follow.samples,
+    frames: found,
     cuts,
-    ...(target ? { target: { t: target.t, box: clampBox(target.box) }, targetFound: follow.targetFound } : {}),
     crowded: crowdedFraction(found),
+    ...(withMouth ? { mouth: true, speech: speech.map((x) => ({ ...x })) } : {}),
   };
   const dir = reframeFolder(projectDir);
   await mkdir(dir, { recursive: true });

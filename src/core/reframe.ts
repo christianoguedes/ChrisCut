@@ -25,25 +25,38 @@ import { gaussianSmooth, hungarian, iou, median, rdp, type Box } from "./reframe
 
 export { gaussianSmooth, hungarian, iou, rdp, type Box } from "./reframe-math.js";
 
-/** Version of the cached track's shape (`ReframeTrack.version`). */
-export const REFRAME_TRACK_VERSION = 1;
+/** Version of the cached track's shape (`ReframeTrack.version`). 2: every analysed frame's people (`frames`), not one followed person. */
+export const REFRAME_TRACK_VERSION = 2;
 /** Frames analysed per second of source (fewer when the source has fewer). */
 export const ANALYSIS_FPS = 10;
 /** Zoom over "cover" of each framing. */
 export const FRAMING_ZOOM = { wide: 1, medium: 1.3, tight: 1.75 } as const;
 export const DEFAULT_SMOOTHNESS = 0.5;
 export const DEFAULT_FRAMING: ReframeFraming = "medium";
+/** Length (s, clip time) of the smooth change of person ("Who speaks", `reframe.enter: "smooth"`). */
+export const SMOOTH_S = 0.5;
+/** One colour per person on the timeline's dot and the dialog's boxes (`reframeWho`'s index, modulo 6). */
+export const PERSON_COLOURS = ["#ff4040", "#40c8ff", "#ffd000", "#60e060", "#e060ff", "#ff9030"] as const;
 
 /** Settings of a clip's reframe, as in the project (`clip.reframe`). */
 export type ReframeSettings = Reframe;
 export type ReframeFraming = Reframe["framing"];
 export type ReframeTarget = NonNullable<Reframe["target"]>;
 
-/** People found in one analysed frame: `[x1, y1, x2, y2, score]`, coordinates in fractions (0..1) of the source frame. */
+/** People found in one analysed frame. */
 export interface ReframeFrame {
   /** Source seconds. */
   t: number;
+  /** One per person: [x1, y1, x2, y2, score, mouth]. Fractions of the frame. `mouth` = opening ÷ face height, or -1 (not read / no face). */
   boxes: number[][];
+}
+
+/** A span of speech. `speaker`: the transcript's speaker id, when the transcript has one. `text`: the words said, for the assistant. */
+export interface ReframeSpeech {
+  start: number;
+  end: number;
+  speaker?: string;
+  text?: string;
 }
 
 /** The followed subject at one analysed frame. */
@@ -54,24 +67,31 @@ export interface ReframeSample {
   box: Box | null;
 }
 
-/** The cached analysis of a clip (`.chris-cache/reframe/<tag>.json`): what the camera path is computed from. */
+/**
+ * The cached analysis of a clip (`.chris-cache/reframe/<tag>.json`): what was
+ * detected on every analysed frame, so any person can be followed later
+ * without a new analysis (`followSubject` works out the followed person from
+ * `frames` and a target).
+ */
 export interface ReframeTrack {
+  /** REFRAME_TRACK_VERSION (2). */
   version: number;
   /** Size of the source frame (px). */
   source: { width: number; height: number };
   /** Source seconds analysed. */
   range: { start: number; end: number };
-  /** Analysed frames per second. */
+  /** Analysed frames per second (10, or 12 with mouths). */
   fps: number;
-  samples: ReframeSample[];
+  /** Every analysed frame. */
+  frames: ReframeFrame[];
   /** Source seconds of the shot cuts inside the range (the first frame of each new shot). */
   cuts: number[];
-  /** The target asked for (absent: the most prominent person of each shot). */
-  target?: ReframeTarget;
-  /** Whether the target was found among the tracked people (false: the most prominent person was followed instead). */
-  targetFound?: boolean;
-  /** Fraction (0..1) of the analysed frames that show two people or more (absent in tracks made before it was recorded). */
+  /** Fraction (0..1) of the analysed frames that show two people or more. */
   crowded?: number;
+  /** True when the mouths were read (frames inside speech carry a real `mouth`). */
+  mouth?: boolean;
+  /** With `mouth`: the speech the mouths were read in (source seconds), as given to the analysis. */
+  speech?: ReframeSpeech[];
 }
 
 // ------------------------------------------------------------------ tracking
@@ -99,6 +119,8 @@ interface DenseTrack {
   /** Boxes + score per frame index in [first, last] (interpolated between detections). */
   boxes: number[][];
   observations: number;
+  /** The detections themselves by frame index, as found (with the mouth when read). */
+  seen: Map<number, number[]>;
 }
 
 const boxAt = (tr: DenseTrack, i: number): number[] | undefined => (i >= tr.first && i <= tr.last ? tr.boxes[i - tr.first] : undefined);
@@ -127,7 +149,7 @@ function shotsOf(times: readonly number[], cuts: readonly number[]): number[] {
  * predicted boxes (constant velocity) with the Hungarian algorithm; a track
  * ends after ~2 s unseen and every track ends at a cut.
  */
-function trackPeople(frames: readonly ReframeFrame[], shot: readonly number[], fps: number): DenseTrack[] {
+function denseTracks(frames: readonly ReframeFrame[], shot: readonly number[], fps: number): DenseTrack[] {
   const maxMiss = Math.max(2, Math.round(TRACK_MAX_GAP_S * fps));
   interface Live {
     id: number;
@@ -136,12 +158,14 @@ function trackPeople(frames: readonly ReframeFrame[], shot: readonly number[], f
     miss: number;
   }
   const obs = new Map<number, Map<number, number[]>>();
+  const raw = new Map<number, Map<number, number[]>>();
   const shotOfTrack = new Map<number, number>();
   let live: Live[] = [];
   let nextId = 0;
   frames.forEach((fr, i) => {
     if (i > 0 && shot[i] !== shot[i - 1]) live = [];
-    const dets = fr.boxes.filter(validBox).map((b) => [b[0], b[1], b[2], b[3], Number.isFinite(b[4]) ? b[4] : 1]);
+    const valid = fr.boxes.filter(validBox);
+    const dets = valid.map((b) => [b[0], b[1], b[2], b[3], Number.isFinite(b[4]) ? b[4] : 1]);
     const unmatched = new Set(dets.map((_, k) => k));
     const matched = new Set<Live>();
     if (live.length && dets.length) {
@@ -157,6 +181,7 @@ function trackPeople(frames: readonly ReframeFrame[], shot: readonly number[], f
         t.box = d.slice(0, 4);
         t.miss = 0;
         obs.get(t.id)!.set(i, d);
+        raw.get(t.id)!.set(i, valid[c]);
         unmatched.delete(c);
         matched.add(t);
       });
@@ -169,6 +194,7 @@ function trackPeople(frames: readonly ReframeFrame[], shot: readonly number[], f
       const id = nextId++;
       live.push({ id, box: d.slice(0, 4), vel: [0, 0, 0, 0], miss: 0 });
       obs.set(id, new Map([[i, d]]));
+      raw.set(id, new Map([[i, valid[c]]]));
       shotOfTrack.set(id, shot[i]);
     }
   });
@@ -188,7 +214,7 @@ function trackPeople(frames: readonly ReframeFrame[], shot: readonly number[], f
       }
     }
     boxes.push(m.get(last)!);
-    out.push({ id, shot: shotOfTrack.get(id)!, first, last, boxes, observations: m.size });
+    out.push({ id, shot: shotOfTrack.get(id)!, first, last, boxes, observations: m.size, seen: raw.get(id)! });
   }
   return out;
 }
@@ -310,7 +336,7 @@ export function followSubject(frames: readonly ReframeFrame[], cuts: readonly nu
   const times = sorted.map((f) => f.t);
   const fps = opts.fps ?? framesPerSecond(times);
   const shot = shotsOf(times, cuts);
-  const tracks = trackPeople(sorted, shot, fps);
+  const tracks = denseTracks(sorted, shot, fps);
   const assign: (DenseTrack | null)[] = new Array(sorted.length).fill(null);
   const shotRange = new Map<number, [number, number]>();
   shot.forEach((s, i) => {
@@ -379,6 +405,48 @@ export function followSubject(frames: readonly ReframeFrame[], cuts: readonly nu
 /** The followed subject per analysed frame (see followSubject). */
 export function trackSubject(frames: readonly ReframeFrame[], cuts: readonly number[], target?: ReframeTarget): ReframeSample[] {
   return followSubject(frames, cuts, target).samples;
+}
+
+/** One person of one shot: where they are on each analysed frame they were seen (`box`: the detection as found, `[x1, y1, x2, y2, score, mouth]`). */
+export interface TrackedPerson {
+  id: number;
+  shot: number;
+  frames: { t: number; box: number[] }[];
+}
+
+/** A tracked person must be seen on at least this share of their shot's frames (else: a passer-by, a false box). */
+const PERSON_MIN_SHARE = 0.3;
+
+/**
+ * The people of a track, shot by shot, with the same IoU tracker
+ * `followSubject` uses. A shot is the frames between two `cuts`; a person is a
+ * new id in every shot (no recognition across shots). Ids are 0, 1, 2… in
+ * order of first appearance. People seen on fewer than 30% of their shot's
+ * frames are dropped.
+ */
+export function trackPeople(frames: readonly ReframeFrame[], cuts: readonly number[]): TrackedPerson[] {
+  const sorted = [...frames].sort((a, b) => a.t - b.t);
+  const times = sorted.map((f) => f.t);
+  const fps = framesPerSecond(times);
+  const shot = shotsOf(times, cuts);
+  const perShot = new Map<number, number>();
+  for (const s of shot) perShot.set(s, (perShot.get(s) ?? 0) + 1);
+  const out: TrackedPerson[] = [];
+  const kept = denseTracks(sorted, shot, fps)
+    .filter((tr) => tr.seen.size >= PERSON_MIN_SHARE * (perShot.get(tr.shot) ?? 1))
+    .sort((a, b) => a.first - b.first || a.id - b.id);
+  for (const tr of kept) {
+    const keys = [...tr.seen.keys()].sort((a, b) => a - b);
+    out.push({ id: out.length, shot: tr.shot, frames: keys.map((i) => ({ t: times[i], box: [...tr.seen.get(i)!] })) });
+  }
+  return out;
+}
+
+/** Shot index of a source time: how many of `cuts` are after the first analysed frame and at or before `t` (as followSubject counts them). */
+export function shotAt(cuts: readonly number[], t: number, first = -Infinity): number {
+  let n = 0;
+  for (const c of cuts) if (c > first && c <= t + 1e-9) n++;
+  return n;
 }
 
 /** A box limited to the frame (0..1), corners in order. */
@@ -558,6 +626,8 @@ export interface ReframeClipInfo {
   source: Size;
   /** The clip's crop (fractions of the source). */
   crop?: { left?: number; top?: number; right?: number; bottom?: number };
+  /** With `reframe.enter: "smooth"`: the previous contiguous piece's last `x`/`y`, where this clip's camera starts from. */
+  enterFrom?: { x: number; y: number };
 }
 
 export interface ReframeResult {
@@ -582,7 +652,7 @@ export function reframeClip(track: ReframeTrack, clip: ReframeClipInfo, frame: S
   const midU = (g.u[0] + g.u[1]) / 2;
   const midV = (g.v[0] + g.v[1]) / 2;
   const speed = clip.speed > 0 ? clip.speed : 1;
-  const samples = [...track.samples].sort((a, b) => a.t - b.t);
+  const samples = followSubject(track.frames, track.cuts, settings.target, track.fps > 0 ? { fps: track.fps } : {}).samples;
   const fps = track.fps > 0 ? track.fps : framesPerSecond(samples.map((s) => s.t));
   const sigma = sigmaSeconds(settings.smoothness ?? DEFAULT_SMOOTHNESS) * speed * fps;
   const times = samples.map((s) => s.t);
@@ -644,8 +714,15 @@ export function reframeClip(track: ReframeTrack, clip: ReframeClipInfo, frame: S
     return keys;
   };
 
-  const kx = keysFor(camU, (u) => centreToX(g, frame, u));
-  const ky = keysFor(camV, (v) => centreToY(g, frame, v));
+  let kx = keysFor(camU, (u) => centreToX(g, frame, u));
+  let ky = keysFor(camV, (v) => centreToY(g, frame, v));
+  if (settings.enter === "smooth" && clip.enterFrom && clip.duration >= 2 * SMOOTH_S) {
+    // The camera glides from the previous piece's framing to this one's path in SMOOTH_S.
+    const fallbackX = kx[0]?.v ?? r2(centreToX(g, frame, midU));
+    const fallbackY = ky[0]?.v ?? r2(centreToY(g, frame, midV));
+    kx = smoothEntry(kx, clip.enterFrom.x, fallbackX);
+    ky = smoothEntry(ky, clip.enterFrom.y, fallbackY);
+  }
   const moving = (k: Keyframe[]) => k.length > 1 && k.some((x) => x.v !== k[0].v);
   const x = kx[0]?.v ?? r2(centreToX(g, frame, midU));
   const y = ky[0]?.v ?? r2(centreToY(g, frame, midV));
@@ -653,6 +730,31 @@ export function reframeClip(track: ReframeTrack, clip: ReframeClipInfo, frame: S
   if (moving(kx)) keyframes.x = kx;
   if (moving(ky)) keyframes.y = ky;
   return { transform: { fit: "cover", scale: r4(g.scale), x, y }, keyframes };
+}
+
+/** A path's value at clip time `t` (linear between keys; before the first, the first; after the last, the last; a hold keeps its value). */
+function pathAt(keys: readonly Keyframe[], t: number, fallback: number): number {
+  if (!keys.length) return fallback;
+  if (t <= keys[0].t) return keys[0].v;
+  for (let i = 0; i < keys.length - 1; i++) {
+    const a = keys[i];
+    const b = keys[i + 1];
+    if (t >= a.t && t <= b.t) {
+      if (a.ease === "hold") return t < b.t ? a.v : b.v;
+      const u = b.t > a.t ? (t - a.t) / (b.t - a.t) : 1;
+      return a.v + (b.v - a.v) * u;
+    }
+  }
+  return keys[keys.length - 1].v;
+}
+
+/** The keys of one axis with a smooth entry: every key before SMOOTH_S goes; a key at 0 with `from` (ease "ease") and one at SMOOTH_S with the path's own value. */
+function smoothEntry(keys: Keyframe[], from: number, fallback: number): Keyframe[] {
+  const at = r2(pathAt(keys, SMOOTH_S, fallback));
+  const rest = keys.filter((k) => k.t > SMOOTH_S + 1e-6);
+  const out: Keyframe[] = [{ t: 0, v: r2(from), ease: "ease" }, { t: SMOOTH_S, v: at, ease: "linear" }];
+  // A hold that ended before SMOOTH_S (a shot cut there) is no longer before a jump of its own.
+  return [...out, ...rest];
 }
 
 // ------------------------------------------------------------------ review
@@ -682,6 +784,8 @@ export interface ReframeReview {
   empty: { from: number; to: number }[];
   /** Source seconds of the shot cuts. */
   cuts: number[];
+  /** With a target: whether it was recognised among the tracked people (false: the most prominent person is followed instead). */
+  targetFound?: boolean;
 }
 
 /**
@@ -690,9 +794,10 @@ export interface ReframeReview {
  * target was lost and someone else taken, or the same person found again
  * farther away: only the picture tells which).
  */
-export function reviewTrack(track: ReframeTrack, range: { start: number; end: number } = track.range): ReframeReview {
+export function reviewTrack(track: ReframeTrack, range: { start: number; end: number } = track.range, target?: ReframeTarget): ReframeReview {
   const step = track.fps > 0 ? 1 / track.fps : 1 / ANALYSIS_FPS;
-  const samples = track.samples.filter((s) => s.t >= range.start - 1e-6 && s.t < range.end - 1e-6);
+  const follow = followSubject(track.frames, track.cuts, target, track.fps > 0 ? { fps: track.fps } : {});
+  const samples = follow.samples.filter((s) => s.t >= range.start - 1e-6 && s.t < range.end - 1e-6);
   const cuts = track.cuts.filter((c) => c > range.start + 1e-6 && c < range.end - 1e-6);
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   const switches: number[] = [];
@@ -717,7 +822,13 @@ export function reviewTrack(track: ReframeTrack, range: { start: number; end: nu
     last = s;
   });
   if (samples.length) closeGap(samples[samples.length - 1].t + step);
-  return { followed: samples.length ? r3(samples.filter((s) => s.box).length / samples.length) : 0, switches, empty, cuts: cuts.map(r3) };
+  return {
+    followed: samples.length ? r3(samples.filter((s) => s.box).length / samples.length) : 0,
+    switches,
+    empty,
+    cuts: cuts.map(r3),
+    ...(target ? { targetFound: follow.targetFound } : {}),
+  };
 }
 
 /** Source seconds a clip plays: what its reframe analyses. */
@@ -733,22 +844,76 @@ export function reframeSettings(s: Partial<ReframeSettings> = {}): ReframeSettin
     framing: isFraming(s.framing) ? s.framing : DEFAULT_FRAMING,
   };
   if (s.target) out.target = { t: s.target.t, box: clampBox(s.target.box) };
+  if (s.by === "speaker") out.by = "speaker";
+  if (s.enter === "smooth") out.enter = "smooth";
+  if (s.unsure === true) out.unsure = true;
   return out;
+}
+
+/** One frame of the project's rate, in timeline seconds. */
+const frameOf = (p: Project) => 1 / Math.max(1, p.format.fps || 30);
+
+/**
+ * The clip that plays just before `clip` as one piece of the same cut clip:
+ * on the same track, of the same file, ending where it starts (within one
+ * frame) and whose source end is this one's `in` (within one frame), reframed
+ * with the same framing.
+ */
+function previousPiece(p: Project, clip: Clip, sourceDuration?: number): Clip | undefined {
+  const f = frameOf(p);
+  return p.clips.find((c) => {
+    if (c.id === clip.id || c.track !== clip.track || c.asset !== clip.asset || !c.reframe || c.reframe.framing !== clip.reframe?.framing) return false;
+    const sp = clipSpeed(c);
+    const len = clipDuration(c, sourceDuration, sp);
+    return Math.abs(c.start + len - clip.start) <= f + 1e-6 && Math.abs(c.in + len * sp - clip.in) <= f * Math.max(sp, clipSpeed(clip)) + 1e-6;
+  });
+}
+
+/** The clip that plays just after `clip` as the next piece (see previousPiece). */
+function nextPiece(p: Project, clip: Clip, sourceDuration?: number): Clip | undefined {
+  return p.clips.find((c) => c.id !== clip.id && c.reframe && previousPiece(p, c, sourceDuration)?.id === clip.id);
+}
+
+/** A clip's last `x`/`y` (its last keyframe, else its transform). */
+function lastPosition(c: Clip): { x: number; y: number } {
+  const lx = c.keyframes?.x;
+  const ly = c.keyframes?.y;
+  return { x: lx?.length ? lx[lx.length - 1].v : (c.transform.x ?? 0), y: ly?.length ? ly[ly.length - 1].v : (c.transform.y ?? 0) };
 }
 
 /**
  * The project with the clip reframed: `transform.fit` "cover", the framing's
  * `scale`, `x`/`y` at the first value, `keyframes.x`/`y` from the track (any
- * earlier x, y and scale keyframes are replaced) and `reframe` = settings.
- * Throws when the clip does not exist (callers check first).
+ * earlier x, y and scale keyframes are replaced) and `reframe` = settings
+ * (`by`, `enter` and `unsure` exactly as given: absent ones are removed).
+ * With `enter: "smooth"` the camera glides in from the previous contiguous
+ * piece (see previousPiece) when there is one; the next piece, when it enters
+ * smoothly, is worked out again (its starting point changed). Throws when the
+ * clip does not exist (callers check first).
  */
 export function applyReframe(project: Project, clipId: string, track: ReframeTrack, settings: Partial<ReframeSettings>): Project {
+  const next = applyOne(project, clipId, track, settings);
+  const changed = next.clips.find((c) => c.id === clipId)!;
+  const after = nextPiece(next, changed, track.range.end);
+  if (!after?.reframe || after.reframe.enter !== "smooth") return next;
+  const r = reframeRange(after, track.range.end);
+  // Only when this track covers the next piece too (the pieces of one analysis do).
+  if (r.start < track.range.start - 1e-3 || r.end > track.range.end + 1e-3) return next;
+  return applyOne(next, after.id, track, after.reframe);
+}
+
+function applyOne(project: Project, clipId: string, track: ReframeTrack, settings: Partial<ReframeSettings>): Project {
   const clip = project.clips.find((c) => c.id === clipId);
   if (!clip) throw new Error(`applyReframe: unknown clip "${clipId}"`);
   const s = reframeSettings(settings);
   const speed = clipSpeed(clip);
   const duration = clipDuration(clip, track.range.end, speed);
-  const r = reframeClip(track, { srcIn: clip.in, duration, speed, source: track.source, crop: clip.crop }, frameSize(project), s);
+  let enterFrom: { x: number; y: number } | undefined;
+  if (s.enter === "smooth") {
+    const prev = previousPiece(project, { ...clip, reframe: s }, track.range.end);
+    if (prev) enterFrom = lastPosition(prev);
+  }
+  const r = reframeClip(track, { srcIn: clip.in, duration, speed, source: track.source, crop: clip.crop, ...(enterFrom ? { enterFrom } : {}) }, frameSize(project), s);
   const kf = { ...clip.keyframes };
   delete kf.x;
   delete kf.y;
@@ -763,4 +928,38 @@ export function applyReframe(project: Project, clipId: string, track: ReframeTra
   };
   if (!next.keyframes) delete next.keyframes;
   return { ...project, clips: project.clips.map((c) => (c.id === clipId ? next : c)) };
+}
+
+/** Two targets are the same person when their horizontal centres differ by less than this. */
+const WHO_SAME = 0.08;
+
+/**
+ * Who each reframed clip follows, as a number for the timeline's dot: per
+ * file, the distinct targets (horizontal centre; closer than 0.08 = the same
+ * person) of its reframed clips, numbered left to right from 0. Clips without
+ * a target are left out.
+ */
+export function reframeWho(project: Project): Map<string, number> {
+  const out = new Map<string, number>();
+  const byAsset = new Map<string, Clip[]>();
+  for (const c of project.clips) {
+    if (!c.reframe?.target) continue;
+    const list = byAsset.get(c.asset) ?? [];
+    list.push(c);
+    byAsset.set(c.asset, list);
+  }
+  for (const clips of byAsset.values()) {
+    const centre = (c: Clip) => (c.reframe!.target!.box[0] + c.reframe!.target!.box[2]) / 2;
+    const people: number[] = [];
+    for (const x of clips.map(centre).sort((a, b) => a - b)) if (!people.length || x - people[people.length - 1] >= WHO_SAME) people.push(x);
+    for (const c of clips) {
+      const x = centre(c);
+      let best = 0;
+      people.forEach((p, i) => {
+        if (Math.abs(p - x) < Math.abs(people[best] - x)) best = i;
+      });
+      out.set(c.id, best);
+    }
+  }
+  return out;
 }
