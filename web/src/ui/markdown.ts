@@ -9,10 +9,16 @@
  *  - tables (GitHub style: a header row, the `|---|:--:|` line, the rows),
  *    in a box that scrolls sideways when wider than the chat;
  *  - code blocks (```), inline `code`, **bold**, *italic* / _italic_,
- *    ~~struck~~ and [links](https://…).
+ *    ~~struck~~ and [links](https://…);
+ *  - time links, `[0:04.4](#t=4.4)`, `[frame 132](#f=132)`,
+ *    `[4.4 s](#t=4.4&clip=<id>)` (src/core/time-link.ts): drawn as
+ *    `a.time-link` with the fragment in `data-time-link`; the chat puts the
+ *    playhead there on a click.
  *
  * Pure (no DOM): `test/chat-markdown.test.ts` covers it.
  */
+
+import { parseTimeLink } from "../../../src/core/time-link.js";
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
@@ -24,6 +30,10 @@ export function inline(src: string): string {
     return `\u0000${codes.length - 1}\u0000`;
   });
   s = esc(s)
+    .replace(/\[([^\]\n]+)\]\((#[tf]=[^\s)]+)\)/g, (m, text: string, href: string) => {
+      const frag = href.replace(/&amp;/g, "&");
+      return parseTimeLink(frag) ? `<a class="time-link" href="${href}" data-time-link="${href}">${text}</a>` : m;
+    })
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, text: string, url: string) => `<a href="${url}" target="_blank" rel="noreferrer">${text}</a>`)
     .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<b>$1</b>")
     .replace(/__(?=\S)([\s\S]*?\S)__/g, "<b>$1</b>")
