@@ -25,6 +25,9 @@ import { chatExamples, type ChatExampleContext } from "../../../src/core/chat-ex
 import { memoryTags, scopeMark } from "./memory-tags.js";
 import { guideIsEmpty } from "../../../src/core/anim-guide.js";
 import { AnimGuide, guideTagsEl } from "./anim-guide.js";
+import { markdown } from "./markdown.js";
+
+export { markdown };
 
 export interface ChatEnv {
   context(): ChatContext;
@@ -1060,34 +1063,6 @@ function itemEl(item: ChatItem): HTMLElement {
  */
 function sentNotice(): HTMLElement {
   return h("p", { class: "chat-sent-note" }, t("chat.sentNotice"), " ", h("a", { href: "/api/about/terms", target: "_blank", rel: "noreferrer" }, t("chat.sentTerms")));
-}
-
-/** Minimal, safe markdown: escapes HTML, then **bold**, `code`, code blocks, lists, paragraphs. */
-export function markdown(src: string): string {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-  const inline = (s: string) =>
-    esc(s)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>");
-  const out: string[] = [];
-  const blocks = src.split(/```/);
-  blocks.forEach((b, i) => {
-    if (i % 2) {
-      out.push(`<pre>${esc(b.replace(/^[a-z]*\n/, ""))}</pre>`);
-      return;
-    }
-    for (const para of b.split(/\n{2,}/)) {
-      const lines = para.split("\n").filter((l) => l.trim());
-      if (!lines.length) continue;
-      if (lines.every((l) => /^\s*([-*]|\d+\.)\s/.test(l))) {
-        const tag = /^\s*\d+\./.test(lines[0]) ? "ol" : "ul";
-        out.push(`<${tag}>${lines.map((l) => `<li>${inline(l.replace(/^\s*([-*]|\d+\.)\s/, ""))}</li>`).join("")}</${tag}>`);
-      } else if (/^#{1,4}\s/.test(lines[0]) && lines.length === 1) out.push(`<h4>${inline(lines[0].replace(/^#+\s/, ""))}</h4>`);
-      else out.push(`<p>${lines.map(inline).join("<br>")}</p>`);
-    }
-  });
-  return out.join("");
 }
 
 /** A step of the assistant's work (a tool call or its reasoning): runs of them fold. */

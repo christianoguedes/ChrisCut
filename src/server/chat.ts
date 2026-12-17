@@ -408,7 +408,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     list_voices: {
       description:
-        "Lists the ElevenLabs voices the person's account can use for the narration (voice-over) of an animation: id, name, gender, age, accent, language, description, usable (false: their plan cannot use it through the API) and hasSample, plus the account's plan and credits (used and limit, in characters). Spends no credits. hasKey=false: no ElevenLabs key is set up; tell the person to add one in Settings › Transcription.",
+        "Lists the ElevenLabs voices the person's account can use for the narration (voice-over) of an animation: id, name, gender, age, accent, language, description, usable (false: their plan may not use it through the API) and hasSample; recommended (the best voices for this language and plan, best first); account (plan: \"free\" | \"paid\" | \"unknown\", tier, credits used and limit in characters) and a note on what the plan allows. On Free only the account's own and premade voices are listed (paidOnly counts the Library voices left out). Offer only usable voices, the recommended first: on a paid plan the best one (a Library narrator in the language), on Free one of these; never one the plan cannot use. Spends no credits. hasKey=false: no ElevenLabs key is set up; tell the person to add one in Settings › Transcription.",
       shape: {},
       run: async () => {
         const tts = h.tts?.();
@@ -429,6 +429,9 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         try {
           const v = await tts.voice(voiceLang(), String(i.voice));
           if (!v) return fail(`No voice "${i.voice}": see list_voices.`);
+          // A voice the plan cannot use is not played as an option: the person would choose it for nothing.
+          const no = await tts.refusal(voiceLang(), v);
+          if (no) return fail(no);
           if (!(await tts.sample(v.id))) return fail(`The voice "${v.name}" has no sample.`);
           h.play?.({ src: `/api/tts/sample/${v.id}`, label: v.name });
           return text({ played: v.name, note: "The sample is in the chat for the person to hear." });
@@ -439,7 +442,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     narrate: {
       description:
-        `Says a text with an ElevenLabs voice and saves the audio inside an animation's folder (<folder>/sounds/<name>.mp3): the narration (voice-over) of an animation. Returns the file (relative to the folder: play it in the composition with <audio src="sounds/<name>.mp3" data-start="…">), its length in seconds, every word's start and end (build the animation's timing on them) and the credits spent. It SPENDS THE PERSON'S ELEVENLABS CREDITS (about 1 per character; the same text with the same voice and settings again is free, from the cache): call it only after the person approved the narration text. folder: the animation's folder, inside the project folder (created if missing). text: up to ${TTS_MAX_CHARS} characters, the whole narration or one beat per call; tags in square brackets such as [calm], [excited], [curious], [whispers] steer the delivery (expressive model only). name: the file's name (default "narration"; one per beat: "beat-1"…). voice: id or name from list_voices (default: the first voice the account can use; when the person chose one, pass it every time and note it in the memory). speed 0.7–1.2 (default 1). model: "expressive" (default) or "fast" (half the credits, ignores the tags). The audio also shows in the chat for the person to hear.`,
+        `Says a text with an ElevenLabs voice and saves the audio inside an animation's folder (<folder>/sounds/<name>.mp3): the narration (voice-over) of an animation. Returns the file (relative to the folder: play it in the composition with <audio src="sounds/<name>.mp3" data-start="…">), its length in seconds, every word's start and end (build the animation's timing on them) and the credits spent. It SPENDS THE PERSON'S ELEVENLABS CREDITS (about 1 per character; the same text with the same voice and settings again is free, from the cache): call it only after the person approved the narration text. folder: the animation's folder, inside the project folder (created if missing). text: up to ${TTS_MAX_CHARS} characters, the whole narration or one beat per call; tags in square brackets such as [calm], [excited], [curious], [whispers] steer the delivery (expressive model only). name: the file's name (default "narration"; one per beat: "beat-1"…). voice: id or name from list_voices (default: the best voice the account can use, list_voices' first recommended; when the person chose one, pass it every time and note it in the memory). speed 0.7–1.2 (default 1). model: "expressive" (default) or "fast" (half the credits, ignores the tags). The audio also shows in the chat for the person to hear.`,
       shape: {
         folder: z.string().min(1),
         text: z.string().min(1).max(TTS_MAX_CHARS),
@@ -460,7 +463,8 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
           if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return fail("The folder must be an animation folder inside the project folder.");
           const v = await tts.voice(voiceLang(), o.voice);
           if (!v) return fail(o.voice ? `No voice "${o.voice}": see list_voices.` : "The account has no voice it can use: see list_voices.");
-          if (!v.usable && tts.keyCount < 2) return fail(`The person's ElevenLabs plan cannot use the voice "${v.name}" through the API: pick one with usable=true in list_voices.`);
+          const no = await tts.refusal(voiceLang(), v);
+          if (no) return fail(no);
           const r = await tts.speak({ voiceId: v.id, text: o.text.trim(), model: o.model ?? "expressive", speed: o.speed ?? 1, variation: "natural" });
           const file = path.join(SOUNDS_DIR, `${o.name ?? "narration"}.mp3`);
           await mkdir(path.join(dir, SOUNDS_DIR), { recursive: true });

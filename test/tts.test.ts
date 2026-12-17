@@ -12,6 +12,8 @@ import { freshDir } from "./helpers.js";
 
 const FREE = "el-tts-free-1111aaaa";
 const PAID = "el-tts-paid-2222bbbb";
+/** A key made without the User › Read permission: it speaks, but cannot say its plan. */
+const NOREAD = "el-tts-noread-3333cccc";
 const MP3 = Buffer.from("ID3fake-mp3-audio");
 
 let dir: string;
@@ -36,8 +38,9 @@ async function fakeEleven(url: string, init: { method?: string; headers?: Record
   calls.push({ url, key, body: init.body ? JSON.parse(init.body) : undefined });
   const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
   if (url.startsWith("https://storage.example/")) return new Response(MP3, { status: 200, headers: { "content-type": "audio/mpeg" } });
-  if (key !== FREE && key !== PAID) return json({ detail: { status: "invalid_api_key", message: "Invalid API key" } }, 401);
+  if (key !== FREE && key !== PAID && key !== NOREAD) return json({ detail: { status: "invalid_api_key", message: "Invalid API key" } }, 401);
   const u = new URL(url);
+  if (u.pathname === "/v1/user/subscription" && key === NOREAD) return json({ detail: { status: "missing_permissions", message: "The API key is missing the permission user_read" } }, 401);
   if (u.pathname === "/v1/user/subscription") return json({ tier: key === FREE ? "free" : "creator", character_count: 1200, character_limit: key === FREE ? 10000 : 100000 });
   if (u.pathname === "/v1/voices")
     return json({
@@ -96,23 +99,27 @@ describe("narration: the assistant's voice tools", () => {
     expect(calls.length).toBe(0);
   });
 
-  it("on the Free plan, the Library voices are listed but not usable", async () => {
+  it("on the Free plan, only the voices it can use are offered (the Library voices are left out and counted), the best first", async () => {
     await settings.addElevenLabsKey(FREE);
     const [list] = await tools({ name: "list_voices", input: {} });
     const r = list.json as unknown as TtsVoiceList;
-    expect(r.account).toEqual({ tier: "free", used: 1200, limit: 10000 });
+    expect(r.account).toEqual({ tier: "free", used: 1200, limit: 10000, plan: "free" });
+    expect(r.voices.map((v) => v.id)).toEqual(["clara", "rachel"]);
+    expect(r.voices.every((v) => v.usable)).toBe(true);
     const by = Object.fromEntries(r.voices.map((v) => [v.id, v]));
     expect(by.clara).toMatchObject({ category: "own", usable: true, hasSample: true, gender: "female" });
     expect(by.rachel).toMatchObject({ category: "premade", usable: true });
-    expect(by.added).toMatchObject({ category: "library", usable: false, hasSample: false });
-    expect(by.livia).toMatchObject({ category: "library", usable: false, language: "pt" });
+    expect(r.paidOnly).toBe(2);
+    expect(r.recommended).toEqual(["clara", "rachel"]);
+    expect(r.note).toContain("Free plan");
   });
 
   it("a sample plays in the chat for free: fetched once from the sample URL, without the key, then from disk", async () => {
     const before = calls.length;
-    const [played, none] = await tools({ name: "voice_sample", input: { voice: "Clara" } }, { name: "voice_sample", input: { voice: "added" } });
+    const [played, paidOnly] = await tools({ name: "voice_sample", input: { voice: "Clara" } }, { name: "voice_sample", input: { voice: "added" } });
     expect(played.json).toMatchObject({ played: "Clara" });
-    expect(none.error).toContain("no sample");
+    // A voice the Free plan cannot use is not played as an option.
+    expect(paidOnly.error).toContain("plan is Free");
     expect((await audios()).at(-1)).toEqual({ kind: "audio", src: "/api/tts/sample/clara", label: "Clara" });
     const a = await fetch(`${srv.url}/api/tts/sample/clara`);
     expect(a.status).toBe(200);
@@ -163,7 +170,7 @@ describe("narration: the assistant's voice tools", () => {
       { name: "narrate", input: { folder: "anim/cofre", text: "Olá", voice: "ninguem" } },
       { name: "narrate", input: { folder: "../fora", text: "Olá" } },
     );
-    expect(no.error).toContain("cannot use the voice");
+    expect(no.error).toContain("cannot use Library voices");
     expect(unknown.error).toContain('No voice "ninguem"');
     expect(outside.error).toContain("inside the project folder");
     expect(calls.length).toBe(n);
@@ -173,6 +180,26 @@ describe("narration: the assistant's voice tools", () => {
     expect(calls.filter((c) => c.url.includes("/text-to-speech/livia")).at(-1)!.key).toBe(PAID);
     const files = await readdir(path.join(dir, "proj", ".chris-cache", "tts"));
     expect(files.every((f) => /^[a-f0-9]{24}\.(mp3|json)$/.test(f))).toBe(true);
+    // One key on a paid plan: the Library is offered, its narrator in the language among the best.
+    const [list] = await tools({ name: "list_voices", input: {} });
+    const r = list.json as unknown as TtsVoiceList;
+    expect(r.account?.plan).toBe("paid");
+    expect(r.voices.find((v) => v.id === "livia")).toMatchObject({ usable: true });
+    expect(r.paidOnly).toBeUndefined();
+    expect(r.recommended?.slice(0, 2)).toEqual(["clara", "livia"]);
+  });
+
+  it("a key that cannot read its plan: the sure voices are usable, a Library voice is listed as not sure and tried only when picked", async () => {
+    for (const k of settings.elevenLabsKeys) await settings.removeElevenLabsKey(k.id);
+    await settings.addElevenLabsKey(NOREAD);
+    const [list] = await tools({ name: "list_voices", input: {} });
+    const r = list.json as unknown as TtsVoiceList;
+    expect(r.account).toEqual({ tier: null, used: null, limit: null, plan: "unknown" });
+    expect(r.voices.find((v) => v.id === "livia")).toMatchObject({ usable: false });
+    expect(r.recommended).not.toContain("livia");
+    expect(r.note).toContain("could not be read");
+    const [ok] = await tools({ name: "narrate", input: { folder: "anim/cofre", text: "Oi de novo", voice: "livia", name: "livia-2" } });
+    expect(ok.json).toMatchObject({ voice: "Lívia" });
   });
 
   it("words from an alignment skip tags and spaces", () => {

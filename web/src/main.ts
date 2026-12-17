@@ -1074,7 +1074,7 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
 
-// One mark for the work the app does on its own (the footage index, the automatic visual log), next to "Saved".
+// One mark for the work the app does on its own (the footage index, the automatic visual log), next to the preview copies mark.
 const backgroundMark = new BackgroundMark({ message: showMessage });
 $("prep").after(backgroundMark.el);
 
