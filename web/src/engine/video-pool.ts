@@ -14,7 +14,7 @@
  * - "Remove background": once its copy is ready (picture + transparency, at
  *   proxy size, covering only the clip's range) it plays instead of the proxy.
  */
-import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
+import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import type { CutoutStatus, VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
@@ -96,7 +96,7 @@ export class VideoPool {
       // "Improve voice": the cleaned sound plays from its own file (SoundPool) once it is ready.
       el.muted = !c.audible || !!c.source.sounds || voice?.[c.clip.id]?.state === "ready";
       const d = duck?.get(c.clip.id);
-      el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t) * (d ? duckGainAt(d.spans, t, d.settings) : 1)));
+      el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t, PREVIEW_SEAM_FADE) * (d ? duckGainAt(d.spans, t, d.settings) : 1)));
 
       const wantsPlain = !!c.clip.backdrop && slot.url !== this.opts.urlFor(c, "proxy");
       if (wantsPlain && !slot.plain) {

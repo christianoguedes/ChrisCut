@@ -20,7 +20,7 @@ You cannot hear. Judge the mix by the numbers below and by what the tools answer
 | Sound of an animation | set inside the animation, times the clip's volume | the animation engine's skill |
 
 - Music starts and ends on purpose: `audio.fadeIn` 0.5 to 1 s, `audio.fadeOut` 2 s at the end of the video, and the music clip ends with the picture (`out`).
-- A cut between two speech clips needs no fade; a clip of ambience or music that starts mid-sound needs `fadeIn` 0.1 to 0.3.
+- A cut between two speech clips needs no fade: every cut already gets a 12 ms fade by itself, so it never clicks. Never add tiny `fadeIn`/`fadeOut` to hide a cut. A clip of ambience or music that starts mid-sound needs `fadeIn` 0.1 to 0.3 (a fade meant to be heard).
 - Volume that changes over time: `keyframes.volume` (0 to 4; seconds from the clip's start). With keys, `audio.volume` is ignored.
 
 ## Music

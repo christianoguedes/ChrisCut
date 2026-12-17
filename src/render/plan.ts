@@ -238,6 +238,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
           `[${n}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
             (rate !== 1 ? `${atempoChain(rate)},` : "") +
             clipVolumeFilter(c, tt, f(s.volume, 6), own) +
+            seamFades(c, a - c.start, b - a) +
             (delayMs > 0 ? `,adelay=delays=${delayMs}:all=1` : "") +
             `[${label}]`,
         );
@@ -265,6 +266,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
           // Speed: atempo keeps the pitch; after it, t is timeline seconds again (volume, fades, ducking).
           (c.speed !== 1 ? `${atempoChain(c.speed)},` : "") +
           vol +
+          seamFades(c, sp.skip, sp.take) +
           (delayMs > 0 ? `,adelay=delays=${delayMs}:all=1` : "") +
           `[${label}]`,
       );
@@ -340,6 +342,25 @@ function clipVolumeFilter(c: ResolvedClip, tt: string, gain?: string, extra: str
   const factors = [level, ...(gain && gain !== "1" ? [gain] : [])];
   if (!ramps.length && !keyed) return `volume=${factors.length > 1 ? f(c.clip.audio.volume * Number(gain), 6) : f(c.clip.audio.volume, 4)}`;
   return `volume='${[...factors, ...ramps].join("*")}':eval=frame`;
+}
+
+/**
+ * The clip's seam fades (`SEAM_FADE`, so a cut never clicks) as `afade`
+ * filters: sample accurate, unlike the `volume` expression, which is evaluated
+ * once per audio frame (~21 ms). `skip`: seconds of the clip before this
+ * chain's first sample; `take`: seconds this chain plays (timeline seconds; t
+ * counts from 0 at the chain's first sample). A fade is applied only where the
+ * chain starts or ends at the clip's real edge: a render range that begins in
+ * the middle of a clip has no seam there.
+ */
+function seamFades(c: ResolvedClip, skip: number, take: number): string {
+  const out: string[] = [];
+  if (c.seamIn && skip < 1e-6) out.push(`afade=t=in:st=0:d=${f(c.seamIn.duration, 6)}`);
+  if (c.seamOut && Math.abs(skip + take - c.duration) < 1e-6) {
+    const d = Math.min(c.seamOut.duration, take);
+    out.push(`afade=t=out:st=${f(Math.max(0, take - d), 6)}:d=${f(d, 6)}`);
+  }
+  return out.map((x) => `,${x}`).join("");
 }
 
 /** setpts of a clip's picture: from 0, and divided by the speed (2× → half the time). */
