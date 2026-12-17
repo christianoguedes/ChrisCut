@@ -303,6 +303,8 @@ export const api = {
   checkKey: (apiKey?: string) => req<{ ok: true }>("POST", "/api/settings/check-key", { apiKey }),
   chat: () => req<ChatState>("GET", "/api/chat"),
   chatPermission: (id: string, allow: boolean) => req<{ ok: true }>("POST", "/api/chat/permission", { id, allow }),
+  /** Puts an animation's folder back as it was before (or after) a change the assistant made (src/server/animation-versions.ts). */
+  restoreAnimationVersion: (id: string, to: "before" | "after") => req<{ ok: true }>("POST", `/api/animation-versions/${encodeURIComponent(id)}/restore`, { to }),
   chatQuestion: (id: string, answers: Record<string, string> | null) => req<{ ok: true }>("POST", "/api/chat/question", { id, answers }),
   remotion: () => req<RemotionStatus>("GET", "/api/remotion"),
   remotionInstall: (license: "free" | "company", key?: string) => req<RemotionStatus>("POST", "/api/remotion/install", { license, key }),

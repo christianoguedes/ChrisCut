@@ -68,6 +68,8 @@ async function fabricate(name: string): Promise<string> {
   await put(dir, `${folderName("visualLog")}/abcd/log.json`, 333);
   await put(dir, `${folderName("footageIndex")}/abcd.ccfi`, 444);
   await put(dir, `${folderName("autoEdit")}/p.chris/run.json`, 111);
+  // The animations as they were before the assistant changed them (Ctrl+Z).
+  await put(dir, "animation-versions/versions.json", 90);
   // Not cache: the conversations with the assistant.
   await put(dir, "chats/c1.json", 5000);
   await put(dir, "chat.json", 100);
@@ -112,6 +114,7 @@ describe("project cache: sizes by kind", () => {
       visualLog: 333,
       footageIndex: 444,
       autoEdit: 111,
+      animationVersions: 90,
       captions: 120,
       temp: 830,
       other: 222,
@@ -157,8 +160,8 @@ describe("project cache: cleaning", () => {
   it("“everything” leaves what cost money or long work, and the conversations", async () => {
     const dir = await fabricate("all");
     const r = await cleanCache(hostFor(dir), { all: true });
-    expect(r.cleaned.map((c) => c.id)).toEqual(["proxies", "animations", "speech", "voice", "cutout", "reframe", "waveforms", "beats", "captions", "temp"]);
-    expect(sizes(r.usage)).toEqual({ proxies: 0, animations: 0, transcripts: 900, speech: 0, voice: 0, voiceIsolator: 600, cutout: 0, reframe: 0, tts: 500, waveforms: 0, beats: 0, visualLog: 333, footageIndex: 444, autoEdit: 111, captions: 0, temp: 0, other: 222 });
+    expect(r.cleaned.map((c) => c.id)).toEqual(["proxies", "animations", "speech", "voice", "cutout", "reframe", "waveforms", "beats", "animationVersions", "captions", "temp"]);
+    expect(sizes(r.usage)).toEqual({ proxies: 0, animations: 0, transcripts: 900, speech: 0, voice: 0, voiceIsolator: 600, cutout: 0, reframe: 0, tts: 500, waveforms: 0, beats: 0, visualLog: 333, footageIndex: 444, autoEdit: 111, animationVersions: 0, captions: 0, temp: 0, other: 222 });
     const cache = path.join(dir, ".chris-cache");
     // The isolator's file stays in the voice folder; the local one beside it is gone.
     expect(await readdir(path.join(cache, "voice"))).toEqual([`${PAID_TAG}_0_4000.flac`]);
