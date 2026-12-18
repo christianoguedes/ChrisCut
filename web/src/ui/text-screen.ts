@@ -48,7 +48,7 @@ import { frameSize } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import type { JobSummary } from "../../../src/server/types.js";
 import { fmtNumber, t, tn, type MessageKey } from "../../../src/i18n/index.js";
-import { api, textAiFailure } from "../api.js";
+import { api, textAiFailure, withEnvelope } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
@@ -554,7 +554,8 @@ export class TextScreen {
         try {
           const b = await api.transcript(id);
           if (b) {
-            this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
+            this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis, envelope: this.scripts.get(id)?.envelope });
+            if (!this.scripts.get(id)!.envelope) void withEnvelope(this.scripts, id);
             // Changed again while this one was on its way (the AI pass stored its analysis right after the
             // transcript): this answer may be the older bundle, so it is fetched again.
             if ((this.gen.get(id) ?? 0) === gen) this.have.set(id, this.transcribed.get(id) ?? "");
@@ -1183,7 +1184,7 @@ export class TextScreen {
     cutAll.onclick = () => {
       const keys = pauses();
       this.closePops();
-      if (keys.length) this.edit((p, s) => deleteTokens(p, s, this.doc, keys));
+      if (keys.length) this.edit((p, s) => deleteTokens(p, s, this.doc, keys, this.scripts));
     };
     paint();
     const pop = h("div", { class: "script-pop te-pause-pop", role: "dialog" }, h("label", { class: "f" }, h("span", {}, t("texto.pausesOver")), scrub), cutAll);
@@ -1701,7 +1702,7 @@ export class TextScreen {
       this.selected.clear();
       if (sug) return this.sugPop(sug.cut, this.els.get(key));
       if (k.cut) this.edit((p, s) => restoreTokens(p, s, this.doc, [key], this.scripts));
-      else this.edit((p, s) => deleteTokens(p, s, this.doc, [key]));
+      else this.edit((p, s) => deleteTokens(p, s, this.doc, [key], this.scripts));
       return;
     }
     if (k.cut) {
@@ -1846,7 +1847,7 @@ export class TextScreen {
     if (!keys.length) return;
     // The playhead goes where the deleted words were: what comes after them now starts there.
     const at = this.token(keys.sort((a, b) => this.index.get(a)! - this.index.get(b)!)[0])?.start;
-    this.edit((p, s) => deleteTokens(p, s, this.doc, keys));
+    this.edit((p, s) => deleteTokens(p, s, this.doc, keys, this.scripts));
     if (at !== undefined) this.env.seek(at);
   }
 
@@ -1878,7 +1879,7 @@ export class TextScreen {
     // The words also go to the system clipboard, as text.
     const text = keys.map((k) => this.token(k)!).filter((k) => k.kind !== "pause").sort((a, b) => this.index.get(a.key)! - this.index.get(b.key)!).map((k) => k.text).join(" ");
     void navigator.clipboard?.writeText(text).catch(() => {});
-    if (cut) this.edit((q, s) => deleteTokens(q, s, this.doc, keys));
+    if (cut) this.edit((q, s) => deleteTokens(q, s, this.doc, keys, this.scripts));
     else this.paintSelection();
   }
 
@@ -2188,7 +2189,7 @@ export class TextScreen {
     const j = this.ctx?.journey;
     const zoom = (this.store.project?.clips.some((c) => c.autoZoom) ?? false) || (!!j?.review && j.jumpZoom);
     const before = this.store.project;
-    this.edit((p, s) => applyReview(p, s, this.doc, cuts, { jumpZoom: zoom }));
+    this.edit((p, s) => applyReview(p, s, this.doc, cuts, { jumpZoom: zoom }, this.scripts));
     if (j && this.store.project !== before) {
       j.added.cuts += cuts.length;
       if (this.store.project?.clips.some((c) => c.autoZoom !== undefined)) j.added.jumpZoom = true;
@@ -2214,7 +2215,7 @@ export class TextScreen {
     const remove = h("button", { type: "button", class: "btn sm primary", "data-act": "sug-cut" }, inlineIcon("trash", 14), h("span", {}, t("script.remove")));
     remove.onclick = () => {
       this.closePops();
-      this.edit((p, s) => deleteTokens(p, s, this.doc, keys));
+      this.edit((p, s) => deleteTokens(p, s, this.doc, keys, this.scripts));
     };
     const dismiss = h("button", { type: "button", class: "btn sm", "data-act": "sug-dismiss" }, h("span", {}, t("script.dismiss")));
     dismiss.onclick = () => {

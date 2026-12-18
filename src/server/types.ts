@@ -392,7 +392,7 @@ export interface BackgroundState {
 
 /** One kind of thing kept in the project's `.chris-cache` (server/cache-usage.ts). */
 export interface CacheKindUsage {
-  /** "proxies", "animations", "transcripts", "speech", "voice", "voiceIsolator", "cutout", "reframe", "tts", "waveforms", "captions", "temp", "other". */
+  /** "proxies", "animations", "transcripts", "speech", "voice", "voiceIsolator", "cutout", "reframe", "tts", "waveforms", "envelope", "captions", "temp", "other". */
   id: string;
   bytes: number;
   files: number;

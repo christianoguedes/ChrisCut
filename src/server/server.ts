@@ -127,6 +127,7 @@ import { Reframes, registerReframeRoutes } from "./reframe.js";
 import { reframeChatExtension, speakerCheckFor } from "./reframe-chat.js";
 import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
+import { Envelopes, registerEnvelopeRoutes, type EnvelopeHost } from "./envelope.js";
 import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
 import { visualLogDescriber, type VisionQuery } from "./visual-log-ai.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
@@ -221,6 +222,8 @@ export interface ServerOptions {
   reframeMouth?: MouthReaderFactory;
   /** Footage search: a fake embedder instead of SigLIP 2 (tests; the model's files must still be there). */
   footageEmbedder?: FootageHost["embedder"];
+  /** Cuts that respect the sound: an asset's loudness envelope, instead of measuring the file (tests; undefined: none). */
+  envelopeOf?: EnvelopeHost["envelopeOf"];
   /** Footage search: smaller batches, a partial index sooner, a shorter idle time (tests). */
   footageTuning?: FootageHost["tuning"];
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
@@ -435,6 +438,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   registerReframeRoutes(app, reframes, () => lp.dir);
   chatExtensions.push(reframeChatExtension(reframes, { project: () => lp.project, jobs }));
+  // Loudness envelopes: every cut of speech lands where it is quiet (envelope.ts, core/cut-refine.ts).
+  const envelopes = new Envelopes({ dir: () => lp.dir, project: () => lp.project, media: () => media, envelopeOf: opts.envelopeOf });
+  registerEnvelopeRoutes(app, envelopes, () => lp.project);
   // Automatic ducking: speech of the files that speak (speech.ts).
   const speechIndex = new SpeechIndex({
     dir: () => lp.dir,
@@ -1388,6 +1394,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (kinds.includes("footageIndex")) await footage?.forget();
       if (kinds.includes("autoEdit")) await autoEdit.reload();
       if (kinds.includes("animationVersions")) animVersions.forget();
+      if (kinds.includes("envelope")) envelopes.forget();
     },
   });
   app.get("/api/jobs/:id", (req, res) => {
@@ -1633,6 +1640,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       // A new transcript is better speech for the ducking. A `partial` event (cuts found so far while
       // the analysis runs) stores nothing: it is only forwarded to the clients.
       if (ev.type === "transcript" && !ev.partial) void speechIndex.sync().then(() => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }));
+      // Its loudness too, so the cuts made next find it ready.
+      if (ev.type === "transcript" && !ev.partial) void envelopes.of(ev.assetId).catch(() => undefined);
     },
   });
   registerTranscriptRoutes(app, transcripts);
@@ -1671,7 +1680,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const b = await transcripts.read(id).catch(() => null);
         if (b) scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
       }
-      return scripts;
+      return envelopes.fill(scripts);
     },
     transcript: (assetId) => transcripts.read(assetId).catch(() => null),
     settings,
@@ -1874,8 +1883,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const b = await transcripts.read(id).catch(() => null);
           if (b) scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
         }
-        return { sources: media, scripts };
+        return { sources: media, scripts: await envelopes.fill(scripts) };
       },
+      envelope: (assetId) => envelopes.of(assetId),
       transcript: async (assetId) => {
         if (!lp.project.assets.some((a) => a.id === assetId)) throw new TranscriptError(404, t("server.assetMissing", { assetId: assetId }));
         return { bundle: await transcripts.read(assetId), job: transcripts.job(assetId) };

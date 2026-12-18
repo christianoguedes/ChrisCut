@@ -23,7 +23,7 @@ Every request about the text is one of two things. Decide which before you touch
 | Examples | a misheard word, the spelling of a name, punctuation, casing, "it's Ana, not Anna" | remove filler words, repetitions, a false start, a sentence; "summarize to 30 s"; "keep only the part about X" |
 | What changes | only what the captions say | the video itself: clips are cut at word boundaries and everything after moves left (ripple, on every track) |
 | Timing | nothing moves | the edit gets shorter; captions linked to the clips follow |
-| Tool | `correct_script_words` | `cut_script_ranges` (undo a cut: `restore_script_ranges`) |
+| Tool | `correct_script_words` | `cut_script_ranges` (undo a cut: `restore_script_ranges`); a clip with no transcript: `cut_time_ranges` |
 
 - A wrong word in the captions is **never** fixed by cutting it: the person still says it, the audio stays. Fix its text.
 - A filler or a repetition is **never** fixed by blanking its caption text: the person still hears it. Cut it — unless they explicitly asked only to tidy the captions ("leave the audio, just clean the subtitles"), then `correct_script_words` with `""` drops the word from the caption only.
@@ -35,11 +35,12 @@ The person decides what leaves the video. When **you** choose what to cut (fille
 
 ## Workflow
 
-1. `get_script` — the words of the edit in timeline order, numbered: `index@time word`, `[pause N s]` for silences of 1 s or more, `~~word~~` for words the edit does not play (cut, restorable), `{caption: "x"}` where the caption shows a different text. It also gives the duration of the edit and a `revision`. Long video: `from`/`to` read a range.
+1. `get_script` — the words of the edit in timeline order, numbered: `index@time word`, `[pause N s]` for silences of 1 s or more, `~~word~~` for words the edit does not play (cut, restorable), `{caption: "x"}` where the caption shows a different text, and `word=` (an `=` right after the word) where the word runs straight into the next one: a cut between those two is audible. It also gives the duration of the edit and a `revision`. Long video: `from`/`to` read a range.
 2. Decide (a) or (b), pick the indices.
 3. One call for the whole change: `cut_script_ranges { ranges: [{from, to}, …], revision }` or `correct_script_words { corrections: [{index, text}, …], revision }`. All ranges refer to the same reading; pass the `revision` you read so an edit the person made in the meantime is refused instead of cutting the wrong words.
-4. Indices change after every cut or restore: call `get_script` again before the next change.
-5. Report: what changed, how many seconds came out, the new duration; the person can press Ctrl+Z.
+4. Read the answer of a cut: `seams` counts how the cuts sound (`clean`, `soft`, `hard`) and `rough` lists each hard seam (the kept word next to it and, when there is one, `suggest`: a slightly wider range of the same reading whose two ends are clean). A rough seam was already cut at the best point available and faded. Widen to `suggest` only when the meaning allows, at most once: `get_script` again, then cut the extra words.
+5. Indices change after every cut or restore: call `get_script` again before the next change.
+6. Report: what changed, how many seconds came out, the new duration; the person can press Ctrl+Z.
 
 If `get_script` says nothing is transcribed, or lists files "without a transcript", offer to transcribe them (`transcribe_video`, then wait: `read_transcript` tells when it is ready). `read_transcript` / `apply_transcript_cuts` are for a file that is not on the timeline yet (they insert it already cut); for what is already on the timeline use the script tools.
 
@@ -47,7 +48,9 @@ A narration made with `generate_narration` (text to speech) needs no transcripti
 
 ## Cutting well
 
-- Ranges are whole words (and pauses): the editor cuts between words, keeping a little air after the previous word. You cannot cut mid-word, and you should not cut mid-sentence either unless the person asked for that exact phrase.
+- Ranges are whole words (and pauses): the editor cuts between words, at the quietest point near the boundary (it listens to the file, not only the word times), and fades every cut by itself. You cannot cut mid-word, and you should not cut mid-sentence either unless the person asked for that exact phrase.
+- Prefer sentence ends and joins without `=`: a range that starts right after a `word=` or ends right before the word that follows one cuts through sound.
+- Speech is cut only with `cut_script_ranges`. Never cut speech by writing `clips[].in`/`out` with `patch_project` (its answer then lists `roughCuts`), and never add tiny fades to hide a cut: every cut is faded already. For a clip whose file has no transcript (music, ambience), `cut_time_ranges { clip, ranges: [{from, to}] }` cuts by timeline seconds and places each end at a quiet frame.
 - **Filler words and repetitions**: cut "um", "uh", "like" used as filler, doubled words ("the the"), false starts ("we go— we went"): keep the last good take, which is usually the complete one. Keep fillers that carry meaning ("well," opening an answer may be fine) and anything the person asked to keep. Long pauses can be cut too: by default only pauses longer than **10 s** (the editor's pause cut, `PAUSE_CUT_DEFAULT`), unless the person gives another length ("cut pauses over 1 s"); leave short breaths alone, they make speech natural.
 - Cutting is live and undoable (Ctrl+Z). Show the plan first when you chose what goes (see "Ask before you cut"); when the request is unclear about what matters ("summarize" a 20-minute talk with several topics), ask which part, or propose an outline in one message.
 - Pieces of other tracks lying inside a cut stretch move with the ripple; music crossing the cut is not cut. If the person keeps a b-roll exactly where it is, mention that the ripple moved it.

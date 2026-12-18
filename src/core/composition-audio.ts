@@ -458,6 +458,6 @@ export const compositionTimeAt = (c: ResolvedClip, t: number): number => c.srcIn
  * Volume of one of a clip's sounds at timeline time t: the clip's volume
  * (keyframes), its fades and dissolves, and the sound's own volume and fades.
  */
-export function clipSoundGainAt(c: ResolvedClip, s: CompositionSound, t: number): number {
-  return volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t) * soundGainAt(s, compositionTimeAt(c, t));
+export function clipSoundGainAt(c: ResolvedClip, s: CompositionSound, t: number, seam?: number): number {
+  return volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t, seam) * soundGainAt(s, compositionTimeAt(c, t));
 }

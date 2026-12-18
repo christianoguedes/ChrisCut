@@ -190,7 +190,7 @@ const round = (x: number) => Math.round(x * 1e6) / 1e6;
 export function stretchProject(p: Project, sources: Map<string, SourceInfo>, scripts: ScriptSources, doc: ScriptDoc, from: number, to: number, name?: string): Project {
   const inside = new Set(doc.tokens.slice(from, to + 1).map((k) => k.key));
   const outside = doc.tokens.filter((k) => !k.cut && !inside.has(k.key)).map((k) => k.key);
-  let q: Project = outside.length ? deleteTokens(p, sources, doc, outside) : structuredClone(p);
+  let q: Project = outside.length ? deleteTokens(p, sources, doc, outside, scripts) : structuredClone(p);
   const left = buildScript(q, sources, scripts).tokens.filter((k) => !k.cut);
   const ids = new Set(left.map((k) => k.clipId));
   const speech = q.clips.filter((c) => ids.has(c.id));

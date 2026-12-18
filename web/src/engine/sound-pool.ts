@@ -16,7 +16,7 @@
  * whatever clock the caller uses.
  */
 import { clipSoundGainAt, clipSounds, compositionTimeAt, soundSourceTime, type CompositionSound } from "../../../src/core/composition-audio.js";
-import { audioGainAt, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
+import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import type { VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
@@ -69,7 +69,7 @@ export class SoundPool {
           end: c.end,
           gainAt: (x) => {
             const d = duck?.get(c.clip.id);
-            return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
+            return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x, PREVIEW_SEAM_FADE) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
           },
           sourceTimeAt: (x) => Math.max(0, sourceTimeAt(c, x) - v.start),
         });
@@ -87,7 +87,7 @@ export class SoundPool {
           sound: c.speed !== 1 ? { ...s, rate: s.rate * c.speed } : s,
           start: cs.start,
           end: cs.end,
-          gainAt: (x) => clipSoundGainAt(c, s, x),
+          gainAt: (x) => clipSoundGainAt(c, s, x, PREVIEW_SEAM_FADE),
           sourceTimeAt: (x) => soundSourceTime(s, compositionTimeAt(c, x)),
         });
       }

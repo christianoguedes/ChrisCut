@@ -74,6 +74,15 @@ export interface ResolvedClip {
   /** The clip's own audio fades (`audio.fadeIn/fadeOut`), multiplied with the ramps above. */
   soundIn?: Ramp;
   soundOut?: Ramp;
+  /**
+   * Seam fades: a few milliseconds of fade at each end of an audible clip, so a
+   * cut never clicks (`SEAM_FADE`). Absent at a continuous join (a split with
+   * nothing removed) and on a side a transition already fades. Engine
+   * behaviour, never stored in the project. The render applies them with
+   * `afade` (sample accurate), never in the `volume` expression.
+   */
+  seamIn?: Ramp;
+  seamOut?: Ramp;
   /** Cross dissolve that brings this clip in. */
   dissolve?: Dissolve;
   /** Track/clip-level visibility and audibility. */
@@ -152,6 +161,7 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
     });
   }
   const dissolves = applyTransitions(clips, project.format.fps, warnings);
+  applySeams(clips);
   clips.sort((a, b) => a.layer - b.layer || a.start - b.start);
 
   const lastClip = clips.reduce((m, c) => Math.max(m, c.end), 0);
@@ -240,6 +250,68 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
   return dissolves;
 }
 
+/**
+ * Seconds of fade at every cut of an audible clip (timeline time): short enough
+ * not to be heard as a fade, long enough to remove the click of a hard join.
+ */
+export const SEAM_FADE = 0.012;
+/**
+ * The preview sets an element's volume once per animation frame (~16 ms), so a
+ * 12 ms ramp would be one step there. It uses this wider ramp instead: an
+ * approximation of the export, which applies `SEAM_FADE` sample by sample.
+ */
+export const PREVIEW_SEAM_FADE = 0.04;
+
+/**
+ * True when clip `b` plays straight on from clip `a` (a split with nothing
+ * removed): same track, file and speed, touching on the timeline and in the
+ * source, both audible. No seam fade goes between them.
+ */
+export function continuousJoin(a: ResolvedClip, b: ResolvedClip): boolean {
+  return (
+    a.audible &&
+    b.audible &&
+    a.clip.track === b.clip.track &&
+    a.clip.asset === b.clip.asset &&
+    Math.abs(a.speed - b.speed) < 1e-9 &&
+    Math.abs(a.end - b.start) < 1e-4 &&
+    Math.abs(a.srcIn + a.duration * a.speed - b.srcIn) < 1e-3
+  );
+}
+
+/** Seam ramps of `seconds` (half the clip at most) at the clip's ends. */
+function seamRamps(c: Pick<ResolvedClip, "start" | "end" | "duration">, seconds: number): { seamIn: Ramp; seamOut: Ramp } {
+  const d = Math.min(seconds, c.duration / 2);
+  return { seamIn: { start: c.start, duration: d }, seamOut: { start: c.end - d, duration: d } };
+}
+
+/** Sets `seamIn`/`seamOut` on every audible clip (after transitions changed the spans). */
+function applySeams(clips: ResolvedClip[]): void {
+  const byTrack = new Map<number, ResolvedClip[]>();
+  for (const c of clips) {
+    if (!c.audible) continue;
+    if (!byTrack.has(c.layer)) byTrack.set(c.layer, []);
+    byTrack.get(c.layer)!.push(c);
+  }
+  for (const list of byTrack.values()) {
+    list.sort((a, b) => a.start - b.start);
+    const joinedIn = new Set<ResolvedClip>();
+    const joinedOut = new Set<ResolvedClip>();
+    for (let i = 0; i + 1 < list.length; i++) {
+      if (continuousJoin(list[i], list[i + 1])) {
+        joinedOut.add(list[i]);
+        joinedIn.add(list[i + 1]);
+      }
+    }
+    for (const c of list) {
+      if (c.duration <= 0) continue;
+      const r = seamRamps(c, SEAM_FADE);
+      if (!c.audioIn && !joinedIn.has(c)) c.seamIn = r.seamIn;
+      if (!c.audioOut && !joinedOut.has(c)) c.seamOut = r.seamOut;
+    }
+  }
+}
+
 const rampIn = (r: Ramp | undefined, tt: number) => (r ? Math.min(1, Math.max(0, (tt - r.start) / r.duration)) : 1);
 const rampOut = (r: Ramp | undefined, tt: number) => (r ? Math.min(1, Math.max(0, (r.start + r.duration - tt) / r.duration)) : 1);
 
@@ -249,9 +321,24 @@ export function opacityAt(c: ResolvedClip, tt: number): number {
   return base * rampIn(c.fadeIn, tt) * rampOut(c.fadeOut, tt);
 }
 
-/** Volume multiplier from fades/dissolves at timeline time t (0..1). */
-export function audioGainAt(c: ResolvedClip, tt: number): number {
-  return rampIn(c.audioIn, tt) * rampOut(c.audioOut, tt) * rampIn(c.soundIn, tt) * rampOut(c.soundOut, tt);
+/**
+ * Seam fade gain at timeline time t (0..1). `seconds` replaces the ramps'
+ * length (the preview's wider `PREVIEW_SEAM_FADE`); the sides without a seam
+ * stay without one.
+ */
+export function seamGainAt(c: ResolvedClip, tt: number, seconds?: number): number {
+  if (!c.seamIn && !c.seamOut) return 1;
+  const r = seconds === undefined ? c : seamRamps(c, seconds);
+  return (c.seamIn ? rampIn(r.seamIn, tt) : 1) * (c.seamOut ? rampOut(r.seamOut, tt) : 1);
+}
+
+/**
+ * Volume multiplier from fades, dissolves and seam fades at timeline time t
+ * (0..1). `seam`: the seam fade's length for this player (the preview passes
+ * `PREVIEW_SEAM_FADE`); default the clip's own `SEAM_FADE` ramps.
+ */
+export function audioGainAt(c: ResolvedClip, tt: number, seam?: number): number {
+  return rampIn(c.audioIn, tt) * rampOut(c.audioOut, tt) * rampIn(c.soundIn, tt) * rampOut(c.soundOut, tt) * seamGainAt(c, tt, seam);
 }
 
 /** True when the clip's opacity changes over time. */

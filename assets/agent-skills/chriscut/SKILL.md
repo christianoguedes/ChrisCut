@@ -30,7 +30,7 @@ A skill that is "already in the message" comes inside a `<skill name="…">` blo
 | Know what is said | the transcript (`get_script` for the edit, `read_transcript` for a file) | missing: `transcribe_video`, or `ensure_transcripts` in an auto edit. The engine of Settings; ElevenLabs spends credits |
 | Know what is seen | the visual log (`read_visual_log`) | missing: `make_visual_log` + `save_visual_log`. Without it you are editing blind: `screenshot` shows one instant only |
 | Find a shot | `search_footage` (a description of the picture), `find_similar` | better than guessing times or asking the person to scrub |
-| Shorten a spoken video | cut by the script (`cut_script_ranges`): whole sentences | never trim a talking clip by seconds: you cut mid-word |
+| Shorten a spoken video | cut by the script (`cut_script_ranges`): whole sentences | never trim a talking clip by seconds: you cut mid-word. Each cut lands where the sound is quiet and is faded by itself; a clip with no transcript is cut by time with `cut_time_ranges` |
 | Remove fillers, pauses, repeated takes | the script tools; the cut levels of `chriscut-subtitles` | show the plan first, except inside an auto edit |
 | Fix what a caption says | `correct_script_words` | it never cuts the video |
 | Hide a jump cut | b-roll over it; else a punch-in (`transform.scale` 1 → 1.15 on one side of the cut); else a short dissolve | b-roll first: it also shows what is being said |

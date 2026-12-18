@@ -232,7 +232,7 @@ const appliedPassages = new WeakMap<JourneyState, Map<string, number>>();
 /** Applies the draft as ONE edit (nothing when it equals the timeline) and ends it; false when the edit failed. */
 export function applyDraft(ctx: TextCtx, rows: SourceRow[]): boolean {
   const p = ctx.store.project;
-  const nextP = applySources(p, ctx.store.media ?? {}, rows);
+  const nextP = applySources(p, ctx.store.media ?? {}, rows, ctx.scripts());
   if (nextP !== p && !ctx.store.apply(nextP)) return false;
   const used = new Map<string, number>();
   for (const r of rows) if (r.checked && r.picks?.length) used.set(r.assetId, r.picks.length);

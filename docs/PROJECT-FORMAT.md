@@ -175,7 +175,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 |---|---|---|
 | `volume` | `1` | volume of the whole clip (0 to 4; `1` = 100%). With `volume` keyframes, the keyframes apply |
 | `muted` | `false` | no sound |
-| `fadeIn`, `fadeOut` | — | seconds of sound fade at the start and at the end (0 to 60). Independent of the dissolve: the two multiply, each with its own duration. Together they never exceed the clip's duration |
+| `fadeIn`, `fadeOut` | — | seconds of sound fade at the start and at the end (0 to 60). Independent of the dissolve: the two multiply, each with its own duration. Together they never exceed the clip's duration. Every cut already gets a 12 ms fade by itself (the seam fade of the engine, not stored: none between two halves of a split), so these are for fades meant to be heard, never to hide a click |
 | `voice` | — | "Improve voice": `{ "engine": "local" }` or `{ "engine": "elevenlabs" }`, plus `"strength"`: `"light"`, `"medium"` (default) or `"strong"` for the local engine. Absent: the clip's original sound. See below |
 | `duck` | — | automatic ducking (background music): `{}` for the defaults, or any of `"amount"` (dB lower, 1–40, default 12), `"lead"` (s before the speech, default 0.3), `"release"` (s to come back up, default 0.8), `"gap"` (pauses shorter than this keep it down, default 1). `"locked": true` after "Lock as keyframes". Absent: off. See below |
 

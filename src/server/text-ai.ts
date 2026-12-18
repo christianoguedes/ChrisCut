@@ -382,7 +382,7 @@ function scriptSeconds(doc: ScriptDoc): number {
   return spanSeconds(doc, 0, doc.tokens.length - 1);
 }
 
-const SCRIPT_INTRO = `You receive the SCRIPT of an edited video: every word the edit plays, in timeline order, numbered (index@start text, timeline seconds). [pause N s] marks a silence; ~~text~~ is a word already cut from the video (not played); {caption: "x"} is what the caption shows when it differs. The video can be in any language: work in its language.`;
+const SCRIPT_INTRO = `You receive the SCRIPT of an edited video: every word the edit plays, in timeline order, numbered (index@start text, timeline seconds). [pause N s] marks a silence; ~~text~~ is a word already cut from the video (not played); {caption: "x"} is what the caption shows when it differs; word= (an = right after a word) means it runs straight into the next word, so a cut between the two is audible. The video can be in any language: work in its language.`;
 
 // ---------- summary
 
@@ -393,6 +393,7 @@ The person wants a shorter version of the video that lasts about a target length
 Rules:
 - Each cut is a range of script indices (from and to inclusive) to remove from the video.
 - Remove whole sentences or whole clauses: what stays must sound natural when joined.
+- Prefer range limits that are not marked =: a cut that starts right after a word= or ends right before the word that follows one is audible.
 - Keep the opening hook and the conclusion. Remove first repetitions, digressions, asides, weak or secondary passages and examples that repeat a point.
 - Ignore the ~~cut~~ words (already out of the video). A pause inside or next to a removed stretch can go with it.
 - Aim for a remaining length within about 10% of the target: the remaining length is the edit's length minus the stretches you remove.
@@ -516,6 +517,7 @@ Find the best HIGHLIGHTS of this video: stretches that work alone as a short vid
 Rules:
 - Each highlight lasts ${HIGHLIGHT_MIN} to ${HIGHLIGHT_MAX} seconds of the edit (timeline seconds of its first and last word).
 - It starts with a hook (a strong first sentence), is understandable without the rest of the video and ends on a complete thought.
+- Prefer limits that are not marked =: a highlight that starts right after a word= or ends on one is cut mid-sound.
 - from and to: the script indices of its first and last word (inclusive), both played words.
 - title: a short title for the short video, at most 60 characters, in the interface language (given in the request).
 - quote: the first sentence of the stretch, as the script says it.

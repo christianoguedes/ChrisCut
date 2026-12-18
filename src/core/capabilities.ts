@@ -257,11 +257,11 @@ export const CAPABILITIES: Capability[] = [
     title: "Edit by text (the script)",
     what: "The words spoken in the edit, in timeline order: cut the video by cutting words (fillers, repetitions, a sentence, down to a target length), bring them back, fix what the captions say, hide the jump cuts with a slight zoom.",
     how: {
-      tools: ["get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words"],
+      tools: ["get_script", "cut_script_ranges", "restore_script_ranges", "correct_script_words", "cut_time_ranges"],
       fields: ["assets[].transcriptEdits", "clips[].transcript", "clips[].autoZoom"],
       manual: ["assets", "clips"],
       skill: "chriscut-subtitles",
-      note: "needs the files on the timeline to be transcribed (or narrated); ask before cutting",
+      note: "needs the files on the timeline to be transcribed (or narrated); ask before cutting; every cut lands where the sound is quietest near it and is faded by itself (cut_time_ranges: a clip with no transcript, by time)",
     },
     ways: instant,
   },
