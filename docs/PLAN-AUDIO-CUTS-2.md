@@ -111,6 +111,15 @@ on the test file.
 - `AudioEnvelope` gets `voice?: true` (set when the cleaner ran) and `version: 2`.
   Bump `ENVELOPE_VERSION` to 2 so cached envelopes are made again.
 - When `deep-filter` is missing or fails: measure the mix as today, `voice` absent.
+  This is the normal case for someone running from source: the installers ship the
+  binary, a checkout gets it only with `npm run deepfilter` (into `vendor/deep-filter/`).
+  **Do not add the download to `npm install` / `prepare`** (the owner's decision). Say
+  it in the README's development section, next to the ffmpeg and whisper commands, and
+  log one line on the server the first time the mix envelope is used for want of it.
+- **This never turns on "Improve voice".** The cleaned sound is a temp file that is
+  measured and deleted: no clip's `audio.voice` changes, nothing is written to
+  `.chris-cache/voice`, and what the preview and the export play is the original sound.
+  Cover it in the test (the project is byte for byte the same after the envelope job).
   Never fail the cut because of it.
 - Cost, measured: 11.5 s for an 84 s file on 4 cores (about 7x real time). So:
   - `src/server/envelope.ts` makes it as a **job** (`JobQueue.add`, type `"envelope"`,
@@ -268,7 +277,7 @@ judgment came from the mix envelope and the tiny window, so it was unreliable.
   `assets/agent-skills/chriscut-auto-edit/SKILL.md` (the lines round 1 added about `=`,
   `seams`, `rough`, `suggest`): add the two marks and the rule above.
 
-### W6. The Summary snaps its ranges to pauses (needs the owner's yes)
+### W6. The Summary snaps its ranges to pauses (approved by the owner)
 
 Round 1 decided "tools never widen a range by themselves". For the **Summary and
 Highlights jobs only** this plan proposes the opposite, because there the result is a
@@ -283,9 +292,26 @@ Highlights jobs only** this plan proposes the opposite, because there the result
 - `cut_script_ranges` (the assistant acting directly) keeps the round-1 rule: it
   reports `suggest`, it does not move the range.
 
-If the owner says no, skip W6; W5 still improves where the model chooses.
+The owner approved this (two words at most, Summary and Highlights only). It replaces
+round 1's decision 5 ("tools report, they do not change what was asked") for these two
+jobs and nowhere else: say so in `docs/PLAN-AUDIO-CUTS.md` section 8 when it is built.
 
-## 3. Things to tell the owner
+Tests (`test/text-ai.test.ts`, scripted envelope through `envelopeOf`, fake agent): a
+limit one word from a pause moves to it and `asked` keeps the model's range; a limit
+three words from any pause stays; of two pauses at the same distance the one that
+removes less is taken; with no envelope the ranges are exactly the model's.
+
+## 3. Scope: which cuts this touches
+
+- Every cut made **by words** uses the voice envelope, whoever makes it: the Summary,
+  the cut levels, the assistant's `cut_script_ranges` / `apply_transcript_cuts`, and a
+  person deleting words by hand in the Text screen (all through `deleteTokens`,
+  `restoreTokens`, `insertTranscribed`, `keepOnly`), plus `cut_time_ranges`.
+- Cuts made **on the timeline by hand** (split, trimming a clip's edge) are not moved:
+  they stay exactly where the person put them and get only the seam fade of round 1.
+  Do not add snapping there.
+
+## 4. Things to tell the owner
 
 - **Which engine made the transcript in the failed test?** This plan was measured with
   the local engine. ElevenLabs gives better word times, so C2 weighs less there; C1, C3
@@ -300,7 +326,7 @@ If the owner says no, skip W6; W5 still improves where the model chooses.
 - The voice envelope costs about one seventh of the file's length in processing time,
   once per file, in the background.
 
-## 4. Checklist
+## 5. Checklist
 
 - [ ] W0 `scripts/cut-bench.mts`, baseline numbers reproduced
 - [ ] W1 voice envelope (`voice: true`, version 2, job, fallback, long files in pieces)
@@ -308,6 +334,6 @@ If the owner says no, skip W6; W5 still improves where the model chooses.
 - [ ] W4 `placeEdge` in `refineRange`; bench: mid-syllable cuts at most a third of the baseline
 - [ ] W3 `tightenWords`, `loose` words, cached transcripts tightened lazily
 - [ ] W5 pause marks in `get_script`, prompts, `suggest`, two skills
-- [ ] W6 Summary / Highlights snapping (only with the owner's yes)
+- [ ] W6 Summary / Highlights snapping (two words at most; approved)
 - [ ] `docs/PLAN-AUDIO-CUTS.md` section 11 and `CLAUDE.md` ("Cuts and the sound" bullet) updated
 - [ ] bench run again on at least three different files (one with music, one plain talking head, one long), numbers written into this file
