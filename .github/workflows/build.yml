@@ -20,14 +20,15 @@ concurrency:
 
 jobs:
   test:
-    name: Tests (Linux ${{ matrix.shard }}/2)
+    name: Tests (Linux ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        # The test files are split in two machines that run at the same time.
-        shard: [1, 2]
+        # The test files are split over four machines that run at the same time, by how long each
+        # file takes (test/durations.json, scripts/test-ci.mjs), so they finish together.
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -85,7 +86,17 @@ jobs:
           npm run check:doc-version -- ${base:+--base "$base"}
       - name: Tests (real renders, preview in Chrome and the Electron app)
         timeout-minutes: 20
-        run: xvfb-run -a npm test -- --shard=${{ matrix.shard }}/2
+        # A file that failed runs once more alone, and the job summary names what was unstable (scripts/test-ci.mjs).
+        run: xvfb-run -a node scripts/test-ci.mjs --shard ${{ matrix.shard }}/4
         env:
-          # 4 vCPUs: one Chrome per test file in parallel plus ffmpeg renders; 3 at a time leaves room.
-          TEST_WORKERS: 3
+          # 4 vCPUs: each test file has its own Chrome and ffmpeg renders; two at a time do not starve each other
+          # (three did, and tests missed their waits).
+          TEST_WORKERS: 2
+      - name: Keep the test report (what failed or was unstable, and each file's time)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: test/.tmp/ci-report-*.json
+          if-no-files-found: ignore
+          retention-days: 30
