@@ -93,11 +93,11 @@ export async function inspTab(page: Page, tab: "image" | "effects" | "audio"): P
 }
 
 /** An envelope from spans of sound (source seconds): `spans` at `loud` dB, the rest at `quiet` dB. */
-export function fakeEnvelope(duration: number, spans: [number, number][], loud = -20, quiet = -60): AudioEnvelope {
+export function fakeEnvelope(duration: number, spans: [number, number][], loud = -20, quiet = -60, o: { voice?: boolean } = {}): AudioEnvelope {
   const n = Math.round(duration / ENVELOPE_HOP);
   const levels = new Float64Array(n).fill(quiet);
   for (const [a, b] of spans) for (let i = Math.max(0, Math.floor(a / ENVELOPE_HOP)); i < Math.min(n, Math.ceil(b / ENVELOPE_HOP)); i++) levels[i] = loud;
   const e = makeEnvelope(levels);
   // The floor and speech levels as the spans say (the percentiles of a short fake can miss one of them).
-  return { ...e, floor: quiet, speech: loud };
+  return { ...e, floor: quiet, speech: loud, ...(o.voice ? { voice: true as const } : {}) };
 }

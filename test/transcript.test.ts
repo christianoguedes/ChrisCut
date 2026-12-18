@@ -7,9 +7,10 @@ import { describe, expect, it } from "vitest";
 import { t } from "../src/i18n/index.js";
 import { captionGroups } from "../src/core/captions.js";
 import { deleteClip, moveClip, moveSubtitle, splitClip, syncLinked, trimEnd, unlinkCaptions } from "../src/core/edit.js";
-import { cleanText, insertTranscribed, keptRanges, pauseCuts, trimWordsToSpeech, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
+import { cleanText, insertTranscribed, keptRanges, pauseCuts, tightenWords, trimWordsToSpeech, type CutSuggestion, type Transcript, type TranscriptAnalysis, type TranscriptWord } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { fakeEnvelope } from "./helpers.js";
+import { AIR_IN, AIR_OUT } from "../src/core/cut-refine.js";
 
 /** Words as [text, start, end] (or [text, start, end, "event"]). */
 function tr(words: [string, number, number, ("word" | "event")?][], duration = 10): Transcript {
@@ -227,18 +228,21 @@ describe("insertTranscribed", () => {
     const p = insertTranscribed(base(), { assetId: "v", transcript: T, analysis: a, cuts, options: { pauseMin: 0.7, pad: 0.1, envelope: env }, at: 2, captions: true });
     const clips = p.clips;
     expect(clips).toHaveLength(3);
-    // The first clip starts in the quiet before "olá" (as wanted), and ends after the real tail of "pessoal".
-    expect(clips[0]!.in).toBeCloseTo(0.9, 6);
+    // The first clip starts in the quiet before "olá", AIR_IN before it, and ends after the real tail of "pessoal".
+    expect(clips[0]!.in).toBeCloseTo(1 - AIR_IN, 6);
     expect(clips[0]!.out!).toBeGreaterThanOrEqual(2.15 + 0.03 - 1e-6);
-    expect(clips[0]!.out!).toBeLessThanOrEqual(2.25);
+    // AIR_OUT of the silence after it, to the nearest whole frame.
+    expect(clips[0]!.out!).toBeCloseTo(2.15 + AIR_OUT, 1);
+    expect(Math.abs(clips[0]!.out! - (2.15 + AIR_OUT))).toBeLessThanOrEqual(1 / 60 + 1e-6);
     // The second starts before the real attack of "é".
     expect(clips[1]!.in).toBeLessThanOrEqual(3.33 - 0.03 + 1e-6);
     expect(clips[1]!.in).toBeGreaterThan(3.1);
     for (let i = 0; i < clips.length; i++) {
+      // Whole frames, to the microsecond the times are stored with (× 30).
       const len = clips[i]!.out! - clips[i]!.in;
-      expect(len * 30).toBeCloseTo(Math.round(len * 30), 6);
-      expect(clips[i]!.start * 30).toBeCloseTo(Math.round(clips[i]!.start * 30), 6);
-      if (i + 1 < clips.length) expect(clips[i]!.start + len).toBeCloseTo(clips[i + 1]!.start, 6);
+      expect(len * 30).toBeCloseTo(Math.round(len * 30), 4);
+      expect(clips[i]!.start * 30).toBeCloseTo(Math.round(clips[i]!.start * 30), 4);
+      if (i + 1 < clips.length) expect(clips[i]!.start + len).toBeCloseTo(clips[i + 1]!.start, 5);
     }
     // Every caption word lies inside the clip that plays it.
     for (const it of p.subtitles.items) {
@@ -424,5 +428,53 @@ describe("words trimmed to the detected speech (local transcripts)", () => {
     expect(tiny.end - tiny.start).toBeGreaterThanOrEqual(0.08 - 1e-9);
     expect(tiny.start).toBeGreaterThanOrEqual(0);
     expect(tiny.end).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("words tightened to the voice's islands (round 2, W3)", () => {
+  const w = (id: number, text: string, start: number, end: number, type: TranscriptWord["type"] = "word"): TranscriptWord => ({ id, text, start, end, type });
+
+  it("a word starts and ends with the voice under it; the pauses show; ids stay", () => {
+    // "Gente," reported 26.14–26.49, the voice starts at 26.44 (the clip that showed C2).
+    const words = [w(0, "fim", 25.5, 26.14), w(1, "Gente,", 26.14, 26.49), w(2, "olha", 26.49, 26.9)];
+    const out = tightenWords(words, [[25.5, 25.9], [26.44, 26.85]]);
+    expect(out.map((x) => [x.id, x.text])).toEqual(words.map((x) => [x.id, x.text]));
+    expect([out[0].start, out[0].end]).toEqual([25.5, 26.02]);
+    // Where the voice starts (made TRIM_MIN_WORD long: only 50 ms of it are inside the word's time).
+    expect(out[1].start).toBeCloseTo(26.41, 6);
+    expect(out[1].end).toBe(26.49);
+    expect(out[2].end).toBe(26.9);
+    const tt = (list: TranscriptWord[]): Transcript => ({ assetId: "a", language: "pt", duration: 27, words: list, model: "m", createdAt: "" });
+    // The silence between "fim" and "Gente," is a pause now.
+    expect(pauseCuts(tt(out), 0.3).length).toBe(pauseCuts(tt(words), 0.3).length + 1);
+  });
+
+  it("a word with no voice under it keeps its time and is marked loose; events stay as they are", () => {
+    // "pra" sits in a sound effect, the voice is silent there.
+    const words = [w(0, "vou", 24, 24.32), w(1, "pra", 24.32, 24.81), w(2, "(efeito)", 24.81, 25, "event"), w(3, "casa", 25, 25.4)];
+    const out = tightenWords(words, [[24, 24.3], [25.02, 25.4]]);
+    expect(out[1]).toEqual({ ...words[1], loose: true });
+    expect(out[2]).toBe(words[2]);
+    // Tightened again (a newer envelope), the mark is worked out afresh.
+    expect(tightenWords(out, [[24, 24.9]])[1].loose).toBeUndefined();
+  });
+
+  it("an island across one edge only is the neighbour's sound unless it covers half the word", () => {
+    // "Meu" 46.78–47.48: the voice of "aqui" runs 40 ms into it, then silence.
+    const words = [w(0, "aqui", 46.63, 46.78), w(1, "Meu", 46.78, 47.48)];
+    const out = tightenWords(words, [[46.575, 46.82]]);
+    expect(out[1].loose).toBe(true);
+    expect([out[1].start, out[1].end]).toEqual([46.78, 47.48]);
+    // Half the word: it counts.
+    // Half the word: it counts (the start goes back at most TRIM_LEAD).
+    expect(tightenWords([w(0, "x", 1, 1.4)], [[0.8, 1.25]])[0]).toMatchObject({ start: 0.95, end: 1.37 });
+  });
+
+  it("never before the word before it ends, never shorter than a blip, nothing when there are no islands", () => {
+    const words = [w(0, "a", 1, 1.5), w(1, "b", 1.5, 2)];
+    const out = tightenWords(words, [[1, 1.52], [1.53, 1.56]]);
+    expect(out[1].start).toBeGreaterThanOrEqual(out[0].end);
+    expect(out[1].end - out[1].start).toBeGreaterThanOrEqual(0.08 - 1e-9);
+    expect(tightenWords(words, [])).toBe(words);
   });
 });

@@ -26,7 +26,7 @@ import { UserSettings } from "../src/server/settings.js";
 import { MAX_WORDS, registerTextAiRoutes, TRANSLATE_CHUNK } from "../src/server/text-ai.js";
 import type { ServerEvent } from "../src/server/types.js";
 import { t } from "../src/i18n/index.js";
-import { freshDir } from "./helpers.js";
+import { fakeEnvelope, freshDir } from "./helpers.js";
 
 // ------------------------------------------------------------------ fixture
 
@@ -526,6 +526,68 @@ describe("summary target discounted by the other cuts (W4)", () => {
     await api("POST", "/api/text-ai/summary", { targetSeconds: 30 });
     expect(aimOf(calls[0].prompt)).toBe(30);
     expect(calls[0].prompt).not.toContain("The person wants about");
+  });
+});
+
+describe("the Summary and Highlights snap their limits to pauses of the voice (round 2, W6)", () => {
+  // The voice runs on from word to word (one breath) except after words 12, 14 and 18: 100 ms of silence.
+  const tr = transcript("fala");
+  const spans: [number, number][] = [];
+  let open = tr.words[0]!.start;
+  for (const w of tr.words) {
+    if ([12, 14, 18].includes(w.id) || w.id === 40 || w.id === tr.words.length - 1) {
+      spans.push([open, w.end]);
+      open = tr.words[w.id + 1]?.start ?? w.end;
+    }
+  }
+  const env = fakeEnvelope(70, spans, -20, -60, { voice: true });
+  const idx = (id: number) => doc().tokens.findIndex((k) => k.wordId === id && !k.cut);
+  const withEnvelope = async (fn: () => Promise<void>) => {
+    const keep = scripts.get("fala")!;
+    scripts.set("fala", { ...keep, envelope: env });
+    try {
+      await fn();
+    } finally {
+      scripts.set("fala", keep);
+    }
+  };
+
+  it("a limit one word from a pause moves to it, and `asked` keeps the model's range; of two at the same distance, the one that removes less", () =>
+    withEnvelope(async () => {
+      model = answering(() => ({ structured: { cuts: [{ from: idx(14), to: idx(17), note: "a" }] } }));
+      const r = await api<{ cuts: unknown[] }>("POST", "/api/text-ai/summary", { targetSeconds: 30 });
+      expect(r.status).toBe(200);
+      // Start: the join before word 14 runs on; after 12 and after 14 are one join away each: after 14 removes less.
+      // End: after 17 runs on; after 18 is one join away.
+      expect(r.json.cuts).toEqual([{ from: idx(15), to: idx(18), note: "a", asked: { from: idx(14), to: idx(17) } }]);
+    }));
+
+  it("a limit three words from any pause stays", () =>
+    withEnvelope(async () => {
+      model = answering(() => ({ structured: { cuts: [{ from: idx(23), to: idx(30), note: "b" }] } }));
+      const r = await api<{ cuts: unknown[] }>("POST", "/api/text-ai/summary", { targetSeconds: 30 });
+      expect(r.json.cuts).toEqual([{ from: idx(23), to: idx(30), note: "b" }]);
+    }));
+
+  it("a highlight grows to the pauses next to it", () =>
+    withEnvelope(async () => {
+      // Words 13 to 43 (about 17 s). The start, after 12, is a pause already; the end runs on into 44, and
+      // word 45 is cut from the edit (the clip ends there): one join right, the highlight takes word 44 too.
+      const item = { title: "Um", from: idx(13), to: idx(43), quote: "q" };
+      model = answering(() => ({ structured: { items: [item] } }));
+      const r = await api<{ items: unknown[] }>("POST", "/api/text-ai/highlights", { count: 1 });
+      expect(r.json.items).toEqual([{ ...item, to: idx(44), asked: { from: idx(13), to: idx(43) } }]);
+      // Starting at word 14: the joins after 12 and after 14 are one away each; the highlight grows (keeps more), to 13.
+      const shifted = { ...item, from: idx(14), to: idx(44) };
+      model = answering(() => ({ structured: { items: [shifted] } }));
+      const r2 = await api<{ items: unknown[] }>("POST", "/api/text-ai/highlights", { count: 1 });
+      expect(r2.json.items).toEqual([{ ...shifted, from: idx(13), asked: { from: idx(14), to: idx(44) } }]);
+    }));
+
+  it("with no envelope the ranges are exactly the model's", async () => {
+    model = answering(() => ({ structured: { cuts: [{ from: idx(14), to: idx(17), note: "a" }] } }));
+    const r = await api<{ cuts: unknown[] }>("POST", "/api/text-ai/summary", { targetSeconds: 30 });
+    expect(r.json.cuts).toEqual([{ from: idx(14), to: idx(17), note: "a" }]);
   });
 });
 

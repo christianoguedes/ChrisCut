@@ -22,7 +22,7 @@ import { clipSpeed, type Clip, type Project, type SubtitleItem } from "../schema
 import { idMaker, lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
 import { captionItemLimits, groupWords, type CaptionWord } from "./captions.js";
-import { clipGrid, edgeLimits, refineEdge, refineRange, type EdgeResult, type WordSpan } from "./cut-refine.js";
+import { clipGrid, placeEdge, refineRange, type EdgeResult, type WordSpan } from "./cut-refine.js";
 import type { AudioEnvelope } from "./audio-envelope.js";
 
 /** Silences at least this long (s) get their own token, to read and delete. */
@@ -72,6 +72,8 @@ export interface ScriptToken {
   start: number;
   end: number;
   speaker?: string;
+  /** The word's time cannot be trusted (no voice under it, `tightenWords`). */
+  loose?: true;
 }
 
 export interface ScriptBlock {
@@ -262,6 +264,7 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
         srcStart: w.start,
         srcEnd: w.end,
         speaker: w.speaker,
+        ...(w.loose ? { loose: true as const } : {}),
       });
       prev = Math.max(prev, w.end);
     }
@@ -310,6 +313,7 @@ export function buildScript(p: Project, sources: Sources, scripts: ScriptSources
         start: clamp(toTimeline(c, w.start)),
         end: clamp(toTimeline(c, w.end)),
         speaker: w.speaker,
+        ...(w.loose ? { loose: true as const } : {}),
       });
       prevEnd = Math.max(prevEnd, w.end);
     });
@@ -397,12 +401,7 @@ interface Run {
 }
 
 /** A token's span in source seconds when it is a word or a sound (not a pause). */
-const spanOf = (k: ScriptToken | undefined): WordSpan | undefined => (k && k.kind !== "pause" ? { start: k.srcStart, end: k.srcEnd } : undefined);
-/** `edgeLimits` kept inside [lo, hi] (a range's own other edge, the gap's limits). */
-function edgeBounds(side: "in" | "out", wanted: number, kept: WordSpan | undefined, removed: WordSpan | undefined, lo: number, hi: number): { lo: number; hi: number } {
-  const l = edgeLimits(side, wanted, kept, removed);
-  return { lo: Math.max(lo, l.lo), hi: Math.min(hi, l.hi) };
-}
+const spanOf = (k: ScriptToken | undefined): WordSpan | undefined => (k && k.kind !== "pause" ? { start: k.srcStart, end: k.srcEnd, ...(k.loose ? { loose: true } : {}) } : undefined);
 /** The nearest word (not a pause) from list[i] going by `dir`, staying within [lo, hi]. */
 function wordNear(list: ScriptToken[], i: number, dir: 1 | -1, lo = 0, hi = list.length - 1): ScriptToken | undefined {
   for (let x = i; x >= lo && x <= hi; x += dir) if (list[x] && list[x].kind !== "pause") return list[x];
@@ -932,11 +931,11 @@ export function restoreTokens(p: Project, sources: Sources, doc: ScriptDoc, keys
         const firstWord = spanOf(wordNear(restored, 0, 1));
         const lastWord = spanOf(wordNear(restored, restored.length - 1, -1));
         if (side === "after") {
-          if (prev) a = refineEdge(env, { side: "in", wanted: a, ...edgeBounds("in", a, firstWord, spanOf(prev), gapLo, b), grid: { origin: 0, step: env.hop } }).time;
-          if (nxt) b = refineEdge(env, { side: "out", wanted: b, ...edgeBounds("out", b, lastWord, spanOf(nxt), a, gapHi), grid: { origin: a, step } }).time;
+          if (prev) a = placeEdge(env, { side: "in", wanted: a, kept: firstWord, removed: spanOf(prev), bounds: { lo: gapLo, hi: b }, grid: { origin: 0, step: env.hop } }).time;
+          if (nxt) b = placeEdge(env, { side: "out", wanted: b, kept: lastWord, removed: spanOf(nxt), bounds: { lo: a, hi: gapHi }, grid: { origin: a, step } }).time;
         } else {
-          if (nxt) b = refineEdge(env, { side: "out", wanted: b, ...edgeBounds("out", b, lastWord, spanOf(nxt), a, gapHi), grid: { origin: 0, step: env.hop } }).time;
-          if (prev) a = refineEdge(env, { side: "in", wanted: a, ...edgeBounds("in", a, firstWord, spanOf(prev), gapLo, b), grid: { origin: b, step } }).time;
+          if (nxt) b = placeEdge(env, { side: "out", wanted: b, kept: lastWord, removed: spanOf(nxt), bounds: { lo: a, hi: gapHi }, grid: { origin: 0, step: env.hop } }).time;
+          if (prev) a = placeEdge(env, { side: "in", wanted: a, kept: firstWord, removed: spanOf(prev), bounds: { lo: gapLo, hi: b }, grid: { origin: b, step } }).time;
         }
         if (b - a <= EPS) ((a = Math.max(gapLo, from)), (b = Math.min(gapHi, to)));
       }

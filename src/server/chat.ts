@@ -52,7 +52,7 @@ import { memoryForPrompt, type MemoryFiles } from "./memory.js";
 import type { SkillInfo } from "./agent-skills.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { AudioEnvelope } from "../core/audio-envelope.js";
-import { auditSeams, joinQualities, refineEdge, edgeLimits, clipGrid, wordsAround, widenToClean, type SeamQuality } from "../core/cut-refine.js";
+import { auditSeams, CLEAR_PAUSE, GOOD_PAUSE, joinPauses, joinQualities, placeEdge, clipGrid, SHORT_PAUSE, wordsAround, widenToClean, type SeamQuality } from "../core/cut-refine.js";
 import { buildScript, captionOf, correctCaptions, deleteTokens, noteWordTexts, restoreTokens, cutReport, cutSource, type CutReport, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
 import { lengthOf, syncLinked, type Sources } from "../core/edit.js";
 import { LEVEL_KINDS, PAUSE_CUT_DEFAULT, type TextScreenId } from "../core/text-journey.js";
@@ -596,7 +596,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     apply_transcript_cuts: {
       description:
-        "Puts the transcribed video on the timeline ALREADY CUT (one clip per kept range, butted together, on a free or new track) and, with captions=true, creates the subtitles with the clean text and each word's timing (replacing the subtitles in that range). By default it uses the suggested cuts that are on; enable/disable change cuts by id (\"c3\", or \"p12\" for a pause). pauseMin: cuts pauses longer than this (s; null turns it off; default " + PAUSE_CUT_DEFAULT + ", the editor's pause cut: keep it unless the user asks for another). pad: silence kept around each cut (default 0.12 s). at: where to insert on the timeline (s; default: the playhead). ONLY use it after the user approves the cuts.",
+        "Puts the transcribed video on the timeline ALREADY CUT (one clip per kept range, butted together, on a free or new track) and, with captions=true, creates the subtitles with the clean text and each word's timing (replacing the subtitles in that range). By default it uses the suggested cuts that are on; enable/disable change cuts by id (\"c3\", or \"p12\" for a pause). pauseMin: cuts pauses longer than this (s; null turns it off; default " + PAUSE_CUT_DEFAULT + ", the editor's pause cut: keep it unless the user asks for another). pad: silence kept around each cut (default 0.12 s; where the file's sound shows a pause, the cut is placed inside it by itself, with about 0.1 s of it kept). at: where to insert on the timeline (s; default: the playhead). ONLY use it after the user approves the cuts.",
       shape: {
         asset: z.string().min(1),
         enable: z.array(z.string()).optional(),
@@ -651,7 +651,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     get_script: {
       description:
-        "Reads the script of the edit: every word spoken in the clips of transcribed files, in timeline order, numbered. Each entry is index@time (timeline seconds) and the word; [pause N s] marks a silence of 1 s or more; ~~word~~ is a word that the edit does not play (cut, restorable); {caption: \"x\"} shows when the caption displays a different text for that word; word= (an = right after the word) means it runs straight into the next word, so a cut between the two is audible: cut at another join when you can. Sentences end where the words carry . ! or ?. Also gives the edit's duration, the revision of the script and the files on the timeline that have no transcript yet. Indices change after every cut or restore: read again before the next change. from/to limit the listing to a range of indices.",
+        "Reads the script of the edit: every word spoken in the clips of transcribed files, in timeline order, numbered. Each entry is index@time (timeline seconds) and the word; [pause N s] marks a silence of 1 s or more; ~~word~~ is a word that the edit does not play (cut, restorable); {caption: \"x\"} shows when the caption displays a different text for that word; entries are two spaces apart. A mark right after a word tells how a cut after it sounds: word‖ a clear pause follows, word| a short pause (the best places to start or end a cut); word= it runs straight into the next word, so a cut between the two is audible: cut at another join when you can. Sentences end where the words carry . ! or ?. Also gives the edit's duration, the revision of the script and the files on the timeline that have no transcript yet. Indices change after every cut or restore: read again before the next change. from/to limit the listing to a range of indices.",
       shape: { from: z.number().int().min(0).optional(), to: z.number().int().min(0).optional() },
       run: async (i) => {
         const s = await scriptState(h);
@@ -747,7 +747,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
 
 // ------------------------------------------------------------------ script tools
 
-interface ScriptState {
+export interface ScriptState {
   doc: ScriptDoc;
   sources: Sources;
   scripts: ScriptSources;
@@ -780,8 +780,8 @@ function editEnd(p: Project, sources: Sources): number {
 const r2 = (x: number) => Math.round(x * 100) / 100;
 const tokenWord = (k: ScriptToken) => (k.kind === "pause" ? `[pause ${k.text}]` : k.text);
 
-/** What the `=` after a word means (get_script, the Text AI jobs). */
-export const RUNS_ON_LEGEND = "word= runs straight into the next word: a cut between the two is audible; cut at another join when you can.";
+/** What the marks after a word mean (get_script, the Text AI jobs). */
+export const RUNS_ON_LEGEND = "word‖ a clear pause after it, word| a short pause: the best places to start or end a cut. word= runs straight into the next word: a cut there is audible; cut at another join when you can.";
 
 /**
  * How a cut between played token i and the next one would sound (indices of
@@ -800,12 +800,88 @@ function joinAfterOf(s: ScriptState): (i: number) => SeamQuality {
   };
 }
 
-/** Keys of the played words whose join with the next played word cannot be cut cleanly (the `=` of get_script). */
-function runsOnMarks(s: ScriptState): Set<string> {
-  const out = new Set<string>();
+/**
+ * The silence of the voice between played token i and the next one when they
+ * are two neighbouring words of one clip (s); undefined otherwise, or when the
+ * file's envelope cannot show pauses.
+ */
+function pauseAfterOf(s: ScriptState): (i: number) => number | undefined {
+  const { doc } = s;
+  return (i) => {
+    const a = doc.tokens[i];
+    const b = doc.tokens[i + 1];
+    if (!a || !b || a.cut || b.cut || a.kind === "pause" || b.kind === "pause" || a.clipId !== b.clipId) return undefined;
+    const src = s.scripts.get(a.assetId);
+    if (!src || a.wordId === undefined || b.wordId !== a.wordId + 1) return undefined;
+    return joinPauses(src.transcript.words, src.envelope)?.[a.wordId];
+  };
+}
+
+/**
+ * Whether a cut between played token i and the next is a good place (`suggest`): a
+ * pause, a clip's edge or a cut word next to it; between two words, a silence of
+ * GOOD_PAUSE or more (or, when the envelope cannot show pauses, a join that is not hard).
+ */
+function goodJoinOf(s: ScriptState): (i: number) => boolean {
   const join = joinAfterOf(s);
+  const pause = pauseAfterOf(s);
+  return (i) => {
+    const q = join(i);
+    const p = pause(i);
+    return p === undefined ? q !== "hard" : p >= GOOD_PAUSE;
+  };
+}
+
+/** How far (in joins, about words) the Summary and Highlights move a limit to a pause. */
+export const SNAP_WORDS = 2;
+
+/**
+ * A range of script indices (the Summary's removed ranges, the Highlights' kept ones) with
+ * each limit moved to the nearest join with a silence of GOOD_PAUSE or more (a pause, a
+ * clip's edge or a cut word next to it counts too), at most SNAP_WORDS joins away; of two
+ * at the same distance, the one that removes less of the video. A limit already at such a
+ * join, one between words of a file whose envelope cannot show pauses, and one with no such
+ * join near stay where they are (W6 of docs/PLAN-AUDIO-CUTS-2.md).
+ */
+export function snapRangeToPauses(s: ScriptState, from: number, to: number, kind: "removed" | "kept"): { from: number; to: number } {
+  const n = s.doc.tokens.length;
+  const pause = pauseAfterOf(s);
+  /** The join after token j: "good", "bad" (two words in one breath, judged by the voice), or "unknown" (no envelope to judge by). */
+  const joinOf = (j: number): "good" | "bad" | "unknown" => {
+    if (j < 0 || j >= n - 1) return "good";
+    const a = s.doc.tokens[j]!;
+    const b = s.doc.tokens[j + 1]!;
+    if (a.kind === "pause" || b.kind === "pause" || a.cut || b.cut || a.clipId !== b.clipId) return "good";
+    const p = pause(j);
+    return p === undefined ? "unknown" : p >= GOOD_PAUSE ? "good" : "bad";
+  };
+  // A limit is the join after token j: before `from` (j = from − 1), after `to` (j = to).
+  const snap = (j: number, lo: number, hi: number, lessIsLeft: boolean): number => {
+    if (joinOf(j) !== "bad") return j;
+    for (let d = 1; d <= SNAP_WORDS; d++) {
+      const order = lessIsLeft ? [j - d, j + d] : [j + d, j - d];
+      for (const c of order) if (c >= lo && c <= hi && joinOf(c) === "good") return c;
+    }
+    return j;
+  };
+  // Removing less: a removed range shrinks (its start moves right, its end left); a kept range grows.
+  const shrink = kind === "removed";
+  const a = snap(from - 1, -1, to - 1, !shrink) + 1;
+  const b = snap(to, a, n - 1, shrink);
+  return { from: a, to: b };
+}
+
+/** The mark after each played word of get_script: `‖` a clear pause, `|` a short one, `=` a join that cannot be cut cleanly. */
+function joinMarks(s: ScriptState): Map<string, string> {
+  const out = new Map<string, string>();
+  const join = joinAfterOf(s);
+  const pause = pauseAfterOf(s);
   s.doc.tokens.forEach((k, i) => {
-    if (!k.cut && k.kind !== "pause" && join(i) === "hard") out.add(k.key);
+    if (k.cut || k.kind === "pause") return;
+    const p = pause(i);
+    if (p !== undefined && p >= CLEAR_PAUSE) out.set(k.key, "‖");
+    else if (p !== undefined && p >= SHORT_PAUSE) out.set(k.key, "|");
+    else if (join(i) === "hard") out.set(k.key, "=");
   });
   return out;
 }
@@ -817,10 +893,10 @@ export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number
   const spoken = played.reduce((a, k) => a + (k.end - k.start), 0);
   const lines = [
     `Script of the edit, revision ${scriptRevision(doc)}: ${played.length} words played (${doc.tokens.filter((k) => k.cut && k.kind !== "pause").length} cut), ${doc.blocks.length} paragraph(s); the edit lasts ${editEnd(p, s.sources).toFixed(2)} s (words alone: ${spoken.toFixed(1)} s).`,
-    "Legend: index@start text (timeline seconds); [pause N s]; ~~text~~ cut (not in the video, restorable); {caption: \"x\"} when the caption shows another text. Indices change after every cut or restore.",
+    "Legend: index@start text (timeline seconds), entries two spaces apart; [pause N s]; ~~text~~ cut (not in the video, restorable); {caption: \"x\"} when the caption shows another text. Indices change after every cut or restore.",
     `${RUNS_ON_LEGEND}`,
   ];
-  const runsOn = runsOnMarks(s);
+  const marks = joinMarks(s);
   let n = 0;
   for (const [bi, b] of doc.blocks.entries()) {
     const parts: string[] = [];
@@ -831,11 +907,11 @@ export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number
       else {
         const cap = captionOf(p, k);
         const capNote = cap && cap.text !== k.text ? ` {caption: "${cap.text}"}` : "";
-        parts.push(`${i}@${k.start.toFixed(2)} ${tokenWord(k)}${runsOn.has(k.key) ? "=" : ""}${capNote}`);
+        parts.push(`${i}@${k.start.toFixed(2)} ${tokenWord(k)}${marks.get(k.key) ?? ""}${capNote}`);
       }
     }
     if (!parts.length) continue;
-    lines.push("", `¶${bi + 1} file "${b.assetId}"${b.speaker ? ` (${b.speaker})` : ""}, clips ${b.clipIds.join(", ")}, from ${b.start.toFixed(2)} s:`, parts.join(" | "));
+    lines.push("", `¶${bi + 1} file "${b.assetId}"${b.speaker ? ` (${b.speaker})` : ""}, clips ${b.clipIds.join(", ")}, from ${b.start.toFixed(2)} s:`, parts.join("  "));
   }
   if (doc.untranscribed.length) lines.push("", `On the timeline without a transcript (not in the script): ${doc.untranscribed.join(", ")} (transcribe_video).`);
   return lines.join("\n");
@@ -851,10 +927,10 @@ function seamReport(s: ScriptState, ranges: { from: number; to: number }[], repo
   const idx = new Map(s.doc.tokens.map((k, n) => [k.key, n]));
   const counts = { clean: 0, soft: 0, hard: 0 };
   const rough: { after?: number; before?: number; word: string; suggest?: { from: number; to: number } }[] = [];
-  const join = joinAfterOf(s);
+  const good = goodJoinOf(s);
   const suggestFor = (at: number) => {
     const r = ranges.find((x) => at >= x.from - 1 && at <= x.to + 1);
-    return r ? widenToClean(s.doc.tokens.length, r.from, r.to, join) : undefined;
+    return r ? widenToClean(s.doc.tokens.length, r.from, r.to, good) : undefined;
   };
   for (const c of report) {
     for (const [seam, kept, side] of [[c.seamOut, c.before, "after"], [c.seamIn, c.after, "before"]] as const) {
@@ -936,8 +1012,7 @@ async function cutTimeRanges(h: ChatHost, i: Record<string, unknown>): Promise<T
       if (fixed) return undefined;
       const reach = snap ? TIME_CUT_REACH * sp : 0;
       const near = wordsAround(words, wanted);
-      const l = words.length ? edgeLimits(side, wanted, side === "out" ? near.before : near.after, undefined) : { lo: -Infinity, hi: Infinity };
-      return refineEdge(env, { side, wanted, lo: Math.max(lo, wanted - reach, l.lo), hi: Math.min(hi, wanted + reach, l.hi), grid });
+      return placeEdge(env, { side, wanted, kept: side === "out" ? near.before : near.after, grid, bounds: { lo: Math.max(lo, wanted - reach), hi: Math.min(hi, wanted + reach) } });
     };
     const out = edge("out", a, a <= lo + 1e-6);
     const inn = edge("in", b, b >= hi - 1e-6);

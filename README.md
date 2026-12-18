@@ -150,4 +150,6 @@ npm test           # real renders + preview in headless Chrome (Linux: xvfb-run 
 npm run dist:win   # Windows installer (npm run ffmpeg:win first); on a Mac: ffmpeg:mac + dist:mac
 ```
 
+The installers bring DeepFilterNet and whisper.cpp; from source, get them once with `npm run deepfilter` and `npm run whisper` (into `vendor/`). Without DeepFilterNet, "Improve voice" has no offline engine and cuts of speech are placed by the loudness of the whole mix instead of the voice alone (music under the voice then hides its pauses).
+
 Full setup per OS, installers, releases and tests: [development](docs/guide/development.md). Architecture and decisions: [ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans: [AI assistants](docs/PLAN-AI.md), [Sequences](docs/PLAN-SEQUENCES.md), [Remotion](docs/PLAN-REMOTION.md).

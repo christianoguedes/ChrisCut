@@ -694,6 +694,8 @@ export class TextMode {
       this.cache.onTranscript(e.assetId);
       if (this.open_) void this.cache.load();
     }
+    // A file's envelope was made (of the voice alone, it takes a while): the cuts from now on use it.
+    if (e.type === "job" && e.job.type === "envelope" && e.job.status === "done" && e.job.assetId && this.cache.scripts.has(e.job.assetId)) void withEnvelope(this.cache.scripts, e.job.assetId);
     if (!this.open_) return;
     for (const fn of [...this.eventFns]) {
       try {

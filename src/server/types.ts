@@ -135,7 +135,7 @@ export type VoiceStatus =
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe" | "visual-log" | "footage" | "narration";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe" | "visual-log" | "footage" | "narration" | "envelope";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;

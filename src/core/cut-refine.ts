@@ -11,7 +11,7 @@
  * Pure (no Node): the browser's Text screen cuts with it too.
  */
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
-import { envelopeDuration, maxDb, type AudioEnvelope } from "./audio-envelope.js";
+import { envelopeDuration, maxDb, silencesBetween, type AudioEnvelope } from "./audio-envelope.js";
 import { lengthOf, type Sources } from "./edit.js";
 
 export type SeamQuality = "clean" | "soft" | "hard" | "unknown";
@@ -57,7 +57,22 @@ export interface EdgeResult {
 export interface WordSpan {
   start: number;
   end: number;
+  /** Its time cannot be trusted (no voice under it: `tightenWords`): a cut next to it searches by distance, not by its middle. */
+  loose?: boolean;
 }
+
+/** Seconds of silence kept after the last kept sound (round 2: the breathing room of a cut). */
+export const AIR_OUT = 0.12;
+/** Seconds of silence kept before the first kept sound. */
+export const AIR_IN = 0.08;
+/** Seconds kept away from the sound on the removed side. */
+export const GUARD = 0.02;
+/** A silence counts when it is at least this long (s). */
+export const MIN_SILENCE = GUARD * 2;
+/** dB of penalty per second away from the reported join, in a valley. */
+const VALLEY_COST = 20;
+/** A mix envelope (no `voice`) with less range than this cannot find pauses: it finds gaps in the music. */
+export const MIX_TRUST_RANGE = MIN_RANGE + 8;
 
 const EPS = 1e-9;
 
@@ -169,13 +184,13 @@ export function refineRange(
   inn: { wanted: number; kept?: WordSpan; removed?: WordSpan; fixed?: boolean },
   bounds: { lo: number; hi: number },
 ): { from: number; to: number; seamOut?: EdgeResult; seamIn?: EdgeResult } {
-  const edge = (side: "in" | "out", e: typeof out): EdgeResult | undefined => {
+  const edge = (side: "in" | "out", e: typeof out, b: { lo: number; hi: number }): EdgeResult | undefined => {
     if (e.fixed) return undefined;
-    const l = edgeLimits(side, e.wanted, e.kept, e.removed);
-    return refineEdge(env, { side, wanted: e.wanted, lo: Math.max(bounds.lo, l.lo), hi: Math.min(bounds.hi, l.hi), grid });
+    return placeEdge(env, { side, wanted: e.wanted, kept: e.kept, removed: e.removed, grid, bounds: b });
   };
-  const seamOut = edge("out", out);
-  const seamIn = edge("in", inn);
+  // Each edge stays on its side of the other one's wanted time.
+  const seamOut = edge("out", out, { lo: bounds.lo, hi: Math.min(bounds.hi, inn.fixed ? bounds.hi : inn.wanted) });
+  const seamIn = edge("in", inn, { lo: Math.max(bounds.lo, out.fixed ? bounds.lo : out.wanted), hi: bounds.hi });
   let from = seamOut ? seamOut.time : out.wanted;
   let to = seamIn ? seamIn.time : inn.wanted;
   from = Math.max(bounds.lo, from);
@@ -183,6 +198,106 @@ export function refineRange(
   // The two edges crossed (bad word times): the wanted range, measured where it is.
   if (to - from <= EPS && inn.wanted - out.wanted > EPS) return { from: out.wanted, to: inn.wanted, seamOut: seamOut && measureAt(env, "out", out.wanted, seamOut), seamIn: seamIn && measureAt(env, "in", inn.wanted, seamIn) };
   return { from, to, seamOut, seamIn };
+}
+
+export interface PlaceRequest {
+  side: "in" | "out";
+  /** The time the word formulas give (source seconds). */
+  wanted: number;
+  /** The kept word next to the cut (undefined: a pause or the clip's edge). */
+  kept?: WordSpan;
+  /** The removed word next to the cut (undefined: a pause, or nothing). */
+  removed?: WordSpan;
+  grid: { origin: number; step: number };
+  /** The cut never goes outside these (the clip, the range's other edge). */
+  bounds: { lo: number; hi: number };
+}
+
+/** The grid time nearest to `t` inside [lo, hi] (undefined when no grid time is inside). */
+function gridInside(t: number, lo: number, hi: number, grid: { origin: number; step: number }): number | undefined {
+  let g = nearestOnGrid(t, grid);
+  if (g < lo - EPS) g = grid.origin + Math.ceil((lo - grid.origin) / grid.step - 1e-6) * grid.step;
+  if (g > hi + EPS) g = grid.origin + Math.floor((hi - grid.origin) / grid.step + 1e-6) * grid.step;
+  return g >= lo - EPS && g <= hi + EPS ? g : undefined;
+}
+
+/** Where the search for one edge may go: from the kept word's middle to the removed word's (a loose or missing word: MAX_REACH from wanted), inside the bounds. */
+export function placeSpan(r: Pick<PlaceRequest, "side" | "wanted" | "kept" | "removed" | "bounds">): { lo: number; hi: number } {
+  const trust = (w?: WordSpan) => (w && !w.loose ? w : undefined);
+  const kept = trust(r.kept);
+  const removed = trust(r.removed);
+  let lo: number;
+  let hi: number;
+  if (r.side === "out") {
+    lo = kept ? mid(kept) : r.wanted - MAX_REACH;
+    hi = removed ? mid(removed) : r.wanted + MAX_REACH;
+  } else {
+    lo = removed ? mid(removed) : r.wanted - MAX_REACH;
+    hi = kept ? mid(kept) : r.wanted + MAX_REACH;
+  }
+  lo = Math.max(lo, r.bounds.lo);
+  hi = Math.min(hi, r.bounds.hi);
+  if (lo > hi) {
+    const w = Math.min(r.bounds.hi, Math.max(r.bounds.lo, r.wanted));
+    return { lo: w, hi: w };
+  }
+  return { lo, hi };
+}
+
+/**
+ * Where one edge of a cut lands (docs/PLAN-AUDIO-CUTS-2.md, W4): inside the
+ * silence between the kept and the removed word when there is one, leaving
+ * AIR_OUT / AIR_IN of it on the kept side; else in the deepest valley between
+ * the two words' middles. A mix envelope too flat to show pauses keeps
+ * round 1's narrow search (`refineEdge` within `edgeLimits`); no envelope: the
+ * grid time nearest to `wanted`.
+ */
+export function placeEdge(env: AudioEnvelope | undefined, r: PlaceRequest): EdgeResult {
+  const { side, wanted, grid, bounds } = r;
+  if (!envelopeUseful(env)) {
+    const snap = nearestOnGrid(wanted, grid);
+    return { time: snap, quality: "unknown", level: 0, moved: snap - wanted };
+  }
+  if (!env.voice && env.speech - env.floor < MIX_TRUST_RANGE) {
+    const l = edgeLimits(side, wanted, r.kept, r.removed);
+    return refineEdge(env, { side, wanted, lo: Math.max(bounds.lo, l.lo), hi: Math.min(bounds.hi, l.hi), grid });
+  }
+  const { lo, hi } = placeSpan(r);
+  const result = (g: number, quality?: SeamQuality): EdgeResult => {
+    const level = heardAt(env, side, g);
+    return { time: g, quality: quality ?? qualityOf(env, level), level, moved: g - wanted };
+  };
+  // 1. A silence between the two words: the one most worth it (long, near the kept word's reported edge).
+  const boundary = r.kept ? (side === "out" ? r.kept.end : r.kept.start) : wanted;
+  let best: { g0: number; g1: number; score: number } | undefined;
+  for (const [g0, g1] of silencesBetween(env, lo, hi)) {
+    if (g1 - g0 < MIN_SILENCE - EPS) continue;
+    const dist = boundary < g0 ? g0 - boundary : boundary > g1 ? boundary - g1 : 0;
+    const score = Math.min(g1 - g0, 0.3) - dist;
+    if (!best || score > best.score + EPS) best = { g0, g1, score };
+  }
+  if (best) {
+    const { g0, g1 } = best;
+    // Air on the kept side; with no kept word next to it (a kept pause, the clip's edge) the wanted time, inside the silence.
+    const t = r.kept ? (side === "out" ? Math.min(g0 + AIR_OUT, g1 - GUARD) : Math.max(g1 - AIR_IN, g0 + GUARD)) : Math.min(g1 - GUARD, Math.max(g0 + GUARD, wanted));
+    const inside = gridInside(t, g0, g1, grid);
+    if (inside !== undefined) return result(inside, "clean");
+    const g = gridInside((g0 + g1) / 2, bounds.lo, bounds.hi, grid) ?? nearestOnGrid((g0 + g1) / 2, grid);
+    return result(g);
+  }
+  // 2. No pause: the words are said in one breath. The deepest valley between the middles.
+  const join = r.kept && r.removed ? (side === "out" ? (r.kept.end + r.removed.start) / 2 : (r.removed.end + r.kept.start) / 2) : wanted;
+  const k0 = Math.ceil((lo - grid.origin) / grid.step - 1e-6);
+  const k1 = Math.floor((hi - grid.origin) / grid.step + 1e-6);
+  let valley: { g: number; cost: number } | undefined;
+  for (let k = k0; k <= k1 && k - k0 < 2000; k++) {
+    const g = grid.origin + k * grid.step;
+    // Only the kept side plays: what is heard is the LISTEN window on that side (a cut right at the removed word's attack is fine).
+    const cost = heardAt(env, side, g) + VALLEY_COST * Math.abs(g - join);
+    if (!valley || cost < valley.cost - 0.01 || (Math.abs(cost - valley.cost) <= 0.01 && Math.abs(g - join) < Math.abs(valley.g - join) - EPS)) valley = { g, cost };
+  }
+  if (valley) return result(valley.g);
+  return result(gridInside(wanted, bounds.lo, bounds.hi, grid) ?? nearestOnGrid(wanted, grid));
 }
 
 /** The words on each side of source time t, by their middles (words in time order). */
@@ -234,7 +349,7 @@ const joins = new WeakMap<readonly WordSpan[], { env: AudioEnvelope | undefined;
 /**
  * For each join between word i and word i+1 of a transcript: how cleanly a cut
  * there can sound, at best (the worse of cutting out after word i and cutting
- * in before word i+1, each placed by `refineEdge` on a 30 fps grid). Cached
+ * in before word i+1, each placed by `placeEdge` on a 30 fps grid). Cached
  * per words array and envelope.
  */
 export function joinQualities(words: readonly WordSpan[], env: AudioEnvelope | undefined): SeamQuality[] {
@@ -250,29 +365,65 @@ export function joinQualities(words: readonly WordSpan[], env: AudioEnvelope | u
     const a = words[i]!;
     const b = words[i + 1]!;
     const wanted = Math.max(a.end, Math.min(b.start, (a.end + b.start) / 2));
-    const out = refineEdge(env, { side: "out", wanted, ...edgeLimits("out", wanted, a, b), grid });
-    const inn = refineEdge(env, { side: "in", wanted, ...edgeLimits("in", wanted, b, a), grid });
+    const out = placeEdge(env, { side: "out", wanted, kept: a, removed: b, grid, bounds: { lo: -Infinity, hi: Infinity } });
+    const inn = placeEdge(env, { side: "in", wanted, kept: b, removed: a, grid, bounds: { lo: -Infinity, hi: Infinity } });
     q.push(worse(out.quality, inn.quality));
   }
   joins.set(words, { env, q });
   return q;
 }
 
+/** Whether the envelope's quiet stretches can be trusted as the speaker's pauses (the voice alone, or a mix with range enough). */
+export const pausesTrusted = (env: AudioEnvelope | undefined): env is AudioEnvelope => envelopeUseful(env) && (!!env.voice || env.speech - env.floor >= MIX_TRUST_RANGE);
+
+/** A join with a silence at least this long (s) is a good place to cut. */
+export const GOOD_PAUSE = 0.06;
+/** `|` (a short pause) and `‖` (a clear pause) in the script the assistant reads (s). */
+export const SHORT_PAUSE = 0.1;
+export const CLEAR_PAUSE = 0.25;
+
+const pauseCache = new WeakMap<readonly WordSpan[], { env: AudioEnvelope | undefined; p: number[] | undefined }>();
+
+/**
+ * For each join between word i and word i+1 of a transcript: the longest
+ * silence of the voice between the two words' middles (s; 0 when they are said
+ * in one breath). Undefined when the envelope cannot show pauses. Cached per
+ * words array and envelope.
+ */
+export function joinPauses(words: readonly WordSpan[], env: AudioEnvelope | undefined): number[] | undefined {
+  const c = pauseCache.get(words);
+  if (c && c.env === env) return c.p;
+  let p: number[] | undefined;
+  if (pausesTrusted(env)) {
+    p = [];
+    for (let i = 0; i + 1 < words.length; i++) {
+      const a = words[i]!;
+      const b = words[i + 1]!;
+      let longest = 0;
+      for (const [g0, g1] of silencesBetween(env, Math.min(mid(a), mid(b)), Math.max(mid(a), mid(b)))) longest = Math.max(longest, g1 - g0);
+      p.push(Math.round(longest * 1000) / 1000);
+    }
+  }
+  pauseCache.set(words, { env, p });
+  return p;
+}
+
 /**
  * The nearest range that contains [from, to] (indices of a list) and whose two
  * limits are good places to cut, looking at most `maxWords` items outward on
- * each side. `joinAfter(i)`: how a cut between item i and item i+1 sounds
- * (before the first item and after the last: always fine). Undefined when the
- * range is already good on both sides, or no such range is near.
+ * each side. `joinAfter(i)`: how a cut between item i and item i+1 sounds, or
+ * whether it is a good place (before the first item and after the last: always
+ * fine). Undefined when the range is already good on both sides, or no such
+ * range is near.
  */
 export function widenToClean(
   count: number,
   from: number,
   to: number,
-  joinAfter: (i: number) => SeamQuality,
+  joinAfter: (i: number) => SeamQuality | boolean,
   maxWords = 4,
 ): { from: number; to: number } | undefined {
-  const ok = (q: SeamQuality) => q === "clean" || q === "soft" || q === "unknown";
+  const ok = (q: SeamQuality | boolean) => (typeof q === "boolean" ? q : q === "clean" || q === "soft" || q === "unknown");
   const leftOk = (f: number) => f <= 0 || ok(joinAfter(f - 1));
   const rightOk = (e: number) => e >= count - 1 || ok(joinAfter(e));
   let left: number | undefined;

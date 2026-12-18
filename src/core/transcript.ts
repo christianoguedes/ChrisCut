@@ -22,7 +22,7 @@ import { captionItemLimits, groupWords, type CaptionWord } from "./captions.js";
 import { idMaker, nextId, snapFrame } from "./edit.js";
 import { t } from "../i18n/index.js";
 import type { AudioEnvelope } from "./audio-envelope.js";
-import { edgeLimits, refineEdge, wordsAround, type WordSpan } from "./cut-refine.js";
+import { placeEdge, wordsAround, type WordSpan } from "./cut-refine.js";
 
 /** One token of the verbatim transcript. */
 export interface TranscriptWord {
@@ -35,6 +35,8 @@ export interface TranscriptWord {
   /** "event": a non-speech sound tagged by ElevenLabs (laughter, cough, noise…). */
   type: "word" | "event";
   speaker?: string;
+  /** No voice under its reported time (`tightenWords`): its time cannot be trusted, a cut next to it does not lean on it. */
+  loose?: true;
 }
 
 export interface Transcript {
@@ -56,6 +58,11 @@ export interface Transcript {
    * whisper.cpp's words run back to back, the silences inside them, so no pause would show.
    */
   trimmed?: boolean;
+  /**
+   * The words were tightened to the islands of the voice envelope (`tightenWords`): the
+   * ENVELOPE_VERSION of the envelope used. Done once per transcript and envelope version.
+   */
+  tightened?: number;
 }
 
 /** How much of a word is kept outside the detected speech, before and after it (s). */
@@ -92,6 +99,62 @@ export function trimWordsToSpeech(words: TranscriptWord[], speech: [number, numb
       end = Math.min(w.end, start + TRIM_MIN_WORD);
       start = Math.max(w.start, end - TRIM_MIN_WORD);
     }
+    return start === w.start && end === w.end ? w : { ...w, start: r3(start), end: r3(end) };
+  });
+}
+
+/** A word overlaps an island when they share at least this much (s), or half the island. */
+const TIGHT_OVERLAP = 0.03;
+
+/**
+ * Words tightened to where the voice sounds (`islands`: `speechIslands` of a voice
+ * envelope, sorted, seconds), for both engines. An island counts for a word when it
+ * overlaps it, except one that began before the word and ends inside it: that one
+ * counts only when it covers half the word (else it is the word before's sound). A word starts where the first island
+ * under it starts (never more than TRIM_LEAD before its own start, never before the
+ * word before it ends) and ends where the last one ends plus TRIM_TAIL (never past its
+ * own end). A word with no island under it keeps its time and is marked `loose`.
+ * Events (laughter, noise) are left as they are.
+ */
+export function tightenWords(words: TranscriptWord[], islands: readonly [number, number][]): TranscriptWord[] {
+  if (!islands.length) return words;
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  let i = 0;
+  let prevEnd = -Infinity;
+  return words.map((w0) => {
+    if (w0.type !== "word") {
+      prevEnd = Math.max(prevEnd, w0.end);
+      return w0;
+    }
+    const { loose: _l, ...w } = w0;
+    while (i < islands.length && islands[i][1] <= w.start) i++;
+    let first = -1;
+    let last = -1;
+    for (let k = i; k < islands.length && islands[k][0] < w.end; k++) {
+      const [a, b] = islands[k];
+      const shared = Math.min(b, w.end) - Math.max(a, w.start);
+      // An island that began before the word and ends inside it is the word before's sound (its time runs
+      // a little into this one) unless it covers half the word. One that starts inside the word and runs on
+      // is this word's sound starting late, or the next one's starting early: it counts. One across both
+      // edges is the word said in one breath with its neighbours.
+      const before = a < w.start && b <= w.end;
+      const need = before ? Math.max(TIGHT_OVERLAP, (w.end - w.start) / 2) : Math.min(TIGHT_OVERLAP, (b - a) / 2);
+      if (shared + 1e-9 < need) continue;
+      if (first < 0) first = k;
+      last = k;
+    }
+    if (first < 0) {
+      prevEnd = Math.max(prevEnd, w.end);
+      return { ...w, loose: true as const };
+    }
+    let start = Math.max(islands[first][0], w.start - TRIM_LEAD, prevEnd);
+    let end = Math.min(w.end, islands[last][1] + TRIM_TAIL);
+    if (start >= end || end - start < TRIM_MIN_WORD) {
+      const m = Math.min(Math.max((start + end) / 2, w.start + TRIM_MIN_WORD / 2), w.end - TRIM_MIN_WORD / 2);
+      start = Math.max(w.start - TRIM_LEAD, prevEnd, m - TRIM_MIN_WORD / 2);
+      end = Math.min(w.end, start + TRIM_MIN_WORD);
+    }
+    prevEnd = end;
     return start === w.start && end === w.end ? w : { ...w, start: r3(start), end: r3(end) };
   });
 }
@@ -407,13 +470,15 @@ export function insertTranscribed(
       const nextStart = i + 1 < kept.length ? kept[i + 1].start : fileEnd;
       let a = k.start;
       if (k.start > 1e-6) {
-        const l = edgeLimits("in", k.start, wordsAround(words, k.start).after, removedNear(k.start, prevEnd, k.start, -1));
-        a = refineEdge(env, { side: "in", wanted: k.start, lo: Math.max(l.lo, prevEnd, 0), hi: Math.min(l.hi, k.end), grid: { origin: 0, step: env.hop } }).time;
+        const kept = wordsAround(words, k.start).after;
+        const removed = removedNear(k.start, prevEnd, k.start, -1);
+        a = placeEdge(env, { side: "in", wanted: k.start, kept, removed, bounds: { lo: Math.max(prevEnd, 0), hi: k.end }, grid: { origin: 0, step: env.hop } }).time;
       }
       let b = a + Math.round((k.end - a) * fps) / fps;
       if (k.end < fileEnd - 1e-6) {
-        const l = edgeLimits("out", k.end, wordsAround(words, k.end).before, removedNear(k.end, k.end, nextStart, 1));
-        b = refineEdge(env, { side: "out", wanted: k.end, lo: Math.max(l.lo, a + 1 / fps), hi: Math.min(l.hi, nextStart), grid: { origin: a, step: 1 / fps } }).time;
+        const kept = wordsAround(words, k.end).before;
+        const removed = removedNear(k.end, k.end, nextStart, 1);
+        b = placeEdge(env, { side: "out", wanted: k.end, kept, removed, bounds: { lo: a + 1 / fps, hi: nextStart }, grid: { origin: a, step: 1 / fps } }).time;
       }
       const n = Math.round((b - a) * fps);
       if (n < 1) return;

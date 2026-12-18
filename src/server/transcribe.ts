@@ -37,7 +37,9 @@ import type { MediaInfo } from "../core/probe.js";
 import { assetPath } from "../core/project-io.js";
 import { CACHE_DIR } from "../core/proxy.js";
 import { detectSpeech } from "../core/speech.js";
-import { trimWordsToSpeech, type Transcript, type TranscriptBundle } from "../core/transcript.js";
+import { tightenWords, trimWordsToSpeech, type Transcript, type TranscriptBundle } from "../core/transcript.js";
+import { speechIslands, type AudioEnvelope } from "../core/audio-envelope.js";
+import { ENVELOPE_VERSION } from "../core/audio-envelope-node.js";
 import type { Project } from "../schema/project.js";
 import type { AgentQuery } from "./chat.js";
 import { noKeysMessage, scribe, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
@@ -62,6 +64,11 @@ export interface TranscriptHost {
   whisper: WhisperModel;
   agent: { query?: AgentQuery; executable?: () => string | undefined; env?: () => Record<string, string> };
   emit(ev: ServerEvent): void;
+  /**
+   * The asset's loudness envelope when it is already known (never measured for this): a voice
+   * envelope tightens the words to where the voice sounds (`tightenWords`), once per version.
+   */
+  envelope?: (assetId: string) => AudioEnvelope | undefined;
 }
 
 /** An error with the HTTP status the routes answer with. */
@@ -132,21 +139,30 @@ export class Transcripts {
     return this.withPauses(assetId, b);
   }
 
-  /** Local transcripts made before the words were trimmed to the speech: trimmed once, and stored. */
+  /**
+   * Transcripts whose words do not show the pauses yet, fixed once and stored: with the file's
+   * voice envelope the words are tightened to where the voice sounds (both engines, W3 of
+   * docs/PLAN-AUDIO-CUTS-2.md); without it, local transcripts made before the words were
+   * trimmed to the speech are trimmed to the voice detector's.
+   */
   private trimming = new Map<string, Promise<TranscriptBundle>>();
   private untrimmable = new Set<string>();
   private withPauses(assetId: string, b: TranscriptBundle): Promise<TranscriptBundle> | TranscriptBundle {
     const tr = b.transcript;
-    const mark = `${assetId}:${tr.createdAt}`;
-    if (tr.engine !== "local" || tr.trimmed || this.untrimmable.has(mark)) return b;
+    const env = this.host.envelope?.(assetId);
+    const tighten = !!env?.voice && tr.tightened !== ENVELOPE_VERSION;
+    const mark = `${assetId}:${tr.createdAt}:${tighten ? "voice" : "vad"}`;
+    if (!tighten && (tr.engine !== "local" || tr.trimmed || tr.tightened)) return b;
+    if (this.untrimmable.has(mark)) return b;
     let run = this.trimming.get(mark);
     if (!run) {
       run = (async () => {
         try {
           const a = this.host.project().assets.find((x) => x.id === assetId);
           if (!a) return b;
-          const speech = await detectSpeech(assetPath(this.host.dir(), a.path));
-          const next: TranscriptBundle = { ...b, transcript: { ...tr, words: trimWordsToSpeech(tr.words, speech), trimmed: true } };
+          const next: TranscriptBundle = tighten
+            ? { ...b, transcript: { ...tr, words: tightenWords(tr.words, speechIslands(env!)), tightened: ENVELOPE_VERSION } }
+            : { ...b, transcript: { ...tr, words: trimWordsToSpeech(tr.words, await detectSpeech(assetPath(this.host.dir(), a.path))), trimmed: true } };
           // Only when the stored one is still the one that was read (a new transcription may have replaced it).
           const now = JSON.parse(await readFile(this.file(assetId), "utf8")) as TranscriptBundle;
           if (now.transcript?.createdAt !== tr.createdAt) return b;

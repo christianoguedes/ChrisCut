@@ -45,7 +45,7 @@ import type { CaptionToTranslate } from "../core/caption-translate.js";
 import { PAUSE_CUT_DEFAULT, reviewCuts, reviewSavings } from "../core/text-journey.js";
 import type { Transcript, TranscriptBundle } from "../core/transcript.js";
 import type { Project } from "../schema/project.js";
-import { friendlyError, scriptForModel, scriptRevision, type AgentQuery } from "./chat.js";
+import { friendlyError, scriptForModel, scriptRevision, snapRangeToPauses, type AgentQuery } from "./chat.js";
 import type { JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
 import type { ServerEvent, TextAiKind, TextAiState } from "./types.js";
@@ -382,7 +382,7 @@ function scriptSeconds(doc: ScriptDoc): number {
   return spanSeconds(doc, 0, doc.tokens.length - 1);
 }
 
-const SCRIPT_INTRO = `You receive the SCRIPT of an edited video: every word the edit plays, in timeline order, numbered (index@start text, timeline seconds). [pause N s] marks a silence; ~~text~~ is a word already cut from the video (not played); {caption: "x"} is what the caption shows when it differs; word= (an = right after a word) means it runs straight into the next word, so a cut between the two is audible. The video can be in any language: work in its language.`;
+const SCRIPT_INTRO = `You receive the SCRIPT of an edited video: every word the edit plays, in timeline order, numbered (index@start text, timeline seconds). [pause N s] marks a silence; ~~text~~ is a word already cut from the video (not played); {caption: "x"} is what the caption shows when it differs; entries are two spaces apart. A mark right after a word tells how a cut after it sounds: word‖ a clear pause follows, word| a short pause (the best places to start or end a range); word= it runs straight into the next word, so a cut between the two is audible. The video can be in any language: work in its language.`;
 
 // ---------- summary
 
@@ -393,7 +393,7 @@ The person wants a shorter version of the video that lasts about a target length
 Rules:
 - Each cut is a range of script indices (from and to inclusive) to remove from the video.
 - Remove whole sentences or whole clauses: what stays must sound natural when joined.
-- Prefer range limits that are not marked =: a cut that starts right after a word= or ends right before the word that follows one is audible.
+- Start and end every range at a ‖ or | mark (start right after a marked word, end on one) whenever one is within two words of where the meaning would put it; never at a = mark when another join is possible.
 - Keep the opening hook and the conclusion. Remove first repetitions, digressions, asides, weak or secondary passages and examples that repeat a point.
 - Ignore the ~~cut~~ words (already out of the video). A pause inside or next to a removed stretch can go with it.
 - Aim for a remaining length within about 10% of the target: the remaining length is the edit's length minus the stretches you remove.
@@ -445,7 +445,14 @@ async function summary(host: TextAiHost, rt: Runtime, body: Record<string, unkno
   const prompt = `Target length: about ${Math.round(aim)} s (the edit's words now span ${length.toFixed(1)} s).${discount} ${interfaceLanguage()}${instructionsLine(str(body.instructions))}\n<script>\n${scriptForModel(host.project(), s)}\n</script>`;
   const a = await askValid(rt, SUMMARY_SYSTEM, SUMMARY_SCHEMA, schema, prompt, signal);
   await stillSame(host, s);
-  return { revision: s.revision, cuts: joinRanges(a.cuts, "note").map((c) => ({ from: c.from, to: c.to, note: c.note })) };
+  // Each limit moves to a pause of the voice at most two words away (the person reviews the proposal); `asked` keeps the model's range.
+  return {
+    revision: s.revision,
+    cuts: joinRanges(a.cuts, "note").map((c) => {
+      const r = snapRangeToPauses(s, c.from, c.to, "removed");
+      return { from: r.from, to: r.to, note: c.note, ...(r.from !== c.from || r.to !== c.to ? { asked: { from: c.from, to: c.to } } : {}) };
+    }),
+  };
 }
 
 /**
@@ -517,7 +524,7 @@ Find the best HIGHLIGHTS of this video: stretches that work alone as a short vid
 Rules:
 - Each highlight lasts ${HIGHLIGHT_MIN} to ${HIGHLIGHT_MAX} seconds of the edit (timeline seconds of its first and last word).
 - It starts with a hook (a strong first sentence), is understandable without the rest of the video and ends on a complete thought.
-- Prefer limits that are not marked =: a highlight that starts right after a word= or ends on one is cut mid-sound.
+- Start and end every range at a ‖ or | mark (start right after a marked word, end on one) whenever one is within two words of where the meaning would put it; never at a = mark when another join is possible.
 - from and to: the script indices of its first and last word (inclusive), both played words.
 - title: a short title for the short video, at most 60 characters, in the interface language (given in the request).
 - quote: the first sentence of the stretch, as the script says it.
@@ -547,7 +554,7 @@ async function highlights(host: TextAiHost, rt: Runtime, body: Record<string, un
   const s = await scriptFor(host, body.revision);
   const n = s.doc.tokens.length;
   guardLength(scriptWords(s.doc));
-  type Item = { title: string; from: number; to: number; quote: string };
+  type Item = { title: string; from: number; to: number; quote: string; asked?: { from: number; to: number } };
   // Too short for even one highlight: nothing to ask.
   if (scriptSeconds(s.doc) < HIGHLIGHT_MIN) return { revision: s.revision, items: [] as Item[] };
   const schema = z.object({
@@ -570,11 +577,15 @@ async function highlights(host: TextAiHost, rt: Runtime, body: Record<string, un
   const a = await askValid(rt, HIGHLIGHTS_SYSTEM, HIGHLIGHTS_SCHEMA, schema, prompt, signal, { check, lenient: true });
   await stillSame(host, s);
   const items: Item[] = [];
-  for (const it of a.items) {
+  for (const it0 of a.items) {
     if (items.length >= count) break;
-    if (badLength(it) !== null) continue;
+    if (badLength(it0) !== null) continue;
+    // Its limits at pauses of the voice at most two words away, when that keeps a valid length.
+    const r = snapRangeToPauses(s, it0.from, it0.to, "kept");
+    const moved = (r.from !== it0.from || r.to !== it0.to) && badLength({ ...it0, ...r }) === null;
+    const it = moved ? { ...it0, ...r } : it0;
     if (items.some((o) => it.from <= o.to && o.from <= it.to)) continue;
-    items.push({ title: it.title.trim().slice(0, 60), from: it.from, to: it.to, quote: it.quote.trim() });
+    items.push({ title: it.title.trim().slice(0, 60), from: it.from, to: it.to, quote: it.quote.trim(), ...(moved ? { asked: { from: it0.from, to: it0.to } } : {}) });
   }
   return { revision: s.revision, items };
 }

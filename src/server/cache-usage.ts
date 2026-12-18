@@ -60,7 +60,7 @@ export const CACHE_KINDS: CacheKind[] = [
   { id: "tts", names: ["tts"], costly: true, writers: ["narration"] },
   { id: "waveforms", names: ["waveforms"] },
   // The loudness of each file, to place cuts where it is quiet (core/audio-envelope-node.ts).
-  { id: "envelope", names: ["envelope"] },
+  { id: "envelope", names: ["envelope"], writers: ["envelope"] },
   { id: "beats", names: ["beats"] },
   // The assistant described these (frames sent to the AI provider) or the computer worked long on them.
   { id: "visualLog", folder: "visualLog", costly: true, writers: ["visual-log"] },

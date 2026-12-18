@@ -224,7 +224,7 @@ describe("the assistant docked on the Text screen", () => {
     expect(call.prompt).toContain("screen: Text");
     expect((call.options.systemPrompt as { append: string }).append).toContain("chriscut-subtitles");
     const script = agent.results.at(-1)![0].result as { content: { text: string }[] };
-    expect(script.content[0].text).toMatch(/0@0\.50 Olá \| 1@1\.00 pessoal \| 2@1\.50 hoje/);
+    expect(script.content[0].text).toMatch(/0@0\.50 Olá {2}1@1\.00 pessoal {2}2@1\.50 hoje/);
     expect(script.content[0].text).toContain("[pause 2.1 s]");
     const cut = JSON.parse(lastResult(1).content[0].text);
     expect(cut.ok).toBe(true);

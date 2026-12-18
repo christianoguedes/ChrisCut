@@ -526,6 +526,8 @@ export class TextScreen {
 
   /** Job events (fed by main.ts): the progress shows in the clip's place. */
   onJob(job: JobSummary): void {
+    // A file's envelope was made (of the voice alone, it takes a while): the cuts from now on use it.
+    if (job.type === "envelope" && job.status === "done" && job.assetId && this.scripts.has(job.assetId)) void withEnvelope(this.scripts, job.assetId);
     if (job.type !== "transcribe") return;
     for (const [assetId, j] of this.jobs) {
       if (j.id !== job.id) continue;

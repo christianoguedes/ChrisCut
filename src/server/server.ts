@@ -439,7 +439,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   registerReframeRoutes(app, reframes, () => lp.dir);
   chatExtensions.push(reframeChatExtension(reframes, { project: () => lp.project, jobs }));
   // Loudness envelopes: every cut of speech lands where it is quiet (envelope.ts, core/cut-refine.ts).
-  const envelopes = new Envelopes({ dir: () => lp.dir, project: () => lp.project, media: () => media, envelopeOf: opts.envelopeOf });
+  const envelopes = new Envelopes({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    envelopeOf: opts.envelopeOf,
+    jobs,
+    // A new envelope (of the voice): the transcript's words are tightened to it (read() does it once and stores it).
+    ready: (assetId) => void transcripts.read(assetId).catch(() => undefined),
+  });
   registerEnvelopeRoutes(app, envelopes, () => lp.project);
   // Automatic ducking: speech of the files that speak (speech.ts).
   const speechIndex = new SpeechIndex({
@@ -1635,6 +1643,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     fetch: elevenFetch,
     whisper: whisperModel,
     agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
+    envelope: (assetId) => envelopes.knownOf(assetId),
     emit: (ev) => {
       broadcast(ev);
       // A new transcript is better speech for the ducking. A `partial` event (cuts found so far while
@@ -1645,6 +1654,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
   });
   registerTranscriptRoutes(app, transcripts);
+
+  /**
+   * The transcripts of the timeline's files with their envelopes, for a cut made on the server
+   * (the assistant, the Text workspace's AI jobs): the envelope is awaited, and the transcript read
+   * again once it is there (its words are tightened to the voice the first time).
+   */
+  async function scriptSources(): Promise<ScriptSources> {
+    const scripts: ScriptSources = new Map();
+    await Promise.all(
+      [...new Set(lp.project.clips.map((c) => c.asset))].map(async (id) => {
+        let b = await transcripts.read(id).catch(() => null);
+        if (!b) return;
+        const env = await envelopes.of(id);
+        if (env?.voice) b = (await transcripts.read(id).catch(() => null)) ?? b;
+        scripts.set(id, { transcript: b.transcript, analysis: b.analysis, ...(env ? { envelope: env } : {}) });
+      }),
+    );
+    // The timeline's order, as before.
+    const order = [...new Set(lp.project.clips.map((c) => c.asset))];
+    return new Map(order.filter((id) => scripts.has(id)).map((id) => [id, scripts.get(id)!]));
+  }
 
   // ---------- footage index and search ----------
 
@@ -1674,14 +1704,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     dir: () => lp.dir,
     project: () => lp.project,
     sources: () => media,
-    scripts: async () => {
-      const scripts: ScriptSources = new Map();
-      for (const id of new Set(lp.project.clips.map((c) => c.asset))) {
-        const b = await transcripts.read(id).catch(() => null);
-        if (b) scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
-      }
-      return envelopes.fill(scripts);
-    },
+    scripts: () => scriptSources(),
     transcript: (assetId) => transcripts.read(assetId).catch(() => null),
     settings,
     jobs,
@@ -1877,14 +1900,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           .map((a) => ({ asset: a.id, path: a.path, clips: lp.project.clips.filter((c) => c.asset === a.id).map((c) => c.id), ...(snap.media[a.id]?.hyperframes ?? { status: "error", error: t("server.notFound") }) }));
       },
       startTranscription: (assetId, o) => transcripts.start(assetId, o),
-      script: async () => {
-        const scripts: ScriptSources = new Map();
-        for (const id of new Set(lp.project.clips.map((c) => c.asset))) {
-          const b = await transcripts.read(id).catch(() => null);
-          if (b) scripts.set(id, { transcript: b.transcript, analysis: b.analysis });
-        }
-        return { sources: media, scripts: await envelopes.fill(scripts) };
-      },
+      script: async () => ({ sources: media, scripts: await scriptSources() }),
       envelope: (assetId) => envelopes.of(assetId),
       transcript: async (assetId) => {
         if (!lp.project.assets.some((a) => a.id === assetId)) throw new TranscriptError(404, t("server.assetMissing", { assetId: assetId }));

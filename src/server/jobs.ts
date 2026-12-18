@@ -12,7 +12,7 @@ export type JobStatus = "queued" | "running" | "done" | "error" | "canceled";
 
 export interface Job {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe" | "visual-log" | "footage" | "narration";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe" | "visual-log" | "footage" | "narration" | "envelope";
   label: string;
   status: JobStatus;
   progress: number;

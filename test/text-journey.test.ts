@@ -244,7 +244,8 @@ describe("applySources", () => {
   it("applyReview with envelopes cuts as deleteTokens does with them", () => {
     const p0 = parseProject({ format: { fps: 30 }, assets, tracks: [{ id: "v1" }], clips: [{ id: "f1", asset: "fala", track: "v1", start: 0, in: 0, out: 10 }] });
     const w = scripts.get("fala")!.transcript.words;
-    const env = fakeEnvelope(10, w.map((x) => [x.start, x.end + 0.05] as [number, number]));
+    // "pessoal" really ends at 1.3: the cut lands AIR_OUT after it, not where the word times put it.
+    const env = fakeEnvelope(10, w.map((x) => [x.start, x.text === "pessoal" ? 1.3 : x.end + 0.05] as [number, number]));
     const withEnv: ScriptSources = new Map([...scripts, ["fala", { ...scripts.get("fala")!, envelope: env }]]);
     const d = buildScript(p0, sources, withEnv);
     const keys = d.tokens.filter((k) => k.text === "hoje" || k.text === "vamos").map((k) => k.key);

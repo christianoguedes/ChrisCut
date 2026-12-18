@@ -84,7 +84,7 @@ describe("Text screen: cuts placed by the sound", () => {
   it("the envelope is served for a file with sound, and not for an unknown asset", async () => {
     const r = await fetch(`${srv.url}/api/envelope/fala`);
     expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ version: 1, hop: 0.005 });
+    expect(await r.json()).toMatchObject({ version: 2, hop: 0.005 });
     expect((await fetch(`${srv.url}/api/envelope/nada`)).status).toBe(404);
   });
 

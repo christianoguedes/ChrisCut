@@ -37,7 +37,7 @@ let original: Project;
 
 const project = async () => (JSON.parse(textOf(await tc.call("get_project"))) as { project: Project }).project;
 const script = async () => textOf(await tc.call("get_script"));
-const indexOf = (s: string, word: string) => Number(s.match(new RegExp(`(\\d+)@[\\d.]+ ${word}=?(?:\\s|$)`))![1]);
+const indexOf = (s: string, word: string) => Number(s.match(new RegExp(`(\\d+)@[\\d.]+ ${word}[=|‖]?(?:\\s|$)`))![1]);
 const reset = () => tc.json("update_project", { project: original as unknown as Record<string, unknown> });
 
 beforeAll(async () => {
@@ -95,6 +95,12 @@ describe("the assistant's cuts placed by the sound", () => {
     expect(s).toMatch(/\d+@[\d.]+ hoje= /);
     expect((s.match(/\d+@[\d.]+ \S+=(?:\s|$)/g) ?? []).length).toBe(1);
     expect(s).toContain("word= runs straight into the next word");
+    // The joins with a silence of the voice: 100 ms after "Olá" and "pessoal" (a short pause, |).
+    expect(s).toMatch(/\d+@[\d.]+ Olá\| /);
+    expect(s).toMatch(/\d+@[\d.]+ pessoal\| /);
+    expect(s).toContain("word‖ a clear pause");
+    // Entries two spaces apart, so the marks cannot be read as separators.
+    expect(s).not.toContain(" | ");
     expect(tc.prompt()).toContain("Never cut speech by writing clips[].in/out with patch_project");
   });
 

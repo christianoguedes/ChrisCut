@@ -1,7 +1,7 @@
 /** The cut refiner (src/core/cut-refine.ts): where a cut lands for the sound. Pure. */
 import { describe, expect, it } from "vitest";
-import { dbAt, decodeEnvelope, makeEnvelope, maxDb } from "../src/core/audio-envelope.js";
-import { auditSeams, edgeLimits, joinQualities, LISTEN, nearestOnGrid, refineByWords, refineEdge, widenToClean, WORD_SLACK, type EdgeRequest, type SeamQuality } from "../src/core/cut-refine.js";
+import { dbAt, decodeEnvelope, makeEnvelope, maxDb, silencesBetween, speechIslands } from "../src/core/audio-envelope.js";
+import { AIR_IN, AIR_OUT, auditSeams, edgeLimits, GUARD, joinQualities, LISTEN, nearestOnGrid, placeEdge, placeSpan, refineByWords, refineEdge, widenToClean, WORD_SLACK, type EdgeRequest, type PlaceRequest, type SeamQuality } from "../src/core/cut-refine.js";
 import { splitClip } from "../src/core/edit.js";
 import { parseProject } from "../src/schema/project.js";
 import { fakeEnvelope } from "./helpers.js";
@@ -184,5 +184,142 @@ describe("what the assistant is told", () => {
     const renamed = structuredClone(split);
     for (const c of renamed.clips) c.id = `x${c.id}`;
     expect(auditSeams(split, renamed, sources, envs)).toEqual([]);
+  });
+});
+
+describe("speech islands (round 2, W2)", () => {
+  it("joins silences under 40 ms, drops runs under 30 ms, and reaches the two ends of the file", () => {
+    // 35 ms gap (joined), 45 ms gap (not), a 25 ms blip alone, sound to the file's last value.
+    const e = fakeEnvelope(3, [[0, 0.4], [0.435, 0.8], [0.845, 1.2], [1.6, 1.625], [2.5, 3]], -20, -60, { voice: true });
+    expect(speechIslands(e)).toEqual([[0, 0.8], [0.845, 1.2], [2.5, 3]]);
+    // Cached per envelope.
+    expect(speechIslands(e)).toBe(speechIslands(e));
+    // The silences between them, clipped to the range asked.
+    expect(silencesBetween(e, 0.5, 2.7).map(([a, b]) => [+a.toFixed(3), +b.toFixed(3)])).toEqual([[0.8, 0.845], [1.2, 2.5]]);
+    expect(silencesBetween(e, 0.1, 0.3)).toEqual([]);
+    expect(silencesBetween(e, 1.3, 1.4)).toEqual([[1.3, 1.4]]);
+  });
+
+  it("the threshold: 12 dB over the floor, never more than 30 dB under the speech level", () => {
+    // Floor −60, speech −20: −48. A breath at −50 is not speech, a soft syllable at −45 is.
+    const levels = new Float64Array(400).fill(-60);
+    for (let i = 100; i < 120; i++) levels[i] = -50;
+    for (let i = 200; i < 220; i++) levels[i] = -45;
+    const e = { ...makeEnvelope(levels), floor: -60, speech: -20 };
+    expect(speechIslands(e)).toEqual([[1, 1.1]]);
+  });
+});
+
+describe("placeEdge (round 2, W4)", () => {
+  const voice = (spans: [number, number][]) => fakeEnvelope(4, spans, -20, -60, { voice: true });
+  const place = (env: ReturnType<typeof voice> | undefined, r: Partial<PlaceRequest> & Pick<PlaceRequest, "side" | "wanted">) =>
+    placeEdge(env, { grid: frames30, bounds: { lo: 0, hi: 4 }, ...r });
+  // Kept sound 1.0–1.5, a 200 ms silence, removed sound 1.7–2.2.
+  const env = voice([[1, 1.5], [1.7, 2.2]]);
+  const air = Math.min(1.5 + AIR_OUT, 1.7 - GUARD);
+
+  it("out, the reported join 150 ms late (inside the removed word): still in the silence, AIR_OUT after the kept sound", () => {
+    const r = place(env, { side: "out", wanted: 1.85, kept: { start: 1, end: 1.85 }, removed: { start: 1.85, end: 2.2 } });
+    expect(Math.abs(r.time - air)).toBeLessThanOrEqual(1 / 60 + 1e-9);
+    expect(r.time).toBeGreaterThanOrEqual(1.5);
+    expect(r.time).toBeLessThanOrEqual(1.7);
+    expect(r.quality).toBe("clean");
+    expect(onGrid(r.time, frames30)).toBe(true);
+  });
+
+  it("out, the reported join 150 ms early: the same place", () => {
+    const r = place(env, { side: "out", wanted: 1.35, kept: { start: 1, end: 1.35 }, removed: { start: 1.35, end: 2.2 } });
+    expect(Math.abs(r.time - air)).toBeLessThanOrEqual(1 / 60 + 1e-9);
+    expect(r.quality).toBe("clean");
+  });
+
+  it("in: AIR_IN before the kept sound", () => {
+    // Removed 1.0–1.5, kept from 1.7.
+    const r = place(env, { side: "in", wanted: 1.6, kept: { start: 1.7, end: 2.2 }, removed: { start: 1, end: 1.5 } });
+    expect(Math.abs(r.time - (1.7 - AIR_IN))).toBeLessThanOrEqual(1 / 60 + 1e-9);
+    expect(r.time).toBeLessThanOrEqual(1.7);
+    expect(r.quality).toBe("clean");
+  });
+
+  it("no kept word next to it (a kept pause): the wanted time, when it is inside the silence", () => {
+    const r = place(env, { side: "out", wanted: 1.6, removed: { start: 1.7, end: 2.2 } });
+    expect(r.time).toBeCloseTo(1.6, 9);
+  });
+
+  it("a silence with no frame inside: the frame nearest its middle", () => {
+    // 40 ms of silence, 1.025–1.065; frames of 24 fps from 0.024: 1.024 and 1.0657.
+    const e = voice([[0.5, 1.025], [1.065, 1.5]]);
+    const grid = { origin: 0.024, step: 1 / 24 };
+    const r = placeEdge(e, { side: "out", wanted: 1.04, kept: { start: 0.5, end: 1.03 }, removed: { start: 1.06, end: 1.5 }, grid, bounds: { lo: 0, hi: 4 } });
+    expect(r.time).toBeCloseTo(1.0657, 3);
+  });
+
+  it("no silence (one breath): the deepest valley, never past either word's middle", () => {
+    // Loud 1.0–2.0 with a dip at 1.6–1.65; the words 1.0–1.5 and 1.5–2.0.
+    const levels = new Float64Array(800).fill(-60);
+    for (let i = 200; i < 400; i++) levels[i] = -20;
+    for (let i = 320; i < 330; i++) levels[i] = -42;
+    const e = { ...makeEnvelope(levels), floor: -60, speech: -20, voice: true as const };
+    const r = place(e, { side: "out", wanted: 1.5, kept: { start: 1, end: 1.5 }, removed: { start: 1.5, end: 2 } });
+    expect(r.time).toBeCloseTo(1.6333, 3);
+    expect(r.time).toBeGreaterThanOrEqual(1.25);
+    expect(r.time).toBeLessThanOrEqual(1.75);
+    expect(r.quality).not.toBe("clean");
+    // A dip past the removed word's middle is not reached.
+    const far = new Float64Array(levels);
+    far.fill(-20, 320, 330);
+    for (let i = 360; i < 370; i++) far[i] = -42;
+    const r2 = place({ ...makeEnvelope(far), floor: -60, speech: -20, voice: true as const }, { side: "out", wanted: 1.5, kept: { start: 1, end: 1.5 }, removed: { start: 1.5, end: 1.7 } });
+    expect(r2.time).toBeLessThanOrEqual(1.6 + 1e-9);
+  });
+
+  it("two silences in the span: the longer one near the kept word's edge wins over a short one", () => {
+    // Kept 1.0–1.3, a 50 ms gap (a stop inside the word), 1.35–1.5, then 200 ms of silence.
+    const e = voice([[1, 1.3], [1.35, 1.5], [1.7, 2.2]]);
+    const r = place(e, { side: "out", wanted: 1.5, kept: { start: 1, end: 1.5 }, removed: { start: 1.7, end: 2.2 } });
+    expect(r.time).toBeGreaterThan(1.5);
+    expect(r.time).toBeLessThan(1.7);
+  });
+
+  it("a mix envelope too flat to show pauses (15 dB): round 1's narrow search", () => {
+    const flat = fakeEnvelope(4, [[1, 1.5], [1.7, 2.2]], -45, -60);
+    const req = { side: "out" as const, wanted: 1.52, kept: { start: 1, end: 1.5 }, removed: { start: 1.6, end: 2.2 } };
+    const l = edgeLimits("out", req.wanted, req.kept, req.removed);
+    expect(place(flat, req)).toEqual(refineEdge(flat, { side: "out", wanted: req.wanted, lo: l.lo, hi: l.hi, grid: frames30 }));
+    // No envelope: the frame nearest to wanted.
+    const none = place(undefined, req);
+    expect(none.time).toBeCloseTo(46 / 30, 9);
+    expect(none.quality).toBe("unknown");
+  });
+
+  it("a loose word: the search goes MAX_REACH from wanted on its side, not to its middle", () => {
+    const span = placeSpan({ side: "out", wanted: 1.5, kept: { start: 1, end: 1.5 }, removed: { start: 1.5, end: 3, loose: true }, bounds: { lo: 0, hi: 4 } });
+    expect(span).toEqual({ lo: 1.25, hi: 1.8 });
+  });
+
+  it("seeded random cases: on the grid, inside the span, the same answer twice", () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    for (let n = 0; n < 200; n++) {
+      const spans: [number, number][] = [];
+      for (let t = 0.2; t < 3.8; ) {
+        const len = 0.05 + rnd() * 0.4;
+        spans.push([t, Math.min(3.9, t + len)]);
+        t += len + rnd() * 0.15;
+      }
+      const e = voice(spans);
+      const a = 0.5 + rnd() * 2.5;
+      const kept = { start: a - 0.3, end: a };
+      const removed = { start: a + rnd() * 0.1, end: a + 0.4 };
+      const side = rnd() < 0.5 ? "out" : "in";
+      const grid = { origin: rnd() * 0.03, step: 1 / [24, 25, 30, 60][Math.floor(rnd() * 4)]! };
+      const req: PlaceRequest = side === "out" ? { side, wanted: a, kept, removed, grid, bounds: { lo: 0, hi: 4 } } : { side, wanted: a, kept: removed, removed: kept, grid, bounds: { lo: 0, hi: 4 } };
+      const r = placeEdge(e, req);
+      expect(onGrid(r.time, grid)).toBe(true);
+      const sp = placeSpan(req);
+      expect(r.time).toBeGreaterThanOrEqual(sp.lo - grid.step);
+      expect(r.time).toBeLessThanOrEqual(sp.hi + grid.step);
+      expect(placeEdge(e, req)).toEqual(r);
+    }
   });
 });

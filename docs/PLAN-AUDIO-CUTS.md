@@ -1,6 +1,6 @@
 # Plan: cuts that respect the sound
 
-Status: **done** (L1, L2 and L3; section 11 lists what differs from the order below). This file was the work order and stays as the record of the decisions.
+Status: **done** (L1, L2 and L3; section 11 lists what differs from the order below). This file was the work order and stays as the record of the decisions. Round 2 (`docs/PLAN-AUDIO-CUTS-2.md`, done) replaced how an edge is placed (`placeEdge`: inside the silence, with air) and measures the envelope from the voice alone; read it with this one.
 It was written for agents that did not take part in the investigation, so it repeats
 things on purpose.
 
@@ -439,7 +439,7 @@ export function auditSeams(prev: Project, next: Project, sources: Sources, scrip
 2. **No schema change, no `DOC_VERSION` bump.** The seam fade is engine behaviour; the envelope is cache.
 3. **Cuts stay on the frame grid** for clips already on the timeline, like every video editor. Sub-frame edges are used only where the clip is new (`insertTranscribed`'s `in`).
 4. **The model never gives the final cut time for speech.** It gives words (or a rough time range); code places the cut.
-5. **Tools report, they do not change what was asked.** No automatic widening of a range, no refusal of `patch_project`.
+5. **Tools report, they do not change what was asked.** No automatic widening of a range, no refusal of `patch_project`. Round 2 (approved by the owner) makes one exception: the **Summary and Highlights jobs** move each limit to a pause of the voice at most two words away, because their result is a proposal the person reviews before anything is cut (`snapRangeToPauses`, the model's own range kept as `asked`). `cut_script_ranges` and the other tools still only report (`suggest`).
 6. **No interface text or switch** for any of this.
 7. **Fallback is today's behaviour.** No envelope → same output as before.
 
@@ -493,3 +493,5 @@ export function auditSeams(prev: Project, next: Project, sources: Sources, scrip
 - `cut_time_ranges` moves each end by at most 0.15 s × the clip's speed (source seconds), and also refuses ranges outside the clip or overlapping.
 - The envelope is switched off in tests (`CHRISCUT_ENVELOPE=off`) unless the server is given `envelopeOf`; the Text screen gets it with `withEnvelope` (`web/src/api.ts`), keeping the one it had when a transcript is fetched again.
 - `apply_transcript_cuts` answers `seams` (and `rough` with clip, side and time) from `auditSeams`, since its clips are new.
+
+Round 2 (`docs/PLAN-AUDIO-CUTS-2.md`) changed some of the above: `refineRange`, `restoreTokens`, `insertTranscribed`, `cut_time_ranges` and `joinQualities` now place each edge with `placeEdge` (`refineEdge` + `edgeLimits` stay only for a mix envelope too flat to show pauses); the `=` mark is joined by `‖` and `|` (pauses of the voice), and `suggest` looks for joins with a pause of 60 ms or more.

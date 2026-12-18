@@ -27,6 +27,9 @@ process.env.CHRISCUT_BACKGROUND_IDLE_MS = "0";
 // Cuts follow the word times only: a test that wants cuts placed by the sound gives scripted envelopes (the `envelopeOf`
 // server option) or calls the pure code with one; measuring real fixture files would move every other test's cuts.
 process.env.CHRISCUT_ENVELOPE = "off";
+// Envelopes are of the mix: DeepFilterNet in vendor/ (npm run deepfilter) must not change what a test measures.
+// test/audio-envelope.test.ts turns it on with the fake deep-filter.
+process.env.CHRISCUT_ENVELOPE_VOICE = "off";
 // A real footage search model on this machine (CHRIS_SIGLIP) is for the real-model test blocks only, which read
 // CHRIS_SIGLIP_REAL: no test server may find it and start indexing its media with it in the background.
 if (process.env.CHRIS_SIGLIP) {
