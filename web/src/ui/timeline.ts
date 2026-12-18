@@ -139,6 +139,8 @@ export class TimelineView {
     this.content.addEventListener("pointermove", (e) => this.onPointerMove(e));
     this.content.addEventListener("pointerup", () => this.onPointerUp());
     this.content.addEventListener("pointercancel", () => this.onPointerUp());
+    // A release the page never saw (outside the window, over another app) must still end the drag.
+    this.content.addEventListener("lostpointercapture", () => this.onPointerUp());
     // Double click: detected on pointerdown (the first click re-renders the timeline, so the
     // browser's dblclick would land on the lanes, not on the clip).
     this.content.addEventListener("contextmenu", (e) => this.onContextMenu(e));
@@ -173,6 +175,8 @@ export class TimelineView {
         this.drag = null;
         this.store.cancel();
       }
+      // Playing or pausing hands the playhead to the player: the mouse lets go of it.
+      if (e.key === " " && this.drag?.kind === "scrub") this.drag = null;
     });
     new ResizeObserver(() => this.render()).observe(this.scroll);
   }
@@ -1141,6 +1145,11 @@ export class TimelineView {
         const r = el.getBoundingClientRect();
         this.content.style.cursor = e.clientX - r.left <= EDGE_PX || r.right - e.clientX <= EDGE_PX ? "ew-resize" : "grab";
       } else this.content.style.cursor = "";
+      return;
+    }
+    // No button held: the release was missed, so the mouse is only passing over.
+    if (e.buttons === 0) {
+      this.onPointerUp();
       return;
     }
     if (d.kind === "scrub") {

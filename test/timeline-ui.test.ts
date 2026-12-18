@@ -497,6 +497,26 @@ describe("tracks", () => {
     await expect.poll(async () => (await top())[0]).toBe(0);
   });
 
+  it("Space takes the playhead from the mouse: a scrub stops following it", async () => {
+    const ruler = await box(".tl-ruler");
+    const y = ruler.y + ruler.height / 2;
+    const time = () => page.evaluate(() => window.chrisCut.state().time);
+    await page.mouse.move(ruler.x + 200, y);
+    await page.mouse.down();
+    await expect.poll(time).toBeGreaterThan(0);
+    await page.keyboard.press(" "); // play
+    await page.keyboard.press(" "); // pause
+    const t0 = await time();
+    await page.mouse.move(ruler.x + 40, y, { steps: 4 });
+    expect(await time()).toBe(t0);
+    await page.mouse.up();
+    // A new press scrubs again.
+    await page.mouse.move(ruler.x + 40, y);
+    await page.mouse.down();
+    await expect.poll(time).toBeLessThan(t0);
+    await page.mouse.up();
+  });
+
   it("double click on a track name renames it in place (Enter saves, Esc cancels, undo)", async () => {
     await page.dblclick('.tl-head[data-track="v2"] .name');
     const input = page.locator('.tl-head[data-track="v2"] input.rename');
