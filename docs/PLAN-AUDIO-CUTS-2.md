@@ -313,13 +313,18 @@ removes less is taken; with no envelope the ranges are exactly the model's.
 
 ## 4. Things to tell the owner
 
-- **Which engine made the transcript in the failed test?** This plan was measured with
-  the local engine. ElevenLabs gives better word times, so C2 weighs less there; C1, C3
-  and C4 are the same.
-- **Preview or exported file?** The preview switches `<video>` elements at a cut and
-  sets their volume once per screen frame; on tight cuts it can swallow or add a few
-  tens of milliseconds that the export does not. Judge cut quality on an export. If the
-  preview is the problem, that is the Web Audio item of round 1's "Later".
+- **The owner's test used the local engine (whisper.cpp)**, the same as the measurements
+  here, so C2 applies in full. ElevenLabs gives better word times (C2 weighs less
+  there); C1, C3 and C4 are the same. Run the bench with both engines when a key is at hand.
+- **The owner listened in the preview, not in an export.** The preview switches
+  `<video>` elements at a cut and sets their volume once per screen frame; on tight cuts
+  it can swallow or add a few tens of milliseconds that the export does not. So part of
+  what was heard may be the preview, and this plan cannot tell how much: the
+  measurements here are of where the cuts land in the file, which is wrong either way.
+  **When W4 is done, the agent exports the test cut and compares it by ear and by the
+  bench with the preview.** If the export is good and the preview still is not, the
+  preview needs its own work (the Web Audio item of round 1's "Later"): report it to the
+  owner, do not start it inside this plan.
 - Material that is already tightly edited (shorts with music) has few pauses. After
   this plan its cuts land in the best place there is; they cannot sound like cuts made
   in a recording with natural pauses.
