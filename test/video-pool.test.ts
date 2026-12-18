@@ -1,98 +1,39 @@
 /**
- * The preview's video elements following the clock (web/src/engine/video-pool.ts), with
- * scripted elements and a scripted clock: an element whose seeks take longer than the drift
- * the pool tolerates (a busy computer, a slow decoder) must catch the clock in a jump or two
+ * The preview's video elements following the clock (web/src/engine/video-pool.ts and
+ * follow.ts), with scripted elements and a scripted clock: an element whose seeks take longer
+ * than the drift the pool tolerates (a busy computer, a slow decoder), or that takes long to
+ * run again after them (sound on a Bluetooth output), must catch the clock in a jump or two
  * and keep a frame on screen, not seek again and again without ever showing one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveTimeline, type ResolvedClip, type SourceInfo } from "../src/core/timeline.js";
 import { parseProject } from "../src/schema/project.js";
+import { Leads, StartGate } from "../web/src/engine/follow.js";
 import { VideoPool } from "../web/src/engine/video-pool.js";
+import { FakeMedia as FakeVideo } from "./fake-media.js";
 
 const FPS = 30;
 const TICK = 1 / 60;
 
-/** A `<video>` that plays with the scripted clock and takes `latency` seconds to seek. */
-class FakeVideo {
-  static made: FakeVideo[] = [];
-  /** Seconds a seek takes (the clock keeps running meanwhile). */
-  static latency = 0;
-  paused = true;
-  seeking = false;
-  readyState = 4;
-  playbackRate = 1;
-  muted = false;
-  volume = 1;
-  duration = 60;
-  src = "";
-  preload = "";
-  playsInline = false;
-  crossOrigin: string | null = null;
-  /** Seeks asked for. */
-  seeks = 0;
-  /** Frames (ticks) it had no picture to give. */
-  blank = 0;
-  private at = 0;
-  private landing: { to: number; left: number } | null = null;
-  private listeners = new Map<string, (() => void)[]>();
+const sources = new Map<string, SourceInfo>([
+  ["v", { kind: "video", duration: 60, width: 720, height: 1280, hasAudio: true }],
+  ["silent", { kind: "video", duration: 60, width: 720, height: 1280, hasAudio: false }],
+]);
 
-  constructor() {
-    FakeVideo.made.push(this);
-  }
-  /** As in the browser: while it seeks, where it is going. */
-  get currentTime(): number {
-    return this.landing ? this.landing.to : this.at;
-  }
-  set currentTime(v: number) {
-    this.seeks++;
-    this.seeking = true;
-    this.readyState = 1;
-    this.landing = { to: v, left: FakeVideo.latency };
-  }
-  play(): Promise<void> {
-    this.paused = false;
-    return Promise.resolve();
-  }
-  pause(): void {
-    this.paused = true;
-  }
-  addEventListener(ev: string, fn: () => void): void {
-    this.listeners.set(ev, [...(this.listeners.get(ev) ?? []), fn]);
-  }
-  removeAttribute(): void {}
-  load(): void {}
-  remove(): void {}
-
-  /** The clock moved `dt` seconds. */
-  advance(dt: number): void {
-    if (this.landing) {
-      this.landing.left -= dt;
-      if (this.landing.left > 1e-9) {
-        this.blank++;
-        return;
-      }
-      this.at = this.landing.to;
-      this.landing = null;
-      this.seeking = false;
-      this.readyState = 4;
-      for (const fn of this.listeners.get("seeked") ?? []) fn();
-      return;
-    }
-    if (!this.paused) this.at += dt * this.playbackRate;
-  }
-}
-
-const sources = new Map<string, SourceInfo>([["v", { kind: "video", duration: 60, width: 720, height: 1280, hasAudio: true }]]);
-
-function clips(speed = 1): ResolvedClip[] {
+function timeline(list: Record<string, unknown>[]): ResolvedClip[] {
   const project = parseProject({
     format: { fps: FPS },
-    assets: [{ id: "v", type: "video", path: "v.mp4" }],
-    tracks: [{ id: "v1" }],
-    clips: [{ id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 40, ...(speed !== 1 ? { speed } : {}) }],
+    assets: [
+      { id: "v", type: "video", path: "v.mp4" },
+      { id: "silent", type: "video", path: "silent.mp4" },
+    ],
+    tracks: [{ id: "v1" }, { id: "v2" }],
+    clips: list,
   });
   return resolveTimeline(project, sources).clips;
 }
+
+const clips = (speed = 1): ResolvedClip[] => timeline([{ id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 40, ...(speed !== 1 ? { speed } : {}) }]);
 
 let pool: VideoPool;
 let now = 0;
@@ -109,13 +50,38 @@ function run(list: ResolvedClip[], from: number, seconds: number, playing = true
   return t;
 }
 
+/**
+ * Play pressed at `from`, as the engine does it: the clock is held until the gate lets it go.
+ * Returns the time it ended at and how long the clock was held.
+ */
+function press(list: ResolvedClip[], from: number, seconds: number): { t: number; held: number } {
+  const gate = new StartGate();
+  gate.hold(now);
+  let held = true;
+  let waited = 0;
+  let t = from;
+  for (let i = 0; i < Math.round(seconds / TICK); i++) {
+    const g = held ? gate.open() : undefined;
+    pool.sync(list, t, true, FPS, undefined, undefined, undefined, g);
+    const ahead = g ? g.settle(now) : null;
+    if (ahead !== null) {
+      held = false;
+      t += ahead;
+    }
+    for (const v of FakeVideo.made) v.advance(TICK);
+    now += TICK * 1000;
+    if (held) waited += TICK;
+    else t += TICK;
+  }
+  return { t, held: waited };
+}
+
 beforeEach(() => {
-  FakeVideo.made = [];
-  FakeVideo.latency = 0;
+  FakeVideo.reset();
   now = 0;
   vi.stubGlobal("document", { createElement: () => new FakeVideo() });
   vi.spyOn(performance, "now").mockImplementation(() => now);
-  pool = new VideoPool({ container: { appendChild: () => {} } as unknown as HTMLElement, urlFor: (_c, variant) => `/media/v?variant=${variant}` });
+  pool = new VideoPool({ container: { appendChild: () => {} } as unknown as HTMLElement, urlFor: (c, variant) => `/media/${c.asset.id}?variant=${variant}`, leads: new Leads() });
   pool.hqEnabled = false;
 });
 
@@ -133,7 +99,7 @@ describe("video pool: an element that falls behind the clock", () => {
     const before = el.seeks;
     t = run(list, t, 2);
     // The computer stalls the element for half a second (it keeps the same frame).
-    el.advance(-0.5 / el.playbackRate);
+    el.stall(0.5);
     el.blank = 0;
     t = run(list, t, 6);
     // Seeking to where the clock is would land 0.4 s late, every time: one seek each 0.4 s, for ever.
@@ -143,7 +109,7 @@ describe("video pool: an element that falls behind the clock", () => {
     expect(el.blank * TICK).toBeLessThan(1);
     // What it learned stays: the next stall is caught in one jump.
     const learned = el.seeks;
-    el.advance(-0.5 / el.playbackRate);
+    el.stall(0.5);
     t = run(list, t, 3);
     expect(el.seeks - learned).toBe(1);
     expect(Math.abs(el.currentTime - t)).toBeLessThan(0.1);
@@ -156,7 +122,7 @@ describe("video pool: an element that falls behind the clock", () => {
     const el = FakeVideo.made[0]!;
     const before = el.seeks;
     t = run(list, t, 1);
-    el.advance(-1 / el.playbackRate);
+    el.stall(1);
     t = run(list, t, 6);
     expect(el.seeks - before).toBeLessThanOrEqual(2);
     expect(Math.abs(el.currentTime - 2 * t) / 2).toBeLessThan(0.1);
@@ -179,7 +145,7 @@ describe("video pool: an element that falls behind the clock", () => {
     let t = run(list, 0, 1, false);
     const el = FakeVideo.made[0]!;
     t = run(list, t, 1);
-    el.advance(-0.5);
+    el.stall(0.5);
     // One tick: the catch-up seek starts. Then the person clicks 20 s ahead.
     t = run(list, t, TICK);
     expect(el.seeking).toBe(true);
@@ -210,9 +176,166 @@ describe("video pool: an element that falls behind the clock", () => {
     const t = run(list, 0, 1, false);
     const el = FakeVideo.made[0]!;
     run(list, t, 1);
-    el.advance(-0.5);
+    el.stall(0.5);
     run(list, t + 1, TICK);
     expect(el.readyState).toBe(1);
     expect(pool.frameFor("c1")).toBe(el);
+  });
+});
+
+describe("video pool: an element with sound on a slow sound output", () => {
+  // What a Mac with a Bluetooth headset does: the seek is done in 50 ms, the position then
+  // stays where it landed for 0.3 s more (0.8 s after play()) while the sound output starts.
+  beforeEach(() => {
+    FakeVideo.latency = 0.05;
+    FakeVideo.resumeDelay = 0.3;
+    FakeVideo.startDelay = 0.8;
+  });
+
+  it("is left alone until it runs again: a jump or two catch the clock, then one", () => {
+    const list = clips();
+    let t = run(list, 0, 1, false);
+    const el = FakeVideo.made[0]!;
+    const rested = el.seeks;
+    // Started without the hold of Play (as at a cut): 0.8 s late, then it learns.
+    t = run(list, t, 6);
+    // Judged while frozen it would be seeked every 0.2 s, for ever: 30 seeks here.
+    expect(el.seeks - rested).toBeLessThanOrEqual(2);
+    expect(Math.abs(el.currentTime - t)).toBeLessThan(0.05);
+    const learned = el.seeks;
+    el.stall(0.5);
+    t = run(list, t, 3);
+    expect(el.seeks - learned).toBe(1);
+    expect(Math.abs(el.currentTime - t)).toBeLessThan(0.05);
+  });
+
+  it("does the same on a clip with speed", () => {
+    const list = clips(2);
+    let t = run(list, 0, 1, false);
+    const el = FakeVideo.made[0]!;
+    const rested = el.seeks;
+    t = run(list, t, 6);
+    expect(el.seeks - rested).toBeLessThanOrEqual(2);
+    expect(Math.abs(el.currentTime - 2 * t) / 2).toBeLessThan(0.05);
+  });
+
+  it("the next clip uses what the first one learned (one jump after its cut)", () => {
+    const list = timeline([
+      { id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 4 },
+      { id: "c2", asset: "v", track: "v1", start: 4, in: 10, out: 30 },
+    ]);
+    let t = run(list, 0, 1, false);
+    t = run(list, t, 3.5);
+    const second = FakeVideo.made[1]!;
+    // Waiting at its `in`, paused.
+    expect(second.seeks).toBe(1);
+    expect(second.paused).toBe(true);
+    t = run(list, t, 3);
+    // It starts 0.8 s late and catches the clock with one seek aimed by the first clip's lead.
+    expect(second.seeks).toBe(2);
+    expect(Math.abs(second.currentTime - (10 + t - 4))).toBeLessThan(0.05);
+  });
+
+  it("a silent element keeps its own lead (it runs again at once)", () => {
+    const list = timeline([
+      { id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 40 },
+      { id: "c2", asset: "silent", track: "v2", start: 0, in: 0, out: 40 },
+    ]);
+    let t = run(list, 0, 1, false);
+    const [loud, silent] = FakeVideo.made as [FakeVideo, FakeVideo];
+    expect(silent.muted).toBe(true);
+    t = run(list, t, 4);
+    const before = silent.seeks;
+    silent.stall(0.5);
+    t = run(list, t, 2);
+    // One seek, landing 0.05 s late at most the first time: never the 0.35 s the loud one needs.
+    expect(silent.seeks - before).toBeLessThanOrEqual(2);
+    expect(Math.abs(silent.currentTime - t)).toBeLessThan(0.05);
+    expect(Math.abs(loud.currentTime - t)).toBeLessThan(0.05);
+  });
+
+  it("at Play the clock waits for it: nothing starts late, nothing seeks", () => {
+    const list = timeline([
+      { id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 40 },
+      { id: "c2", asset: "silent", track: "v2", start: 0, in: 0, out: 40 },
+    ]);
+    run(list, 5, 1, false);
+    const [loud, silent] = FakeVideo.made as [FakeVideo, FakeVideo];
+    const rested = [loud.seeks, silent.seeks];
+    const { t, held } = press(list, 5, 4);
+    // Held while the sound output started, and a moment more to see the element run.
+    expect(held).toBeGreaterThan(0.8);
+    expect(held).toBeLessThan(1);
+    expect([loud.seeks, silent.seeks]).toEqual(rested);
+    expect(Math.abs(loud.currentTime - t)).toBeLessThan(0.03);
+    expect(Math.abs(silent.currentTime - t)).toBeLessThan(0.03);
+  });
+
+  it("the person moving the playhead while the clock is held starts it again from there", () => {
+    const list = clips();
+    run(list, 5, 1, false);
+    const el = FakeVideo.made[0]!;
+    press(list, 5, 0.4);
+    expect(el.paused).toBe(false);
+    const { t } = press(list, 20, 4);
+    expect(el.seeks).toBe(2);
+    expect(Math.abs(el.currentTime - t)).toBeLessThan(0.03);
+  });
+});
+
+describe("video pool: the clock at Play", () => {
+  it("does not wait when nothing has sound, nor for an element the browser refuses to play", async () => {
+    const silent = timeline([{ id: "c2", asset: "silent", track: "v2", start: 0, in: 0, out: 40 }]);
+    run(silent, 5, 1, false);
+    expect(press(silent, 5, 1).held).toBe(0);
+
+    FakeVideo.refused = true;
+    const list = clips();
+    run(list, 5, 1, false);
+    // The refusal comes after the frame that asked.
+    press(list, 5, TICK);
+    await Promise.resolve();
+    expect(press(list, 5, 1).held).toBe(0);
+  });
+
+  it("gives up on an element that never runs", () => {
+    FakeVideo.startDelay = 60;
+    const list = clips();
+    run(list, 5, 1, false);
+    const { held } = press(list, 5, 3);
+    expect(held).toBeGreaterThan(1);
+    expect(held).toBeLessThan(2);
+  });
+});
+
+describe("video pool: the rate of an element with sound", () => {
+  it("is not touched while the drift is too small to see or hear", () => {
+    const list = clips();
+    let t = run(list, 5, 1, false);
+    const el = FakeVideo.made[0]!;
+    t = run(list, t, 1);
+    const writes = el.rateWrites;
+    el.stall(0.02);
+    t = run(list, t, 5);
+    expect(el.rateWrites).toBe(writes);
+    expect(el.playbackRate).toBe(1);
+  });
+
+  it("is nudged for a bigger one, in steps, and goes back to exactly 1", () => {
+    const list = clips();
+    let t = run(list, 5, 1, false);
+    const el = FakeVideo.made[0]!;
+    t = run(list, t, 1);
+    const writes = el.rateWrites;
+    const seeks = el.seeks;
+    el.stall(0.1);
+    t = run(list, t, 2 * TICK);
+    expect(el.playbackRate).toBe(1.05);
+    t = run(list, t, 12);
+    expect(el.seeks).toBe(seeks);
+    expect(Math.abs(el.currentTime - t)).toBeLessThan(0.011);
+    expect(el.playbackRate).toBe(1);
+    // 720 frames went by: the rate was written a handful of times, not on each.
+    expect(el.rateWrites - writes).toBeLessThan(15);
   });
 });

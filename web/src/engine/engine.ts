@@ -22,6 +22,7 @@ import { Compositor, type DrawItem } from "./compositor.js";
 import { SoundPool } from "./sound-pool.js";
 import { SubtitleLayer, setCustomCaptionState } from "./subtitles.js";
 import { LOOKAHEAD, VideoPool } from "./video-pool.js";
+import { Leads, StartGate } from "./follow.js";
 import { htmlInCanvasForm, LiveLayer, type LiveClip } from "./live-layer.js";
 import { reportActivity } from "../activity.js";
 
@@ -69,6 +70,9 @@ export class PreviewEngine {
   private _playing = false;
   private wall0 = 0;
   private t0 = 0;
+  /** Play was just pressed: the clock stays on `t0` until the elements with sound run. */
+  private held = false;
+  private gate = new StartGate();
   private raf = 0;
   private listeners = new Map<keyof EngineEvents, Set<Listener<never>>>();
   /** Max preview canvas size (longest side, device px). */
@@ -83,11 +87,13 @@ export class PreviewEngine {
     private readonly mediaHost: HTMLElement,
   ) {
     this.compositor = new Compositor(canvas);
+    const leads = new Leads();
     this.pool = new VideoPool({
       container: mediaHost,
       urlFor: (c, variant) => this.mediaUrl(c.asset.id, variant),
+      leads,
     });
-    this.sounds = new SoundPool(mediaHost);
+    this.sounds = new SoundPool(mediaHost, leads);
     this.subs = new SubtitleLayer(overlay);
     const form = htmlInCanvasForm();
     if (form) {
@@ -167,12 +173,15 @@ export class PreviewEngine {
     this._playing = true;
     this.t0 = this._time;
     this.wall0 = performance.now();
+    this.held = true;
+    this.gate.hold(this.wall0);
     this.emit("state", { playing: true });
   }
 
   pause(): void {
     if (!this._playing) return;
     this._playing = false;
+    this.held = false;
     this._time = this.snapToFrame(this.clockTime());
     this.emit("state", { playing: false });
     this.emit("time", this._time);
@@ -187,6 +196,7 @@ export class PreviewEngine {
     this._time = Math.max(0, Math.min(this.duration, t));
     this.t0 = this._time;
     this.wall0 = performance.now();
+    if (this.held) this.gate.hold(this.wall0);
     this.emit("time", this._time);
   }
 
@@ -326,7 +336,21 @@ export class PreviewEngine {
   }
 
   private clockTime(): number {
-    return this.t0 + (performance.now() - this.wall0) / 1000;
+    return this.held ? this.t0 : this.t0 + (performance.now() - this.wall0) / 1000;
+  }
+
+  /**
+   * At Play the clock waits for the elements with sound to run, then starts from where they
+   * are: they take a moment (long on a Bluetooth output), and a clock that left without them
+   * would have them jump to catch it.
+   */
+  private startClock(gate: StartGate): void {
+    const now = performance.now();
+    const ahead = gate.settle(now);
+    if (ahead === null) return;
+    this.held = false;
+    this.t0 = this._time + ahead;
+    this.wall0 = now;
   }
 
   private snapToFrame(t: number): number {
@@ -370,6 +394,7 @@ export class PreviewEngine {
       if (t >= tl.duration) {
         this._time = tl.duration;
         this._playing = false;
+        this.held = false;
         this.emit("state", { playing: false });
       } else this._time = t;
       this.emit("time", this._time);
@@ -380,11 +405,13 @@ export class PreviewEngine {
     const live = this.live ? tl.clips.filter((c) => this.isLive(c)) : [];
     const voice = this.snapshot?.voice;
     const duck = this.duckFor(tl);
-    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout);
+    const gate = this.held ? this.gate.open() : undefined;
+    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout, gate);
     // The video just got ready: keep the live frame until the video shows this instant.
     const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
     if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));
-    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing, voice, duck);
+    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing, voice, duck, gate);
+    if (gate) this.startClock(gate);
     this.subs.update(t);
     // A paint that never came (hidden window): draw with what there is.
     if (this.drawPending) this.flushDraw();

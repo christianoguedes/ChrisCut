@@ -20,14 +20,14 @@ import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from 
 import { volumeAt } from "../../../src/core/animation.js";
 import type { VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
+import { follow, follower, Leads, prime, reset, rest, type Follower, type StartGate } from "./follow.js";
 
 const LOOKAHEAD = 2.0;
-const HARD_DRIFT = 0.15;
+/** A sound rests this close (seconds) to where it starts. */
+const TOLERANCE = 0.02;
 
-interface Slot {
-  el: HTMLAudioElement;
+interface Slot extends Follower<HTMLAudioElement> {
   url: string;
-  seekingTo: number | null;
 }
 
 /**
@@ -52,10 +52,14 @@ export class SoundPool {
   private slots = new Map<string, Slot>();
   private lengths = new Map<string, number>();
 
-  constructor(private readonly container: HTMLElement) {}
+  /** `leads`: what this computer's elements need to catch the clock (the main preview shares it with the VideoPool). */
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly leads = new Leads(),
+  ) {}
 
-  /** Keeps the elements of the animation clips' sounds in step with the timeline clock. Call once per animation frame. */
-  sync(clips: ResolvedClip[], t: number, playing: boolean, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>): void {
+  /** Keeps the elements of the animation clips' sounds in step with the timeline clock. Call once per animation frame. `gate`: see `VideoPool.sync`. */
+  sync(clips: ResolvedClip[], t: number, playing: boolean, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>, gate?: StartGate): void {
     const list: PoolSound[] = [];
     for (const c of clips) {
       const v = voice?.[c.clip.id];
@@ -92,12 +96,16 @@ export class SoundPool {
         });
       }
     }
-    this.syncSounds(list, t, playing);
+    this.syncSounds(list, t, playing, gate);
   }
 
-  /** Keeps one element per sound that plays now (or starts soon) in step with clock time t. */
-  syncSounds(list: PoolSound[], t: number, playing: boolean): void {
+  /**
+   * Keeps one element per sound that plays now (or starts soon) in step with clock time t,
+   * the way the VideoPool does (web/src/engine/follow.ts).
+   */
+  syncSounds(list: PoolSound[], t: number, playing: boolean, gate?: StartGate): void {
     const wanted = new Set<string>();
+    const now = performance.now();
     for (const ps of list) {
       const active = t >= ps.start && t < ps.end;
       const upcoming = !active && ps.start > t && ps.start - t <= LOOKAHEAD;
@@ -109,26 +117,10 @@ export class SoundPool {
       el.loop = s.loop;
       el.volume = Math.max(0, Math.min(1, ps.gainAt(Math.max(t, ps.start))));
       const target = ps.sourceTimeAt(active ? t : ps.start);
-      if (!active || !playing) {
-        if (!el.paused) el.pause();
-        this.seek(slot, target);
-        continue;
-      }
-      if (el.paused) {
-        this.seek(slot, target);
-        el.playbackRate = s.rate;
-        void el.play().catch(() => {
-          /* autoplay blocked: nothing to hear until the person interacts */
-        });
-      } else {
-        const drift = el.currentTime - target;
-        if (Math.abs(drift) > HARD_DRIFT * s.rate) {
-          this.seek(slot, target);
-          el.playbackRate = s.rate;
-        } else {
-          el.playbackRate = s.rate * Math.min(1.05, Math.max(0.95, 1 - drift * 0.5));
-        }
-      }
+      // `s.rate`: media seconds per clock second.
+      if (!active || !playing) rest(slot, target, TOLERANCE);
+      else if (gate) gate.note(prime(slot, target, TOLERANCE, s.rate, now));
+      else follow(slot, target, TOLERANCE, s.rate, this.leads, now);
     }
     for (const [key, slot] of this.slots) if (!wanted.has(key)) this.release(key, slot);
   }
@@ -152,7 +144,7 @@ export class SoundPool {
     if (s && s.url !== url) {
       s.el.src = url;
       s.url = url;
-      s.seekingTo = null;
+      reset(s);
     }
     if (!s) {
       const el = document.createElement("audio");
@@ -161,8 +153,7 @@ export class SoundPool {
       el.dataset.sound = key;
       el.src = url;
       this.container.appendChild(el);
-      const slot: Slot = { el, url, seekingTo: null };
-      el.addEventListener("seeked", () => (slot.seekingTo = null));
+      const slot: Slot = Object.assign(follower(el, 0), { url });
       el.addEventListener("loadedmetadata", () => {
         if (Number.isFinite(el.duration) && el.duration > 0) this.lengths.set(slot.url, el.duration);
       });
@@ -170,14 +161,6 @@ export class SoundPool {
       s = slot;
     }
     return s;
-  }
-
-  private seek(s: Slot, target: number): void {
-    const el = s.el;
-    if (s.seekingTo !== null && Math.abs(s.seekingTo - target) < 0.02) return;
-    if (s.seekingTo === null && Math.abs(el.currentTime - target) < 0.02 && el.readyState >= 1) return;
-    s.seekingTo = target;
-    el.currentTime = target;
   }
 
   private release(key: string, s: Slot): void {
