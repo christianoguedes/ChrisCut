@@ -28,6 +28,7 @@ import { fmtDuration, h } from "./dom.js";
 import { t } from "../../../src/i18n/index.js";
 import { openMenu, type MenuItem } from "./menu.js";
 import { syncVisualLogSlots, visualLogMenu, visualLogSlot } from "./visual-log.js";
+import { startMediaDrag } from "./drag-media.js";
 
 export interface LibraryEnv {
   time(): number;
@@ -231,10 +232,7 @@ export class Library {
         }),
       ),
     );
-    item.addEventListener("dragstart", (e) => {
-      e.dataTransfer!.setData("application/x-chris-asset", a.id);
-      e.dataTransfer!.effectAllowed = "copy";
-    });
+    item.addEventListener("dragstart", (e) => startMediaDrag(e, a.id, a.name ?? a.id));
     if (visual)
       item.addEventListener("contextmenu", (e) => {
         e.preventDefault();

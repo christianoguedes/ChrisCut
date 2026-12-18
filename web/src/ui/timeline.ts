@@ -8,7 +8,8 @@
  *  - drag a clip body: move in time and between tracks
  *  - drag a clip edge: trim (left edge keeps the content under the right edge)
  *  - click/drag the ruler or an empty lane: seek (scrub)
- *  - drop an asset from the library: new clip at that time/track
+ *  - drag an asset from the library: the clip it will become (its whole length) is drawn
+ *    faded where it would land, amber over another clip; the drop makes it there
  *  - Ctrl+wheel: zoom around the pointer; Shift+wheel / horizontal wheel: scroll
  *  - zoom bar under the lanes (Premiere style): the thumb is the visible time
  *    range; drag the middle to scroll, the round ends to zoom (the other end
@@ -23,7 +24,7 @@ import { waveformElement } from "./waveform.js";
 import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt, shownKeyframes,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
-  trimStart, updateSubtitle, updateTrack, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
+  trimStart, updateSubtitle, updateTrack, DEFAULT_IMAGE_DURATION, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
 } from "../../../src/core/edit.js";
 import { openMenu } from "./menu.js";
 import { canReframeClip } from "./reframe-dialog.js";
@@ -35,6 +36,7 @@ import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import { isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { iconButton, inlineIcon } from "./icons.js";
+import { draggedMedia } from "./drag-media.js";
 import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 
 export interface TimelineEnv {
@@ -118,6 +120,8 @@ export class TimelineView {
   /** The "working" track: the selected clip's track, or the last track header clicked. */
   private activeTrack: string | null = null;
   private lastSelClip = "";
+  /** The clip a library file would become, drawn while the file is dragged over the lanes (see drag-media.ts). */
+  private ghost: { assetId: string; len: number; points: number[]; el: HTMLElement; x: number; y: number; sl: number; alt: boolean } | null = null;
   /** Track whose name is being edited inline (double click on the name). */
   private renaming: { id: string; value: string; focus: boolean } | null = null;
 
@@ -163,13 +167,20 @@ export class TimelineView {
       this.heads.scrollTop = this.scroll.scrollTop;
       this.updateZoomBar();
     });
-    this.content.addEventListener("dragover", (e) => {
+    const over = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes("application/x-chris-asset") || e.dataTransfer?.types.includes("application/x-chris-recurso")) {
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
+        this.showGhost(e);
       }
+    };
+    this.content.addEventListener("dragenter", over);
+    this.content.addEventListener("dragover", over);
+    this.content.addEventListener("dragleave", (e) => {
+      if (!this.content.contains(e.relatedTarget as Node | null)) this.hideGhost();
     });
     this.content.addEventListener("drop", (e) => this.onDrop(e));
+    window.addEventListener("dragend", () => this.hideGhost());
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.drag && this.drag.kind !== "scrub") {
         this.drag = null;
@@ -1584,18 +1595,126 @@ export class TimelineView {
     const assetId = e.dataTransfer?.getData("application/x-chris-asset");
     if (!assetId) return;
     e.preventDefault();
+    // The same place the dragged clip was drawn at (both its edges snap).
+    const g = this.ghostFor(assetId);
+    const at = this.dropPlace(e.clientX, e.clientY, g.len, g.points, e.altKey);
+    this.hideGhost();
     let p = this.store.project;
-    let lane = this.laneAt(e.clientY);
-    if (!lane || lane === "subs" || lane === "new") {
+    let lane = at.lane;
+    if (lane === "new") {
       const r = addTrack(p);
       p = r.project;
       lane = r.trackId;
     }
-    const kind = this.store.media[assetId]?.kind;
-    if (kind === "audio" && !lane) return;
-    const snapped = this.magnet ? snapTo(this.timeAt(e.clientX), snapPoints(p, this.store.media, { playhead: this.env.time() }), SNAP_PX / this.pps).t : this.timeAt(e.clientX);
-    const { project, clipId } = addClip(p, this.store.media, { assetId, trackId: lane, start: snapped });
+    const { project, clipId } = addClip(p, this.store.media, { assetId, trackId: lane, start: at.start });
     if (this.store.apply(project)) this.store.select({ kind: "clip", id: clipId });
+  }
+
+  /**
+   * Where a dragged library file lands: the track under the pointer ("new" below the
+   * tracks or over the captions) and the start under the pointer, snapped by
+   * whichever of its two edges is nearer a snap point (Alt: no snapping).
+   */
+  private dropPlace(clientX: number, clientY: number, len: number, points: number[], alt: boolean): { lane: string; start: number; snapped: number | null } {
+    const raw = this.timeAt(clientX);
+    let start = raw;
+    let snapped: number | null = null;
+    if (this.magnet && !alt) {
+      const tol = SNAP_PX / this.pps;
+      const a = snapTo(raw, points, tol).snapped;
+      const b = len > 0 ? snapTo(raw + len, points, tol).snapped : null;
+      if (a !== null && (b === null || Math.abs(a - raw) <= Math.abs(b - raw - len))) start = snapped = a;
+      else if (b !== null && b - len >= 0) {
+        start = b - len;
+        snapped = b;
+      }
+    }
+    const lane = this.laneAt(clientY);
+    return { lane: !lane || lane === "subs" ? "new" : lane, start: Math.max(0, start), snapped };
+  }
+
+  /** The clip-to-be of a library file: its length (a photo's default, a video's whole file) and its look, made once per drag. */
+  private ghostFor(assetId: string): NonNullable<TimelineView["ghost"]> {
+    if (this.ghost?.assetId === assetId) return this.ghost;
+    this.hideGhost();
+    const p = this.store.project;
+    const media = this.store.media;
+    const asset = p.assets.find((a) => a.id === assetId);
+    let len = DEFAULT_IMAGE_DURATION;
+    try {
+      // What the drop will make (addClip), on a copy: one copy per drag, not per move.
+      let q = p;
+      let track = q.tracks[0]?.id;
+      if (!track) ({ project: q, trackId: track } = addTrack(q));
+      const r = addClip(q, media, { assetId, trackId: track, start: 0 });
+      len = lengthOf(r.project.clips.find((c) => c.id === r.clipId)!, media, r.project.assets);
+    } catch {
+      /* not read yet: the default length */
+    }
+    if (!(len > 0) || !Number.isFinite(len)) len = DEFAULT_IMAGE_DURATION;
+    const m = media[assetId];
+    const kind = isAnimationAsset(asset) ? "hyperframes" : (m?.kind ?? asset?.type ?? "video");
+    const el = div(`tl-clip tl-${kind} tl-ghost`);
+    el.dataset.ghost = assetId;
+    if (m?.hasAudio && kind !== "image") {
+      const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
+      const wave = waveformElement(assetId, `${asset?.path}|${m.duration}|${m.url}`, 0, len, len * this.pps, waveH, 1, () => {
+        // The wave arrived during the drag: made again at the next move.
+        if (this.ghost?.assetId === assetId) this.hideGhost();
+      });
+      if (wave) el.appendChild(wave);
+    }
+    el.append(text(asset?.name ?? assetId));
+    const points = snapPoints(p, media, { playhead: this.env.time() });
+    return (this.ghost = { assetId, len, points, el, x: NaN, y: NaN, sl: NaN, alt: false });
+  }
+
+  /** Draws the dragged library file as the clip it will be, where it will land (amber when it covers another clip). */
+  private showGhost(e: DragEvent): void {
+    const id = draggedMedia();
+    if (!id || !e.dataTransfer?.types.includes("application/x-chris-asset")) return;
+    this.autoScroll(e.clientX);
+    const g = this.ghostFor(id);
+    // Chrome repeats dragover while the pointer rests: nothing to redo then.
+    if (g.x === e.clientX && g.y === e.clientY && g.sl === this.scroll.scrollLeft && g.alt === e.altKey && g.el.isConnected) return;
+    g.x = e.clientX;
+    g.y = e.clientY;
+    g.sl = this.scroll.scrollLeft;
+    g.alt = e.altKey;
+    const at = this.dropPlace(e.clientX, e.clientY, g.len, g.points, e.altKey);
+    const lane = this.content.querySelector<HTMLElement>(`[data-lane="${CSS.escape(at.lane)}"]`);
+    if (!lane) return this.hideGhost();
+    const end = at.start + g.len;
+    place(g.el, at.start, end, this.pps);
+    const p = this.store.project;
+    const over =
+      at.lane !== "new" &&
+      p.clips.some((c) => {
+        if (c.track !== at.lane || c.start >= end - 1e-6) return false;
+        try {
+          return c.start + lengthOf(c, this.store.media, p.assets) > at.start + 1e-6;
+        } catch {
+          return false;
+        }
+      });
+    g.el.classList.toggle("over", over);
+    if (g.el.parentElement !== lane) lane.appendChild(g.el);
+    this.showGuide(at.snapped);
+  }
+
+  private hideGhost(): void {
+    if (!this.ghost) return;
+    this.ghost.el.remove();
+    this.ghost = null;
+    this.showGuide(null);
+  }
+
+  /** Dragging a file near the left or right end of the lanes scrolls them. */
+  private autoScroll(clientX: number): void {
+    const r = this.scroll.getBoundingClientRect();
+    const zone = 40;
+    if (clientX > r.right - zone) this.scroll.scrollLeft += Math.ceil((clientX - (r.right - zone)) / 2);
+    else if (clientX < r.left + zone && this.scroll.scrollLeft > 0) this.scroll.scrollLeft -= Math.ceil((r.left + zone - clientX) / 2);
   }
 }
 
