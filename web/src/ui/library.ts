@@ -232,7 +232,7 @@ export class Library {
         }),
       ),
     );
-    item.addEventListener("dragstart", (e) => startMediaDrag(e, a.id, a.name ?? a.id));
+    item.addEventListener("dragstart", (e) => startMediaDrag(e, a.id));
     if (visual)
       item.addEventListener("contextmenu", (e) => {
         e.preventDefault();

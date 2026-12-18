@@ -9,19 +9,17 @@
 let current: string | null = null;
 
 /** Starts dragging library file `assetId` (its id also goes in the dataTransfer, for the drop). */
-export function startMediaDrag(e: DragEvent, assetId: string, name: string): void {
+export function startMediaDrag(e: DragEvent, assetId: string): void {
   current = assetId;
   const dt = e.dataTransfer!;
   dt.setData("application/x-chris-asset", assetId);
   dt.effectAllowed = "copy";
-  // A small chip above and to the left of the pointer: the timeline draws the clip itself
-  // to the right of it, so the browser's picture of the whole library row would cover it.
-  const chip = document.createElement("div");
-  chip.className = "drag-chip";
-  chip.textContent = name;
-  document.body.appendChild(chip);
-  dt.setDragImage(chip, chip.offsetWidth + 6, chip.offsetHeight + 6);
-  setTimeout(() => chip.remove());
+  // No picture under the pointer: the timeline draws the clip itself, and the name is on it.
+  const blank = document.createElement("div");
+  blank.className = "drag-blank";
+  document.body.appendChild(blank);
+  dt.setDragImage(blank, 0, 0);
+  setTimeout(() => blank.remove());
 }
 
 /** The library file being dragged, if any. */
