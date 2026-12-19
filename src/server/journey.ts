@@ -154,17 +154,8 @@ export class JourneyError extends Error {
   }
 }
 
-/** Everything the Request screen shows (docs/AI-JOURNEY.md 5.2). */
-export interface JourneyStart {
-  assistant: boolean;
-  edits: { id: string; title: string; at: number; kind: EditKind; seconds: number; summary: string }[];
-  memories: { id: string; text: string; scope: "project" | "global" }[];
-  habits: { kind: EditKind; field: string; value: string; text: string; support: number; of: number }[];
-  material: (MaterialFile & { onTimeline: boolean; thumb: string })[];
-  routine: Partial<Record<EditKind, { steps: StepId[] }>>;
-  stretches: Stretch[];
-  ready: JourneyContext["ready"];
-}
+import type { JourneyStart } from "../core/journey.js";
+export type { JourneyStart };
 
 const PlanBody = z.object({
   request: z.string().max(20_000).default(""),

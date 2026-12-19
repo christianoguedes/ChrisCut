@@ -959,6 +959,18 @@ export function stretchSpan(s: Stretch, clips: readonly { id: string; start: num
   return a < b ? { start: a, end: b } : null;
 }
 
+/** Everything the Request screen shows (docs/AI-JOURNEY.md 5.2). */
+export interface JourneyStart {
+  assistant: boolean;
+  edits: { id: string; title: string; at: number; kind: EditKind; seconds: number; summary: string }[];
+  memories: { id: string; text: string; scope: "project" | "global" }[];
+  habits: { kind: EditKind; field: string; value: string; text: string; support: number; of: number }[];
+  material: (MaterialFile & { onTimeline: boolean; thumb: string })[];
+  routine: Partial<Record<EditKind, { steps: StepId[] }>>;
+  stretches: Stretch[];
+  ready: JourneyContext["ready"];
+}
+
 // ------------------------------------------------------------------ learning from runs
 
 const DAY = 86_400_000;

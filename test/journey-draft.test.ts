@@ -1,0 +1,340 @@
+/**
+ * The journey's draft (src/core/journey-draft.ts, docs/AI-JOURNEY.md 4 and 21.1). Pure: no
+ * browser, no disk.
+ */
+import { describe, expect, it } from "vitest";
+import { contentKey } from "../src/core/content-key.js";
+import { lengthOf } from "../src/core/edit.js";
+import {
+  addStep, beatStarts, canReorder, cutKeys, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
+  stale, summaryCuts, syncScriptToText, textDoc, trail, value, withPlan, withRevision, type JourneyDraft,
+} from "../src/core/journey-draft.js";
+import { resolvePlan, type DirectorScript, type JourneyContext, type JourneyPlan, type MaterialFile } from "../src/core/journey.js";
+import { buildScript, type ScriptSources } from "../src/core/script.js";
+import type { SourceInfo } from "../src/core/timeline.js";
+import type { Transcript } from "../src/core/transcript.js";
+import { parseProject, type Project } from "../src/schema/project.js";
+import { fakeEnvelope } from "./helpers.js";
+
+const NOW = Date.UTC(2026, 11, 19);
+const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
+/** 0.4 s words every 0.5 s from 0.5 s, with a 2 s silence after "falar" (word 4). */
+function transcript(assetId: string, texts = TEXTS): Transcript {
+  return {
+    assetId,
+    language: "pt",
+    duration: 10,
+    model: "test",
+    createdAt: "2026-01-01",
+    words: texts.map((text, i) => {
+      const start = 0.5 + i * 0.5 + (i >= 5 ? 2 : 0);
+      return { id: i, text, start, end: start + 0.4, type: "word" as const };
+    }),
+  };
+}
+const video = (duration = 10, hasAudio = true): SourceInfo => ({ kind: "video", duration, width: 1920, height: 1080, hasAudio });
+const sources = new Map<string, SourceInfo>([
+  ["fala", video()],
+  ["outra", video()],
+  ["foto", { kind: "image", duration: 0, width: 1080, height: 1080, hasAudio: false }],
+]);
+const scripts: ScriptSources = new Map([
+  ["fala", { transcript: transcript("fala"), analysis: null }],
+  ["outra", { transcript: transcript("outra", ["um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez"]), analysis: null }],
+]);
+const S = { sources, scripts };
+const assets = [
+  { id: "fala", type: "video", path: "fala.mp4" },
+  { id: "outra", type: "video", path: "outra.mp4" },
+  { id: "foto", type: "image", path: "foto.png" },
+];
+const empty = (): Project => parseProject({ format: { fps: 30, width: 1080, height: 1920 }, assets, tracks: [{ id: "v1" }], clips: [] });
+const placed = (): Project => parseProject({ format: { fps: 30, width: 1080, height: 1920 }, assets, tracks: [{ id: "v1" }], clips: [{ id: "f1", asset: "fala", track: "v1", start: 0, in: 0, out: 10 }] });
+
+const mat = (id: string, o: Partial<MaterialFile> = {}): MaterialFile => ({ id, type: "video", name: `${id}.mp4`, seconds: 10, width: 1920, height: 1080, speech: "yes", transcript: true, ...o });
+function ctxOf(o: Partial<JourneyContext> = {}): JourneyContext {
+  return {
+    now: NOW,
+    lang: "en-US",
+    scope: "video",
+    newVideo: false,
+    request: "",
+    chosen: {},
+    material: [mat("fala")],
+    frame: { aspect: "9:16", width: 1080, height: 1920 },
+    facts: null,
+    reuse: null,
+    example: null,
+    memories: [],
+    learning: { edits: [], obs: [], runs: [], forgotten: [] },
+    ready: { assistant: true, reframeModel: true, elevenLabs: "paid", voices: [{ id: "v1", name: "Ana", usable: true }], ownMusic: false, catalog: true },
+    ...o,
+  };
+}
+const talkPlan = (o: Partial<JourneyContext> = {}): JourneyPlan => resolvePlan(ctxOf(o), null, { id: "plan1" });
+const draft = (plan: JourneyPlan = talkPlan(), o: Parameters<typeof newDraft>[1] = { material: ["fala"] }): JourneyDraft => withPlan(newDraft("p.chris", o), plan);
+
+/** Two camera lines: "Olá … falar" (0.5–2.9) and "de … fácil" (5–7.4) of fala. */
+const script2 = (): DirectorScript => ({
+  title: "T",
+  seconds: 4.8,
+  layout: "sequence",
+  beats: [
+    { id: "b1", title: "Abertura", seconds: 2.4, shows: "fala", how: "", uses: ["footage"], type: "camera", words: { asset: "fala", from: 0.5, to: 2.9 } },
+    { id: "b2", title: "Fim", seconds: 2.4, shows: "fala", how: "", uses: ["footage"], type: "camera", words: { asset: "fala", from: 5, to: 7.4 } },
+  ],
+});
+const played = (p: Project) => buildScript(p, sources, scripts).tokens.filter((k) => !k.cut && k.kind === "word").map((k) => k.text);
+
+describe("withPlan, setField, value", () => {
+  it("fills fields as kept; a second plan keeps what the person chose", () => {
+    const d = draft();
+    expect(d.fields["text.on"]).toEqual({ final: "yes", how: "kept" });
+    expect(d.screen).toBe("text");
+    const c = setField(d, "text.level", "tight", "chose");
+    expect(c.fields["text.level"].how).toBe("chose");
+    const again = withPlan(c, talkPlan());
+    expect(value(again, "text.level")).toBe("tight");
+    expect(again.fields["text.level"].how).toBe("chose");
+  });
+
+  it("back to the proposed value is kept again", () => {
+    const d = draft();
+    const proposed = value(d, "framing.framing")!;
+    const c = setField(d, "framing.framing", "wide", "chose");
+    expect(setField(c, "framing.framing", proposed, "chose").fields["framing.framing"].how).toBe("kept");
+  });
+
+  it("a caption look sets the covered fields the person did not choose", () => {
+    let d = draft();
+    d = setField(d, "captions.lines", "one", "chose");
+    d = setField(d, "captions.look", "look:x", "chose", { look: { lines: "two", animation: "karaoke", uppercase: true } });
+    expect(value(d, "captions.lines")).toBe("one");
+    expect(value(d, "captions.animation")).toBe("karaoke");
+    expect(value(d, "captions.uppercase")).toBe("yes");
+    // The next look changes what the last look set.
+    d = setField(d, "captions.look", "look:y", "chose", { look: { animation: "subir", uppercase: false } });
+    expect(value(d, "captions.animation")).toBe("subir");
+    expect(value(d, "captions.uppercase")).toBe("no");
+  });
+
+  it("withRevision: the changed fields are asked; the script follows the answer", () => {
+    const d = draft();
+    const plan: JourneyPlan = { ...d.plan!, fields: { ...d.plan!.fields, "framing.framing": { id: "framing.framing", value: "tight", source: "request" } }, script: script2() };
+    const r = withRevision(d, plan, ["framing.framing"]);
+    expect(r.fields["framing.framing"]).toEqual({ final: "tight", how: "asked" });
+    expect(r.script).toEqual(script2());
+  });
+});
+
+describe("trail, leftOut, addStep, removeStep", () => {
+  it("before a plan: request and review", () => {
+    expect(trail(newDraft("p")).map((s) => s.id)).toEqual(["request", "review"]);
+  });
+
+  it("a talk plan, then text.review = no and narration off", () => {
+    const d = draft();
+    expect(trail(d).map((s) => s.id)).toEqual(["request", "text", "script", "framing", "captions", "review"]);
+    expect(trail(d).map((s) => s.state)).toEqual(["done", "current", "todo", "todo", "todo", "todo"]);
+    const noText = removeStep(d, "text");
+    expect(trail(noText).map((s) => s.id)).not.toContain("text");
+    expect(leftOut(noText).find((l) => l.id === "text")).toMatchObject({ applicable: true, mode: "auto" });
+    expect(leftOut(d).find((l) => l.id === "narration")).toMatchObject({ applicable: true, mode: "feature-off" });
+    const noSpeech = draft(talkPlan({ material: [mat("fala", { speech: "no", transcript: false })] }));
+    expect(leftOut(noSpeech).find((l) => l.id === "text")).toMatchObject({ applicable: false, reason: "no-speech" });
+  });
+
+  it("addStep and removeStep write the fields of 6.3 and 6.4", () => {
+    const d = draft();
+    expect(value(addStep(d, "narration"), "narration.on")).toBe("yes");
+    expect(trail(addStep(d, "narration")).map((s) => s.id)).toContain("narration");
+    const m = addStep(d, "music");
+    expect([value(m, "music.on"), value(m, "music.review")]).toEqual(["yes", "yes"]);
+    expect(value(removeStep(d, "captions"), "captions.on")).toBe("no");
+    expect(value(removeStep(d, "framing"), "framing.review")).toBe("no");
+    expect(value(removeStep(d, "framing"), "framing.on")).toBe("yes");
+    expect(value(removeStep(m, "music"), "music.review")).toBe("no");
+    expect(value(removeStep(d, "text"), "text.review")).toBe("no");
+    expect(value(removeStep(addStep(d, "narration"), "narration"), "narration.on")).toBe("no");
+  });
+});
+
+describe("placeMaterial", () => {
+  it("an empty project: the files with speech in the order marked; images never", () => {
+    const d = draft(talkPlan({ material: [mat("outra"), mat("fala"), mat("foto", { type: "image", speech: "no", transcript: false })] }), { material: ["outra", "fala", "foto"] });
+    const p = placeMaterial(empty(), d, sources, scripts);
+    expect(p.clips.map((c) => c.asset)).toEqual(["outra", "fala"]);
+    expect(p.clips[0].start).toBe(0);
+  });
+
+  it("a stretch: at the end of the timeline; with a range nothing is placed; a video on a project with clips: nothing", () => {
+    const stretch = draft(talkPlan(), { material: ["outra"], scope: "stretch" });
+    const p = placeMaterial(placed(), stretch, sources, scripts);
+    expect(p.clips.map((c) => c.asset)).toEqual(["fala", "outra"]);
+    expect(p.clips[1].start).toBeCloseTo(10, 6);
+    const ranged = draft(talkPlan(), { material: ["outra"], scope: "stretch", range: { start: 0, end: 4 } });
+    const q = placed();
+    expect(placeMaterial(q, ranged, sources, scripts)).toBe(q);
+    expect(placeMaterial(q, draft(talkPlan(), { material: ["outra"] }), sources, scripts)).toBe(q);
+  });
+});
+
+describe("the text: cuts, prebuild, draftProject", () => {
+  it("prebuild = material + cuts + hand cuts + fixes + breaks + look, never caption items", () => {
+    let d = draft(talkPlan(), { material: ["fala"] });
+    d = setField(d, "text.pause", "1", "chose");
+    const { doc } = textDoc(empty(), d, sources, scripts);
+    const vamos = doc.tokens.find((k) => k.text === "vamos")!.key;
+    const hoje = doc.tokens.find((k) => k.text === "hoje")!.key;
+    const muito = doc.tokens.find((k) => k.text === "muito")!.key;
+    d = { ...d, text: { ...d.text, cut: [vamos], fixes: [[hoje, "agora"]] }, captions: { ...d.captions, breaks: [[muito, true]], style: { color: "#FF0000" } } };
+    d = setField(d, "captions.on", "yes", "chose");
+    const p = prebuild(empty(), d, S);
+    const words = played(p);
+    expect(words).not.toContain("vamos");
+    expect(words).toContain("agora");
+    // The 2 s pause after "falar" is a cut at 1 s.
+    expect(draftCuts(d, doc, scripts).some((c) => c.kind === "pausa" && c.enabled)).toBe(true);
+    expect(p.subtitles.items).toEqual([]);
+    expect(p.subtitles.style.color).toBe("#FF0000");
+    expect(p.assets.find((a) => a.id === "fala")!.transcriptEdits?.breaks).toBeTruthy();
+    const total = p.clips.reduce((s, c) => s + lengthOf(c, sources, p.assets), 0);
+    expect(total).toBeLessThan(9.5);
+    // draftProject makes captions only when asked to (the Captions screen).
+    const withCaps = draftProject(empty(), d, S, { captions: (q) => ({ ...q, subtitles: { ...q.subtitles, items: [{ id: "c", start: 0, end: 1, text: "x" } as never] } }) });
+    expect(withCaps.subtitles.items.length).toBe(1);
+    expect(draftProject(empty(), d, S).subtitles.items).toEqual([]);
+    // A cut turned back on (kept) and a kind switched off.
+    const pause = draftCuts(d, doc, scripts).find((c) => c.kind === "pausa")!;
+    expect(cutKeys({ ...d, text: { ...d.text, keep: [pause.id] } }, doc, scripts).has(pause.keys[0])).toBe(false);
+    expect(cutKeys({ ...d, text: { ...d.text, kinds: { pausa: false } } }, doc, scripts).has(pause.keys[0])).toBe(false);
+  });
+
+  it("prebuild with an envelope: every cut edge lies in silence", () => {
+    const w = scripts.get("fala")!.transcript.words;
+    const env = fakeEnvelope(10, w.map((x) => [x.start, x.end] as [number, number]));
+    const withEnv: ScriptSources = new Map([...scripts, ["fala", { ...scripts.get("fala")!, envelope: env }]]);
+    let d = draft(talkPlan(), { material: ["fala"] });
+    const { doc } = textDoc(empty(), d, sources, withEnv);
+    d = { ...d, text: { ...d.text, cut: doc.tokens.filter((k) => k.text === "hoje" || k.text === "muito").map((k) => k.key) } };
+    const p = prebuild(empty(), d, { sources, scripts: withEnv });
+    const loud = (t: number) => w.some((x) => t > x.start + 1e-3 && t < x.end - 1e-3);
+    for (const c of p.clips) {
+      expect(loud(c.in)).toBe(false);
+      expect(loud(c.in + lengthOf(c, sources, p.assets))).toBe(false);
+    }
+  });
+
+  it("summaryCuts: everything outside the beats' words is cut; a beat's range is kept", () => {
+    const d = { ...draft(), script: { ...script2(), beats: [script2().beats[0]] } };
+    const { doc } = textDoc(empty(), d, sources, scripts);
+    const cuts = summaryCuts(doc, d.script, scripts, 10);
+    const cut = new Set(cuts.flatMap((c) => c.keys));
+    const text = (k: string) => doc.tokens.find((x) => x.key === k)!.text;
+    const cutWords = [...cut].map(text).filter(Boolean);
+    expect(cutWords).toEqual(expect.arrayContaining(["de", "edição", "fácil"]));
+    expect(cutWords).not.toContain("Olá");
+    expect(cutWords).not.toContain("falar");
+    expect(cuts.every((c) => c.kind === "fora")).toBe(true);
+  });
+
+  it("syncScriptToText: a fully cut line goes, kept speech no line covers becomes a new line, lines without words never change", () => {
+    const anim = { id: "b9", title: "Anim", seconds: 3, shows: "", how: "", uses: ["animation" as const], type: "animation" as const };
+    const s: DirectorScript = { ...script2(), beats: [script2().beats[0], anim] };
+    const d = draft();
+    const { doc } = textDoc(empty(), d, sources, scripts);
+    const first = new Set(doc.tokens.filter((k) => ["Olá", "pessoal", "hoje", "vamos", "falar"].includes(k.text)).map((k) => k.key));
+    const r = syncScriptToText(s, doc, first);
+    expect(r.removed.map((b) => b.id)).toEqual(["b1"]);
+    // "de … fácil" (2.4 s) is new, after nothing of fala: at the end.
+    expect(r.script.beats.map((b) => b.id)).toEqual(["b9", "b10"]);
+    expect(r.script.beats[1].words).toMatchObject({ asset: "fala" });
+    expect(r.script.beats[0]).toBe(anim);
+    expect(r.script.seconds).toBeCloseTo(3 + r.script.beats[1].seconds, 6);
+    // Nothing cut: b1 keeps its place, the rest comes right after it.
+    const r2 = syncScriptToText(s, doc, new Set());
+    expect(r2.script.beats.map((b) => b.id)).toEqual(["b1", "b10", "b9"]);
+    // A move then a sync keeps the person's order.
+    const moved = moveBeat({ ...d, script: s }, "b9", 0);
+    expect(syncScriptToText(moved.script!, doc, new Set()).script.beats.map((b) => b.id)).toEqual(["b9", "b1", "b10"]);
+  });
+});
+
+describe("moving, removing and putting back lines", () => {
+  it("sequence: the line moves, starts are the running sum, material follows", () => {
+    const s: DirectorScript = {
+      ...script2(),
+      beats: [
+        { ...script2().beats[0] },
+        { id: "b2", title: "Outra", seconds: 3, shows: "", how: "", uses: ["footage"], type: "camera", words: { asset: "outra", from: 0.5, to: 3.5 } },
+        { ...script2().beats[1], id: "b3" },
+      ],
+    };
+    const d: JourneyDraft = { ...draft(talkPlan(), { material: ["fala", "outra"] }), script: s };
+    const m = moveBeat(d, "b2", 0);
+    expect(m.script!.beats.map((b) => b.id)).toEqual(["b2", "b1", "b3"]);
+    expect(beatStarts(m.script!)).toEqual([0, 3, 5.4]);
+    expect(m.ordered).toBe(true);
+    expect(m.request.material).toEqual(["outra", "fala"]);
+    expect(m.script!.seconds).toBe(s.seconds);
+    expect(moveBeat(d, "b2", 1)).toBe(d);
+    expect(moveBeat(d, "zz", 0)).toBe(d);
+  });
+
+  it("layers: the pieces trade times; single: contiguous again", () => {
+    const piece = (id: string, start: number, seconds = 2) => ({ id, title: id, seconds, shows: "", how: "", uses: [] as never[], type: "overlay" as const, start });
+    const layers: DirectorScript = { title: "L", seconds: 20, layout: "layers", background: { seconds: 20, shows: "bg" }, beats: [piece("b1", 2), piece("b2", 8), piece("b3", 14)] };
+    const d: JourneyDraft = { ...draft(), script: layers };
+    const m = moveBeat(d, "b3", 0);
+    expect(m.script!.beats.map((b) => [b.id, b.start])).toEqual([["b3", 2], ["b1", 8], ["b2", 14]]);
+    const single: DirectorScript = { title: "S", seconds: 9, layout: "single", beats: [piece("b1", 1, 2), piece("b2", 3, 3), piece("b3", 6, 4)].map((b) => ({ ...b, type: "moment" as const })) };
+    const s = moveBeat({ ...draft(), script: single }, "b3", 0);
+    expect(s.script!.beats.map((b) => [b.id, b.start])).toEqual([["b3", 1], ["b1", 5], ["b2", 7]]);
+  });
+
+  it("removeBeat then restoreBeat: back under its line, also after moves; its speech is cut while removed", () => {
+    const s: DirectorScript = { ...script2(), beats: [...script2().beats, { id: "b3", title: "A", seconds: 3, shows: "", how: "", uses: [], type: "animation" }] };
+    const base = { ...draft(), script: s };
+    const { doc } = textDoc(empty(), base, sources, scripts);
+    const r = removeBeat(base, "b2", doc);
+    expect(r.script!.beats.map((b) => b.id)).toEqual(["b1", "b3"]);
+    expect(r.text.cut.length).toBeGreaterThan(0);
+    const moved = moveBeat(r, "b3", 0);
+    const back = restoreBeat(moved, "b2", doc);
+    expect(back.script!.beats.map((b) => b.id)).toEqual(["b3", "b1", "b2"]);
+    expect(back.text.cut).toEqual([]);
+    // With the line above it gone too: at the end.
+    const gone = removeBeat(removeBeat(base, "b2", doc), "b1", doc);
+    expect(restoreBeat(gone, "b2", doc).script!.beats.map((b) => b.id)).toEqual(["b3", "b2"]);
+  });
+
+  it("canReorder: with an assistant always; without, only a sequence code places with one line per file", () => {
+    const d: JourneyDraft = { ...draft(), script: { ...script2(), beats: [script2().beats[0], { ...script2().beats[1], id: "b2", words: { asset: "outra", from: 0.5, to: 3 } }] } };
+    expect(canReorder(d, placed(), true)).toBe(true);
+    expect(canReorder(d, placed(), false)).toBe(false);
+    expect(canReorder(d, empty(), false)).toBe(true);
+    expect(canReorder({ ...d, script: script2() }, empty(), false)).toBe(false);
+  });
+});
+
+describe("stale and draftFinals", () => {
+  it("stale: only after a content change, never for a stretch", () => {
+    const p = placed();
+    const d = withPlan(newDraft("p", { material: ["fala"] }), talkPlan(), contentKey(p));
+    expect(stale(d, p)).toBe(false);
+    const q = { ...p, clips: [{ ...p.clips[0], out: 8 }] };
+    expect(stale(d, q)).toBe(true);
+    expect(stale({ ...d, request: { ...d.request, scope: "stretch" } }, q)).toBe(false);
+  });
+
+  it("draftFinals: visited only for opened steps, how per field", () => {
+    let d = draft();
+    d = { ...d, visited: { text: true } };
+    d = setField(d, "framing.framing", "wide", "chose");
+    const f = draftFinals(d);
+    expect(f.steps.find((s) => s.id === "text")).toEqual({ id: "text", on: true, visited: true });
+    expect(f.steps.find((s) => s.id === "framing")).toEqual({ id: "framing", on: true, visited: false });
+    expect(f.fields.find((x) => x.id === "framing.framing")).toEqual({ id: "framing.framing", final: "wide", how: "chose" });
+    expect(f.fields.find((x) => x.id === "text.on")?.how).toBe("kept");
+  });
+});
