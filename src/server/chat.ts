@@ -28,6 +28,7 @@
  * over to the new one (handoffText); "continue with…" starts a conversation
  * seeded with a summary of another one (conversationSummary).
  */
+import { cleanLine } from "../core/clean-line.js";
 import { localizedPath } from "./localized-paths.js";
 import {
   createSdkMcpServer,
@@ -1215,7 +1216,8 @@ function extensionsPrompt(h: ChatHost): string {
  * vanish when Remotion is not installed.
  */
 export function engineBlocks(text: string, on: Record<string, boolean>): string {
-  return text.replace(/<!-- engine:([\w-]+) -->([\s\S]*?)<!-- \/engine:\1 -->\n?/g, (_m, e: string, body: string) => (on[e] === false ? "" : body));
+  // `<!-- prompt:off -->` blocks are for people only (the assistant is told elsewhere).
+  return text.replace(/<!-- prompt:off -->[\s\S]*?<!-- \/prompt:off -->\n?/g, "").replace(/<!-- engine:([\w-]+) -->([\s\S]*?)<!-- \/engine:\1 -->\n?/g, (_m, e: string, body: string) => (on[e] === false ? "" : body));
 }
 
 /** The animation engines the assistant can use, and which one fits each job (the user's choice always wins). */
@@ -1665,6 +1667,8 @@ export class ChatSession {
   private afterTurn: { project: Project; at: number } | null = null;
   /** The memories as an ACP conversation last got them (Claude's system prompt is rebuilt for every message). */
   private memorySeen: string | null = null;
+  /** The extensions' changing parts as an ACP conversation last got them (ChatExtension.now). */
+  private extNowSeen: string | null = null;
 
   constructor(
     private readonly host: ChatHost,
@@ -1733,6 +1737,7 @@ export class ChatSession {
     this.flowSent = new Set();
     this.afterTurn = null;
     this.memorySeen = null;
+    this.extNowSeen = null;
   }
 
   /** Puts a saved conversation in memory. */
@@ -1818,6 +1823,39 @@ export class ChatSession {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * What the person asked the assistant in this project since `since` (ms), oldest first: the
+   * `user` items of every conversation of the project, the newest `max`, each through cleanLine.
+   * A request typed in the journey or on the Auto edit card is a `user` item like any other.
+   */
+  async requestsSince(since: number, max = 12): Promise<{ at: number; text: string }[]> {
+    if (!this.loaded) await this.load();
+    const out: { at: number; text: string }[] = [];
+    const take = (items: ChatItem[]) => {
+      for (const it of items) if (it.kind === "user" && (it.at ?? 0) > since) out.push({ at: it.at ?? 0, text: cleanLine(it.text, 300) });
+    };
+    let files: string[] = [];
+    try {
+      files = (await readdir(this.chatsDir())).filter((f) => f.endsWith(".json"));
+    } catch {
+      /* none yet */
+    }
+    for (const f of files) {
+      const id = f.slice(0, -5);
+      if (id === this.id) continue;
+      try {
+        take(((JSON.parse(await readFile(path.join(this.chatsDir(), f), "utf8")) as Saved).items ?? []) as ChatItem[]);
+      } catch {
+        /* unreadable: skipped */
+      }
+    }
+    take(this.items);
+    return out
+      .filter((r) => r.text)
+      .sort((a, b) => a.at - b.at)
+      .slice(-max);
   }
 
   /** Saved conversations of a project folder, newest first (empty ones left out). */
@@ -2361,7 +2399,11 @@ export class ChatSession {
             ? `<memories-now>\n<global-memory>\n${memoryForPrompt(memory.global)}\n</global-memory>\n<project-memory>\n${memoryForPrompt(memory.project)}\n</project-memory>\n</memories-now>\n\n`
             : "";
         this.memorySeen = seen;
-        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + contextBlock(this.host, context) + autoBlock + skills + since + attachedNote + userText, abort.signal);
+        // The same for the extensions' changing parts (the record of edits).
+        const extNow = (this.host.extensions?.() ?? []).map((e) => e.now?.().trim()).filter((x): x is string => !!x).join("\n\n");
+        const notesNow = !st.fresh && this.extNowSeen !== null && this.extNowSeen !== extNow && extNow ? `<editor-notes-now>\n${extNow}\n</editor-notes-now>\n\n` : "";
+        this.extNowSeen = extNow;
+        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + notesNow + contextBlock(this.host, context) + autoBlock + skills + since + attachedNote + userText, abort.signal);
         this.handoffFrom = undefined;
         if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: t("chatSrv.maxTurns") });
         else if (stop === "refusal") this.push({ kind: "error", text: t("chatSrv.refused") });

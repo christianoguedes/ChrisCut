@@ -437,6 +437,11 @@ export type ServerEvent =
   | { type: "agent"; status: AgentStatus }
   | { type: "agents" }
   | { type: "memory" }
+  /**
+   * The edit digest (edit-digest.ts): `working` while a final render's record is being written,
+   * `ready` when it was written (`edit`: its id), `idle` when it was dropped. GET /api/digest reads it.
+   */
+  | { type: "digest"; state: "working" | "ready" | "idle"; edit?: string }
   /** learning.json changed (GET /api/learning to read it): the Auto edit card's marks, creativity, style and custom options. */
   | { type: "learning" }
   /** Google Drive connection changed (GET /api/drive/status to read it). */

@@ -89,6 +89,10 @@ export interface AutoEditHost {
   learning?: LearningStore;
   /** What an option of the card needs on this machine (narration: an ElevenLabs key). */
   capabilities?(): { narration: boolean };
+  /** A build ended (the run's report): the provisional record of the edit (edit-digest.ts), and the journey's run. */
+  built?(run: AutoEditRun): Promise<void> | void;
+  /** The build was undone. */
+  undone?(run: AutoEditRun): Promise<void> | void;
 }
 
 /** An error with the HTTP status the routes answer with. */
@@ -341,6 +345,7 @@ export class AutoEdit {
     };
     if (!text) delete this.current.report;
     await this.save();
+    if (text) await Promise.resolve(this.host.built?.(this.current)).catch(() => {});
     return this.current;
   }
 
@@ -375,6 +380,7 @@ export class AutoEdit {
         if (last) last.undone = true;
       })
       .catch(() => {});
+    await Promise.resolve(this.host.undone?.(this.current)).catch(() => {});
     return this.current;
   }
 

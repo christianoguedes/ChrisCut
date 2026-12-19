@@ -100,6 +100,8 @@ import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeSh
 import { memoryFiles, readMemory, readMemoryWithIds, writeMemory } from "./memory.js";
 import { Memories, registerMemoryItemRoutes } from "./memory-tools.js";
 import { MemoryReflection } from "./memory-reflect.js";
+import { EditDigests, registerDigestRoutes } from "./edit-digest.js";
+import type { FactsKnown } from "../core/edit-digest.js";
 import { learningFile, LearningStore, registerLearningRoutes } from "./learning.js";
 import { candidateLines } from "../core/learning.js";
 import { BUILTIN_SKILLS } from "./agent-skills.js";
@@ -274,6 +276,12 @@ export interface ServerOptions {
    * when `agentQuery` is given or CHRISCUT_MEMORY_REFLECT=off (the tests).
    */
   memoryReflect?: { query?: ReflectQuery };
+  /**
+   * The edit digest (edit-digest.ts): given, it runs (`query` scripts its one-shot request,
+   * `graceMs` the commit's wait for it). Without it the digest is off when `agentQuery` is given
+   * or CHRISCUT_EDIT_DIGEST=off (the tests), so no test sees a `digest` it did not ask for.
+   */
+  editDigest?: { query?: VisionQuery; graceMs?: number };
 }
 
 export interface RunningServer {
@@ -359,7 +367,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const data = JSON.stringify(msg);
     for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(data);
   };
-  jobs.on("job", (job: Job) => broadcast({ type: "job", job }));
+  /** The record of each edit (edit-digest.ts); made once the chat and the memories exist. */
+  let digests: EditDigests | undefined;
+  jobs.on("job", (job: Job) => {
+    broadcast({ type: "job", job });
+    if (job.type === "render" && (job.status === "done" || job.status === "error" || job.status === "canceled")) digests?.renderEnded(job.id, job.status);
+  });
 
   // The background lane (background-lane.ts): work the app does on its own (the footage
   // index, the automatic visual log) gives way to the person's jobs, to battery and to a pause.
@@ -1103,6 +1116,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       broadcast({ type: "project", reason: "open", snapshot: snapshot() });
       // The auto edit card shows this project's last run, not the one of the project before.
       void autoEdit.reload().catch(() => {});
+      void digests?.opened().catch(() => {});
       res.json(snapshot());
     }),
   );
@@ -1457,6 +1471,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         onProgress: (f, stage) => progress(f, stage),
       }),
     );
+    // A final, whole render: the record of the edit is written while it runs (edit-digest.ts).
+    if (!o.draft && !o.range) digests?.renderStarted(job.id, snap);
     return job;
   }
 
@@ -1737,7 +1753,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // What the app learns about the person's use (learning.ts): next to settings.json.
   const learning = new LearningStore(
     () => learningFile(settings.file),
-    () => broadcast({ type: "learning" }),
+    () => {
+      broadcast({ type: "learning" });
+      void digests?.refresh();
+    },
   );
   registerLearningRoutes(app, { store: learning, projectFile: () => lp.file, emit: (ev) => broadcast(ev) });
 
@@ -1759,6 +1778,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     learning,
     // The narrator option needs an ElevenLabs key (the card marks it when there is none).
     capabilities: () => ({ narration: settings.elevenLabsKeys.length > 0 }),
+    built: () => digests?.buildEnded(),
+    undone: () => digests?.buildUndone(),
   });
   chatExtensions.push(autoEdit.extension());
 
@@ -1771,6 +1792,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     show: (item) => chat.note(item),
     mark: (id, scope, patch) => chat.markMemory(id, scope, patch),
     changed: () => broadcast({ type: "memory" }),
+    forgetOther: (id) => digests!.forgetFromTool(id),
     applied: (items) => (autoEdit.running ? autoEdit.addMemories(items) : undefined),
   });
   chatExtensions.push(memories.extension());
@@ -1842,7 +1864,69 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     cwd: () => lp.dir,
     memories,
     readMemory: readMemories,
+    forgotten: async () => (await learning.read()).forgotten.filter((f) => f.what === "memory").map((f) => f.key),
   });
+
+  // The record of each edit (edit-digest.ts): written while a final render runs, told to the assistant.
+  digests = new EditDigests({
+    enabled: !!opts.editDigest || (!opts.agentQuery && process.env.CHRISCUT_EDIT_DIGEST !== "off"),
+    graceMs: opts.editDigest?.graceMs,
+    auto: () => settings.value.memoryAuto,
+    agent: () => settings.value.agent,
+    agents,
+    claude: { query: opts.editDigest?.query, executable: claudeExe, env: envFor },
+    claudeModel: () => (CHAT_MODELS.find((m) => m.id.includes("haiku")) ?? CHAT_MODELS[0]).id,
+    agentModel: (agent) => settings.value.agentModels[agent],
+    dir: () => lp.dir,
+    file: () => lp.file,
+    project: () => lp.project,
+    known: (p) => factsKnownOf(p),
+    updateProject,
+    learning,
+    memories,
+    readMemory: readMemories,
+    requestsSince: (since) => chat.requestsSince(since),
+    emit: (ev) => broadcast(ev),
+  });
+  chatExtensions.push(digests.extension());
+  registerDigestRoutes(app, digests, { learning, file: () => lp.file });
+
+  /** What the server knows about a project that its file does not say (the digest's facts). */
+  async function factsKnownOf(p: Project): Promise<FactsKnown> {
+    let tl: ReturnType<typeof resolveTimeline> | null = null;
+    try {
+      tl = resolveTimeline(p, media, { skipMissing: true });
+    } catch {
+      /* no timeline */
+    }
+    const clipLength: Record<string, number> = {};
+    const speech: Record<string, number> = {};
+    for (const c of tl?.clips ?? []) {
+      clipLength[c.clip.id] = c.end - c.start;
+      const info = media.get(c.asset.id);
+      if (!info || !c.audible || (info.kind !== "video" && info.kind !== "audio")) continue;
+      const spans = await speechOf(lp.dir, c.asset.id, info).catch(() => null);
+      if (!spans) continue;
+      const a = c.srcIn;
+      const b = c.srcIn + (c.end - c.start) * c.speed;
+      let sec = 0;
+      for (const [s0, s1] of spans) sec += Math.max(0, Math.min(b, s1) - Math.max(a, s0));
+      speech[c.clip.id] = sec / (c.speed || 1);
+    }
+    const sizes: Record<string, { width: number; height: number }> = {};
+    for (const [id, info] of media) if (info.width && info.height) sizes[id] = { width: info.width, height: info.height };
+    const narrDirs = localizedPaths(lp.dir, "narration").map((d) => path.resolve(d));
+    const narration = p.assets
+      .filter((a) => {
+        const abs = path.resolve(lp.dir, a.path);
+        return narrDirs.some((d) => {
+          const r = path.relative(d, abs);
+          return !!r && !r.startsWith("..") && !path.isAbsolute(r);
+        });
+      })
+      .map((a) => a.id);
+    return { duration: tl?.duration ?? 0, clipLength, sizes, speech, narration };
+  }
 
   /** A path relative to the project, resolved only when it lies inside the attachments folder (any language); else null. */
   function attachmentFile(rel: string): string | null {
@@ -2274,6 +2358,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   await refreshMedia();
   watchFile();
+  void digests?.opened().catch(() => {});
 
   const server = createServer(app);
   server.on("upgrade", (req, socket, head) => {

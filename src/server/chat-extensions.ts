@@ -32,6 +32,12 @@ export interface ChatExtension {
   label?(name: string, input: Record<string, unknown>): string | undefined;
   /** Markdown appended to the system prompt, read when a conversation starts. */
   prompt?(): string;
+  /**
+   * The part of `prompt()` that changes while a conversation goes on (e.g. the record of edits).
+   * Claude gets the system prompt again with every message; an ACP assistant gets the
+   * instructions once, so this text is sent again in a message when it changed.
+   */
+  now?(): string;
 }
 
 /** A tool result with one text block (objects as JSON). */

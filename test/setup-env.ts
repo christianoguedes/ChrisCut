@@ -22,6 +22,9 @@ process.env.CHRISCUT_MODEL_DOWNLOADS = "off";
 process.env.CHRISCUT_VISUAL_LOG_AUTO = "off";
 // The reflection pass after a turn (src/server/memory-reflect.ts) asks the assistant once more: only its own test runs it.
 process.env.CHRISCUT_MEMORY_REFLECT = "off";
+// The edit digest (edit-digest.ts) and the journey's plan request (journey.ts): off unless a test gives their option.
+process.env.CHRISCUT_EDIT_DIGEST = "off";
+process.env.CHRISCUT_JOURNEY_AI = "off";
 // The background lane does not wait for a quiet moment in tests (test/background-lane.test.ts covers the holds).
 process.env.CHRISCUT_BACKGROUND_IDLE_MS = "0";
 // Cuts follow the word times only: a test that wants cuts placed by the sound gives scripted envelopes (the `envelopeOf`
