@@ -681,7 +681,7 @@ export interface FieldDef {
 | `text.on` | text | yes/no | no | (none) | `yes` for `talk` |
 | `text.level` | text | `manual` `light` `standard` `tight` `summary` (`CutLevel`) | yes | (none) | `recommendLevel` of `src/core/text-journey.ts` (source `material`) |
 | `text.pause` | text | the pause combo's values, as text | yes | (none) | `PAUSE_CUT_DEFAULT` |
-| `text.jumpZoom` | text | yes/no | yes | `zooms.jump > 0` | the Text journey's current default |
+| `text.jumpZoom` | text | yes/no | yes | `zooms.jump > 0` | Text mode's current default (`textPrefs().jumpZoom`, else on) |
 | `framing.on` | framing | yes/no | no | `framing !== null` | `yes` for `talk` |
 | `framing.follow` | framing | `person` `speaker` | yes | `framing.follow` | `speaker` when a file is known to show 2 or more people, else `person` (source `material`) |
 | `framing.framing` | framing | `tight` `medium` `wide` | yes | `framing.framing` | `medium` |
@@ -889,7 +889,7 @@ The **deterministic script** (`fallbackScript(ctx)`): one beat per material file
 
 ### 9.7 Changing the plan with words: `POST /api/journey/revise`
 
-Body `{ plan, where: { step?: StepId; beat?: string }, text }`. One request to the model with the plan, the place and the instruction; it answers `{ fields: [{ field, value }], script?: DirectorScript, because?: string }`. Each field is validated as in 9.6 and applied with source `request`, `ref` = the instruction: for learning it is `asked`. The route answers the new plan. Without an assistant the composer is disabled with a tooltip; the controls still work by hand.
+Body `{ plan, where: { step?: StepId; beat?: string }, text, script?, ordered? }` (`script` is the page's working copy of the script and takes the place of the plan's own in the prompt; `ordered` says the person set the order of its lines by hand: 9.12 point 7). One request to the model with the plan, the place and the instruction; it answers `{ fields: [{ field, value }], script?: DirectorScript, because?: string }`. Each field is validated as in 9.6 and applied with source `request`, `ref` = the instruction: for learning it is `asked`. The route answers the new plan. Without an assistant the composer is disabled with a tooltip; the controls still work by hand.
 
 ### 9.8 What the screens must do with `source` (the contract with the journey's screens)
 
@@ -932,7 +932,7 @@ A question (`plan.ask`) is shown on the Request screen before the steps, as chip
 
 ### 9.11 The earned shortcut
 
-`routineReady(runs: JourneyRun[], kind: EditKind): boolean` (pure, computed, never stored): the last 3 runs of that kind with state `built` (runs `undone` or `left` are skipped) each have at least 90 % of their fields `kept`, and no step whose `final` differs from `proposed`. When true, `plan.routine` is true and the Request screen offers "the usual": it goes to Review with the plan as filled. The first later run that breaks the rule turns it off by itself.
+`routineReady(runs: JourneyRun[], kind: EditKind): boolean` (pure, computed, never stored): the last 3 runs of that kind with state `built` (runs `undone` or `left` are skipped) each have at least 90 % of their fields `kept`, and no step whose `final` differs from `proposed`. When true, `plan.routine` is true and the Request screen offers "the usual": it builds at once with the plan as filled and lands on the Review, never stopping at the Script (confirmed by the owner, 2026-12-19). The first later run that breaks the rule turns it off by itself.
 
 ### 9.12 What the screens added to this plan
 
@@ -956,6 +956,8 @@ A question (`plan.ask`) is shown on the Request screen before the steps, as chip
 4. **The build.** The `journey` object of 9.9 also carries `base` (the content key the page built from), `prebuilt` (the project with what code applies by itself: the material placed, the Text step's cuts, caption line breaks, the caption look), `script` (the working copy) and `decisions` (per shot framing targets, the narration's final lines, the chosen track, what to caption). The server saves the checkpoint, applies `prebuilt` with `setProject(…, "journey-build")`, then starts the turn; `journeyPlanBlock` writes a "done in code" line, a "left to you" line and the decisions (`docs/AI-JOURNEY.md` 5.4 and 7.4). `POST /api/journey/apply` is the same build without an assistant turn.
 5. **More routes** (`docs/AI-JOURNEY.md` 5.2): `GET /api/journey/start` (everything the Request screen shows), `POST /api/journey/:id/resolve` (the same plan resolved again without the model, after something was forgotten), `GET /api/journey/stretches`. The plan job reports its stage (`listen` `look` `recall` `write` `steps`) in a new optional `stage` property of the `text-ai` server event, kind `"journey-plan"`. `journeyCheck(finals, facts)` (pure): the final fields that the built result's facts contradict; shown in the Review.
 6. **Memories at the render's end** are saved by themselves when "Learn by itself" is on (6.4 step 6), and the render's done state shows each with a three-way choice already set (always · this project · no). Nothing is saved while it is off.
+7. **The order of the script's lines is the person's to set** (they drag the lines; `docs/AI-JOURNEY.md` 12.4). The revise request (9.7) carries the page's working copy of the script and `ordered`; with `ordered` the prompt says: "The lines are in the order the person set by hand. Keep that order unless the instruction asks for another." The build's `journey` object carries `ordered`, and `journeyPlanBlock` then writes, after the decisions, `order: set by the person by hand. Keep the lines in exactly this order, also where it is not the order of the recording.` `orderCheck(script, project)` (pure, `src/core/journey.ts`) compares the order the shots play in with the script's after the build; a difference is one more entry of the Review's mismatches (`field: "script.order"`). The order is not a field of the registry and teaches nothing by itself (it belongs to this script, not to the person's style).
+8. **Names and scope, decided by the owner on 2026-12-19.** The journey and its button are "Edit with AI" ("Editar com IA"): use that name in every text the person reads, never "guided edit". Text mode's own journey of steps no longer exists; Text mode keeps its editor (`docs/AI-JOURNEY.md` section 24, package J13). Translated caption lines are read after the build, in the editor's Captions tab.
 
 ---
 
@@ -1280,5 +1282,5 @@ Decisions this text took that the owner may want to change (each is one constant
 1. **One time is enough to follow.** After a single edit, the next one of the same kind already proposes its values ("like your last edit"), steps included. Stricter alternative: steps only from the second time.
 2. **A record before any render.** A build by the assistant already leaves a provisional record (facts only), so the next project knows about it; the render makes it definitive.
 3. **Exports for other people** leave the record out unless the project memory is included.
-4. **The shortcut "the usual"** is earned at 3 edits with at least 90 % of the fields untouched.
+4. **The shortcut "the usual"** is earned at 3 edits with at least 90 % of the fields untouched. (That it then builds at once, without stopping at the Script, is confirmed.)
 5. **A memory the person said in words is never removed by the app**; after two edits against it, Review asks once.

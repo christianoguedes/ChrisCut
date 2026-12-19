@@ -9,6 +9,8 @@ Status: **built** (with the December 2026 revision below). This document is the 
 
 Read sections 1 to 3 before anything else. Then read the screens of your package.
 
+> **Coming change (decided by the owner on 2026-12-19, not built yet).** The journey of steps described here (1 Sources → 2 Cuts → 3 Text → 4 Captions → 5 Review, with its step bar) will be removed: "Edit with AI" (`docs/AI-JOURNEY.md`) becomes the only guided path, and Text mode keeps its editor (the Cut and Captions tabs, More actions and the tools they open alone). What goes, what stays and the tests are in section 24 of `docs/AI-JOURNEY.md` (package J13). Until that package is merged, this document is still what the code does; build nothing new on the journey of steps.
+
 > **Second revision of December 2026 (built; wins over everything below, the first revision included).** The owner found the separate review of the cuts a dead end (only the AI's cuts could be undone there, nothing could be cut by hand, and Back from the text went to the level choice), so:
 >
 > - **The review of the cuts is part of step 3, Text.** S2c as a screen is gone (`web/src/ui/text-steps/review.ts`, the screen id `review`; section S2c is kept below only as history). S2 with a level (the pass ready) and S2b when it ends call `startReview` and open **the editor's Cut tab**, where the person selects, removes, cuts to move, restores and fixes words as always, with the proposals struck (will be cut) or dotted (stays) in the text.

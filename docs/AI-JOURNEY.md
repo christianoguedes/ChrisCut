@@ -3,7 +3,8 @@
 **Status:** specification, ready to implement. Nothing of it is in the code yet.
 **Companion:** `docs/PLAN-AI-JOURNEY-MEMORY.md` (called **the AI plan** below) says how the assistant fills each step, learns and forgets. This document says what the person sees and presses, where every value on screen comes from, and what each press does. The two are one design: this one names the AI plan's fields, sources and routes at every control.
 **Pictures:** `docs/ai-journey/` (index in its `README.md`). The labels in the pictures are in Portuguese with made-up data.
-**Replaces:** the Auto edit card (`web/src/ui/auto-edit.ts`, the setup face). The Auto edit *run* (checkpoint, progress, undo) stays and is what the journey builds with.
+**Replaces:** the Auto edit card (`web/src/ui/auto-edit.ts`, the setup face) and **Text mode's own journey** (its guided path Sources → Cuts → Text → Captions → Review; section 24). The Auto edit *run* (checkpoint, progress, undo) stays and is what the journey builds with. Text mode keeps its editor.
+**Name:** the journey and its button are **Edit with AI** ("Editar com IA"). The owner chose it; do not use "Auto edit", "guided edit" or "Edição guiada" in anything the person reads.
 
 Line numbers quoted here are of commit `e274a97`. Find things by name, not by number.
 
@@ -17,7 +18,7 @@ You implement one **work package** of section 20. Read sections 1 to 7 whatever 
 2. **When this text and the AI plan disagree** about a field, a source, a route or a shape, the AI plan wins, except for the points of section 7 here, which the AI plan already carries as its section 9.12.
 3. **Nothing is done to the timeline before the person presses the build button.** Steps change a *draft* held in memory (section 4). The two exceptions are written where they happen: importing a file registers it in the library (5.1), and the format of an empty new project is set at once (S1, control 12).
 4. **Every control that arrives filled shows where its value came from** (6.6). Never a fixed sentence: the sentence lives in the mark's tooltip. This is the owner's standing rule "no text clutter" (`CLAUDE.md`).
-5. **The journey never blocks on the assistant.** No assistant signed in, a failed request, a refused answer: the person still gets a plan (the AI plan's deterministic plan) and every control still works by hand. Only the "ask for a change" inputs are disabled, with the reason in their tooltip.
+5. **The journey never blocks on the assistant.** No assistant signed in, a failed request, a refused answer: the person still gets a plan (the AI plan's deterministic plan) and every control still works by hand. Only the "ask for a change" inputs are disabled, with the reason in their tooltip (and, in one narrow case, the grip that reorders script lines: 12.4).
 6. **Every text on screen comes from `t()` / `tn()`** with the four languages, in a new `src/i18n/messages/journey.ts` registered in `src/i18n/messages/index.ts`. Key names are given as `journey.<screen>.<thing>`; this document gives the English and the Portuguese text, you write Spanish and Chinese in the style of the neighbouring files.
 7. **Every control has a `data-act`** (given in the tables). Tests find controls by it, never by text.
 8. **One `store.apply` per decision that reaches the project**, so one undo. The build is one checkpoint (5.4).
@@ -34,7 +35,7 @@ You implement one **work package** of section 20. Read sections 1 to 7 whatever 
 | # | Decision | Where it shows |
 |---|---|---|
 | D1 | The journey is **Request → the steps this edit needs → Review**. The steps are chosen for each edit (AI plan 9); the person adds one with "+" and takes one out with the footer's "Without …". | 6.2, 6.3, 6.4 |
-| D2 | The journey is a **full-screen workspace** like Text mode, opened by the green button of the timeline's toolbar and by a new project. It is not a card in the chat. | 3.1, S0 |
+| D2 | The journey is a **full-screen workspace** like Text mode, opened by the green **Edit with AI** button of the timeline's toolbar and by a new project. It is not a card in the chat. | 3.1, S0 |
 | D3 | **Text comes before Script** when there is speech: first what is said, then how it is shown. | S3, S4 |
 | D4 | The Script is a **director's script** (beats with what is seen, heard and written on screen), not a transcript. Its shape adapts to the kind of edit: a sequence of shots, a background with pieces on top, one animation, scenes. | S4 |
 | D5 | The Captions step **copies Text mode's caption panel** (the same component), the Text step uses the **existing cut mechanisms** (levels, kinds, pauses, summary). | S3, S8 |
@@ -45,8 +46,12 @@ You implement one **work package** of section 20. Read sections 1 to 7 whatever 
 | D10 | A **feature** and **deciding it yourself** are two things. Cuts by the text, framing and music can be left to ChrisCut (no step; one line in the Script's "The whole video"). Narration and captions exist only with their step. | 6.2, 7.1 |
 | D11 | After every final render the app writes the edit's digest; the render's done state shows it, and what it learned (AI plan 6). | S11 |
 | D12 | Before the build there is **no free chat**. Each step has one "ask for a change" input that revises the plan (AI plan 9.7). The assistant's panel opens from the build on, on the build's conversation. | 6.5, S9, S10 |
-| D13 | **Text mode stays as it is** in this delivery. The journey reuses its pieces and does not remove its screens. | 3.4 |
+| D13 | **Text mode's own journey no longer exists** (owner, 2026-12-19). This journey is the only guided path. Text mode keeps only its **editor** (the Cut and Captions tabs, More actions and the tools they open), as the place to fine-tune by the text after a build. | 24, J13 |
 | D14 | The draft survives a reload (kept in `localStorage`, 4.3). | 4.3 |
+| D15 | The name is **Edit with AI** / **Editar com IA** (one key, `journey.title`: en-US "Edit with AI", pt-BR "Editar com IA", es "Editar con IA", zh-CN "用 AI 剪辑"). A new project's journey is headed "New video" / "Novo vídeo" (`journey.title.new`). | S0, 6 |
+| D16 | **Script lines are reordered by dragging** (and with the keyboard). The order the person sets is kept by every later change and by the build. | 12.4 |
+| D17 | **Translated caption lines are read and corrected after the build**, in the editor's Captions tab. The Captions step shows the spoken lines only. | S8, S10 control 5 |
+| D18 | **"The usual" builds at once** and lands on the Review; it never stops at the Script. | S1 control 17 |
 
 ---
 
@@ -108,11 +113,12 @@ The journey is a second full-screen workspace built exactly like Text mode (`web
 | File | What it holds |
 |---|---|
 | `src/core/journey.ts` | AI plan 9: the registry, `resolvePlan`, `validateProposal`, `journeyPlanBlock`, the types. Pure. (AI plan W6) |
-| `src/core/journey-draft.ts` | This document's section 4 and 7: `JourneyDraft`, `newDraft`, `trail`, `setField`, `draftProject`, `prebuild`, `syncScriptToText`, `beatStarts`, `draftFinals`. Pure. |
+| `src/core/journey-draft.ts` | This document's section 4 and 7: `JourneyDraft`, `newDraft`, `trail`, `setField`, `draftProject`, `prebuild`, `syncScriptToText`, `moveBeat`, `removeBeat`, `restoreBeat`, `canReorder`, `beatStarts`, `draftFinals`. Pure. |
 | `src/server/journey.ts` | The routes of 5.2: start, plan, revise, left, stretches; the build hook of 5.4. (AI plan W7) |
 | `web/src/ui/journey/journey-mode.ts` | The shell: header, trail, "+", footer, screen registry, draft persistence, the preview column. |
 | `web/src/ui/journey/source-mark.ts` | The source mark and its popover (6.6). |
 | `web/src/ui/journey/ask.ts` | The "ask for a change" input (6.5). |
+| `web/src/ui/journey/reorder.ts` | Dragging rows of a list to another place, with pointer events (12.4). Used by the Script step. |
 | `web/src/ui/journey/screens/request.ts`, `waiting.ts`, `text.ts`, `script.ts`, `framing.ts`, `narration.ts`, `music.ts`, `captions.ts`, `building.ts`, `review.ts` | One screen each (sections 9 to 18). Each exports a `JourneyScreenModule` (6.1). |
 | `web/src/ui/stretches.ts` | The "Stretches" lane of the timeline (S0). |
 | `web/src/styles/journey.css` | All the journey's styles, linked in `web/index.html` (the list at lines 9 to 18). Use the variables of `web/src/style.css` (`--bg`, `--panel`, `--line`, `--muted`…); the journey's green is the Auto edit's (`web/src/styles/auto-edit.css`), not `--accent`. |
@@ -146,21 +152,22 @@ The journey is a second full-screen workspace built exactly like Text mode (`web
 
 | File | Change | Package |
 |---|---|---|
-| `web/src/ui/timeline.ts` | The green button (`autoEditButton()`, `data-act="auto-edit"`) keeps its place and `data-act`; its label becomes `journey.title`, its tooltip `journey.openTip`; `TimelineEnv.autoEdit` now opens the journey. New lane host for the stretches under the ruler (S0). | J10 |
+| `web/src/ui/timeline.ts` | The green button (`autoEditButton()`, `data-act="auto-edit"`) keeps its place and `data-act`; its label becomes `journey.title` ("Edit with AI" / "Editar com IA", D15), its tooltip `journey.openTip`; `TimelineEnv.autoEdit` now opens the journey. New lane host for the stretches under the ruler (S0). | J10 |
 | `web/src/main.ts` | Create `JourneyMode`; `openAutoEdit()` becomes `openJourney()`; route the `auto-edit`, `job`, `transcript`, `text-ai`, `learning`, `memory` and `project` events to `journeyMode.onEvent(ev)`; read `?journey=new` (8.3); shortcuts. | J0, J10 |
 | `web/src/ui/auto-edit.ts` | The **setup face is removed** (the chips, creativity, style, request box). The **run face stays** as the compact line of a finished run in its conversation, with Undo. `AutoEditCard.open()` is no longer called. | J12 |
 | `web/src/ui/chat.ts` | `ChatScreen` gains `"journey"` (also `src/server/types.ts` and `chat.useScreen` in `src/server/server.ts`, which today maps anything but `"text"` to `"timeline"`); the user bubble of a build shows the request and a "journey" tag (`journeyMark`, as `autoEditMark` today). | J9 |
-| `src/server/chat.ts` | `ChatHost.journey`: the `<journey-plan>` block in the place of `<auto-edit>` (AI plan 9.9); `screenLines` for the `journey` screen: "the person is reviewing the result of a guided edit; a change they ask is applied to the project directly". | J9 |
+| `src/server/chat.ts` | `ChatHost.journey`: the `<journey-plan>` block in the place of `<auto-edit>` (AI plan 9.9); `screenLines` for the `journey` screen: "the person is reviewing the result of an edit made with Edit with AI; a change they ask is applied to the project directly". | J9 |
 | `src/server/server.ts` | `POST /api/chat` reads `journey` (5.4); registers the journey routes; new small routes of 5.3. | J9, J6, J7 |
 | `src/server/auto-edit.ts` | `AutoEdit.checkpoint()` usable by the journey build; the run records `journey: <plan id>`; `stretches.json` (5.5). | J9 |
 | `src/server/tts.ts`, `src/server/beats.ts` | New read-only routes (5.3). | J6, J7 |
 | `src/electron/main.ts` | After `createNamedProject`, load the editor with `?journey=new` (8.3). | J10 |
 | `web/src/ui/render.ts`, `web/src/ui/settings.ts` | S11 (these are also the AI plan's W3 and W8: one implementation). | J11 |
 | `assets/agent-skills/chriscut-auto-edit/SKILL.md`, `assets/agent-skills/chriscut/SKILL.md` | The build now arrives as `<journey-plan>`; keep `<auto-edit>` documented while old conversations exist. | J12 |
-| `src/core/capabilities.ts` | The journey's new server routes add no `editor` tool; add the catalog entry "Guided edit" only if a tool is added. Run `test/capabilities.test.ts`. | J12 |
+| `src/core/capabilities.ts` | The journey's new server routes add no `editor` tool; add the catalog entry "Edit with AI" only if a tool is added. Run `test/capabilities.test.ts`. | J12 |
 | `docs/ARCHITECTURE.md`, `CLAUDE.md`, `docs/PLAN-AI-EXPERIENCE.md` (Appendix B) | A paragraph for the journey, the pure files, the names. | J12 |
+| `web/src/ui/text-mode.ts`, `web/src/ui/text-screen.ts`, `web/src/ui/text-steps/*.ts`, `src/core/text-journey.ts`, `src/server/chat.ts` (`TEXT_SCREENS`), `assets/agent-skills/chriscut-subtitles/SKILL.md`, `docs/TEXT-JOURNEY.md`, the Text tests | **Text mode's journey is retired** (D13): the step bar, the path from step to step and its resume go; Text mode always opens its editor; the former steps stay only as tools the editor opens alone. All of it is section 24. | J13 |
 
-**Not changed:** Text mode (`web/src/ui/text-mode.ts`, `text-steps/`, `text-screen.ts`), the "Create animation" guide, the chat's own composer, `PUT /api/project`, the schema (the only schema change of the whole design is the AI plan's `digest`).
+**Not changed:** Text mode's editor and its pure code (what changes in Text mode is only what section 24 lists, and only in package J13: until then no package touches it beyond J0's `move-nodes.ts`), the "Create animation" guide, the chat's own composer, `PUT /api/project`, the schema (the only schema change of the whole design is the AI plan's `digest`).
 
 ---
 
@@ -202,6 +209,10 @@ export interface JourneyDraft {
   /** The working copy of plan.script. */
   script: DirectorScript | null;
   removedBeats: ScriptBeat[];                 // "N removed ↶ put back"
+  /** For each removed line: the id of the line that was above it when it was removed (null = it was the first). */
+  removedAfter: Record<string, string | null>;
+  /** The person set the order of the lines by hand (12.4). Once true it stays true for this draft. */
+  ordered?: true;
 
   text: {
     /** Suggested cuts (ReviewCut ids) the person turned back on (kept in the video). */
@@ -234,8 +245,11 @@ export interface JourneyDraft {
 | `addStep(d, id)`, `removeStep(d, id)` | 6.3, 6.4. |
 | `draftProject(p, d, scripts): Project` | The project as the preview shows it while the person decides: `p` → material placed (`placeMaterial`) → the Text step's cuts (`applyReview` with the cuts that are on, plus `deleteTokens` for `text.cut`, `correctWords` for `text.fixes`) → `setCaptionBreak` for `captions.breaks` → the caption look (`subtitles.style` merged with `captions.style`) and, only while the Captions step is the current screen, captions made on the fly with `captionDraft`. Pure; never stored. |
 | `prebuild(p, d, scripts): Project` | What is applied in code at the build (5.4): the same pipeline **without** the on-the-fly captions. |
-| `placeMaterial(p, d, sources): Project` | Scope `video` on an empty project: the selected video and audio files with speech, in order, from 0, through `applySources`. Scope `stretch` without a range: the same, starting at the end of the timeline. Scope `stretch` with a range, scope `video` on a project that has clips, and plan scope `piece`: places nothing (the material is already there; extra marked files are only offered to the assistant). Images and files without speech are never placed in code: the assistant places them. |
-| `syncScriptToText(script, doc, cuts): { script; removed: ScriptBeat[] }` | 7.3. |
+| `placeMaterial(p, d, sources): Project` | Scope `video` on an empty project: the selected video and audio files with speech, in the order of `request.material` (the order marked; after a drag of script lines, the order of the lines: `moveBeat`), from 0, through `applySources`. Scope `stretch` without a range: the same, starting at the end of the timeline. Scope `stretch` with a range, scope `video` on a project that has clips, and plan scope `piece`: places nothing (the material is already there; extra marked files are only offered to the assistant). Images and files without speech are never placed in code: the assistant places them. |
+| `syncScriptToText(script, doc, cuts): { script; removed: ScriptBeat[] }` | 7.3. Never changes the order of the lines that exist. |
+| `moveBeat(d, id, to: number): JourneyDraft` | 12.4: puts the line `id` at position `to` (0-based, in the list as drawn), by the rule of the script's layout; sets `ordered`; for a `sequence`, re-sorts `request.material` to follow the lines. An unknown id or the same position returns `d` itself (no history entry). |
+| `removeBeat(d, id): JourneyDraft`, `restoreBeat(d, id): JourneyDraft` | S4 controls 11 and 4. `removeBeat` moves the line to `removedBeats` and records `removedAfter[id]`; for a `camera` line with `words` it adds the line's token keys to `text.cut`. `restoreBeat` puts it back after the line `removedAfter[id]` when that line is still in the script, else at the end (for `layers` and `single`: at its own `start`, the list stays sorted), and takes its token keys out of `text.cut`. |
+| `canReorder(d, project, assistant: boolean): boolean` | 12.4: can the lines be dragged? `true` with an assistant signed in. Without one: only when `script.layout === "sequence"`, `placeMaterial` places the material itself (it is not already on the timeline) and no two `camera` lines keep speech of the same file; then the order of the lines is the order of the files, which code applies. |
 | `beatStarts(script): number[]` | The start time of each beat: the running sum of `seconds` for a `sequence`; `beat.start` for `layers` and `single`. |
 | `draftFinals(d): { fields: { id; final; how }[]; steps: { id: StepId; on: boolean; visited: boolean }[] }` | What the build sends (AI plan 9.9). |
 | `stale(d, project): boolean` | `d.baseKey !== null && d.request.scope === "video" && contentKey(project) !== d.baseKey` and no build is running: the timeline changed under the plan (6.8). |
@@ -261,7 +275,7 @@ export interface JourneyDraft {
 |---|---|---|
 | `GET /api/journey/start` | → `JourneyStart` (below) | Everything the Request screen shows, in one request. |
 | `POST /api/journey/plan` | AI plan 9.5, plus `at?: number` → `JourneyPlan` | A cancellable job in the style of `src/server/text-ai.ts`; progress as `text-ai` events with kind `"journey-plan"`. |
-| `POST /api/journey/revise` | AI plan 9.7 → `JourneyPlan` | |
+| `POST /api/journey/revise` | AI plan 9.7, plus `script?: DirectorScript` (the page's working copy: lines removed, added or moved by hand) and `ordered?: boolean` → `JourneyPlan` | The server validates `script` with `DirectorScriptSchema` and gives **it** to the model in the place of the plan's own script, so a change asked with words never brings back a line the person removed nor loses their order. With `ordered`, the prompt gains: "The lines are in the order the person set by hand. Keep that order unless the instruction asks for another." |
 | `POST /api/journey/:id/resolve` | → `JourneyPlan` | Resolves the same plan again, **without the model**: `resolvePlan(ctx, proposal)` with the context rebuilt (so a memory or a habit forgotten a moment ago no longer fills anything) and the proposal the server kept for this plan id (in memory, the last 5 plans). Used by 6.6 after "don't suggest this again". `404` when the server no longer holds it (after a restart): the page then keeps its plan. |
 | `POST /api/journey/apply` | `{ plan, base, prebuilt, fields, steps, script }` → `{ run }` | The build without an assistant (17.1 step 4): the steps 1 to 4 and 6 of 5.4, no assistant turn. The run is an Auto edit run with one step, done at once. |
 | `POST /api/journey/:id/left` | → `{ ok: true }` | AI plan 10.2. |
@@ -310,6 +324,7 @@ journey: {
   fields: { id: string; final: string; how: "kept" | "chose" | "asked" }[];
   steps: { id: StepId; on: boolean; visited: boolean }[];
   script: DirectorScript;                         // the working copy
+  ordered?: boolean;                              // draft.ordered: the person set the order of the lines (12.4)
   decisions: {
     framing: { beat: string; target?: { t: number; box: [number, number, number, number] } }[];
     narration: { beat: string; text: string; tone?: string }[];
@@ -337,7 +352,8 @@ The server, in this order (any failure before step 4 answers an error and change
 | Caption line breaks | code | `setCaptionBreak` (`assets[].transcriptEdits`) |
 | The caption look | code | `subtitles.style` |
 | Format of a new video | code, at once, on S1 | `changeFormat` |
-| The order and length of the shots, animations, pieces on top, b-roll, zooms, lower thirds, sounds | the assistant | the script in the block |
+| The order of the files on the timeline | code (`placeMaterial`) | `request.material`, which follows the script's lines after a drag (`moveBeat`) |
+| The order of the shots inside and across files (a sentence brought forward, a hook taken from the end), their length, animations, pieces on top, b-roll, zooms, lower thirds, sounds | the assistant | the script in the block; with `ordered`, the block says the order is the person's and must be kept exactly (7.4). The Review checks it (`orderCheck`, 18). |
 | Framing | the assistant | `auto_reframe` per clip with the block's `follow`, `framing`, `smoothness` and each decided `target` |
 | Narration | the assistant | `generate_narration` with the block's text, voice id, model, speed |
 | Music | the assistant | the block's track (own: the path; catalog: the id to download), level, ducking, beat cuts |
@@ -491,7 +507,7 @@ export function askInput(o: { placeholder: string; where: { step?: StepId; beat?
 ```
 
 - Markup: `form.jm-ask` with a spark icon, `input[data-act="ask-input"]` (max 500 characters), `button[data-act="ask-send"]` (icon `send`). Enter sends.
-- Send: disable both, show the spinner in the button, `POST /api/journey/revise` with `{ plan: draft.plan, where, text }`. On the answer: `ctx.update((d) => withRevision(d, plan))`, where `withRevision` sets every changed field with `setField(…, "asked")`, replaces `script` when the answer brought one (keeping `removedBeats`), and stores the new plan. Then `onDone`. The input empties.
+- Send: disable both, show the spinner in the button, `POST /api/journey/revise` with `{ plan: draft.plan, where, text, script: draft.script, ordered: !!draft.ordered }` (the working copy travels, 5.2). On the answer: `ctx.update((d) => withRevision(d, plan))`, where `withRevision` sets every changed field with `setField(…, "asked")`, replaces `script` when the answer brought one (keeping `removedBeats`, `removedAfter` and `ordered`; the lines are taken in the order the answer gives them: the model was told to keep the person's order unless the instruction asked for another, and `Ctrl/Cmd+Z` brings the previous script back), and stores the new plan. Then `onDone`. The input empties.
 - What changed is shown where it changed, never in a list: each changed control and each changed script line gets the class `jm-changed` for 2.5 s (a soft green outline that fades).
 - Failure: the input keeps the text, the button becomes a warning icon whose tooltip is the error (`textAiFailure` classes of `web/src/api.ts`), and `ctx.message` is **not** used (it is not an error the person must read: they can retry or use the controls).
 - Disabled when `!ctx.canAsk()`: placeholder unchanged, tooltip `journey.ask.off` ("Conecte um assistente para pedir com palavras. Os controles funcionam à mão."), and a click on it opens Settings › AI assistants.
@@ -635,7 +651,7 @@ export interface DirectorScript {
 - **`fallbackScript`** (AI plan 9.6) sets `layout: "sequence"`, `type: "camera"`, and for a file with a transcript `words` = its whole length.
 - **`syncScriptToText(script, doc, cuts)`** (pure, `src/core/journey-draft.ts`) keeps the script true to the Text step, in code, with no request to the model:
   1. For each `camera` beat with `words`: `kept` = the seconds of its range that are not cut. `kept < 0.4` → the beat goes to `removed`. Else `seconds = round(kept, 1)`; and `says` becomes the kept words' text (≤ 600).
-  2. Kept speech of at least 1.5 s that no beat's `words` covers becomes a new `camera` beat (`id` = the next free `bN`, `title` = the first 6 words, `shows` = the file's name, `how` = "", `basis: "material"`, `uses: ["footage"]`), inserted so that beats of the same file stay in the file's order.
+  2. Kept speech of at least 1.5 s that no beat's `words` covers becomes a new `camera` beat (`id` = the next free `bN`, `title` = the first 6 words, `shows` = the file's name, `how` = "", `basis: "material"`, `uses: ["footage"]`), inserted right after the line of the same file whose `words.to` is the nearest before it; when there is none, before the first line of that file; when the file has no line, at the end. The lines that exist are **never** moved here: their order may be the person's (12.4).
   3. Beats without `words` (animations, b-roll, overlays) never change here.
   4. `script.seconds` = the new sum (for `sequence`).
   The Text step calls it after every change; the Script step calls it once when it mounts.
@@ -652,9 +668,10 @@ decisions:
 - narration [b2] (tone: calm): "…the exact text…"
 - music: own track "Recursos/Música/calm-piano.mp3"   |   catalog track id "incompetech:1234" (download it first)
 - captions: all the speech · lines: two · language: en (translate after creating)
+order: set by the person by hand. Keep the lines in exactly this order, also where it is not the order of the recording.
 ```
 
-and each script line carries its `type`, `start` (when set), `place`, `screen`, `sound` and `words` (`[asset] from–to`). Texts the page sent are passed through `cleanLine`; `why`, `alt` and `because` are never written (they are for the person, not for the build).
+The `order:` line is written only when the build's body has `ordered: true`. Each script line carries its `type`, `start` (when set), `place`, `screen`, `sound` and `words` (`[asset] from–to`). Texts the page sent are passed through `cleanLine`; `why`, `alt` and `because` are never written (they are for the person, not for the build).
 
 ### 7.5 One piece instead of an edit
 
@@ -678,7 +695,7 @@ Picture: `00-timeline-entry.png`.
 | A draft is kept for this project | the same + a small dot (`.ae-btn.has-draft::after`), tooltip `journey.openTip.draft` ("Continuar a edição que você deixou") | the same |
 | A build is running | the icon is the spinner, tooltip `journey.openTip.building` | opens the journey on Building |
 
-It keeps `data-act="auto-edit"` (tests and the shortcut list use it). It is enabled even with an empty timeline (the old button was not: the journey accepts "no material at all").
+The label is final (D15): `journey.title` = "Edit with AI" (en-US), "Editar com IA" (pt-BR), "Editar con IA" (es), "用 AI 剪辑" (zh-CN). The same key heads the journey (6) and names the build's conversation. It keeps `data-act="auto-edit"` (tests and the shortcut list use it). It is enabled even with an empty timeline (the old button was not: the journey accepts "no material at all").
 
 ### 8.2 The "Stretches" lane (`web/src/ui/stretches.ts`)
 
@@ -700,6 +717,10 @@ Recompute places on every `project` event and timeline zoom. A stretch is never 
 ### 8.4 Back on the timeline after a build
 
 "Open on the timeline" (S10) leaves the journey and shows, on the preview, the toast of `00-timeline-entry.png`: `journey.toast` ("Trecho {n} na timeline · {beats} · {length}"), for 6 s, with the same `.tm-toast` mechanism Text mode uses when it closes. The playhead goes to the stretch's start; its clips are selected.
+
+### 8.5 The Text switch of the top bar
+
+The Timeline | Text switch (`data-act="mode-timeline"`, `data-act="mode-text"`, key `T`) stays. After package J13 "Text" always opens Text mode's **editor** (24.1): it is no longer a second guided path. Opening it while the journey is open leaves the journey with "keep" (6.1); the journey's green button, pressed in Text mode, closes Text mode first (8.1).
 
 ---
 
@@ -742,7 +763,7 @@ Pictures: `01-request.png` (existing project), `01b-request-suggested-files.png`
 | 14 | A habit | `habit-forget` (`data-kind`, `data-field`) | Under the memories, the same look with the icon `history` in place of the tag: `habit.text` ("Legenda em 2 linhas"), tooltip "{support} de {of} edições {kind}". At most 4. Hidden when empty. | ✕: `POST /api/learning/style/forget`. |
 | 15 | Footer note | — | One muted line, chosen by state: no text and no example → `journey.request.note.empty` ("escreva o que quer ou escolha uma edição"); new video with no file and a request → `journey.request.note.noFiles` ("sem arquivos: o vídeo será feito de animação"); else `journey.request.note.approve` ("você aprova o roteiro antes de qualquer coisa ser feita"). | — |
 | 16 | Continue bar | `draft-continue`, `draft-restart` | Only when a kept draft has a plan: above the title, `journey.draft.left` ("Parou no {step} há {time}") with **Continue** (green) and **Start over** (`01d`, panel 6). | Continue: `go(draft.screen)`. Start over: `POST /api/journey/:id/left`, `newDraft` (the request text is kept). |
-| 17 | The usual | `usual` | Only when `start.routine[kind]` exists for the kind the material points to (`talk` when a marked file has speech, `animated` with no file, else `footage`): a button left of Propose, icon `history`, `journey.request.usual` ("Do jeito de sempre"), tooltip: the steps it runs, by name (`01d`, panel 1). | The same as Propose (S2). When the plan comes back with `routine: true`, no `ask` and no `cannot`, the page starts the **build** at once (17.1) with every field `kept` and no step visited; the person lands on the Review, where everything can still be changed or undone. A plan that is not `routine` continues as a normal Propose. |
+| 17 | The usual | `usual` | Only when `start.routine[kind]` exists for the kind the material points to (`talk` when a marked file has speech, `animated` with no file, else `footage`): a button left of Propose, icon `history`, `journey.request.usual` ("Do jeito de sempre"), tooltip: the steps it runs, by name (`01d`, panel 1). | The same as Propose (S2). When the plan comes back with `routine: true`, no `ask` and no `cannot`, the page starts the **build** at once (17.1) with every field `kept` and no step visited; the person lands on the Review, where everything can still be changed or undone (D18: it never stops at the Script). A plan that is not `routine` continues as a normal Propose. |
 | 18 | Propose | `propose` | Green, `journey.request.propose` ("Propor edição"), icon `sparkle`. Disabled when the text is empty **and** no example is picked **and** no file is marked. | `go("waiting")` (S2). |
 | 19 | What cannot be done | — | After a plan with `cannot` entries, when the person is back here: one red line per entry under the text box, icon `warning`: `journey.cannot.line` ("{step} não entra: {because}") (`01d`, panel 3). | — |
 
@@ -868,7 +889,7 @@ Pictures: `04-script-talk.png` (a sequence led by speech), `04b-script-layers.pn
 
 | Cell | Content |
 |---|---|
-| First (Plano / Quando / Tempo / Cena) | thumbnail (the source file's `/api/footage/thumb/:id?t=<words.from or 10 % in>`; with no source, an icon tile by type); the line's number; the `basis` dot (purple = memory, blue = material, green = request; none without `basis`); its start (`beatStarts`); its length ("4 s") |
+| First (Plano / Quando / Tempo / Cena) | the grip that drags the line (12.4), at the row's left edge; thumbnail (the source file's `/api/footage/thumb/:id?t=<words.from or 10 % in>`; with no source, an icon tile by type); the line's number; the `basis` dot (purple = memory, blue = material, green = request; none without `basis`); its start (`beatStarts`); its length ("4 s") |
 | Second | the type tag (`journey.script.type.<type>`: Câmera, Animação, Imagem de apoio, Inserção, Momento, Cena; icon `video`/`motion`/`image`/`layers`), `title` in bold, `how` under it (muted) |
 | Third | `sequence`: `says` in quotes and, under it, where the speech comes from: `journey.script.fromSpeech` ("fala da entrevista") or, when the line's `words` come earlier in the file than the previous line's, `journey.script.moved` ("fala trazida de {time}"); a narration line: `journey.script.narration` ("narração"). `layers`: `place` as a label (`journey.place.<place>`). `single`: `screen`. |
 | Fourth | `sequence`: `screen` (amber). `layers`/`single`: `sound`. |
@@ -881,18 +902,19 @@ Pictures: `04-script-talk.png` (a sequence led by speech), `04b-script-layers.pn
 | 1 | Title | — | `script.title` · the length (`fmtClock(script.seconds)`) · the frame's aspect ("Reels · 1:00 · 9:16") and under it `script.idea` | — |
 | 2 | Written without the assistant | `script-retry` | Only when `plan.model === false`: a dashed pill `journey.script.noModel` ("escrito sem o assistente") and, when an assistant is signed in, a link with the icon `refresh`, `journey.retry` ("Tentar de novo") (`01d`, panel 4) | Retry: S2 again with the same request. |
 | 3 | What cannot be done | — | One line per `plan.cannot`, as S1 control 19 | — |
-| 4 | Put back | `beats-restore` | Only when `removedBeats` is not empty: `tn("journey.script.removed", n)` ("2 tirados") and `journey.script.restore` ("↶ devolver") | Opens a menu with each removed line's title; a click puts that line back in its old place (by id order). |
+| 4 | Put back | `beats-restore` | Only when `removedBeats` is not empty: `tn("journey.script.removed", n)` ("2 tirados") and `journey.script.restore` ("↶ devolver") | Opens a menu with each removed line's title; a click calls `restoreBeat(d, id)` (4.2): the line goes back under the line it was under when removed, else to the end. |
 | 5 | Add a line | `beat-add` | The button of 12.1 | Appends a line of the layout's default type with `title` = `journey.script.newLine`, `seconds: 3`, opens it (7) and focuses its ask input with the placeholder `journey.script.describe` ("Descreva este plano…"). Sending asks for the change with `where: { beat }`. Without an assistant the line's title, `how` and `screen` are edited in place (plain inputs) and its length with a small stepper. |
-| 6 | The band | `band` (`data-beat`) | One segment per line, width ∝ `seconds`, coloured by type (blue camera, purple animation and scene, teal b-roll, orange overlay); the open line's segment is outlined. For `layers`: one full-width background bar and the pieces as short bars at their `start`. | Click: opens that line (7) and scrolls to it. |
+| 6 | The band | `band` (`data-beat`) | One segment per line, width ∝ `seconds`, coloured by type (blue camera, purple animation and scene, teal b-roll, orange overlay); the open line's segment is outlined. For `layers`: one full-width background bar and the pieces as short bars at their `start`. Always in the order of the list: it repaints after a drag (12.4). | Click: opens that line (7) and scrolls to it. |
 | 7 | A line | `beat` (`data-beat`) | The row of 12.1. | Click: opens it (one open at a time); the side sketch shows it. |
 | 8 | Why | — | In the open line: the `basis` dot and `why`. Hidden without `why`. | — |
 | 9 | Another idea | `beat-alt` (`data-i`) | One button per `alt` label, icon `refresh` (two arrows) | `POST /api/journey/revise` `{ where: { beat }, text: <the label> }` (6.5). |
 | 10 | Ask here | `ask-input` | `askInput({ where: { beat }, placeholder: journey.script.askHere })` ("Peça uma mudança aqui…") | 6.5. |
-| 11 | Remove | `beat-remove` | ✕, tooltip `journey.script.remove` ("Tirar do roteiro") | Moves the line to `removedBeats`. A `camera` line with `words`: its speech becomes a cut (`text.cut` gains its token keys), so Text and Script stay true to each other; putting it back removes those keys. |
+| 11 | Remove | `beat-remove` | ✕, tooltip `journey.script.remove` ("Tirar do roteiro") | `removeBeat(d, id)` (4.2): moves the line to `removedBeats` and remembers the line above it. A `camera` line with `words`: its speech becomes a cut (`text.cut` gains its token keys), so Text and Script stay true to each other; putting it back removes those keys. |
 | 12 | The sketch | — | Side column, top: `journey.script.sketch` ("PLANO {n} · {start}") and a box in the frame's aspect: the line's thumbnail (covering), or a flat colour by type, with `screen` drawn in the middle. A sketch, labelled as one (`journey.script.sketchTag` "esboço" as the tooltip of a corner mark). Plain DOM, not the preview. | — |
 | 13 | The whole video | `whole` (`data-field`) | Side card `journey.script.whole` ("O vídeo todo") with a legend of the dots in its header (memória · material). One row per entry of 12.3: icon, the label in small caps, the value, the source mark (6.6), a chevron. | Click: a menu of that row's values (12.3). Picking one: `setField(…, "chose")`. |
 | 14 | Add to the whole video | `whole-add` (`data-field` or `data-step`) | Under the rows, dashed chips with a plus: one per step of `leftOut(draft)` that is applicable, and one per row of 12.3 that has no value | A step: exactly "+" (6.3). A field: sets it to `yes`. |
 | 15 | Ask about the script | `ask-input` | `askInput({ where: {}, placeholder: journey.script.ask })` ("Peça uma mudança no roteiro…"), pinned to the bottom of the side column | 6.5. |
+| 16 | Drag a line | `beat-drag` (`data-beat`) | The grip of each row (12.4): icon `grip` (the six dots of `web/src/ui/icons.ts`), tooltip `journey.script.drag` ("Arraste para mudar a ordem · Alt+↑ Alt+↓") | 12.4: `moveBeat(d, id, to)`. |
 
 ### 12.3 The rows of "The whole video"
 
@@ -917,10 +939,61 @@ A change of `duration`, `cuts.pace`, `animations.on`, `broll.on` or `animations.
 
 **States.**
 
-- A revise is running: the list is dimmed to 60 %, not blocked for reading; clicks on lines wait.
+- A revise is running: the list is dimmed to 60 %, not blocked for reading; clicks on lines wait and the grips are disabled.
 - `script.beats` is empty after the person removed everything: the list shows one line, `journey.script.empty` ("O roteiro ficou vazio."), with the "put back" control; Next is disabled.
 
-**Not in this delivery.** Dragging a line to reorder it (ask for it: "troque o plano 2 com o 3"); editing `seconds` by hand when an assistant is available.
+**Not in this delivery.** Editing `seconds` by hand when an assistant is available (ask for it: "deixe o plano 2 mais curto").
+
+**Differs from the picture.** The grip (16) is not drawn in the pictures.
+
+### 12.4 Changing the order of the lines by dragging (D16)
+
+The person takes a line by its grip and drops it in another place. The same change can also be asked with words ("troque o plano 2 com o 3": 6.5); both end in the same draft.
+
+**The grip.** `button.jm-grip[data-act="beat-drag"][data-beat="<id>"]`, first thing in the row, 20 px wide, the icon `grip`. Muted until the row is hovered or focused; always visible on a touch screen (`@media (hover: none)`). `aria-label` = its tooltip. The fixed "Ao fundo" row of a `layers` script has no grip.
+
+**The gesture** (`web/src/ui/journey/reorder.ts`). Use pointer events, as the app's other draggable things do (`setPointerCapture`, see `web/src/ui/text-timeline.ts`); do **not** use HTML5 drag and drop (`draggable`, `dragstart`): it cannot be driven reliably in the tests and shows the browser's ghost image.
+
+```ts
+/** Makes the rows of `list` draggable by their grips. Returns the function that removes the listeners. */
+export function reorderRows(list: HTMLElement, o: {
+  row: string;                               // selector of a row, e.g. "[data-act=beat]"
+  grip: string;                              // selector of the grip inside a row
+  scroller: HTMLElement;                     // the element that scrolls (.jm-main)
+  enabled(): boolean;
+  drop(id: string, to: number): void;        // id = the row's data-beat; to = its new 0-based position
+}): () => void
+```
+
+1. `pointerdown` on a grip (primary button only), when `enabled()`: capture the pointer, remember the row and the pointer's `clientY`. Nothing moves yet (a plain click on the grip does nothing).
+2. After 4 px of vertical movement the drag starts: the row gets the class `jm-dragging` (lifted: a shadow, 90 % opacity, `pointer-events: none`) and follows the pointer with `transform: translateY(…)`; the other rows slide by the dragged row's height with a 120 ms transform to open the gap; an insertion line `div.jm-drop` (2 px, the journey's green) marks where it will land. The position is the count of rows whose vertical middle is above the pointer. An open line is closed while it is dragged and opened again where it lands.
+3. While the pointer is within 40 px of the top or bottom edge of `scroller`, scroll it by 12 px per animation frame.
+4. `pointerup`: remove the classes and transforms, then `drop(id, to)` **once**. `Esc` (a `keydown` listener only while dragging) or `pointercancel`: put everything back, no `drop`.
+5. The Script screen passes `drop: (id, to) => ctx.update((d) => moveBeat(d, id, to))`: one history entry, so `Ctrl/Cmd+Z` undoes the move (6.7). After the repaint the moved row gets `jm-changed` for 2.5 s (6.5) and keeps the focus.
+
+**The keyboard.** With a row focused (rows are focusable: `tabindex="0"`) or open: `Alt+ArrowUp` / `Alt+ArrowDown` call `moveBeat` one place up or down. Add both to the "?" panel's list (`web/src/ui/shortcuts.ts`) and to the journey's key dispatch (`web/src/main.ts`): the two stay the same (`CLAUDE.md`). The tests move lines with these keys and with one real pointer drag.
+
+**What a move means** (`moveBeat(d, id, to)`, pure, 4.2), by the script's layout:
+
+| `script.layout` | What changes |
+|---|---|
+| `sequence` (shots, or scenes) | The line moves in `script.beats`. Every start is the running sum again (`beatStarts`); `script.seconds` does not change. Then `request.material` is put in the order of the lines: each file at the place of its first `camera` line (`words.asset`, else `source`), the files no line uses after them in the order they had. |
+| `layers` (pieces on top of a background) | The pieces **trade times**: the sorted list of their `start` values stays as it is and the lines take those values in the new order (a piece dropped above another now enters first, at the time the other had). `script.beats` stays sorted by `start`. |
+| `single` (the moments of one animation) | The line moves and every `start` is the running sum again, from the first moment's old `start` (moments follow each other with no gap). |
+
+In every layout: `d.ordered = true`; ids never change; the numbers on screen are positions (1 to n), so they renumber, here, on the band (6), in the Text step's chips (S3, control 9), in "Becomes in the script" (S3, control 10) and in the Review (S10, control 2). A `camera` line whose speech now comes from earlier in the file than the line above it shows "fala trazida de {time}" by itself (12.1, third cell): nothing else is needed.
+
+**Who makes it true on the timeline.** 5.4's table: the order of the **files** is applied by code (`placeMaterial` follows `request.material`); the order of **shots** inside and across files is the assistant's work at the build, told by the block's `order:` line (7.4), and checked afterwards (`orderCheck`, S10). The preview of the steps before the build (`draftProject`) shows the cuts and the files' order, not the reordered shots; the Script's own start times and band are the truth of the order until the build.
+
+**When the grips are disabled** (`disabled`, the row cannot be taken, `Alt+arrows` do nothing):
+
+| When | Tooltip |
+|---|---|
+| A revise is running, or a build | none (the list is dimmed) |
+| The script has one line | none |
+| `canReorder(draft, store.project, start.assistant)` is false: no assistant is signed in and code alone cannot apply the order (4.2) | `journey.script.dragOff` ("Conecte um assistente para mudar a ordem aqui."); a click opens Settings › AI assistants |
+
+**After a revise.** The request carries the working copy and `ordered` (5.2, 6.5); the answer's lines are taken in the order they come. `syncScriptToText` never moves a line (7.3).
 
 ---
 
@@ -1107,7 +1180,7 @@ A field of type `ref` cannot be shown from its key alone. `PlanField` gains `dat
 
 **What this step sends to the build.** `prebuild` writes the look to `subtitles.style` and the breaks to the files' `transcriptEdits`. The fields and `decisions.captions.what` go in the block; the assistant creates the caption items and, with a language other than the spoken one, the translation (5.4).
 
-**Differs from the picture.** The caption is not dragged on the preview here (its position is set by the panel's Height and alignment controls). The Lines tab shows the spoken lines only; the translated lines are read and corrected after the build, in the editor's existing Captions tab (S10, control 5).
+**Differs from the picture.** The caption is not dragged on the preview here (its position is set by the panel's Height and alignment controls). The Lines tab shows the spoken lines only; the translated lines are read and corrected after the build, in the editor's Captions tab (S10, control 5). The owner confirmed this (D17): the translation is made by the build, so it cannot be read before the person approves the edit.
 
 ---
 
@@ -1159,15 +1232,15 @@ Picture: `11-review.png`.
 | The numbers | `stretch.review.stats`, computed by the server when the run ended from the result's facts (`editFacts`, AI plan 5.1): the real numbers, not the plan's |
 | The lines | `draft.script` |
 | What was decided | `draftFinals(draft)` with the labels of each field |
-| What does not match | `stretch.review.mismatch` = `journeyCheck(finals, facts)` (new, pure, `src/core/journey.ts`): for every final field whose registry entry has `fromFacts`, the value read from the result's facts when it differs from the final value: `{ field, wanted, got }`. Computed on the server at the run's end. |
+| What does not match | `stretch.review.mismatch` = `journeyCheck(finals, facts)` (new, pure, `src/core/journey.ts`): for every final field whose registry entry has `fromFacts`, the value read from the result's facts when it differs from the final value: `{ field, wanted, got }`. Plus the order of the shots, `orderCheck(script, project)` (new, pure, `src/core/journey.ts`; only for a `sequence`): for each `camera` line with `words`, in the script's order, the timeline start of the clip of `words.asset` that plays the source time `(from + to) / 2` (a line whose clip is not found is skipped); when those starts are not in rising order it answers one entry `{ field: "script.order", wanted: "1 · 2 · 3 · 4", got: "1 · 3 · 2 · 4" }` (the lines' numbers, as wanted and as they play). Both computed on the server at the run's end. |
 | Memories used, the report, follow-ups | the run: `memories`, `report`, `refinements` (`GET /api/auto-edit`) |
 
 | # | Control | `data-act` | Shows · source | Action |
 |---|---|---|---|---|
 | 1 | Numbers | — | Tiles: length ("4:12 → 1:00": the material's length when the kind is `talk`, then the stretch's), format, lines ("8 planos"), animations. A tile with nothing to say is not drawn. | — |
-| 2 | A line | `line-edit` (`data-beat`) | number, start, type tag, title, `screen`, a check. The pencil's tooltip: `journey.review.change` ("Mudar no roteiro"). | `reopen("script", beat)` (18.1). |
+| 2 | A line | `line-edit` (`data-beat`) | number, start, type tag, title, `screen`, a check. The pencil's tooltip: `journey.review.change` ("Mudar no roteiro"). | `reopen("script", beat)` (18.1). A `script.order` mismatch is drawn above the list: the icon `warning` (amber) with the tooltip `journey.review.orderMismatch` ("A ordem ficou diferente do roteiro: {got}") and the Fix button of control 4. |
 | 3 | What was done | `done-block` (`data-step` or `data-field`) | One block per step that was on, and per "whole video" row with a value: icon, the name in small caps, the decided values as labels ("19 cortes · Resumo · até 60 s"; "segue quem fala · médio"; "“Meu estilo”"; "calma, baixa sob a voz"). A block with a mismatch shows the icon `warning` (amber) and, as its tooltip, `journey.review.mismatch` ("Pedido: {wanted} · ficou: {got}"). | `reopen(step)`; a "whole video" block: `reopen("script")`. |
-| 4 | Fix a mismatch | `mismatch-fix` (`data-field`) | On a block with a mismatch: a small button `journey.review.fix` ("Corrigir") | Sends, in the build's conversation, `chat.sendMessage(t("journey.review.fixMessage", { field, wanted }), { refine: "fix" })` ("Ajuste: {field} deve ser {wanted}."). |
+| 4 | Fix a mismatch | `mismatch-fix` (`data-field`) | On a block with a mismatch: a small button `journey.review.fix` ("Corrigir") | Sends, in the build's conversation, `chat.sendMessage(t("journey.review.fixMessage", { field, wanted }), { refine: "fix" })` ("Ajuste: {field} deve ser {wanted}."). For `script.order` the message is `journey.review.fixOrder` ("Ponha os planos na ordem do roteiro: {wanted}."). |
 | 5 | Read the caption lines | `captions-lines` | On the Captions block: a second, small button, icon `textLines`, tooltip `journey.review.lines` ("Ler e corrigir as linhas") | Leaves the journey (as control 9) and opens the editor's Captions tab: `textMode.open({ screen: "editor", params: { tab: "captions" } })`: where translated lines are read and fixed. |
 | 6 | Left out | `left-out` (`data-step`) | Dashed chips, one per applicable step of `leftOut(draft)` ("+ Música") | `reopen(step)` after `addStep`. |
 | 7 | Undo all | `undo-all` | Footer, left: icon `undo`, `journey.undoAll` | When `contentKey(store.project) !== draft.build.builtKey` (the person or the assistant changed things since the build), first `confirm(t("journey.undoAll.confirm"))` ("Você mexeu depois da montagem. Desfazer tudo apaga também essas mudanças."). Then `api.autoEditUndo()`: the server restores the checkpoint through `setProject` (reason `auto-edit-undo`), the run and the journey run become `undone` (teaches nothing, AI plan A6), the stretch is marked. The page: `draft.build = undefined`, `go` to the last station before `review`, toast `journey.undone` ("Tudo desfeito. O roteiro continua aqui."). |
@@ -1237,13 +1310,13 @@ The AI plan's packages (W0 to W8) build the memory and the plan; these (J0 to J1
 W6 ─► J0 shell and draft ─► J1 Request ─► J2 Waiting ─┬─► J3 Text ──────┐
 W7 ───────────────────────────────────────────────────┼─► J4 Script ────┤
                                                       ├─► J5 Framing ───┤
-                                                      ├─► J6 Narration ─┼─► J9 Build, Building, Review ─► J10 Entry points ─► J12 Retire the card, skills, docs
+                                                      ├─► J6 Narration ─┼─► J9 Build, Building, Review ─► J10 Entry points ─┬─► J12 Retire the card, skills, docs
                                                       ├─► J7 Music ─────┤
-                                                      └─► J8 Captions ──┘
+                                                      └─► J8 Captions ──┘                                                   └─► J13 Retire Text mode's journey
 W3, W5 ─► J11 Render done and Settings (any time after them)
 ```
 
-J3 to J8 do not touch each other's files and can be done in parallel once J2 is in.
+J3 to J8 do not touch each other's files and can be done in parallel once J2 is in. J12 and J13 do not touch each other's files either. **J13 starts only after J10 is merged**: Text mode's journey is removed only once the new one can be opened, so the person is never without a guided path.
 
 | Package | Builds (sections) | Files it owns | Needs | Tests |
 |---|---|---|---|---|
@@ -1251,15 +1324,16 @@ J3 to J8 do not touch each other's files and can be done in parallel once J2 is 
 | **J1 Request** | 9; `GET /api/journey/start` | `web/src/ui/journey/screens/request.ts`, `src/server/journey.ts` (the start route only), `web/src/api.ts` (journey functions) | J0, W2, W7 | `test/journey-ui.test.ts` (Request cases), `test/journey.test.ts` (the start route) |
 | **J2 Waiting** | 10; the `stage` property of the plan job; the `<speech>` block and the script additions of 7.3, 7.5 on the server | `web/src/ui/journey/screens/waiting.ts`, `src/server/journey.ts` (stages, `<speech>`), `src/server/types.ts` (`stage`) | J1, W7 | `test/journey-ui.test.ts` (Waiting, question), `test/journey.test.ts` (stages, validation of `words`) |
 | **J3 Text** | 11; `summaryCuts` | `web/src/ui/journey/screens/text.ts`, `src/core/journey-draft.ts` (`summaryCuts` only) | J2 | `test/journey-steps-ui.test.ts` (Text), `test/journey-draft.test.ts` (`summaryCuts`, `syncScriptToText`) |
-| **J4 Script** | 12; fields of 7.1, 7.2 in the registry | `web/src/ui/journey/screens/script.ts`, `src/core/journey.ts` (the new fields) | J2 | `test/journey-steps-ui.test.ts` (Script), `test/journey-core.test.ts` (extended) |
+| **J4 Script** | 12 (with 12.4, dragging lines); fields of 7.1, 7.2 in the registry; `moveBeat`, `removeBeat`, `restoreBeat`, `canReorder`; `script` and `ordered` in the revise request (5.2) | `web/src/ui/journey/screens/script.ts`, `web/src/ui/journey/reorder.ts`, `src/core/journey.ts` (the new fields), `src/core/journey-draft.ts` (those four functions only), `src/server/journey.ts` (the revise route's two properties) | J2 | `test/journey-steps-ui.test.ts` (Script), `test/journey-draft.test.ts` (the four functions), `test/journey-core.test.ts` (extended), `test/journey.test.ts` (revise with `script`) |
 | **J5 Framing** | 13; the two routes by asset; `cropFor` | `web/src/ui/journey/screens/framing.ts`, `src/server/reframe.ts` (the two routes), `src/core/reframe-math.ts` (`cropFor`) | J2 | `test/journey-steps-ui.test.ts` (Framing, fake detector), `test/reframe.test.ts` (extended), `test/reframe-core.test.ts` (`cropFor`) |
 | **J6 Narration** | 14; `GET /api/tts/voices`, `POST /api/tts/estimate`; `src/core/tts-estimate.ts` | `web/src/ui/journey/screens/narration.ts`, `src/server/tts.ts` (routes, `use`), `src/core/tts-estimate.ts` | J2 | `test/journey-steps-ui.test.ts` (Narration, fake ElevenLabs), `test/tts.test.ts` (extended) |
 | **J7 Music** | 15; the beats routes | `web/src/ui/journey/screens/music.ts`, `src/server/beats.ts` (routes) | J2 | `test/journey-steps-ui.test.ts` (Music), `test/beats.test.ts` (extended) |
 | **J8 Captions** | 16; `PlanField.data` | `web/src/ui/journey/screens/captions.ts`, `src/core/journey.ts` (`data`) | J2 | `test/journey-steps-ui.test.ts` (Captions) |
-| **J9 Build, Building, Review** | 5.4, 5.5, 7.4, 17, 18; `prebuild`; `journeyCheck`; `POST /api/journey/apply`; the `journey` chat screen | `web/src/ui/journey/screens/building.ts`, `review.ts`, `web/src/ui/chat.ts` (`journey` option, `journeyMark`, the screen), `src/server/chat.ts` (the screen's lines), `src/server/server.ts` (`POST /api/chat` reads `journey`), `src/server/auto-edit.ts` (checkpoint reuse, stretches), `src/server/journey.ts` (apply, stretches, check) | J3 to J8, W7 | `test/journey-build.test.ts`; `test/auto-edit.test.ts`, `test/chat.test.ts` (must still pass) |
+| **J9 Build, Building, Review** | 5.4, 5.5, 7.4, 17, 18; `prebuild`; `journeyCheck`; `orderCheck`; the block's `order:` line; `POST /api/journey/apply`; the `journey` chat screen | `web/src/ui/journey/screens/building.ts`, `review.ts`, `web/src/ui/chat.ts` (`journey` option, `journeyMark`, the screen), `src/server/chat.ts` (the screen's lines), `src/server/server.ts` (`POST /api/chat` reads `journey`), `src/server/auto-edit.ts` (checkpoint reuse, stretches), `src/server/journey.ts` (apply, stretches, check) | J3 to J8, W7 | `test/journey-build.test.ts`; `test/auto-edit.test.ts`, `test/chat.test.ts` (must still pass) |
 | **J10 Entry points** | 8 | `web/src/ui/timeline.ts` (button texts, the lane host), `web/src/ui/stretches.ts`, `web/src/main.ts` (`openJourney`, `?journey=new`, the toast), `src/electron/main.ts` | J9 | `test/journey-ui.test.ts` (entry, lane), `test/desktop.test.ts` (new project opens the journey) |
 | **J11 Render done and Settings** | 19 | `web/src/ui/render.ts`, `web/src/ui/settings.ts`, `web/src/styles/memory.css` | W3, W5 | `test/edit-digest-ui.test.ts`, `test/memory-ui.test.ts` (extended) |
 | **J12 Retire the card, skills, docs** | 3.4 (the card's setup face, skills, `CLAUDE.md`, `docs/ARCHITECTURE.md`, Appendix B of `docs/PLAN-AI-EXPERIENCE.md`), the terms check (the journey sends nothing the Auto edit did not; confirm against `assets/terms/terms.txt`) | `web/src/ui/auto-edit.ts`, `web/src/styles/auto-edit.css`, `assets/agent-skills/chriscut-auto-edit/SKILL.md`, `assets/agent-skills/chriscut/SKILL.md`, the docs | J10 | `test/auto-edit-ui.test.ts` (rewritten for the run line only), `test/agent-skills.test.ts`, `test/capabilities.test.ts` |
+| **J13 Retire Text mode's journey** | 24, 8.5 | `web/src/ui/text-mode.ts`, `web/src/ui/text-screen.ts`, `web/src/ui/text-steps/*.ts`, `web/src/ui/text-more.ts`, `src/core/text-journey.ts` (`JourneyState` only), `src/server/chat.ts` (`TEXT_SCREENS` only), the Text styles, `src/i18n/messages/textShell.ts`, `textStart.ts`, `textCuts.ts` (unused keys), `assets/agent-skills/chriscut-subtitles/SKILL.md`, `docs/TEXT-JOURNEY.md`, the `CLAUDE.md` paragraphs on Text mode | J10 | 24.5: `test/text-mode-ui.test.ts`, `test/text-journey-ui.test.ts`, `test/text-sources-ui.test.ts`, `test/text-cuts-ui.test.ts`, `test/text-captions-ui.test.ts`, `test/text-more-ui.test.ts`, `test/script-ui.test.ts`, `test/transcription-ui.test.ts`, `test/chat-text.test.ts`, `test/agent-skills.test.ts` |
 
 ### 20.1 Done means
 
@@ -1271,6 +1345,7 @@ For every package: the controls of its sections exist with those `data-act` valu
 2. J3, J8: Text and Captions (the two steps a talking video always has).
 3. J9 + J10: the build, the Review, the entry points. From here it replaces the card.
 4. J5, J6, J7: the other steps. J11, J12.
+5. J13: Text mode without its journey. Show it last: it removes something the person uses today.
 
 ### 20.3 The hand-off note
 
@@ -1294,8 +1369,9 @@ Rules: the harness of `test/text-mode-ui.test.ts` (a project folder from `freshD
 8. `prebuild` with a scripted envelope (`fakeEnvelope` of `test/helpers.ts`): every cut edge lies in silence (the assertion style of `test/text-journey.test.ts`).
 9. `summaryCuts`: everything outside the beats' `words` is cut; a beat's own range is kept.
 10. `syncScriptToText`: a beat whose speech is all cut is removed; a kept run no beat covers becomes a new beat in file order; a beat without `words` never changes; the total is the new sum.
-11. `stale`: false when nothing changed; true after a content change for scope `video`; never for `stretch`.
-12. `draftFinals`: `visited` only for opened steps; `how` per field.
+11. `moveBeat`: in a `sequence` the line moves, the starts are the running sum, `ordered` is set and `request.material` follows the lines' files; in `layers` the set of `start` values is the same and the moved piece has the earlier one; in `single` the starts are contiguous again; the same position or an unknown id returns the same object. `removeBeat` then `restoreBeat` puts a line back under the line it was under, also after other lines moved; with that line gone too, at the end. `syncScriptToText` after a move keeps the person's order and inserts a new line after the nearest earlier line of its file. `canReorder`: true with an assistant; without one, true only for a `sequence` whose files code places and that has one `camera` line per file.
+12. `stale`: false when nothing changed; true after a content change for scope `video`; never for `stretch`.
+13. `draftFinals`: `visited` only for opened steps; `how` per field.
 
 ### 21.2 `test/journey-ui.test.ts` (Playwright: shell, Request, Waiting, entry)
 
@@ -1317,7 +1393,7 @@ Rules: the harness of `test/text-mode-ui.test.ts` (a project folder from `freshD
 ### 21.3 `test/journey-steps-ui.test.ts` (Playwright: one `describe` per step)
 
 - **Text:** the proposed cuts are struck by kind; a click on a struck run restores it and the length changes; a click on a kept sentence cuts it and the side list loses or shortens the beat; a kind switch off restores all its cuts; the pause combo recomputes; a word fix shows in the text and in the Captions step's lines; without a transcript the engine chooser shows and "go on without the text" turns the step off.
-- **Script:** the four layouts draw their columns; opening a line shows why, alternatives and the ask input; removing a `camera` line cuts its speech and "put back" restores both; a "whole video" row's menu sets its field and its mark goes; the dashed chips add a step; the "written without the assistant" pill shows with the deterministic plan.
+- **Script:** the four layouts draw their columns; opening a line shows why, alternatives and the ask input; removing a `camera` line cuts its speech and "put back" restores both; **dragging:** `Alt+ArrowDown` on the first line makes it the second (numbers, band and starts follow; `draft().ordered` is true; `Ctrl+Z` puts it back); one real pointer drag of the third line's grip above the first (`page.mouse` down on the grip, move in steps, up) gives the order 3 · 1 · 2; `Esc` during a drag changes nothing; in a `layers` script the dragged piece takes the earlier time; an ask sent afterwards carries `script` in the dragged order and `ordered: true` (assert on the scripted revise's request); without an assistant, on a project whose clips are already on the timeline, the grips are disabled with the tooltip; a "whole video" row's menu sets its field and its mark goes; the dashed chips add a step; the "written without the assistant" pill shows with the deterministic plan.
 - **Framing** (the `reframeDetector` fake): cards show boxes; a shot with two people has the "?" and counts in the badge; picking a box moves the window and clears it; the framing control moves every window; without the model the download line shows.
 - **Narration** (fake ElevenLabs): paid plan → every voice can be chosen; free plan → Library voices are locked but their sample plays; no key → the "add the key" block and Next disabled; editing a line changes its fit; the amber fit lengthens the line; **no request that generates speech is made on this screen** (assert on the fake's log).
 - **Music** (fake catalog through the existing test fetch): own tracks first; choosing a mood re-asks the catalog; choosing a track sets the field and fetches beats; "Cuts on the beat" is disabled with speech; "No music" turns the feature off.
@@ -1328,9 +1404,9 @@ Rules: the harness of `test/text-mode-ui.test.ts` (a project folder from `freshD
 1. The build body is validated: an unknown field, a value not allowed, a beat id not in the script → `400`, nothing changed.
 2. `409 stale` when the project changed after `base`.
 3. Order: the checkpoint holds the project **before** `prebuilt`; "Undo all" restores exactly that (content key equal).
-4. The assistant's message contains the `<journey-plan>` block with the "done in code" line, the decisions and no `because`/`why` text.
+4. The assistant's message contains the `<journey-plan>` block with the "done in code" line, the decisions and no `because`/`why` text. With `ordered: true` it has the `order:` line and the lines in the order sent; without it, no `order:` line.
 5. The page: Building shows the expected lines, then the run's steps; Stop ends it as stopped with the three buttons; done → Review.
-6. Review: the numbers come from the result; a scripted mismatch (the fake agent sets one caption line instead of two) shows the warning and "Fix" sends the message.
+6. Review: the numbers come from the result; a scripted mismatch (the fake agent sets one caption line instead of two) shows the warning and "Fix" sends the message. `orderCheck`: the fake agent leaves two shots in the recording's order while the script has them swapped → the Review shows the order warning and "Fix" sends `journey.review.fixOrder`; with the shots in the script's order there is no warning.
 7. `reopen` → "Build again" undoes the first run (its journey run is `undone`) and builds a second.
 8. A build without an assistant (`POST /api/journey/apply`): cuts and look applied, one undo, the Review shows the "basic" line.
 9. A stretch is written with the clips that changed; after an undo it is `undone`.
@@ -1371,10 +1447,95 @@ Walk the AI plan's scenarios (its section 1 and 14.6) through the screens, with 
 
 ---
 
-## 23. Questions for the owner (none blocks the first packages)
+## 23. The owner's answers (2026-12-19)
 
-1. **The name on the button.** This document uses "Editar com IA" / "Edit with AI" and "Novo vídeo" for a new project. The prototype also tried "Edição guiada". One key (`journey.title`) changes it everywhere.
-2. **Text mode.** It stays untouched here (D13). Its own journey (sources → cuts → captions) now overlaps this one; retiring it, and keeping only its editor as the place to fine-tune text and captions, is a later decision.
-3. **Dragging script lines** to reorder, and editing a line's length by hand, are left out (12, "Not in this delivery"): asked for with words instead. Say if they should be in the first delivery.
-4. **The translated caption lines** are read after the build, in the editor's Captions tab, not inside the step (16, "Differs from the picture"). Reviewing them before the build would need the translation to be made before the person approved the edit.
-5. **"The usual"** goes straight to the build and lands on the Review (9, control 17). The other reading, stopping at the Script first, costs one more click every time.
+The five questions this document ended with were answered. Each is a decision of section 1 now; nothing here is open.
+
+| # | Question | Answer | Where it is written |
+|---|---|---|---|
+| 1 | The name on the button | **"Editar com IA"** ("Edit with AI"). | D15; 8.1 |
+| 2 | Does Text mode keep its own journey? | **No: it no longer exists.** This journey is the only guided path; Text mode keeps its editor. | D13; section 24; package J13 |
+| 3 | Can script lines be dragged to change their order? | **Yes.** | D16; 12.4 |
+| 4 | Translated caption lines are read after the build, in the editor's Captions tab | **Agreed.** | D17; S8; S10 control 5 |
+| 5 | "The usual" goes straight to the build and lands on the Review | **Agreed.** | D18; S1 control 17 |
+
+One reading of answer 2 was taken here and can be changed with one sentence from the owner: the tools the Text editor opens **alone** (Suggest cuts, Fit a length, Sources, Passages, the caption look) are kept, because they are how a built edit is fine-tuned by the text without building again (24.1). The stricter reading, removing those screens too and leaving only the Cut and Captions tabs, would mean deleting `web/src/ui/text-steps/` except the helpers other files import.
+
+---
+
+## 24. Text mode after this: the editor only (package J13)
+
+Text mode was built as a workspace with **two** things in it: a journey of five steps (1 Sources → 2 Cuts → 3 Text → 4 Captions → 5 Review, `docs/TEXT-JOURNEY.md`) and an editor (the Cut and Captions tabs, which were also steps 3 and 5). Edit with AI now does everything that journey did, with a plan, a script and one approval. Two guided paths for the same job is what the owner asked to end (D13).
+
+**After J13:** Text mode is the editor. The person opens it to read, cut, fix and caption by the text, at any time, most often after a build. Nothing in it leads from step to step.
+
+### 24.1 What the person sees
+
+| Thing | Before | After J13 |
+|---|---|---|
+| The Timeline \| Text switch of the top bar (`data-act="mode-text"`, key `T`) | Opens the journey where it was left, else the editor when a file is transcribed, else step 1 Sources | Always opens the **editor**, on the Cut tab (`TextMode.open()` with no screen = `go("editor")`). `open({ screen, params })` still opens what it names (the timeline's "open this caption in the text" and the tests use it). |
+| The step bar (① Sources … ⑤ Review) under the top bar | Shown on every screen | **Gone.** |
+| Switching between Cut and Captions | The step bar's 3 and 5 | A two-option `.seg` at the left of the editor's toolbar row: `button[data-act="text-tab"][data-tab="cut"]` (`textShell.step3` "Text") and `[data-tab="captions"]` (`textShell.step4` "Captions"), `role="radiogroup"`; a click calls the editor's existing tab change (the same code `params.tab` uses today). |
+| The footer of the Cut tab | Back (to step 2) · Next "Captions" (applies the struck cuts, goes to step 4) | No Back. One green button, `finish: true`: `textShell.finishEdit` ("Concluir a edição") · `textShell.toTimeline`. While `n` proposed cuts are struck, its second line is `tn("textCuts.applies", n)` and the click runs `applySugs()` (one undo) and then `ctx.finish()`: the same contract the old Next had, so no struck cut is ever dropped silently. "Remove N" above the text stays. |
+| The footer of the Captions tab | Back (to step 4) · Finish | No Back. The same green Finish. |
+| "Finish" with captions whose look was never shown | Detoured through the caption look first (`finishStep()`, `styleSeen`) | Leaves at once (`close()`). The look is one click away in the Captions tab and in More actions. |
+| A file on the timeline with no transcript | Step 1 offered to transcribe it | The editor already shows it in its place with "Transcribe" and its progress (`script-transcribe`, `offer-transcribe`): unchanged. |
+| An empty timeline | Step 1 Sources | The editor's empty line (`script.empty`) and, under it, one green button `button[data-act="text-open-journey"]` with the icon `wand` and `journey.title` ("Editar com IA"): `openJourney()` of `web/src/main.ts` (it closes Text mode first, 8.1). |
+| Suggest cuts, Fit a length (the toolbar's `cut-suggest`, `cut-fit`); More actions: Sources, Passages, Suggest cuts, Fit a length, Hide the jumps, Caption style, Key words, Highlights | Open a former step **alone**: no step bar, "Back to the text", ends in the editor | **Unchanged.** These are the editor's tools now. Their screens (`sources`, `passages`, `transcribing`, `cuts`, `finding`, `captions`) stay registered and are only ever opened alone. |
+| The assistant column, one conversation per screen | — | Unchanged (`POST /api/chat/screen`, `chat.json` `screens`, `textScreen` in each message). |
+| The toast when leaving ("3 cortes · 12 legendas") | — | Unchanged. |
+| Preferences (`localStorage` `chrisCut.textPrefs`) | — | Unchanged. |
+
+### 24.2 Where each thing the old journey did lives now
+
+| Text journey | Edit with AI | Still in the Text editor |
+|---|---|---|
+| Start, "Automatic" | S1 Request | — |
+| 1 Sources: which files, in which order | S1 Material (control 8); the order follows the script (12.4) | More actions › Sources (alone) |
+| 1 Passages of a file | S3 Text (cut the sentences that do not stay), or ask ("só a parte do tratamento") | More actions › Passages (alone) |
+| 1 Transcribing | S2 Waiting transcribes what is marked; S3's state for a file with no transcript | "Transcribe" in place |
+| "Translate to" | S8 control 3 | The Captions tab's Translate |
+| 2 Cuts: Manual, Light, Standard, Tight, Summary; finding the cuts | S3 control 5 (the level), 6 (kinds), 7 (pause); the plan's analysis | Suggest cuts, Fit a length (alone) |
+| 3 Text: cut by the text, fix words | S3 before the build | The Cut tab, after it |
+| 4 Captions: what to caption and the look | S8 | More actions › Caption style (alone); the Captions tab |
+| 5 Review: the caption lines | S8's Lines tab before the build; S10 for the whole edit | The Captions tab (where translated lines are read: D17) |
+
+### 24.3 What changes in the code
+
+Remove only what this table says. Everything the AI journey reuses (3.3) and everything the editor uses stays, with its name.
+
+| File | Remove or change | Keep |
+|---|---|---|
+| `web/src/ui/text-mode.ts` | `JourneyStep`, `JOURNEY_STEPS`; `TextCtx.setStep`, `stepState`, `setStep()` and the `nav.tm-steps` it builds (the `journey-step` buttons); in `open()`: `j.screen` and the choice of `"sources"` (it becomes `o.screen ?? "editor"`, with `o.params`); in `go()`: the block that stores `j.screen` / `j.params`; `finishStep()` becomes a plain `close()` (keep the method: the `[data-act="text-finish"]` buttons are bound to it). | The shell (columns, moved nodes, assistant dock, full timeline, toast), `registerTextScreen`, `textScreen`, `TextCtx` (without `setStep`), `setFooter` and `FooterSpec`, `setChips`, `setToolbar`, `setSidePanel`, `previewProject`, `textPrefs`, the `journey-back` / `journey-secondary` / `journey-next` footer buttons and their `data-act` values (the alone tools and the tests use them). |
+| `web/src/ui/text-screen.ts` | `paintStep()`: no `ctx.setStep`; the footers of 24.1. Add the tab `.seg` to the toolbar row. Add the empty timeline's button. | Everything else: the cut panel and the pending suggestions (`ctx.journey.review`), "Remove N", transcribing in place, captions, find. |
+| `web/src/ui/text-steps/sources.ts`, `passages.ts`, `transcribing.ts`, `cuts.ts`, `finding.ts`, `captions-step.ts` | In each `mount`: `const alone = aloneOf(params) ?? {}` (a screen opened without `alone` behaves as alone), then delete every branch for "not alone": the journey's Back and Next between steps (`ctx.go("sources")`, `ctx.go("cuts")`, `ctx.go("captions")`, `ctx.go("transcribing")` as a journey move), the `ctx.setStep(…)` calls, the "next: step 3 / step 4" footers. `transcribing` opened from Sources alone keeps going back to Sources alone. | The alone behaviour exactly as it is (`web/src/ui/text-steps/alone.ts`). **Every exported helper**: the editor, `text-more.ts`, `text-timeline.ts`, `caption-lines.ts` and the AI journey's Text step import them (`kindColor`, `kindName`, `levelName`, `buildReview`, `cutsSession`, `filePassages`, `fileState`, `startTranscriptions`…). |
+| `src/core/text-journey.ts` | From `JourneyState`: `screen`, `params`, `styleSeen` (and their lines in `newJourney`). | Every function and constant (`reviewCuts`, `applyReview`, `recommendLevel`, `applySources`, `LEVEL_KINDS`, `PAUSE_CUT_DEFAULT`, `JUMP_ZOOM`…), the rest of `JourneyState` (it is the editor's session state now: `sources`, `level`, `instructions`, `targetSeconds`, `pauseMin`, `jumpZoom`, `review`, `added`), and `TextScreenId` with its seven ids (the server and saved `chat.json` files hold them). Do not rename the file, the type or the ids. |
+| `src/server/chat.ts` | `TEXT_SCREENS`: reword the seven descriptions without step numbers and without "the next button" of a journey: each is "a tool of the Text editor" (`sources`: "choosing which files are in the text and their order; nothing changes before its button"; `cuts`: "choosing how much may be cut; the cuts found are proposed in the editor, above the text"; `captions`: "what to caption and the caption style"; `editor`: "the text of the edit … its Captions tab: the captions' lines before the edit goes back to the timeline"). | `screenLines` and its rule that nothing is applied without asking. |
+| `web/src/styles/text-shell.css` | The `.tm-steps`, `.tm-step*` rules. | The rest. |
+| `src/i18n/messages/textShell.ts`, `textStart.ts`, `textCuts.ts` | Keys no code uses any more (find each with a search of `src/`, `web/` and `test/` before deleting; the four languages go together). `textShell.step3` and `textShell.step4` stay: the tab switch uses them. | — |
+| `assets/agent-skills/chriscut-subtitles/SKILL.md` | The paragraph that describes "a journey of five steps, each reachable from the step bar": rewrite it as the editor with two tabs and its tools; where a guided path is meant, say that the person starts it with "Edit with AI" on the timeline. Name no screen that no longer exists. | The rest; `test/agent-skills.test.ts` must pass. |
+| `docs/TEXT-JOURNEY.md` | A third revision note at the top (it already carries a note that this is coming): "built: the journey of steps is removed; sections S0 to S3 describe tools opened alone from the editor; E1 to E4 describe Text mode". Do not rewrite the document. | — |
+| `CLAUDE.md` | The "Text mode" and "Assistant in Text mode" paragraphs: say that Text mode is the editor, name `docs/AI-JOURNEY.md` for the guided path, keep the list of files and tests true. | — |
+| `web/src/main.ts` | Nothing but what J10 did. The imports of `./ui/text-steps/*.js` stay (they register the tools). | — |
+
+Not touched by J13: `src/core/script.ts`, `web/src/ui/script-view.ts`, `web/src/ui/caption-lines.ts`, `web/src/ui/caption-style.ts`, `web/src/ui/pause-combo.ts`, `web/src/ui/text-timeline.ts`, `src/server/text-ai.ts`, the schema, the `.chris` file (the journey's state was never saved in it, so no project needs converting and `DOC_VERSION` does not change).
+
+### 24.4 The two ways between Text mode and Edit with AI
+
+- **From the journey to the editor:** the Review's "Read the caption lines" (S10, control 5) → `textMode.open({ screen: "editor", params: { tab: "captions" } })`; "Open on the timeline" then the top bar's Text switch.
+- **From the editor to the journey:** the timeline's green button is not visible in Text mode, so: the empty timeline's button (24.1), and the person can always go back to the timeline (`T`) and press **Edit with AI**. Do not add the green button to Text mode's toolbar (no clutter; the editor is for fine-tuning).
+- Opening one closes the other (3.1, 8.5). A draft of the journey kept for later is not touched by anything done in Text mode, but a cut made there changes the timeline: the stale bar (6.8) then says so when the journey is opened again.
+
+### 24.5 Tests of J13
+
+Rules as in section 21. Nothing real is called.
+
+1. `test/text-mode-ui.test.ts`: `open()` on a project with an untranscribed clip lands on the editor (not Sources); no `nav.tm-steps` exists on any screen; the tab `.seg` switches Cut ↔ Captions and marks the current one; with struck suggestions the Cut tab's Finish shows the count, applies them in one undo and leaves; Finish on the Captions tab leaves without showing the caption look; an empty timeline shows the "Edit with AI" button and it opens the journey (`body.journey`, Text mode closed).
+2. `test/text-journey-ui.test.ts`: cases (a) and (b), which walk the five steps, are **rewritten as the editor's flow**: transcribe in place → Suggest cuts (alone) at Standard → the cuts above the text → Sounds off, dismiss one → Finish applies the rest → reopen → Captions tab. Their undo assertions stay ("each decision is one undo; undoing all gives back the starting project"). Rename the file `test/text-editor-flow-ui.test.ts` and update its `freshDir` name.
+3. `test/text-sources-ui.test.ts`, `test/text-cuts-ui.test.ts`, `test/text-captions-ui.test.ts`, `test/text-more-ui.test.ts`, `test/script-ui.test.ts`, `test/transcription-ui.test.ts`, `test/helpers.ts`: every opening of a former step passes `params: { alone: true }` (or goes through the button that opens it); assertions on the step bar, on journey Back and on "Next: step N" are removed; assertions on what each tool **does** stay.
+4. `test/chat-text.test.ts`: the `<editor>` block's `text screen:` line for each of the seven ids has the new wording and no "step".
+5. `test/text-journey.test.ts` (pure): only the removed `JourneyState` properties change.
+6. `test/journey-ui.test.ts` gains: with the journey open, pressing `T` opens the Text editor and the journey's draft is kept; from the Review, "Read the caption lines" opens the Captions tab.
+7. `npm run typecheck` proves nothing still reads `JourneyStep`, `JOURNEY_STEPS`, `setStep`, `styleSeen`, `j.screen`.
+
+**Done means** (besides 20.1): a search of `web/` and `src/` for `setStep(`, `JOURNEY_STEPS`, `tm-steps` and `styleSeen` finds nothing; every former step still opens from its button in the editor and ends back in the editor; no text on screen says "step" or shows a step number in Text mode.
