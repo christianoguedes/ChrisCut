@@ -30,7 +30,7 @@ const ANSI = /\u001b\[[0-9;]*m/g;
 
 /** The message and the place in the test file, short enough for a summary. */
 function brief(e: { message?: string; stacks?: { file: string; line: number }[]; stack?: string }): string {
-  const message = (e.message ?? "").replace(ANSI, "").split("\n").slice(0, 3).join(" ").slice(0, 400);
+  const message = (e.message ?? "").replace(ANSI, "").split("\n").slice(0, 6).join(" ").slice(0, 1500);
   const at = e.stacks?.find((s) => /[\\/]test[\\/]/.test(s.file));
   return at ? `${message} (${path.basename(at.file)}:${at.line})` : message;
 }

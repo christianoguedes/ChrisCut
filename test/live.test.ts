@@ -402,7 +402,18 @@ describe("live animations in the preview", () => {
     } catch (e) {
       // Say where it stopped: did the server see the new file, and what does the preview show?
       const now = await hf();
-      throw new Error(`${(e as Error).message}\nserver saw the change: ${now.key !== before} (${now.status}); pixel ${await previewPixel(page, 250, 450)}; after ${Date.now() - t0} ms`);
+      const live = await page.evaluate(() => {
+        const l = (window.chrisCut.engine as unknown as { live: { entries: Map<string, { cur: Record<string, unknown> & { iframe: HTMLIFrameElement }; old?: unknown }>; failed: Set<string> } }).live;
+        return JSON.stringify({
+          liveClips: window.chrisCut.engine.liveClips,
+          failed: [...l.failed],
+          entries: [...l.entries.values()].map((e) => {
+            const w = e.cur.iframe.contentWindow as (Window & { __renderReady?: boolean; __playerReady?: boolean; __player?: unknown; __timelines?: object }) | null;
+            return { url: e.cur.url, ready: e.cur.ready, failed: e.cur.failed, captured: e.cur.captured, old: !!e.old, doc: e.cur.iframe.contentDocument?.readyState, renderReady: !!w?.__renderReady, playerReady: !!w?.__playerReady, player: !!w?.__player, timelines: Object.keys(w?.__timelines ?? {}).length };
+          }),
+        });
+      });
+      throw new Error(`${(e as Error).message}\nserver saw the change: ${now.key !== before} (${now.status}, key ${now.key}); pixel ${await previewPixel(page, 250, 450)}; after ${Date.now() - t0} ms; live layer: ${live}`);
     }
     const ms = Date.now() - t0;
     console.log(`edit in the folder → new picture in the preview: ${ms} ms`);
