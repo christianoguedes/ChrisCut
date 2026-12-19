@@ -38,7 +38,7 @@ const run = (o: Partial<LearnedRun> = {}): LearnedRun => ({ at: 1, project: "/p/
 
 describe("learning (pure)", () => {
   it("the default; a broken value starts over; a wrong field falls back alone", () => {
-    expect(learningDefault()).toEqual({ version: 1, autoEdit: { creativity: 2, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [] });
+    expect(learningDefault()).toEqual({ version: 1, autoEdit: { creativity: 2, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [], edits: [], style: { obs: [], summary: null }, journey: { runs: [] }, forgotten: [] });
     expect(parseLearning("nonsense")).toEqual(learningDefault());
     expect(parseLearning(null)).toEqual(learningDefault());
     const l = parseLearning({ version: 1, autoEdit: { creativity: 9, style: "reels", runs: "x", chips: [] }, memory: {}, candidates: [] });
@@ -223,5 +223,78 @@ describe("the learning store and its routes", () => {
     expect((await json<Learning>("GET", "/api/learning")).body.autoEdit.chips).toHaveLength(24);
     // One that already exists is still answered as it is.
     expect((await json("POST", "/api/learning/chips", { ...chip, label: "option 5" })).status).toBe(201);
+  });
+});
+
+describe("learning: the index of edits (7.1), observations, tombstones", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const dig = (id: string, rendered: number, o: Partial<import("../src/schema/project.js").EditDigest> = {}) => ({ v: 1 as const, id, key: "k", first: 1, at: rendered, rendered, renders: 1, title: "T " + id, kind: "talk" as const, line: "line", ...o });
+
+  it("registerEdit: replace, copy, move, the 3 newest whole, the 31st dropped with its observations", async () => {
+    const { registerEdit, setObs, EDITS_FULL, MAX_EDITS } = await import("../src/core/learning.js");
+    const l = learningDefault();
+    const exists = new Set<string>(["/a.chris"]);
+    const o = { fileExists: (f: string) => exists.has(f) };
+    expect(registerEdit(l, dig("e00000001", 10), "/a.chris", o)).toBe("e00000001");
+    expect(registerEdit(l, dig("e00000001", 20, { title: "again" }), "/a.chris", o)).toBe("e00000001");
+    expect(l.edits).toHaveLength(1);
+    expect(l.edits[0].title).toBe("again");
+    // Same id, another file, the old one still there: a copy gets a new id.
+    const copy = registerEdit(l, dig("e00000001", 30), "/b.chris", { ...o, newId: () => "e0000copy" });
+    expect(copy).toBe("e0000copy");
+    expect(l.edits.map((e) => e.file).sort()).toEqual(["/a.chris", "/b.chris"]);
+    // Same id, another file, the old one gone: the entry follows the file.
+    exists.delete("/a.chris");
+    expect(registerEdit(l, dig("e00000001", 40), "/c.chris", o)).toBe("e00000001");
+    expect(l.edits.find((e) => e.id === "e00000001")!.file).toBe("/c.chris");
+    for (let i = 0; i < 4; i++) registerEdit(l, dig(`e1000000${i}`, 100 + i), `/x${i}.chris`, o);
+    expect(l.edits.slice(0, EDITS_FULL).every((e) => !!e.digest)).toBe(true);
+    expect(l.edits.slice(EDITS_FULL).every((e) => !e.digest && e.reuse)).toBe(true);
+    // The 31st is dropped, with its observations.
+    const m = learningDefault();
+    for (let i = 0; i < MAX_EDITS; i++) {
+      const id = `e2${String(i).padStart(7, "0")}`;
+      registerEdit(m, dig(id, 1000 + i), `/m${i}.chris`, o);
+      setObs(m, id, "talk", [{ field: "captions.on", value: "yes", how: "kept" }], Date.now());
+    }
+    registerEdit(m, dig("e2newest0", 5000), "/new.chris", o);
+    expect(m.edits).toHaveLength(MAX_EDITS);
+    expect(m.edits.some((e) => e.id === "e20000000")).toBe(false);
+    expect(m.style.obs.some((x) => x.edit === "e20000000")).toBe(false);
+  });
+
+  it("resetAt and edit tombstones keep a digest out; off removes the entry", async () => {
+    const { registerEdit, forgetNote } = await import("../src/core/learning.js");
+    const l = learningDefault();
+    const o = { fileExists: () => true };
+    l.resetAt = 50;
+    expect(registerEdit(l, dig("e00000001", 40), "/a.chris", o)).toBeNull();
+    expect(registerEdit(l, dig("e00000001", 60), "/a.chris", o)).toBe("e00000001");
+    forgetNote(l, { what: "edit", key: "e00000002", at: 1 });
+    expect(registerEdit(l, dig("e00000002", 70), "/b.chris", o)).toBeNull();
+    expect(registerEdit(l, dig("e00000001", 80, { off: true }), "/a.chris", o)).toBeNull();
+    expect(l.edits).toHaveLength(0);
+  });
+
+  it("setObs replaces an edit's observations and caps 12 per kind and field", async () => {
+    const { setObs, MAX_OBS_PER_FIELD } = await import("../src/core/learning.js");
+    const l = learningDefault();
+    const now = Date.now();
+    for (let i = 0; i < 20; i++) setObs(l, `e${String(i).padStart(8, "0")}`, "talk", [{ field: "captions.on", value: "yes", how: "kept" }], now + i);
+    expect(l.style.obs).toHaveLength(MAX_OBS_PER_FIELD);
+    setObs(l, "e00000019", "talk", [{ field: "captions.on", value: "no", how: "chose" }, { field: "music.on", value: "no", how: "result" }], now + 30);
+    expect(l.style.obs.filter((x) => x.edit === "e00000019").map((x) => x.value)).toEqual(["no", "no"]);
+  });
+
+  it("an old learning.json parses with the new defaults; a broken edits field resets alone", () => {
+    const old = parseLearning({ version: 1, autoEdit: { creativity: 3, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [] });
+    expect(old.edits).toEqual([]);
+    expect(old.style).toEqual({ obs: [], summary: null });
+    expect(old.journey).toEqual({ runs: [] });
+    expect(old.forgotten).toEqual([]);
+    const broken = parseLearning({ version: 1, autoEdit: { creativity: 3, style: "auto", runs: [], chips: [] }, edits: "nope", forgotten: [{ what: "memory", key: "x", at: 1 }] });
+    expect(broken.edits).toEqual([]);
+    expect(broken.autoEdit.creativity).toBe(3);
+    expect(broken.forgotten).toHaveLength(1);
   });
 });

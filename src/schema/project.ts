@@ -608,6 +608,13 @@ export const EditFactsSchema = z.object({
   effects: z.object({ chroma: count, cutout: count, backdrop: count, crop: count, dissolves: count, fades: count }),
 });
 
+/** The parts of an edit another edit can copy: the caption look, the music track (never a path), the narration voice. */
+export const EditReuseSchema = z.object({
+  captions: SubtitleStyleSchema.optional().catch(undefined),
+  music: z.object({ name: digestText(120), source: digestText(300).optional(), credit: digestText(300).optional(), license: digestText(80).optional() }).optional().catch(undefined),
+  voice: z.object({ id: z.string().max(80), name: digestText(80) }).optional().catch(undefined),
+});
+
 /**
  * The edit digest (`digest`): what ChrisCut learned about this video (what it is, its look and
  * rhythm, what was asked). Written by the editor at each final render (and, provisionally, when
@@ -627,14 +634,7 @@ export const EditDigestSchema = z
     title: digestText(80).optional(),
     kind: z.enum(["talk", "footage", "animated"]).optional(),
     facts: EditFactsSchema.optional().catch(undefined),
-    reuse: z
-      .object({
-        captions: SubtitleStyleSchema.optional().catch(undefined),
-        music: z.object({ name: digestText(120), source: digestText(300).optional(), credit: digestText(300).optional(), license: digestText(80).optional() }).optional().catch(undefined),
-        voice: z.object({ id: z.string().max(80), name: digestText(80) }).optional().catch(undefined),
-      })
-      .optional()
-      .catch(undefined),
+    reuse: EditReuseSchema.optional().catch(undefined),
     summary: digestText(400).optional(),
     line: digestText(120).optional(),
     style: digestList(140, 6).optional(),

@@ -12,10 +12,21 @@
  *     it was applied) and the CANDIDATES: preferences saved in one project that
  *     may be general, shown to the assistant in the other projects.
  *
+ *   - Edits (docs/PLAN-AI-JOURNEY-MEMORY.md): an index of the edit digests (`edits`, the
+ *     newest EDITS_FULL whole), the style observations per kind and field (`style`), the
+ *     journey runs (`journey`) and the tombstones of what the person forgot (`forgotten`).
+ *
+ * `version` stays 1: the edit fields were only added, each falling back to its default. An
+ * OLDER app writing the file drops them; that is accepted (the digests are still in the `.chris`
+ * files and are indexed again when each project opens).
+ *
  * Pure (no Node): the interface reads the same shape from `GET /api/learning`.
  */
 import { z } from "zod";
 import { sameText } from "./memory.js";
+import { cleanLine } from "./clean-line.js";
+import { EditDigestSchema, EditReuseSchema, type EditDigest } from "../schema/project.js";
+import type { EditKind, EditReuse, PrefillSource } from "./edit-digest.js";
 
 export type Creativity = 1 | 2 | 3 | 4;
 export type MemoryKind = "style" | "workflow" | "people" | "brand" | "voice" | "avoid" | "decision";
@@ -87,6 +98,77 @@ export interface MemoryMeta {
   /** Times memory_applied named it. */
   applied: number;
   lastApplied?: number;
+  /** Builds in a row in which the person changed a value this memory had filled (10.4). */
+  contradicted?: number;
+}
+
+export const MAX_EDITS = 30;
+export const EDITS_FULL = 3;
+export const MAX_OBS_PER_FIELD = 12;
+export const MAX_JOURNEY_RUNS = 40;
+export const MAX_FORGOTTEN = 200;
+export const FORGOTTEN_DAYS = 365;
+export const OBS_DAYS = 365;
+/** A style tombstone goes after the person chose its value by hand this many times. */
+export const RELEARN_AT = 2;
+const DAY = 86_400_000;
+
+/** One entry of the index of edits. */
+export interface LearnedEdit {
+  /** The digest's id. */
+  id: string;
+  /** Absolute path of the project file. */
+  file: string;
+  title: string;
+  kind: EditKind;
+  /** ms; for a provisional digest, its `at`. */
+  rendered: number;
+  renders: number;
+  aspect: string;
+  duration: number;
+  line: string;
+  reuse: EditReuse;
+  /** The whole digest: only on the EDITS_FULL newest. */
+  digest?: EditDigest;
+}
+
+export type ObsHow = "asked" | "chose" | "kept" | "result";
+export interface StyleObs {
+  edit: string;
+  kind: EditKind;
+  field: string;
+  value: string;
+  how: ObsHow;
+  at: number;
+}
+
+export interface JourneyRun {
+  /** "j" + 8 base36. */
+  id: string;
+  at: number;
+  /** Absolute project file path. */
+  project: string;
+  /** Digest id, once there is one. */
+  edit?: string;
+  kind: EditKind;
+  scope: "video" | "stretch" | "piece";
+  /** What the person typed, ≤ 300. */
+  text: string;
+  /** The plan came from the model (false: the deterministic plan). */
+  model: boolean;
+  steps: { id: string; proposed: boolean; final: boolean; visited: boolean; applicable?: boolean }[];
+  /** Learnable fields only, ≤ 60. */
+  fields: { id: string; proposed?: string; source?: PrefillSource; ref?: string; final?: string; how: "asked" | "chose" | "kept" }[];
+  state: "planned" | "built" | "left" | "undone";
+}
+
+export interface Forgotten {
+  what: "memory" | "edit" | "style";
+  /** memory: the item's text; edit: the digest id; style: `<kind>|<field>|<value>`. */
+  key: string;
+  at: number;
+  /** style only: times the person chose this value by hand since (relearned at RELEARN_AT). */
+  again?: number;
 }
 
 /** A preference saved in one project that may be general. */
@@ -118,6 +200,18 @@ export interface Learning {
   memory: Record<string, MemoryMeta>;
   /** At most MAX_CANDIDATES. */
   candidates: MemoryCandidate[];
+  /** Newest first by `rendered`, at most MAX_EDITS. */
+  edits: LearnedEdit[];
+  style: {
+    obs: StyleObs[];
+    /** The general summary of the person's style, in words. null until a digest writes it, and after anything is forgotten. */
+    summary: { text: string; at: number; lang: string } | null;
+  };
+  /** Newest last. */
+  journey: { runs: JourneyRun[] };
+  forgotten: Forgotten[];
+  /** "Forget everything learned" was pressed at this time: a digest rendered before it is never indexed again. */
+  resetAt?: number;
 }
 
 const CreativitySchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
@@ -160,6 +254,66 @@ const MetaSchema = z.object({
   at: z.number().finite(),
   applied: z.number().int().min(0),
   lastApplied: z.number().finite().optional(),
+  contradicted: z.number().int().min(0).optional(),
+});
+
+const KindSchema = z.enum(["talk", "footage", "animated"]);
+const text = (max: number) => z.string().transform((v) => cleanLine(v, max));
+const SOURCES = ["request", "example", "project", "project-memory", "global-memory", "profile", "last-edit", "suggested", "material", "default"] as const;
+
+const LearnedEditSchema = z.object({
+  id: z.string().regex(/^e[a-z0-9]{8}$/),
+  file: z.string().max(2000),
+  title: text(80),
+  kind: KindSchema,
+  rendered: z.number().finite(),
+  renders: z.number().int().min(0),
+  aspect: z.string().max(10),
+  duration: z.number().finite(),
+  line: text(120),
+  reuse: EditReuseSchema.catch({}),
+  digest: EditDigestSchema.optional().catch(undefined),
+});
+
+const ObsSchema = z.object({
+  edit: z.string().max(20),
+  kind: KindSchema,
+  field: z.string().max(60),
+  value: z.string().max(400),
+  how: z.enum(["asked", "chose", "kept", "result"]),
+  at: z.number().finite(),
+});
+
+const JourneyRunSchema = z.object({
+  id: z.string().regex(/^j[a-z0-9]{8}$/),
+  at: z.number().finite(),
+  project: z.string().max(2000),
+  edit: z.string().max(20).optional(),
+  kind: KindSchema,
+  scope: z.enum(["video", "stretch", "piece"]),
+  text: text(300),
+  model: z.boolean(),
+  steps: z.array(z.object({ id: z.string().max(20), proposed: z.boolean(), final: z.boolean(), visited: z.boolean(), applicable: z.boolean().optional() })).max(10),
+  fields: z
+    .array(
+      z.object({
+        id: z.string().max(60),
+        proposed: z.string().max(400).optional(),
+        source: z.enum(SOURCES).optional(),
+        ref: z.string().max(300).optional(),
+        final: z.string().max(400).optional(),
+        how: z.enum(["asked", "chose", "kept"]),
+      }),
+    )
+    .max(60),
+  state: z.enum(["planned", "built", "left", "undone"]),
+});
+
+const ForgottenSchema = z.object({
+  what: z.enum(["memory", "edit", "style"]),
+  key: z.string().max(400),
+  at: z.number().finite(),
+  again: z.number().int().min(0).optional(),
 });
 
 const CandidateSchema = z.object({
@@ -184,11 +338,21 @@ export const LearningSchema: z.ZodType<Learning, unknown> = z.object({
     .catch({ creativity: 2, style: "auto", runs: [], chips: [] }),
   memory: z.record(z.string(), MetaSchema).catch({}),
   candidates: z.array(CandidateSchema).max(MAX_CANDIDATES).catch([]),
-});
+  edits: z.array(LearnedEditSchema).max(MAX_EDITS).catch([]),
+  style: z
+    .object({
+      obs: z.array(ObsSchema).max(5000).catch([]),
+      summary: z.object({ text: text(500), at: z.number().finite(), lang: z.string().max(20) }).nullable().catch(null),
+    })
+    .catch({ obs: [], summary: null }),
+  journey: z.object({ runs: z.array(JourneyRunSchema).max(MAX_JOURNEY_RUNS).catch([]) }).catch({ runs: [] }),
+  forgotten: z.array(ForgottenSchema).max(MAX_FORGOTTEN).catch([]),
+  resetAt: z.number().finite().optional().catch(undefined),
+}) as unknown as z.ZodType<Learning, unknown>;
 
 /** A new, empty learning (a copy each time: the store changes it in place). */
 export function learningDefault(): Learning {
-  return { version: 1, autoEdit: { creativity: 2, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [] };
+  return { version: 1, autoEdit: { creativity: 2, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [], edits: [], style: { obs: [], summary: null }, journey: { runs: [] }, forgotten: [] };
 }
 export const LEARNING_DEFAULT: Learning = Object.freeze(learningDefault()) as Learning;
 
@@ -373,4 +537,161 @@ const MARKER_RES = PREFERENCE_MARKERS.map((m) => {
 /** Does the text carry one of the lasting-preference markers? */
 export function hasPreferenceMarker(text: string): boolean {
   return MARKER_RES.some((re) => re.test(text));
+}
+
+// ------------------------------------------------------------------ edits, observations, journey runs, tombstones
+
+/** The key of a style tombstone. */
+export const styleKey = (kind: EditKind, field: string, value: string) => `${kind}|${field}|${value}`;
+
+/** Is something forgotten? A memory compares by its text (`sameText`). */
+export function isForgotten(l: Learning, what: Forgotten["what"], key: string): boolean {
+  return l.forgotten.some((f) => f.what === what && (what === "memory" ? sameText(f.key, key) : f.key === key));
+}
+
+/** Drops tombstones older than FORGOTTEN_DAYS, then the oldest beyond MAX_FORGOTTEN. */
+export function pruneForgotten(l: Learning, now: number): void {
+  l.forgotten = l.forgotten.filter((f) => now - f.at <= FORGOTTEN_DAYS * DAY).sort((a, b) => a.at - b.at);
+  if (l.forgotten.length > MAX_FORGOTTEN) l.forgotten.splice(0, l.forgotten.length - MAX_FORGOTTEN);
+}
+
+/** Notes a tombstone (replacing one with the same key). */
+export function forgetNote(l: Learning, f: Forgotten): void {
+  l.forgotten = l.forgotten.filter((x) => !(x.what === f.what && (f.what === "memory" ? sameText(x.key, f.key) : x.key === f.key)));
+  l.forgotten.push(f.what === "style" ? { ...f, again: f.again ?? 0 } : f);
+  pruneForgotten(l, f.at);
+}
+
+/** Removes a tombstone ("allow again"). */
+export function allowAgain(l: Learning, what: Forgotten["what"], key: string): boolean {
+  const n = l.forgotten.length;
+  l.forgotten = l.forgotten.filter((x) => !(x.what === what && (what === "memory" ? sameText(x.key, key) : x.key === key)));
+  return l.forgotten.length !== n;
+}
+
+/** A hand choice of a forgotten style value: `again += 1`; at RELEARN_AT the tombstone goes (returns true). */
+export function noteAgain(l: Learning, kind: EditKind, field: string, value: string): boolean {
+  const key = styleKey(kind, field, value);
+  const f = l.forgotten.find((x) => x.what === "style" && x.key === key);
+  if (!f) return false;
+  f.again = (f.again ?? 0) + 1;
+  if (f.again >= RELEARN_AT) {
+    allowAgain(l, "style", key);
+    return true;
+  }
+  return false;
+}
+
+/** Applies the per-kind-and-field cap and the age limit to the observations. */
+function capObs(l: Learning, now: number): void {
+  const kept = l.style.obs.filter((o) => now - o.at <= OBS_DAYS * DAY);
+  // Newest first within each kind and field.
+  const groups = new Map<string, StyleObs[]>();
+  for (const o of kept) {
+    const k = `${o.kind}|${o.field}`;
+    const g = groups.get(k) ?? [];
+    g.push(o);
+    groups.set(k, g);
+  }
+  const out: StyleObs[] = [];
+  for (const g of groups.values()) out.push(...g.sort((a, b) => b.at - a.at).slice(0, MAX_OBS_PER_FIELD));
+  l.style.obs = out.sort((a, b) => a.at - b.at);
+}
+
+/** Replaces every observation of one edit with the given ones, then applies the cap and the age limit. */
+export function setObs(l: Learning, edit: string, kind: EditKind, values: { field: string; value: string; how: ObsHow }[], at: number): void {
+  l.style.obs = l.style.obs.filter((o) => o.edit !== edit);
+  for (const v of values) l.style.obs.push({ edit, kind, field: v.field, value: cleanLine(v.value, 400), how: v.how, at });
+  capObs(l, at);
+  pruneForgotten(l, at);
+}
+
+/** Removes an edit: its entry, its observations and its journey runs' link. */
+export function dropEdit(l: Learning, id: string): void {
+  l.edits = l.edits.filter((e) => e.id !== id);
+  l.style.obs = l.style.obs.filter((o) => o.edit !== id);
+  for (const r of l.journey.runs) if (r.edit === id) delete r.edit;
+}
+
+/** The compact index entry of a digest. */
+export function editEntry(d: EditDigest, file: string): LearnedEdit {
+  return {
+    id: d.id,
+    file,
+    title: cleanLine(d.title ?? "", 80),
+    kind: d.kind ?? d.facts?.kind ?? "footage",
+    rendered: d.rendered || d.at,
+    renders: d.renders,
+    aspect: d.facts?.format.aspect ?? "",
+    duration: d.facts?.duration ?? 0,
+    line: cleanLine(d.line ?? "", 120),
+    reuse: d.reuse ?? {},
+    digest: d,
+  };
+}
+
+/**
+ * Indexes a digest (7.1). Returns the id the edit ended with: a new id when the open file is a
+ * COPY of an indexed one (the caller writes the digest again with it), null when it was not
+ * indexed (off, forgotten, before a reset).
+ */
+export function registerEdit(l: Learning, d: EditDigest, file: string, o: { fileExists(f: string): boolean; newId?: () => string }): string | null {
+  if (d.off) {
+    dropEdit(l, d.id);
+    return null;
+  }
+  if (isForgotten(l, "edit", d.id)) return null;
+  if (l.resetAt !== undefined && (d.rendered || d.at) <= l.resetAt) return null;
+  let id = d.id;
+  const same = l.edits.find((e) => e.id === d.id);
+  if (same && same.file === file) l.edits = l.edits.filter((e) => e !== same);
+  else if (same) {
+    if (o.fileExists(same.file)) {
+      // A copy of another project: a new edit (its observations are not copied).
+      const taken = new Set(l.edits.map((e) => e.id));
+      do id = o.newId ? o.newId() : "e" + Array.from({ length: 8 }, () => Math.floor(Math.random() * 36).toString(36)).join("");
+      while (taken.has(id));
+    } else l.edits = l.edits.filter((e) => e !== same); // moved: the entry follows the file
+  }
+  l.edits.push(editEntry({ ...d, id }, file));
+  l.edits.sort((a, b) => b.rendered - a.rendered);
+  l.edits.forEach((e, i) => {
+    if (i >= EDITS_FULL) delete e.digest;
+  });
+  for (const gone of l.edits.splice(MAX_EDITS)) l.style.obs = l.style.obs.filter((x) => x.edit !== gone.id);
+  return id;
+}
+
+/** Records a journey run (newest last, capped). */
+export function addJourneyRun(l: Learning, run: JourneyRun): void {
+  l.journey.runs = l.journey.runs.filter((r) => r.id !== run.id);
+  l.journey.runs.push({ ...run, text: cleanLine(run.text, 300), fields: run.fields.slice(0, 60) });
+  if (l.journey.runs.length > MAX_JOURNEY_RUNS) l.journey.runs.splice(0, l.journey.runs.length - MAX_JOURNEY_RUNS);
+}
+
+/** Changes a journey run; false when it is not there. */
+export function updateJourneyRun(l: Learning, id: string, patch: Partial<JourneyRun>): boolean {
+  const r = l.journey.runs.find((x) => x.id === id);
+  if (!r) return false;
+  Object.assign(r, patch);
+  if (patch.fields) r.fields = r.fields.slice(0, 60);
+  return true;
+}
+
+/** The newest built run of a project file. */
+export function lastBuiltRun(l: Learning, project: string): JourneyRun | undefined {
+  for (let i = l.journey.runs.length - 1; i >= 0; i--) {
+    const r = l.journey.runs[i];
+    if (r.project === project && r.state === "built") return r;
+  }
+  return undefined;
+}
+
+/** "Forget everything learned" (F5): edits, style, runs and candidates go; the memory sentences and the card's marks stay. */
+export function resetLearning(l: Learning, now: number): void {
+  l.edits = [];
+  l.style = { obs: [], summary: null };
+  l.journey = { runs: [] };
+  l.candidates = [];
+  l.resetAt = now;
 }
