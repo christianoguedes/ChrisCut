@@ -699,6 +699,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       .map((f) => `/fonts/${encodeURIComponent(f)}`);
   }
 
+  /** Order of the snapshots (ProjectSnapshot.seq): starts at the clock so a restarted server keeps counting up. */
+  let snapshotSeq = Date.now() * 1000;
   function snapshot(): ProjectSnapshot & { fonts: string[] } {
     const mediaOut: Record<string, MediaSummary> = {};
     const missing: string[] = [];
@@ -763,6 +765,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const visualLog = visualLogs.snapshot();
     const footageFiles = footage?.snapshot() ?? {};
     return {
+      seq: ++snapshotSeq,
       file: lp.file,
       project: lp.project,
       media: mediaOut,

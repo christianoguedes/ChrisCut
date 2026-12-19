@@ -435,6 +435,46 @@ describe("live animations in the preview", () => {
     release();
   });
 
+  it("a save's answer made before a newer event does not bring the old version back", async () => {
+    // The page saves its playhead; the answer is made at once but reaches the page only after the event that
+    // says the animation changed (the two travel apart, so on a busy machine the older can arrive last).
+    hold();
+    const ORANGE = [0xc0, 0x80, 0x40];
+    const f = path.join(dir, "animacoes", "caixa", "index.html");
+    let made = false;
+    let release: () => void = () => {};
+    const released = new Promise<void>((r) => (release = r));
+    await page.route("**/api/project", async (route) => {
+      if (route.request().method() !== "PUT" || made) return route.continue();
+      const r = await route.fetch();
+      const body = await r.text();
+      made = true;
+      await released;
+      await route.fulfill({ status: r.status(), contentType: "application/json", body });
+    });
+    try {
+      await page.evaluate(() => window.chrisCut.seek(1.9));
+      await expect.poll(() => made).toBe(true);
+      const before = (await hf()).key;
+      await writeFile(f, (await readFile(f, "utf8")).replace("#40c080", "#c08040"));
+      await expect.poll(async () => (await hf()).key).not.toBe(before);
+      await expect.poll(async () => near(await previewPixel(page, 250, 450), ORANGE, 12), { timeout: 30_000 }).toBe(true);
+      release();
+      await page.waitForFunction(() => window.chrisCut.store.saveState === "saved");
+      await page.evaluate(() => window.chrisCut.engine.ready());
+      // The page still knows the new version (the old answer would say the previous one, and with a video of it
+      // ready the preview would go back to that video).
+      const known = await page.evaluate((id) => (window.chrisCut.store as unknown as { snapshot: ProjectSnapshot }).snapshot.media[id].hyperframes!.key, assetId);
+      expect(known).toBe((await hf()).key);
+      expect(await page.evaluate(() => window.chrisCut.engine.liveClips)).toEqual([clipId]);
+      expect(near(await previewPixel(page, 250, 450), ORANGE, 12)).toBe(true);
+    } finally {
+      release();
+      await page.unroute("**/api/project");
+      globalThis.clearInterval(busy);
+    }
+  });
+
   it("no errors in the page", () => {
     expect(errors).toEqual([]);
   });
