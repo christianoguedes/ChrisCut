@@ -74,8 +74,9 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 - **3D scenes with characters**: a bundled "toy 3D" kit on three.js for short sketches told by a narration, planned as a beat sheet you approve first.
 
 **Editing**
-- Multi-track video, images, audio and subtitles; position, scale, rotation, opacity, fit modes; 9:16, 4:5, 1:1, 16:9 or any size, with a **blurred background** to fill the frame.
+- Multi-track video, images, audio and subtitles; position, scale, rotation, opacity, flip (mirror), fit modes; 9:16, 4:5, 1:1, 16:9 or any size, with a **blurred background** to fill the frame.
 - Keyframes with easing, Premiere-style cross dissolves, fades, audio keyframes and waveforms.
+- **Freeze frame** (Shift + F): a still of the frame under the cursor, made from the original file at full quality, held for 3 s at a cut.
 - Crop of each clip's edges with a soft feather, Premiere style, animated with keyframes, or right on the preview with handles, Canva style; and of the elements inside HyperFrames and Remotion animations, written in their code.
 - Chroma key (green, blue, magenta or any color, with eyedropper, tolerance and softness), and **remove the background without a green screen**: a small AI model on your computer cuts the person out, offline.
 - **Auto reframe**: a horizontal video in a vertical edit follows the person you click on, as ordinary keyframes you can adjust (smoothness, tight/medium/wide framing, a camera jump exactly at each shot cut); a small AI model finds the people on your computer, offline.

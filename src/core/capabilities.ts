@@ -121,10 +121,22 @@ export const CAPABILITIES: Capability[] = [
     ways: instant,
   },
   {
+    id: "freeze",
+    title: "Freeze frame",
+    what: "Hold a video frame as a still (3 s by default): the clip is cut there, the still (an image clip from the original file) goes in the cut and everything after moves later, on every track.",
+    how: {
+      skill: "chriscut-framing",
+      tools: ["freeze_frame"],
+      note: "video clips only, not on a locked track; one undo step; the person uses Shift + F or the clip's menu",
+    },
+    ways: [{ needs: [], cost: "local, a second or two (one frame rendered from the original file)" }],
+    extension: true,
+  },
+  {
     id: "framing",
-    title: "Position, size and rotation",
-    what: "Where and how big a clip sits in the frame: fill a vertical frame with a horizontal video (fit \"cover\"), zoom in, picture in picture, place a logo, rotate, make it translucent.",
-    how: { skill: "chriscut-framing", fields: f("clips[].transform", "x", "y", "fit", "scale", "rotation", "opacity"), manual: ["transform"] },
+    title: "Position, size, rotation and flip",
+    what: "Where and how big a clip sits in the frame: fill a vertical frame with a horizontal video (fit \"cover\"), zoom in, picture in picture, place a logo, rotate, make it translucent, mirror it (flip).",
+    how: { skill: "chriscut-framing", fields: f("clips[].transform", "x", "y", "fit", "scale", "rotation", "opacity", "flipH", "flipV"), manual: ["transform"] },
     ways: instant,
   },
   {

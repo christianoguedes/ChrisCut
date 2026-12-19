@@ -556,3 +556,28 @@ describe("auto reframe dialog", () => {
     expect(errors).toEqual([]);
   });
 });
+
+describe("auto reframe dialog on a flipped clip", () => {
+  it("shows the picture mirrored and each person's box on the mirrored side", async () => {
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, clips: s.project.clips.map((c) => (c.id === "c2" ? { ...c, transform: { ...c.transform, flipH: true } } : c)) });
+    });
+    await page.evaluate(() => window.chrisCut.reframe("c2"));
+    await dlg().waitFor();
+    await dlg().locator('.rf-box[data-person="2"]').waitFor({ timeout: 20_000 });
+    expect(await dlg().locator(".rf-img").evaluate((i) => (i as HTMLElement).style.transform)).toBe("scale(-1, 1)");
+    // B stands at 0.8–0.9 of the file: on screen it is at 0.1–0.2.
+    expect(await pct('.rf-box[data-person="2"]', "left")).toBeCloseTo(10, 1);
+    expect(await pct('.rf-box[data-person="2"]', "width")).toBeCloseTo(10, 1);
+    // Picked, the frame is drawn around the mirrored person, and the target stays in the file's coordinates.
+    await dlg().locator('.rf-box[data-person="2"]').click();
+    const left = await pct(".rf-win", "left");
+    const width = await pct(".rf-win", "width");
+    expect(left + width / 2).toBeLessThan(40);
+    await page.keyboard.press("Escape");
+    await dlg().waitFor({ state: "detached" });
+    expect(errors).toEqual([]);
+  });
+});

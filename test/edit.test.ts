@@ -3,11 +3,12 @@ import {
   addClip, addSubtitle, addTrack, deleteClip, moveClip, moveSubtitle, moveTrack, removeTrack,
   snapPoints, snapTo, splitClip, trimEnd, trimStart, updateClip,
   applyDissolve, defaultDissolveTarget, rippleDelete, rippleTrim, setAnimated, setPropAt, toggleKeyframe, setTransition,
-  shownKeyframes,
+  shownKeyframes, flipClip, freezeFrame, freezePoint, FREEZE_SECONDS,
 } from "../src/core/edit.js";
+import { cropOf, croppedPlacement, placeClip } from "../src/core/layout.js";
 import { syncLinked } from "../src/core/edit.js";
 import type { SourceInfo } from "../src/core/timeline.js";
-import { parseProject } from "../src/schema/project.js";
+import { frameSize, parseProject } from "../src/schema/project.js";
 
 const sources = new Map<string, SourceInfo>([
   ["v", { kind: "video", duration: 10, width: 1080, height: 1920, hasAudio: true }],
@@ -318,5 +319,184 @@ describe("keyframe diamonds on the timeline: level of detail (shownKeyframes)", 
     const others = pinned.filter((k) => k.t !== hidden);
     expect(Math.min(...others.map((k) => Math.abs(k.t - hidden) * 10))).toBeGreaterThanOrEqual(MIN - 1e-6);
     expect(shownKeyframes([], 10, MIN)).toEqual([]);
+  });
+});
+
+describe("flipClip", () => {
+  const cropped = (p: ReturnType<typeof parseProject>, id = "c1") => {
+    const c = p.clips.find((x) => x.id === id)!;
+    const s = sources.get(c.asset)!;
+    return croppedPlacement(placeClip({ width: s.width, height: s.height }, frameSize(p), c.transform), cropOf(c.crop));
+  };
+
+  it("toggles the field and deletes it when turned off; twice gives back the same project", () => {
+    const once = flipClip(base, "c1", "h", sources);
+    expect(once.clips[0].transform.flipH).toBe(true);
+    expect(once.clips[0].transform.flipV).toBeUndefined();
+    const twice = flipClip(once, "c1", "h", sources);
+    expect("flipH" in twice.clips[0].transform).toBe(false);
+    expect(JSON.stringify(twice)).toBe(JSON.stringify(base));
+    expect(flipClip(base, "c1", "v").clips[0].transform.flipV).toBe(true);
+    expect(() => parseProject(once)).not.toThrow();
+  });
+
+  it("swaps the crop edges of its axis, static and keyed", () => {
+    const p = updateClip(base, "c1", {
+      crop: { left: 0.1, right: 0.3, top: 0.05, bottom: 0.2, feather: 4 },
+      keyframes: { cropLeft: [{ t: 0, v: 0.1, ease: "linear" }, { t: 1, v: 0.2, ease: "linear" }] },
+    });
+    const h = flipClip(p, "c1", "h", sources).clips[0];
+    expect(h.crop).toMatchObject({ left: 0.3, right: 0.1, top: 0.05, bottom: 0.2, feather: 4 });
+    expect(h.keyframes?.cropLeft).toBeUndefined();
+    expect(h.keyframes?.cropRight?.map((k) => k.v)).toEqual([0.1, 0.2]);
+    const v = flipClip(p, "c1", "v", sources).clips[0];
+    expect(v.crop).toMatchObject({ left: 0.1, right: 0.3, top: 0.2, bottom: 0.05 });
+    expect(JSON.stringify(flipClip(flipClip(p, "c1", "v", sources), "c1", "v", sources))).toBe(JSON.stringify(p));
+  });
+
+  it("an uneven static crop keeps the visible part in place (also rotated)", () => {
+    for (const rotation of [0, 30]) {
+      const p = updateClip(base, "c1", { transform: { fit: "contain", scale: 0.5, x: 400, y: 700, rotation, opacity: 1 }, crop: { left: 0.4, right: 0.1, top: 0.25, bottom: 0, feather: 0 } });
+      for (const axis of ["h", "v"] as const) {
+        const before = cropped(p);
+        const after = cropped(flipClip(p, "c1", axis, sources));
+        expect(after.cx).toBeCloseTo(before.cx, 4);
+        expect(after.cy).toBeCloseTo(before.cy, 4);
+        expect(after.width).toBeCloseTo(before.width, 4);
+        expect(after.height).toBeCloseTo(before.height, 4);
+      }
+    }
+  });
+
+  it("a keyed position or crop is left where it is (documented limit)", () => {
+    const p = updateClip(base, "c1", { crop: { left: 0.4, right: 0, top: 0, bottom: 0, feather: 0 }, keyframes: { x: [{ t: 0, v: 300, ease: "linear" }, { t: 1, v: 500, ease: "linear" }] } });
+    const c = flipClip(p, "c1", "h", sources).clips[0];
+    expect(c.keyframes?.x?.map((k) => k.v)).toEqual([300, 500]);
+    expect(c.transform.x).toBeUndefined();
+  });
+
+  it("a reframed clip: the camera is mirrored about the frame's centre", () => {
+    const p = updateClip(base, "c1", {
+      transform: { fit: "cover", scale: 1.3, x: 300, rotation: 0, opacity: 1 },
+      keyframes: { x: [{ t: 0, v: 300, ease: "linear" }, { t: 2, v: 700, ease: "linear" }] },
+      reframe: { smoothness: 0.5, framing: "medium" },
+    });
+    const c = flipClip(p, "c1", "h", sources).clips[0];
+    expect(c.transform.x).toBe(1080 - 300);
+    expect(c.keyframes?.x?.map((k) => k.v)).toEqual([780, 380]);
+  });
+});
+
+describe("freeze frame (pure)", () => {
+  const fz = parseProject({
+    format: { fps: 30 },
+    assets: [
+      { id: "v", type: "video", path: "v.mp4" },
+      { id: "img", type: "image", path: "logo.png" },
+      { id: "still", type: "image", path: "stills/v-00-00-04-15.png" },
+      { id: "m", type: "audio", path: "m.mp3" },
+      { id: "anim", type: "hyperframes", path: "anim/index.html" },
+    ],
+    tracks: [{ id: "v1" }, { id: "v2" }, { id: "a1" }, { id: "lk", locked: true }],
+    clips: [
+      { id: "c1", asset: "v", track: "v1", start: 1, in: 2, out: 6 },
+      { id: "c2", asset: "v", track: "v1", start: 5, in: 6, out: 8 },
+      { id: "b1", asset: "img", track: "v2", start: 4, duration: 2 },
+      { id: "m1", asset: "m", track: "a1", start: 0, in: 0, out: 10 },
+      { id: "lc", asset: "v", track: "lk", start: 0, in: 0, out: 4 },
+      { id: "an", asset: "anim", track: "v2", start: 0, duration: 2 },
+    ],
+    subtitles: { items: [{ start: 2, end: 3.5, text: "spans" }, { start: 3.5, end: 4, text: "after" }, { start: 0, end: 1, text: "before" }] },
+  });
+  const srcs = new Map<string, SourceInfo>([
+    ...sources,
+    ["still", { kind: "image", duration: 0, width: 1080, height: 1920, hasAudio: false }],
+    ["m", { kind: "audio", duration: 10, width: 0, height: 0, hasAudio: true }],
+    ["anim", { kind: "video", duration: 2, width: 1080, height: 1920, hasAudio: false }],
+  ]);
+
+  it("splits in the middle, opens 3 s on every track and puts the still there", () => {
+    const fp = freezePoint(fz, srcs, "c1", 3.5);
+    expect(fp).toEqual({ at: 3.5, sourceTime: 4.5, split: true });
+    const r = freezeFrame(fz, srcs, "c1", 3.5, "still")!;
+    const p = r.project;
+    expect(() => parseProject(p)).not.toThrow();
+    const left = p.clips.find((c) => c.id === "c1")!;
+    const still = p.clips.find((c) => c.id === r.stillId)!;
+    const right = p.clips.find((c) => c.track === "v1" && c.asset === "v" && c.in === 4.5)!;
+    expect(left).toMatchObject({ start: 1, in: 2, out: 4.5 });
+    expect(still).toMatchObject({ asset: "still", track: "v1", start: 3.5, duration: FREEZE_SECONDS, in: 0 });
+    expect(right).toMatchObject({ start: 6.5, out: 6 });
+    // Right after the left piece in the list.
+    expect(p.clips.indexOf(still)).toBe(p.clips.indexOf(left) + 1);
+    // Later clips on every track move; one that spans the cut does not.
+    expect(p.clips.find((c) => c.id === "c2")!.start).toBe(8);
+    expect(p.clips.find((c) => c.id === "b1")!.start).toBe(7);
+    expect(p.clips.find((c) => c.id === "m1")!.start).toBe(0);
+    expect(p.subtitles.items.map((s) => [s.text, s.start, s.end])).toEqual([
+      ["spans", 2, 3.5],
+      ["after", 6.5, 7],
+      ["before", 0, 1],
+    ]);
+  });
+
+  it("the first frame: no split, the still goes in front", () => {
+    expect(freezePoint(fz, srcs, "c1", 1)).toEqual({ at: 1, sourceTime: 2, split: false });
+    const r = freezeFrame(fz, srcs, "c1", 1.01, "still")!;
+    const p = r.project;
+    expect(p.clips.filter((c) => c.asset === "v" && c.track === "v1")).toHaveLength(2);
+    expect(p.clips.find((c) => c.id === "c1")).toMatchObject({ start: 4, in: 2, out: 6 });
+    expect(p.clips.find((c) => c.id === r.stillId)).toMatchObject({ start: 1, duration: 3 });
+    expect(p.clips.indexOf(p.clips.find((c) => c.id === r.stillId)!)).toBe(p.clips.findIndex((c) => c.id === "c1") - 1);
+  });
+
+  it("nothing outside the clip, on images, audio, animations or a locked track", () => {
+    expect(freezePoint(fz, srcs, "c1", 0.5)).toBeNull();
+    expect(freezePoint(fz, srcs, "c1", 5)).toBeNull(); // the clip ends at 5
+    expect(freezePoint(fz, srcs, "b1", 4.5)).toBeNull();
+    expect(freezePoint(fz, srcs, "m1", 4.5)).toBeNull();
+    expect(freezePoint(fz, srcs, "an", 1)).toBeNull();
+    expect(freezePoint(fz, srcs, "lc", 1)).toBeNull();
+    expect(freezePoint(fz, srcs, "nope", 1)).toBeNull();
+    expect(freezeFrame(fz, srcs, "c1", 0.5, "still")).toBeNull();
+    expect(freezeFrame(fz, srcs, "c1", 3, "missing-asset")).toBeNull();
+  });
+
+  it("speed: the still is the right piece's first frame", () => {
+    const p = updateClip(fz, "c1", { speed: 2, out: 10 });
+    const fp = freezePoint(p, srcs, "c1", 2)!;
+    expect(fp.sourceTime).toBe(4); // 1 s on the timeline at 2× = 2 s of the file after in 2
+    const r = freezeFrame(p, srcs, "c1", 2, "still")!;
+    expect(r.project.clips.find((c) => c.track === "v1" && c.in === fp.sourceTime && c.asset === "v")).toBeTruthy();
+    expect(splitClip(p, srcs, "c1", 2).project.clips.find((c) => c.id !== "c1" && c.track === "v1" && c.asset === "v" && c.in !== 6)!.in).toBe(fp.sourceTime);
+  });
+
+  it("keyed zoom, position, crop and opacity become the values of that instant; the rest is not copied", () => {
+    const p = updateClip(fz, "c1", {
+      transform: { fit: "cover", scale: 1, rotation: 10, opacity: 1, flipH: true },
+      keyframes: {
+        scale: [{ t: 0, v: 1, ease: "linear" }, { t: 4, v: 2, ease: "linear" }],
+        x: [{ t: 0, v: 100, ease: "linear" }, { t: 4, v: 500, ease: "linear" }],
+        opacity: [{ t: 0, v: 1, ease: "linear" }, { t: 4, v: 0.5, ease: "linear" }],
+        cropLeft: [{ t: 0, v: 0, ease: "linear" }, { t: 4, v: 0.4, ease: "linear" }],
+        volume: [{ t: 0, v: 1, ease: "linear" }],
+      },
+      crop: { left: 0, top: 0.1, right: 0, bottom: 0, feather: 6 },
+      chromaKey: { enabled: true, color: "green", similarity: 0.2, blend: 0.1 },
+      backdrop: { blur: 0.3 },
+      transitionIn: { type: "dissolve", duration: 1 },
+      reframe: { smoothness: 0.5, framing: "medium" },
+      audio: { volume: 2, muted: false, voice: { engine: "local" } },
+      transcript: "tr1",
+      role: "tarja",
+    });
+    const r = freezeFrame(p, srcs, "c1", 3, "still")!;
+    const s = r.project.clips.find((c) => c.id === r.stillId)!;
+    expect(s.transform).toEqual({ fit: "cover", scale: 1.5, rotation: 10, opacity: 0.75, x: 300, flipH: true });
+    expect(s.crop).toEqual({ left: 0.2, top: 0.1, right: 0, bottom: 0, feather: 6 });
+    expect(s.chromaKey).toMatchObject({ color: "green", similarity: 0.2 });
+    expect(s.backdrop).toEqual({ blur: 0.3 });
+    for (const k of ["keyframes", "transitionIn", "transitionOut", "reframe", "transcript", "role", "speed", "variables"]) expect(k in s).toBe(false);
+    expect(s.audio).toEqual({ volume: 1, muted: false });
   });
 });

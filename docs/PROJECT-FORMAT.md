@@ -192,12 +192,16 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 | `x`, `y` | center of the frame | the clip's **center**, in px of the final frame |
 | `rotation` | `0` | degrees, clockwise |
 | `opacity` | `1` | 0 to 1 |
+| `flipH` | absent | `true`: the source picture mirrored left↔right |
+| `flipV` | absent | `true`: the source picture mirrored top↔bottom |
 
 `fit` values:
 - `contain`: the whole video shows inside the frame. A horizontal video in a 9:16 frame gets black bars above and below.
 - `cover`: fills the whole frame, cropping the excess.
 - `fill`: stretches to the frame's size, distorting the image.
 - `none`: native size in pixels. Ideal for **logos and PNGs**.
+
+**Flip** (`flipH`, `flipV`) mirrors the source picture **before anything else** (crop, key, cutout, backdrop, placement, rotation and reframe see the mirrored picture); the box does not move. Not animatable. The field alone leaves the crop as is (the editor's flip also swaps the crop edges).
 
 Examples:
 ```jsonc
@@ -250,7 +254,7 @@ Works like Premiere's **cross dissolve**:
 "crop": { "left": 0.25, "top": 0, "right": 0.25, "bottom": 0.1, "feather": 24 }
 ```
 
-Cuts the clip's edges, like Premiere's Crop effect. Each side is the **fraction of the source** taken off that edge (0–1; `0.25` = a quarter of the width); what is left **stays where it was** in the frame (cropping does not move or enlarge the picture: change `transform` for that). Each edge also takes keyframes (`cropLeft`… in `keyframes`), to open or close the crop over time. `feather` (output px, 0–500) softens the edges: the picture fades out over that width, inside the cropped edge. Works with position, zoom, rotation, keyframes, chroma key and dissolves; a clip's `backdrop` uses the whole picture, without the crop. Good for split screens, picture-in-picture or hiding something at the edge of the frame.
+Cuts the clip's edges, like Premiere's Crop effect. Each side is the **fraction of the source** taken off that edge (0–1; `0.25` = a quarter of the width); what is left **stays where it was** in the frame (cropping does not move or enlarge the picture: change `transform` for that). Each edge also takes keyframes (`cropLeft`… in `keyframes`), to open or close the crop over time. `feather` (output px, 0–500) softens the edges: the picture fades out over that width, inside the cropped edge. Works with position, zoom, rotation, keyframes, chroma key and dissolves; a clip's `backdrop` uses the whole picture, without the crop. Edges are those of the picture as shown, after a flip. Good for split screens, picture-in-picture or hiding something at the edge of the frame.
 
 ### `backdrop`
 
@@ -274,7 +278,7 @@ Removes the background around the people in a video clip, without a green screen
 "reframe": { "target": { "t": 12.4, "box": [0.41, 0.18, 0.55, 0.97] }, "smoothness": 0.5, "framing": "medium" }
 ```
 
-"Auto reframe": the camera follows a person, e.g. a horizontal video in a vertical edit. A small AI model (YOLOX-s, Apache-2.0, downloaded on demand in Settings, ~36 MB) finds the people in the clip's frames on the computer, offline; a tracker follows the chosen one, and the result is written as **ordinary keyframes on the clip**: `transform.fit` becomes `"cover"`, `transform.scale` the framing's zoom (`wide` 1, `medium` 1.3, `tight` 1.75; more if the clip's `crop` would not cover the frame), and `keyframes.x` (plus `keyframes.y` when the zoom leaves room to move vertically) the camera path, replacing earlier `x`, `y` and `scale` keyframes; `transform.x`/`y` hold the first value. The path is smoothed within each shot, never across a shot cut (the camera jumps exactly at the cut: a `"hold"` key on the last frame before it and a key at it), stays inside the source and its crop, and a nearly still shot gets a fixed camera. The keyframes are what plays: `reframe` only records what made them, nothing runs again by itself because of it (the editor recomputes the keyframes from the cached analysis, `.chris-cache/reframe/`, when smoothness, framing or the person change: the analysis keeps every person of every frame). Video clips only.
+"Auto reframe": the camera follows a person, e.g. a horizontal video in a vertical edit. A small AI model (YOLOX-s, Apache-2.0, downloaded on demand in Settings, ~36 MB) finds the people in the clip's frames on the computer, offline; a tracker follows the chosen one, and the result is written as **ordinary keyframes on the clip**: `transform.fit` becomes `"cover"`, `transform.scale` the framing's zoom (`wide` 1, `medium` 1.3, `tight` 1.75; more if the clip's `crop` would not cover the frame), and `keyframes.x` (plus `keyframes.y` when the zoom leaves room to move vertically) the camera path, replacing earlier `x`, `y` and `scale` keyframes; `transform.x`/`y` hold the first value. The path is smoothed within each shot, never across a shot cut (the camera jumps exactly at the cut: a `"hold"` key on the last frame before it and a key at it), stays inside the source and its crop, and a nearly still shot gets a fixed camera. The keyframes are what plays: `reframe` only records what made them, nothing runs again by itself because of it (the editor recomputes the keyframes from the cached analysis, `.chris-cache/reframe/`, when smoothness, framing or the person change: the analysis keeps every person of every frame). Video clips only. On a flipped clip the camera follows the mirrored person; `target` stays in file coordinates.
 
 Where the person sits in the frame: by default the head is a third of the frame from its top. `offset` `{ "x": 0, "y": 0.15 }` moves the frame from there by hand, in fractions of the frame (-0.5 to 0.5; `y` above 0 goes down and shows more of what is below the head, `x` above 0 goes right); the face always stays in the frame, so a large offset stops at that limit. `center: true` (automatic centring) shows a person who fits in the frame whole and centred, and frames a taller one by the head; `offset` is then ignored. In the reframe window the person drags the frame, or turns Center on (the frame locks).
 
@@ -437,7 +441,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `subtitles.language` (captions translated by the Text screen). |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `transform.flipH`/`flipV` (flip) on clips; `subtitles.language` (captions translated by the Text screen). |
 
 ## Full example
 

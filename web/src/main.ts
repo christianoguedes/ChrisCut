@@ -13,6 +13,7 @@ import { rememberCaptionStyle, setCaptionDefaults } from "./caption-defaults.js"
 import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
+import { flipSelected } from "./ui/flip.js";
 import { Library } from "./ui/library.js";
 import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { AutoEditCard } from "./ui/auto-edit.js";
@@ -665,6 +666,13 @@ $("toStart").onclick = () => (sequence.isOpen ? sequence.seek(0) : seek(0));
 $("toEnd").onclick = () => (sequence.isOpen ? sequence.seek(Infinity) : seek(engine.duration));
 // Frame markup: the frame at the playhead opens in the drawing window; the marked picture goes to the chat.
 // Not inside the sequence editor (its button is hidden there).
+/** Shift + H / Shift + V: flips the selected clip (not an audio clip, a locked track nor in the sequence editor). */
+function flipShortcut(axis: "h" | "v"): void {
+  const sel = store.selection;
+  if (sequence.isOpen || !store.project || sel?.kind !== "clip") return;
+  flipSelected(store, sel.id, axis);
+}
+
 function markFrame(): void {
   if (sequence.isOpen || !store.project) return;
   engine.pause();
@@ -863,6 +871,10 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowDown") timeline.goToEdit(1);
   else if (e.key === "Home") seek(0);
   else if (e.key === "End") seek(engine.duration);
+  else if (code === "KeyH" && e.shiftKey) flipShortcut("h");
+  // Before the plain V (the select tool), which would also take Shift + V.
+  else if (code === "KeyV" && e.shiftKey) flipShortcut("v");
+  else if (code === "KeyF" && e.shiftKey) void timeline.freezeAtPlayhead();
   else if (code === "KeyI" && e.shiftKey) marks().in !== undefined && seek(marks().in!);
   else if (code === "KeyO" && e.shiftKey) marks().out !== undefined && seek(marks().out!);
   else if (code === "KeyI") setMark("in");

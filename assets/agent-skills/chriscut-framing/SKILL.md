@@ -71,12 +71,20 @@ A reframe you did not look at is not done. In your answer name which clips were 
 - **A cut inside the clip's source** (the camera angle changes): put two keys 1 frame apart with `"ease": "hold"` on the first, so the framing jumps with the picture instead of sliding.
 - **Never** leave an edge of the picture inside the frame (a black strip): after placing, check `x` against the limits above, or just look.
 
+## Flip (mirror)
+
+- `transform.flipH: true` mirrors the clip's picture left↔right, `flipV: true` top↔bottom (absent = off). The flip comes first: crop, key, cutout, backdrop, position, zoom, rotation and auto reframe act on the mirrored picture; the clip's box stays where it is.
+- When: a selfie video whose text reads backwards (a sign, a shirt), a speaker who should look into the frame (towards the other person, the product or the centre of a split screen) instead of out of it. Not on footage with text or logos meant to be read, unless they read backwards already.
+- Writing the field alone does **not** swap the crop: `crop.left` is always the left edge of what is seen, so on a clip with an uneven crop also swap `crop.left`/`crop.right` (and `cropLeft`/`cropRight` keyframes) and move `x` so the visible part stays put. The person's flip buttons (Shift + H / Shift + V) do all of that by themselves.
+- A reframed clip: after flipping, call `auto_reframe` again with the same target (targets stay in the file's own, unmirrored picture) so the camera follows the mirrored person exactly. Look at it with `screenshot`.
+
 ## Zooms
 
 - **Punch-in** (emphasis, or hiding a jump cut): the clip after the cut at `transform.scale` 1.12 to 1.2, same `x` / `y` relation to the face (zooming moves the face: re-center it). Alternate: one piece at 1.0, the next at 1.15, back to 1.0. More than 1.3 on 1080p footage looks soft.
 - **Slow push-in** (calm emphasis, photos): `keyframes.scale` from 1 to 1.06–1.1 over the whole clip, `"ease": "linear"`.
 - **Zoom on a detail** (tutorials): `scale` and `x` / `y` keys: 0.4 s in (`"easeOut"`), hold while it is talked about, 0.4 s out.
 - `clips[].autoZoom` belongs to the Text screen's "hide the jumps": never set it yourself (`chriscut-subtitles` explains it).
+- **Stop and point** (freeze frame + zoom): `freeze_frame` with the clip and the instant holds that frame as a still for 3 s (`seconds` to change it) at a cut; everything after it, on every track, moves later by that much (music that spans the cut keeps playing). Then zoom on the still (`keyframes.scale` and `x` / `y`, 0.4 s in) and, if wanted, an arrow or a callout animation over it. The still is silent: a narration or the music carries it. Video clips only.
 
 ## Layouts
 

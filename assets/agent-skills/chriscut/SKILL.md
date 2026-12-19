@@ -46,6 +46,8 @@ A skill that is "already in the message" comes inside a `<skill name="…">` blo
 | A title, a number that matters, an end card, a banner with text, a dialog box or speech bubble | a motion graphic of the animation engine, made **editable in the editor** without asking (simple pieces always are) | slow to render: use where it helps the story |
 | The person's own logo, sting or transition | `list_recursos` + `use_recurso` | their resources folder is shared between projects: look there before drawing a new one |
 | Slow motion, a time-lapse | `clips[].speed` (0.1 to 10) | the sound keeps its pitch; mute it under 0.5 and over 2 |
+| Stop on a moment and point at it | `freeze_frame` (a still of a video's frame held 3 s at a cut; everything after moves later), then a zoom on the still | video clips only; the still is an image clip with the video's look at that instant. `chriscut-framing` |
+| A selfie video with mirrored text, a speaker who should look into the frame | `transform.flipH` (`flipV` for top↔bottom) | free, instant; the flip alone does not swap the crop: `chriscut-framing` |
 | Check anything visual | `screenshot` (time, frame, `phrase`, or the playhead) | before you say it is done |
 | Show the person where something is | the `editor` fields (playhead, selection, in/out marks) | they see it move at once |
 | A file to watch | `render_video` with `draft: true` | final quality only when asked |

@@ -251,6 +251,14 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1
+              },
+              "flipH": {
+                "description": "Mirror the clip's source picture left↔right, before everything else (crop edges, key, position, rotation and auto reframe act on the mirrored picture). Absent = not mirrored",
+                "type": "boolean"
+              },
+              "flipV": {
+                "description": "Mirror the clip's source picture top↔bottom, before everything else (like flipH). Absent = not mirrored",
+                "type": "boolean"
               }
             },
             "description": "Position/size of the clip in the output frame."

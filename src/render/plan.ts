@@ -18,7 +18,7 @@
 import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span as TimeSpan } from "../core/ducking.js";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, valueRange, volumeExpr } from "../core/animation.js";
-import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
+import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, flipOf, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
@@ -460,6 +460,10 @@ function buildVideoChain(
     );
   }
 
+  // Flip (transform.flipH/flipV): the whole source is mirrored first (with its cutout mask), so the crop,
+  // the key, the soft edge and the placement below all see the mirrored picture.
+  parts.push(...flipFilters(c.clip.transform));
+
   // Crop (clip.crop): cut the source's edges first; the placement below is moved so the rest stays put.
   // An animated crop is a per-frame alpha mask on the whole picture instead (the picture stays put either way).
   const animCrop = hasAnimatedCrop(c.clip);
@@ -552,6 +556,12 @@ function buildVideoChain(
   return { filters: parts.join(","), x, y };
 }
 
+/** The clip's flips as ffmpeg filters (none when it is not mirrored). */
+function flipFilters(t: { flipH?: boolean; flipV?: boolean }): string[] {
+  const fl = flipOf(t);
+  return fl ? [...(fl.h ? ["hflip"] : []), ...(fl.v ? ["vflip"] : [])] : [];
+}
+
 /** Opacity: constant → lut; changing (keyframes, fades, dissolves) → per-frame commands (file `<name>.cmd`). */
 function opacityFilters(c: ResolvedClip, sp: Span, fps: number, name: string, files: Record<string, string>): string[] {
   if (hasAnimatedOpacity(c)) {
@@ -595,6 +605,7 @@ function backdropChain(
   const video = c.source.kind === "video";
   const parts: string[] = [`[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
   if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
+  parts.push(...flipFilters(c.clip.transform));
   const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
   parts.push(
     `scale=${even(p.width * k)}:${even(p.height * k)}:flags=bilinear${matrix}`,

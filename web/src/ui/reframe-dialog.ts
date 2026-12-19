@@ -31,7 +31,7 @@
  * the cached track (one `store.apply`, `by` and `unsure` dropped), or, with no
  * track, posts the target (a new analysis).
  */
-import { aimPoint, applyReframe, DEFAULT_FRAMING, DEFAULT_SMOOTHNESS, followSubject, iou, offsetFor, reframeGeometry, reframeRange, type ReframeFraming, type ReframeSettings, type ReframeTrack } from "../../../src/core/reframe.js";
+import { aimPoint, applyReframe, DEFAULT_FRAMING, DEFAULT_SMOOTHNESS, followSubject, iou, mirrorBox, offsetFor, reframeGeometry, reframeRange, type ReframeFraming, type ReframeSettings, type ReframeTrack } from "../../../src/core/reframe.js";
 import { fmtNumber, t } from "../../../src/i18n/index.js";
 import { clipSpeed, frameSize, isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { MediaSummary, ModelDownloadStatus } from "../../../src/server/types.js";
@@ -173,6 +173,11 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   const fps = media.fps > 0 ? media.fps : 30;
   const speed = clipSpeed(clip);
   const step = 1 / fps;
+  // A flipped clip: the picture and the boxes are shown mirrored, as the preview shows them. The boxes
+  // and the target stay in the file's own coordinates; `seen` gives a box as it is on screen.
+  const flip = { flipH: !!clip.transform.flipH, flipV: !!clip.transform.flipV };
+  const seen = (b: readonly number[]): readonly number[] => (flip.flipH || flip.flipV ? mirrorBox(b as [number, number, number, number], flip) : b);
+  const mirrorCss = flip.flipH || flip.flipV ? `scale(${flip.flipH ? -1 : 1}, ${flip.flipV ? -1 : 1})` : "";
 
   // The first frame: the target's, else the playhead's (inside the clip), else the middle.
   const playhead = env.time();
@@ -218,7 +223,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     return { w: Math.round(source.width * k), h: Math.round(source.height * k) };
   };
   const size = fitStage();
-  const img = h("img", { class: "rf-img", alt: "", draggable: false });
+  const img = h("img", { class: "rf-img", alt: "", draggable: false, ...(mirrorCss ? { style: { transform: mirrorCss } } : {}) });
   const win = h("div", { class: "rf-win", hidden: true });
   const boxes = h("div", { class: "rf-boxes" });
   const busy = h("div", { class: "rf-busy", hidden: true, role: "status", "aria-label": t("reframe.detecting"), "data-tip": t("reframe.detecting") }, inlineIcon("refresh", 14));
@@ -244,7 +249,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   // ---------------------------------------------------------------- right column
   const mw = frame.width >= frame.height ? 240 : Math.round((320 * frame.width) / frame.height);
   const mh = frame.width >= frame.height ? Math.round((240 * frame.height) / frame.width) : 320;
-  const miniImg = h("img", { class: "rf-mini-img", alt: "", draggable: false, hidden: true });
+  const miniImg = h("img", { class: "rf-mini-img", alt: "", draggable: false, hidden: true, ...(mirrorCss ? { style: { transform: mirrorCss } } : {}) });
   const miniLabel = h("span", { class: "rf-mini-label" }, aspectLabel(frame.width, frame.height));
   const mini = h("div", { class: "rf-mini", style: { width: `${mw}px`, height: `${mh}px` } }, miniLabel, miniImg);
 
@@ -466,7 +471,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   /** The window the project's frame keeps, in fractions of the source (as the camera path aims). */
   function windowOf(box: readonly number[]): { x: number; y: number; w: number; h: number } {
     const g = geometry();
-    const a = aimPoint(box, g, center ? { center: true } : { offset });
+    const a = aimPoint(seen(box), g, center ? { center: true } : { offset });
     const u = clamp(a.u, g.u[0], g.u[1]);
     const v = clamp(a.v, g.v[0], g.v[1]);
     return { x: u - g.halfU, y: v - g.halfV, w: 2 * g.halfU, h: 2 * g.halfV };
@@ -482,7 +487,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     const box = anchor();
     if (!box || center) return;
     const g = geometry();
-    setOffset(offsetFor(box, g, clamp(u, g.u[0], g.u[1]), clamp(v, g.v[0], g.v[1])));
+    setOffset(offsetFor(seen(box), g, clamp(u, g.u[0], g.u[1]), clamp(v, g.v[0], g.v[1])));
   }
 
   let dragFrom: { x: number; y: number; u: number; v: number } | null = null;
@@ -568,7 +573,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     boxes.replaceChildren(
       ...people.map((p, i) => {
         const sel = !speaker && !!picked && picked.n === i + 1;
-        const [x1, y1, x2, y2] = p.box;
+        const [x1, y1, x2, y2] = seen(p.box);
         const tag = sel ? t("reframe.following") : i === cur ? `${i + 1} · ${t("reframe.current")}` : String(i + 1);
         return h(
           "button",

@@ -288,6 +288,9 @@ await render({ ...lp, project: still }, { still: true, draft: false, output, ran
 - **Name**: `<asset file stem>-<HH-MM-SS-FF>.png` from the source time (the same pieces
   `frameShotName` in `src/core/markup.ts` builds). Same file and time → same name: when the file and
   an asset pointing at it already exist, reuse both instead of making a second copy.
+  *As built:* the PNG carries its source's `fileFingerprint` in a `ChrisCut-Source` text chunk and is
+  reused only when it matches; two videos with the same name (`C0001.MP4` from two cards) get
+  `<name>-2.png`, never each other's picture.
 - **Route**: `POST /api/freeze` `{ clipId, t }` → `{ assetId, clipId }`, errors through `t()`.
   It makes the still, probes it, then registers the asset and applies `freezeFrame` in **one**
   `updateProject` (one undo). The narration tool's `addAsset(file, edit)` in `src/server/server.ts`

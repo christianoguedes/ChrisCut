@@ -126,6 +126,16 @@ export const TransformSchema = z
     /** Clockwise rotation in degrees. */
     rotation: z.number().finite().default(0),
     opacity: z.number().min(0).max(1).default(1),
+    /** Mirror the source picture left↔right (applied before crop, key and placement). */
+    flipH: z
+      .boolean()
+      .optional()
+      .describe("Mirror the clip's source picture left↔right, before everything else (crop edges, key, position, rotation and auto reframe act on the mirrored picture). Absent = not mirrored"),
+    /** Mirror the source picture top↔bottom. */
+    flipV: z
+      .boolean()
+      .optional()
+      .describe("Mirror the clip's source picture top↔bottom, before everything else (like flipH). Absent = not mirrored"),
   })
   .describe("Position/size of the clip in the output frame.");
 

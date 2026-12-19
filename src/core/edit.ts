@@ -6,8 +6,9 @@
  * Times are snapped to whole frames so that edits made in the UI land on the
  * same frame in preview and render.
  */
-import { clipDuration, clipSpeed, MAX_SPEED, MIN_SPEED, speedApplies, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
-import { valueAt } from "./animation.js";
+import { clipDuration, clipSpeed, isAnimationAsset, MAX_SPEED, MIN_SPEED, speedApplies, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
+import { cropAt, transformAt, valueAt } from "./animation.js";
+import { placeClip } from "./layout.js";
 import type { SourceInfo } from "./timeline.js";
 import { t } from "../i18n/index.js";
 
@@ -286,6 +287,93 @@ export function insertGap(p: Project, at: number, d: number): Project {
   if (next.duration !== undefined) next.duration = round(next.duration + d);
   return next;
 }
+
+// ---------------------------------------------------------------- freeze frame
+
+/** Length of the still a freeze frame puts at the cut (s). */
+export const FREEZE_SECONDS = 3;
+
+/**
+ * Where a freeze at timeline time `tt` would cut the clip and which source time
+ * it shows; null when it cannot (not a video clip, an animation, a locked
+ * track, or `tt` outside the clip). `sourceTime` is exactly the `in` the right
+ * piece gets from splitClip (the frame the render shows at the cut); at the
+ * clip's first frame there is no split and the still goes in front of it.
+ */
+export function freezePoint(p: Project, sources: Sources, clipId: string, tt: number): { at: number; sourceTime: number; split: boolean } | null {
+  const c = p.clips.find((x) => x.id === clipId);
+  if (!c) return null;
+  const asset = p.assets.find((a) => a.id === c.asset);
+  if (!asset || isAnimationAsset(asset)) return null;
+  const kind = src(sources, asset.id)?.kind ?? asset.type;
+  if (kind !== "video" || asset.type !== "video") return null;
+  if (p.tracks.find((tr) => tr.id === c.track)?.locked) return null;
+  const at = snapFrame(tt, p.format.fps);
+  const len = lengthOf(c, sources, p.assets);
+  if (at < c.start - 1e-6 || at >= c.start + len - 1e-6) return null;
+  if (at <= c.start + 1e-6) return { at: c.start, sourceTime: c.in, split: false };
+  // The same sums as splitClip, so the still is the right piece's first frame.
+  const leftLen = round(at - c.start);
+  return { at, sourceTime: round(c.in + leftLen * speedOf(c, p.assets)), split: true };
+}
+
+/**
+ * Freeze frame: cuts the clip at `tt`, opens `seconds` of room there on every
+ * track (insertGap: clips and subtitles starting at or after the cut move
+ * later; one that spans the cut keeps playing through) and puts the still (an
+ * image asset already in the project, made from the frame at `sourceTime`) in
+ * it, with the video's look at that instant made static: position, zoom,
+ * rotation, opacity and crop at that instant; fit, flips, chroma key,
+ * backdrop, cutout and the zoom marker copied. Not copied: keyframes, sound,
+ * speed, reframe, transcript, transitions, variables and role.
+ */
+export function freezeFrame(
+  p: Project,
+  sources: Sources,
+  clipId: string,
+  tt: number,
+  stillAsset: string,
+  seconds = FREEZE_SECONDS,
+): { project: Project; stillId: string } | null {
+  const fp = freezePoint(p, sources, clipId, tt);
+  if (!fp || !p.assets.some((a) => a.id === stillAsset)) return null;
+  const clip = findClip(p, clipId);
+  const local = fp.at - clip.start;
+  let next = p;
+  if (fp.split) next = splitClip(next, sources, clipId, fp.at).project;
+  next = insertGap(next, fp.at, round(seconds));
+
+  const tr = transformAt(clip, local);
+  const transform: Clip["transform"] = { fit: tr.fit, scale: tr.scale, rotation: tr.rotation, opacity: tr.opacity };
+  if (tr.x !== undefined) transform.x = tr.x;
+  if (tr.y !== undefined) transform.y = tr.y;
+  if (tr.flipH) transform.flipH = true;
+  if (tr.flipV) transform.flipV = true;
+  const still: Clip = {
+    id: nextId("c", next.clips.map((c) => c.id)),
+    asset: stillAsset,
+    track: clip.track,
+    start: fp.at,
+    in: 0,
+    duration: round(seconds),
+    transform,
+    audio: { volume: 1, muted: false },
+  };
+  if (clip.crop || CROP_KEYS.some((k) => clip.keyframes?.[k]?.length)) {
+    const cr = cropAt(clip, local);
+    still.crop = { ...cr, feather: clip.crop?.feather ?? 0 };
+  }
+  if (clip.chromaKey) still.chromaKey = structuredClone(clip.chromaKey);
+  if (clip.backdrop) still.backdrop = structuredClone(clip.backdrop);
+  if (clip.cutout) still.cutout = {};
+  if (clip.autoZoom !== undefined) still.autoZoom = clip.autoZoom;
+  // Right after the left piece (or in front of the clip when there was no split).
+  const at = next.clips.findIndex((c) => c.id === clipId);
+  next.clips.splice(fp.split ? at + 1 : at, 0, still);
+  return { project: next, stillId: still.id };
+}
+
+const CROP_KEYS = ["cropLeft", "cropTop", "cropRight", "cropBottom"] as const;
 
 export function rippleDelete(p: Project, sources: Sources, id: string): Project {
   const c = findClip(p, id);
@@ -650,6 +738,72 @@ export function updateClip(p: Project, id: string, patch: Partial<Clip>): Projec
       (c as Record<string, unknown>)[k] = { ...((c as Record<string, unknown>)[k] as object), ...(v as object) };
     } else (c as Record<string, unknown>)[k] = v;
   }
+  return next;
+}
+
+/**
+ * Mirrors a clip on one axis (`transform.flipH`/`flipV`), keeping what is
+ * visible in place where that is well defined. The flip itself mirrors the
+ * source picture before anything else; on top of it this:
+ * - swaps the crop edges of that axis (static and keyed), so the same part of
+ *   the picture stays shown (mirrored);
+ * - on a reframed clip, mirrors the camera about the frame's centre (exact with
+ *   no `reframe.offset`; the editor recomputes it from the track when it can);
+ * - otherwise, with an asymmetric static crop on that axis and a static
+ *   position and rotation, moves the box so the visible part stays where it
+ *   was (needs the source's size from `sources`; skipped when anything of it
+ *   is keyed or unknown).
+ * Flipping twice gives back the same project.
+ */
+export function flipClip(p: Project, id: string, axis: "h" | "v", sources?: Sources): Project {
+  const next = clone(p);
+  const c = findClip(next, id);
+  const field = axis === "h" ? "flipH" : "flipV";
+  if (c.transform[field]) delete c.transform[field];
+  else c.transform[field] = true;
+
+  const [a, b] = axis === "h" ? (["left", "right"] as const) : (["top", "bottom"] as const);
+  const [ka, kb] = axis === "h" ? (["cropLeft", "cropRight"] as const) : (["cropTop", "cropBottom"] as const);
+  const before = { ...(c.crop ?? {}) };
+  if (c.crop) [c.crop[a], c.crop[b]] = [c.crop[b], c.crop[a]];
+  if (c.keyframes && (c.keyframes[ka] || c.keyframes[kb])) {
+    const A = c.keyframes[ka];
+    const B = c.keyframes[kb];
+    if (B) c.keyframes[ka] = B;
+    else delete c.keyframes[ka];
+    if (A) c.keyframes[kb] = A;
+    else delete c.keyframes[kb];
+  }
+
+  const frame = frameSize(next);
+  const pos = axis === "h" ? "x" : "y";
+  const size = axis === "h" ? frame.width : frame.height;
+  // A position at the frame's centre is the default: left out, so flipping twice gives back the same clip.
+  const place = (prop: "x" | "y", v: number) => {
+    const mid = (prop === "x" ? frame.width : frame.height) / 2;
+    if (Math.abs(v - mid) < 1e-6) delete c.transform[prop];
+    else c.transform[prop] = round(v);
+  };
+  if (c.reframe) {
+    // The camera follows the mirrored person: mirror it about the frame's centre.
+    place(pos, size - (c.transform[pos] ?? size / 2));
+    for (const k of c.keyframes?.[pos] ?? []) k.v = round(size - k.v);
+    return next;
+  }
+  const lo = before[a] ?? 0;
+  const hi = before[b] ?? 0;
+  const keyed = (prop: Animatable) => !!c.keyframes?.[prop]?.length;
+  if (Math.abs(lo - hi) < 1e-9 || keyed("x") || keyed("y") || keyed("rotation") || keyed(ka) || keyed(kb)) return next;
+  const info = sources ? src(sources, c.asset) : undefined;
+  if (!info?.width || !info.height) return next;
+  const box = placeClip({ width: info.width, height: info.height }, frame, c.transform);
+  // croppedPlacement moves the centre by (lo - hi) / 2 of the box: after the swap by (hi - lo) / 2,
+  // so the box moves by (lo - hi) of its size along its own rotated axis.
+  const d = (lo - hi) * (axis === "h" ? box.width : box.height);
+  const r = (box.rotation * Math.PI) / 180;
+  const [dx, dy] = axis === "h" ? [d * Math.cos(r), d * Math.sin(r)] : [-d * Math.sin(r), d * Math.cos(r)];
+  place("x", box.cx + dx);
+  place("y", box.cy + dy);
   return next;
 }
 

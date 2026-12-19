@@ -33,6 +33,7 @@ import { canHaveBackdrop } from "../../../src/core/layout.js";
 import { applyReframe, PERSON_COLOURS, reframeSettings, reframeWho, reviewTrack, type ReframeFraming, type ReframeSettings, type ReframeTarget, type ReframeTrack } from "../../../src/core/reframe.js";
 import { canReframeClip, openReframeDialog } from "./reframe-dialog.js";
 import { fetchReframeTrack, loadedTracks, loadReframeTrack } from "./reframe-tracks.js";
+import { flipped } from "./flip.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
@@ -628,7 +629,20 @@ export class Inspector {
     const varsSec = isAnim ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
     const reframeSec = this.reframeSection(c);
 
-    const resetMotion = quick("refresh", t("inspector.reset"), { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }, true);
+    const resetMotion = quick("refresh", t("inspector.reset"), { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1, flipH: undefined, flipV: undefined }, true);
+    // Flip: two toggles; the name and the shortcut are in their tooltips.
+    const flipBtn = (axis: "h" | "v") => {
+      const on = !!(axis === "h" ? tt.flipH : tt.flipV);
+      const b = iconButton(axis === "h" ? "flipH" : "flipV", axis === "h" ? t("inspector.flipH") : t("inspector.flipV"), () => this.apply(flipped(this.store, c.id, axis)), {
+        cls: `sm${on ? " on" : ""}`,
+        key: axis === "h" ? "Shift+H" : "Shift+V",
+        data: { act: axis === "h" ? "flip-h" : "flip-v" },
+      });
+      b.setAttribute("aria-pressed", String(on));
+      return b;
+    };
+    const flipRow = this.prow(t("inspector.flip"), flipBtn("h"), flipBtn("v"));
+    flipRow.classList.add("flip-row");
     const motionSec = isAudio
       ? null
       : this.fold(
@@ -640,6 +654,7 @@ export class Inspector {
           this.animated(c, "scale", local, this.prow(t("inspector.zoom"), this.scrub(val("scale"), (v) => setAt("scale")(v), { scale: 100, min: 1, max: 1000, suffix: "%" }))),
           this.animated(c, "rotation", local, this.prow(t("inspector.rotation"), this.scrub(val("rotation"), setAt("rotation"), { min: -3600, max: 3600, suffix: "°" }))),
           this.animated(c, "opacity", local, this.prow(t("inspector.opacity"), this.scrub(val("opacity"), setAt("opacity"), { scale: 100, min: 0, max: 100, suffix: "%" }))),
+          flipRow,
           this.easeRow(c, local),
           h("div", { class: "f prow" }, h("span", {}, t("inspector.fit")), h("div", { class: "vals" }, fitSel)),
         );
