@@ -34,6 +34,7 @@ import { applyReframe, PERSON_COLOURS, reframeSettings, reframeWho, reviewTrack,
 import { canReframeClip, openReframeDialog } from "./reframe-dialog.js";
 import { fetchReframeTrack, loadedTracks, loadReframeTrack } from "./reframe-tracks.js";
 import { flipped } from "./flip.js";
+import { canReverse, reversed } from "./reverse.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
@@ -527,6 +528,16 @@ export class Inspector {
       const more = iconButton(this.speedOpen ? "up" : "down", t("inspector.speedPresets"), () => ((this.speedOpen = !this.speedOpen), this.render(true)), { cls: "sm flat", data: { act: "speed-more" } });
       more.setAttribute("aria-expanded", String(this.speedOpen));
       const quiet = sp < 0.25 || sp > 4;
+      // Reverse (video files): a toggle beside the speed; the reversed preview copy's state as a small mark.
+      let reverseBtn: HTMLElement | null = null;
+      let reverseMark: HTMLElement | null = null;
+      if (canReverse(this.store, c.id)) {
+        reverseBtn = iconButton("reverse", t("inspector.reverse"), () => this.apply(reversed(this.store, c.id)), { cls: `sm${c.reverse ? " on" : ""}`, data: { act: "reverse" } });
+        reverseBtn.setAttribute("aria-pressed", String(!!c.reverse));
+        const rs = c.reverse ? this.store.snapshot.reversed?.[c.asset] : undefined;
+        if (rs?.state === "working") reverseMark = stateBadge("reverse-state", "working", t("inspector.reverseWorking", { pct: Math.round(rs.progress * 100) }), `${Math.round(rs.progress * 100)}%`);
+        else if (rs?.state === "error") reverseMark = stateBadge("reverse-state", "error", t("inspector.reverseFailed", { message: rs.error }));
+      }
       speedCell = h(
         "div",
         { class: "tcell speed-cell" },
@@ -536,6 +547,8 @@ export class Inspector {
           { class: "speed-val" },
           this.scrub(sp, (v) => setSp(Math.min(MAX_SPEED, Math.max(MIN_SPEED, v))), { step: 0.05, min: MIN_SPEED, max: MAX_SPEED, digits: 2, suffix: "×", tip: t("inspector.speedTip") }),
           quiet ? h("span", { class: "state-badge error", "data-speed-hint": "", "data-tip": t("inspector.speedQuiet"), "aria-label": t("inspector.speedQuiet") }, inlineIcon("mute", 13)) : null,
+          reverseBtn,
+          reverseMark,
           more,
         ),
       );

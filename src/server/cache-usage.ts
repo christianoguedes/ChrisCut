@@ -56,6 +56,8 @@ export const CACHE_KINDS: CacheKind[] = [
   // Files of `voice/` made by the ElevenLabs Voice Isolator for the project's clips (credits).
   { id: "voiceIsolator", costly: true, writers: ["voice"] },
   { id: "cutout", names: ["cutout"], writers: ["cutout"] },
+  // Reversed copies of the proxies, for the clips played in reverse (server/reversed.ts).
+  { id: "reversed", names: ["reversed"], writers: ["reverse"] },
   { id: "reframe", names: ["reframe"], writers: ["reframe"] },
   { id: "tts", names: ["tts"], costly: true, writers: ["narration"] },
   { id: "waveforms", names: ["waveforms"] },

@@ -19,7 +19,7 @@
  */
 import type { Clip, Keyframe } from "../schema/project.js";
 import { volumeAt } from "./animation.js";
-import type { ResolvedClip } from "./timeline.js";
+import { timelineTimeOf, type ResolvedClip } from "./timeline.js";
 
 /** A stretch of time [start, end] in seconds. */
 export type Span = [number, number];
@@ -87,7 +87,10 @@ export function speechOnTimeline(clips: ResolvedClip[], speech: (assetId: string
     for (const [a, b] of s) {
       const x = Math.max(a, from);
       const y = Math.min(b, to);
-      if (y > x) out.push([c.start + (x - from) / c.speed, c.start + (y - from) / c.speed]);
+      if (y <= x) continue;
+      // A reversed clip plays the span backwards: the same stretch of the timeline, from the other end.
+      const [p, q] = [timelineTimeOf(c, x), timelineTimeOf(c, y)];
+      out.push([Math.min(p, q), Math.max(p, q)]);
     }
   }
   return mergeSpans(out);

@@ -35,7 +35,7 @@ import { PERSON_COLOURS, reframeWho } from "../../../src/core/reframe.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import { duckGainAt, ducking, duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
-import { isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
+import { clipReversed, isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { draggedMedia } from "./drag-media.js";
@@ -760,7 +760,11 @@ export class TimelineView {
           const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
           // The wave covers the source seconds the clip plays (len × speed), squeezed or stretched to its width.
           const wave = waveformElement(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len * speedOf(c, p.assets), len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
-          if (wave) b.appendChild(wave);
+          if (wave) {
+            // Played in reverse: the sound runs from the end of its piece to its start.
+            if (clipReversed(c, asset?.type)) wave.style.transform = "scaleX(-1)";
+            b.appendChild(wave);
+          }
           b.append(...this.soundOverlay(c, len, waveH));
           if (c.audio.muted) b.classList.add("muted");
         }
@@ -783,6 +787,14 @@ export class TimelineView {
           badge.dataset.speed = String(sp);
           label.prepend(badge);
           b.title += `\n${t("timeline.speedNote", { speed: fmtSpeed(sp) })}`;
+        }
+        if (clipReversed(c, asset?.type)) {
+          // Played in reverse: a mark before the name.
+          const mark = inlineIcon("reverse", 11);
+          mark.classList.add("tl-reverse");
+          label.prepend(mark);
+          b.classList.add("tl-reversed");
+          b.title += `\n${t("timeline.reverseNote")}`;
         }
         if (hasLinkedCaptions(p, c.id)) {
           label.prepend(inlineIcon("link", 11));

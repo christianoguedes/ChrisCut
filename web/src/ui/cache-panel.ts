@@ -26,6 +26,7 @@ const LABEL: Record<string, MessageKey> = {
   voice: "cache.kindVoice",
   voiceIsolator: "cache.kindVoiceIsolator",
   cutout: "cache.kindCutout",
+  reversed: "cache.kindReversed",
   reframe: "cache.kindReframe",
   tts: "cache.kindTts",
   waveforms: "cache.kindWaveforms",

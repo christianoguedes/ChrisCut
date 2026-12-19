@@ -6,7 +6,7 @@
  * Times are snapped to whole frames so that edits made in the UI land on the
  * same frame in preview and render.
  */
-import { clipDuration, clipSpeed, isAnimationAsset, MAX_SPEED, MIN_SPEED, speedApplies, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
+import { clipDuration, clipReversed, clipSpeed, isAnimationAsset, MAX_SPEED, MIN_SPEED, reverseApplies, speedApplies, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
 import { cropAt, transformAt, valueAt } from "./animation.js";
 import { placeClip } from "./layout.js";
 import type { SourceInfo } from "./timeline.js";
@@ -74,6 +74,26 @@ export function lengthOf(c: Clip, sources: Sources, assets: Asset[]): number {
   const a = assets.find((a) => a.id === c.asset);
   const s = a ? src(sources, a.id) : undefined;
   return clipDuration(c, s && s.kind !== "image" ? s.duration : undefined, speedOf(c, assets));
+}
+
+/** True when the clip plays backwards (`reverse` on a video clip). */
+export function reversedOf(c: Clip, assets: Asset[]): boolean {
+  return clipReversed(c, assets.find((a) => a.id === c.asset)?.type);
+}
+
+/**
+ * Source time a clip shows at timeline time `tt` (`len`: its timeline length). Reversed, the
+ * clip runs from the top of its range (`in + len × speed`) down to `in`.
+ */
+export function clipSourceAt(c: Clip, assets: Asset[], len: number, tt: number): number {
+  const sp = speedOf(c, assets);
+  return reversedOf(c, assets) ? c.in + (c.start + len - tt) * sp : c.in + (tt - c.start) * sp;
+}
+
+/** Timeline time at which a clip shows source time `src` (inverse of clipSourceAt). */
+export function clipTimeOf(c: Clip, assets: Asset[], len: number, src: number): number {
+  const sp = speedOf(c, assets);
+  return reversedOf(c, assets) ? c.start + len - (src - c.in) / sp : c.start + (src - c.in) / sp;
 }
 
 /** Sets a clip's timeline length, keeping whichever field (out or duration) it uses (`out` in source time: len × speed). */
@@ -146,13 +166,18 @@ export function trimStart(p: Project, sources: Sources, id: string, tt: number):
   const c = findClip(next, id);
   const kind = src(sources, c.asset)?.kind;
   const sp = speedOf(c, next.assets);
-  const end = c.start + lengthOf(c, sources, next.assets);
+  const len0 = lengthOf(c, sources, next.assets);
+  const end = c.start + len0;
+  const rev = reversedOf(c, next.assets);
+  const fileLen = src(sources, c.asset)?.duration ?? 0;
   let start = snapFrame(tt, fps);
-  // Videos cannot start before the beginning of the file.
-  if (kind !== "image") start = Math.max(start, c.start - c.in / sp);
+  // Videos cannot start before the beginning of the file (reversed: past its end, the top of the range moves up).
+  if (kind !== "image" && !rev) start = Math.max(start, c.start - c.in / sp);
+  if (rev && fileLen > 0) start = Math.max(start, c.start - Math.max(0, fileLen - (c.in + len0 * sp)) / sp);
   start = Math.max(0, Math.min(start, end - MIN_FRAMES / fps));
   const delta = start - c.start;
-  if (kind !== "image") c.in = round(Math.max(0, c.in + delta * sp));
+  // Reversed, the head is the top of the range: `in` (the bottom, at the end) stays.
+  if (kind !== "image" && !rev) c.in = round(Math.max(0, c.in + delta * sp));
   c.start = round(start);
   // Keyframes stay on the same content (their times count from the clip start).
   shiftKeyframes(c, -delta);
@@ -170,6 +195,14 @@ export function trimEnd(p: Project, sources: Sources, id: string, tt: number): P
   end = Math.max(end, c.start + MIN_FRAMES / fps);
   // Videos cannot run past the end of the file.
   const sp = speedOf(c, next.assets);
+  if (reversedOf(c, next.assets)) {
+    // Reversed, the tail is the bottom of the range: the top stays, `in` moves (not below the file's start).
+    const top = c.in + lengthOf(c, sources, next.assets) * sp;
+    end = Math.min(end, c.start + top / sp);
+    c.in = round(Math.max(0, top - (end - c.start) * sp));
+    setLength(c, end - c.start, info?.kind, sp);
+    return next;
+  }
   if (info && info.kind !== "image" && info.duration > 0) end = Math.min(end, c.start + (info.duration - c.in) / sp);
   setLength(c, end - c.start, info?.kind, sp);
   return next;
@@ -189,10 +222,17 @@ export function splitClip(p: Project, sources: Sources, id: string, tt: number):
   const right: Clip = structuredClone(left);
   right.id = nextId(`${left.id}_`, next.clips.map((c) => c.id));
   const leftLen = round(at - left.start);
-  setLength(left, leftLen, kind, sp);
   right.start = round(at);
-  if (kind !== "image") right.in = round(left.in + leftLen * sp);
-  setLength(right, len - leftLen, kind, sp);
+  if (reversedOf(left, next.assets)) {
+    // Reversed: the left piece plays the top of the range, the right piece the bottom (from `in`).
+    left.in = round(left.in + (len - leftLen) * sp);
+    setLength(left, leftLen, kind, sp);
+    setLength(right, len - leftLen, kind, sp);
+  } else {
+    setLength(left, leftLen, kind, sp);
+    if (kind !== "image") right.in = round(left.in + leftLen * sp);
+    setLength(right, len - leftLen, kind, sp);
+  }
   shiftKeyframes(right, -leftLen);
   // The left piece keeps the transition at the start, the right piece the one at the end.
   delete left.transitionOut;
@@ -292,6 +332,8 @@ export function insertGap(p: Project, at: number, d: number): Project {
 
 /** Length of the still a freeze frame puts at the cut (s). */
 export const FREEZE_SECONDS = 3;
+/** A reversed clip shows the frame that began before the source time under the playhead: the still is taken this much earlier. */
+const REVERSE_STILL_EPS = 0.001;
 
 /**
  * Where a freeze at timeline time `tt` would cut the clip and which source time
@@ -311,9 +353,16 @@ export function freezePoint(p: Project, sources: Sources, clipId: string, tt: nu
   const at = snapFrame(tt, p.format.fps);
   const len = lengthOf(c, sources, p.assets);
   if (at < c.start - 1e-6 || at >= c.start + len - 1e-6) return null;
-  if (at <= c.start + 1e-6) return { at: c.start, sourceTime: c.in, split: false };
+  const leftLen = at <= c.start + 1e-6 ? 0 : round(at - c.start);
+  const split = leftLen > 0;
+  if (reversedOf(c, p.assets)) {
+    // Reversed: the frame shown at the cut is the one playing just before the source time there
+    // (the right piece's top, the same sum as splitClip); the still is made from a hair before it.
+    const top = round(c.in + (len - leftLen) * speedOf(c, p.assets));
+    return { at: split ? at : c.start, sourceTime: Math.max(0, round(top - REVERSE_STILL_EPS)), split };
+  }
+  if (!split) return { at: c.start, sourceTime: c.in, split: false };
   // The same sums as splitClip, so the still is the right piece's first frame.
-  const leftLen = round(at - c.start);
   return { at, sourceTime: round(c.in + leftLen * speedOf(c, p.assets)), split: true };
 }
 
@@ -893,6 +942,32 @@ export function setClipSpeed(p: Project, sources: Sources, id: string, speed: nu
 }
 
 /**
+ * Plays a video clip backwards (`on`) or forwards again: the same source range, so the clip
+ * keeps its place and length. Keyframes keep their timeline times (a zoom that grows still
+ * grows), except a reframed camera, which follows the picture: its x/y keys are mirrored in
+ * time (the editor then recomputes it from the analysis, as for a flip).
+ */
+export function setClipReverse(p: Project, sources: Sources, id: string, on: boolean): Project {
+  const c0 = findClip(p, id);
+  const asset = p.assets.find((a) => a.id === c0.asset);
+  if (!reverseApplies(asset?.type)) throw new Error(t("edit.reverseVideoOnly"));
+  if (!!c0.reverse === on) return p;
+  const next = clone(p);
+  const c = findClip(next, id);
+  if (on) c.reverse = true;
+  else delete c.reverse;
+  if (c.reframe && c.keyframes) {
+    const len = lengthOf(c, sources, next.assets);
+    for (const prop of ["x", "y"] as const) {
+      const list = c.keyframes[prop];
+      if (!list?.length) continue;
+      c.keyframes[prop] = list.map((k) => ({ ...k, t: round(Math.max(0, len - k.t)), ease: k.ease === "hold" ? "linear" : k.ease })).reverse();
+    }
+  }
+  return next;
+}
+
+/**
  * Sets one value of an animation clip's variables (`undefined` goes back to
  * the composition's default); an empty map is removed.
  */
@@ -1061,7 +1136,7 @@ export function syncLinked(before: Project, after: Project): Project {
     if (!bc || !ac || Math.abs(ac.start - bc.start) > eps) continue;
     // Only a drag when the clip plays the same stretch: a head cut changes its `in`
     // and moves its captions earlier, which is not a drag of the caption.
-    if (ac.in !== bc.in || ac.out !== bc.out || speedOf(ac, after.assets) !== speedOf(bc, before.assets)) continue;
+    if (ac.in !== bc.in || ac.out !== bc.out || speedOf(ac, after.assets) !== speedOf(bc, before.assets) || reversedOf(ac, after.assets) !== reversedOf(bc, before.assets)) continue;
     const start = round(Math.max(0, ac.start + d));
     // The clip cannot move (already at 0): nothing to follow, and no endless recursion.
     if (start === ac.start) continue;
@@ -1098,7 +1173,8 @@ export function syncLinked(before: Project, after: Project): Project {
       continue;
     }
     // Timeline time in the old clip → source time → timeline time in the clip that plays it now.
-    const srcOf = (tt: number) => (tt - bc.start) * speedOf(bc, before.assets) + bc.in;
+    const bcLen = knownLength(bc, before.assets);
+    const srcOf = (tt: number) => clipSourceAt(bc, before.assets, bcLen, tt);
     const candidates = [afterClips.get(bc.id), ...(madeByAsset.get(bc.asset) ?? [])].filter((c): c is Clip => !!c);
     const homeOf = (src: number) => candidates.find((c) => src >= c.in - eps && src < c.in + knownLength(c, after.assets) * speedOf(c, after.assets) - eps);
     // Words (or the whole caption) by the clip that now plays them; a caption across a cut is split.
@@ -1130,11 +1206,14 @@ export function syncLinked(before: Project, after: Project): Project {
     if (parts.length > 1 || words?.length !== parts[0].words?.length) changed = true;
     parts.forEach((part, k) => {
       const { home } = part;
-      const map = (tt: number) => round((srcOf(tt) - home.in) / speedOf(home, after.assets) + home.start);
+      const homeLen = knownLength(home, after.assets);
+      const map = (tt: number) => round(clipTimeOf(home, after.assets, homeLen, srcOf(tt)));
+      // A caption moved between a clip played forwards and one played backwards runs the other way.
+      const flipped = reversedOf(home, after.assets) !== reversedOf(bc, before.assets);
       const lo = home.start;
-      const hi = home.start + knownLength(home, after.assets);
-      const start = Math.max(lo, map(part.from));
-      const end = Math.min(hi, map(part.to));
+      const hi = home.start + homeLen;
+      const start = Math.max(lo, Math.min(map(part.from), map(part.to)));
+      const end = Math.min(hi, Math.max(map(part.from), map(part.to)));
       // Nothing moves (most captions of a long video): keep the caption as it is, without copying it.
       if (
         k === 0 &&
@@ -1150,7 +1229,8 @@ export function syncLinked(before: Project, after: Project): Project {
       }
       const moved: SubtitleItem = { ...structuredClone(it0), start, end, clip: home.id };
       if (part.words) {
-        moved.words = part.words.map((w) => ({ ...w, start: map(w.start), end: map(w.end) }));
+        moved.words = part.words.map((w) => ({ ...w, start: Math.min(map(w.start), map(w.end)), end: Math.max(map(w.start), map(w.end)) }));
+        if (flipped) moved.words.sort((a, b) => a.start - b.start);
         if (part.words.length !== words!.length) moved.text = part.words.map((w) => w.text).join(" ");
       }
       if (k > 0) moved.id = nextId("s", [...(next ?? after).subtitles.items.map((x) => x.id ?? ""), ...items.map((x) => x.id ?? "")]);

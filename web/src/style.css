@@ -1552,6 +1552,7 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 /* Speed badge on a clip (slow motion in blue, faster in amber). */
 .tl-speed { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 14px; background: #f2c14e33; color: #f6d27a; vertical-align: 1px; }
 .tl-speed.slow { background: #5aa8ff33; color: #9ccaff; }
+.tl-reverse { margin-right: 4px; color: #f6d27a; vertical-align: -1px; }
 .tl-rf-who { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; vertical-align: 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
 .tl-rf-unsure { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-right: 5px; border-radius: 50%; background: #e0b060; color: #1b1b1b; font-size: 10px; font-weight: 800; line-height: 14px; vertical-align: -2px; cursor: pointer; pointer-events: auto; }
 .tl-rf-unsure.checking .ii { animation: spin 1s linear infinite; }

@@ -3,7 +3,7 @@
  * (absolute timing, stacking order, source sizes). Shared by render and preview.
  * No Node imports.
  */
-import { clipDuration, clipSpeed, frameSize, speedApplies, type Asset, type Clip, type Project } from "../schema/project.js";
+import { clipDuration, clipReversed, clipSpeed, frameSize, speedApplies, type Asset, type Clip, type Project } from "../schema/project.js";
 import { hasKeyframes, valueAt } from "./animation.js";
 import type { CompositionSound } from "./composition-audio.js";
 import { t } from "../i18n/index.js";
@@ -25,6 +25,48 @@ export interface SourceInfo {
   colorSpace?: string;
   /** HyperFrames animation: the sounds inside the composition, played by the editor's mixer (composition time). */
   sounds?: CompositionSound[];
+  /** Average frames per second of a video (a reversed clip is played on a grid of `steadyFps(fps)`). */
+  fps?: number;
+}
+
+/**
+ * The steady frame rate of a video: its average, snapped to the usual rates (the preview
+ * proxies are made at it, and a reversed clip is reversed on its grid in the render too).
+ */
+export function steadyFps(fps: number | undefined): number {
+  const common = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
+  const v = fps || 30;
+  const near = common.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+  return Math.abs(near - v) / near < 0.03 ? near : Math.min(120, Math.max(1, Math.round(v)));
+}
+
+/** A steady rate as ffmpeg's exact fraction ("30", "30000/1001"). */
+export function fpsFraction(fps: number): string {
+  return Number.isInteger(fps) ? String(fps) : `${Math.round(fps * 1001)}/1001`;
+}
+
+/** The exact value of `fpsFraction(fps)`. */
+export function fpsValue(fps: number): number {
+  return Number.isInteger(fps) ? fps : Math.round(fps * 1001) / 1001;
+}
+
+/** Decoded picture one ffmpeg run may hold while it reverses (src/core/reverse.ts) (bytes, counted generously: 3 bytes a pixel covers 10-bit 4:2:0). */
+export const REVERSE_CHUNK_BYTES = 384 * 1024 * 1024;
+
+/** Frames reversed by one run for a picture of this size. */
+export function chunkFrames(width: number, height: number): number {
+  return Math.max(4, Math.min(240, Math.floor(REVERSE_CHUNK_BYTES / Math.max(1, width * height * 3))));
+}
+
+/**
+ * The grid frames a clip played in reverse shows while its source time runs from `top` down
+ * to `bottom` (lo ≤ hi): the one under `top` first, the one just above `bottom` last.
+ */
+export function gridFrames(top: number, bottom: number, rate: number): { lo: number; hi: number } {
+  const d = 1 / fpsValue(rate);
+  const hi = Math.max(0, Math.ceil(top / d - 1e-6) - 1);
+  const lo = Math.min(hi, Math.max(0, Math.ceil(bottom / d - 1e-6) - 1));
+  return { lo, hi };
 }
 
 /** A linear 0→1 (in) or 1→0 (out) ramp, in timeline seconds. */
@@ -58,13 +100,19 @@ export interface ResolvedClip {
   start: number;
   end: number;
   duration: number;
-  /** Source time shown at `start` (= clip.in, minus the handle before a dissolve). */
+  /**
+   * The lower end of the source range played (= clip.in, minus the handle of a dissolve on
+   * the side that plays it). Forwards it shows at `start`; reversed, at `end`.
+   */
   srcIn: number;
   /**
    * Playback speed: source seconds per timeline second (1 = normal; 1 for
-   * images and animations). The clip shows `srcIn + (t - start) * speed`.
+   * images and animations). The clip shows `srcIn + (t - start) * speed`
+   * (reversed: `srcIn + (end - t) * speed`; always through `sourceTimeAt`).
    */
   speed: number;
+  /** Plays backwards (`clip.reverse` on a video clip): from the top of its source range down to `srcIn`. */
+  reverse: boolean;
   /** Opacity ramps from transitions (multiply the clip's opacity). */
   fadeIn?: Ramp;
   fadeOut?: Ramp;
@@ -148,6 +196,7 @@ export function resolveTimeline(project: Project, sources: Map<string, SourceInf
       duration,
       srcIn: clip.in,
       speed,
+      reverse: clipReversed(clip, asset.type),
       visible:
         !track.hidden && source.kind !== "audio" && (opacityKf?.length ? opacityKf.some((k) => k.v > 0) : clip.transform.opacity > 0),
       audible:
@@ -202,9 +251,12 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
       usedOut.add(a);
       usedIn.add(b);
       const want = Math.min(tr.duration, a.duration, b.duration);
-      // Footage around the cut, in timeline seconds (source seconds / speed).
-      const handleB = b.source.kind === "image" ? Infinity : b.srcIn / b.speed;
-      const handleA = a.source.kind === "image" ? Infinity : Math.max(0, a.source.duration - (a.srcIn + a.duration * a.speed)) / a.speed;
+      // Footage around the cut, in timeline seconds (source seconds / speed). A reversed clip takes
+      // its handles from the other side of its range: before its start is the footage after its top.
+      const above = (c: ResolvedClip) => Math.max(0, c.source.duration - (c.srcIn + c.duration * c.speed)) / c.speed;
+      const below = (c: ResolvedClip) => c.srcIn / c.speed;
+      const handleB = b.source.kind === "image" ? Infinity : b.reverse ? above(b) : below(b);
+      const handleA = a.source.kind === "image" ? Infinity : a.reverse ? below(a) : above(a);
       let before = Math.min(want / 2, handleB);
       const after = Math.min(want - before, handleA);
       before = Math.min(want - after, handleB);
@@ -218,10 +270,11 @@ function applyTransitions(clips: ResolvedClip[], fps: number, warnings: string[]
       }
       const cut = b.start;
       b.start -= before;
-      b.srcIn -= before * b.speed;
+      if (!b.reverse) b.srcIn -= before * b.speed;
       b.duration += before;
       a.end += after;
       a.duration += after;
+      if (a.reverse) a.srcIn -= after * a.speed;
       const ramp = { start: cut - before, duration: total };
       b.fadeIn = ramp;
       b.audioIn = ramp;
@@ -274,8 +327,9 @@ export function continuousJoin(a: ResolvedClip, b: ResolvedClip): boolean {
     a.clip.track === b.clip.track &&
     a.clip.asset === b.clip.asset &&
     Math.abs(a.speed - b.speed) < 1e-9 &&
+    a.reverse === b.reverse &&
     Math.abs(a.end - b.start) < 1e-4 &&
-    Math.abs(a.srcIn + a.duration * a.speed - b.srcIn) < 1e-3
+    (a.reverse ? Math.abs(b.srcIn + b.duration * b.speed - a.srcIn) < 1e-3 : Math.abs(a.srcIn + a.duration * a.speed - b.srcIn) < 1e-3)
   );
 }
 
@@ -352,9 +406,13 @@ export function activeClipsAt(tl: ResolvedTimeline, tt: number): ResolvedClip[] 
   return tl.clips.filter((c) => tt >= c.start && tt < c.end);
 }
 
-/** Source time (s) to show for a clip at timeline time t. */
-export function sourceTimeAt(c: ResolvedClip, tt: number): number {
-  return c.srcIn + (tt - c.start) * c.speed;
+/**
+ * Source time (s) to show for a clip at timeline time t. Reversed, the time
+ * runs down from the top of the range: the frame shown is the one playing
+ * just before it (the last that started before that time, not at it).
+ */
+export function sourceTimeAt(c: Pick<ResolvedClip, "start" | "srcIn" | "speed" | "duration"> & { reverse?: boolean }, tt: number): number {
+  return c.reverse ? c.srcIn + (c.start + c.duration - tt) * c.speed : c.srcIn + (tt - c.start) * c.speed;
 }
 
 /** Source seconds the clip plays (its timeline span × speed). */
@@ -363,6 +421,6 @@ export function sourceSpan(c: Pick<ResolvedClip, "duration" | "speed">): number 
 }
 
 /** Timeline time at which a clip shows source time `src` (inverse of sourceTimeAt). */
-export function timelineTimeOf(c: Pick<ResolvedClip, "start" | "srcIn" | "speed">, src: number): number {
-  return c.start + (src - c.srcIn) / c.speed;
+export function timelineTimeOf(c: Pick<ResolvedClip, "start" | "srcIn" | "speed" | "duration"> & { reverse?: boolean }, src: number): number {
+  return c.reverse ? c.start + c.duration - (src - c.srcIn) / c.speed : c.start + (src - c.srcIn) / c.speed;
 }

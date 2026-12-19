@@ -12,7 +12,7 @@
  */
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
 import { envelopeDuration, maxDb, silencesBetween, type AudioEnvelope } from "./audio-envelope.js";
-import { lengthOf, type Sources } from "./edit.js";
+import { lengthOf, reversedOf, type Sources } from "./edit.js";
 
 export type SeamQuality = "clean" | "soft" | "hard" | "unknown";
 
@@ -467,7 +467,8 @@ export function auditSeams(prev: Project, next: Project, sources: Sources, envel
     const muted = new Set(p.tracks.filter((tr) => tr.muted).map((tr) => tr.id));
     const out: Edge[] = [];
     for (const c of p.clips) {
-      if (c.audio.muted || muted.has(c.track) || !envelopeUseful(envelopes.get(c.asset))) continue;
+      // A reversed clip is not speech cut by words: its seams are not audited.
+      if (c.audio.muted || muted.has(c.track) || reversedOf(c, p.assets) || !envelopeUseful(envelopes.get(c.asset))) continue;
       const len = lengthOf(c, sources, p.assets);
       if (len <= 0) continue;
       const sp = clipSpeed(c);

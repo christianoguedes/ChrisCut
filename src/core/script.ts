@@ -19,7 +19,7 @@
  * Times: `src*` are seconds in the source file, `start`/`end` timeline seconds.
  */
 import { clipSpeed, type Clip, type Project, type SubtitleItem } from "../schema/project.js";
-import { idMaker, lengthOf, nextId, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
+import { idMaker, lengthOf, nextId, reversedOf, snapFrame, splitClip, syncLinked, type Sources } from "./edit.js";
 import { CAPTION_HOLD, DEFAULT_PAD, type CutSuggestion, type Transcript, type TranscriptAnalysis } from "./transcript.js";
 import { captionItemLimits, groupWords, type CaptionWord } from "./captions.js";
 import { clipGrid, placeEdge, refineRange, type EdgeResult, type WordSpan } from "./cut-refine.js";
@@ -118,13 +118,13 @@ const toTimeline = (c: Clip, src: number) => c.start + (src - c.in) / clipSpeed(
 /** Source seconds a clip plays: its timeline length × its speed. */
 const srcLength = (c: Clip, sources: Sources, p: Project) => lengthOf(c, sources, p.assets) * clipSpeed(c);
 
-/** Clips whose speech goes in the script: from a transcribed file, audible. */
+/** Clips whose speech goes in the script: from a transcribed file, audible, played forwards (reversed speech is not text). */
 function scriptClips(p: Project, sources: Sources, scripts: ScriptSources): Clip[] {
   const tracks = new Map(p.tracks.map((tr, i) => [tr.id, { tr, i }]));
   return p.clips
     .filter((c) => {
       const tr = tracks.get(c.track);
-      return scripts.has(c.asset) && tr && !tr.tr.muted && !c.audio.muted && lengthOf(c, sources, p.assets) > EPS;
+      return scripts.has(c.asset) && tr && !tr.tr.muted && !c.audio.muted && !reversedOf(c, p.assets) && lengthOf(c, sources, p.assets) > EPS;
     })
     .sort((a, b) => a.start - b.start || tracks.get(b.track)!.i - tracks.get(a.track)!.i);
 }
@@ -751,7 +751,7 @@ function placeOf(p: Project, sources: Sources, doc: ScriptDoc, targetKey: string
 /** Timeline time of a place in the project as it is now (the clip may have been split or moved). */
 function timeOfPlace(p: Project, sources: Sources, at: Place): number | null {
   for (const c of p.clips) {
-    if (c.asset !== at.asset || c.track !== at.track) continue;
+    if (c.asset !== at.asset || c.track !== at.track || reversedOf(c, p.assets)) continue;
     const len = srcLength(c, sources, p);
     const lo = c.in;
     const hi = c.in + len;

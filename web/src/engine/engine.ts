@@ -406,7 +406,7 @@ export class PreviewEngine {
     const voice = this.snapshot?.voice;
     const duck = this.duckFor(tl);
     const gate = this.held ? this.gate.open() : undefined;
-    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout, gate);
+    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout, gate, this.snapshot?.reversed);
     // The video just got ready: keep the live frame until the video shows this instant.
     const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
     if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));

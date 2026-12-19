@@ -76,6 +76,7 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 **Editing**
 - Multi-track video, images, audio and subtitles; position, scale, rotation, opacity, flip (mirror), fit modes; 9:16, 4:5, 1:1, 16:9 or any size, with a **blurred background** to fill the frame.
 - Keyframes with easing, Premiere-style cross dissolves, fades, audio keyframes and waveforms.
+- **Speed and reverse**: slow motion and fast forward (0.1× to 10×, the sound keeps its pitch), and clips played backwards at any speed, frame-exact in the preview and the export.
 - **Freeze frame** (Shift + F): a still of the frame under the cursor, made from the original file at full quality, held for 3 s at a cut.
 - Crop of each clip's edges with a soft feather, Premiere style, animated with keyframes, or right on the preview with handles, Canva style; and of the elements inside HyperFrames and Remotion animations, written in their code.
 - Chroma key (green, blue, magenta or any color, with eyedropper, tolerance and softness), and **remove the background without a green screen**: a small AI model on your computer cuts the person out, offline.

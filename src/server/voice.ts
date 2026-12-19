@@ -76,7 +76,8 @@ export class Voices {
     for (const c of clips) {
       const voice = c.clip.audio.voice;
       const info = media.get(c.asset.id);
-      if (!voice || !info || !info.hasAudio || info.hyperframes || (info.kind !== "video" && info.kind !== "audio")) continue;
+      // A clip played in reverse plays its own sound backwards (the cleaned copy only plays forwards).
+      if (!voice || c.reverse || !info || !info.hasAudio || info.hyperframes || (info.kind !== "video" && info.kind !== "audio")) continue;
       const tag = voiceTagFor(info, voice);
       const range = voiceRange(c.srcIn, c.duration * c.speed, info.duration);
       out.push({ clipId: c.clip.id, info, voice, tag, range, key: `${tag}_${range.start}_${range.end}` });

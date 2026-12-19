@@ -14,7 +14,7 @@ import path from "node:path";
 import { z } from "zod";
 import { BEAT_MIN_CONFIDENCE, BEAT_SAMPLE_RATE, beatsOnTimeline, OnsetAnalyzer, trackBeats, type BeatClip, type BeatResult } from "../core/beats.js";
 import { hashString } from "../core/content-key.js";
-import { lengthOf, speedOf } from "../core/edit.js";
+import { lengthOf, reversedOf, speedOf } from "../core/edit.js";
 import { ffmpegPath } from "../core/ffmpeg.js";
 import type { MediaInfo } from "../core/probe.js";
 import { CACHE_DIR } from "../core/proxy.js";
@@ -100,7 +100,7 @@ function clipsOf(p: Project, sources: Map<string, MediaInfo>, assetId: string): 
     } catch {
       continue;
     }
-    out.push({ id: c.id, start: c.start, from: c.in, to: c.in + length * speed, speed });
+    out.push({ id: c.id, start: c.start, from: c.in, to: c.in + length * speed, speed, ...(reversedOf(c, p.assets) ? { reverse: true } : {}) });
   }
   return out;
 }

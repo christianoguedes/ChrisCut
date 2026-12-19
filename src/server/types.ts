@@ -73,6 +73,8 @@ export interface ProjectSnapshot {
   speechPending?: string[];
   /** "Remove background": state of each clip with `cutout` (clip id → state). */
   cutout?: Record<string, CutoutStatus>;
+  /** Clips played in reverse: the reversed preview copy of each video they use (asset id → state). */
+  reversed?: Record<string, ReversedStatus>;
   /** Auto reframe: state of each clip being analysed, analysed (with `reframe`) or whose analysis failed (clip id → state). */
   reframe?: Record<string, ReframeStatus>;
   /** Visual log: state of each file with a log, being logged or whose log failed (asset id → state; files with nothing to say are left out). */
@@ -127,6 +129,12 @@ export interface VisualLogStatus {
   error?: string;
 }
 
+/**
+ * The reversed preview copy of a video (src/server/reversed.ts): `ready` plays `url`, whose
+ * time `duration − p` shows source time p; until then a reversed clip shows the proxy still.
+ */
+export type ReversedStatus = { state: "ready"; url: string; duration: number } | { state: "working"; progress: number } | { state: "error"; error: string };
+
 export type CutoutStatus = { state: "ready"; url: string; start: number } | { state: "working"; progress: number } | { state: "error"; error: string };
 
 /**
@@ -141,7 +149,7 @@ export type VoiceStatus =
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe" | "visual-log" | "footage" | "narration" | "envelope";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe" | "visual-log" | "footage" | "narration" | "envelope" | "reverse";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;
@@ -402,7 +410,7 @@ export interface BackgroundState {
 
 /** One kind of thing kept in the project's `.chris-cache` (server/cache-usage.ts). */
 export interface CacheKindUsage {
-  /** "proxies", "animations", "transcripts", "speech", "voice", "voiceIsolator", "cutout", "reframe", "tts", "waveforms", "envelope", "captions", "temp", "other". */
+  /** "proxies", "animations", "transcripts", "speech", "voice", "voiceIsolator", "cutout", "reversed", "reframe", "tts", "waveforms", "envelope", "captions", "temp", "other". */
   id: string;
   bytes: number;
   files: number;

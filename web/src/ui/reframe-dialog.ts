@@ -181,7 +181,8 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
 
   // The first frame: the target's, else the playhead's (inside the clip), else the middle.
   const playhead = env.time();
-  const fromPlayhead = clip.in + (playhead - clip.start) * speed;
+  // A reversed clip shows the top of its range at its start.
+  const fromPlayhead = clip.reverse && asset?.type === "video" ? range.end - (playhead - clip.start) * speed : clip.in + (playhead - clip.start) * speed;
   let time =
     initial.target && initial.target.t >= range.start - 1e-3 && initial.target.t <= range.end + 1e-3
       ? initial.target.t
@@ -393,7 +394,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
 
   function drawTime(): void {
     // The clip's own time (what the timeline shows): seconds from its start.
-    tc.textContent = timecode(Math.max(0, (time - clip!.in) / speed + clip!.start), fps);
+    tc.textContent = timecode(Math.max(0, clip!.reverse && asset?.type === "video" ? (range.end - time) / speed + clip!.start : (time - clip!.in) / speed + clip!.start), fps);
   }
 
   function loadImage(): void {

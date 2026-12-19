@@ -121,6 +121,13 @@ export const CAPABILITIES: Capability[] = [
     ways: instant,
   },
   {
+    id: "reverse",
+    title: "Reverse",
+    what: "Play a video clip backwards, picture and sound, at its speed.",
+    how: { fields: ["clips[].reverse"], manual: ["clips"] },
+    ways: [{ needs: [], cost: "local; the preview prepares a reversed copy in the background" }],
+  },
+  {
     id: "freeze",
     title: "Freeze frame",
     what: "Hold a video frame as a still (3 s by default): the clip is cut there, the still (an image clip from the original file) goes in the cut and everything after moves later, on every track.",

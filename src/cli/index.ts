@@ -199,7 +199,7 @@ async function main(argv: string[]): Promise<void> {
 
     case "plan": {
       const lp = await loadProject(need(0, "the project file (.chris)"));
-      const { plan, workDir } = await prepareRender(lp, { draft: o.draft });
+      const { plan, workDir } = await prepareRender(lp, { draft: o.draft, reverseCopies: false });
       console.log(`# run from: ${workDir}\n# (the render writes graph.txt and subs.ass there)\n`);
       console.log(commandLine(plan));
       console.log("\n# graph.txt\n" + plan.filterGraph);

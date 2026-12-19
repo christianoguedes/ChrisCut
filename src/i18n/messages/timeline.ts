@@ -41,6 +41,7 @@ export default {
   "timeline.liveRendering": { en: "\nlive; rendering the video for export", pt: "\nao vivo; renderizando o vídeo para a exportação", es: "\nen vivo; renderizando el video para la exportación", zh: "\n实时预览；正在为导出渲染视频" },
   "timeline.liveIdle": { en: "\nlive; the video is rendered when the editor is idle", pt: "\nao vivo; o vídeo é renderizado quando o editor fica parado", es: "\nen vivo; el video se renderiza cuando el editor está inactivo", zh: "\n实时预览；编辑器空闲时会渲染视频" },
   "timeline.hfNote": { en: "\nHyperFrames animation", pt: "\nanimação HyperFrames", es: "\nanimación HyperFrames", zh: "\nHyperFrames 动画" },
+  "timeline.reverseNote": { en: "Plays in reverse", pt: "Toca ao contrário", es: "Se reproduce al revés", zh: "倒放" },
   "timeline.speedNote": { en: "Speed {speed}", pt: "Velocidade {speed}", es: "Velocidad {speed}", zh: "速度 {speed}" },
   "timeline.linkedNote": { en: "\nCaption linked to this video (right click › Unlink caption)", pt: "\nLegenda ligada a este vídeo (botão direito › Desvincular legenda)", es: "\nSubtítulo vinculado a este video (clic derecho › Desvincular subtítulo)", zh: "\n字幕已关联到此视频（右键 › 取消关联字幕）" },
   "timeline.unmuteClip": { en: "Turn the clip's sound on", pt: "Ativar o som do clipe", es: "Activar el sonido del clip", zh: "打开片段声音" },

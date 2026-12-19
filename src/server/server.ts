@@ -129,6 +129,7 @@ import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
+import { Reversals, registerReversedRoutes } from "./reversed.js";
 import { Reframes, registerReframeRoutes } from "./reframe.js";
 import { reframeChatExtension, speakerCheckFor } from "./reframe-chat.js";
 import type { ReframeDetector } from "../core/reframe-analyze.js";
@@ -433,6 +434,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "cutout", snapshot: snapshot() }),
   });
   registerCutoutRoutes(app, cutouts, () => lp.dir);
+  // Clips played in reverse: the reversed preview copy of each video they use (reversed.ts).
+  const reversals = new Reversals({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    changed: () => broadcast({ type: "project", reason: "reversed", snapshot: snapshot() }),
+  });
+  registerReversedRoutes(app, () => lp.dir);
   // Auto reframe: the analysis of a clip, then its keyframes (reframe.ts). The model is created with the settings below.
   const reframes = new Reframes({
     dir: () => lp.dir,
@@ -519,6 +529,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     queueProxies();
     await voices.sync().catch(() => {});
     await cutouts.sync().catch(() => {});
+    await reversals.sync().catch(() => {});
     await reframes.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
     // Not awaited: it reads the files (fingerprints) and says when a state changes.
@@ -763,6 +774,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const errs = Object.fromEntries([...mediaErrors].filter(([id]) => missing.includes(id)));
     const voice = voices.snapshot();
     const cutout = cutouts.snapshot();
+    const reversed = reversals.snapshot();
     const reframe = reframes.snapshot();
     const visualLog = visualLogs.snapshot();
     const footageFiles = footage?.snapshot() ?? {};
@@ -777,6 +789,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       error,
       ...(Object.keys(voice).length ? { voice } : {}),
       ...(Object.keys(cutout).length ? { cutout } : {}),
+      ...(Object.keys(reversed).length ? { reversed } : {}),
       ...(Object.keys(reframe).length ? { reframe } : {}),
       ...(Object.keys(visualLog).length ? { visualLog } : {}),
       ...(Object.keys(footageFiles).length ? { footage: footageFiles } : {}),
@@ -1425,6 +1438,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (kinds.includes("autoEdit")) await autoEdit.reload();
       if (kinds.includes("animationVersions")) animVersions.forget();
       if (kinds.includes("envelope")) envelopes.forget();
+      if (kinds.includes("reversed")) reversals.forget();
     },
   });
   app.get("/api/jobs/:id", (req, res) => {

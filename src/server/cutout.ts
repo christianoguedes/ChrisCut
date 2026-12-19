@@ -82,7 +82,8 @@ export class Cutouts {
     const out: Need[] = [];
     for (const c of clips) {
       const info = media.get(c.asset.id);
-      if (!c.clip.cutout || !canCutout(info)) continue;
+      // A clip played in reverse keeps its background (the copy only plays forwards).
+      if (!c.clip.cutout || !canCutout(info) || c.reverse) continue;
       if (info.kind === "image") {
         const tag = cutoutImageTagFor(info);
         out.push({ clipId: c.clip.id, info, tag, range: { start: 0, end: 0 }, image: true, key: `${tag}_image` });

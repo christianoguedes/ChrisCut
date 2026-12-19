@@ -19,7 +19,7 @@
  * src/core/layout.ts): the render and the preview show exactly this. No Node
  * imports: the web interface imports it.
  */
-import { clipDuration, clipSpeed, frameSize, type Clip, type Keyframe, type Project, type Reframe } from "../schema/project.js";
+import { clipDuration, clipReversed, clipSpeed, frameSize, type Clip, type Keyframe, type Project, type Reframe } from "../schema/project.js";
 import { cropOf, placeClip, type Size } from "./layout.js";
 import { gaussianSmooth, hungarian, iou, median, rdp, type Box } from "./reframe-math.js";
 
@@ -708,6 +708,24 @@ export interface ReframeClipInfo {
   /** The clip's flips (`transform.flipH`/`flipV`): the track stays in the file's coordinates and is mirrored here. */
   flipH?: boolean;
   flipV?: boolean;
+  /** The clip plays backwards (`clip.reverse`): the track's times are mirrored inside the clip's range here. */
+  reverse?: boolean;
+}
+
+/**
+ * A track as a reversed clip sees it: every time `t` becomes `top + bottom - t` (the clip's
+ * source range mirrored on itself), the frames in that new order, the cuts on the same frame
+ * boundaries. The camera code then works as for a clip played forwards from `bottom`.
+ */
+function mirrorTrackTime(track: ReframeTrack, bottom: number, top: number): ReframeTrack {
+  const m = bottom + top;
+  return {
+    ...track,
+    range: { start: m - track.range.end, end: m - track.range.start },
+    frames: [...track.frames].reverse().map((f) => ({ ...f, t: m - f.t })),
+    // A cut is the first frame of a new shot: mirrored, the frame boundary lies just after `m - cut`.
+    cuts: track.cuts.map((c) => m - c + 1e-6).sort((a, b) => a - b),
+  };
 }
 
 export interface ReframeResult {
@@ -727,6 +745,11 @@ const r4 = (v: number) => Math.round(v * 10000) / 10000;
  * so the camera jumps exactly there.
  */
 export function reframeClip(track: ReframeTrack, clip: ReframeClipInfo, frame: Size, settings: Partial<ReframeSettings> = {}): ReframeResult {
+  if (clip.reverse) {
+    const top = clip.srcIn + clip.duration * (clip.speed > 0 ? clip.speed : 1);
+    const target = settings.target ? { ...settings.target, t: clip.srcIn + top - settings.target.t } : undefined;
+    return reframeClip(mirrorTrackTime(track, clip.srcIn, top), { ...clip, reverse: false }, frame, { ...settings, ...(target ? { target } : {}) });
+  }
   const framing = settings.framing ?? DEFAULT_FRAMING;
   const g = reframeGeometry(clip.source, frame, framing, clip.crop);
   const midU = (g.u[0] + g.u[1]) / 2;
@@ -1013,7 +1036,7 @@ function applyOne(project: Project, clipId: string, track: ReframeTrack, setting
     const prev = previousPiece(project, { ...clip, reframe: s }, track.range.end);
     if (prev) enterFrom = lastPosition(prev);
   }
-  const r = reframeClip(track, { srcIn: clip.in, duration, speed, source: track.source, crop: clip.crop, flipH: clip.transform.flipH, flipV: clip.transform.flipV, ...(enterFrom ? { enterFrom } : {}) }, frameSize(project), s);
+  const r = reframeClip(track, { srcIn: clip.in, duration, speed, source: track.source, crop: clip.crop, flipH: clip.transform.flipH, flipV: clip.transform.flipV, reverse: clipReversed(clip, project.assets.find((a) => a.id === clip.asset)?.type), ...(enterFrom ? { enterFrom } : {}) }, frameSize(project), s);
   const kf = { ...clip.keyframes };
   delete kf.x;
   delete kf.y;

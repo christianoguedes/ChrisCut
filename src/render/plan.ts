@@ -19,7 +19,7 @@ import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, valueRange, volumeExpr } from "../core/animation.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, flipOf, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
-import { hasAnimatedOpacity, opacityAt, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
+import { chunkFrames, fpsFraction, fpsValue, gridFrames, hasAnimatedOpacity, opacityAt, sourceTimeAt, steadyFps, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
 import { resolveKeyColor, type Project } from "../schema/project.js";
 import { buildAss } from "./ass.js";
@@ -61,6 +61,8 @@ export interface PlanOptions {
    * clip's input: the original, or the proxy in drafts). Used as its alpha.
    */
   cutoutInput?: (clipId: string) => { file: string; start: number; width: number; height: number } | undefined;
+  /** A clip played in reverse: its copy made beforehand (src/core/reverse.ts), file frame j = grid frame `hi − j`. */
+  reversedInput?: (clipId: string) => ReversedCopy | undefined;
   /** "Remove background" on a photo: its cut-out PNG (same size, the mask as alpha), drawn instead of the photo (not under the backdrop). */
   cutoutImage?: (clipId: string) => string | undefined;
   /** Automatic ducking: where people speak in each asset (source seconds); clips with `audio.duck` go down under it. */
@@ -124,6 +126,13 @@ interface Span {
   at: number;
 }
 
+/** A reversed copy of grid frames lo..hi of a clip's source (file frame j = grid frame hi − j). */
+export interface ReversedCopy {
+  file: string;
+  lo: number;
+  hi: number;
+}
+
 export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: PlanOptions): RenderPlan {
   const k = opts.outputScale ?? 1;
   const W = even(tl.width * k);
@@ -171,17 +180,30 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     const to = Math.min(c.end, R0 + D);
     if (to - from < 1e-6) continue;
     const sp: Span = { skip: from - c.start, take: to - from, at: from - R0 };
-    const n = addInput(c, sp, true);
+    // A reversed video: its picture is made from inputs of its own (reversedPicture), its sound from one more.
+    const reversed = c.reverse && c.source.kind === "video";
+    const n = reversed ? -1 : addInput(c, sp, true);
+    const wantsBackdrop = c.visible && !!c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha);
+    let rv: { clip: string; backdrop?: string } | undefined;
+    if (reversed && c.visible) {
+      const label = reversedPicture(c, opts.inputFor(c.asset.id, c.clip.id), opts.reversedInput?.(c.clip.id), sp, fps, `rv${vi}`, inputs, graph);
+      if (wantsBackdrop) {
+        // The backdrop is the same picture: one reversal, two branches that run in step.
+        graph.push(`[${label}]split[${label}c][${label}b]`);
+        rv = { clip: `${label}c`, backdrop: `${label}b` };
+      } else rv = { clip: label };
+    }
 
-    if (c.visible && c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha)) {
+    if (wantsBackdrop) {
       // Blurred copy filling the frame, just under the clip (its own input: a filter input is used once).
-      const m = addInput(c, sp);
-      graph.push(`${backdropChain(c, m, leads.get(m) ?? 0, tl, k, fps, sp, vi, files, !opts.proxyInputs)}[bd${vi}]`);
+      const m = rv ? -1 : addInput(c, sp);
+      graph.push(`${backdropChain(c, m, leads.get(m) ?? 0, tl, k, fps, sp, vi, files, !opts.proxyInputs, rv?.backdrop)}[bd${vi}]`);
       graph.push(`[${last}][bd${vi}]overlay=x=0:y=0:eof_action=pass[bv${vi}]`);
       last = `bv${vi}`;
     }
     if (c.visible) {
-      const cut = c.source.kind === "video" ? opts.cutoutInput?.(c.clip.id) : undefined;
+      // "Remove background" does not apply to a clip played in reverse (its copy only plays forwards).
+      const cut = c.source.kind === "video" && !reversed ? opts.cutoutInput?.(c.clip.id) : undefined;
       let matte: Matte | undefined;
       if (cut) {
         // The mask is intra-only (FFV1): an exact seek to the same source time as the picture.
@@ -191,7 +213,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
         inputs.push("-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", cut.file);
         matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height), lead: from - ss };
       }
-      const chain = buildVideoChain(c, n, leads.get(n) ?? 0, tl, k, fps, sp, vi, files, !opts.proxyInputs, matte);
+      const chain = buildVideoChain(c, n, leads.get(n) ?? 0, tl, k, fps, sp, vi, files, !opts.proxyInputs, matte, rv?.clip);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -247,9 +269,18 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     } else if (c.audible && !opts.still) {
       const label = `a${audioLabels.length}`;
       // "Improve voice": the cleaned file (it starts at `start` seconds of the source) instead of the clip's own sound.
-      const voice = opts.voiceInput?.(c.clip.id);
+      // Not for a clip played in reverse: its sound is the file's own, played backwards.
+      const voice = reversed ? undefined : opts.voiceInput?.(c.clip.id);
       let an = n;
-      if (voice) {
+      let backwards = "";
+      if (reversed) {
+        // Exactly the source seconds played, [bottom, top]: reversed, the top comes first.
+        const top = sourceTimeAt(c, c.start + sp.skip);
+        const bottom = top - sp.take * c.speed;
+        inputs.push("-vn", "-ss", f(Math.max(0, bottom)), "-t", f(top - Math.max(0, bottom)), "-i", opts.inputFor(c.asset.id, c.clip.id));
+        an = inputs.filter((x) => x === "-i").length - 1;
+        backwards = `atrim=duration=${f(top - Math.max(0, bottom))},areverse,asetpts=PTS-STARTPTS,`;
+      } else if (voice) {
         inputs.push("-ss", f(Math.max(0, c.srcIn + sp.skip * c.speed - voice.start)), "-t", f(sp.take * c.speed), "-i", voice.file);
         an = inputs.filter((x) => x === "-i").length - 1;
       }
@@ -262,7 +293,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       // The picture's input was opened early: its sound starts at the clip's own time.
       const lead = an === n ? (leads.get(n) ?? 0) : 0;
       graph.push(
-        `[${an}:a]${lead > 0 ? `atrim=start=${f(lead)},` : ""}asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+        `[${an}:a]${lead > 0 ? `atrim=start=${f(lead)},` : ""}asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,${backwards}` +
           // Speed: atempo keeps the pitch; after it, t is timeline seconds again (volume, fades, ducking).
           (c.speed !== 1 ? `${atempoChain(c.speed)},` : "") +
           vol +
@@ -386,6 +417,57 @@ function videoTiming(c: ResolvedClip, lead: number, fps: number, take: number): 
   ].join(",");
 }
 
+/**
+ * The picture of a clip played in reverse, timed like videoTiming's output (output frame k is
+ * what the preview shows k/fps after the clip's first rendered instant). The source is put on
+ * the grid of its steady rate (src/core/reverse.ts; the preview's reversed proxy has the same
+ * frames): grid frame m stands for (g_m, g_m + d], and a reversed clip shows it while its
+ * source time runs down through that interval. `given` is a reversed copy made beforehand
+ * (render.ts, in chunks: memory stays bounded), read forwards from the grid frame under the
+ * top; without one (a plan only printed) the frames are read in chunks here, each its own
+ * input reversed on its own, joined last first. Every frame is then given the timeline time
+ * it starts at ((top − g_m − d) / speed) and the output's grid picks from them as for a clip
+ * played forwards. Pushes its inputs and graph lines; returns the label of the timed picture.
+ */
+function reversedPicture(c: ResolvedClip, file: string, given: ReversedCopy | undefined, sp: Span, fps: number, label: string, inputs: string[], graph: string[]): string {
+  const rate = steadyFps(c.source.fps);
+  const d = 1 / fpsValue(rate);
+  const top = sourceTimeAt(c, c.start + sp.skip);
+  const bottom = top - sp.take * c.speed;
+  const { lo, hi } = gridFrames(top, bottom, rate);
+  let head: string;
+  if (given && given.lo <= lo && given.hi >= hi) {
+    inputs.push("-i", given.file);
+    const n = inputs.filter((x) => x === "-i").length - 1;
+    head = `[${n}:v]${untaggedAsBt709(c.source.colorSpace)}trim=start_frame=${given.hi - hi}:end_frame=${given.hi - lo + 1},`;
+  } else {
+    const per = chunkFrames(c.source.width, c.source.height);
+    const parts: string[] = [];
+    for (let a = lo, i = 0; a <= hi; a += per, i++) {
+      const b = Math.min(hi + 1, a + per);
+      const g = a * d;
+      const ss = Math.max(0, g - SEEK_LEAD);
+      inputs.push("-an", "-ss", f(ss), "-t", f((b - a + 1) * d + (g - ss)), "-i", file);
+      const n = inputs.filter((x) => x === "-i").length - 1;
+      graph.push(
+        `[${n}:v]${untaggedAsBt709(c.source.colorSpace)}setpts='max(0,PTS-${f(g - ss + FRAME_SLACK)}/TB)',fps=${fpsFraction(rate)}:start_time=0:round=up,trim=end_frame=${b - a},setpts=PTS-STARTPTS,reverse[${label}p${i}]`,
+      );
+      parts.unshift(`[${label}p${i}]`);
+    }
+    head = `${parts.join("")}${parts.length > 1 ? `concat=n=${parts.length}:v=1:a=0,` : ""}`;
+  }
+  // k-th frame of the reversed stream = grid frame hi − k, which starts (top − g_(hi−k) − d) / speed after the clip's instant.
+  const off = top - (hi + 1) * d;
+  const frames = Math.max(1, Math.ceil(sp.take * fps - 1e-3));
+  graph.push(
+    head +
+      // The first frame starts a hair before 0 and nothing comes before it: held at 0, or `fps` would drop it.
+      // A fine time base first: after the grid's `fps` it is 1/rate, and a time like 0.99999… frames would be cut to 0.
+      `settb=AVTB,setpts='max(0,(N*${f(d, 9)}+${f(off, 9)}-${f(FRAME_SLACK)})/${f(c.speed)})/TB',fps=${f(fps)}:start_time=0:round=up,trim=end_frame=${frames},setpts=PTS-STARTPTS[${label}]`,
+  );
+  return label;
+}
+
 /** atempo filters for a speed (each atempo takes 0.5 to 2). */
 function atempoChain(rate: number): string {
   const parts: string[] = [];
@@ -446,10 +528,12 @@ function buildVideoChain(
   files: Record<string, string>,
   toneMap: boolean,
   matte?: Matte,
+  /** A picture already timed (a reversed clip's, from reversedPicture): used instead of input `n`. */
+  timed?: string,
 ): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
   const video = c.source.kind === "video";
-  const parts: string[] = [`[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
+  const parts: string[] = [timed ? `[${timed}]null` : `[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
   if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (matte) {
     // "Remove background": the mask, at the picture's size and frame rate, becomes its alpha.
@@ -597,13 +681,15 @@ function backdropChain(
   vi: number,
   files: Record<string, string>,
   toneMap: boolean,
+  /** A picture already timed (a reversed clip's): used instead of input `n`. */
+  timed?: string,
 ): string {
   const frame = { width: tl.width, height: tl.height };
   const W = even(frame.width * k);
   const H = even(frame.height * k);
   const p = backdropPlacement({ width: c.source.width, height: c.source.height }, frame);
   const video = c.source.kind === "video";
-  const parts: string[] = [`[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
+  const parts: string[] = [timed ? `[${timed}]null` : `[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
   if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   parts.push(...flipFilters(c.clip.transform));
   const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";

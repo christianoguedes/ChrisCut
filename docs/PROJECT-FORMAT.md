@@ -143,6 +143,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   "out": 18.9,               // where it ends inside the file (s)
   // or "duration": 6.5      // instead of "out"; required for images
   "speed": 0.5,              // optional, not for images: 0.5 = slow motion, 2 = twice as fast (0.1 to 10, default 1)
+  "reverse": true,           // optional, video clips: play backwards, from `out` down to `in`, at `speed`
   "transform": { ... },
   "autoZoom": 1.08,          // optional, > 1: the zoom "Hide the cuts" multiplied into transform.scale (a marker only)
   "chromaKey": { ... },      // optional
@@ -162,6 +163,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 
 - The clip takes the timeline from `start` to `start + (out - in) / speed`.
 - `speed`: `in` and `out` stay in the file's time, so the same piece of the file plays slower (longer on the timeline) or faster (shorter). A `duration` is timeline time. The sound keeps its pitch (`atempo`). Keyframe times are clip time on the timeline. On an animation clip `in`/`out` are animation seconds and the whole animation is retimed: picture, and the sound files it plays. Images ignore it. The preview mutes the sound below 0.25× or above 4× (browser limit); the export plays it.
+- `reverse` (video clips only): the piece plays backwards, picture and sound, from `out` down to `in`, at its `speed` (they combine). `in`/`out` keep their meaning, so the clip keeps its place and length; split, the first piece gets the upper part. Keyframes keep their timeline times. Not with "Improve voice" or "Remove background"; the script and cuts by words leave it alone.
 - Without `out` or `duration`, a video runs to the end of the file.
 - Several clips can use the same asset, e.g. several cuts of the same raw video.
 - Asking for more time than the file has gives a warning, and the clip is shortened.
@@ -441,7 +443,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `transform.flipH`/`flipV` (flip) on clips; `subtitles.language` (captions translated by the Text screen). |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `transform.flipH`/`flipV` (flip) and `reverse` (play backwards) on clips; `subtitles.language` (captions translated by the Text screen). |
 
 ## Full example
 

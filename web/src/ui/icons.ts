@@ -65,6 +65,7 @@ const PATHS: Record<string, string> = {
   split: `<path d="M12 3.5v17"/><path d="m8.5 9-3 3 3 3M15.5 9l3 3-3 3"/>`,
   flipH: `<path d="M12 2.5v19" stroke-dasharray="2.5 3"/><path d="M9 6 3 12l6 6Z"/><path d="m15 6 6 6-6 6Z" fill="currentColor"/>`,
   flipV: `<path d="M2.5 12h19" stroke-dasharray="2.5 3"/><path d="M6 9l6-6 6 6Z"/><path d="m6 15 6 6 6-6Z" fill="currentColor"/>`,
+  reverse: `<path d="M11.5 6 4.5 12l7 6Z"/><path d="m19.5 6-7 6 7 6Z" fill="currentColor"/>`,
   freeze: `<path d="M12 2.5v19M3.8 7.2l16.4 9.6M20.2 7.2 3.8 16.8"/><path d="m9.5 4.5 2.5 2.2 2.5-2.2M9.5 19.5l2.5-2.2 2.5 2.2"/>`,
   select: `<path d="M6 4.5 18 11l-5.2 1.6L10.2 18Z"/>`,
   razor: `<circle cx="6.5" cy="7" r="2.5"/><circle cx="6.5" cy="17" r="2.5"/><path d="M8.6 8.4 19 16M8.6 15.6 19 8"/>`,

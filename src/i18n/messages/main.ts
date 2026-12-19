@@ -13,6 +13,7 @@ export default {
   "main.keyframeHint": { en: "Turn on animation (the stopwatch) for a property in the inspector to create keyframes.", pt: "Ative a animação (o cronômetro) de uma propriedade no inspetor para criar keyframes.", es: "Activa la animación (el cronómetro) de una propiedad en el inspector para crear fotogramas clave.", zh: "在检查器中为某个属性开启动画（秒表图标）即可创建关键帧。" },
   "main.prepTitle": { en: "Preparing for the preview", pt: "Preparando para o preview", es: "Preparando para el preview", zh: "正在为预览做准备" },
   "main.prepQueued": { en: "waiting", pt: "na fila", es: "en espera", zh: "等待中" },
+  "main.jobReverse": { en: "Reversed preview: {label}", pt: "Prévia ao contrário: {label}", es: "Vista previa al revés: {label}", zh: "倒放预览：{label}" },
   "main.jobProxy": { en: "Optimizing for the preview: {label}", pt: "Otimizando para a prévia: {label}", es: "Optimizando para la vista previa: {label}", zh: "正在为预览优化：{label}" },
   "main.jobTranscribe": { en: "Transcription: {label}", pt: "Transcrição: {label}", es: "Transcripción: {label}", zh: "转录：{label}" },
   "main.jobExport": { en: "Export project: {label}", pt: "Exportar projeto: {label}", es: "Exportar proyecto: {label}", zh: "导出项目：{label}" },

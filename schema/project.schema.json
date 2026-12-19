@@ -216,6 +216,10 @@
             "minimum": 0.1,
             "maximum": 10
           },
+          "reverse": {
+            "description": "Play the clip backwards (video clips): from `out` back to `in`, at `speed`; absent = forwards",
+            "type": "boolean"
+          },
           "transform": {
             "default": {},
             "type": "object",

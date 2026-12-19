@@ -295,6 +295,13 @@ export const ClipSchema = z
      * Default 1. Ignored for images and animations.
      */
     speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional().describe("Playback speed (video, audio, animations; not images): 0.5 = slow motion, 2 = twice as fast; default 1"),
+    /**
+     * Plays the clip backwards (video clips, picture and sound): the source
+     * range [`in`, `out`] goes from `out` back to `in`, at `speed`. `in`/`out`
+     * keep their meaning (the lower and upper source times), so the clip's
+     * length does not change. Absent = forwards. Ignored for other clips.
+     */
+    reverse: z.boolean().optional().describe("Play the clip backwards (video clips): from `out` back to `in`, at `speed`; absent = forwards"),
     transform: TransformSchema.prefault({}),
     /**
      * Set by "Hide the jumps" on the Text screen: the zoom factor already
@@ -727,6 +734,16 @@ export function clipSpeed(c: Pick<Clip, "speed">): number {
 /** Speed changes video, audio and animation clips (HyperFrames, Remotion: picture and sound); images have no time. */
 export function speedApplies(type: Asset["type"] | undefined): boolean {
   return type !== undefined && type !== "image";
+}
+
+/** Reverse plays video clips backwards (picture and sound); images, audio and animations ignore it. */
+export function reverseApplies(type: Asset["type"] | undefined): boolean {
+  return type === "video";
+}
+
+/** True when the clip plays backwards (`reverse` on a video clip). */
+export function clipReversed(c: Pick<Clip, "reverse">, type: Asset["type"] | undefined): boolean {
+  return !!c.reverse && reverseApplies(type);
 }
 
 /**
