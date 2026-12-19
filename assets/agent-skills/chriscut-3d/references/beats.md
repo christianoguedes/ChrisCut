@@ -45,7 +45,7 @@ The whole scene in one JSON file next to `index.html`. `TOY.film({ beats: "beats
 
 ## Characters (`cast`)
 
-`skin`, `shirt`, `pants`, `shoes`, `hairColor` (colours); `hair`: `tuft`, `short`, `bun`, `bald` (grey sides), `none`; `coat: true` (white coat), `bowtie`, `mustache`, `glasses`; `scale` (1 = adult ~1.45 m; 0.6 a child). Give each character a different shirt colour: the audience tells them apart by colour.
+`skin`, `shirt`, `pants`, `shoes`, `hairColor` (colours, best from `TOY.palette`: references/style.md); `hair`: `tuft`, `short`, `long`, `curly`, `bun`, `bald` (grey sides), `none`; `beard`, `mustache`, `glasses`, `bowtie`; `coat: true` (white coat); `skirt: true` (+ `skirtColor`); `hat`: `cap`, `beanie`, `hardhat` (+ `hatColor`); `build`: `slim`, `regular`, `heavy`; `scale` (1 = adult ~1.45 m; 0.6 a child). `type`: a ready-made person (`kid`, `elder`, `doctor`, `worker`, `student`, `presenter`, or one you made: references/style.md), the other options change it. Give each character a different shirt colour: the audience tells them apart by colour.
 
 ## Sets and their anchors
 

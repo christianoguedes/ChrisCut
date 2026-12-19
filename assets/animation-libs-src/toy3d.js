@@ -1,5 +1,5 @@
 /*!
- * toy3d.js 0.2.0 — ChrisCut's "toy 3D" kit for HyperFrames animations (docs/PLAN-3D.md).
+ * toy3d.js 0.3.0 — ChrisCut's "toy 3D" kit for HyperFrames animations (docs/PLAN-3D.md).
  * Copyright (c) 2026 ChrisCut. MIT License.
  *
  * One global, TOY, on top of THREE (the editor's bundled three.min.js, which
@@ -11,6 +11,9 @@
  *                         compiles and answers hf-seek. Most animations need only this.
  *   TOY.stage(o)          renderer, scene, camera, lights and post-processing by quality tier
  *   TOY.character(o)      rigged primitive character with a face; reach() for IK hands
+ *   TOY.characters.*      ready-made people (kid, elder, doctor, worker, student, presenter); add your own
+ *   TOY.palette, TOY.size the house colours and measures; TOY.build.* the blocks the kit's sets are made of;
+ *   TOY.lint(set)         what would not look like the kit (film() prints it as "toy3d style:" warnings)
  *   TOY.actions.*         pose generators: idle, talk, tug, shock, point, fall, cheer, walk, wave, think, jump, hold, sit
  *   TOY.expressions.*     named faces: neutral, happy, grin, grit, shout, shock, sad, angry, think, worried
  *   TOY.timeline(keys)    action/expression keys → pose at t, with cross-fades and blinks
@@ -214,8 +217,9 @@
   const MOUTHS = ["smile", "grin", "grit", "open", "o", "frown", "flat", "shout"];
   /**
    * A rigged character made of primitives. Facing +Z, feet at y = 0.
-   * opts: skin, shirt, pants, shoes, hair ("tuft" | "bald" | "bun" | "none"), hairColor,
-   *       mustache, glasses, bowtie, coat (lab coat over the shirt), scale, seed.
+   * opts: skin, shirt, pants, shoes, hair ("tuft" | "short" | "long" | "curly" | "bun" | "bald" | "none"), hairColor,
+   *       mustache, beard, glasses, bowtie, coat (lab coat over the shirt), skirt (+ skirtColor),
+   *       hat ("cap" | "beanie" | "hardhat") + hatColor, build ("slim" | "regular" | "heavy"), scale, seed.
    */
   function character(opts = {}) {
     const o = Object.assign({ skin: 0xf1d3b3, shirt: 0xf2c933, pants: 0x2a5f9e, shoes: 0x222222, hair: "tuft", hairColor: 0x6b3f22, scale: 1, seed: 1 }, opts);
@@ -228,10 +232,15 @@
     const shoes = clay(o.shoes, { rough: 0.5 });
     const dark = clay(0x1b1b1f, { rough: 0.35 });
 
+    const BW = { slim: 0.86, heavy: 1.24 }[o.build] ?? 1; // body width
     const hips = new T.Group(); hips.position.y = 0.62; body.add(hips);
-    const pelvis = mesh(new T.CylinderGeometry(0.205, 0.2, 0.14, 32), pants); pelvis.position.y = 0.03; hips.add(pelvis);
+    const pelvis = mesh(new T.CylinderGeometry(0.205, 0.2, 0.14, 32), pants); pelvis.position.y = 0.03; pelvis.scale.set(BW, 1, BW); hips.add(pelvis);
     const spine = new T.Group(); spine.position.y = 0.06; hips.add(spine);
-    const torso = mesh(new T.CapsuleGeometry(0.2, 0.26, 8, 32), shirt); torso.position.y = 0.2; spine.add(torso);
+    const torso = mesh(new T.CapsuleGeometry(0.2, 0.26, 8, 32), shirt); torso.position.y = 0.2; torso.scale.set(BW, 1, BW * (BW > 1 ? 1.08 : 1)); spine.add(torso);
+    if (o.skirt) {
+      const sk = mesh(new T.CylinderGeometry(0.2 * BW, 0.34 * BW, 0.4, 32, 1, true), new T.MeshStandardMaterial({ color: o.skirtColor ?? o.pants, roughness: 0.62, side: T.DoubleSide, envMapIntensity: 0.55 }));
+      sk.position.y = -0.12; hips.add(sk);
+    }
     if (o.coat) {
       const coatLow = mesh(new T.CylinderGeometry(0.215, 0.23, 0.22, 32), shirt); coatLow.position.y = -0.02; spine.add(coatLow);
       for (let i = 0; i < 3; i++) { const b = mesh(new T.SphereGeometry(0.014, 12, 8), clay(0xcfd3d8)); b.position.set(0, 0.06 + i * 0.09, 0.205); spine.add(b); }
@@ -252,7 +261,7 @@
       return { j1, j2, end: e };
     }
     const armMat = shirt;
-    const arms = [-1, 1].map((s) => limb(spine, s * 0.235, 0.34, 0.058, 0.17, 0.15, armMat, armMat, () => {
+    const arms = [-1, 1].map((s) => limb(spine, s * 0.235 * BW, 0.34, 0.058, 0.17, 0.15, armMat, armMat, () => {
       const h = mesh(new T.SphereGeometry(0.068, 20, 14), skin); return h;
     }));
     const legs = [-1, 1].map((s) => limb(hips, s * 0.105, 0, 0.072, 0.24, 0.22, pants, pants, () => {
@@ -312,6 +321,13 @@
         gr.addColorStop(0, "rgba(240,120,130,0.55)"); gr.addColorStop(1, "rgba(240,120,130,0)");
         g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, 40, 30, 0, 0, TAU); g.fill();
       }
+      if (o.beard) {
+        // A painted beard around the jaw, with the skin left around the mouth (the mouth stays readable).
+        const hc = "#" + new T.Color(o.hairColor).getHexString(), sc = "#" + new T.Color(o.skin).getHexString();
+        const [bx, by] = uvOf(1.98, 0);
+        g.fillStyle = hc; g.beginPath(); g.ellipse(bx, by - 6, 150, 92, 0, 0.02 * Math.PI, 0.98 * Math.PI); g.lineTo(bx - 150, by - 40); g.quadraticCurveTo(bx, by - 60, bx + 150, by - 40); g.fill();
+        g.fillStyle = sc; g.beginPath(); g.ellipse(bx, by - 8, 52, 30, 0, 0, TAU); g.fill();
+      }
       const [mx, my] = uvOf(1.93, 0);
       g.lineCap = "round"; g.lineJoin = "round";
       const m = expr.mouth || "smile";
@@ -346,7 +362,7 @@
       const cap = mesh(new T.SphereGeometry(R * 1.035, 40, 20, 0, TAU, 0, o.hair === "bald" ? 0.62 * Math.PI : 0.42 * Math.PI), hairMat);
       cap.rotation.x = o.hair === "bald" ? -0.5 : -0.38;
       head.add(cap);
-      if (o.hair === "tuft") {
+      if (o.hair === "tuft" && !o.hat) {
         const r = rng(o.seed * 31 + 7);
         for (let i = 0; i < 5; i++) {
           const t = mesh(new T.CapsuleGeometry(0.045, 0.12, 4, 12), hairMat);
@@ -357,7 +373,25 @@
         }
       } else if (o.hair === "bun") {
         const bun = mesh(new T.SphereGeometry(0.11, 20, 14), hairMat); bun.position.copy(sph(0.5, Math.PI, R * 1.05)); head.add(bun);
+      } else if (o.hair === "long") {
+        const back = mesh(new T.CapsuleGeometry(0.19, 0.22, 6, 20), hairMat); back.position.set(0, -0.08, -0.13); back.scale.set(1.4, 1, 0.75); head.add(back);
+        for (const sd of [-1, 1]) { const lock = mesh(new T.CapsuleGeometry(0.06, 0.24, 4, 12), hairMat); lock.position.set(sd * R * 0.93, -0.1, -0.02); head.add(lock); }
+      } else if (o.hair === "curly" && !o.hat) {
+        const r = rng(o.seed * 17 + 3);
+        for (let i = 0; i < 22; i++) { const th = 0.15 + r() * 0.95, az = Math.PI * (r() * 2 - 1); if (Math.abs(az) < 0.6 && th > 0.7) continue; const c = mesh(new T.SphereGeometry(0.075 + r() * 0.025, 14, 10), hairMat); c.position.copy(sph(th, az, R * 1.02)); head.add(c); }
       }
+    }
+    if (o.beard) { const chin = mesh(new T.SphereGeometry(0.12, 20, 14), clay(o.hairColor, { rough: 0.8 })); chin.scale.set(1.5, 0.75, 0.9); chin.position.copy(sph(2.25, 0, R * 0.82)); head.add(chin); }
+    if (o.hat) {
+      const hm = clay(o.hatColor ?? 0xd2232a, { rough: o.hat === "hardhat" ? 0.35 : 0.7 });
+      const dome = mesh(new T.SphereGeometry(R * (o.hat === "beanie" ? 1.07 : 1.06), 40, 20, 0, TAU, 0, (o.hat === "beanie" ? 0.48 : 0.42) * Math.PI), hm);
+      dome.rotation.x = -0.32; if (o.hat === "beanie") dome.scale.y = 1.12; head.add(dome);
+      if (o.hat === "cap" || o.hat === "hardhat") {
+        const brim = mesh(new T.CylinderGeometry(o.hat === "cap" ? 0.17 : R * 1.2, o.hat === "cap" ? 0.17 : R * 1.2, 0.02, 32), hm);
+        if (o.hat === "cap") { brim.scale.z = 1.2; brim.position.copy(sph(1.02, 0, R * 1.02)).add(new T.Vector3(0, 0.0, 0.1)); brim.rotation.x = 0.25; }
+        else { brim.position.set(0, 0.11, -0.02); brim.rotation.x = -0.32; }
+        head.add(brim);
+      } else { const band = mesh(new T.TorusGeometry(R * 1.02, 0.035, 10, 40), hm); band.rotation.x = Math.PI / 2 - 0.32; band.position.set(0, 0.1, -0.03); head.add(band); }
     }
     if (o.mustache) {
       const mm = clay(0x9a9a9a, { rough: 0.8 });
@@ -2047,6 +2081,88 @@
     },
   });
 
+  // ---------------------------------------------------------------- the house style, for sets and characters of one's own
+  /** The kit's colours: sets and characters of one's own pick from these (or a mix of two) so they match. */
+  const PALETTE = {
+    // walls and floors (light, warm, low saturation)
+    cream: 0xf3f1ec, warmWall: 0xf3efe6, sand: 0xf1e3cf, peach: 0xf7e9de, mintWall: 0xe7f4f1, skyWall: 0xdfe7f1, grey: 0xe9ecef,
+    oak: 0xd9b48a, wood: 0xc98a5a, darkWood: 0x6b4a32, tile: 0xe9e4da, concrete: 0xd7d3ca, asphalt: 0x55585e, grass: 0x7fbf6c,
+    // accents (saturated but soft)
+    red: 0xe8574f, deepRed: 0xd2232a, coral: 0xe8817a, orange: 0xf29d4b, yellow: 0xf2d04b, green: 0x58b98f, leaf: 0x4a9a4e,
+    teal: 0x25a88f, mint: 0x7fb3a6, sky: 0x6fc3df, blue: 0x4f86c6, royal: 0x2f6fb8, purple: 0x9b6fd6,
+    // neutrals
+    white: 0xf7f7f4, steel: 0xc9ced6, slate: 0x3b4250, ink: 0x2f3540, charcoal: 0x16171b,
+    // skin and hair (characters)
+    skin1: 0xf6dcc4, skin2: 0xf1d3b3, skin3: 0xd9a77e, skin4: 0xa86f4c, skin5: 0x7b4a31,
+    hairBlack: 0x1b1b1f, hairDark: 0x2b1d14, hairBrown: 0x6b3f22, hairBlond: 0xc98a3c, hairGrey: 0xb9bcc2,
+  };
+  /** Measures in metres, made for the kit's characters (short legs, big head). */
+  const SIZE = { character: 1.45, eye: 1.4, seat: 0.3, table: 0.58, desk: 0.58, counter: 0.86, worktop: 0.86, bed: 0.46, door: 2.05, ceiling: 3.0,
+    backWall: -1.9, wallFace: -1.8, sideWall: -3.6, frameWidth: 2.6, cornerRadius: 0.02 };
+
+  /**
+   * Building blocks, the same the kit's own sets are made of: a set or prop of one's own built
+   * with these looks like the kit's. See the chriscut-3d skill, references/style.md.
+   */
+  const build = {
+    box: RB, cylinder: CY, sphere: SP, put, picture: pic, glass: glassMat, text, speckle, ground,
+    sky: skyDome, skyDraw, room, street, nightLight, moving: movingView, updates, deg, isNight,
+    /** Finish a set: fills mood from o.time (exterior: true for outdoor sets) and checks the anchors. */
+    set(o, base) { return lit(o, Object.assign({ size: 4, view: 0, span: deg(55) }, base)); },
+    posters: POSTERS, screen: drawChartScreen, board: drawBoard, shell,
+  };
+
+  /**
+   * Style check of a set (or any Object3D): what would not look like the kit. [] = fine.
+   * film() runs it on every set and character that is not the kit's own and prints the result
+   * as "toy3d style:" warnings in the console.
+   */
+  function lint(x, name = "set") {
+    const out = [], group = x && x.isObject3D ? x : x && x.group;
+    if (!group) return [`${name}: not a set ({ group, anchors, … }) nor an Object3D`];
+    if (!x.isObject3D) {
+      if (!x.anchors || !Object.keys(x.anchors).length) out.push(`${name}: no anchors (at least "center", with a look point)`);
+      else {
+        if (!x.anchors.center) out.push(`${name}: no "center" anchor (the default for the camera)`);
+        for (const [k, a] of Object.entries(x.anchors)) if (!Array.isArray(a.pos) || a.pos.length !== 3 || a.pos.some((v) => typeof v !== "number" || !isFinite(v))) out.push(`${name}.anchors.${k}: pos must be [x, y, z] numbers`);
+      }
+      if (typeof x.bg !== "number") out.push(`${name}: bg (the background colour) missing`);
+      if (x.mood && !(x.mood in MOODS)) out.push(`${name}: unknown mood "${x.mood}" (${Object.keys(MOODS).join(", ")})`);
+    }
+    let meshes = 0, tris = 0, lights = 0;
+    const seen = new Set();
+    group.traverse((o) => {
+      if (o.isLight && !o.isAmbientLight) lights++;
+      if (!o.isMesh) return;
+      meshes += o.isInstancedMesh ? 1 : 1;
+      const gi = o.geometry.index, n = (gi ? gi.count : o.geometry.attributes.position.count) / 3;
+      tris += n * (o.isInstancedMesh ? o.count : 1);
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (seen.has(m)) continue; seen.add(m);
+        const t = m.type;
+        if (t === "MeshPhongMaterial" || t === "MeshLambertMaterial" || t === "MeshToonMaterial" || t === "MeshPhysicalMaterial") out.push(`${name}: ${t} — use TOY.clay(colour) (matte clay) or TOY.build.glass()`);
+        if (t === "MeshStandardMaterial" && !m.transparent && m.metalness > 0.4) out.push(`${name}: a metallic material (metalness ${m.metalness}) — the kit is matte clay; metal is a light grey clay with rough 0.15–0.3`);
+        if (t === "MeshStandardMaterial" && !m.transparent && m.roughness < 0.1 && !m.map) out.push(`${name}: a mirror-like material (roughness ${m.roughness}) — keep roughness ≥ 0.15`);
+        const img = m.map && m.map.image;
+        if (img && !(img instanceof HTMLCanvasElement) && !(typeof OffscreenCanvas !== "undefined" && img instanceof OffscreenCanvas)) out.push(`${name}: a picture file as texture — draw it with a canvas (TOY.canvasTex / TOY.build.picture): no photos, no downloaded images`);
+      }
+    });
+    if (meshes > 900) out.push(`${name}: ${meshes} meshes — too many for software WebGL: repeat things with an InstancedMesh (see props.shelf) or fewer details`);
+    if (tris > 400000) out.push(`${name}: ${Math.round(tris / 1000)}k triangles — lower the segments (TOY.build.* take { seg })`);
+    if (lights > 8) out.push(`${name}: ${lights} lights — at most 8 (night lights: a few TOY.build.nightLight)`);
+    return out;
+  }
+
+  /** Ready-made people: compositions of character() options. Add your own: TOY.characters.name = (o) => TOY.character({...}). */
+  const characters = {
+    kid: (o = {}) => character(Object.assign({ scale: 0.68, shirt: PALETTE.yellow, pants: PALETTE.blue, hair: "tuft" }, o)),
+    elder: (o = {}) => character(Object.assign({ hair: "bald", glasses: true, mustache: true, shirt: PALETTE.mint, pants: PALETTE.slate, build: "heavy" }, o)),
+    doctor: (o = {}) => character(Object.assign({ coat: true, glasses: true, hair: "short", hairColor: PALETTE.hairDark, pants: PALETTE.ink }, o)),
+    worker: (o = {}) => character(Object.assign({ hat: "hardhat", hatColor: PALETTE.yellow, shirt: PALETTE.orange, pants: PALETTE.royal, build: "heavy" }, o)),
+    student: (o = {}) => character(Object.assign({ hair: "long", hairColor: PALETTE.hairBrown, shirt: PALETTE.purple, skirt: true, skirtColor: PALETTE.blue, build: "slim" }, o)),
+    presenter: (o = {}) => character(Object.assign({ hair: "curly", hairColor: PALETTE.hairDark, beard: true, shirt: PALETTE.white, pants: PALETTE.royal }, o)),
+  };
+
   // ---------------------------------------------------------------- shots from words
   // Shot size = how much fits across the frame (metres) at the subject; height of the aim point on a character.
   const SIZES = { extreme: 0.5, close: 1.0, medium: 1.6, wide: 2.6, establishing: 6 };
@@ -2128,11 +2244,12 @@
       const { scene } = S;
 
       // Sets, side by side far apart (one is visible at a time).
-      const SETS = {};
+      const SETS = {}, style = [];
       Object.entries(spec.sets || {}).forEach(([name, o], i) => {
         const make = sets[o.type || name];
         if (!make) throw new Error(`toy3d: unknown set type "${o.type || name}"`);
         const st = make(o);
+        if (!KIT_SETS.has(o.type || name)) style.push(...lint(st, `set "${name}" (${o.type || name})`));
         st.offset = new T.Vector3(i * 60, 0, 0);
         st.group.position.copy(st.offset);
         st.group.visible = false;
@@ -2142,7 +2259,10 @@
       // Cast.
       const CAST = {};
       Object.entries(spec.cast || {}).forEach(([name, o], i) => {
-        const c = character(Object.assign({ seed: i + 1 }, o));
+        const make = o.type ? characters[o.type] : character;
+        if (!make) throw new Error(`toy3d: unknown character type "${o.type}"`);
+        const c = make(Object.assign({ seed: i + 1 }, o));
+        if (o.type && !KIT_CHARACTERS.has(o.type)) style.push(...lint(c.root, `character "${name}" (${o.type})`));
         c.root.visible = false; scene.add(c.root);
         const blob = props.blob(0.45); blob.visible = false; scene.add(blob);
         CAST[name] = { c, blob, keys: [], name };
@@ -2350,7 +2470,8 @@
       renderAt(0);
       // Read one pixel back: a software GPU finishes the first (slowest) frame inside setup.
       const gl = S.renderer.getContext(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-      api.renderAt = renderAt; api.stage = S; api.spec = spec; api.quality = S.quality;
+      api.renderAt = renderAt; api.stage = S; api.spec = spec; api.quality = S.quality; api.style = style;
+      for (const w of style) console.warn("toy3d style: " + w);
       return api;
     })();
     const api = { ready };
@@ -2363,6 +2484,7 @@
     return ready;
   }
 
-  window.TOY = { version: "0.2.0", rng, noise1, ease, clamp, lerp, smooth, clay, mesh, canvasTex, roundRect, setFont, stage, resolveQuality, character, actions, expressions, blendPose, timeline, props, sets, cameraRig, shot, film };
+  const KIT_SETS = new Set(Object.keys(sets)), KIT_CHARACTERS = new Set(Object.keys(characters));
+  window.TOY = { version: "0.3.0", palette: PALETTE, size: SIZE, build, lint, characters, rng, noise1, ease, clamp, lerp, smooth, clay, mesh, canvasTex, roundRect, setFont, stage, resolveQuality, character, actions, expressions, blendPose, timeline, props, sets, cameraRig, shot, film };
 
 })();

@@ -235,6 +235,53 @@ describe("animation libraries: the catalog and the copy into an animation", () =
     expect(r.sitDrop).toBeLessThan(-0.2);
     await page.close();
   }, 120_000);
+
+  it("the style guide's recipes run as written: new sets and people in the kit's style, and the style check catches what is not", async () => {
+    const md = await readFile(path.join(process.cwd(), "assets", "agent-skills", "chriscut-3d", "references", "style.md"), "utf8");
+    const blocks = [...md.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
+    expect(blocks.length).toBeGreaterThanOrEqual(3);
+    // Every block the guide names exists (TOY.build.<name>, TOY.palette.<name>, TOY.size.<name>).
+    const page = await browser.newPage({ viewport: { width: 180, height: 320 } });
+    const errs: string[] = [], warns: string[] = [];
+    page.on("pageerror", (e) => errs.push(e.message));
+    page.on("console", (m) => { if (m.text().startsWith("toy3d style:")) warns.push(m.text()); });
+    await page.setContent('<!doctype html><html><body style="margin:0"><div id="root" data-composition-id="main" data-width="180" data-height="320" data-duration="3"><canvas id="gl"></canvas></div></body></html>');
+    for (const id of ["three", "toy3d"] as const) await page.addScriptTag({ content: (await libScript(id)).toString("utf8") });
+    const before = await page.evaluate(() => { const T = (window as unknown as Record<string, any>).TOY; return { sets: Object.keys(T.sets), people: Object.keys(T.characters) }; });
+    for (const b of blocks) await page.addScriptTag({ content: b });
+    const named = {
+      build: [...md.matchAll(/`(box|cylinder|sphere|put|picture|text|glass|speckle|ground|room|street|sky|nightLight|moving|updates|set|posters|screen|board)[(.`]/g)].map((m) => m[1]),
+      palette: [...md.split("## Palette")[1].split("## Building")[0].matchAll(/`([a-zA-Z0-9]+)`/g)].map((m) => m[1]).filter((n) => !/^skin\d$/.test(n) || n === "skin1"),
+    };
+    const r = await page.evaluate(async ({ before, named }) => {
+      const T = (window as unknown as Record<string, any>).TOY;
+      const newSets = Object.keys(T.sets).filter((n) => !before.sets.includes(n));
+      const newPeople = Object.keys(T.characters).filter((n) => !before.people.includes(n));
+      const missing = [...named.build.filter((n) => !(n in T.build)), ...named.palette.filter((n) => typeof T.palette[n] !== "number")];
+      const lints = [...newSets.flatMap((n) => ["day", "night"].flatMap((time) => T.lint(T.sets[n]({ time }), n))), ...newPeople.flatMap((n) => T.lint(T.characters[n]({}).root, n))];
+      const film = await T.film({ quality: "draft", width: 180, height: 320, duration: newSets.length,
+        cast: Object.fromEntries(newPeople.map((p) => [p, { type: p }])), sets: Object.fromEntries(newSets.map((s) => [s, { type: s }])),
+        beats: newSets.map((s, i) => ({ id: s, start: i, end: i + 1, set: s, cast: Object.fromEntries(newPeople.map((p, k) => [p, { at: "center", x: k * 0.6 }])), camera: { size: "wide" } })) });
+      film.renderAt(0.5);
+      // What the check reports: a shiny material, a photo texture, a set without anchors.
+      const THREE = (window as unknown as Record<string, any>).THREE;
+      const bad = new THREE.Group();
+      bad.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhongMaterial()));
+      bad.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ metalness: 1, roughness: 0.05 })));
+      const img = new Image(2, 2); bad.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map: new THREE.Texture(img) })));
+      return { newSets, newPeople, missing, lints, style: film.style, caught: T.lint({ group: bad, bg: 0 }, "bad") };
+    }, { before, named });
+    expect(errs).toEqual([]);
+    expect(r.newSets.length).toBeGreaterThanOrEqual(2);
+    expect(r.newPeople.length).toBeGreaterThanOrEqual(1);
+    expect(r.missing).toEqual([]);
+    expect(r.lints).toEqual([]);
+    expect(r.style).toEqual([]);
+    expect(warns).toEqual([]);
+    const caught = r.caught.join("\n");
+    for (const s of ["no anchors", "MeshPhongMaterial", "metallic", "picture file"]) expect(caught).toContain(s);
+    await page.close();
+  }, 120_000);
 });
 
 /**
