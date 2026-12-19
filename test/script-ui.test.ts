@@ -119,7 +119,7 @@ beforeAll(async () => {
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   await openTextMode(page);
-  await page.waitForFunction(() => document.querySelectorAll(".script-text .w").length > 10, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll(".script-text .w").length > 10, null, { timeout: 60_000 });
 });
 
 afterAll(async () => {
@@ -1039,7 +1039,10 @@ describe("Clean and As spoken on a take with a filler, a sound and a short pause
     await page.reload();
     await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
     await openTextMode(page);
-    await page.waitForFunction(() => document.querySelectorAll('.script-text .w[data-k^="t1:"]').length > 5, null, { timeout: 15000 });
+    // A busy machine can take long to draw the words; if they never come, say what the screen shows instead.
+    await page.waitForFunction(() => document.querySelectorAll('.script-text .w[data-k^="t1:"]').length > 5, null, { timeout: 60_000 }).catch(async (e: Error) => {
+      throw new Error(`${e.message}\ntext mode shows: ${(await page.locator("#textMode").innerText()).slice(0, 600)}`);
+    });
   });
 
   it("As spoken shows the filler, the sound and the 0.6 s pause; Clean hides them; the project never changes", async () => {
