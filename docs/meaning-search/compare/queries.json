@@ -1,0 +1,378 @@
+[
+{
+"q": "árvore de Natal",
+"type": "S"
+},
+{
+"q": "máquina de costura",
+"type": "S"
+},
+{
+"q": "tecido xadrez",
+"type": "S"
+},
+{
+"q": "meias de Natal penduradas",
+"type": "B"
+},
+{
+"q": "corredor com luzinhas",
+"type": "B"
+},
+{
+"q": "trocar o tapete",
+"type": "W"
+},
+{
+"q": "derrubei Jesus",
+"type": "W"
+},
+{
+"q": "pedindo perdão a Deus",
+"type": "M"
+},
+{
+"q": "pedindo a opinião de quem assiste",
+"type": "M"
+},
+{
+"q": "antes e depois da sala",
+"type": "M"
+},
+{
+"q": "despedida do vídeo",
+"type": "M"
+},
+{
+"q": "sofá verde",
+"type": "S"
+},
+{
+"q": "vila de Natal em miniatura",
+"type": "S"
+},
+{
+"q": "mulher costurando",
+"type": "S"
+},
+{
+"q": "guirlanda",
+"type": "S"
+},
+{
+"q": "o que ela comprou de novo este ano",
+"type": "M"
+},
+{
+"q": "capas de almofada",
+"type": "B"
+},
+{
+"q": "onde ela fala dos sobrinhos",
+"type": "M"
+},
+{
+"q": "abelhas sem ferrão",
+"type": "W"
+},
+{
+"q": "caixas de madeira das colmeias",
+"type": "S"
+},
+{
+"q": "favo de mel visto de perto",
+"type": "S"
+},
+{
+"q": "mulher de óculos dando entrevista",
+"type": "S"
+},
+{
+"q": "quanto as abelhas valem para a economia",
+"type": "M"
+},
+{
+"q": "visita das escolas",
+"type": "M"
+},
+{
+"q": "para que serve o meliponário",
+"type": "M"
+},
+{
+"q": "placa amarela",
+"type": "S"
+},
+{
+"q": "mãos abrindo uma caixa",
+"type": "S"
+},
+{
+"q": "polinização",
+"type": "W"
+},
+{
+"q": "rainha e operárias",
+"type": "W"
+},
+{
+"q": "quiosque de telhado vermelho no jardim",
+"type": "S"
+},
+{
+"q": "créditos finais",
+"type": "S"
+},
+{
+"q": "educação ambiental",
+"type": "W"
+},
+{
+"q": "abelha entrando na colmeia",
+"type": "S"
+},
+{
+"q": "militar de farda dando entrevista",
+"type": "S"
+},
+{
+"q": "colisão com um balão",
+"type": "W"
+},
+{
+"q": "quanto pesa o balão",
+"type": "M"
+},
+{
+"q": "o avião aguenta bater em um pássaro",
+"type": "M"
+},
+{
+"q": "atraso nos voos",
+"type": "M"
+},
+{
+"q": "quem solta balão acha que é só brincadeira",
+"type": "M"
+},
+{
+"q": "microfone",
+"type": "S"
+},
+{
+"q": "impacto de cem toneladas",
+"type": "M"
+},
+{
+"q": "skatista descendo a ladeira",
+"type": "S"
+},
+{
+"q": "praia cheia de gente",
+"type": "S"
+},
+{
+"q": "pôr do sol",
+"type": "S"
+},
+{
+"q": "flores roxas",
+"type": "S"
+},
+{
+"q": "carro branco",
+"type": "S"
+},
+{
+"q": "duas pessoas sentadas na pedra de frente para o mar",
+"type": "S"
+},
+{
+"q": "pessoa pulando",
+"type": "S"
+},
+{
+"q": "capacete",
+"type": "S"
+},
+{
+"q": "palmeiras",
+"type": "S"
+},
+{
+"q": "casamento na praia",
+"type": "S"
+},
+{
+"q": "vista aérea do mar azul",
+"type": "S"
+},
+{
+"q": "cachorro no colo",
+"type": "S"
+},
+{
+"q": "casal sentado na cozinha",
+"type": "S"
+},
+{
+"q": "selfie dentro do carro",
+"type": "S"
+},
+{
+"q": "first kiss",
+"type": "W"
+},
+{
+"q": "engagement in Hawaii",
+"type": "W"
+},
+{
+"q": "change your last name",
+"type": "W"
+},
+{
+"q": "bites his fingernails",
+"type": "W"
+},
+{
+"q": "favorite thing about marriage",
+"type": "W"
+},
+{
+"q": "how they met on social media",
+"type": "M"
+},
+{
+"q": "advice not to rush into a relationship",
+"type": "M"
+},
+{
+"q": "why couples break up",
+"type": "M"
+},
+{
+"q": "the proposal story",
+"type": "M"
+},
+{
+"q": "annoying habits",
+"type": "M"
+},
+{
+"q": "how many children they want",
+"type": "M"
+},
+{
+"q": "where to meet a good partner",
+"type": "M"
+},
+{
+"q": "plans for the future",
+"type": "M"
+},
+{
+"q": "o pedido de casamento",
+"type": "M"
+},
+{
+"q": "primeiro beijo",
+"type": "M"
+},
+{
+"q": "quantos filhos eles querem",
+"type": "M"
+},
+{
+"q": "o que irrita um no outro",
+"type": "M"
+},
+{
+"q": "conselho para quem tem pressa de casar",
+"type": "M"
+},
+{
+"q": "como eles se conheceram",
+"type": "M"
+},
+{
+"q": "ela estava nervosa no primeiro encontro",
+"type": "M"
+},
+{
+"q": "sonho de ter uma casa com quintal",
+"type": "M"
+},
+{
+"q": "pergunta escrita na tela",
+"type": "S"
+},
+{
+"q": "the dog",
+"type": "B"
+},
+{
+"q": "bolo de aniversário",
+"type": "A"
+},
+{
+"q": "jogo de futebol",
+"type": "A"
+},
+{
+"q": "neve caindo",
+"type": "A"
+},
+{
+"q": "gato dormindo",
+"type": "A"
+},
+{
+"q": "receita de bolo de chocolate",
+"type": "A"
+},
+{
+"q": "como declarar o imposto de renda",
+"type": "A"
+},
+{
+"q": "preço do curso",
+"type": "A"
+},
+{
+"q": "piscina",
+"type": "A"
+},
+{
+"q": "trem passando",
+"type": "A"
+},
+{
+"q": "cavalo",
+"type": "A"
+},
+{
+"q": "show de música ao vivo",
+"type": "A"
+},
+{
+"q": "bitcoin",
+"type": "A"
+},
+{
+"q": "eleições para presidente",
+"type": "A"
+},
+{
+"q": "cirurgia no hospital",
+"type": "A"
+},
+{
+"q": "dicas para emagrecer",
+"type": "A"
+},
+{
+"q": "notebook na mesa",
+"type": "A"
+}
+]

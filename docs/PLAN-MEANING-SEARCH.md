@@ -4,6 +4,8 @@ Status: **designed and measured, not implemented.** This document is the work or
 
 Two adjustments asked for after the first version of this plan are sections 13 (the search field always open) and 14 (one relevance scale for words, meaning and pictures, and one list on screen). Section 13 does not depend on the model and can be built first.
 
+**Section 14 is settled by a comparison on real footage** (section 14.7): six ways to order the list, run with the real models on five real videos (Portuguese and English, 21 minutes, 94 queries), every result judged blind. The scale with the measured curves and one row for a moment found two ways won; its curves and the meaning thresholds below are the ones measured there, not the first guesses.
+
 Companion files, already in the repository:
 
 | File | What it is |
@@ -14,6 +16,7 @@ Companion files, already in the repository:
 | `test/fixtures/xlmr-tokens.json` | 408 texts with the normalized text and the token ids the real tokenizer gives (made with Python `sentencepiece`). |
 | `test/fixtures/nmt-nfkc.charsmap.bin` | The tokenizer's character map (237,539 bytes), taken out of the tokenizer file, so the normalization is tested without downloading anything. |
 | `test/fixtures/meaning-model-vectors.json` | Six texts with their input ids, the start of the vector the real model gives and the 6×6 cosine table. |
+| `docs/meaning-search/compare/` | The comparison of section 14.7: the queries, the scripts that index, search, pool, score and fit, and how to run them again. The videos, their transcripts and the frames are not in the repository. |
 
 ---
 
@@ -99,8 +102,8 @@ The constants (all in `src/core/meaning-search.ts`, with these numbers in the fi
 | `CHUNK_WORDS` | 60 | A passage: sentences in a row, up to this many words. (24 / 40 / 60 / 80 words gave 76 / 77 / 84 / 81% at a stricter noise limit.) |
 | `SENTENCE_WORDS` | 40 | A sentence with no end in sight is cut here. |
 | `SENTENCE_PAUSE` | 0.8 | Seconds of silence that end a sentence. |
-| `MEANING_MIN` | 0.545 | Under this cosine a passage is never shown. |
-| `MEANING_SURE` | 0.575 | Under this one it is shown as `weak`. |
+| `MEANING_MIN` | 0.6 | Under this cosine a passage is never shown. Real transcripts (section 14.7): 2 right of 31 hits under 0.6. |
+| `MEANING_SURE` | 0.632 | Under this one it is shown as `weak`: where `meaningRelevance` crosses `RELEVANCE_WEAK` (section 14.2). Real transcripts: 2 right of 43 hits under 0.625, 5 of 10 from 0.625 to 0.65. |
 | `MEANING_REL` | 0.8 | A hit's lift over the median cosine must be at least this much of the best hit's lift. |
 | `MEANING_HITS` | 3 | At most this many hits by meaning in one answer. |
 | `MEANING_REL_MIN_CHUNKS` | 20 | With fewer passages than this in the search, the relative rule is skipped (a median of a handful says nothing). Not measured: a safeguard. |
@@ -108,6 +111,19 @@ The constants (all in `src/core/meaning-search.ts`, with these numbers in the fi
 | `MEANING_MODEL_VERSION` | `"gte-mb-int8-1"` | Goes in every index; change it when the model, the passages or the tokenizer change, and every index is made again. |
 
 Cosines seen in the bench: first hit when it is right 0.549 / 0.663 / 0.779 (lowest / middle / highest); first hit of a query about nothing 0.432 / 0.517 / 0.641.
+
+**Real transcripts sit higher than the made-up ones.** The block above is the made-up bench, which first set `MEANING_MIN` at 0.545 and `MEANING_SURE` at 0.575. On real speech (Whisper transcripts with hesitations and no clean sentences; section 14.7) the hits a judge called right start at about 0.625:
+
+```
+cosine        hits judged   right   right or partly
+0.545–0.600        31          2         5
+0.600–0.625        12          0         5
+0.625–0.650        10          5         6
+0.650–0.700        26         14        20
+0.700 and up        7          6         7
+```
+
+So the two thresholds moved up to 0.6 and 0.632. Raising `MEANING_MIN` to 0.6 changed no ranking in the comparison (those passages were already at the bottom); it only removes rows that are almost never right.
 
 ### 2.3 Costs, measured on one x86-64 machine (4 cores, AVX-512 VNNI)
 
@@ -124,7 +140,7 @@ Cosines seen in the bench: first hit when it is right 0.549 / 0.663 / 0.779 (low
 
 ### 2.4 What was not measured (say so in the code comments; do not claim otherwise)
 
-- Everything above comes from **made-up transcripts** and one processor. The thresholds must be measured again with real transcripts before they are called final (section 11, package 9).
+- The model choice and the passage size come from **made-up transcripts**; the thresholds and the curves were measured again on **real transcripts** (five videos, two languages, about 21 minutes; section 14.7). That is a small sample from one processor: package 9 re-runs the same measurement on the user's own projects and on the two platforms.
 - int8 speed and exact cosines on **Apple Silicon** and on processors with only AVX2. Quantized models give slightly different numbers per processor family; that is why the real-model test uses a tolerance.
 - **Chinese and Japanese**: the tokenizer is checked on them, the passages rule for scripts without spaces (`wordWeight`, `joinWords`) is reasoned, not measured.
 
@@ -205,7 +221,6 @@ Following the standing rule (no text clutter): no new fixed sentence anywhere. A
 | `src/i18n/messages/meaning.ts` | texts | every new text, four languages (register it in `src/i18n/messages/index.ts`) |
 | `web/src/ui/meaning-model-panel.ts` | web | the model's row in Settings |
 | `test/xlmr-tokenizer.test.ts`, `test/meaning-core.test.ts`, `test/meaning-model.test.ts`, `test/meaning.test.ts`, `test/meaning-ui.test.ts` | tests | section 9 |
-| `scripts/meaning-bench.mts` | by hand | the bench on real transcripts (package 9) |
 
 Add `src/core/xlmr-tokenizer.ts` and `src/core/meaning-search.ts` to the list of files that must not import Node modules in `CLAUDE.md`.
 
@@ -341,7 +356,7 @@ One list:
 export function withMeaning(text: TextHit[], meaning: MeaningHit[]): TextHit[];
 ```
 
-- `rank(m) = meaningRelevance(m.similarity) × m.lift`, rounded to 3 decimals (`meaningRelevance` is in section 14.2: the measured chance that a passage with that cosine is the right one). So the clearest meaning hits rank up to 0.97, just under the query said word for word (1); a weak one ranks 0.32 to 0.6, around "half of the words".
+- `rank(m) = meaningRelevance(m.similarity) × m.lift`, rounded to 3 decimals (`meaningRelevance` is in section 14.2: drawn from how often a passage with that cosine was judged right on real transcripts). So the clearest meaning hits rank up to 0.97, just under the query said word for word (1); a passage at 0.65 ranks about 0.55, a weak one (under 0.632) under 0.3. The lift factor was measured: without it the comparison's score fell from 0.878 to 0.874 (0.856 to 0.848 on the queries answered by meaning).
 - For each meaning hit, best first: when a `speech` hit of the same asset overlaps it in time, that hit's `score` becomes `max(score, rank(m))` and the meaning hit is dropped. Otherwise append `{ asset, start, end, peak: start, score: rank(m), source: "speech", text, match: "meaning", similarity, ...(weak ? { weak: true } : {}) }`.
 - Input arrays are not mutated; the order of the word hits is kept; meaning hits come after them (so on equal rank the word hit is first in `mergeHits`, which keeps input order on ties).
 
@@ -709,7 +724,7 @@ Each package ends with its tests green and `npm run typecheck` clean. Commit aft
 - `assets/agent-skills/chriscut-footage/SKILL.md`, search section: the third way, what a `match: "meaning"` hit is (a passage of several sentences: read the script there with `get_script` before cutting), that `weak` means "may not be about that", and to ask in plain words. Check `chriscut` and `chriscut-auto-edit` where they describe `search_footage`. `test/agent-skills.test.ts` must pass.
 - This file: change the status line at the top to "implemented" and note anything built differently.
 
-**Package 9: real transcripts (by hand, with the user).** `scripts/meaning-bench.mts`: given a project folder and a file of queries (`[{ q, asset?, around? }]`: the file and the second where the answer is, or neither for a query about nothing), print the same lines as `docs/meaning-search/bench.mjs` for the real transcripts in the project's cache, plus the time per passage on that machine. Run it on a Windows machine and on an Apple Silicon Mac. If the thresholds move, change the constants and the numbers in the header of `meaning-search.ts` and in section 2.2 here. Never part of `npm test`. For section 14 the same script takes queries whose right moment is a picture, and prints where the right moment ranks in the whole list under the old order and under the relevance scale, plus the cosine of each right and wrong picture hit (to draw `PICTURE_CURVE` from).
+**Package 9: the same measurement on the user's projects (by hand, with the user).** The comparison of section 14.7 was run on five videos; `docs/meaning-search/compare/` holds its scripts and says how to run them on any folder of videos with a file of queries. Run it on one or two of the user's own projects, on a Windows machine and on an Apple Silicon Mac (also note the time per passage there). If the thresholds or the curves move, change the constants and the numbers in the headers of `meaning-search.ts` and `footage-search.ts` and in sections 2.2 and 14 here. Never part of `npm test`.
 
 ---
 
@@ -717,7 +732,8 @@ Each package ends with its tests green and `npm run typecheck` clean. Commit aft
 
 Risks:
 
-- **Thresholds on real speech.** Real transcripts have hesitations, repetitions and no punctuation in places. The relative rule and the two thresholds may need moving; package 9 exists for that. Until then the feature errs on the quiet side (at most 3 rows, weak ones dimmed).
+- **Thresholds on real speech.** Measured on five real videos (section 14.7): real cosines sit higher than made-up ones, so `MEANING_MIN` and `MEANING_SURE` moved up. A small sample: package 9 re-measures them on the user's projects. The relative rule (`MEANING_REL`) was not varied there.
+- **Pictures ranked lower than today.** On queries about what is seen, the first row is right less often than today (64% against 81%, section 14.7); the whole list is much better. If users miss it, the measured fix is not a floor for the best picture (rejected there) but better pictures: more frames per second around strong hits, or the visual log.
 - **Quantized model on other processors.** If Apple Silicon turns out slow or its cosines sit elsewhere, the fallback is the fp16 file of the same repository (`onnx/model_fp16.onnx`, 628 MB, 3 times slower here, same quality): a one-line spec change plus `MEANING_MODEL_VERSION`.
 - **Long passages as hits.** A meaning hit spans up to 60 words (20 to 30 seconds). Good for finding, wide for "Add to timeline". Accepted for now; narrowing a hit to its best sentence is a follow-up.
 - **A model that always answers.** Without the thresholds every query would show three rows. Never raise `MEANING_HITS` or lower `MEANING_MIN` without the bench.
@@ -777,7 +793,7 @@ Nothing on the server changes.
 
 ### 14.2 The scale
 
-One number per hit, 0 to 1: **how likely this hit is what was asked for**, drawn from what was measured for each way. `score` in the answer becomes that number (it is "relative" today; nothing reads it as an absolute value).
+One number per hit, 0 to 1: **how likely this hit is what was asked for**, drawn from how often hits of each way were judged right on real footage (section 14.7). `score` in the answer becomes that number (it is "relative" today; nothing reads it as an absolute value).
 
 All in `src/core/footage-search.ts` (pure), except `meaningRelevance`, which lives in `src/core/meaning-search.ts`:
 
@@ -785,37 +801,42 @@ All in `src/core/footage-search.ts` (pure), except `meaningRelevance`, which liv
 /** Straight lines between points, flat outside them. */
 export function curve(points: [x: number, y: number][], x: number): number;
 
-/** A passage's cosine → the chance it is the right one. */
-export const MEANING_CURVE: [number, number][] = [[0.545, 0.4], [0.575, 0.6], [0.65, 0.75], [0.7, 0.95], [0.78, 0.97]];
+/** A passage's cosine → how likely it is the right one (measured, section 14.7). */
+export const MEANING_CURVE: [number, number][] = [[0.6, 0.08], [0.625, 0.2], [0.65, 0.55], [0.7, 0.68], [0.75, 0.92], [0.8, 0.97]];
 export const meaningRelevance = (cosine: number) => curve(MEANING_CURVE, cosine);
 
-/** A frame's cosine against a text query → the chance it shows that. */
-export const PICTURE_CURVE: [number, number][] = [[0.06, 0.05], [0.075, 0.35], [0.09, 0.6], [0.12, 0.9], [0.16, 0.95]];
+/** A frame's cosine against a text query → how likely it shows that (measured, section 14.7). */
+export const PICTURE_CURVE: [number, number][] = [[0.07, 0.1], [0.1, 0.2], [0.12, 0.35], [0.135, 0.56], [0.15, 0.8], [0.17, 0.9]];
 export const pictureRelevance = (cosine: number) => curve(PICTURE_CURVE, cosine);
+
+/** A row under this is shown as `weak` (dimmed), whatever found it. */
+export const RELEVANCE_WEAK = 0.3;
 ```
 
 | Way | Relevance | Where the numbers come from |
 |---|---|---|
-| Words, said word for word | 1 | exact evidence |
-| Words, all of them close together | 0.9 | as today |
-| Words, a fraction f of them | 0.9 × f (never under half) | as today |
-| Meaning | `meaningRelevance(cosine) × lift` | **measured** (`docs/meaning-search/bench.mjs`, last table): the first hit is right 0 times of 12 under 0.545, 6 of 12 from 0.545 to 0.575, 20 of 35 from 0.575 to 0.65, 21 of 27 from 0.65 to 0.70, 20 of 20 above |
-| Picture | `pictureRelevance(cosine) × (0.7 + 0.3 × score)`, `score` being today's lift fraction | **only one point is measured** (header of `footage-search.ts`: under 0.075 a hit is right 4 times of 514, at or above it 106 of 191; and the study: things that are not there score 0.07 to 0.08, some real hits 0.08 to 0.09). The rest of the curve is a starting value: package 9's bench must measure it by eye on real footage before it is called final. Say so in the constant's comment. |
-| Visual log caption | words relevance of the caption, joined with its best frame's picture relevance (below) | as today, on the new scale |
+| Words, said word for word | 1 | judged right 14 of 14 |
+| Words, all of them close together | 0.9 | as today; judged right 11 of 12 from 0.7 to 0.95 |
+| Words, a fraction f of them | 0.9 × f (never under half) | as today; under 0.5: right 11 of 41, partly 14 more (gain 0.44, close to its score) |
+| Meaning | `meaningRelevance(cosine) × lift` | the table in section 2.2; the lift factor was measured (section 6.3) |
+| Picture | `pictureRelevance(cosine)` | right / partly / judged: under 0.1, 26 / 21 / 182; 0.10 to 0.12, 21 / 20 / 98; 0.12 to 0.14, 32 / 9 / 65; 0.14 and up, 14 / 8 / 22. Being the best picture of its search, or its lift over the others, added nothing reliable once the cosine is known (tried: `× (0.7 + 0.3 × lift)` and a floor for the best picture; section 14.7). |
+| Visual log caption | words relevance of the caption, joined with its best frame's picture relevance (below) | **not measured**: the material had no visual logs. Same rule as speech with a picture. |
 
-"Find similar" (`like`) compares pictures with pictures, whose cosines sit much higher: it keeps today's relative score. `mergeHits` gets a last parameter `{ pictures?: "calibrated" | "relative" }` (default `"calibrated"`); `Footage.search` passes `"relative"` for a `like` search.
+What changes for `weak`: a row is weak when its relevance is under `RELEVANCE_WEAK`. For a picture that is a cosine under about 0.113 (today: under `WEAK_SIMILARITY`, 0.075, which the comparison found too low: 42 right of 243 picture hits from 0.075 to 0.12). For meaning it is `MEANING_SURE`. `WEAK_SIMILARITY` keeps two jobs: a picture under it never joins another row (14.3), and "find similar" keeps using it as today.
+
+"Find similar" (`like`) compares pictures with pictures, whose cosines sit much higher: it keeps today's relative score and weak rule. `mergeHits` gets a last parameter `{ pictures?: "calibrated" | "relative" }` (default `"calibrated"`); `Footage.search` passes `"relative"` for a `like` search.
 
 ### 14.3 The same moment found in more than one way is one row
 
-Two findings that agree are stronger than either: `join(a, b) = 1 − (1 − a) × (1 − b)`.
+Two findings that agree are stronger than either: `join(a, b) = 1 − (1 − a) × (1 − b)`. Measured: joining a picture with **any** speech hit (words or meaning) is better than joining it only with word hits, which is better than not joining (section 14.7; it also removes most rows that showed the same moment twice: 6 left in the first five rows of 78 queries, against 21 without joining). `max(a, b) + 0.25 × min(a, b)` in place of `join` gave the same score: keep `join`.
 
 In `mergeHits`:
 
-1. Text hits as today. A described scene shown at its best frame (`seen`): its relevance is `join(words relevance, pictureRelevance(that frame's cosine))` when the frame is not weak, else the words relevance alone. (This replaces `SEEN_BONUS`.)
+1. Text hits as today. A described scene shown at its best frame (`seen`): its relevance is `join(words relevance, pictureRelevance(that frame's cosine))` when the frame's cosine is at least `WEAK_SIMILARITY`, else the words relevance alone. (This replaces `SEEN_BONUS`.)
 2. A picture hit whose peak is inside a described scene that matched: it is that scene, as today; the scene's relevance is `join` of the two. (This replaces the `floor` map.)
-3. **New:** a picture hit whose peak is within a speech hit of the same asset (from 1 second before its start to 1 second after its end): one row. It keeps the speech hit's range, peak and text, gets `also: ["visual"]`, and its relevance is the `join`. It is `weak` only when both were.
+3. **New:** a picture hit whose cosine is at least `WEAK_SIMILARITY` and whose peak is within a speech hit of the same asset (from 1 second before its start to 1 second after its end; a word hit or a meaning hit alike): one row. When several speech hits qualify, the one with the highest relevance takes it; a speech hit takes at most one picture (the first, which is the best). The row keeps the speech hit's range and text, takes the picture's peak (the frame that matched is where the person lands), gets `also: ["visual"]`, and its relevance is the `join`.
 4. Everything else is a row of its own.
-5. Sort by relevance, highest first; on a tie a text hit before a picture hit, then input order. Cut at `limit`. `score` = the relevance rounded to 3 decimals.
+5. Sort by relevance, highest first; on a tie a text hit before a picture hit, then input order. Cut at `limit`. `score` = the relevance rounded to 3 decimals; `weak` = relevance under `RELEVANCE_WEAK`.
 
 `FootageHit` and `FootageSearchHit` get `also?: ("visual" | "speech" | "log")[]` (the other ways that found the same moment). `Footage.search` passes it through; `hitsForModel` gives it to the assistant as `also`.
 
@@ -825,37 +846,80 @@ In `web/src/ui/footage-search.ts`, `render()`:
 
 - **No groups.** Remove the two headings and the split: `this.rows = rows`, in the server's order. A hit that is not in the edit already looks different (the `out` class, the file's time with its tooltip) and still opens the media window. The texts `footageUi.groupTimeline` and `footageUi.groupMedia` go away when nothing else uses them (the media window's scene list has its own heading; leave it).
 - **How it was found:** `howIcon` draws one small icon per way: the hit's own, then one for each entry of `also`, each with its tooltip.
-- Weak rows stay dimmed, as today. No number, bar or percentage is drawn: the order is the message.
+- Weak rows stay dimmed, as today (now: relevance under 0.3). No number, bar or percentage is drawn: the order is the message.
 
 The scope toggle is unchanged: "only what is in the timeline" is still one click away for someone who wants only that.
 
 ### 14.5 The assistant
 
-`search_footage`'s description: replace "score (0..1, relative to the best hit of this search)" with "score (0..1: how likely the hit is what was asked, comparable between hits found by picture, by words and by meaning; `also` lists the other ways that found the same moment)". `find_similar` keeps its sentence. The `chriscut-footage` skill gets the same sentence.
+`search_footage`'s description: replace "score (0..1, relative to the best hit of this search)" with "score (0..1: how likely the hit is what was asked, comparable between hits found by picture, by words and by meaning; under 0.3 it is marked weak and is usually not it; `also` lists the other ways that found the same moment)". `find_similar` keeps its sentence. The `chriscut-footage` skill gets the same sentence.
 
 ### 14.6 Tests
 
 `test/footage-core.test.ts` (several `mergeHits` cases there assert today's order: rewrite them for the scale, do not delete them):
 
-- `curve`: the points themselves, between two points, flat outside.
-- A picture hit just above 0.075 ranks under a sure meaning hit and under "all the words close together"; a picture hit at 0.12 ranks above "half of the words".
-- The best picture hit of a search is no longer 1.0 by itself: two searches whose best frames have cosines 0.08 and 0.13 give different scores.
-- A picture hit inside a speech hit: one row, `also: ["visual"]`, score = `join` of the two, the speech hit's text and range.
+- `curve`: the points themselves, between two points, flat outside; `MEANING_CURVE` and `PICTURE_CURVE` rise (never fall) from point to point.
+- A picture hit at 0.09 (0.167) ranks under "half of the words" (0.45) and is `weak`; a picture hit at 0.15 (0.8) ranks under "all the words close together" (0.9), above a word hit with 80% of the words (0.72) and above a meaning hit at 0.7 (0.68 × lift).
+- The best picture hit of a search is no longer 1.0 by itself: two searches whose best frames have cosines 0.08 and 0.13 give different scores (0.133 and about 0.49), and the first is `weak`.
+- A picture hit at 0.12 or more inside a speech hit (word hit, then meaning hit): one row, `also: ["visual"]`, score = `join` of the two, the speech hit's text and range, the picture's peak. A picture under 0.075 inside a speech hit stays its own row and the speech row is unchanged.
+- Two picture hits inside the same speech hit: the first joins, the second is its own row.
 - A described scene with its picture: `join`, one row (the cases that used `SEEN_BONUS` and the floor).
-- `pictures: "relative"`: today's order for "find similar".
+- `pictures: "relative"`: today's order and weak rule for "find similar".
 - Ties: text first.
+
+`test/meaning-core.test.ts`: `meaningRelevance` at 0.6, 0.632 (about 0.3) and 0.8; a meaning hit's row is weak under `MEANING_SURE`.
 
 `test/footage.test.ts`: the answer's `score` values and order where asserted; `also` reaches the assistant's tool answer.
 
 `test/footage-ui.test.ts` (about line 530 asserts the two headings): assert there are no headings, that the rows are in the server's order with a hit outside the edit above a weaker one inside it, and that a row found two ways shows two icons.
 
-### 14.7 What must be measured before this is called final
+### 14.7 The comparison that settled it
 
-- The picture curve (one measured point today).
-- The meaning curve on real transcripts (made-up ones today).
-- Whether the join of a picture with speech is right on real projects: it assumes the two findings are independent, which is the usual simplification.
+**Material.** Five real videos, 21 minutes in all: three the user shared (a Christmas decoration video in Portuguese, 84 s, vertical; a skateboard video with no speech, 121 s; an English Q&A of a couple, 13.8 min) and two from Wikimedia Commons in Portuguese (a campus visit to a stingless-bee house, 177 s; a talking head on balloons and aircraft, 68 s). Picture indexes made with the app's own `indexMedia` and the real SigLIP 2; transcripts by Whisper large-v3-turbo with word times; meaning by gte-multilingual-base int8 with the passages and search of `docs/meaning-search/bench.mjs`.
 
-Package 9's bench script prints, for a list of real queries with their right moments, the rank of the right moment under today's order and under this one. If this one is not better on the user's own projects, keep the scale and change the curves, not the idea.
+**Queries.** 94, written before looking at any result: 36 about what is seen (4 of them also said), 12 said word for word, 30 said in other words (some in the other language: Portuguese queries for the English video), and 16 about things in none of the videos.
+
+**Judging.** The first five rows of every ordering, pooled per query: 558 moments for the 78 answerable queries. Each moment was shown as its best frame and the words said there, without saying which ordering or which way found it, and graded 2 (it), 1 (related, not it) or 0 (wrong) by three independent AI judges, a third of the queries each. A moment shown twice in the first five counts once.
+
+**Result** (nDCG@5: 1 is the best order possible from what was judged; "first" = the first row is right; "in 3" = a right row in the first three):
+
+```
+                                          all 78 queries              seen 36   said 12   meaning 30
+                                          nDCG@5  first   in 3        nDCG@5    nDCG@5    nDCG@5
+today (words + pictures)                  0.671    51%    60%         0.927     0.780     0.329
+plan v1 (meaning added, today's order)    0.768    51%    77%         0.877     0.854     0.607
+rank fusion (RRF, k = 60)                 0.815    55%    81%         0.745     0.954     0.841
+scale, first-guess curves, no join        0.850    67%    77%         0.887     0.944     0.769
+scale, first-guess curves, join words     0.860    68%    78%         0.890     0.946     0.790
+scale, first-guess curves, join all       0.866    71%    79%         0.882     0.946     0.816
+scale, measured curves, join all (CHOSEN) 0.878    68%    79%         0.871     0.952     0.856
+  same (without the lift factor), plus a
+  floor of 0.6 for the best picture
+  of a search (rejected, below)           0.881    69%    79%         0.901     0.962     0.825
+```
+
+Two-fold check of the curve fitting (curves and options chosen on half the queries, measured on the other half): 0.862 and 0.883, against 0.860 and 0.872 for the first-guess curves. **Most of the gain is the scale and the join, not the fine shape of the curves.**
+
+What the chosen relevance means, from the same judgments (queries about nothing count as wrong):
+
+```
+relevance     rows   right   right or partly
+under 0.3     247     10%        21%
+0.3 to 0.5     94     23%        36%
+0.5 to 0.7     66     53%        82%
+0.7 and up     63     68%        98%
+```
+
+Queries about nothing: today the first row always scores 1.0. With the scale, 12 of the 16 have every row under 0.3 (all dimmed); on the 78 real queries, 10 have a first row under 0.3.
+
+**Decisions taken from it:**
+
+- The scale of 14.2 with the measured curves, joining a picture with any speech hit (14.3). Done: not to be reopened without a new comparison.
+- Not rank fusion: best on meaning queries, but it puts a weak first picture on top of what is seen (first row right 36% of the time on those queries, against 64% to 81%) and its numbers mean nothing to show or to tell the assistant.
+- Not a floor for the best picture of a search: it helps queries about what is seen (0.901) but gives 10 of the 16 queries about nothing a row at 0.6 that looks sure, which breaks what the number means. The difference on all queries (0.881 against 0.878) is within noise.
+- **The cost, said plainly:** on queries about what is seen, the first row is right 64% of the time, against 81% today. Today the best picture of every search scores 1.0, which puts the right picture first on those queries, and is also why a query about nothing shows a "sure" picture and why an answer by speech is almost never first (3% on the meaning queries, 60% now). The rows lost are modest pictures (cosine 0.10 to 0.12) under a half match of the words or a meaning passage around 0.6.
+
+**Limits:** AI judges, not the person editing; one judge per query; 21 minutes of footage from five videos; one x86 processor; no visual logs in the material (the caption path is unmeasured); the curves were fitted on the same judgments they are reported on (the two-fold check above is the honest number). Package 9 repeats the same measurement on the user's own projects; if the scale loses there, change the curves, not the idea.
 
 ---
 
@@ -864,7 +928,8 @@ Package 9's bench script prints, for a list of real queries with their right mom
 1. Tokenizer: Python `sentencepiece` on `sentencepiece.bpe.model` against Hugging Face's fast tokenizer on 408 texts: they differ on 10 (the fast one keeps an extra `▁` for trailing white space, and treats the literal text `<s>` as a special token). The reference here follows `sentencepiece`, which is what a transcript needs. The JavaScript reference against Python `sentencepiece`: 408 of 408, and 4000 of 4000 random Unicode strings.
 2. Pipeline: the same text through Python (tokenizers + onnxruntime) and through the JavaScript reference + `onnxruntime-node` gave the same similarity table for the e5 model card's example.
 3. Models: every row of the table in 2.1 is the same script with another model file, passages of 40 words, the best threshold for each model at no more than 0.5 wrong rows per query about nothing.
-4. Passage size and thresholds: `docs/meaning-search/bench.mjs` as committed. Its last table (how often a hit of a given cosine is the right passage) is what `MEANING_CURVE` in section 14.2 is drawn from.
+4. Passage size and the first thresholds: `docs/meaning-search/bench.mjs` as committed (made-up transcripts).
+5. The final thresholds, both curves and the choice of ordering: the comparison of section 14.7, `docs/meaning-search/compare/` (real videos, real models, judged results).
 
 To run the bench: put the two files of section 2.1 in a folder, `npm install`, then `node docs/meaning-search/bench.mjs <folder>` (add `v` for every query).
 
@@ -902,6 +967,5 @@ web/src/onboarding.ts               the row
 test/setup-env.ts                   CHRIS_MEANING → CHRIS_MEANING_REAL
 test/helpers.ts                     fakeMeaningModel, fakeMeaningEmbedder
 test/*.test.ts                      section 9
-scripts/meaning-bench.mts           new (package 9)
 CLAUDE.md, docs/ARCHITECTURE.md, docs/PLAN-SEMANTIC-SEARCH.md, docs/guide/settings.md, assets/agent-skills/chriscut-footage/SKILL.md
 ```
