@@ -334,7 +334,8 @@ export interface ChatContext {
 }
 
 /** Where the assistant panel is: the timeline (its usual column) or the Text screen. */
-export type ChatScreen = "timeline" | "text";
+/** Where the assistant panel is: the timeline's column, the Text screen, or the Edit with AI drawer. */
+export type ChatScreen = "timeline" | "text" | "journey";
 
 /** The open sequence, for "this element" / "here" requests inside an animation (HyperFrames or Remotion alike). */
 export interface ChatSequenceContext {

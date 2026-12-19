@@ -245,7 +245,7 @@ async function finishOnboarding(): Promise<void> {
 }
 
 /** Opens a project file (.chris or legacy project.json): starts the server the first time, then switches. */
-async function openProject(file: string): Promise<void> {
+async function openProject(file: string, o: { journey?: boolean } = {}): Promise<void> {
   file = path.resolve(file);
   try {
     if (!server) {
@@ -298,7 +298,8 @@ async function openProject(file: string): Promise<void> {
   await saveState();
   app.addRecentDocument(file);
   buildMenu();
-  await win?.loadURL(server.url).catch(ignoreAbort);
+  // A project just made starts in Edit with AI (docs/AI-JOURNEY.md, 8.3).
+  await win?.loadURL(o.journey ? `${server.url}/?journey=new` : server.url).catch(ignoreAbort);
 }
 
 /** "Importar projeto do Google Drive": in the editor, its own dialog; on the start screen, drive.html. */
@@ -355,7 +356,7 @@ async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?
     if ("existing" in r) return { existing: r.existing, error: t("start.npExists", { name }) };
     state.projectsDir = parent;
     await saveState();
-    await openProject(r.file);
+    await openProject(r.file, { journey: true });
     return {};
   } catch (e) {
     return { error: (e as Error).message };

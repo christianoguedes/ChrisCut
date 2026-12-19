@@ -236,6 +236,21 @@ describe("auto reframe on the server", () => {
     expect(mid.json.t).toBeCloseTo(2, 3);
   });
 
+  it("by file (the journey's Framing step): the frame and the people of a file, with no clip", async () => {
+    const f = await fetch(`${srv.url}/api/reframe/asset/v/frame?t=1`);
+    expect(f.status).toBe(200);
+    expect(f.headers.get("content-type")).toMatch(/image\/jpeg/);
+    const r = await api<{ t: number; width: number; height: number; people: { box: number[]; score: number }[] }>("POST", "/api/reframe/asset/v/detect", { t: 1 });
+    expect(r.status).toBe(200);
+    expect([r.json.width, r.json.height]).toEqual([320, 180]);
+    expect(r.json.people).toHaveLength(2);
+    const a = personA(1);
+    r.json.people[0].box.forEach((v, i) => expect(v).toBeCloseTo(a[i], 3));
+    // A picture or an unknown file is refused.
+    expect((await api("POST", "/api/reframe/asset/img/detect", {})).status).toBeGreaterThanOrEqual(400);
+    expect((await api("POST", "/api/reframe/asset/nope/detect", {})).status).toBeGreaterThanOrEqual(400);
+  });
+
   let trackUrl = "";
 
   it("analyses the clip and writes its keyframes on the project", async () => {

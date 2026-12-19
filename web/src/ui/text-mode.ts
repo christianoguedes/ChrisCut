@@ -20,6 +20,7 @@ import { api, withEnvelope, type TranscriptListItem } from "../api.js";
 import { askAssistant, type AssistantDock } from "./chat.js";
 import { h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
+import { NodeMover } from "./move-nodes.js";
 
 export type { TextScreenId } from "../../../src/core/text-journey.js";
 
@@ -189,7 +190,7 @@ export interface TextModeEnv {
   previewProject?(map: PreviewMap | null): void;
 }
 
-/** Where a moved node lives in the Timeline layout: parent and the node after it. */
+/** Where a moved node lives in the Timeline layout: parent and the node after it (the full timeline's own home). */
 interface Home {
   node: HTMLElement;
   parent: Node;
@@ -214,7 +215,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
  * The cached transcript bundles of the project's files, kept fresh by the
  * "transcript" events (the same requests the editor makes).
  */
-class ScriptCache {
+export class ScriptCache {
   readonly scripts: ScriptSources = new Map();
   private list = new Map<string, string>();
   private have = new Map<string, string>();
@@ -271,7 +272,7 @@ class ScriptCache {
 
 export class TextMode {
   private open_ = false;
-  private homes: Home[] = [];
+  private readonly mover = new NodeMover();
   private readonly root = $("textMode");
   private readonly bar = h("div", { class: "tm-bar", hidden: true });
   private readonly cols = h("div", { class: "tm-cols" });
@@ -473,8 +474,7 @@ export class TextMode {
     this.showFullTimeline(false);
     this.env.assistant.leave();
     this.time.remove();
-    for (const m of this.homes.reverse()) m.parent.insertBefore(m.node, m.next);
-    this.homes = [];
+    this.mover.restore();
     this.root.hidden = true;
     document.body.classList.remove("texto");
     this.open_ = false;
@@ -491,8 +491,7 @@ export class TextMode {
   }
 
   private move(node: HTMLElement, into: HTMLElement, before: Node | null = null): void {
-    this.homes.push({ node, parent: node.parentNode!, next: node.nextSibling });
-    into.insertBefore(node, before);
+    this.mover.move(node, into, before);
   }
 
   private paintModeSwitch(): void {

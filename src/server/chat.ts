@@ -1327,6 +1327,10 @@ const TEXT_SCREENS: Record<TextScreenId, string> = {
 
 /** The screen the person is talking from: on the Text screen, "this text", "here" and "the captions" refer to the script and its captions. */
 export function screenLines(c: ChatContext | undefined): string[] {
+  if (c?.screen === "journey")
+    return [
+      "screen: Edit with AI (the person is in the Edit with AI journey, after the build: this conversation is the build's; \"the edit\" is what the build made, and the person reviews it there with you beside them)",
+    ];
   if (c?.screen !== "text") return [];
   const out = [
     'screen: Text (the person is in the text screen: the transcript/script of the edit and its captions, with you beside them; "the text", "this sentence" and "the captions" refer to it). Read the script with get_script; follow the chriscut-subtitles skill',
@@ -2164,7 +2168,7 @@ export class ChatSession {
   async useScreen(screen: ChatScreen): Promise<ChatState> {
     if (!this.loaded) await this.load();
     if (screen === this.screen || this.abort) return this.state();
-    if (screen !== "timeline" && screen !== "text") throw new Error(`unknown screen: ${String(screen)}`);
+    if (screen !== "timeline" && screen !== "text" && screen !== "journey") throw new Error(`unknown screen: ${String(screen)}`);
     if (this.items.length) await this.save();
     else this.screenIds[this.screen] = this.id;
     const keep = { agent: this.agent, model: this.model, effort: this.effort, acp: this.acpSaved };

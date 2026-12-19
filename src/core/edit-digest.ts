@@ -423,7 +423,7 @@ export function factsSummary(f: EditFacts): { summary: string; line: string } {
   const kind = t(`editDigest.kind.${f.kind}` as "editDigest.kind.talk");
   const head = [kind, fmtSeconds(f.duration), f.format.aspect];
   const parts: string[] = [];
-  if (f.captions) parts.push(t(`editDigest.captions.${f.captions.lines}` as "editDigest.captions.one", { animation: f.captions.animation }));
+  if (f.captions) parts.push(t(({ one: "editDigest.captions1", two: "editDigest.captions2", word: "editDigest.captionsWord" } as const)[f.captions.lines], { animation: f.captions.animation }));
   if (f.music) parts.push(t(f.music.ducked ? "editDigest.musicUnder" : "editDigest.music"));
   if (f.narration) parts.push(t("editDigest.narration"));
   if (f.framing) parts.push(t(f.framing.follow === "speaker" ? "editDigest.followSpeaker" : "editDigest.followPerson"));

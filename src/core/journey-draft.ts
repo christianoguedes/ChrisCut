@@ -61,6 +61,8 @@ export interface JourneyDraft {
     example?: string;
     chosen: Record<string, string>;
     answered?: string;
+    /** "The usual" (S1 control 17): build at once when the plan is routine. */
+    routine?: true;
   };
   plan: JourneyPlan | null;
   fields: Record<string, FieldState>;

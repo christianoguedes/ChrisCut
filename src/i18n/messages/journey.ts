@@ -135,7 +135,7 @@ export default {
   "journey.value.music.level.high": { en: "High", pt: "Alto", es: "Alto", zh: "高" },
   "journey.value.captions.what.all": { en: "All the speech", pt: "Toda a fala", es: "Todo el habla", zh: "全部讲话" },
   "journey.value.captions.what.keywords": { en: "Key words", pt: "Palavras-chave", es: "Palabras clave", zh: "关键词" },
-  "journey.value.captions.lines.one": { en: "One line", pt: "Uma linha", es: "Una línea", zh: "单行" },
+  "journey.value.captions.lines.oneValue": { en: "One line", pt: "Uma linha", es: "Una línea", zh: "单行" },
   "journey.value.captions.lines.two": { en: "Two lines", pt: "Duas linhas", es: "Dos líneas", zh: "双行" },
   "journey.value.captions.lines.word": { en: "Word by word", pt: "Palavra por palavra", es: "Palabra por palabra", zh: "逐词" },
   "journey.value.captions.language.spoken": { en: "As spoken", pt: "Como falado", es: "Como se habla", zh: "原语言" },

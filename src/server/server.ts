@@ -45,7 +45,7 @@
  *   POST /api/chat/stop | /api/chat/config {model?, effort?, agent?} | /api/chat/prepare | DELETE /api/chat (new conversation)
  *   GET  /api/chat/sessions?scope=project|all   saved conversations (history)
  *   POST /api/chat/sessions/open {id, dir?} | /continue {id, agent, dir?} | /delete {id}
- *   POST /api/chat/screen {screen: "timeline"|"text"}   the panel moved: that screen's last conversation (a new one the first time in "text")
+ *   POST /api/chat/screen {screen: "timeline"|"text"|"journey"}   the panel moved: that screen's last conversation (a new one the first time in "text")
  *   GET  /api/agents · POST /api/agents/:id/install | /login … (agents-routes.ts) · POST /mcp/editor (editor tools for ACP agents)
  *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | DELETE /api/settings/elevenlabs-keys/:id
@@ -2460,7 +2460,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.post("/api/chat/sessions/open", chatAction((b) => chat.open(String(b.id ?? ""), optDir(b.dir))));
   app.post("/api/chat/sessions/continue", chatAction((b) => chat.continueWith(String(b.id ?? ""), String(b.agent ?? ""), optDir(b.dir))));
   app.post("/api/chat/sessions/delete", chatAction((b) => chat.remove(String(b.id ?? ""))));
-  app.post("/api/chat/screen", chatAction((b) => chat.useScreen(b.screen === "text" ? "text" : "timeline")));
+  app.post("/api/chat/screen", chatAction((b) => chat.useScreen(b.screen === "text" || b.screen === "journey" ? b.screen : "timeline")));
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ProjectValidationError) {

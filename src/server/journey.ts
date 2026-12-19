@@ -71,6 +71,7 @@ import {
   type StepId,
   type Stretch,
   type ValidProposal,
+  valueKey,
 } from "../core/journey.js";
 import { addJourneyRun, memoryKey, updateJourneyRun, type JourneyRun, type Learning } from "../core/learning.js";
 import type { AutoEditOptions, AutoEditRun } from "../core/auto-edit.js";
@@ -965,7 +966,7 @@ function valueLabel(field: string, value: string): string {
   if (!def) return value;
   if (def.type.kind === "yesno") return t(value === "yes" ? "journey.value.yes" : "journey.value.no");
   if (def.type.kind === "enum" || def.type.kind === "bucket") {
-    const key = `journey.value.${field}.${value}`;
+    const key = valueKey(field, value);
     const s = t(key as "journey.value.yes");
     return s === key ? value : s;
   }

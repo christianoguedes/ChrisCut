@@ -85,6 +85,7 @@ import memoryMsgs from "./memory.js";
 import markupMsgs from "./markup.js";
 import editDigestMsgs from "./editDigest.js";
 import journeyMsgs from "./journey.js";
+import journeyUiMsgs from "./journeyUi.js";
 
 export const MESSAGES = {
   ...commonMsgs,
@@ -173,6 +174,7 @@ export const MESSAGES = {
   ...markupMsgs,
   ...editDigestMsgs,
   ...journeyMsgs,
+  ...journeyUiMsgs,
 };
 
 export type MessageKey = keyof typeof MESSAGES;

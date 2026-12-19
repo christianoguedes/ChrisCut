@@ -43,7 +43,7 @@ import type { ReframeSettings } from "../../src/core/reframe.js";
 import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { frameSize, KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
-import { t } from "../../src/i18n/index.js";
+import { t, tn } from "../../src/i18n/index.js";
 // The screens of Text mode register themselves (web/src/ui/text-mode.ts).
 import "./ui/text-steps/sources.js";
 import "./ui/text-steps/passages.js";
@@ -51,6 +51,18 @@ import "./ui/text-steps/transcribing.js";
 import "./ui/text-steps/cuts.js";
 import "./ui/text-steps/finding.js";
 import "./ui/text-steps/captions-step.js";
+import { JourneyMode } from "./ui/journey/journey-mode.js";
+import { Stretches } from "./ui/stretches.js";
+import "./ui/journey/screens/request.js";
+import "./ui/journey/screens/waiting.js";
+import "./ui/journey/screens/text.js";
+import "./ui/journey/screens/script.js";
+import "./ui/journey/screens/framing.js";
+import "./ui/journey/screens/narration.js";
+import "./ui/journey/screens/music.js";
+import "./ui/journey/screens/captions.js";
+import "./ui/journey/screens/building.js";
+import "./ui/journey/screens/review.js";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 applyIcons();
@@ -73,6 +85,9 @@ const marks = (): { in?: number; out?: number } => ({ in: store.view.in, out: st
 // Footage search: the field among the timeline's tools (Ctrl+F), and the media window for a file or a moment that is not in the edit.
 const mediaWindow = (assetId: string, at?: MediaWindowAt) => openMediaWindow({ store, time: () => engine.time, message: showMessage }, assetId, at);
 const footageSearch = new FootageSearch({ store, seek: (t) => seek(t), openMedia: mediaWindow, message: showMessage });
+// Edit with AI: made after the chat and Text mode it uses; the timeline asks for it before (see journeyState).
+let journeyMode!: JourneyMode;
+const stretches = new Stretches(() => timeline.render());
 const timeline = new TimelineView($("timeline"), store, {
   time: () => engine.time,
   seek,
@@ -84,7 +99,11 @@ const timeline = new TimelineView($("timeline"), store, {
   openSequence: (clipId) => void openSequence(clipId),
   message: (text) => showMessage(text, "info"),
   reframe: (clipId) => reframeDialog(clipId),
-  autoEdit: () => void openAutoEdit(),
+  autoEdit: () => void openJourney(),
+  // The timeline is made before the journey: until then, nothing to show.
+  journeyState: (): "building" | "draft" | null => (!journeyMode ? null : journeyMode.building() ? "building" : journeyMode.hasDraft() ? "draft" : null),
+  stretches: () => (engine.timeline ? stretches.places(engine.timeline.clips) : []),
+  openStretch: (run) => void journeyMode.open({ stretch: run }),
   newAnimation: () => openAnimation(),
   search: footageSearch.el,
 });
@@ -347,6 +366,66 @@ const textMode = new TextMode({
   previewProject: setPreviewProject,
 });
 
+// Edit with AI (docs/AI-JOURNEY.md): the full-screen journey from a request to a built edit.
+journeyMode = new JourneyMode({
+  store,
+  playback: {
+    time: () => engine.time,
+    seek: (t) => seek(t),
+    play: () => (stopShuttle(), engine.play()),
+    pause: () => stop(),
+    toggle: () => (shuttleRate ? stop() : engine.toggle()),
+    playing: () => engine.playing,
+  },
+  message: showMessage,
+  fit: () => fit(),
+  previewProject: setPreviewProject,
+  dockAssistant: (host) => void chat.dock(host, host ? { context: "journey" } : {}),
+  openSettings: (section) =>
+    void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section, onClose: () => window.dispatchEvent(new Event("chriscut:settings-closed")) }),
+  selection: () => (store.selection?.kind === "clip" ? [store.selection.id] : []),
+  closeText: () => {
+    if (textMode.isOpen) textMode.close();
+  },
+  openText: (params) => textMode.open({ screen: "editor", params }),
+  changed: () => timeline.paintJourneyButton(),
+  landed: (run) => void landStretch(run),
+  chat: {
+    newConversation: () => chat.newConversation(),
+    send: (text, o) => chat.sendJourney(text, o),
+    stop: () => api.chatStop().then(() => {}),
+    busy: () => chat.busy,
+  },
+});
+
+/** The green button (8.1): the journey, after what is waiting to be saved. */
+async function openJourney(): Promise<void> {
+  await store.flush().catch(() => {});
+  if (textMode.isOpen) textMode.close();
+  await journeyMode.open();
+}
+
+/** Back on the timeline after a build (8.4): the playhead at the stretch, its clips selected, a toast. */
+async function landStretch(run: string): Promise<void> {
+  const list = await api.journeyStretches().then((r) => r.stretches, () => []);
+  const s = list.find((x) => x.run === run);
+  stretches.refresh();
+  if (!s) return;
+  const place = stretches.places(engine.timeline?.clips ?? []).find((x) => x.run === run);
+  if (place) void seek(place.start);
+  const first = s.clips.find((id) => store.project.clips.some((c) => c.id === id));
+  if (first) store.select({ kind: "clip", id: first });
+  document.querySelector(".tm-toast")?.remove();
+  const len = place ? place.end - place.start : s.review.stats.to;
+  const m = Math.floor(len / 60);
+  const el = document.createElement("div");
+  el.className = "tm-toast";
+  el.setAttribute("role", "status");
+  el.textContent = t("journey.toast", { n: s.n, beats: tn("journey.count.beats", s.review.stats.beats || s.review.script.beats.length), length: `${m}:${String(Math.round(len - m * 60)).padStart(2, "0")}` });
+  $("stage").append(el);
+  window.setTimeout(() => el.remove(), 6000);
+}
+
 // The chat column: open by default on wide screens; the choice is remembered.
 function setChatOpen(open: boolean): void {
   document.body.classList.toggle("chat-open", open);
@@ -549,6 +628,7 @@ function applyView(): void {
   engine.hqWhenPaused = hq;
   const tab = v.panel ?? "library";
   if (tab === "script") {
+    if (journeyMode.isOpen) journeyMode.leave("keep");
     if (!textMode.isOpen) textMode.open();
   } else {
     if (textMode.isOpen) textMode.close();
@@ -789,6 +869,20 @@ function pageTextSelected(): boolean {
 
 window.addEventListener("keydown", (e) => {
   const el = e.target as HTMLElement;
+  // Edit with AI: its own keys (Ctrl/Cmd+Z, Ctrl/Cmd+Enter); the timeline's wait, except Space (play) and "?".
+  if (journeyMode.isOpen) {
+    if (journeyMode.handleKey(e)) return;
+    if (el.closest(`${EDITABLE}, dialog`) || document.querySelector("dialog:modal")) return;
+    if (isHelpKey(e)) {
+      e.preventDefault();
+      toggleShortcutsHelp();
+    } else if (e.key === " " && !e.ctrlKey && !e.metaKey && !el.closest(ACTIVATABLE)) {
+      e.preventDefault();
+      if (shuttleRate) stop();
+      else engine.toggle();
+    }
+    return;
+  }
   // Text mode is worked with the keyboard (Tab, arrows, Space, Enter): a focused control keeps its keys
   // (the text's toolbar buttons too, before the text takes Enter and the arrows for its words).
   if (textMode.isOpen && textControlKey(e, el)) return;
@@ -1140,7 +1234,10 @@ connectEvents(
     }
     else if (ev.type === "chat") chat.onEvent(ev.event);
     else if (ev.type === "animation-version") pushAnimationVersion(ev.version);
-    else if (ev.type === "auto-edit") autoEdit.onRun(ev.run);
+    else if (ev.type === "auto-edit") {
+      autoEdit.onRun(ev.run);
+      stretches.refresh();
+    }
     else if (ev.type === "learning") void autoEdit.loadLearning();
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
     else if (ev.type === "agent") {
@@ -1159,6 +1256,9 @@ connectEvents(
     }
     // The screen on show in Text mode gets every event (transcripts, jobs, the AI jobs' progress).
     textMode.onEvent(ev);
+    // And the journey's screen.
+    journeyMode.onEvent(ev);
+    if (ev.type === "auto-edit") timeline.paintJourneyButton();
     // The library's visual log marks follow the snapshot (no list rebuild).
     if (ev.type === "project" && store.project) library.syncVisualLog();
     backgroundMark.onEvent(ev);
@@ -1188,6 +1288,15 @@ const booted = api.project().then(async (s) => {
   engine.setSnapshot(s);
   store.receive(s);
   fit();
+  stretches.refresh();
+  timeline.paintJourneyButton();
+  // A new project made in the desktop app opens in the journey (8.3).
+  const q = new URLSearchParams(location.search);
+  if (q.get("journey") === "new") {
+    q.delete("journey");
+    history.replaceState(null, "", `${location.pathname}${q.size ? `?${q}` : ""}${location.hash}`);
+    if (!store.project.clips.length) void journeyMode.open({ newVideo: true });
+  }
 });
 booted.catch((e: Error) => showMessage(t("main.loadError", { message: e.message }), "error"));
 window.addEventListener("beforeunload", (e) => {
@@ -1213,6 +1322,7 @@ declare global {
       sequence: SequenceEditor;
       text: TextScreen;
       textMode: TextMode;
+      journey: JourneyMode;
       chat: ChatPanel;
       assistant: AssistantDock;
       /** A job event as the events socket delivers it (the job cards). */
@@ -1230,6 +1340,7 @@ window.chrisCut = {
   sequence,
   text,
   textMode,
+  journey: journeyMode,
   chat,
   assistant,
   showJob,

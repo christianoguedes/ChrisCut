@@ -1120,3 +1120,8 @@ export function lookFields(look: Partial<SubtitleStyle>): Record<string, string>
   const s = SubtitleStyleSchema.parse(look);
   return { "captions.lines": s.lines, "captions.animation": s.animation, "captions.uppercase": s.uppercase ? "yes" : "no" };
 }
+
+/** The i18n key of a value's label: "one" and "other" would read as plural forms, so they take "Value". */
+export function valueKey(field: string, value: string): string {
+  return `journey.value.${field}.${value === "one" || value === "other" ? `${value}Value` : value}`;
+}

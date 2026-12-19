@@ -30,6 +30,8 @@
  * HTTP API (registerReframeRoutes):
  *   GET    /api/reframe/:clipId/frame?t=<source s>   image/jpeg (default t: the middle of the clip)
  *   POST   /api/reframe/:clipId/detect   {t?}       → { t, width, height, people: [{ box, score }] }
+ *   GET    /api/reframe/asset/:assetId/frame?t=     the same by file (the journey's Framing step)
+ *   POST   /api/reframe/asset/:assetId/detect {t?}  the same by file
  *   POST   /api/reframe/:clipId   { target?, smoothness?, framing?, center?, offset?, all?, follow?, transition? } → 202 { job }
  *   DELETE /api/reframe/:clipId                     cancels the clip's analysis, clears its error
  *   GET    /reframe/<name>.json                     a cached track
@@ -279,6 +281,26 @@ export class Reframes {
     return detectFrame(info, this.timeOf(time, range), { detector });
   }
 
+  /** A video file of the library and its whole length (the journey's Framing step: before the build there is no clip). */
+  private assetOf(assetId: string): { info: MediaInfo; range: ReframeRange } {
+    const asset = this.host.project().assets.find((a) => a.id === assetId);
+    const info = asset ? this.host.media().get(asset.id) : undefined;
+    if (!asset) throw new ReframeError(404, t("reframe.noClip"));
+    if (asset.type !== "video" || !canReframe(info)) throw new ReframeError(400, t("reframe.notVideo"));
+    return { info, range: { start: 0, end: info.duration } };
+  }
+
+  async assetFrame(assetId: string, time: unknown): Promise<Buffer> {
+    const { info, range } = this.assetOf(assetId);
+    return frameJpeg(info, this.timeOf(time, range));
+  }
+
+  async assetDetect(assetId: string, time: unknown) {
+    const { info, range } = this.assetOf(assetId);
+    const detector = this.detector();
+    return detectFrame(info, this.timeOf(time, range), { detector });
+  }
+
   /** Brings the clips' states up to date (after every change of the project or its media). */
   async sync(): Promise<void> {
     this.checkProject();
@@ -467,6 +489,20 @@ export function registerReframeRoutes(app: Express, reframes: Reframes, dir: () 
     // The cache folder starts with a dot: allow it (the name was checked above).
     res.sendFile(file, { dotfiles: "allow", headers: { "Cache-Control": "no-cache" } });
   });
+  // By file (docs/AI-JOURNEY.md 13): the same answers, for material that has no clip yet.
+  app.get(
+    "/api/reframe/asset/:assetId/frame",
+    wrap(async (req, res) => {
+      const jpeg = await reframes.assetFrame(String(req.params.assetId), req.query.t);
+      res.set("Cache-Control", "no-store").type("image/jpeg").send(jpeg);
+    }),
+  );
+  app.post(
+    "/api/reframe/asset/:assetId/detect",
+    wrap(async (req, res) => {
+      res.json(await reframes.assetDetect(String(req.params.assetId), req.body?.t));
+    }),
+  );
   app.get(
     "/api/reframe/:clipId/frame",
     wrap(async (req, res) => {

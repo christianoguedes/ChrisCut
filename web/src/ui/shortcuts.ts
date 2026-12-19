@@ -133,6 +133,16 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["Ctrl + H", t("shortcuts.textReplace")],
     ],
   },
+  {
+    // Dispatched by JourneyMode.handleKey (ui/journey/journey-mode.ts), called first from main.ts; Alt + ↑ / ↓ by the
+    // script screen's rows (ui/journey/screens/script.ts). Space and "?" still work; the timeline's keys wait.
+    title: t("journey.title"),
+    items: [
+      ["Ctrl + Enter", t("journey.key.next")],
+      ["Ctrl + Z / Ctrl + Y", t("journey.key.undo")],
+      ["Alt + ↑ / ↓", t("journey.key.move")],
+    ],
+  },
 ];
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
