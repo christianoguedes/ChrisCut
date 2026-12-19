@@ -1,6 +1,7 @@
 /**
- * Text mode's first screens in the real interface (docs/TEXT-JOURNEY.md, section 5;
- * package P8): S1 Sources (Text mode opens on it, step 1, with "Translate to"; a
+ * The Text editor's Sources tools in the real interface (docs/TEXT-JOURNEY.md, section 5;
+ * package P8; since docs/AI-JOURNEY.md 24 tools of the editor, not steps): S1 Sources
+ * (opened from More actions, with "Translate to"; a
  * draft: checking, unchecking and dragging change
  * nothing in the project; the next button's two lines follow table 3.7; next is ONE
  * undo and sends the files without a transcript to transcription with the engine),
@@ -172,16 +173,15 @@ describe("Text mode: Sources, Passages, Transcribing", () => {
   let original = "";
   let depth = 0;
 
-  it("S1: entering with nothing on the timeline transcribed opens Sources, step 1 of five, with no Back and 'Translate to'", async () => {
+  it("S1: Text mode opens on the editor even with nothing transcribed; More actions › Sources opens Sources, with “Back to the text” and 'Translate to'", async () => {
     await openTextMode(page);
+    await expect.poll(screen).toBe("editor");
+    expect(await page.locator(".tm-steps, [data-act=journey-step]").count()).toBe(0);
+    await page.locator("[data-act=text-more]").click();
+    await page.locator('.tmo-item[data-act="more-sources"]').click();
     await expect.poll(screen).toBe("sources");
-    expect(await page.locator(".tm-step[aria-current]").getAttribute("data-step")).toBe("1");
-    expect(await page.locator("[data-act=journey-step]").count()).toBe(5);
-    // Nothing is transcribed yet: the later steps wait for the text (their reason is a tooltip).
-    expect(await page.locator("[data-act=journey-step][data-step='2']").isDisabled()).toBe(true);
-    expect(await page.locator("[data-act=journey-step][data-step='2']").getAttribute("data-tip")).toBe(t("textShell.stepNeedsText"));
-    // The first step: nothing to go back to.
-    expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
+    expect(await page.locator(".tm-steps").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-back]").textContent()).toBe(t("textMore.back"));
     expect(await page.locator("[data-act=src-translate]").textContent()).toBe(t("textCaptions.translateTo"));
     expect(await page.locator("[data-act=src-language]").count()).toBe(0);
     expect(errors).toEqual([]);
@@ -212,10 +212,10 @@ describe("Text mode: Sources, Passages, Transcribing", () => {
     expect(await checkedOrder()).toEqual(["fala", "extra"]);
     expect(await row("extra").locator(".tsa-state").textContent()).toBe(t("textStart.stNew"));
     expect(await nextWhat()).toBe(`${t("textShell.nextStep")} · ${tn("textStart.transcribesN", 1, { time: "0:06" })}`);
-    // Only transcribed files: nothing to transcribe, the next step is Cuts.
+    // Only transcribed files: nothing to transcribe, next is the editor.
     await row("fala").locator("[data-act=src-check]").uncheck();
     expect(await checkedOrder()).toEqual(["extra"]);
-    expect(await nextStep()).toBe(t("textStart.nextCuts"));
+    expect(await nextStep()).toBe(t("textStart.nextEditor"));
     expect(await nextWhat()).toBe(`${t("textShell.nextStep")} · ${t("textStart.nothingToTranscribe")}`);
     // Nothing checked: next is off, with its reason as a tooltip.
     await row("extra").locator("[data-act=src-check]").uncheck();
@@ -325,7 +325,7 @@ describe("Text mode: Sources, Passages, Transcribing", () => {
     expect(await trnRow("fala").locator("[data-act=trn-retry]").textContent()).toBe(t("textStart.retry"));
     expect(await trnRow("outra").getAttribute("data-state")).toBe("tidying");
     // While a file still works, the next button says you can go on.
-    expect(await nextStep()).toBe(t("textStart.nextCuts"));
+    expect(await nextStep()).toBe(t("textStart.nextEditor"));
     expect(await nextWhat()).toBe(`${t("textShell.nextStep")} · ${t("textStart.goOn")}`);
     // Try again starts that file again (with the engine).
     await trnRow("fala").locator("[data-act=trn-retry]").click();
@@ -346,7 +346,7 @@ describe("Text mode: Sources, Passages, Transcribing", () => {
 
 });
 
-describe("A steady list and the steps opened alone (P13c)", () => {
+describe("A steady list and the tools opened alone (P13c)", () => {
   let original = "";
   const steps = () => page.locator(".tm-steps").count();
   const backLabel = () => page.locator("[data-act=journey-back]").textContent();
@@ -514,7 +514,7 @@ describe("A new file in Passages, the busy Suggest button and a bed transcribed 
     await expect.poll(() => row("musica").locator(".tsa-state").textContent(), { timeout: 10_000 }).toBe(t("textStart.stOnTranscribed"));
     expect(await checkedOrder()).toEqual(["extra"]);
     await page.locator("[data-act=journey-next]").click();
-    await expect.poll(screen).toBe("cuts");
+    await expect.poll(screen).toBe("editor");
     expect(await project()).toBe(withIt);
     expect(await undoDepth()).toBe(depth);
     await page.evaluate(() => window.chrisCut.store.undo());

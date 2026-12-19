@@ -56,7 +56,6 @@ export default {
   "textCuts.pausesOver": { en: "Pauses over {n} s", pt: "Pausas acima de {n} s", es: "Pausas de más de {n} s", zh: "超过 {n} 秒的停顿" },
   "textCuts.atOnce": { en: "at once, no AI", pt: "na hora, sem IA", es: "al instante, sin IA", zh: "即时完成，无需 AI" },
   "textCuts.reading": { en: "reading {name}", pt: "lendo {name}", es: "leyendo {name}", zh: "正在读 {name}" },
-  "textCuts.skip": { en: "Go on to the captions without waiting", pt: "Seguir para as legendas sem esperar", es: "Seguir a los subtítulos sin esperar", zh: "不等待，直接去字幕" },
   "textCuts.failed": { en: "Could not look for the cuts: {reason}", pt: "Não foi possível procurar os cortes: {reason}", es: "No se pudieron buscar los cortes: {reason}", zh: "无法查找剪切：{reason}" },
   "textCuts.noConnection": { en: "no connection to the AI", pt: "sem conexão com a IA", es: "sin conexión con la IA", zh: "无法连接到 AI" },
   "textCuts.byHand": { en: "Go on and cut by hand", pt: "Seguir e cortar à mão", es: "Seguir y cortar a mano", zh: "继续并手动剪" },
@@ -89,8 +88,6 @@ export default {
   "textCuts.appliesAuto.one": { en: "applies {n} cut and creates the captions", pt: "aplica {n} corte e cria as legendas", es: "aplica {n} corte y crea los subtítulos", zh: "应用 {n} 处剪切并创建字幕" },
   "textCuts.appliesAuto.other": { en: "applies the {n} cuts and creates the captions", pt: "aplica os {n} cortes e cria as legendas", es: "aplica los {n} cortes y crea los subtítulos", zh: "应用 {n} 处剪切并创建字幕" },
   "textCuts.editor": { en: "Editor", pt: "Editor", es: "Editor", zh: "编辑器" },
-  "textCuts.cuts.one": { en: "{n} cut", pt: "{n} corte", es: "{n} corte", zh: "{n} 处剪切" },
-  "textCuts.cuts.other": { en: "{n} cuts", pt: "{n} cortes", es: "{n} cortes", zh: "{n} 处剪切" },
   "textCuts.chip.explain": { en: "Explain this cut", pt: "Explique este corte", es: "Explica este corte", zh: "解释一下这处剪切" },
   "textCuts.chip.pauses": { en: "Be more aggressive with the pauses", pt: "Seja mais agressivo nas pausas", es: "Sé más agresivo con las pausas", zh: "对停顿剪得更狠一些" },
 } satisfies Msgs;

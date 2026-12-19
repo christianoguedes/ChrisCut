@@ -1,5 +1,5 @@
 /**
- * The editor's More actions (E3): ten items in four groups, each opening its step
+ * The editor's More actions (E3): ten items in four groups, each opening its tool
  * alone (or acting in place: Hide the jumps, Export subtitles), and Highlights
  * (skeleton cards while the AI looks, then cards; New project writes a project of
  * the stretch only). The AI is mocked in the page: nothing real is called. New
@@ -153,7 +153,7 @@ describe("More actions (E3)", () => {
     expect(await page.locator('[data-act="text-more"]').getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("each step item opens its step alone", async () => {
+  it("each tool item opens its tool alone", async () => {
     const cases: [string, Opened][] = [
       ["more-sources", { id: "sources", params: { alone: true } }],
       ["more-passages", { id: "passages", params: { alone: true, assetId: "fala" } }],
@@ -178,10 +178,10 @@ describe("More actions (E3)", () => {
     await openMore();
     await page.locator('.tmo-item[data-act="more-keywords"]').click();
     expect(await page.evaluate(() => window.__tmm().screen)).toBe("editor");
-    // The Captions tab is step 5 (the final review); step 3 is the text again.
-    await expect.poll(() => page.locator(".tm-step.current").getAttribute("data-step")).toBe("5");
+    // The Captions tab; the tab switch brings the text back.
+    await expect.poll(() => page.locator("[data-act=text-tab][data-tab=captions]").getAttribute("aria-checked")).toBe("true");
     expect(await page.locator(".tmo").isVisible()).toBe(false);
-    await page.locator("[data-act=journey-step][data-step='3']").click();
+    await page.locator("[data-act=text-tab][data-tab=cut]").click();
     await expect.poll(() => page.locator(".script-body").isVisible()).toBe(true);
   });
 

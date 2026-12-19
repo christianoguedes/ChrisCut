@@ -219,6 +219,7 @@ const text = new TextScreen($("script"), store, {
   seek: (t) => seek(t),
   message: showMessage,
   openSettings: (closed) => void openSettings(showMessage, undefined, { section: "transcricao", onClose: closed }),
+  openJourney: () => void openJourney(),
 });
 
 /** Opens Text mode on the editor, at a clip's words or at the word said at a timeline time. */
@@ -853,7 +854,7 @@ function pageTextSelected(): boolean {
 
 window.addEventListener("keydown", (e) => {
   const el = e.target as HTMLElement;
-  // Edit with AI: its own keys (Ctrl/Cmd+Z, Ctrl/Cmd+Enter); the timeline's wait, except Space (play) and "?".
+  // Edit with AI: its own keys (Ctrl/Cmd+Z, Ctrl/Cmd+Enter); the timeline's wait, except Space (play), "?" and T (the Text editor).
   if (journeyMode.isOpen) {
     if (journeyMode.handleKey(e)) return;
     if (el.closest(`${EDITABLE}, dialog`) || document.querySelector("dialog:modal")) return;
@@ -864,6 +865,11 @@ window.addEventListener("keydown", (e) => {
       e.preventDefault();
       if (shuttleRate) stop();
       else engine.toggle();
+    } else if (e.code === "KeyT" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      // T: the Text editor; the journey leaves with its draft kept (docs/AI-JOURNEY.md 8.5).
+      e.preventDefault();
+      journeyMode.leave("keep");
+      textMode.open();
     }
     return;
   }

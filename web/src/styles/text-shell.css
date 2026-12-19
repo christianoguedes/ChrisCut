@@ -86,7 +86,7 @@ body.texto .tm-finish {
 body.texto .tm-finish .ico { width: 16px; height: 16px; display: block; }
 .tm-finish:hover { filter: brightness(1.1); }
 .tm-finish:focus-visible, .tm-next:focus-visible, .tm-back:focus-visible, .tm-secondary:focus-visible, .tm-chip:focus-visible,
-.tm-step:focus-visible, .tm-tab:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+.tm-tab:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- the layout: bar, three columns, footer, compact timeline ---------- */
 .tm { grid-area: tm; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; background: var(--bg); }
@@ -157,26 +157,12 @@ body.tm-assist-off .tm-assist { display: none; }
 .tm-chat .chat-head .chat-title, .tm-chat .chat-head .chat-screen-chip { display: none; }
 .tm-chat .chat-empty { display: none; }
 
-/* ---------- step bar (journey) or the editor's toolbars ---------- */
+/* ---------- the editor's toolbars ---------- */
 .tm-bar { display: flex; flex-direction: column; min-width: 0; border-bottom: 1px solid var(--line); background: var(--bg); }
 .tm-bar[hidden] { display: none; }
-.tm-bar-steps { display: flex; align-items: center; min-width: 0; padding: 4px 24px; overflow-x: auto; }
-.tm-bar.tools > .tm-bar-steps { border-bottom: 1px solid var(--line); }
-.tm-bar.tools > :not(.tm-bar-steps) { min-width: 0; }
-.tm-steps { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.tm-step { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
-.tm-step:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
-.tm-step:disabled { cursor: default; opacity: 1; }
-.tm-step.todo:disabled { opacity: .45; }
-.tm-step.current { color: var(--text); font-weight: 700; }
-.tm-step.done { color: var(--text); }
-.tm-step-mark { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 12px; background: var(--panel-3); color: #fff; font-size: 12px; font-weight: 700; }
-.tm-step.current .tm-step-mark { background: var(--accent); }
-.tm-step.done .tm-step-mark { background: var(--audio); }
-.tm-step-note { color: var(--accent); font-size: 12px; font-weight: 600; }
-.tm-step-line { flex: 0 1 32px; min-width: 8px; height: 1px; background: var(--line); }
+.tm-bar.tools > * { min-width: 0; }
 
-/* ---------- footer (journey) ---------- */
+/* ---------- footer ---------- */
 .tm-foot { display: flex; align-items: center; gap: 14px; padding: 12px 24px; border-top: 2px solid var(--line); background: var(--panel); }
 .tm-foot[hidden] { display: none; }
 .tm-back, .tm-secondary {

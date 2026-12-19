@@ -9,7 +9,7 @@ Status: **built** (with the December 2026 revision below). This document is the 
 
 Read sections 1 to 3 before anything else. Then read the screens of your package.
 
-> **Coming change (decided by the owner on 2026-12-19, not built yet).** The journey of steps described here (1 Sources → 2 Cuts → 3 Text → 4 Captions → 5 Review, with its step bar) will be removed: "Edit with AI" (`docs/AI-JOURNEY.md`) becomes the only guided path, and Text mode keeps its editor (the Cut and Captions tabs, More actions and the tools they open alone). What goes, what stays and the tests are in section 24 of `docs/AI-JOURNEY.md` (package J13). Until that package is merged, this document is still what the code does; build nothing new on the journey of steps.
+> **Built (package J13 of `docs/AI-JOURNEY.md`, December 2026).** The journey of steps (1 Sources → 2 Cuts → 3 Text → 4 Captions → 5 Review, with its step bar) is removed: "Edit with AI" (`docs/AI-JOURNEY.md`) is the only guided path. Text mode always opens on the editor, whose two tabs (Text and Captions) are switched at the left of its toolbar, and whose green **Finish the edit** applies the struck cuts and goes back to the timeline. Read sections S0 to S3 as the tools the editor opens alone (Sources, Suggest cuts and its review, Caption style), each with **Back to the text**; E1 to E4 describe Text mode. Anything below about the step bar, "the next step" or opening the first time on Sources no longer holds.
 
 > **Second revision of December 2026 (built; wins over everything below, the first revision included).** The owner found the separate review of the cuts a dead end (only the AI's cuts could be undone there, nothing could be cut by hand, and Back from the text went to the level choice), so:
 >

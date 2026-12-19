@@ -1314,15 +1314,15 @@ export function sequenceLines(s: ChatContext["sequence"]): string[] {
   return out;
 }
 
-/** What each screen of the Text workspace is (docs/TEXT-JOURNEY.md), for the `<editor>` block. */
+/** What each screen of the Text workspace is (the editor and its tools, docs/AI-JOURNEY.md 24), for the `<editor>` block. */
 const TEXT_SCREENS: Record<TextScreenId, string> = {
-  sources: "step 1, Sources: which files go into the text and in which order (nothing changes before the next button)",
-  passages: "step 1, Passages of one file: picking the parts of a file to use",
-  transcribing: "step 1, Transcribing: the files are being transcribed",
-  cuts: "step 2, Cuts: choosing how much may be cut (Manual, Light, Standard, Tight or Summary); nothing is cut yet: the cuts found are proposed in step 3, Text",
-  finding: "step 2, Finding cuts: the AI is reading the transcript for cuts",
-  captions: "step 4, Captions: what to caption (everything, key words or nothing) and the caption style",
-  editor: "Editor (step 3, Text): the text of the edit (cut, move, restore and fix words) with the proposed cuts above it (a switch per kind, the shortest pause that is cut); struck-through proposals leave the video only when the person presses the next button or Remove; its captions tab is step 5, Review: the captions' lines before the edit goes to the timeline",
+  sources: "Sources, a tool of the Text editor: choosing which files are in the text and their order; nothing changes before its button",
+  passages: "Passages, a tool of the Text editor: picking the parts of one file to use",
+  transcribing: "Transcribing, a tool of the Text editor: the files are being transcribed",
+  cuts: "Suggest cuts, a tool of the Text editor: choosing how much may be cut (Manual, Light, Standard, Tight or Summary); nothing is cut yet: the cuts found are proposed in the editor, above the text",
+  finding: "Finding cuts, a tool of the Text editor: the AI is reading the transcript for cuts",
+  captions: "Captions, a tool of the Text editor: what to caption (everything, key words or nothing) and the caption style",
+  editor: "the Text editor: the text of the edit (cut, move, restore and fix words) with the proposed cuts above it (a switch per kind, the shortest pause that is cut); struck-through proposals leave the video only when the person presses Finish or Remove; its Captions tab: the captions' lines before the edit goes back to the timeline",
 };
 
 /** The screen the person is talking from: on the Text screen, "this text", "here" and "the captions" refer to the script and its captions. */

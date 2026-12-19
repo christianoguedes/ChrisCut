@@ -38,7 +38,6 @@ function transcript(assetId: string, texts: string[]): Transcript {
 
 /** The shell's automation hook (window.__tm()), as these tests use it. */
 interface FakeCtx {
-  setStep(step: 1 | 2 | 3 | null, note?: string): void;
   setFooter(f: unknown): void;
   setChips(fixed: { title: string; prompt: string }[], step?: string, opts?: { selection?: boolean }): void;
   go(screen: string): void;
@@ -46,7 +45,7 @@ interface FakeCtx {
 interface TextModeHook {
   isOpen: boolean;
   screen: string | null;
-  go(screen: string): void;
+  go(screen: string, params?: Record<string, unknown>): void;
   register(m: { id: string; mount(host: HTMLElement, ctx: FakeCtx): () => void }): void;
   journey: { added: { cuts: number; captions: number; jumpZoom: boolean } };
 }
@@ -454,7 +453,7 @@ describe("Text mode: the shell", () => {
     await closeTextMode(page);
   });
 
-  it("screens drive the step bar, the footer and the chips; a journey left half way reopens where it was", async () => {
+  it("screens drive the footer and the chips; Text mode has no step bar and always opens on the editor", async () => {
     await page.evaluate(() => {
       const w = window as unknown as Record<string, number>;
       const tm = window.__tm();
@@ -463,7 +462,6 @@ describe("Text mode: the shell", () => {
         mount(host, ctx) {
           host.append(Object.assign(document.createElement("h1"), { textContent: "S1", className: "fake-s1" }));
           (window as unknown as { __s1: FakeCtx }).__s1 = ctx;
-          ctx.setStep(1, "62%");
           ctx.setChips([{ title: "Which files have speech?", prompt: "Which files of this project have speech?" }], "sources");
           ctx.setFooter({ back: { label: "Back", onClick: () => (w.back = (w.back ?? 0) + 1) }, next: { step: "Transcription", what: "transcribes 2 files · 1:00", onClick: () => ctx.go("cuts") } });
           return () => (w.unmounted = (w.unmounted ?? 0) + 1);
@@ -473,7 +471,6 @@ describe("Text mode: the shell", () => {
         id: "cuts",
         mount(host, ctx) {
           host.append(Object.assign(document.createElement("h1"), { textContent: "S2", className: "fake-s2" }));
-          ctx.setStep(2);
           ctx.setFooter({ next: { step: "Review cuts", busy: true, onClick: () => (w.busyClicked = 1) }, secondary: { label: "Cut nothing", icon: "check", onClick: () => {} } });
           return () => {};
         },
@@ -482,17 +479,8 @@ describe("Text mode: the shell", () => {
     await openTextMode(page);
     await page.evaluate(() => window.__tm().go("sources"));
     expect(await visible(".fake-s1")).toBe(true);
-    // Step bar: 1 current (with its note), the four others to do; every step is a button (the current one is off).
-    expect(await page.locator(".tm-step").allTextContents()).toEqual([
-      `1${t("textShell.step1")}62%`,
-      `2${t("textShell.step2")}`,
-      `3${t("textShell.step3")}`,
-      `4${t("textShell.step4")}`,
-      `5${t("textShell.step5")}`,
-    ]);
-    expect(await page.locator(".tm-step.current").getAttribute("aria-current")).toBe("step");
-    expect(await page.locator(".tm-step.current").isDisabled()).toBe(true);
-    expect(await page.locator("[data-act=journey-step]:not(:disabled)").count()).toBe(4);
+    // No step bar on any screen (docs/AI-JOURNEY.md 24).
+    expect(await page.locator(".tm-steps, [data-act=journey-step]").count()).toBe(0);
     expect(await page.locator("[data-act=journey-skip]").count()).toBe(0);
     // Footer: Back on the left, the next button with its two lines.
     expect(await page.locator("[data-act=journey-back]").textContent()).toBe("Back");
@@ -502,7 +490,7 @@ describe("Text mode: the shell", () => {
     const next = await box("[data-act=journey-next]");
     expect(back.x).toBeLessThan(next.x);
     expect(Math.round(next.height)).toBe(52);
-    // Chips: the step's line and the fixed chip (no AI chips yet); a click puts its prompt in the assistant.
+    // Chips: the screen's line and the fixed chip (no AI chips yet); a click puts its prompt in the assistant.
     expect(await page.locator(".tm-chips-line").textContent()).toBe(t("textShell.chipsStep"));
     expect(await page.locator("[data-act=assistant-chip]").allTextContents()).toEqual(["Which files have speech?"]);
     // A screen with words selected asks for the selection's line.
@@ -516,7 +504,7 @@ describe("Text mode: the shell", () => {
     await page.locator("[data-act=journey-back]").click();
     expect(await page.evaluate(() => (window as unknown as Record<string, number>).back)).toBe(1);
 
-    // Next: step 2 with a busy next button (grey, not clickable, opens by itself), step 1 done and clickable.
+    // Next: a busy next button (grey, not clickable, opens by itself).
     await page.locator("[data-act=journey-next]").click();
     expect(await visible(".fake-s2")).toBe(true);
     expect(await page.evaluate(() => (window as unknown as Record<string, number>).unmounted)).toBe(1);
@@ -527,25 +515,14 @@ describe("Text mode: the shell", () => {
     expect(await page.locator("[data-act=journey-next] .tm-spinner").count()).toBe(1);
     // No fixed chips here: the line and the chips are gone.
     expect(await visible(".tm-chips-line")).toBe(false);
-    expect(await page.locator(".tm-step.done").count()).toBe(1);
-    expect(await page.locator(".tm-step.done").isDisabled()).toBe(false);
-    if (shotDir) await page.screenshot({ path: path.join(shotDir, "text-mode-journey.png") });
+    expect(await page.locator(".tm-steps").count()).toBe(0);
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, "text-mode-screen.png") });
 
-    // Leaving half way and coming back reopens S2.
-    await closeTextMode(page);
-    await openTextMode(page);
-    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("cuts");
-    // A done step goes back to it.
-    await page.locator("[data-act=journey-step][data-step='1']").click();
-    expect(await visible(".fake-s1")).toBe(true);
-    // A later step too: 3 is the editor (the text), with its own footer; the next visit opens on the editor.
-    await page.locator("[data-act=journey-step][data-step='3']").click();
-    expect(await page.evaluate(() => window.__tm().screen)).toBe("editor");
-    expect(await page.locator(".tm-step.current").getAttribute("data-step")).toBe("3");
-    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.step4"));
+    // Leaving from a tool and coming back opens the editor (nothing is reopened half way).
     await closeTextMode(page);
     await openTextMode(page);
     await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    expect(await page.locator(".tm-steps").count()).toBe(0);
     await closeTextMode(page);
   });
 
@@ -558,7 +535,6 @@ describe("Text mode: the shell", () => {
         id: "sources",
         mount(host, ctx) {
           host.append(Object.assign(document.createElement("h1"), { textContent: "Keys", className: "fake-keys" }));
-          ctx.setStep(1);
           ctx.setFooter({ back: { label: "Back", onClick: () => w.kBack++ }, next: { step: "Cuts", what: "keys", onClick: () => w.kNext++ } });
           return () => {};
         },
@@ -788,7 +764,7 @@ describe("Text mode: the preview's own project and saves", () => {
 
     await openTextMode(page);
     await page.evaluate(() => window.chrisCut.seek(1.2));
-    await page.evaluate(() => window.__tm().go("captions"));
+    await page.evaluate(() => window.__tm().go("captions", { alone: true, back: "captions" }));
     expect(await page.evaluate(() => window.__tm().screen)).toBe("captions");
     // The preview shows the captions in the last look: high up.
     const sub = page.locator("#overlay .subtitle").filter({ visible: true }).first();
@@ -810,15 +786,99 @@ describe("Text mode: the preview's own project and saves", () => {
     const b2 = (await sub.boundingBox())!;
     expect(b2.y).toBeGreaterThan(b.y + 10);
 
-    // Next: the captions are created where the preview showed them (the dragged place, not the last look's); the final review.
+    // Next: the captions are created where the preview showed them (the dragged place, not the last look's); back on the Captions tab.
     await page.locator("[data-act=journey-next]").click();
     await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
-    await expect.poll(() => page.locator(".tm-step.current").getAttribute("data-step")).toBe("5");
+    await expect.poll(() => page.locator("[data-act=text-tab][data-tab=captions]").getAttribute("aria-checked")).toBe("true");
     const p = await project();
     expect(p.subtitles.items.length).toBeGreaterThan(0);
     expect(p.subtitles.style.y).toBe(dragged);
     await saved();
     expect((await onDisk()).subtitles?.style?.y).toBe(dragged);
+    await closeTextMode(page);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("Text mode is the editor (docs/AI-JOURNEY.md 24)", () => {
+  const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project));
+  const tab = (name: "cut" | "captions") => page.locator(`[data-act=text-tab][data-tab=${name}]`);
+
+  it("opens on the editor even when nothing on the timeline is transcribed; no step bar", async () => {
+    await closeTextMode(page);
+    const before = await project();
+    // Only the file with no transcript on the timeline.
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, clips: s.project.clips.filter((c) => c.asset === "outra").map((c) => ({ ...c, start: 0 })) });
+    });
+    await openTextMode(page);
+    await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
+    // The file waits in its place with "Transcribe" (not a Sources screen).
+    await expect.poll(() => page.locator(".tm-screen-editor .script section.pending").count()).toBe(1);
+    expect(await page.locator(".tm-steps, [data-act=journey-step]").count()).toBe(0);
+    await closeTextMode(page);
+    await page.evaluate((p) => window.chrisCut.store.apply(p), before);
+    expect(errors).toEqual([]);
+  });
+
+  it("the tab switch moves between Cut and Captions and marks the current one; Finish on the Captions tab leaves at once", async () => {
+    await openTextMode(page);
+    expect(await page.locator(".te-tabs").getAttribute("role")).toBe("radiogroup");
+    expect(await tab("cut").getAttribute("aria-checked")).toBe("true");
+    expect(await tab("captions").getAttribute("aria-checked")).toBe("false");
+    expect(await tab("cut").textContent()).toBe(t("textShell.step3"));
+    expect(await tab("captions").textContent()).toBe(t("textShell.step4"));
+    // The Cut tab's footer: no Back, one green Finish.
+    expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.finishEdit"));
+    expect(await page.locator("[data-act=journey-next].finish").count()).toBe(1);
+    await tab("captions").click();
+    await expect.poll(() => tab("captions").getAttribute("aria-checked")).toBe("true");
+    expect(await tab("cut").getAttribute("aria-checked")).toBe("false");
+    expect(await visible(".tm-screen-editor .script-body")).toBe(false);
+    expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
+    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.finishEdit"));
+    await tab("cut").click();
+    await expect.poll(() => tab("cut").getAttribute("aria-checked")).toBe("true");
+    expect(await visible(".tm-screen-editor .script-body")).toBe(true);
+    // Captions whose look was never shown: Finish still leaves at once (no detour through the look).
+    if (!(await project()).subtitles.items.length) {
+      await page.evaluate(() => {
+        const s = window.chrisCut.store;
+        s.apply({ ...s.project, subtitles: { ...s.project.subtitles, items: [{ start: 1, end: 2, text: "Uma legenda" }] } });
+      });
+    }
+    await tab("captions").click();
+    await page.locator("[data-act=journey-next]").click();
+    await page.locator("#textMode").waitFor({ state: "hidden" });
+    expect(await page.evaluate(() => window.__tm().screen)).toBe(null);
+    expect(errors).toEqual([]);
+  });
+
+  it("an empty timeline offers Edit with AI, which closes Text mode and opens the journey", async () => {
+    const before = await project();
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, clips: [], subtitles: { ...s.project.subtitles, items: [] } });
+    });
+    await openTextMode(page);
+    const go = page.locator("[data-act=text-open-journey]");
+    await go.waitFor({ state: "visible" });
+    expect(await go.textContent()).toBe(t("journey.title"));
+    expect(await visible(".script-empty.hint")).toBe(true);
+    await go.click();
+    await expect.poll(() => page.evaluate(() => document.body.classList.contains("journey"))).toBe(true);
+    expect(await page.evaluate(() => window.__tm().isOpen)).toBe(false);
+    expect(await page.evaluate(() => document.body.classList.contains("texto"))).toBe(false);
+    // Nothing written: ✕ leaves at once.
+    await page.locator('[data-act="jm-leave"]').click();
+    await expect.poll(() => page.evaluate(() => window.chrisCut.journey.isOpen)).toBe(false);
+    await page.evaluate((p) => window.chrisCut.store.apply(p), before);
+    // With clips there is no such button.
+    await openTextMode(page);
+    await page.locator(".script-text .w").first().waitFor({ state: "visible" });
+    expect(await page.locator("[data-act=text-open-journey]").count()).toBe(0);
     await closeTextMode(page);
     expect(errors).toEqual([]);
   });
@@ -842,7 +902,7 @@ describe("Text mode from elsewhere: Open in Text and the desktop menu", () => {
     await open.click();
     await page.locator("#textMode").waitFor({ state: "visible" });
     await expect.poll(() => page.evaluate(() => window.__tm().screen)).toBe("editor");
-    await expect.poll(() => page.locator(".tm-step.current").getAttribute("data-step")).toBe("5");
+    await expect.poll(() => page.locator("[data-act=text-tab][data-tab=captions]").getAttribute("aria-checked")).toBe("true");
     await expect.poll(() => page.locator(".capl-row[data-index=\"1\"]").evaluate((e) => e.classList.contains("on"))).toBe(true);
     expect(await page.locator(".capl-row.on").count()).toBe(1);
     await closeTextMode(page);

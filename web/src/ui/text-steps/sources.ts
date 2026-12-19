@@ -256,10 +256,10 @@ export function toTranscribe(ctx: TextCtx, rows: SourceRow[]): SourceRow[] {
 // ------------------------------------------------------------ the screen
 
 function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>): () => void {
-  // Opened alone (More actions): a fresh draft of the timeline (unless back from its own S1b), no step bar,
+  // A tool of the editor (More actions): a fresh draft of the timeline (unless back from its own S1b),
   // "Back to the text", and next ends in the editor (through S1c when something must be transcribed).
-  const alone = aloneOf(params);
-  if (alone && !params?.keep) ctx.journey.sources = null;
+  const alone = aloneOf(params) ?? {};
+  if (!params?.keep) ctx.journey.sources = null;
   const root = h("div", { class: "tsa tsa-sources" });
   host.append(root);
   let engines: TranscribeEngines | null = null;
@@ -269,7 +269,6 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   let focusAfter: string | null = null;
   let destroyed = false;
 
-  ctx.setStep(alone ? null : 1);
   ctx.timeline.setRows(["clips", "speech"]);
 
   // Header: title and line, Translate to and Add files. The language spoken is detected by the
@@ -408,7 +407,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     const pas = h("div", { class: "tsa-pas-slot" });
     if (r.checked) {
       const b = h("button", { type: "button", class: "tsa-btn", "data-act": "src-passages" }, inlineIcon("razor", 15), h("span", {}, t("textStart.onlyPassages")));
-      b.onclick = () => ctx.go("passages", alone ? aloneParams(alone, { assetId: r.assetId, from: "sources" }) : { assetId: r.assetId });
+      b.onclick = () => ctx.go("passages", aloneParams(alone, { assetId: r.assetId, from: "sources" }));
       pas.append(b);
     }
     el.append(handle, num, label, dur, state, play, pas);
@@ -457,10 +456,9 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     const need = toTranscribe(ctx, rs);
     const secs = need.reduce((a, r) => a + r.duration, 0);
     ctx.setFooter({
-      // The first step: nothing before it (the journey has no Start screen).
-      back: alone ? aloneBack(ctx, alone) : undefined,
+      back: aloneBack(ctx, alone),
       next: {
-        step: need.length ? t("textStart.nextTranscription") : alone ? t("textStart.nextEditor") : t("textStart.nextCuts"),
+        step: need.length ? t("textStart.nextTranscription") : t("textStart.nextEditor"),
         what: need.length ? tn("textStart.transcribesN", need.length, { time: mss(secs) }) : t("textStart.nothingToTranscribe"),
         disabled: !checked.length,
         tip: checked.length ? undefined : t("textStart.checkOne"),
@@ -590,9 +588,9 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     if (!applyDraft(ctx, rs)) return;
     if (engine) rememberEngine(engine);
     const ids = need.map((r) => r.assetId);
-    if (!ids.length) return alone ? toEditor(ctx, alone) : ctx.go("cuts");
+    if (!ids.length) return toEditor(ctx, alone);
     await startTranscriptions(ids, { engine: engine ?? undefined });
-    ctx.go("transcribing", alone ? aloneParams(alone, { assetIds: ids }) : { assetIds: ids });
+    ctx.go("transcribing", aloneParams(alone, { assetIds: ids }));
   }
 
   // ---- live

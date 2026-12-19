@@ -315,10 +315,11 @@ describe.skipIf(!implemented)("the transcript as the edit", () => {
     const said = linked.flatMap((it) => it.words!.map((w) => w.text));
     expect(said).toContain("sozinho.");
     expect(said).not.toContain("né.");
-    // The look, as in the prototype: no caption bar over the preview (3.4); step 4 (Captions)
-    // opens the S3 panel in the content column.
+    // The look, as in the prototype: no caption bar over the preview (3.4); More actions › Caption
+    // style opens the S3 panel in the content column.
     expect(await page.locator("#textMode #captionBar").isVisible()).toBe(false);
-    await page.locator("[data-act=journey-step][data-step='4']").click();
+    await page.locator("[data-act=text-more]").click();
+    await page.locator('.tmo-item[data-act="more-style"]').click();
     await expect.poll(() => textScreenOn()).toBe("captions");
     const panel = page.locator('#textMode [data-panel="caption-style"]');
     await panel.waitFor();

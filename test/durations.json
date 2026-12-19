@@ -106,7 +106,7 @@
   "test/text-ai.test.ts": 2,
   "test/text-captions-ui.test.ts": 13,
   "test/text-cuts-ui.test.ts": 21,
-  "test/text-journey-ui.test.ts": 20,
+  "test/text-editor-flow-ui.test.ts": 20,
   "test/text-journey.test.ts": 1,
   "test/text-mode-ui.test.ts": 40,
   "test/text-more-ui.test.ts": 5,

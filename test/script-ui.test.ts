@@ -627,11 +627,12 @@ describe("deleting the first words of a clip with captions", () => {
 });
 
 describe("the editor's toolbars (E1.1, E1.2) and views", () => {
-  const ROW1 = ["view-clean", "view-spoken", "text-find", "text-pauses", "cut-suggest", "cut-fit", "cut-hide", "cut-keywords", "text-translate", "text-more"];
-  /** The editor's two tabs are journey steps: 3 the text (Cut), 5 the final review (Captions). */
+  const ROW1 = ["text-tab", "text-tab", "view-clean", "view-spoken", "text-find", "text-pauses", "cut-suggest", "cut-fit", "cut-hide", "cut-keywords", "text-translate", "text-more"];
+  /** The editor's two tabs (the switch at the left of the toolbar row): 3 the text (Cut), 5 the captions. */
   const step = async (n: 3 | 5) => {
-    await page.locator(`[data-act=journey-step][data-step="${n}"]`).click();
-    await expect.poll(() => page.locator(".tm-step[aria-current]").getAttribute("data-step")).toBe(String(n));
+    const tab = n === 3 ? "cut" : "captions";
+    await page.locator(`[data-act=text-tab][data-tab="${tab}"]`).click();
+    await expect.poll(() => page.locator(`[data-act=text-tab][data-tab="${tab}"]`).getAttribute("aria-checked")).toBe("true");
   };
   const ROW2 = ["sel-listen", "script-delete", "script-restore", "script-copy", "script-cutsel", "script-paste", "text-correct"];
   const acts = (sel: string) => page.locator(sel).evaluateAll((els) => els.map((e) => e.getAttribute("data-act")));
@@ -697,7 +698,7 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     }
     expect(await page.locator('.te-selrow [data-act="script-delete"]').getAttribute("data-key")).toBe("Del");
     expect(await page.locator('.te-selrow [data-act="text-correct"]').getAttribute("data-key")).toBe("F2");
-    // The Captions tab (step 5): Find in the same row, no tab switch nor style button (the look is step 4); back to the text.
+    // The Captions tab: Find in the same row, no style button (the look is a tool of More actions); back to the text.
     await step(5);
     expect(await page.locator('.te-row1 [data-act="text-find"]').count()).toBe(1);
     for (const a of ["tab-cut", "tab-captions", "cap-style"]) expect(await page.locator(`[data-act="${a}"]`).count(), a).toBe(0);
@@ -889,8 +890,8 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     expect(await page.locator('.te-sug-kind[data-kind="pausa"] .te-sug-count').textContent()).toBe(t("script.kindStays", { n: 2 }));
     expect(await apply.isDisabled()).toBe(true);
     expect(await page.locator(".te-sug-len").isVisible()).toBe(false);
-    expect(await nextWhat()).toBe("");
-    expect(await page.locator(".tm-step-note").count()).toBe(0);
+    expect(await nextWhat()).toBe(t("textShell.toTimeline"));
+    expect(await page.locator(".tm-steps").count()).toBe(0);
     expect(await cutOf()).toBe(t("script.cutOf", { i: 1, n: 2 }));
     await page.locator('[data-act="sug-next"]').click();
     expect(await cutOf()).toBe(t("script.cutOf", { i: 2, n: 2 }));
@@ -902,7 +903,6 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     expect(await apply.textContent()).toBe(tn("script.removeN", 2));
     expect(await page.locator(".te-sug-len").textContent()).toMatch(/^\d+:\d\d → \d+:\d\d$/);
     expect(await nextWhat()).toBe(tn("textCuts.applies", 2));
-    expect(await page.locator('.tm-step[aria-current] .tm-step-note').textContent()).toBe(tn("textCuts.cuts", 2));
     // Off again: those stay (dotted) and Remove has nothing to do.
     await sw.uncheck();
     await expect.poll(() => page.locator('.script-text .w.pause[data-sug-on="0"]').count()).toBe(2);

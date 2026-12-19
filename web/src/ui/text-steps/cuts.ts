@@ -369,16 +369,15 @@ export const cutsScreen: TextScreenModule = {
   id: "cuts",
   mount(host, ctx, params) {
     const j = ctx.journey;
-    // Opened alone (More actions): no step bar, "Back to the text", and the steps after it stay alone.
-    const alone = aloneOf(params);
-    // The step always opens on Manual: the level is not remembered between visits ("Fit a length" opens on Summary).
-    j.level = LEVELS.find((lv) => lv === alone?.level) ?? "manual";
+    // A tool of the editor (Suggest cuts, Fit a length): "Back to the text", and what follows stays alone.
+    const alone = aloneOf(params) ?? {};
+    // It always opens on Manual: the level is not remembered between visits ("Fit a length" opens on Summary).
+    j.level = LEVELS.find((lv) => lv === alone.level) ?? "manual";
     j.pauseMin = pauseCut();
     const store = ctx.store;
     const offs: (() => void)[] = [];
     const running = new RunningJobs(() => paint());
 
-    ctx.setStep(alone ? null : 2);
     ctx.setChips(chips(), "cuts");
     // W8: cuts found earlier in this session stay on the suggestions row.
     ctx.timeline.setRows(["suggestions", "words", "speech", "captions"]);
@@ -509,11 +508,9 @@ export const cutsScreen: TextScreenModule = {
       zoom.disabled = manual;
       instr.disabled = manual;
       ctx.setFooter({
-        back: alone ? aloneBack(ctx, alone) : { label: t("textShell.back"), onClick: () => ctx.go(running.byAsset.size ? "transcribing" : "sources") },
+        back: aloneBack(ctx, alone),
         next: manual
-          ? alone
-            ? { step: t("textCuts.editor"), what: t("textCuts.noAuto"), onClick: () => toEditor(ctx, alone) }
-            : { step: t("textShell.step3"), what: t("textCuts.noAuto"), onClick: () => ctx.go("editor") }
+          ? { step: t("textCuts.editor"), what: t("textCuts.noAuto"), onClick: () => toEditor(ctx, alone) }
           : j.level === "summary" && targetTooLong()
             ? { step: t("textCuts.reviewCuts"), what: t("textCuts.aiLooks"), disabled: true, tip: t("textCuts.targetTooLong", { length: fmtClock(projectLength(store)) }), onClick: next }
             : { step: t("textCuts.reviewCuts"), what: t("textCuts.aiLooks"), onClick: next },
@@ -526,9 +523,8 @@ export const cutsScreen: TextScreenModule = {
       // Ready and nothing to ask: the review opens straight away, no loading screen.
       if (lv !== "summary" && !j.instructions.trim() && passReady(ctx, running)) {
         startReview(ctx, lv);
-        if (alone) toEditor(ctx, alone);
-        else ctx.go("editor");
-      } else ctx.go("finding", alone ? aloneParams(alone) : undefined);
+        toEditor(ctx, alone);
+      } else ctx.go("finding", aloneParams(alone));
     }
 
     offs.push(store.on((reason) => (reason === "project" || reason === "media") && paint()));

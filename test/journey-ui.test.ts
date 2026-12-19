@@ -132,6 +132,23 @@ describe("Edit with AI: the shell and the request", () => {
     await expect.poll(async () => (await draft())!.request.text).toBe(text);
     expect(await clipCount()).toBe(clips);
   });
+
+  it("T opens the Text editor and keeps the draft (docs/AI-JOURNEY.md 8.5)", async () => {
+    const kept = (await draft())!;
+    await page.locator(".jm-head").click({ position: { x: 600, y: 10 } });
+    await page.keyboard.press("t");
+    await expect.poll(isOpen).toBe(false);
+    await expect.poll(() => page.evaluate(() => window.chrisCut.textMode.screen)).toBe("editor");
+    expect(await page.evaluate(() => window.chrisCut.journey.hasDraft())).toBe(true);
+    // Back on the timeline, the green button finds the draft as it was.
+    await page.locator('[data-act="text-finish"]').click();
+    await page.locator("#textMode").waitFor({ state: "hidden" });
+    await button().click();
+    await expect.poll(screen).toBe("request");
+    expect((await draft())!.request.text).toBe(kept.request.text);
+    expect((await draft())!.plan?.id).toBe(kept.plan?.id);
+    expect(errors).toEqual([]);
+  });
 });
 
 describe("Edit with AI: the build, the Review, the timeline", () => {
@@ -157,6 +174,18 @@ describe("Edit with AI: the build, the Review, the timeline", () => {
     // Built by the assistant (the <journey-plan> block), or in code when no assistant is signed in ("basic").
     if ((await draft())!.build?.basic) await page.locator('.jm-main [data-act="connect"]').waitFor();
     else expect(agent.calls.at(-1)!.prompt).toMatch(/<journey-plan id="[^"]+"/);
+
+    // "Read the caption lines" (the Captions block): the Text editor on its Captions tab; the draft waits.
+    await page.locator('.jm-main [data-act="captions-lines"]').click();
+    await expect.poll(isOpen).toBe(false);
+    await expect.poll(() => page.evaluate(() => window.chrisCut.textMode.screen)).toBe("editor");
+    await expect.poll(() => page.locator("[data-act=text-tab][data-tab=captions]").getAttribute("aria-checked")).toBe("true");
+    await page.locator('[data-act="text-finish"]').click();
+    await page.locator("#textMode").waitFor({ state: "hidden" });
+    await button().click();
+    await expect.poll(isOpen).toBe(true);
+    if ((await screen()) === "request") await page.locator('[data-act="draft-continue"]').click();
+    await expect.poll(screen).toBe("review");
 
     // Open on the timeline: the journey closes, the draft is gone, the toast says what was done.
     await page.locator('.jm-foot [data-act="open-timeline"]').click();

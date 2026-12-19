@@ -315,13 +315,13 @@ beforeEach(() => {
 });
 
 describe("S2 Cuts", () => {
-  it("always opens on Manual: the options are off and next leads to the text (step 3); a level changes the next button", async () => {
+  it("always opens on Manual: the options are off and next leads to the editor; a level changes the next button", async () => {
     await toCuts();
     expect(await level("manual").getAttribute("aria-checked")).toBe("true");
     expect(await page.locator(".tc-options").getAttribute("class")).toContain("off");
     expect(await page.locator("[data-act=cut-zoom]").isDisabled()).toBe(true);
     expect(await page.locator("[data-act=cut-instructions]").isDisabled()).toBe(true);
-    expect(await nextStep()).toBe(t("textShell.step3"));
+    expect(await nextStep()).toBe(t("textCuts.editor"));
     expect(await nextWhat()).toBe(t("textCuts.noAuto"));
     expect(await page.locator(".tc-length strong").textContent()).toBe("0:24");
 
@@ -374,8 +374,8 @@ describe("S2 Cuts", () => {
     expect(await page.evaluate(() => window.__sawFinding)).toBe(false);
     expect(mock.analyze).toEqual([]);
     expect(mock.summary).toEqual([]);
-    // The Text step (3), on its Cut tab.
-    expect(await page.locator(".tm-step[aria-current]").getAttribute("data-step")).toBe("3");
+    // The editor, on its Cut tab.
+    expect(await page.locator("[data-act=text-tab][data-tab=cut]").getAttribute("aria-checked")).toBe("true");
     // Standard strikes the mistake, the filler, the repeat, the laugh and the other file's filler; the off-topic guess stays.
     expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
     expect((await marks())["fala:c4"]).toBe("dotted");
@@ -383,7 +383,7 @@ describe("S2 Cuts", () => {
   });
 });
 
-describe("The cuts in the Text step (step 3)", () => {
+describe("The cuts in the editor", () => {
   it("the panel sits above the text with the six kinds; no Suggestions button nor side tab; nothing is cut yet", async () => {
     expect(await screen()).toBe("editor");
     const panel = (await page.locator(".te-sugs.te-sugs-top").boundingBox())!;
@@ -401,10 +401,10 @@ describe("The cuts in the Text step (step 3)", () => {
     expect(await page.locator(".te-sug-nav [data-act=sug-apply]").textContent()).toBe(tn("script.removeN", 5));
     // Proposed, not applied: every word still plays.
     expect(await page.locator(".script-text .w.cut").count()).toBe(0);
-    // The footer: back to Cuts, next to Captions applying what is struck; the step shows how many.
-    expect(await nextStep()).toBe(t("textShell.step4"));
+    // The footer: one green Finish, which applies what is struck and leaves; it says how many.
+    expect(await nextStep()).toBe(t("textShell.finishEdit"));
     expect(await nextWhat()).toBe(tn("textCuts.applies", 5));
-    expect(await page.locator(".tm-step[aria-current] .tm-step-note").textContent()).toBe(tn("textCuts.cuts", 5));
+    expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
     expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
   });
 
@@ -480,9 +480,8 @@ describe("The cuts in the Text step (step 3)", () => {
     await page.locator(".ctx-menu.pc-menu .ctx-item").nth(7).click(); // > 5 s
     await expect.poll(pausePref).toBe(5);
     await expect.poll(() => pauseField().inputValue()).toBe(fmtNumber(5));
-    // Back to S2 and forward again: the field opens with 5.
-    await page.locator("[data-act=journey-back]").click();
-    await waitScreen("cuts");
+    // Suggest cuts again: the field opens with 5.
+    await toCuts();
     await level("standard").click();
     await page.locator("[data-act=journey-next]").click();
     await waitMarks();
@@ -604,7 +603,7 @@ describe("The cuts in the Text step (step 3)", () => {
     expect(content(await project())).toBe(content(before));
   });
 
-  it("“Dismiss all” leaves every proposal in the video: next goes to Captions (step 4) and changes nothing", async () => {
+  it("“Dismiss all” leaves every proposal in the video: Finish leaves Text mode and changes nothing", async () => {
     const before = content(await project());
     await page.locator("[data-act=sug-dismiss-all]").click();
     await expect.poll(async () => Object.keys(await marks())).toEqual([]);
@@ -612,15 +611,14 @@ describe("The cuts in the Text step (step 3)", () => {
     expect(await page.locator("[data-act=sug-apply]").isDisabled()).toBe(true);
     expect(await page.locator(".te-sugs-top .te-sug-len").isVisible()).toBe(false);
     expect(await cutOf()).toBe("");
-    expect(await nextWhat()).toBe("");
-    expect(await page.locator(".tm-step-note").count()).toBe(0);
+    expect(await nextWhat()).toBe(t("textShell.toTimeline"));
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("captions");
+    await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(content(await project())).toBe(before);
     expect(await page.evaluate(() => window.__tc().journey.added.cuts)).toBe(0);
   });
 
-  it("next applies every struck cut as one undo and opens Captions (step 4); the project passes parseProject", async () => {
+  it("Finish applies every struck cut as one undo and leaves Text mode; the project passes parseProject", async () => {
     // A fresh page: what was dismissed above is proposed again.
     await boot();
     await toCuts();
@@ -628,12 +626,14 @@ describe("The cuts in the Text step (step 3)", () => {
     await page.locator("[data-act=cut-zoom]").uncheck();
     await page.locator("[data-act=journey-next]").click();
     await waitMarks();
-    expect(await nextStep()).toBe(t("textShell.step4"));
+    expect(await nextStep()).toBe(t("textShell.finishEdit"));
     expect(await nextWhat()).toBe(tn("textCuts.applies", 5));
     const before = await project();
     const depth = await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("captions");
+    await page.locator("#textMode").waitFor({ state: "hidden" });
+    // What this visit added (the toast on leaving).
+    expect(await page.evaluate(() => window.__tc().journey.added.cuts)).toBe(5);
     // The cuts are one step of the history.
     expect(await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length)).toBe(depth + 1);
     // Back in the text: what was struck is gone from what plays; the off-topic guess stays.
@@ -650,7 +650,6 @@ describe("The cuts in the Text step (step 3)", () => {
     expect(played).not.toContain("(risos)");
     expect(played).toContain("Tchau.");
     expect(played.filter((x) => x === "hoje").length).toBe(1);
-    expect(await page.evaluate(() => window.__tc().journey.added.cuts)).toBe(5);
     // One step back gives the project as it was.
     await page.evaluate(() => window.chrisCut.store.undo());
     await expect.poll(async () => content(await project())).toBe(content(before));
@@ -690,8 +689,9 @@ describe("S2b Finding cuts", () => {
     expect(await page.locator(".tc-finding .sv-mark.sv-wavy").count()).toBeGreaterThanOrEqual(3);
     await shot("s2b-finding");
 
-    // Go on without waiting: the text (step 3), with the job as a chip at the top.
-    await page.locator("[data-act=find-skip]").click();
+    // Go on without waiting: “Back to the text”, with the job as a chip at the top.
+    expect(await page.locator("[data-act=find-skip]").count()).toBe(0);
+    await page.locator("[data-act=journey-back]").click();
     await waitScreen("editor");
     const chip = page.locator('.ab-chip[data-job^="find-cuts"]');
     await chip.waitFor();
@@ -752,14 +752,14 @@ describe("S2b Finding cuts", () => {
     expect(await failed.textContent()).toContain(t("textCuts.failed", { reason: t("textCuts.noConnection") }));
     expect(await failed.textContent()).not.toContain("ECONNREFUSED");
     expect(await failed.locator("[data-act=busy-retry]").count()).toBe(1);
-    // Not loading any more: no spinner on the next button, no percentage on the step.
+    // Not loading any more: no spinner on the next button.
     await expect.poll(() => page.locator("[data-act=journey-next].busy").count()).toBe(0);
     expect(await page.locator("[data-act=journey-next]").isDisabled()).toBe(true);
-    expect(await page.locator(".tm-step-note").count()).toBe(0);
 
-    // Back to S2, Standard without instructions: the pass of every file is ready, straight to the text with its cuts.
+    // Back to the text, Suggest cuts again, Standard without instructions: the pass of every file is ready, straight to the text with its cuts.
     await page.locator("[data-act=journey-back]").click();
-    await waitScreen("cuts");
+    await waitScreen("editor");
+    await toCuts();
     await level("standard").click();
     await page.locator("[data-act=cut-instructions]").fill("");
     await page.locator("[data-act=journey-next]").click();
@@ -809,8 +809,8 @@ describe("S2b Finding cuts", () => {
 describe("The P0 case", () => {
   it("applying cuts whose first one is the first sentence of a clip at 0 with captions works", async () => {
     await boot();
-    // Captions first (step 4 creates them, then the final review).
-    await page.evaluate(() => window.__tc().go("captions"));
+    // Captions first (the Captions tool creates them, then the editor).
+    await page.evaluate(() => window.__tc().go("captions", { alone: true }));
     await waitScreen("captions");
     await page.locator("[data-act=cap-preset]").first().waitFor();
     await page.locator("[data-act=journey-next]").click();
@@ -825,9 +825,9 @@ describe("The P0 case", () => {
     expect((await marks())["fala:c0"]).toBe("struck");
     const before = await project();
     expect(before.subtitles.items.length).toBeGreaterThan(0);
-    // The text's next applies them and goes on to Captions (step 4).
+    // Finish applies them and leaves Text mode.
     await page.locator("[data-act=journey-next]").click();
-    await waitScreen("captions");
+    await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(await page.getByText(t("script.editFailed")).count()).toBe(0);
     await page.evaluate(() => window.__tc().go("editor"));
     await waitScreen("editor");

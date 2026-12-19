@@ -53,19 +53,19 @@ export function pickOf(first: { srcStart: number }, last: { srcEnd: number }, le
 const jobId = () => `pas-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>): () => void {
-  // Opened alone: from More actions (its marks are applied by its own next, one undo, then the editor),
-  // or from S1 opened alone (`from: "sources"`: back there, as in the journey).
-  const alone = aloneOf(params);
-  const direct = !!alone && alone.from !== "sources";
+  // A tool of the editor: from More actions (its marks are applied by its own next, one undo, then
+  // the editor), or from Sources (`from: "sources"`: back there).
+  const alone = aloneOf(params) ?? {};
+  const direct = alone.from !== "sources";
   if (direct) ctx.journey.sources = null;
   // The file asked for; without one, the first file of the edit.
   const assetId = typeof params?.assetId === "string" && params.assetId ? params.assetId : (ctx.doc().tokens[0]?.assetId ?? ctx.doc().untranscribed[0] ?? "");
   if (!assetId) {
-    setTimeout(() => (alone ? toEditor(ctx, alone) : ctx.go("sources")));
+    setTimeout(() => toEditor(ctx, alone));
     return () => {};
   }
-  /** Back to S1 (alone when S1 was). */
-  const toSources = () => ctx.go("sources", alone ? aloneParams(alone, { keep: true }) : undefined);
+  /** Back to Sources (opened from there). */
+  const toSources = () => ctx.go("sources", aloneParams(alone, { keep: true }));
   const root = h("div", { class: "tsa tsa-pas" });
   host.append(root);
   const name = assetName(ctx, assetId);
@@ -77,7 +77,6 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   let suggestJob: string | null = null;
   let findAt = -1;
 
-  ctx.setStep(alone ? null : 1);
   ctx.timeline.setRows(["clips", "speech"]);
 
   const row = (): SourceRow | undefined => {
@@ -205,8 +204,8 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   function paintFooter(): void {
     const n = picks().length;
     const what = n ? tn("textStart.usesOnly", n) : t("textStart.usesWhole");
-    if (direct && alone) {
-      // Alone: the marks go into the edit now (one undo), then the editor.
+    if (direct) {
+      // From More actions: the marks go into the edit now (one undo), then the editor.
       ctx.setFooter({
         back: aloneBack(ctx, alone),
         next: {
@@ -308,7 +307,7 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
       progress: null,
       onCancel: () => {
         void cancelTranscription(assetId);
-        if (direct && alone) toEditor(ctx, alone);
+        if (direct) toEditor(ctx, alone);
         else toSources();
       },
     });
