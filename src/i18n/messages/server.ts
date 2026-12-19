@@ -3,6 +3,7 @@ import type { Msgs } from "./types.js";
 export default {
   "server.unknownAnim": { en: "unknown animation", pt: "animação desconhecida", es: "animación desconocida", zh: "未知动画" },
   "server.notFound": { en: "file not found", pt: "arquivo não encontrado", es: "archivo no encontrado", zh: "找不到文件" },
+  "server.badTime": { en: "invalid time", pt: "tempo inválido", es: "tiempo no válido", zh: "时间无效" },
   "server.badVars": { en: "invalid vars", pt: "vars inválido", es: "vars no válido", zh: "vars 无效" },
   "server.conflict": { en: "the project file was changed by another program", pt: "o arquivo do projeto foi alterado por outro programa", es: "otro programa cambió el archivo del proyecto", zh: "项目文件已被其他程序修改" },
   "server.fileNotFound": { en: "file not found: {file}", pt: "arquivo não encontrado: {file}", es: "archivo no encontrado: {file}", zh: "找不到文件：{file}" },
