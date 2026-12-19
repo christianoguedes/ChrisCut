@@ -211,5 +211,21 @@ show(`the plan (min ${MEANING_MIN}, sure ${MEANING_SURE})`, chosen);
 show(`only sure hits (min ${MEANING_SURE})`, measure({ min: MEANING_SURE }));
 for (const min of [0.5, 0.52, 0.56, 0.6]) show(`min ${min}`, measure({ min }));
 show("no relative rule", measure({ rel: 0 }));
+// How often a hit with a given cosine is the right passage: what the one relevance scale of the plan
+// (section 13) is drawn from. Every query, its first three passages down to 0.45, no relative rule.
+const buckets = [0.45, 0.5, 0.525, 0.545, 0.575, 0.6, 0.625, 0.65, 0.7, 2];
+const tally = buckets.slice(0, -1).map(() => ({ right: 0, all: 0, first: 0, firstRight: 0 }));
+data.queries.forEach(([, asset, topic], i) => {
+  searchMeaning(files, vectors[i], { min: 0.45, rel: 0 }).forEach((h, k) => {
+    const b = buckets.findIndex((lo, j) => h.s >= lo && h.s < buckets[j + 1]);
+    if (b < 0) return;
+    const ok = !!asset && h.asset === asset && h.c.topics.has(topic);
+    tally[b].all++;
+    if (ok) tally[b].right++;
+    if (k === 0) { tally[b].first++; if (ok) tally[b].firstRight++; }
+  });
+});
+console.log("cosine        right / hits (any of the first three)   right / hits (the first one)");
+tally.forEach((x, j) => console.log(`${buckets[j].toFixed(3)}–${buckets[j + 1] > 1 ? "     " : buckets[j + 1].toFixed(3)}   ${String(x.right).padStart(3)} / ${String(x.all).padStart(3)}  ${x.all ? pct(x.right, x.all).padStart(4) : "   -"}                      ${String(x.firstRight).padStart(3)} / ${String(x.first).padStart(3)}  ${x.first ? pct(x.firstRight, x.first).padStart(4) : "   -"}`));
 if (verbose) for (const l of chosen.lines) console.log("  " + l);
 await session.release();

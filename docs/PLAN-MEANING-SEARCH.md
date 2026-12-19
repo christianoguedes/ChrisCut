@@ -2,6 +2,8 @@
 
 Status: **designed and measured, not implemented.** This document is the work order. It is written so that an agent that did not take part in the study can build the feature package by package without making design decisions of its own.
 
+Two adjustments asked for after the first version of this plan are sections 13 (the search field always open) and 14 (one relevance scale for words, meaning and pictures, and one list on screen). Section 13 does not depend on the model and can be built first.
+
 Companion files, already in the repository:
 
 | File | What it is |
@@ -339,7 +341,7 @@ One list:
 export function withMeaning(text: TextHit[], meaning: MeaningHit[]): TextHit[];
 ```
 
-- `rank(m) = (m.weak ? 0.4 : 0.95) × m.lift`, rounded to 3 decimals. So a sure meaning hit ranks 0.76 to 0.95: under the query said word for word (1), above "some of the words" (0.45 to 0.9 × fraction); a weak one ranks 0.32 to 0.4: under every word hit.
+- `rank(m) = meaningRelevance(m.similarity) × m.lift`, rounded to 3 decimals (`meaningRelevance` is in section 14.2: the measured chance that a passage with that cosine is the right one). So the clearest meaning hits rank up to 0.97, just under the query said word for word (1); a weak one ranks 0.32 to 0.6, around "half of the words".
 - For each meaning hit, best first: when a `speech` hit of the same asset overlaps it in time, that hit's `score` becomes `max(score, rank(m))` and the meaning hit is dropped. Otherwise append `{ asset, start, end, peak: start, score: rank(m), source: "speech", text, match: "meaning", similarity, ...(weak ? { weak: true } : {}) }`.
 - Input arrays are not mutated; the order of the word hits is kept; meaning hits come after them (so on equal rank the word hit is first in `mergeHits`, which keeps input order on ties).
 
@@ -606,7 +608,7 @@ Rules of the house that apply: tests never download or run the real model (`CHRI
 - `sourceText` changes when a word's text changes and does not when only times change.
 - The index: encode → decode gives the same spans and vectors; a header read from the first 256 bytes; a file cut short, another magic, another version → null.
 - `searchMeaning` with hand-made vectors (dimension 4): a passage under `MEANING_MIN` is never returned; between `MEANING_MIN` and `MEANING_SURE` it is `weak`; at most 3; two overlapping passages of one file → the better one only; with 20 passages or more the relative rule drops a hit under 0.8 of the best one's lift, with fewer it does not; `ranges` leave out passages outside them; an index whose `words` count differs from the words given is skipped; times come from the words given (move the words' times, the hit moves).
-- `withMeaning`: a meaning hit over a word hit of the same asset → no new row, the word hit's score raised to the meaning rank when higher, never lowered; a meaning hit alone → a `speech` hit with `match: "meaning"`, `peak === start`; a weak one ranks under a half-match by words; inputs not mutated; then through `mergeHits`: a sure meaning hit is above a weak picture hit and under an exact phrase.
+- `withMeaning`: a meaning hit over a word hit of the same asset → no new row, the word hit's score raised to the meaning rank when higher, never lowered; a meaning hit alone → a `speech` hit with `match: "meaning"`, `peak === start`; its score is `meaningRelevance(similarity) × lift`; inputs not mutated; then through `mergeHits`: a sure meaning hit is above a weak picture hit and under an exact phrase.
 
 ### 9.3 `test/meaning-model.test.ts`
 
@@ -695,6 +697,10 @@ Each package ends with its tests green and `npm run typecheck` clean. Commit aft
 
 **Package 7: the interface.** Section 8, test 9.5, the four languages.
 
+**Package A: the search field always open.** Section 13. Independent of everything else here: it can be the first thing built.
+
+**Package 10: one relevance scale, one list.** Section 14, after package 6 (it changes `mergeHits`, which package 6 feeds). Its tests are in 14.6.
+
 **Package 8: documentation and skills.**
 - `CLAUDE.md`: a bullet "Search by meaning" after "Footage search" (files, the model and its override, constants and where their numbers come from, the fakes, the tests), and the two new core files in the no-Node list.
 - `docs/ARCHITECTURE.md`: the footage search sections (about lines 53, 114 and 315) get the third way.
@@ -703,7 +709,7 @@ Each package ends with its tests green and `npm run typecheck` clean. Commit aft
 - `assets/agent-skills/chriscut-footage/SKILL.md`, search section: the third way, what a `match: "meaning"` hit is (a passage of several sentences: read the script there with `get_script` before cutting), that `weak` means "may not be about that", and to ask in plain words. Check `chriscut` and `chriscut-auto-edit` where they describe `search_footage`. `test/agent-skills.test.ts` must pass.
 - This file: change the status line at the top to "implemented" and note anything built differently.
 
-**Package 9: real transcripts (by hand, with the user).** `scripts/meaning-bench.mts`: given a project folder and a file of queries (`[{ q, asset?, around? }]`: the file and the second where the answer is, or neither for a query about nothing), print the same lines as `docs/meaning-search/bench.mjs` for the real transcripts in the project's cache, plus the time per passage on that machine. Run it on a Windows machine and on an Apple Silicon Mac. If the thresholds move, change the constants and the numbers in the header of `meaning-search.ts` and in section 2.2 here. Never part of `npm test`.
+**Package 9: real transcripts (by hand, with the user).** `scripts/meaning-bench.mts`: given a project folder and a file of queries (`[{ q, asset?, around? }]`: the file and the second where the answer is, or neither for a query about nothing), print the same lines as `docs/meaning-search/bench.mjs` for the real transcripts in the project's cache, plus the time per passage on that machine. Run it on a Windows machine and on an Apple Silicon Mac. If the thresholds move, change the constants and the numbers in the header of `meaning-search.ts` and in section 2.2 here. Never part of `npm test`. For section 14 the same script takes queries whose right moment is a picture, and prints where the right moment ranks in the whole list under the old order and under the relevance scale, plus the cosine of each right and wrong picture hit (to draw `PICTURE_CURVE` from).
 
 ---
 
@@ -726,12 +732,139 @@ Follow-ups (not part of this work):
 
 ---
 
+## 13. The search field always open
+
+Today the timeline's toolbar shows a magnifier button; pressing it (or Ctrl/Cmd+F) turns it into the field, and closing the search turns it back into the button. Asked for: **the field is always there, expanded.**
+
+Everything is in `web/src/ui/footage-search.ts` and `web/src/styles/footage.css`.
+
+Behaviour:
+
+| Action | Today | After |
+|---|---|---|
+| The toolbar at rest | a magnifier button | the field: lens, input with its placeholder, the scope toggle, and a clear button (×) that shows only while there is text |
+| Ctrl/Cmd+F | shows the field, focus, text selected | focus, text selected; the list comes back when the text on show was already answered |
+| Esc in the field | field back to a button | the list is put away and the focus leaves the field (the keys go back to the timeline); the text stays |
+| × | closes the field | clears the text, puts the list away, keeps the focus in the field |
+| Going to a hit (Enter, click) | the field closes | the list is put away, the focus leaves the field, the text stays (Ctrl/Cmd+F shows the same list with that hit marked, as today) |
+| A press outside | list away; an empty field goes back to the button | list away; nothing else |
+
+Code:
+
+1. Remove the magnifier button (`this.button`, `[data-act="footage-search"]`). `this.el` holds only the box, which is never hidden. Put the search tooltip with its shortcut on the box (`data-tip` = `footageUi.searchTip`, the key hint `Ctrl+F` the button had).
+2. `open()`: keep the guard for a toolbar that is not on screen, then focus, select, `showDrop()`, and the first-time `api.footage()` call.
+3. `close()` becomes "put the search away": clear the timer, `seq++`, not busy, `goWhenReady = false`, hide the list and the offers, remove the dropdown from the page, blur the input. It no longer hides the box or shows a button.
+4. A new `clear()` for the × button: empty the input, call `changed()`, focus the input. The × button has `data-act="footage-clear"` and is `hidden` while the input is empty (toggle it in the `input` listener and in `clear()`).
+5. Every `this.box.hidden` test goes away (`run`, `showDrop`, `place`, `onEvent`, the outside `pointerdown` handler, the click handler that returns the focus). The outside press only hides the list.
+6. `isOpen`: true while the list is on screen or the input has the focus. Check its callers before changing it.
+7. CSS: `.fq-box { width: clamp(170px, 26vw, 340px); }` in place of the fixed 340 px (the list under it already takes at least 440 px). `.fq { flex: 0 1 auto; min-width: 0; }`. Look at the toolbar in a 1024 px wide window with every tool showing, in Timeline mode: nothing may wrap or be clipped; lower the 170 px if it does.
+8. `web/src/ui/shortcuts.ts` and the shortcut's label: it now "goes to the search field" (four languages). `web/src/main.ts` keeps calling `footageSearch.open()`.
+9. The header comment of `footage-search.ts` (its first lines describe the button) and the user guide page that describes the search (look for it in `docs/guide/`).
+
+Tests (`test/footage-ui.test.ts`): the helpers at about lines 239 to 252 click the button to open and `footage-close` to close: make them focus `.fq-input` (or press Ctrl+F) and press Esc. The tests at about lines 361 and 437 assert the button: assert instead that the field is visible before any search, after Esc, and after going to a hit, that the text is still in it, and that × empties it. Add: a 1024 px wide page shows the whole toolbar on one line with the field in it.
+
+Nothing on the server changes.
+
+---
+
+## 14. One relevance scale, one list
+
+### 14.1 What happens today, and why it looks segmented
+
+- **Two scales that do not talk.** A word hit scores 1 when the query was said word for word and 0.9 × the fraction of its words otherwise. A picture hit scores its lift **as a fraction of the best picture hit of the same search**: the best picture is always 1.0, whatever it shows, and every other picture is measured against it. So the first picture hit ties with a word-for-word match even when the model is barely above its "may not be there" line, and a real second picture sinks under half-matches by words. The order comes out in blocks by kind rather than by how good a hit is.
+- **Two blocks on screen.** The list shows "In the timeline" first and "In the media, not in the edit" after, whatever the scores: a clear hit in the library sits under a doubtful one in the edit.
+- **The same moment twice.** A moment found by its picture and by what is said there is two rows (only described scenes of a visual log are joined with their picture).
+
+### 14.2 The scale
+
+One number per hit, 0 to 1: **how likely this hit is what was asked for**, drawn from what was measured for each way. `score` in the answer becomes that number (it is "relative" today; nothing reads it as an absolute value).
+
+All in `src/core/footage-search.ts` (pure), except `meaningRelevance`, which lives in `src/core/meaning-search.ts`:
+
+```ts
+/** Straight lines between points, flat outside them. */
+export function curve(points: [x: number, y: number][], x: number): number;
+
+/** A passage's cosine → the chance it is the right one. */
+export const MEANING_CURVE: [number, number][] = [[0.545, 0.4], [0.575, 0.6], [0.65, 0.75], [0.7, 0.95], [0.78, 0.97]];
+export const meaningRelevance = (cosine: number) => curve(MEANING_CURVE, cosine);
+
+/** A frame's cosine against a text query → the chance it shows that. */
+export const PICTURE_CURVE: [number, number][] = [[0.06, 0.05], [0.075, 0.35], [0.09, 0.6], [0.12, 0.9], [0.16, 0.95]];
+export const pictureRelevance = (cosine: number) => curve(PICTURE_CURVE, cosine);
+```
+
+| Way | Relevance | Where the numbers come from |
+|---|---|---|
+| Words, said word for word | 1 | exact evidence |
+| Words, all of them close together | 0.9 | as today |
+| Words, a fraction f of them | 0.9 × f (never under half) | as today |
+| Meaning | `meaningRelevance(cosine) × lift` | **measured** (`docs/meaning-search/bench.mjs`, last table): the first hit is right 0 times of 12 under 0.545, 6 of 12 from 0.545 to 0.575, 20 of 35 from 0.575 to 0.65, 21 of 27 from 0.65 to 0.70, 20 of 20 above |
+| Picture | `pictureRelevance(cosine) × (0.7 + 0.3 × score)`, `score` being today's lift fraction | **only one point is measured** (header of `footage-search.ts`: under 0.075 a hit is right 4 times of 514, at or above it 106 of 191; and the study: things that are not there score 0.07 to 0.08, some real hits 0.08 to 0.09). The rest of the curve is a starting value: package 9's bench must measure it by eye on real footage before it is called final. Say so in the constant's comment. |
+| Visual log caption | words relevance of the caption, joined with its best frame's picture relevance (below) | as today, on the new scale |
+
+"Find similar" (`like`) compares pictures with pictures, whose cosines sit much higher: it keeps today's relative score. `mergeHits` gets a last parameter `{ pictures?: "calibrated" | "relative" }` (default `"calibrated"`); `Footage.search` passes `"relative"` for a `like` search.
+
+### 14.3 The same moment found in more than one way is one row
+
+Two findings that agree are stronger than either: `join(a, b) = 1 − (1 − a) × (1 − b)`.
+
+In `mergeHits`:
+
+1. Text hits as today. A described scene shown at its best frame (`seen`): its relevance is `join(words relevance, pictureRelevance(that frame's cosine))` when the frame is not weak, else the words relevance alone. (This replaces `SEEN_BONUS`.)
+2. A picture hit whose peak is inside a described scene that matched: it is that scene, as today; the scene's relevance is `join` of the two. (This replaces the `floor` map.)
+3. **New:** a picture hit whose peak is within a speech hit of the same asset (from 1 second before its start to 1 second after its end): one row. It keeps the speech hit's range, peak and text, gets `also: ["visual"]`, and its relevance is the `join`. It is `weak` only when both were.
+4. Everything else is a row of its own.
+5. Sort by relevance, highest first; on a tie a text hit before a picture hit, then input order. Cut at `limit`. `score` = the relevance rounded to 3 decimals.
+
+`FootageHit` and `FootageSearchHit` get `also?: ("visual" | "speech" | "log")[]` (the other ways that found the same moment). `Footage.search` passes it through; `hitsForModel` gives it to the assistant as `also`.
+
+### 14.4 On screen
+
+In `web/src/ui/footage-search.ts`, `render()`:
+
+- **No groups.** Remove the two headings and the split: `this.rows = rows`, in the server's order. A hit that is not in the edit already looks different (the `out` class, the file's time with its tooltip) and still opens the media window. The texts `footageUi.groupTimeline` and `footageUi.groupMedia` go away when nothing else uses them (the media window's scene list has its own heading; leave it).
+- **How it was found:** `howIcon` draws one small icon per way: the hit's own, then one for each entry of `also`, each with its tooltip.
+- Weak rows stay dimmed, as today. No number, bar or percentage is drawn: the order is the message.
+
+The scope toggle is unchanged: "only what is in the timeline" is still one click away for someone who wants only that.
+
+### 14.5 The assistant
+
+`search_footage`'s description: replace "score (0..1, relative to the best hit of this search)" with "score (0..1: how likely the hit is what was asked, comparable between hits found by picture, by words and by meaning; `also` lists the other ways that found the same moment)". `find_similar` keeps its sentence. The `chriscut-footage` skill gets the same sentence.
+
+### 14.6 Tests
+
+`test/footage-core.test.ts` (several `mergeHits` cases there assert today's order: rewrite them for the scale, do not delete them):
+
+- `curve`: the points themselves, between two points, flat outside.
+- A picture hit just above 0.075 ranks under a sure meaning hit and under "all the words close together"; a picture hit at 0.12 ranks above "half of the words".
+- The best picture hit of a search is no longer 1.0 by itself: two searches whose best frames have cosines 0.08 and 0.13 give different scores.
+- A picture hit inside a speech hit: one row, `also: ["visual"]`, score = `join` of the two, the speech hit's text and range.
+- A described scene with its picture: `join`, one row (the cases that used `SEEN_BONUS` and the floor).
+- `pictures: "relative"`: today's order for "find similar".
+- Ties: text first.
+
+`test/footage.test.ts`: the answer's `score` values and order where asserted; `also` reaches the assistant's tool answer.
+
+`test/footage-ui.test.ts` (about line 530 asserts the two headings): assert there are no headings, that the rows are in the server's order with a hit outside the edit above a weaker one inside it, and that a row found two ways shows two icons.
+
+### 14.7 What must be measured before this is called final
+
+- The picture curve (one measured point today).
+- The meaning curve on real transcripts (made-up ones today).
+- Whether the join of a picture with speech is right on real projects: it assumes the two findings are independent, which is the usual simplification.
+
+Package 9's bench script prints, for a list of real queries with their right moments, the rank of the right moment under today's order and under this one. If this one is not better on the user's own projects, keep the scale and change the curves, not the idea.
+
+---
+
 ## Appendix A: how the numbers were made
 
 1. Tokenizer: Python `sentencepiece` on `sentencepiece.bpe.model` against Hugging Face's fast tokenizer on 408 texts: they differ on 10 (the fast one keeps an extra `▁` for trailing white space, and treats the literal text `<s>` as a special token). The reference here follows `sentencepiece`, which is what a transcript needs. The JavaScript reference against Python `sentencepiece`: 408 of 408, and 4000 of 4000 random Unicode strings.
 2. Pipeline: the same text through Python (tokenizers + onnxruntime) and through the JavaScript reference + `onnxruntime-node` gave the same similarity table for the e5 model card's example.
 3. Models: every row of the table in 2.1 is the same script with another model file, passages of 40 words, the best threshold for each model at no more than 0.5 wrong rows per query about nothing.
-4. Passage size and thresholds: `docs/meaning-search/bench.mjs` as committed.
+4. Passage size and thresholds: `docs/meaning-search/bench.mjs` as committed. Its last table (how often a hit of a given cosine is the right passage) is what `MEANING_CURVE` in section 14.2 is drawn from.
 
 To run the bench: put the two files of section 2.1 in a folder, `npm install`, then `node docs/meaning-search/bench.mjs <folder>` (add `v` for every query).
 
@@ -741,7 +874,7 @@ To run the bench: put the two files of section 2.1 in a folder, `npm install`, t
 src/core/siglip-tokenizer.ts        precompiled bytes in the parsed model
 src/core/xlmr-tokenizer.ts          new
 src/core/meaning-search.ts          new
-src/core/footage-search.ts          TextHit.match/weak/similarity, FootageHit.match
+src/core/footage-search.ts          TextHit.match/weak/similarity, FootageHit.match; section 14 (curve, pictureRelevance, mergeHits, also)
 src/core/folder-names.ts            meaningIndex
 src/core/capabilities.ts            meaningModel requirement, the new way
 src/server/types.ts                 MeaningModelStatus, MeaningFileStatus, hit.match, response.meaning, snapshot.meaning, settings key
@@ -758,7 +891,9 @@ src/server/cache-usage.ts           CACHE_KINDS
 src/server/capabilities.ts          meaningModel lookup
 src/i18n/messages/meaning.ts        new (+ index.ts), importing.ts (cache label), footageUi.ts (autoTip)
 web/src/api.ts                      model API, settings key
-web/src/ui/footage-search.ts        howIcon, ModelOffer kinds, second offer, lookedLine
+web/src/ui/footage-search.ts        howIcon, ModelOffer kinds, second offer, lookedLine; section 13 (always open); section 14 (no groups, `also` icons)
+web/src/styles/footage.css          section 13 (the field's width)
+web/src/ui/shortcuts.ts             section 13 (the shortcut's label)
 web/src/ui/media-window.ts          match on its rows
 web/src/ui/meaning-model-panel.ts   new (+ settings.ts)
 web/src/ui/background-mark.ts       the "meaning" kind
