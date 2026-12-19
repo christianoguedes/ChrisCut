@@ -113,7 +113,7 @@ describe("frame markup: the chat message", () => {
     const user = st.items.filter((i): i is Extract<ChatItem, { kind: "user" }> => i.kind === "user").at(-1)!;
     expect(user.files).toEqual([marked.path]);
     expect(user.frameMarks).toEqual([{ file: marked.path, time: 1, count: 2 }]);
-    expect((agent.calls.at(-1)!.options.systemPrompt as { append: string }).append).toContain("A <frame-marks> block comes with a picture the person drew on");
+    expect((agent.calls.at(-1)!.options.systemPrompt as { append: string }).append).toContain("the message then carries a `<frame-marks>` block");
   });
 
   it("bad marks are dropped, the message still goes", async () => {
