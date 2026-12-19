@@ -129,6 +129,7 @@ describe("project file → editor (an agent edits the file)", () => {
     await page.evaluate(() => window.chrisCut.store.select(null));
     for (const t of [1.7, 3.2]) {
       const r = await comparePreview(page, out, t, path.join(dir, `sync-${t}.png`));
+      console.log(`sync t=${t}: mean diff ${r.mean.toFixed(2)}, pixels off ${(r.bad * 100).toFixed(2)}%`);
       expect(r.mean, `t=${t}`).toBeLessThan(12);
     }
   });

@@ -656,9 +656,17 @@ describe("what the card learns goes to every project", () => {
     // The ✕ shows with the pointer over the option.
     const x = box().locator(`.ae-custom:has([data-chip="${id}"]) .ae-chip-x`);
     expect(await x.getAttribute("data-tip")).toBe(t("autoEdit.removeChip"));
-    await opt(id).hover();
-    await x.click();
-    await expect.poll(() => opt(id).count()).toBe(0);
+    // Hover and press until it is gone: the card is drawn again when the server's "learning" event arrives, and
+    // the new buttons are not under the pointer until it moves again.
+    await expect
+      .poll(async () => {
+        if (await opt(id).count()) {
+          await opt(id).hover({ timeout: 2000 }).catch(() => undefined);
+          await x.click({ timeout: 2000 }).catch(() => undefined);
+        }
+        return opt(id).count();
+      })
+      .toBe(0);
     await expect.poll(async () => (await learned()).autoEdit.chips).toEqual([]);
     await expect.poll(async () => (await learned()).autoEdit.last?.on).toEqual(["captions", "cutPauses"]);
   });

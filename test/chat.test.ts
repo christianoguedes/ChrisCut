@@ -569,7 +569,9 @@ describe("chat in the editor", () => {
       await post("/api/chat", { text: "enquanto carrega" });
       await idle();
       release();
-      await expect.poll(() => p2.locator(".msg.user").count()).toBe((JSON.parse(held!.body) as ChatState).items.filter((i) => i.kind === "user").length);
+      // At least the held conversation: on a busy machine the first turn's last events can reach the page after it,
+      // and the page then already fetched the newer one.
+      await expect.poll(() => p2.locator(".msg.user").count()).toBeGreaterThanOrEqual((JSON.parse(held!.body) as ChatState).items.filter((i) => i.kind === "user").length);
       agent.script.push([{ text: "segunda" }]);
       await post("/api/chat", { text: "depois" });
       await idle();

@@ -52,6 +52,11 @@ function mediaKey(s: ProjectSnapshot): string {
   return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout, s.reframe]);
 }
 
+/** True when the server made `a` before `b` (ProjectSnapshot.seq; unknown order counts as newer). */
+function isOlder(a: ProjectSnapshot, b: ProjectSnapshot): boolean {
+  return typeof a.seq === "number" && typeof b.seq === "number" && a.seq < b.seq;
+}
+
 /** Drops undefined keys so equal states compare equal. */
 function cleanView(v: EditorState): EditorState | undefined {
   const out = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== undefined)) as EditorState;
@@ -122,6 +127,9 @@ export class EditorStore {
   /** A snapshot arrived from the server (first load, echo of a save, or external edit). */
   receive(s: ProjectSnapshot & { fonts?: string[] }): void {
     const first = !this.snapshot;
+    // An answer that was made before the snapshot we hold (it crossed a newer event on the way): its project
+    // counts, the state of the files stays the newer one.
+    if (!first && isOlder(s, this.snapshot)) s = { ...this.snapshot, project: s.project, timeline: s.timeline, error: s.error, fonts: s.fonts ?? this.snapshot.fonts };
     const incoming = stableJson(s.project);
     const mediaChanged = !first && mediaKey(s) !== mediaKey(this.snapshot);
     this.snapshot = s;
@@ -386,9 +394,12 @@ export class EditorStore {
       } else {
         this.lastSaved = json;
         this.base = contentKey(snap.project);
-        const mediaChanged = mediaKey(snap) !== mediaKey(this.snapshot);
-        this.snapshot = { ...snap, fonts: this.snapshot.fonts };
-        if (mediaChanged) this.emit("media");
+        // An event newer than this answer may have arrived first: then what it said of the files stays.
+        if (!isOlder(snap, this.snapshot)) {
+          const mediaChanged = mediaKey(snap) !== mediaKey(this.snapshot);
+          this.snapshot = { ...snap, fonts: this.snapshot.fonts };
+          if (mediaChanged) this.emit("media");
+        }
       }
       // Another edit may have happened while saving.
       this.saveState = stableJson(this.committed) === json ? "saved" : "pending";

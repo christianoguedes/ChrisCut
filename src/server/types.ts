@@ -52,6 +52,11 @@ export interface TimelineSummary {
 }
 
 export interface ProjectSnapshot {
+  /**
+   * Grows with every snapshot the server makes (and across restarts). A save's answer can reach the page after a
+   * newer event: the page keeps the state of the files (media, renders, jobs) of the snapshot with the higher number.
+   */
+  seq?: number;
   file: string;
   project: Project;
   media: Record<string, MediaSummary>;
