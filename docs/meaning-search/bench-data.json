@@ -1,0 +1,1155 @@
+{
+ "note": "Synthetic transcripts (spoken style) and queries for docs/meaning-search/bench.mjs. sentences: [topic, text]. queries: [text, file that answers it or null, topic or null, language].",
+ "files": {
+  "curso_pt": {
+   "language": "pt",
+   "sentences": [
+    [
+     "intro",
+     "Fala, pessoal, tudo bem com vocês?"
+    ],
+    [
+     "intro",
+     "Sejam muito bem-vindos a mais um vídeo aqui do canal."
+    ],
+    [
+     "intro",
+     "Hoje eu quero conversar com vocês sobre o nosso novo curso de edição de vídeo."
+    ],
+    [
+     "historia",
+     "Antes de mais nada, deixa eu contar rapidinho como tudo isso começou."
+    ],
+    [
+     "historia",
+     "Eu comecei a editar vídeo há uns dez anos, num computador velho que travava toda hora."
+    ],
+    [
+     "historia",
+     "Na época eu não tinha grana pra nada, aprendi tudo sozinho, vendo tutorial na internet."
+    ],
+    [
+     "historia",
+     "E foi errando muito que eu fui entendendo o que funciona e o que não funciona."
+    ],
+    [
+     "conteudo",
+     "Bom, o curso tem seis módulos, e cada módulo tem em média oito aulas."
+    ],
+    [
+     "conteudo",
+     "A gente começa do zero, mostrando como organizar os arquivos e montar o primeiro corte."
+    ],
+    [
+     "conteudo",
+     "Depois a gente entra em cor, em áudio, em legenda e em animação de texto."
+    ],
+    [
+     "conteudo",
+     "No último módulo eu mostro o meu fluxo completo, do roteiro até a publicação."
+    ],
+    [
+     "equipamento",
+     "Muita gente me pergunta se precisa de um computador potente pra acompanhar."
+    ],
+    [
+     "equipamento",
+     "Olha, não precisa, um notebook com oito giga de memória já dá conta do recado."
+    ],
+    [
+     "equipamento",
+     "E a câmera pode ser a do seu celular mesmo, não precisa comprar nada caro agora."
+    ],
+    [
+     "equipamento",
+     "Se for investir em alguma coisa, investe primeiro num microfone de lapela, que faz muita diferença."
+    ],
+    [
+     "preco",
+     "Agora vamos falar do investimento, que eu sei que é o que todo mundo quer saber."
+    ],
+    [
+     "preco",
+     "O curso completo sai por quatrocentos e noventa e sete reais à vista."
+    ],
+    [
+     "preco",
+     "Ou então você pode parcelar em até doze vezes de quarenta e nove e noventa no cartão."
+    ],
+    [
+     "preco",
+     "E quem entrar nessa primeira turma ainda ganha trinta por cento de desconto."
+    ],
+    [
+     "garantia",
+     "E tem mais uma coisa: se você não gostar, é só me mandar um e-mail em até sete dias."
+    ],
+    [
+     "garantia",
+     "Eu devolvo todo o seu dinheiro, sem perguntar nada, sem burocracia nenhuma."
+    ],
+    [
+     "prazo",
+     "As matrículas ficam abertas só até domingo, à meia-noite."
+    ],
+    [
+     "prazo",
+     "Depois disso a turma fecha e eu não sei quando vou abrir de novo."
+    ],
+    [
+     "prazo",
+     "Então não deixa pra última hora, porque no último dia o site costuma ficar lento."
+    ],
+    [
+     "depoimento",
+     "Eu queria mostrar o que a Mariana, que fez a turma passada, me escreveu essa semana."
+    ],
+    [
+     "depoimento",
+     "Ela disse que em dois meses já estava fechando os primeiros clientes como editora freelancer."
+    ],
+    [
+     "depoimento",
+     "E hoje ela largou o emprego antigo e vive só de edição, trabalhando de casa."
+    ],
+    [
+     "suporte",
+     "Durante o curso você não fica sozinho, tá?"
+    ],
+    [
+     "suporte",
+     "Tem um grupo fechado onde eu e a minha equipe respondemos as dúvidas todos os dias."
+    ],
+    [
+     "suporte",
+     "E uma vez por mês a gente faz uma aula ao vivo pra analisar os trabalhos dos alunos."
+    ],
+    [
+     "certificado",
+     "No final você recebe um certificado de conclusão de sessenta horas."
+    ],
+    [
+     "certificado",
+     "Ele vale como atividade complementar na maioria das faculdades."
+    ],
+    [
+     "cta",
+     "O link pra se inscrever está aqui embaixo, na descrição do vídeo."
+    ],
+    [
+     "cta",
+     "Se esse vídeo te ajudou, deixa o seu like e se inscreve no canal."
+    ],
+    [
+     "cta",
+     "E me conta aqui nos comentários qual é a sua maior dificuldade na hora de editar."
+    ],
+    [
+     "encerramento",
+     "É isso, gente, muito obrigado por assistir até aqui."
+    ],
+    [
+     "encerramento",
+     "Um abraço e a gente se vê no próximo vídeo."
+    ]
+   ]
+  },
+  "vestibular_pt": {
+   "language": "pt",
+   "sentences": [
+    [
+     "abertura",
+     "Bom dia a todos e a todas, sejam bem-vindos à nossa universidade."
+    ],
+    [
+     "abertura",
+     "Eu sou a professora Helena, coordenadora do processo seletivo deste ano."
+    ],
+    [
+     "inscricao",
+     "As inscrições para o vestibular começam no dia três de agosto e vão até o dia vinte."
+    ],
+    [
+     "inscricao",
+     "Tudo é feito pela internet, no portal do candidato, não precisa vir até o campus."
+    ],
+    [
+     "taxa",
+     "A taxa de inscrição é de oitenta reais, mas existe isenção para quem estudou em escola pública."
+    ],
+    [
+     "taxa",
+     "O pedido de isenção tem que ser feito na primeira semana, com o comprovante de renda da família."
+    ],
+    [
+     "prova",
+     "A prova vai ser aplicada num domingo, das treze às dezoito horas."
+    ],
+    [
+     "prova",
+     "São noventa questões de múltipla escolha e uma redação."
+    ],
+    [
+     "prova",
+     "É proibido usar celular, relógio ou qualquer aparelho eletrônico dentro da sala."
+    ],
+    [
+     "cursos",
+     "Este ano a gente está oferecendo dois cursos novos: engenharia de software e enfermagem."
+    ],
+    [
+     "cursos",
+     "No total são mil e duzentas vagas distribuídas em trinta e quatro cursos."
+    ],
+    [
+     "cotas",
+     "Metade das vagas é reservada para o sistema de cotas, conforme a lei federal."
+    ],
+    [
+     "moradia",
+     "Para quem vem de outra cidade, a universidade tem moradia estudantil e restaurante universitário."
+    ],
+    [
+     "moradia",
+     "O almoço no restaurante custa três reais para os alunos com bolsa de permanência."
+    ],
+    [
+     "resultado",
+     "O resultado final sai no dia quinze de janeiro, no nosso site."
+    ],
+    [
+     "resultado",
+     "E as aulas começam na primeira semana de março."
+    ],
+    [
+     "duvidas",
+     "Qualquer dúvida, vocês podem ligar para a central de atendimento ou mandar mensagem nas redes sociais."
+    ]
+   ]
+  },
+  "camera_en": {
+   "language": "en",
+   "sentences": [
+    [
+     "intro",
+     "Hey everyone, welcome back to the channel."
+    ],
+    [
+     "intro",
+     "In this video I'm going to walk you through my whole camera setup for talking head videos."
+    ],
+    [
+     "lens",
+     "I shoot almost everything on a thirty-five millimeter prime lens at f two."
+    ],
+    [
+     "lens",
+     "It gives you that blurry background everybody loves without being too tight on the face."
+    ],
+    [
+     "light",
+     "For lighting I use one big softbox at forty-five degrees and a small light behind me for separation."
+    ],
+    [
+     "light",
+     "If you're on a budget, just sit facing a window, natural light is free and it looks great."
+    ],
+    [
+     "audio",
+     "Audio matters more than image, so I record with a shotgun microphone right above the frame."
+    ],
+    [
+     "audio",
+     "I always record a backup on a small recorder in case the main track clips."
+    ],
+    [
+     "settings",
+     "I film in four K at twenty-four frames per second with the shutter at one fiftieth."
+    ],
+    [
+     "settings",
+     "White balance is locked at fifty-six hundred kelvin so the colors don't shift between takes."
+    ],
+    [
+     "storage",
+     "Each hour of footage is about sixty gigabytes, so I keep everything on two external drives."
+    ],
+    [
+     "mistakes",
+     "The biggest mistake I made when I started was trusting autofocus and ending up with blurry videos."
+    ],
+    [
+     "mistakes",
+     "Now I always check focus on a bigger monitor before I hit record."
+    ],
+    [
+     "sponsor",
+     "This video is sponsored by a company that makes editing software, link in the description."
+    ],
+    [
+     "outro",
+     "That's it for today, thanks for watching and I'll see you in the next one."
+    ]
+   ]
+  },
+  "podcast_pt": {
+   "language": "pt",
+   "sentences": [
+    [
+     "abertura",
+     "Está começando mais um episódio do nosso podcast sobre empreendedorismo."
+    ],
+    [
+     "abertura",
+     "Hoje a nossa convidada é a Carla, fundadora de uma rede de cafeterias aqui de Goiânia."
+    ],
+    [
+     "origem",
+     "Carla, conta pra gente, como é que surgiu a ideia de abrir a primeira loja?"
+    ],
+    [
+     "origem",
+     "Então, eu trabalhava em banco, estava super infeliz, e sempre gostei muito de café."
+    ],
+    [
+     "origem",
+     "Um dia eu pedi demissão, peguei o dinheiro da rescisão e aluguei um ponto pequenininho no centro."
+    ],
+    [
+     "dificuldade",
+     "Os primeiros meses foram horríveis, eu quase quebrei."
+    ],
+    [
+     "dificuldade",
+     "Teve mês que eu não consegui pagar o aluguel e tive que pedir dinheiro emprestado pra minha mãe."
+    ],
+    [
+     "dificuldade",
+     "Eu chorava no banheiro pra os funcionários não verem."
+    ],
+    [
+     "virada",
+     "O que mudou tudo foi quando a gente começou a postar os bastidores nas redes sociais."
+    ],
+    [
+     "virada",
+     "Um vídeo meu fazendo um cappuccino viralizou e no dia seguinte tinha fila na porta."
+    ],
+    [
+     "equipe",
+     "Hoje a gente tem quarenta e dois funcionários em cinco unidades."
+    ],
+    [
+     "equipe",
+     "Pra mim o mais difícil não é contratar, é manter as pessoas boas motivadas."
+    ],
+    [
+     "equipe",
+     "Por isso a gente paga acima do mercado e divide parte do lucro com a equipe."
+    ],
+    [
+     "franquia",
+     "Muita gente pergunta se a gente vai virar franquia."
+    ],
+    [
+     "franquia",
+     "Por enquanto não, porque eu tenho medo de perder o controle da qualidade."
+    ],
+    [
+     "conselho",
+     "Se eu pudesse dar um conselho pra quem está começando, seria: comece pequeno e teste rápido."
+    ],
+    [
+     "conselho",
+     "Não gaste tudo na reforma do ponto antes de saber se o cliente quer o seu produto."
+    ],
+    [
+     "futuro",
+     "No ano que vem a gente quer abrir a primeira loja fora do estado, em Brasília."
+    ],
+    [
+     "futuro",
+     "E também estamos lançando uma linha de café em cápsulas pra vender no supermercado."
+    ],
+    [
+     "pessoal",
+     "E como é que você concilia tudo isso com a família?"
+    ],
+    [
+     "pessoal",
+     "É difícil, eu tenho dois filhos pequenos e tento estar em casa todo dia pro jantar."
+    ],
+    [
+     "pessoal",
+     "Final de semana o celular fica desligado, isso é sagrado."
+    ],
+    [
+     "fim",
+     "Carla, muito obrigado pela conversa, foi um prazer te receber aqui."
+    ]
+   ]
+  },
+  "receita_pt": {
+   "language": "pt",
+   "sentences": [
+    [
+     "intro",
+     "Oi, gente, hoje eu vou ensinar a fazer um pão caseiro super fácil."
+    ],
+    [
+     "ingredientes",
+     "Você vai precisar de meio quilo de farinha de trigo, dez gramas de fermento biológico seco e uma colher de chá de sal."
+    ],
+    [
+     "ingredientes",
+     "Também vai um copo de água morna e duas colheres de azeite."
+    ],
+    [
+     "mistura",
+     "Mistura primeiro os ingredientes secos e vai adicionando a água aos poucos."
+    ],
+    [
+     "sova",
+     "Agora é sovar a massa por uns dez minutos, até ela ficar lisinha e desgrudar das mãos."
+    ],
+    [
+     "descanso",
+     "Cobre com um pano e deixa descansar por uma hora, até dobrar de tamanho."
+    ],
+    [
+     "forno",
+     "Enquanto isso, preaquece o forno a duzentos e vinte graus."
+    ],
+    [
+     "forno",
+     "O pão assa por mais ou menos trinta e cinco minutos, até ficar bem dourado."
+    ],
+    [
+     "dica",
+     "Uma dica de ouro: coloca uma forma com água na parte de baixo do forno pra casca ficar crocante."
+    ],
+    [
+     "erro",
+     "Se a massa não crescer, provavelmente a água estava quente demais e matou o fermento."
+    ],
+    [
+     "conservar",
+     "Depois de frio, o pão dura uns três dias fechado num saco, ou você pode congelar em fatias."
+    ],
+    [
+     "fim",
+     "Faz aí na sua casa e me marca na foto, que eu quero ver como ficou."
+    ]
+   ]
+  },
+  "viaje_es": {
+   "language": "es",
+   "sentences": [
+    [
+     "intro",
+     "Hola a todos, bienvenidos a un nuevo vídeo desde Lisboa."
+    ],
+    [
+     "llegada",
+     "Llegamos ayer por la tarde después de un vuelo de casi once horas."
+    ],
+    [
+     "hotel",
+     "Nos estamos quedando en un apartamento pequeño en el barrio de Alfama, cuesta setenta euros la noche."
+    ],
+    [
+     "comida",
+     "Lo primero que hicimos fue probar los pasteles de nata, y son una maravilla."
+    ],
+    [
+     "comida",
+     "También comimos bacalao en un restaurante familiar donde casi no había turistas."
+    ],
+    [
+     "transporte",
+     "Para moverse por la ciudad lo mejor es el tranvía, aunque siempre va llenísimo."
+    ],
+    [
+     "transporte",
+     "Compramos una tarjeta de transporte que sirve para metro, autobús y tren."
+    ],
+    [
+     "problema",
+     "El único problema fue que nos perdieron una maleta en el aeropuerto."
+    ],
+    [
+     "problema",
+     "Tuvimos que comprar ropa de emergencia y todavía estamos esperando noticias de la aerolínea."
+    ],
+    [
+     "clima",
+     "El tiempo está perfecto, sol todo el día y unos veinticinco grados."
+    ],
+    [
+     "plan",
+     "Mañana vamos a tomar el tren a Sintra para visitar el palacio."
+    ],
+    [
+     "fin",
+     "Si les gustó el vídeo, suscríbanse y nos vemos en el próximo."
+    ]
+   ]
+  }
+ },
+ "queries": [
+  [
+   "onde eu falo de preço",
+   "curso_pt",
+   "preco",
+   "pt"
+  ],
+  [
+   "quanto custa o curso",
+   "curso_pt",
+   "preco",
+   "pt"
+  ],
+  [
+   "formas de pagamento",
+   "curso_pt",
+   "preco",
+   "pt"
+  ],
+  [
+   "tem desconto?",
+   "curso_pt",
+   "preco",
+   "pt"
+  ],
+  [
+   "devolução do dinheiro",
+   "curso_pt",
+   "garantia",
+   "pt"
+  ],
+  [
+   "e se eu me arrepender da compra",
+   "curso_pt",
+   "garantia",
+   "pt"
+  ],
+  [
+   "até quando posso me inscrever",
+   "curso_pt",
+   "prazo",
+   "pt"
+  ],
+  [
+   "data limite",
+   "curso_pt",
+   "prazo",
+   "pt"
+  ],
+  [
+   "preciso de um computador bom?",
+   "curso_pt",
+   "equipamento",
+   "pt"
+  ],
+  [
+   "qual microfone comprar",
+   "curso_pt",
+   "equipamento",
+   "pt"
+  ],
+  [
+   "o que vou aprender",
+   "curso_pt",
+   "conteudo",
+   "pt"
+  ],
+  [
+   "quantas aulas tem",
+   "curso_pt",
+   "conteudo",
+   "pt"
+  ],
+  [
+   "história de quem já fez o curso",
+   "curso_pt",
+   "depoimento",
+   "pt"
+  ],
+  [
+   "aluna que virou freelancer",
+   "curso_pt",
+   "depoimento",
+   "pt"
+  ],
+  [
+   "como tirar dúvidas",
+   "curso_pt",
+   "suporte",
+   "pt"
+  ],
+  [
+   "aulas ao vivo",
+   "curso_pt",
+   "suporte",
+   "pt"
+  ],
+  [
+   "diploma",
+   "curso_pt",
+   "certificado",
+   "pt"
+  ],
+  [
+   "como o apresentador começou na profissão",
+   "curso_pt",
+   "historia",
+   "pt"
+  ],
+  [
+   "pedido para curtir e se inscrever",
+   "curso_pt",
+   "cta",
+   "pt"
+  ],
+  [
+   "despedida",
+   "curso_pt",
+   "encerramento",
+   "pt"
+  ],
+  [
+   "where does he talk about the price",
+   "curso_pt",
+   "preco",
+   "en"
+  ],
+  [
+   "money back guarantee",
+   "curso_pt",
+   "garantia",
+   "en"
+  ],
+  [
+   "enrollment deadline",
+   "curso_pt",
+   "prazo",
+   "en"
+  ],
+  [
+   "do I need an expensive computer",
+   "curso_pt",
+   "equipamento",
+   "en"
+  ],
+  [
+   "student testimonial",
+   "curso_pt",
+   "depoimento",
+   "en"
+  ],
+  [
+   "quando começam as inscrições",
+   "vestibular_pt",
+   "inscricao",
+   "pt"
+  ],
+  [
+   "quanto custa para se inscrever",
+   "vestibular_pt",
+   "taxa",
+   "pt"
+  ],
+  [
+   "quem não precisa pagar",
+   "vestibular_pt",
+   "taxa",
+   "pt"
+  ],
+  [
+   "horário da prova",
+   "vestibular_pt",
+   "prova",
+   "pt"
+  ],
+  [
+   "pode levar celular?",
+   "vestibular_pt",
+   "prova",
+   "pt"
+  ],
+  [
+   "cursos novos",
+   "vestibular_pt",
+   "cursos",
+   "pt"
+  ],
+  [
+   "onde morar e comer",
+   "vestibular_pt",
+   "moradia",
+   "pt"
+  ],
+  [
+   "quando sai a lista de aprovados",
+   "vestibular_pt",
+   "resultado",
+   "pt"
+  ],
+  [
+   "início das aulas",
+   "vestibular_pt",
+   "resultado",
+   "pt"
+  ],
+  [
+   "vagas reservadas",
+   "vestibular_pt",
+   "cotas",
+   "pt"
+  ],
+  [
+   "telefone para contato",
+   "vestibular_pt",
+   "duvidas",
+   "pt"
+  ],
+  [
+   "which lens does he use",
+   "camera_en",
+   "lens",
+   "en"
+  ],
+  [
+   "how to light the scene cheaply",
+   "camera_en",
+   "light",
+   "en"
+  ],
+  [
+   "microphone",
+   "camera_en",
+   "audio",
+   "en"
+  ],
+  [
+   "frame rate and resolution",
+   "camera_en",
+   "settings",
+   "en"
+  ],
+  [
+   "how much disk space",
+   "camera_en",
+   "storage",
+   "en"
+  ],
+  [
+   "what went wrong in the beginning",
+   "camera_en",
+   "mistakes",
+   "en"
+  ],
+  [
+   "patrocinador do vídeo",
+   "camera_en",
+   "sponsor",
+   "pt"
+  ],
+  [
+   "qual lente ele usa",
+   "camera_en",
+   "lens",
+   "pt"
+  ],
+  [
+   "como iluminar gastando pouco",
+   "camera_en",
+   "light",
+   "pt"
+  ],
+  [
+   "erros de iniciante",
+   "camera_en",
+   "mistakes",
+   "pt"
+  ],
+  [
+   "resultado do jogo de futebol",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "previsão do tempo para amanhã",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "como trocar o pneu do carro",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "eleições presidenciais",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "sintomas da gripe",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "viagem para a praia nas férias",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "cachorro latindo",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "bitcoin price prediction",
+   null,
+   null,
+   "en"
+  ],
+  [
+   "the history of the roman empire",
+   null,
+   null,
+   "en"
+  ],
+  [
+   "my cat is sick",
+   null,
+   null,
+   "en"
+  ],
+  [
+   "declaração de imposto de renda",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "música sertaneja",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "por que ela largou o emprego",
+   "podcast_pt",
+   "origem",
+   "pt"
+  ],
+  [
+   "de onde veio a ideia do negócio",
+   "podcast_pt",
+   "origem",
+   "pt"
+  ],
+  [
+   "momento mais difícil da empresa",
+   "podcast_pt",
+   "dificuldade",
+   "pt"
+  ],
+  [
+   "problemas financeiros",
+   "podcast_pt",
+   "dificuldade",
+   "pt"
+  ],
+  [
+   "quando o negócio decolou",
+   "podcast_pt",
+   "virada",
+   "pt"
+  ],
+  [
+   "vídeo que viralizou",
+   "podcast_pt",
+   "virada",
+   "pt"
+  ],
+  [
+   "quantos funcionários",
+   "podcast_pt",
+   "equipe",
+   "pt"
+  ],
+  [
+   "como reter talentos",
+   "podcast_pt",
+   "equipe",
+   "pt"
+  ],
+  [
+   "participação nos lucros",
+   "podcast_pt",
+   "equipe",
+   "pt"
+  ],
+  [
+   "vai ter franquia?",
+   "podcast_pt",
+   "franquia",
+   "pt"
+  ],
+  [
+   "dica para quem quer empreender",
+   "podcast_pt",
+   "conselho",
+   "pt"
+  ],
+  [
+   "planos de expansão",
+   "podcast_pt",
+   "futuro",
+   "pt"
+  ],
+  [
+   "novos produtos",
+   "podcast_pt",
+   "futuro",
+   "pt"
+  ],
+  [
+   "equilíbrio entre trabalho e vida pessoal",
+   "podcast_pt",
+   "pessoal",
+   "pt"
+  ],
+  [
+   "ela fala dos filhos",
+   "podcast_pt",
+   "pessoal",
+   "pt"
+  ],
+  [
+   "apresentação da convidada",
+   "podcast_pt",
+   "abertura",
+   "pt"
+  ],
+  [
+   "advice for beginners",
+   "podcast_pt",
+   "conselho",
+   "en"
+  ],
+  [
+   "hardest moment of the business",
+   "podcast_pt",
+   "dificuldade",
+   "en"
+  ],
+  [
+   "work life balance",
+   "podcast_pt",
+   "pessoal",
+   "en"
+  ],
+  [
+   "o que precisa para fazer",
+   "receita_pt",
+   "ingredientes",
+   "pt"
+  ],
+  [
+   "quanto de farinha",
+   "receita_pt",
+   "ingredientes",
+   "pt"
+  ],
+  [
+   "tempo de forno",
+   "receita_pt",
+   "forno",
+   "pt"
+  ],
+  [
+   "temperatura para assar",
+   "receita_pt",
+   "forno",
+   "pt"
+  ],
+  [
+   "quanto tempo a massa descansa",
+   "receita_pt",
+   "descanso",
+   "pt"
+  ],
+  [
+   "como amassar a massa",
+   "receita_pt",
+   "sova",
+   "pt"
+  ],
+  [
+   "truque para a casca ficar crocante",
+   "receita_pt",
+   "dica",
+   "pt"
+  ],
+  [
+   "por que o pão não cresceu",
+   "receita_pt",
+   "erro",
+   "pt"
+  ],
+  [
+   "como guardar o pão",
+   "receita_pt",
+   "conservar",
+   "pt"
+  ],
+  [
+   "how long to bake",
+   "receita_pt",
+   "forno",
+   "en"
+  ],
+  [
+   "dónde se alojaron",
+   "viaje_es",
+   "hotel",
+   "es"
+  ],
+  [
+   "precio del alojamiento",
+   "viaje_es",
+   "hotel",
+   "es"
+  ],
+  [
+   "qué comieron",
+   "viaje_es",
+   "comida",
+   "es"
+  ],
+  [
+   "cómo moverse por la ciudad",
+   "viaje_es",
+   "transporte",
+   "es"
+  ],
+  [
+   "equipaje perdido",
+   "viaje_es",
+   "problema",
+   "es"
+  ],
+  [
+   "qué tiempo hace",
+   "viaje_es",
+   "clima",
+   "es"
+  ],
+  [
+   "planes para mañana",
+   "viaje_es",
+   "plan",
+   "es"
+  ],
+  [
+   "duración del vuelo",
+   "viaje_es",
+   "llegada",
+   "es"
+  ],
+  [
+   "mala perdida no aeroporto",
+   "viaje_es",
+   "problema",
+   "pt"
+  ],
+  [
+   "o que eles comeram",
+   "viaje_es",
+   "comida",
+   "pt"
+  ],
+  [
+   "where did they stay",
+   "viaje_es",
+   "hotel",
+   "en"
+  ],
+  [
+   "como investir na bolsa de valores",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "treino de musculação para iniciantes",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "notícias sobre política internacional",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "como consertar uma torneira vazando",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "resenha de filme de terror",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "gravidez e cuidados com o bebê",
+   null,
+   null,
+   "pt"
+  ],
+  [
+   "cómo aprender a tocar la guitarra",
+   null,
+   null,
+   "es"
+  ],
+  [
+   "resultados de la liga de fútbol",
+   null,
+   null,
+   "es"
+  ],
+  [
+   "quantum physics explained",
+   null,
+   null,
+   "en"
+  ],
+  [
+   "best programming language to learn",
+   null,
+   null,
+   "en"
+  ],
+  [
+   "dog training tips",
+   null,
+   null,
+   "en"
+  ]
+ ]
+}
