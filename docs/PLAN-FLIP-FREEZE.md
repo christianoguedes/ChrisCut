@@ -12,6 +12,8 @@ read `CLAUDE.md` first, its rules apply to everything here. Line numbers are tho
 The two are independent and can be built in either order or in parallel (B copies the clip's whole
 `transform`, so it carries the flip without knowing about it).
 
+**The screens** (drawn, with what each one shows): `docs/flip-freeze/README.md`.
+
 **Not in this plan**
 
 - **Opacity ("transparency")**: already exists and needs no work. `transform.opacity` (0 to 1),
@@ -159,7 +161,7 @@ shared by every clip of it). Mirror at the point of use:
 
 - **Inspector**, Image tab › Motion fold (`clipPanel` / `motionSec`, around line 632): one row with
   two icon toggle buttons, "flip horizontal" and "flip vertical" (`iconButton`, pressed state when
-  on, tooltip only: no fixed text, per the "no text clutter" rule). Add the two icons to
+  on, tooltip only: no fixed text, per the "no text clutter" rule). Screens 1 and 2 of `docs/flip-freeze`. Add the two icons to
   `web/src/ui/icons.ts`. The fold's reset button (`resetMotion`) also clears both flips. Not shown
   for audio clips.
 - **Shortcuts**: `Shift + H` and `Shift + V` flip the selected clip. Dispatch in `web/src/main.ts`
@@ -305,7 +307,7 @@ await render({ ...lp, project: still }, { still: true, draft: false, output, ran
   request runs, a busy mark (the toolbar's or the cursor's; no sentence on screen) and a second
   press is ignored. An error shows through `showMessage`.
 - **Clip context menu** (`onContextMenu`, next to Split): "Freeze frame", key `Shift+F`, disabled
-  when the playhead is not inside the clip or the clip is not a video.
+  when the playhead is not inside the clip or the clip is not a video. Screens 3 and 4 of `docs/flip-freeze`.
 - **Shortcut** `Shift + F` in `web/src/main.ts` (`Ctrl + F` is the footage search and stays);
   listed in `web/src/ui/shortcuts.ts`, "Editing" group. Texts in the four languages
   (`src/i18n/messages/timeline.ts`, `shortcuts.ts`), a new icon in `web/src/ui/icons.ts`.
