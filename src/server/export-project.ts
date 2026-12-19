@@ -305,7 +305,9 @@ export async function buildExport(lp: LoadedProject, probes: ProbeCache, rawOpti
     bytes: c.bytes,
     ...(c.type === "trim" ? { estimated: true, range: { start: c.start, end: c.end } } : {}),
   }));
-  const next = rewriteProject(project, decisions, { sources: media, subtitlesSource });
+  const rewritten = rewriteProject(project, decisions, { sources: media, subtitlesSource });
+  // The edit digest travels only with the project memory: it holds reworded requests.
+  const next = options.groups.memory ? rewritten : { ...rewritten, digest: undefined };
   const projectName = project.name ?? path.basename(lp.dir);
   return {
     summary: {

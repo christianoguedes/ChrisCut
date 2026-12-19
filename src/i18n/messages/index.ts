@@ -83,6 +83,7 @@ import animGuideMsgs from "./animGuide.js";
 import footageUiMsgs from "./footageUi.js";
 import memoryMsgs from "./memory.js";
 import markupMsgs from "./markup.js";
+import editDigestMsgs from "./editDigest.js";
 
 export const MESSAGES = {
   ...commonMsgs,
@@ -169,6 +170,7 @@ export const MESSAGES = {
   ...footageUiMsgs,
   ...memoryMsgs,
   ...markupMsgs,
+  ...editDigestMsgs,
 };
 
 export type MessageKey = keyof typeof MESSAGES;

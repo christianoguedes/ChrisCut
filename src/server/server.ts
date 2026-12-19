@@ -844,6 +844,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   async function writeProject(next: unknown, reason: string): Promise<void> {
+    // The edit digest is the server's (written only with the reason "digest"): a save, the
+    // assistant's patch, an undo or a restore never change or drop it.
+    if (reason !== "digest" && next && typeof next === "object" && !Array.isArray(next)) next = { ...(next as object), digest: lp.project.digest };
     const project = await saveProject(lp.file, next as never);
     lp = { ...lp, project };
     if (fileError) {

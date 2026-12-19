@@ -12,6 +12,7 @@
  */
 import { z } from "zod";
 import { DOC_VERSION, DOC_VERSION_PATTERN, upgradeDoc } from "./doc-version.js";
+import { cleanLine } from "../core/clean-line.js";
 
 export { DOC_VERSION } from "./doc-version.js";
 
@@ -561,6 +562,98 @@ export const EditorStateSchema = z
   })
   .describe("Editor state (playhead, marks, selection, zoom…). Does not change the video; the UI saves and follows it.");
 
+/** A free text of the digest: cleaned (`cleanLine`) when read, cut to `max`. */
+const digestText = (max: number) => z.string().transform((s) => cleanLine(s, max));
+/** A list of the digest: each item cleaned, at most `n` items (more are dropped, never refused). */
+const digestList = (max: number, n: number) =>
+  z
+    .array(z.unknown())
+    .transform((a) => a.filter((x): x is string => typeof x === "string").map((x) => cleanLine(x, max)).filter(Boolean).slice(-n))
+    .catch([]);
+const num = z.number().finite();
+const count = z.number().int().min(0);
+
+/** What code reads from a finished edit (src/core/edit-digest.ts `editFacts`). Tolerant: a broken part makes the whole `facts` absent. */
+export const EditFactsSchema = z.object({
+  kind: z.enum(["talk", "footage", "animated"]),
+  format: z.object({ aspect: z.string().max(10), width: num, height: num, fps: num }),
+  duration: num,
+  sources: z.object({ video: count, image: count, audio: count, animation: count }),
+  cuts: z.object({ clips: count, perMinute: num, median: num }),
+  speed: z.object({ min: num, max: num }).optional(),
+  captions: z
+    .object({
+      count,
+      animation: z.string().max(40),
+      lines: z.enum(["one", "two", "word"]),
+      font: digestText(80),
+      size: num,
+      uppercase: z.boolean(),
+      color: z.string().max(20),
+      highlight: z.string().max(20).optional(),
+      background: z.boolean(),
+      y: num.nullable(),
+      language: z.string().max(20).optional(),
+    })
+    .nullable(),
+  music: z.object({ tracks: count, share: num, volume: num, ducked: z.boolean() }).nullable(),
+  narration: z.object({ clips: count, share: num }).nullable(),
+  voice: z.object({ clips: count, engine: z.enum(["local", "elevenlabs"]) }).nullable(),
+  framing: z
+    .object({ clips: count, follow: z.enum(["person", "speaker"]), framing: z.enum(["tight", "medium", "wide"]), smoothness: num })
+    .nullable(),
+  zooms: z.object({ jump: count, keyframed: count }),
+  animations: z.object({ clips: count, engines: z.array(z.string().max(20)).max(4), names: digestList(40, 6), lowerThirds: count }),
+  overlays: z.object({ video: count, image: count }),
+  effects: z.object({ chroma: count, cutout: count, backdrop: count, crop: count, dissolves: count, fades: count }),
+});
+
+/**
+ * The edit digest (`digest`): what ChrisCut learned about this video (what it is, its look and
+ * rhythm, what was asked). Written by the editor at each final render (and, provisionally, when
+ * an assistant build ends), not by the person. Owned by the server like `editor` is owned by the
+ * screen: never part of an undo, never overwritten by a save. Safe to delete.
+ */
+export const EditDigestSchema = z
+  .object({
+    v: z.literal(1),
+    id: z.string().regex(/^e[a-z0-9]{8}$/),
+    key: z.string().max(40),
+    first: num,
+    at: num,
+    rendered: num,
+    renders: count,
+    off: z.literal(true).optional(),
+    title: digestText(80).optional(),
+    kind: z.enum(["talk", "footage", "animated"]).optional(),
+    facts: EditFactsSchema.optional().catch(undefined),
+    reuse: z
+      .object({
+        captions: SubtitleStyleSchema.optional().catch(undefined),
+        music: z.object({ name: digestText(120), source: digestText(300).optional(), credit: digestText(300).optional(), license: digestText(80).optional() }).optional().catch(undefined),
+        voice: z.object({ id: z.string().max(80), name: digestText(80) }).optional().catch(undefined),
+      })
+      .optional()
+      .catch(undefined),
+    summary: digestText(400).optional(),
+    line: digestText(120).optional(),
+    style: digestList(140, 6).optional(),
+    asked: digestList(140, 8).optional(),
+    changes: z
+      .array(z.unknown())
+      .transform((a) =>
+        a
+          .filter((x): x is { at: number; text: string } => !!x && typeof x === "object" && typeof (x as { at?: unknown }).at === "number" && typeof (x as { text?: unknown }).text === "string")
+          .map((x) => ({ at: x.at, text: cleanLine(x.text, 160) }))
+          .slice(-8),
+      )
+      .catch([])
+      .optional(),
+    by: z.enum(["assistant", "facts"]).optional(),
+    lang: z.string().max(20).optional(),
+  })
+  .describe("The edit digest: a record of this video written by the editor (at each final render). Not meant to be edited by hand; safe to delete.");
+
 const ProjectObject = z.object({
   $schema: z.string().optional(),
   version: z
@@ -577,6 +670,8 @@ const ProjectObject = z.object({
   subtitles: SubtitlesSchema.prefault({}),
   render: RenderSettingsSchema.prefault({}),
   editor: EditorStateSchema.optional(),
+  /** The edit digest (written by the editor; a broken one never stops the project from opening). */
+  digest: EditDigestSchema.optional().catch(undefined),
 });
 
 export const ProjectSchema = ProjectObject.superRefine((p, ctx) => {
@@ -673,6 +768,8 @@ export type SubtitleItem = Subtitles["items"][number];
 export type SubtitleStyle = Subtitles["style"];
 export type EditorState = NonNullable<Project["editor"]>;
 export type EditorSelection = z.output<typeof EditorSelectionSchema>;
+export type EditDigest = z.output<typeof EditDigestSchema>;
+export type EditFacts = z.output<typeof EditFactsSchema>;
 
 export class ProjectValidationError extends Error {
   constructor(public readonly issues: { path: string; message: string }[]) {

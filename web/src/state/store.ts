@@ -29,7 +29,7 @@ export type Selection = EditorSelection | null;
 
 export type SaveState = "saved" | "pending" | "saving" | "error";
 
-type Reason = "project" | "transient" | "selection" | "save" | "media" | "view" | "history";
+type Reason = "project" | "transient" | "selection" | "save" | "media" | "view" | "history" | "digest";
 
 /**
  * An undo step that is not a project state: e.g. an edit of a sequence's HTML
@@ -135,10 +135,17 @@ export class EditorStore {
       this.emit("view");
       return;
     }
+    // The edit digest is the server's: always taken as it arrives, never an undo step.
+    const digestChanged = stableJson(s.project.digest ?? null) !== stableJson(this.project.digest ?? null);
+    if (digestChanged) {
+      this.project = { ...this.project, digest: s.project.digest };
+      if (this.transientBase) this.transientBase = { ...this.transientBase, digest: s.project.digest };
+    }
     if (incoming === stableJson(this.project) || incoming === this.lastSaved || this.sent.includes(incoming) || this.dragging) {
       // Our own save coming back (or a media/proxy update): keep local state.
       // Re-render only if the media changed: a re-render would cancel a drag.
       if (mediaChanged) this.emit("media");
+      if (digestChanged) this.emit("digest");
       return;
     }
     // Editor fields: follow only those the other program changed since the
@@ -163,13 +170,14 @@ export class EditorStore {
       if (this.past.length > HISTORY_LIMIT) this.past.shift();
       this.future = [];
     }
-    this.project = { ...(contentChanged ? s.project : this.project), editor };
+    this.project = { ...(contentChanged ? s.project : this.project), editor, digest: s.project.digest };
     if (viewChanged) this.selection = editor?.selection ?? null;
     // Our view differs from the file's: save it (no-op if they are the same).
     if (stableJson(editor ?? null) !== stableJson(theirs)) this.scheduleSave(800);
     this.fixSelection();
     if (contentChanged) this.emit("project");
     if (viewChanged) this.emit("view");
+    if (digestChanged) this.emit("digest");
   }
 
   /** Commits a finished edit. Returns false (and keeps the old project) if it is invalid. */
@@ -299,7 +307,7 @@ export class EditorStore {
       return;
     }
     to.push(this.project);
-    this.project = { ...entry, editor: this.project.editor };
+    this.project = { ...entry, editor: this.project.editor, digest: this.project.digest };
     this.fixSelection();
     this.scheduleSave();
     this.emit("project");

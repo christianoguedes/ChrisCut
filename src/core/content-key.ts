@@ -16,9 +16,9 @@ export function stableJson(v: unknown): string {
   );
 }
 
-/** The project's content without the editor state, as stable JSON. */
+/** The project's content without the editor state and the edit digest (owned by the server), as stable JSON. */
 export function contentJson(p: object): string {
-  return stableJson({ ...p, editor: undefined });
+  return stableJson({ ...p, editor: undefined, digest: undefined });
 }
 
 /** 53-bit hash (cyrb53) of the content, as hex. */

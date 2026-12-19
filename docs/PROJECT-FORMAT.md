@@ -26,7 +26,8 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
   "clips": [ ... ],        // pieces of the assets placed on the timeline
   "subtitles": { ... },    // subtitles
   "render": { ... },       // final render settings
-  "editor": { ... }        // optional: screen state (playhead, marks, selection, zoom…)
+  "editor": { ... },       // optional: screen state (playhead, marks, selection, zoom…)
+  "digest": { ... }        // optional: the edit digest (written by the editor)
 }
 ```
 
@@ -423,6 +424,16 @@ While you work, the editor writes here everything that does not change the video
 
 Every field is optional. Apart from these, everything the interface does (clips, tracks, transform, keyframes, transitions, chroma, subtitles, format) is in the sections above: there is no hidden setting outside the file. The only exceptions are the collapsed side panels (a screen choice, kept in the browser/app), the chat's model and effort, kept in `.chris-cache/chat.json` (they belong to the person, not the edit), and the transcripts with their suggested cuts, in `.chris-cache/transcripts/<assetId>.json` (named in the app's language) (working material: only what is inserted on the timeline goes into the project file).
 
+### `digest`
+
+The **edit digest**: a short record of what this video is and how its author wanted it (its facts: kind, length, format, cuts, captions, music, framing…; a summary; what was asked of the assistant; what changed between renders). ChrisCut writes it while each final render runs (and, provisionally, when an assistant build ends), so a later edit in another project can be proposed the way the person works (`docs/PLAN-AI-JOURNEY-MEMORY.md`).
+
+- Written by the editor, **not meant to be edited by hand**, and **safe to delete**: the next final render writes it again.
+- It is not part of the edit: it never makes an undo step and a save never changes it. Its content is left out of the project's content key.
+- `off: true` means the person turned "Learn from this edit" off: nothing else is kept and no digest is made again for this file.
+- It holds reworded requests: a project exported for someone else leaves it out unless the export includes the project memory.
+- A broken `digest` never stops a project from opening: it is dropped.
+
 ## Format version
 
 `version` says which version of this format the file uses (`"X.Y.Z"`; it starts at `0.0.1`). A file with no `version`, or with the `1` of files made before versioning, counts as `0.0.1`.
@@ -437,7 +448,7 @@ Every field is optional. Apart from these, everything the interface does (clips,
 | Version | What it added |
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
-| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `subtitles.language` (captions translated by the Text screen). |
+| 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `subtitles.language` (captions translated by the Text screen); `digest` (the edit digest, written by the editor). |
 
 ## Full example
 
