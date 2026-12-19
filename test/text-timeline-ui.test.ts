@@ -183,8 +183,8 @@ describe("Text mode: the compact timeline", () => {
     // The cut made at 4 s (between "falar" and "porque").
     expect(await page.locator(".tt-row-words .tt-made").count()).toBe(1);
     expect((await frac(page, ".tt-row-words .tt-made")).center).toBeCloseTo(4 / 11, 1);
-    const color = await page.locator(".tt-row-words .tt-made").evaluate((e) => getComputedStyle(e).backgroundColor);
-    expect(color).toBe("rgb(200, 98, 46)"); // --accent
+    // Read until it holds: the row may be drawn again between finding the tick and reading its style.
+    await expect.poll(() => page.locator(".tt-row-words .tt-made").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(200, 98, 46)"); // --accent
     // The speech: the waveform, green.
     await page.locator(".tt-row-speech .tt-wave svg").first().waitFor();
     const fill = await page.locator(".tt-row-speech .tt-wave svg path").first().evaluate((e) => getComputedStyle(e).fill);
