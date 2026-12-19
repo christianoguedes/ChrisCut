@@ -357,11 +357,19 @@ export const api = {
   memoryMove: (id: string) => req<{ ok: true }>("POST", `/api/memory/items/${encodeURIComponent(id)}/move`, {}),
   /** Auto edit: the project goes back to the checkpoint of the last run. */
   autoEditUndo: () => req<{ run: AutoEditRun }>("POST", "/api/auto-edit/undo", {}),
-  chatAttach: async (file: File): Promise<{ path: string; name: string; size: number }> => {
-    const r = await fetch(`/api/chat/attach?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+  /** Uploads a file to the attachments folder; `replace` (an attachment's path) writes over it instead. */
+  chatAttach: async (file: Blob, name = (file as File).name, replace?: string): Promise<{ path: string; name: string; size: number }> => {
+    const q = `name=${encodeURIComponent(name)}${replace ? `&replace=${encodeURIComponent(replace)}` : ""}`;
+    const r = await fetch(`/api/chat/attach?${q}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
     return data;
+  },
+  /** The frame of the edit at t, as a PNG (frame markup). */
+  frame: async (time: number): Promise<Blob> => {
+    const r = await fetch(`/api/frame?t=${encodeURIComponent(String(time))}`);
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${r.status}`);
+    return await r.blob();
   },
   chatStop: () => req<{ ok: true }>("POST", "/api/chat/stop", {}),
   chatConfig: (o: { model?: string; effort?: string; agent?: AgentId }) => req<ChatState>("POST", "/api/chat/config", o),

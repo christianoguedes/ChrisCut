@@ -253,6 +253,31 @@ describe("the inspector's auto reframe section", () => {
     expect((await clipC()).transform.scale).toBe(1.3);
   });
 
+  it("where the person sits: the Center switch and the vertical slider, from the cached analysis", async () => {
+    const calls = detectedAt.length;
+    const y0 = (await clipC()).transform.y;
+    expect(await sec().locator('[data-act="reframe-center"]').isChecked()).toBe(false);
+    expect(await sec().locator('[data-act="reframe-offset-reset"]').count()).toBe(0);
+    // The frame lower: the picture higher.
+    await sec().locator('[data-act="reframe-offset-y"]').evaluate((e) => {
+      (e as HTMLInputElement).value = "10";
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await expect.poll(async () => (await clipC()).reframe?.offset).toEqual({ x: 0, y: 0.1 });
+    expect((await clipC()).transform.y!).toBeLessThan(y0!);
+    await sec().locator('[data-act="reframe-offset-reset"]').click();
+    await expect.poll(async () => (await clipC()).reframe?.offset).toBeUndefined();
+    expect((await clipC()).transform.y).toBe(y0);
+    // Automatic centring: the slider goes.
+    await sec().locator('[data-act="reframe-center"]').check();
+    await expect.poll(async () => (await clipC()).reframe?.center).toBe(true);
+    await expect.poll(() => sec().locator('[data-act="reframe-offset-y"]').count()).toBe(0);
+    await sec().locator('[data-act="reframe-center"]').uncheck();
+    await expect.poll(async () => (await clipC()).reframe?.center).toBeUndefined();
+    expect((await clipC()).transform.y).toBe(y0);
+    expect(detectedAt.length).toBe(calls);
+  });
+
   it("smoothness: live while dragged, one undo step on release, no new analysis", async () => {
     const before = await keyX();
     const calls = detectedAt.length;

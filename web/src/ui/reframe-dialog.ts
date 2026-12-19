@@ -31,7 +31,7 @@
  * the cached track (one `store.apply`, `by` and `unsure` dropped), or, with no
  * track, posts the target (a new analysis).
  */
-import { applyReframe, DEFAULT_FRAMING, DEFAULT_SMOOTHNESS, followSubject, iou, reframeGeometry, reframeRange, type ReframeFraming, type ReframeSettings, type ReframeTrack } from "../../../src/core/reframe.js";
+import { aimPoint, applyReframe, DEFAULT_FRAMING, DEFAULT_SMOOTHNESS, followSubject, iou, offsetFor, reframeGeometry, reframeRange, type ReframeFraming, type ReframeSettings, type ReframeTrack } from "../../../src/core/reframe.js";
 import { fmtNumber, t } from "../../../src/i18n/index.js";
 import { clipSpeed, frameSize, isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { MediaSummary, ModelDownloadStatus } from "../../../src/server/types.js";
@@ -100,8 +100,6 @@ export function aspectLabel(w: number, h: number): string {
 
 const MB = (bytes: number) => `${fmtNumber(bytes / 1e6, { maximumFractionDigits: 0 })} MB`;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-/** Where the head sits in a person's box (as the camera path in src/core/reframe.ts). */
-const HEAD_FRACTION = 0.1;
 const FRAMINGS: ReframeFraming[] = ["tight", "medium", "wide"];
 
 /** "mm:ss:ff", as the transport shows the time. */
@@ -189,6 +187,9 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
 
   let smoothness = clamp(initial.smoothness ?? DEFAULT_SMOOTHNESS, 0, 1);
   let framing: ReframeFraming = initial.framing && FRAMINGS.includes(initial.framing) ? initial.framing : DEFAULT_FRAMING;
+  /** Where the person sits in the frame: automatic centring, or the frame dragged from the default. */
+  let center = initial.center === true;
+  let offset = { x: initial.offset?.x ?? 0, y: initial.offset?.y ?? 0 };
   let people: Person[] = [];
   /** What the people boxes belong to (the detection's time). */
   let peopleT = time;
@@ -223,7 +224,9 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
   const busy = h("div", { class: "rf-busy", hidden: true, role: "status", "aria-label": t("reframe.detecting"), "data-tip": t("reframe.detecting") }, inlineIcon("refresh", 14));
   const empty = h("div", { class: "rf-empty", hidden: true }, t("reframe.nobody"));
   const modelBox = h("div", { class: "rf-model", hidden: true });
-  const stage = h("div", { class: "rf-stage", style: { width: `${size.w}px`, height: `${size.h}px` } }, img, win, boxes, busy, empty, modelBox);
+  // The frame's handle: over the people boxes, so it is always reachable. A lock while automatic centring is on.
+  const grip = h("button", { type: "button", class: "rf-grip", hidden: true, "data-act": "reframe-move" });
+  const stage = h("div", { class: "rf-stage", style: { width: `${size.w}px`, height: `${size.h}px` } }, img, win, boxes, grip, busy, empty, modelBox);
 
   const scrub = h("input", { type: "range", class: "rf-scrub", min: String(range.start), max: String(Math.max(range.start + step, range.end - step / 2)), step: "any", value: String(time), "aria-label": t("reframe.position") });
   const tc = h("span", { class: "rf-tc" });
@@ -289,11 +292,19 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     h("button", { type: "button", "data-trans": "smooth", role: "radio", onclick: () => setTransition("smooth") }, t("reframe.transSmooth")),
   );
   const transK = h("span", { class: "rf-k rf-trans-k" }, t("reframe.transition"));
+  // Automatic centring (the frame locks) and, once the frame was dragged, the way back to the default.
+  const centerIn = h("input", { type: "checkbox", checked: center, "data-act": "reframe-center", "aria-label": t("reframe.centerTip") });
+  centerIn.addEventListener("change", () => {
+    center = centerIn.checked;
+    drawWindow();
+  });
+  const resetBtn = iconButton("undo", t("reframe.offsetReset"), () => setOffset({ x: 0, y: 0 }), { cls: "sm flat", data: { act: "reframe-offset-reset" } });
+  const posRow = h("div", { class: "rf-pos" }, h("label", { class: "sw", "data-tip": t("reframe.centerTip") }, centerIn, h("i", {})), resetBtn);
   const hintText = h("span", {});
   const hint = h("div", { class: "rf-hint" }, inlineIcon("info", 13), hintText);
   const row = (k: string, v: HTMLElement) => [h("span", { class: "rf-k" }, k), v];
   const controls = changing
-    ? h("div", { class: "rf-controls" }, ...row(t("reframe.follow"), chip))
+    ? h("div", { class: "rf-controls" }, ...row(t("reframe.follow"), chip), ...row(t("reframe.center"), posRow))
     : h(
         "div",
         { class: "rf-controls" },
@@ -302,6 +313,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
         transSeg,
         ...row(t("reframe.smoothness"), h("div", { class: "rf-slider" }, smoothIn, smoothVal)),
         ...row(t("reframe.framing"), seg),
+        ...row(t("reframe.center"), posRow),
         ...(scope ? row(t("reframe.scope"), scope) : []),
       );
   const right = h("div", { class: "rf-right" }, mini, controls, changing ? null : hint);
@@ -441,39 +453,108 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     drawPeople();
   }
 
+  const geometry = () => reframeGeometry(source, frame, framing, clipNow()?.crop ?? clip!.crop);
+
+  /** The person the frame is drawn around: the one picked; with "Who speaks", the biggest one in view. */
+  function anchor(): readonly number[] | null {
+    if (picked) return picked.box;
+    if (follow !== "speaker" || changing || !people.length) return null;
+    const area = (b: readonly number[]) => (b[2] - b[0]) * (b[3] - b[1]);
+    return people.reduce((a, p) => (area(p.box) > area(a.box) ? p : a)).box;
+  }
+
   /** The window the project's frame keeps, in fractions of the source (as the camera path aims). */
   function windowOf(box: readonly number[]): { x: number; y: number; w: number; h: number } {
-    const g = reframeGeometry(source, frame, framing, clipNow()?.crop ?? clip!.crop);
-    const u = clamp((box[0] + box[2]) / 2, g.u[0], g.u[1]);
-    const v = clamp(box[1] + HEAD_FRACTION * (box[3] - box[1]) + g.halfV / 3, g.v[0], g.v[1]);
+    const g = geometry();
+    const a = aimPoint(box, g, center ? { center: true } : { offset });
+    const u = clamp(a.u, g.u[0], g.u[1]);
+    const v = clamp(a.v, g.v[0], g.v[1]);
     return { x: u - g.halfU, y: v - g.halfV, w: 2 * g.halfU, h: 2 * g.halfV };
   }
 
+  function setOffset(o: { x: number; y: number }): void {
+    offset = o;
+    drawWindow();
+  }
+
+  /** Moves the frame's centre to (u, v) of the source, as far as the person's face and the picture allow. */
+  function moveTo(u: number, v: number): void {
+    const box = anchor();
+    if (!box || center) return;
+    const g = geometry();
+    setOffset(offsetFor(box, g, clamp(u, g.u[0], g.u[1]), clamp(v, g.v[0], g.v[1])));
+  }
+
+  let dragFrom: { x: number; y: number; u: number; v: number } | null = null;
+  const dragStart = (e: PointerEvent) => {
+    const box = anchor();
+    if (!box || center || e.button !== 0) return;
+    const r = windowOf(box);
+    dragFrom = { x: e.clientX, y: e.clientY, u: r.x + r.w / 2, v: r.y + r.h / 2 };
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    stage.classList.add("dragging");
+    e.preventDefault();
+  };
+  const dragMove = (e: PointerEvent) => {
+    if (!dragFrom) return;
+    const r = stage.getBoundingClientRect();
+    moveTo(dragFrom.u + (e.clientX - dragFrom.x) / Math.max(1, r.width), dragFrom.v + (e.clientY - dragFrom.y) / Math.max(1, r.height));
+  };
+  const dragEnd = () => {
+    dragFrom = null;
+    stage.classList.remove("dragging");
+  };
+  for (const el of [win, grip] as HTMLElement[]) {
+    el.addEventListener("pointerdown", dragStart);
+    el.addEventListener("pointermove", dragMove);
+    el.addEventListener("pointerup", dragEnd);
+    el.addEventListener("pointercancel", dragEnd);
+  }
+  grip.addEventListener("keydown", (e) => {
+    const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+    const box = anchor();
+    if (!d || !box) return;
+    // The arrows move the frame here, not the video's time.
+    e.preventDefault();
+    e.stopPropagation();
+    const r = windowOf(box);
+    moveTo(r.x + r.w / 2 + d[0] * 0.01, r.y + r.h / 2 + d[1] * 0.01);
+  });
+
   function drawWindow(): void {
-    if (follow === "speaker" && !changing) {
-      // Whoever speaks: the mini preview shows the frame's centre.
-      const g = reframeGeometry(source, frame, framing, clipNow()?.crop ?? clip!.crop);
-      const u = clamp(0.5, g.u[0], g.u[1]);
-      const v = clamp(0.5, g.v[0], g.v[1]);
-      const r = { x: u - g.halfU, y: v - g.halfV, w: 2 * g.halfU, h: 2 * g.halfV };
-      win.hidden = false;
-      Object.assign(win.style, { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
-      miniImg.hidden = false;
-      miniLabel.hidden = true;
-      const iw = mw / r.w;
-      const ih = mh / r.h;
-      Object.assign(miniImg.style, { width: `${iw}px`, height: `${ih}px`, left: `${-r.x * iw}px`, top: `${-r.y * ih}px` });
-      return;
-    }
-    if (!picked) {
+    const box = anchor();
+    const movable = !!box && !center;
+    win.classList.toggle("movable", movable);
+    win.classList.toggle("locked", center);
+    grip.hidden = !box;
+    grip.classList.toggle("locked", center);
+    grip.setAttribute("aria-disabled", String(center));
+    grip.replaceChildren(inlineIcon(center ? "lock" : "move", 16));
+    const tip = center ? t("reframe.lockedTip") : t("reframe.moveTip");
+    grip.dataset.tip = tip;
+    grip.setAttribute("aria-label", tip);
+    resetBtn.hidden = center || (!offset.x && !offset.y);
+    if (!box) {
+      if (follow === "speaker" && !changing) {
+        // Whoever speaks, nobody in view yet: the mini preview shows the frame's centre.
+        const g = geometry();
+        const u = clamp(0.5, g.u[0], g.u[1]);
+        const v = clamp(0.5, g.v[0], g.v[1]);
+        place({ x: u - g.halfU, y: v - g.halfV, w: 2 * g.halfU, h: 2 * g.halfV });
+        return;
+      }
       win.hidden = true;
       miniImg.hidden = true;
       miniLabel.hidden = false;
       return;
     }
-    const r = windowOf(picked.box);
+    place(windowOf(box));
+  }
+
+  function place(r: { x: number; y: number; w: number; h: number }): void {
     win.hidden = false;
     Object.assign(win.style, { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+    Object.assign(grip.style, { left: `${(r.x + r.w / 2) * 100}%`, top: `${(r.y + r.h) * 100}%` });
     miniImg.hidden = false;
     miniLabel.hidden = true;
     const iw = mw / r.w;
@@ -670,10 +751,11 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
     const speaker = follow === "speaker" && !changing;
     if ((!picked && !speaker) || starting) return;
     const target = picked ? { t: picked.t, box: picked.box.map((v) => clamp(v, 0, 1)) as [number, number, number, number] } : undefined;
+    const aim = center ? { center: true } : offset.x || offset.y ? { offset } : {};
     // Another person for a piece already analysed: the keyframes again, here, one undo step ("by" and "unsure" dropped).
     if (changing && target && track && clipNow()) {
       const r = clipNow()!.reframe ?? reframed!;
-      store.apply(applyReframe(store.project, clipId, track, { smoothness: r.smoothness, framing: r.framing, target, ...(r.enter ? { enter: r.enter } : {}) }));
+      store.apply(applyReframe(store.project, clipId, track, { smoothness: r.smoothness, framing: r.framing, target, ...aim, ...(r.enter ? { enter: r.enter } : {}) }));
       close();
       return;
     }
@@ -684,6 +766,7 @@ export function openReframeDialog(env: ReframeDialogEnv, clipId: string, initial
         ...(speaker ? { follow: "speaker", transition } : { target }),
         smoothness: Math.round(smoothness * 100) / 100,
         framing,
+        ...aim,
         ...(all ? { all: true } : {}),
       });
       close();

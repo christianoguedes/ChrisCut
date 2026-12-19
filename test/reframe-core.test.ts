@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { transformAt, valueAt } from "../src/core/animation.js";
 import { cropOf, croppedPlacement, placeClip } from "../src/core/layout.js";
 import {
+  aimPoint,
   applyReframe,
   findCuts,
   followSubject,
   frameHistogram,
   gaussianSmooth,
   hungarian,
+  offsetFor,
   reframeGeometry,
   reframeRange,
   reframeWho,
@@ -345,6 +347,81 @@ describe("camera path and keyframes", () => {
     const deep = applyReframe(project({ crop: { top: 0.3, bottom: 0.2 } }), "c", tr, settings({ framing: "wide" }));
     expect(deep.clips[0].transform.scale).toBeCloseTo(2, 4);
     expectCovered(deep, 6);
+  });
+
+  it("automatic centring: a person who fits in the frame is shown whole, not cut at the legs with empty room above", () => {
+    // 16:9 → 4:5, medium: the frame is 0.77 of the source's height and the person 0.67.
+    const frame = { width: 1080, height: 1350 };
+    const g = reframeGeometry(SOURCE, frame, "medium");
+    const standing = [0.45, 0.3, 0.6, 0.97];
+    // Nothing asked: the head a third from the top, the legs cut.
+    const plain = aimPoint(standing, g);
+    expect(plain.v).toBeCloseTo(standing[1] + 0.1 * 0.67 + g.halfV / 3, 6);
+    expect(plain.v + g.halfV).toBeLessThan(standing[3]);
+    const c = aimPoint(standing, g, { center: true }).v;
+    expect(c - g.halfV).toBeLessThan(standing[1]);
+    expect(c + g.halfV).toBeGreaterThan(standing[3]);
+    // Less room above the head than a third of the frame.
+    expect(standing[1] - (c - g.halfV)).toBeLessThan((2 * g.halfV) / 6);
+    // Taller than the frame (tight): by the head, a third from the top.
+    const tight = reframeGeometry(SOURCE, frame, "tight");
+    expect(aimPoint(standing, tight, { center: true }).v).toBeCloseTo(standing[1] + 0.1 * 0.67 + tight.halfV / 3, 6);
+    // Walking closer: the aim never jumps.
+    let last = aimPoint([0.4, 0.3, 0.6, 0.6], g, { center: true }).v;
+    for (let h = 0.3; h <= 0.7; h += 0.002) {
+      const v = aimPoint([0.4, 0.3, 0.6, 0.3 + h], g, { center: true }).v;
+      expect(Math.abs(v - last)).toBeLessThan(0.004);
+      last = v;
+    }
+    // center wins over an offset.
+    expect(aimPoint(standing, g, { center: true, offset: { x: 0.2, y: -0.3 } })).toEqual(aimPoint(standing, g, { center: true }));
+  });
+
+  it("a manual offset moves the frame from the default, and the face never leaves it", () => {
+    const frame = { width: 1080, height: 1350 };
+    const g = reframeGeometry(SOURCE, frame, "medium");
+    const box = [0.45, 0.3, 0.6, 0.97];
+    const base = aimPoint(box, g);
+    // Down by a tenth of the frame.
+    const down = aimPoint(box, g, { offset: { x: 0, y: 0.1 } });
+    expect(down.v - base.v).toBeCloseTo(0.1 * 2 * g.halfV, 6);
+    expect(down.u).toBe(base.u);
+    // As far as asked, the top of the head stays inside the frame…
+    const far = aimPoint(box, g, { offset: { x: 0, y: 0.5 } });
+    expect(far.v - g.halfV).toBeLessThan(box[1]);
+    // …and going up, the face (the top fifth of the box) does too.
+    const up = aimPoint(box, g, { offset: { x: 0, y: -0.5 } });
+    expect(up.v + g.halfV).toBeGreaterThan(box[1] + 0.2 * (box[3] - box[1]));
+    // Sideways the person stays whole in the frame.
+    const side = aimPoint(box, g, { offset: { x: 0.5, y: 0 } });
+    expect(side.u - g.halfU).toBeLessThanOrEqual(box[0] + 1e-9);
+    expect(side.u).toBeGreaterThan(base.u);
+    // What the window stores for a dragged frame gives that frame back; a drag past the limit stores the limit.
+    const o = offsetFor(box, g, down.u + 0.03, down.v);
+    const again = aimPoint(box, g, { offset: o });
+    expect(again.u).toBeCloseTo(down.u + 0.03, 3);
+    expect(again.v).toBeCloseTo(down.v, 3);
+    expect(offsetFor(box, g, base.u, base.v + 2).y).toBeCloseTo((far.v - base.v) / (2 * g.halfV), 3);
+  });
+
+  it("center and offset are written on the clip and change its keyframes; a zero offset is not kept", () => {
+    const fr = frames(0, 6, (t) => [person(0.3 + 0.05 * t, 0.08, 0.3, 0.3)]);
+    const tr = trackOf(fr);
+    const plain = applyReframe(project(), "c", tr, settings({ framing: "tight" }));
+    expect(plain.clips[0].reframe?.center).toBeUndefined();
+    expect(plain.clips[0].reframe?.offset).toBeUndefined();
+    const lower = applyReframe(project(), "c", tr, settings({ framing: "tight", offset: { x: 0, y: 0.1 } }));
+    expect(lower.clips[0].reframe?.offset).toEqual({ x: 0, y: 0.1 });
+    // The frame went down: the picture sits a tenth of the frame higher.
+    expect(lower.clips[0].transform.y! - plain.clips[0].transform.y!).toBeCloseTo(-0.1 * FRAME.height, 0);
+    expectCovered(lower, 6);
+    const centred = applyReframe(project(), "c", tr, settings({ framing: "tight", center: true, offset: { x: 0, y: 0.1 } }));
+    expect(centred.clips[0].reframe?.center).toBe(true);
+    expect(centred.clips[0].reframe?.offset).toBeUndefined();
+    // The person (0.3 of the height) fits in the tight frame: their middle is the frame's middle.
+    expect(landing(centred, 3, 0.5, 0.45).y / FRAME.height).toBeCloseTo(0.5, 1);
+    expect(applyReframe(project(), "c", tr, settings({ offset: { x: 0, y: 0 } })).clips[0].reframe?.offset).toBeUndefined();
+    expect(parseProject(JSON.parse(JSON.stringify(lower))).clips[0].reframe?.offset).toEqual({ x: 0, y: 0.1 });
   });
 
   it("speed 2× and a trimmed clip map source times to the clip's own time", () => {

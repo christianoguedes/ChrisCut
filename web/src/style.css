@@ -1736,8 +1736,15 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .rf-stage { position: relative; border-radius: 6px; overflow: hidden; background: #0c0d0f; user-select: none; }
 .rf-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: block; }
 .rf-win { position: absolute; outline: 2px dashed #fff; border-radius: 2px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .5); pointer-events: none; transition: left .35s ease, top .35s ease, width .35s ease, height .35s ease; }
-.rf-boxes { position: absolute; inset: 0; }
-.rf-box { position: absolute; padding: 0; background: transparent; border: 2px solid #fff; border-radius: 6px; cursor: pointer; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
+.rf-win.movable { pointer-events: auto; cursor: grab; touch-action: none; }
+.rf-win.locked { outline-style: solid; outline-color: #9aa0ab; }
+.rf-stage.dragging .rf-win, .rf-stage.dragging .rf-grip { transition: none; cursor: grabbing; }
+.rf-boxes { position: absolute; inset: 0; pointer-events: none; }
+.rf-grip { position: absolute; z-index: 5; width: 28px; height: 28px; margin: -36px 0 0 -14px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--accent); color: #16181d; cursor: grab; touch-action: none; box-shadow: 0 2px 8px rgba(0, 0, 0, .5); transition: left .35s ease, top .35s ease; }
+.rf-grip[hidden] { display: none; }
+.rf-grip.locked { background: #2b2e37; color: #e8e8ea; border: 1px solid #555a66; cursor: not-allowed; opacity: 1; }
+.rf-pos { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.rf-box { position: absolute; pointer-events: auto; padding: 0; background: transparent; border: 2px solid #fff; border-radius: 6px; cursor: pointer; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
 .rf-box:hover { border-color: var(--accent); background: rgba(200, 98, 46, .14); }
 .rf-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rf-box.pulse { animation: rf-pulse 1.8s ease-in-out infinite; }
@@ -1887,3 +1894,10 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .tr-card .f.prow > span:first-child { width: 100%; font-size: 11px; }
 .vol-range { flex: 1; min-width: 40px; }
 /* ---------- end of clip inspector in tabs ---------- */
+
+/* A library file dragged over the timeline: the clip it will become, faded (amber when it would cover another clip). */
+.tl-clip.tl-ghost { opacity: .55; pointer-events: none; z-index: 5; box-shadow: inset 0 0 0 1.5px #ffffffd0; }
+.tl-clip.tl-ghost.over { opacity: .7; box-shadow: inset 0 0 0 2px #f2c14e; background-image: repeating-linear-gradient(135deg, transparent 0 7px, #f2c14e33 7px 14px); }
+.tl-drop .tl-ghost { top: 3px; bottom: 3px; }
+/* The (empty) picture under the pointer while a library file is dragged (drag-media.ts). */
+.drag-blank { position: fixed; left: 0; top: -1000px; width: 1px; height: 1px; opacity: 0; }

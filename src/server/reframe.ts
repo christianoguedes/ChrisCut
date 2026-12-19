@@ -30,7 +30,7 @@
  * HTTP API (registerReframeRoutes):
  *   GET    /api/reframe/:clipId/frame?t=<source s>   image/jpeg (default t: the middle of the clip)
  *   POST   /api/reframe/:clipId/detect   {t?}       → { t, width, height, people: [{ box, score }] }
- *   POST   /api/reframe/:clipId   { target?, smoothness?, framing?, all?, follow?, transition? } → 202 { job }
+ *   POST   /api/reframe/:clipId   { target?, smoothness?, framing?, center?, offset?, all?, follow?, transition? } → 202 { job }
  *   DELETE /api/reframe/:clipId                     cancels the clip's analysis, clears its error
  *   GET    /reframe/<name>.json                     a cached track
  * Without the model (and no injected detector) detect and start answer
@@ -99,13 +99,16 @@ function targetOf(v: unknown): ReframeTarget | undefined {
 
 /** The settings of a request body, defaults filled in, the target clamped to the frame. */
 export function settingsOf(body: unknown): ReframeSettings {
-  const b = (body ?? {}) as { target?: unknown; smoothness?: unknown; framing?: unknown };
+  const b = (body ?? {}) as { target?: unknown; smoothness?: unknown; framing?: unknown; center?: unknown; offset?: unknown };
+  const o = b.offset && typeof b.offset === "object" ? (b.offset as { x?: unknown; y?: unknown }) : undefined;
   const target = targetOf(b.target);
   const smoothness = Number(b.smoothness);
   return reframeSettings({
     ...(target ? { target } : {}),
     ...(Number.isFinite(smoothness) ? { smoothness } : {}),
     ...(typeof b.framing === "string" ? { framing: b.framing as ReframeSettings["framing"] } : {}),
+    ...(b.center === true ? { center: true } : {}),
+    ...(o ? { offset: { x: Number(o.x) || 0, y: Number(o.y) || 0 } } : {}),
   });
 }
 
@@ -233,6 +236,8 @@ export class Reframes {
     const next: Partial<ReframeSettings> = {
       smoothness: settings.smoothness ?? base.smoothness,
       framing: settings.framing ?? base.framing,
+      // Where the person sits in the frame: what is asked now, else what the clip had.
+      ...("center" in settings || "offset" in settings ? { center: settings.center, offset: settings.offset } : { center: base.center, offset: base.offset }),
       target,
       ...(base.enter ? { enter: base.enter } : {}),
     };
@@ -409,7 +414,7 @@ export class Reframes {
         if (!c || c.asset !== o.assetId || !o.mine(id)) continue;
         const pieces = speakerPieces(track, turns, reframeRange(c, o.info.duration), { transition: o.options.transition });
         if (!pieces.length || pieces.every((p) => p.person < 0)) throw new Error(t("reframe.facesUnreadable"));
-        const applied = applySpeakerReframe(next, this.host.media(), id, track, pieces, { smoothness: o.settings.smoothness, framing: o.settings.framing, transition: o.options.transition });
+        const applied = applySpeakerReframe(next, this.host.media(), id, track, pieces, { smoothness: o.settings.smoothness, framing: o.settings.framing, center: o.settings.center, offset: o.settings.offset, transition: o.options.transition });
         next = applied.project;
         out.pieces.push(...applied.pieces);
         out.unsure.push(...applied.unsure);

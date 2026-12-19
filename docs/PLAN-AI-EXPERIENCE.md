@@ -760,6 +760,7 @@ Test: `test/chat-examples.test.ts` (pure): each condition; never more than four;
 | option keys `broll`, `beat_cuts` | lines of the `<auto-edit>` block | 5.4 |
 | `cut_time_ranges` | tool | cuts that respect the sound (`docs/PLAN-AUDIO-CUTS.md`) |
 | `seams`, `rough` (with `suggest`), `roughCuts`; the `word‖`, `word|` and `word=` marks of `get_script` | fields of the cut tools' and `patch_project`'s answers; a mark in the script | cuts that respect the sound |
+| `<frame-marks>` | block in the message | frame markup (`docs/PLAN-FRAME-MARKUP.md`) |
 
 ## Appendix C. Why no external memory library
 

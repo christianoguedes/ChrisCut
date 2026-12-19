@@ -6,6 +6,7 @@ import type { TextScreenId } from "../core/text-journey.js";
 import type { CutSuggestion } from "../core/transcript.js";
 import type { AutoEditOptions, AutoEditRun } from "../core/auto-edit.js";
 import type { GuidePicks } from "../core/anim-guide.js";
+import type { FrameMarksInput } from "../core/markup-block.js";
 
 export interface MediaSummary {
   kind: "video" | "image" | "audio";
@@ -246,6 +247,8 @@ export type ChatItem =
       speakerCheck?: { clips: string[] };
       /** Options of the animation guide marked for this message (core/anim-guide.ts). */
       guide?: GuidePicks;
+      /** Pictures the person drew on (frame markup): the marked file, the frame's time, how many marks (docs/PLAN-FRAME-MARKUP.md). */
+      frameMarks?: { file: string; time?: number; count: number }[];
     }
   | { kind: "assistant"; text: string }
   | { kind: "thinking"; text: string }
@@ -324,6 +327,8 @@ export interface ChatContext {
   textScreen?: TextScreenId;
   /** Options of the animation guide marked for this message (core/anim-guide.ts): hints for a new animation. */
   guide?: GuidePicks;
+  /** Pictures of this message the person drew on (frame markup; at most 8): the marked file, its clean original, the frame's time, the picture's size and the marks. */
+  frameMarks?: FrameMarksInput[];
 }
 
 /** Where the assistant panel is: the timeline (its usual column) or the Text screen. */

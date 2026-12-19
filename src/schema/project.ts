@@ -258,6 +258,10 @@ export const ReframeSchema = z
     enter: z.enum(["smooth"]).optional(),
     /** The automatic choice of `target` was not clear and nobody checked it yet. */
     unsure: z.literal(true).optional(),
+    /** Automatic centring: a person who fits in the frame is shown whole and centred; a taller one is framed by the head. `offset` is ignored. */
+    center: z.boolean().optional(),
+    /** The frame moved by hand from the default (head a third from the top), in fractions of the frame: y > 0 = down (more of what is below), x > 0 = right. The face always stays in the frame. */
+    offset: z.object({ x: z.number().min(-0.5).max(0.5).default(0), y: z.number().min(-0.5).max(0.5).default(0) }).optional(),
   })
   .describe("Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing");
 
@@ -347,7 +351,11 @@ export const ClipSchema = z
      * what plays; nothing runs again by itself because of it. Video clips only.
      * `target`: the person chosen (a box at a source time; absent: the most
      * prominent person of each shot). `smoothness` 0 (responsive) – 1 (smooth),
-     * default 0.5. `framing`: "tight", "medium" (default) or "wide".
+     * default 0.5. `framing`: "tight", "medium" (default) or "wide". Where the
+     * person sits in the frame: by default the head a third from the top;
+     * `offset` {x, y} moves the frame from there (fractions of the frame, y > 0
+     * shows more of what is below the head; the face never leaves the frame);
+     * `center` true shows a person who fits whole and centred instead.
      */
     reframe: ReframeSchema.optional(),
     /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */

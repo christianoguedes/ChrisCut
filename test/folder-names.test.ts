@@ -12,6 +12,7 @@ import { memoryFiles } from "../src/server/memory.js";
 import { Recursos } from "../src/server/recursos.js";
 import { ProbeCache } from "../src/core/probe.js";
 import { getLocale, setLocale } from "../src/i18n/index.js";
+import { frameShotName, markedPictureName } from "../src/core/markup.js";
 import { freshDir } from "./helpers.js";
 
 const start = getLocale();
@@ -30,6 +31,14 @@ describe("folder names in the app's language", () => {
     expect(folderNames("animations")[0]).toBe("animaciones");
     expect(folderNames("animations")).toEqual(expect.arrayContaining(["animations", "animacoes", "动画"]));
     expect(isFolderName("resources", "RECURSOS")).toBe(true);
+  });
+
+  it("marked frames: file names in the app's language", () => {
+    expect(frameShotName(147.5, 30, false, "en-US")).toBe("frame-00-02-27-15.png");
+    expect(frameShotName(147.5, 30, true, "pt-BR")).toBe("quadro-00-02-27-15-marcado.png");
+    expect(frameShotName(3725, 25, true, "es")).toBe("fotograma-01-02-05-00-marcado.png");
+    expect(frameShotName(1, 30, true, "zh-CN")).toBe("帧-00-00-01-00-标注.png");
+    expect(markedPictureName("anexos/foto.jpg", "pt-BR")).toBe("foto-marcado.png");
   });
 
   it("a new folder gets the app's language; an existing one in any language is used as it is", async () => {

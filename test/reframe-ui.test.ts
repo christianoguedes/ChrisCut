@@ -178,6 +178,19 @@ async function boxOf(l: Locator): Promise<{ x: number; y: number; width: number;
   }
   throw new Error("element not shown");
 }
+/** An element's box once it stopped moving (the frame and its handle glide to a new place). */
+async function restingBox(l: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  let last = await boxOf(l);
+  await expect
+    .poll(async () => {
+      const now = await boxOf(l);
+      const still = Math.abs(now.x - last.x) < 0.01 && Math.abs(now.y - last.y) < 0.01;
+      last = now;
+      return still;
+    })
+    .toBe(true);
+  return last;
+}
 /** Left % / width % of an element's inline style. */
 const pct = async (sel: string, prop: "left" | "width" | "top" | "height") => parseFloat(await page.locator(sel).evaluate((e, p) => (e as HTMLElement).style[p as "left"], prop));
 
@@ -252,6 +265,53 @@ describe("auto reframe dialog", () => {
     expect(await pct(".rf-win", "width")).toBeCloseTo(cover * 100, 1);
     // Wide: the whole height.
     expect(await pct(".rf-win", "height")).toBeCloseTo(100, 1);
+  });
+
+  it("the frame can be dragged by its handle; Center locks it", async () => {
+    await dlg().locator('.rf-framing button[data-framing="medium"]').click();
+    const grip = dlg().locator(".rf-grip");
+    expect(await grip.isVisible()).toBe(true);
+    expect(await grip.locator("svg").count()).toBe(1);
+    expect(await grip.getAttribute("data-tip")).toBe(t("reframe.moveTip"));
+    expect(await dlg().locator(".rf-win").getAttribute("class")).toContain("movable");
+    expect(await dlg().locator('[data-act="reframe-offset-reset"]').isVisible()).toBe(false);
+    const top0 = await pct(".rf-win", "top");
+    const left0 = await pct(".rf-win", "left");
+    // Dragged down and a little to the right.
+    const g = await restingBox(grip);
+    await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g.x + g.width / 2 + 6, g.y + g.height / 2 + 12, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => pct(".rf-win", "top")).toBeGreaterThan(top0 + 2);
+    expect(await pct(".rf-win", "left")).toBeGreaterThan(left0 + 0.5);
+    const moved = await pct(".rf-win", "top");
+    // The arrows move it too, without changing the frame shown.
+    const seen = detectedAt.length;
+    await grip.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(() => pct(".rf-win", "top")).toBeLessThan(moved);
+    expect(detectedAt.length).toBe(seen);
+    // Back to the default.
+    await dlg().locator('[data-act="reframe-offset-reset"]').click();
+    await expect.poll(() => pct(".rf-win", "top")).toBeCloseTo(top0, 3);
+    expect(await pct(".rf-win", "left")).toBeCloseTo(left0, 3);
+    // Automatic centring: a lock, and a drag does nothing.
+    await dlg().locator('[data-act="reframe-center"]').check();
+    expect(await grip.getAttribute("class")).toContain("locked");
+    expect(await grip.getAttribute("data-tip")).toBe(t("reframe.lockedTip"));
+    expect(await dlg().locator(".rf-win").getAttribute("class")).toContain("locked");
+    const locked = await pct(".rf-win", "top");
+    const g2 = await restingBox(grip);
+    await page.mouse.move(g2.x + g2.width / 2, g2.y + g2.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g2.x + g2.width / 2, g2.y + g2.height / 2 - 15, { steps: 3 });
+    await page.mouse.up();
+    expect(await pct(".rf-win", "top")).toBeCloseTo(locked, 3);
+    await dlg().locator('[data-act="reframe-center"]').uncheck();
+    await expect.poll(() => pct(".rf-win", "top")).toBeCloseTo(top0, 3);
+    await dlg().locator('.rf-framing button[data-framing="wide"]').click();
+    expect(errors).toEqual([]);
   });
 
   it("the next frame is detected again and the pick follows the person", async () => {

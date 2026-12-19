@@ -497,6 +497,26 @@ describe("tracks", () => {
     await expect.poll(async () => (await top())[0]).toBe(0);
   });
 
+  it("Space takes the playhead from the mouse: a scrub stops following it", async () => {
+    const ruler = await box(".tl-ruler");
+    const y = ruler.y + ruler.height / 2;
+    const time = () => page.evaluate(() => window.chrisCut.state().time);
+    await page.mouse.move(ruler.x + 200, y);
+    await page.mouse.down();
+    await expect.poll(time).toBeGreaterThan(0);
+    await page.keyboard.press(" "); // play
+    await page.keyboard.press(" "); // pause
+    const t0 = await time();
+    await page.mouse.move(ruler.x + 40, y, { steps: 4 });
+    expect(await time()).toBe(t0);
+    await page.mouse.up();
+    // A new press scrubs again.
+    await page.mouse.move(ruler.x + 40, y);
+    await page.mouse.down();
+    await expect.poll(time).toBeLessThan(t0);
+    await page.mouse.up();
+  });
+
   it("double click on a track name renames it in place (Enter saves, Esc cancels, undo)", async () => {
     await page.dblclick('.tl-head[data-track="v2"] .name');
     const input = page.locator('.tl-head[data-track="v2"] input.rename');
@@ -533,6 +553,62 @@ describe("tracks", () => {
     expect(await page.locator(".tl-head.active").count()).toBe(1);
     await page.click('[data-clip="c1"]', { position: { x: 20, y: 10 } });
     await expect.poll(() => page.locator(".tl-head.active").getAttribute("data-track")).toBe("v1");
+  });
+});
+
+describe("dragging a library file to the timeline", () => {
+  const libItem = (name: string) => `#library .lib-item:has(.name:text-is("${name}"))`;
+  const ghost = () => page.locator(".tl-ghost");
+
+  it("draws the clip it will become (a photo's default length, a video's whole file) where it will land; amber over another clip", async () => {
+    await page.locator('[data-lane="new"]').scrollIntoViewIfNeeded();
+    const c1 = await box('[data-clip="c1"]'); // 0–2 s
+    const pps = c1.width / 2;
+    const v1 = await box('[data-lane="v1"]');
+    const nl = await box('[data-lane="new"]');
+
+    // A photo: 5 s (DEFAULT_IMAGE_DURATION), over c1 and c2 on v1.
+    let from = center(await box(libItem("logo")));
+    let to = { x: c1.x + pps * 1.3, y: v1.y + v1.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await moveTo(from, { x: to.x, y: nl.y + nl.height / 2 });
+    await page.mouse.move(to.x, to.y);
+    await expect.poll(() => ghost().count()).toBe(1);
+    let g = await box(".tl-ghost");
+    expect(Math.abs(g.width - 5 * pps)).toBeLessThan(3);
+    expect(await ghost().evaluate((el) => [el.parentElement?.dataset.lane, el.classList.contains("over")])).toEqual(["v1", true]);
+    await shot("library-drag-over.png");
+
+    // Below the tracks: a new track, nothing covered; the drop puts the clip where it was drawn.
+    await page.mouse.move(to.x + pps * 0.4, nl.y + nl.height / 2);
+    await expect.poll(() => ghost().evaluate((el) => [el.parentElement?.dataset.lane, el.classList.contains("over")])).toEqual(["new", false]);
+    g = await box(".tl-ghost");
+    await page.mouse.up();
+    await expect.poll(() => ghost().count()).toBe(0);
+    let p = await project();
+    let added = p.clips[p.clips.length - 1];
+    expect(added).toMatchObject({ asset: "logo", duration: 5 });
+    expect(p.tracks.length).toBe(original.tracks.length + 1);
+    expect(Math.abs(added.start - (g.x - c1.x) / pps)).toBeLessThan(0.05);
+
+    // A video: its whole file (4 s); its end snaps to c2's end (4 s) when it comes near.
+    await reset();
+    from = center(await box(libItem("bruto")));
+    to = { x: c1.x + 5, y: nl.y + nl.height / 2 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await moveTo(from, { x: to.x, y: v1.y + v1.height / 2 });
+    await page.mouse.move(to.x, to.y);
+    await expect.poll(() => ghost().count()).toBe(1);
+    g = await box(".tl-ghost");
+    expect(Math.abs(g.width - 4 * pps)).toBeLessThan(3);
+    expect(Math.abs(g.x - c1.x)).toBeLessThan(2); // start snapped to 0
+    await page.mouse.up();
+    p = await project();
+    added = p.clips[p.clips.length - 1];
+    expect(added).toMatchObject({ asset: "bruto", start: 0, in: 0 });
+    expect(added.out).toBeCloseTo(4, 1);
   });
 });
 

@@ -17,7 +17,10 @@
  *                                         (an animation script goes to <project>/<animations>/<name>/, checked first)
  *   POST /api/animations/import {path}    an animation script or folder on this computer → <animations>/<name>/
  *   GET  /api/assets/:id/files            the files of an animation's folder, and what is wrong with it
- *   POST /api/chat/attach?name=  raw bytes copy a file attached to a chat message to <project>/<attachments> (app's language)
+ *   POST /api/chat/attach?name=&replace=  raw bytes copy a file attached to a chat message to <project>/<attachments> (app's language);
+ *                                         replace= an attachment's path: write over it (a picture edited again before sending)
+ *   GET  /api/chat/file?path=             a picture of the attachments folder (thumbnails of the chat; nothing outside that folder)
+ *   GET  /api/frame?t=                    PNG of the edit at t (draft still; frame markup)
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
  *   GET  /media/:assetId?variant=proxy|original
  *   GET  /media/:assetId/sound/:index        a sound inside a HyperFrames animation
@@ -65,7 +68,7 @@
  *   GET  /api/cache · POST /api/cache/clean {kinds, all?}   the project's cache by kind (cache-usage.ts)
  *   GET  /api/auto-edit · POST /api/auto-edit/undo      the auto edit's run and its undo (auto-edit.ts)
  */
-import { localizedPath } from "./localized-paths.js";
+import { localizedPath, localizedPaths } from "./localized-paths.js";
 import { customCaptionFile, CustomCaptionError, readCustomCaption, writeCustomCaption } from "../core/caption-custom-file.js";
 import { randomUUID } from "node:crypto";
 import { bundledAssetsDir, gsapFile } from "../render/captions.js";
@@ -102,6 +105,8 @@ import { candidateLines } from "../core/learning.js";
 import { BUILTIN_SKILLS } from "./agent-skills.js";
 import type { VisionQuery as ReflectQuery } from "./visual-log-ai.js";
 import { describeMoment, findPhrase } from "../core/describe-moment.js";
+import { frameMarksBlock, type FrameMarksInput } from "../core/markup-block.js";
+import { MarksSchema, SizeSchema, type Mark } from "../core/markup.js";
 import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
 import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
@@ -156,7 +161,7 @@ import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
 import type { GoogleFetch } from "./google-oauth.js";
-import type { CatalogQuery, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest } from "./types.js";
+import type { CatalogQuery, ChatContext, JobSummary, MediaSummary, MemoryView, ProjectSnapshot, RenderDefaults, RenderRequest } from "./types.js";
 import { cleanAdvanced, type RenderAdvanced } from "../core/render-format.js";
 import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
@@ -171,6 +176,18 @@ const FONT_EXT = /\.(ttf|otf)$/i;
 /** Folders inside an animation whose changes do not change it (renders, caches). */
 const HF_IGNORED = new Set(["renders", ".hyperframes", ".chris-cache", "node_modules", ".git", "snapshots"]);
 const MEDIA_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mts|m2ts|mxf|png|jpe?g|webp|bmp|gif|tiff?|wav|mp3|m4a|aac|flac|ogg)$/i;
+
+
+/** Pictures the chat shows from the attachments folder, by extension. */
+const PICTURE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
+/** One picture of a message the person drew on (frame markup), as the page sends it. */
+const FrameMarksItem = z.object({
+  file: z.string().min(1).max(1000),
+  original: z.string().min(1).max(1000).optional(),
+  time: z.number().finite().min(0).optional(),
+  size: SizeSchema,
+  marks: MarksSchema,
+});
 
 export interface ServerOptions {
   projectFile: string;
@@ -1824,6 +1841,44 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     readMemory: readMemories,
   });
 
+  /** A path relative to the project, resolved only when it lies inside the attachments folder (any language); else null. */
+  function attachmentFile(rel: string): string | null {
+    if (!rel || rel.includes("\0") || path.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) return null;
+    const file = path.resolve(lp.dir, rel);
+    for (const dir of localizedPaths(lp.dir, "attachments")) {
+      const r = path.relative(path.resolve(dir), file);
+      if (r && !r.startsWith("..") && !path.isAbsolute(r)) return file;
+    }
+    return null;
+  }
+
+  /** `context.frameMarks` of a chat message, validated: at most 8, each picture a file of the message or of the attachments folder. */
+  function parseFrameMarks(raw: unknown, files: string[]): FrameMarksInput[] {
+    if (!Array.isArray(raw)) return [];
+    const okFile = (f: string) => (files.includes(f) && !f.includes("..")) || !!attachmentFile(f);
+    const out: FrameMarksInput[] = [];
+    for (const item of raw.slice(0, 8)) {
+      const parsed = FrameMarksItem.safeParse(item);
+      if (!parsed.success) continue;
+      const d = parsed.data;
+      if (!okFile(d.file)) continue;
+      out.push({ file: d.file, ...(d.original && okFile(d.original) ? { original: d.original } : {}), ...(d.time !== undefined ? { time: d.time } : {}), size: d.size, marks: d.marks as Mark[] });
+    }
+    return out;
+  }
+
+  /** PNG of the edit at t: a draft still rendered into the cache, read and deleted (the assistant's screenshot and GET /api/frame). */
+  async function frameAt(t: number): Promise<Buffer> {
+    const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}-${randomUUID().slice(0, 8)}.png`);
+    const fps = lp.project.format.fps;
+    await render(lp, { still: true, draft: true, output: out, range: { start: t, end: t + 1 / fps }, probeCache: probes });
+    try {
+      return await readFile(out);
+    } finally {
+      await rm(out, { force: true });
+    }
+  }
+
   const chat = new ChatSession(
     {
       dir: () => lp.dir,
@@ -1841,6 +1896,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           /* described as unavailable */
         }
         return describeMoment(lp.project, tl, t);
+      },
+      frameMarks: (inputs) => {
+        let tl = null;
+        try {
+          tl = resolveTimeline(lp.project, media, { skipMissing: true });
+        } catch {
+          /* no clip is named */
+        }
+        return frameMarksBlock(inputs, lp.project, tl);
       },
       findPhrase: (q) => findPhrase(lp.project, q),
       playhead: () => lp.project.editor?.playhead ?? 0,
@@ -1927,16 +1991,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       extensions: () => chatExtensions,
       autoEdit: (options, o) => autoEdit.request(options, o),
       speakerCheck: async (o) => speakerCheckFor(reframes, lp.project, o.clips),
-      frame: async (t) => {
-        const out = path.join(lp.dir, CACHE_DIR, `chat-frame-${Date.now()}-${randomUUID().slice(0, 8)}.png`);
-        const fps = lp.project.format.fps;
-        await render(lp, { still: true, draft: true, output: out, range: { start: t, end: t + 1 / fps }, probeCache: probes });
-        try {
-          return await readFile(out);
-        } finally {
-          await rm(out, { force: true });
-        }
-      },
+      frame: (t) => frameAt(t),
       startRender,
       listRecursos: () => recursos.list(assetOf),
       searchMusic: (q) => catalog.search(q),
@@ -2091,7 +2146,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if ((await chat.state()).busy) throw new HttpError(409, t("server.chatBusy"));
       const files = Array.isArray(req.body?.files) ? (req.body.files as unknown[]).filter((f): f is string => typeof f === "string" && !f.includes("..")).slice(0, 20) : [];
       if (refine) await autoEdit.refined(refine);
-      void chat.send(text, req.body?.context, files, auto, check).catch((e: Error) => broadcast({ type: "error", message: e.message }));
+      // Pictures the person drew on: validated, and only files of this message or of the attachments folder.
+      const context = req.body?.context && typeof req.body.context === "object" ? { ...(req.body.context as ChatContext) } : undefined;
+      const frameMarks = parseFrameMarks(context?.frameMarks, files);
+      if (context) delete context.frameMarks;
+      void chat.send(text, context, files, auto, check, frameMarks).catch((e: Error) => broadcast({ type: "error", message: e.message }));
       res.status(202).json({ ok: true });
     }),
   );
@@ -2104,8 +2163,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!name || name.startsWith(".")) throw new HttpError(400, t("server.badName", { raw: raw }));
       const dir = localizedPath(lp.dir, "attachments");
       await mkdir(dir, { recursive: true });
-      let file = path.join(dir, name);
-      for (let i = 2; existsSync(file); i++) file = path.join(dir, `${path.parse(name).name}_${i}${path.extname(name)}`);
+      // replace=: the same picture edited again before it was sent is written over, not copied.
+      const over = typeof req.query.replace === "string" ? attachmentFile(req.query.replace) : null;
+      let file = over && existsSync(over) ? over : path.join(dir, name);
+      if (file !== over) for (let i = 2; existsSync(file); i++) file = path.join(dir, `${path.parse(name).name}_${i}${path.extname(name)}`);
       const tmp = `${file}.upload`;
       try {
         await pipeline(req, createWriteStream(tmp));
@@ -2115,6 +2176,34 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         throw e;
       }
       res.status(201).json({ path: path.relative(lp.dir, file).split(path.sep).join("/"), name: path.basename(file), size: (await stat(file)).size });
+    }),
+  );
+  /** A picture of the attachments folder, for the chat's thumbnails: nothing outside that folder, pictures only. */
+  app.get(
+    "/api/chat/file",
+    wrap(async (req, res) => {
+      const file = attachmentFile(String(req.query.path ?? ""));
+      const type = file ? PICTURE_TYPES[path.extname(file).toLowerCase()] : undefined;
+      if (!file || !type || !existsSync(file)) throw new HttpError(404, t("server.notFound"));
+      res.setHeader("Content-Type", type);
+      res.setHeader("Cache-Control", "no-store");
+      res.send(await readFile(file));
+    }),
+  );
+  /** The frame of the edit at t, as a PNG (the frame markup window). */
+  app.get(
+    "/api/frame",
+    wrap(async (req, res) => {
+      const raw = String(req.query.t ?? "");
+      const at = raw.trim() === "" ? NaN : Number(raw);
+      if (!Number.isFinite(at) || at < 0) throw new HttpError(400, t("server.badTime"));
+      const duration = snapshot().timeline?.duration ?? 0;
+      const fps = lp.project.format.fps;
+      const tt = duration > 0 ? Math.min(at, Math.max(0, duration - 1 / fps)) : 0;
+      const png = await frameAt(tt);
+      res.setHeader("Content-Type", "image/png");
+      res.setHeader("Cache-Control", "no-store");
+      res.send(png);
     }),
   );
   app.post(

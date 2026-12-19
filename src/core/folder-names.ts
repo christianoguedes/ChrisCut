@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "frameShot" | "frameShotMarked";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -30,6 +30,10 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   autoEdit: { "en-US": ["auto-edit"], "pt-BR": ["auto-edicao"], es: ["auto-edicion"], "zh-CN": ["自动剪辑"] },
   /** Inside the cache folder: the footage search's index of each media file (src/server/footage-index.ts). */
   footageIndex: { "en-US": ["footage-index"], "pt-BR": ["indice-de-imagens"], es: ["indice-de-imagenes"], "zh-CN": ["画面索引"] },
+  /** In the attachments folder: the stem of a frame of the edit the person marked for the assistant (frame markup). */
+  frameShot: { "en-US": ["frame"], "pt-BR": ["quadro"], es: ["fotograma"], "zh-CN": ["帧"] },
+  /** Suffix of the same picture with the marks drawn on it. */
+  frameShotMarked: { "en-US": ["marked"], "pt-BR": ["marcado"], es: ["marcado"], "zh-CN": ["标注"] },
 };
 
 /** The name a new folder (or file) of this kind gets, in the app's language (or the one given). */

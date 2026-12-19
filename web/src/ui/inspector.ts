@@ -1236,7 +1236,19 @@ export class Inspector {
         h("button", { class: s.framing === f ? "on" : "", "data-framing": f, "data-tip": tip, onclick: () => s.framing !== f && change({ framing: f }, false) }, label),
       ),
     );
-    sec.append(smooth, this.prow(t("reframe.framing"), seg));
+    // Where the person sits in the frame: automatic centring, or (while it is off) the frame moved up or down.
+    const centerSw = this.switchInput(!!s.center, "reframe-center", t("reframe.centerTip"), (on) => change({ center: on }, false));
+    centerSw.dataset.tip = t("reframe.centerTip");
+    const oy = Math.round((s.offset?.y ?? 0) * 100);
+    const moved = !s.center && !!(s.offset?.x || s.offset?.y);
+    const reset = moved ? act("undo", t("reframe.offsetReset"), () => change({ offset: undefined }, false), "reframe-offset-reset") : null;
+    const centerRow = this.prow(t("reframe.center"), centerSw, reset);
+    const offsetOf = (v: string) => ({ offset: { x: s.offset?.x ?? 0, y: Number(v) / 100 } });
+    const oyRange = h("input", { type: "range", min: "-50", max: "50", step: "1", value: String(oy), "data-act": "reframe-offset-y" });
+    oyRange.addEventListener("input", () => this.rangeHeld && change(offsetOf(oyRange.value), true));
+    oyRange.addEventListener("change", () => change(offsetOf(oyRange.value), false));
+    const vertical = s.center ? null : h("label", { class: "f slider prow rf-offset", "data-tip": t("reframe.offsetYTip") }, h("span", {}, t("reframe.offsetY")), oyRange);
+    sec.append(smooth, this.prow(t("reframe.framing"), seg), centerRow, vertical ?? "");
     return sec;
   }
 

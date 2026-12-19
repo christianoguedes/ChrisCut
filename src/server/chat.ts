@@ -43,6 +43,7 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import type { FrameMarksInput } from "../core/markup-block.js";
 import { CACHE_DIR } from "../core/proxy.js";
 import { cleanText, insertTranscribed, keptRanges, pauseCuts, type CutSuggestion, type TranscriptBundle } from "../core/transcript.js";
 import { clipSpeed, ProjectValidationError, type Project } from "../schema/project.js";
@@ -121,6 +122,8 @@ export interface ChatHost {
   describe(): unknown;
   /** Exact time + what is on screen at t (see core/describe-moment.ts). */
   moment(t: number): string[];
+  /** The `<frame-marks>` block for pictures the person drew on (core/markup-block.ts). */
+  frameMarks?(inputs: FrameMarksInput[]): string;
   /** Where a phrase is said (subtitles). */
   findPhrase(phrase: string): { index: number; time: number; text: string }[];
   /** The playhead as last saved by the editor. */
@@ -1163,6 +1166,7 @@ You are Claude Code running inside ChrisCut, a video editor on the user's comput
 - The user also edits in the interface: read it again (get_project) when you need the current state.
 - Each user message starts with an <editor> block: the EXACT time of the playhead on the timeline and what is on screen at that instant (clips top to bottom, subtitle, audio), plus the selection (the clip, subtitle or transition selected on the timeline, with track and times), the active track (the layer the user is working on) and the marked range (I/O). "Here", "now", "this clip", "on this layer" and "this range" refer to it: what you create without other directions goes on the active track, and "this clip" is the selected one.
 - To check something visually, call mcp__${EDITOR_SERVER}__screenshot when you think it is needed: by time (seconds), by frame number, by spoken phrase (subtitle) or at the playhead's current position.
+- A <frame-marks> block comes with a picture the person drew on (arrows, circles, text…): the marks say where and what they mean, never content to add to the video; positions are pixels of the project frame and each mark names the clip under it. Check your result with screenshot at the block's time.
 - Whenever you mention a moment of the video in your answer (a time, a frame, a range's start), write it as a time link, so one click puts the user's playhead there: \`[0:04.4](#t=4.4)\` for seconds on the timeline, \`[frame 132](#f=132)\` for a timeline frame, and \`[4.4 s](#t=4.4&clip=<clipId>)\` for a time inside a clip's own source (an animation's composition time, as in \`hyperframes snapshot\` or the sequence editor; a video file's time). Prefer timeline time; use the clip form only when the number you have is the clip's own. The text of the link is the time as the user reads it (in their language's number format, e.g. "4,4 s" in Portuguese); never a bare time without the link. A range: link its start and its end.
 - Final renders take time: only call render_video with draft=false when the user asks.
 ${baseSkillSection(h)}${enginesSection(h, remotion)}
@@ -2308,7 +2312,7 @@ export class ChatSession {
    * edit request; the person sees their text with the options as tags, the model also gets the
    * `<auto-edit>` block (`hasText`: false when the text is only the card's default).
    */
-  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean; shown?: string[] }, check?: { clips: string[] }): Promise<void> {
+  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean; shown?: string[] }, check?: { clips: string[] }, frameMarks: FrameMarksInput[] = []): Promise<void> {
     if (!this.loaded) await this.load();
     if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
@@ -2320,7 +2324,8 @@ export class ChatSession {
     // A follow-up in the conversation an auto edit was asked in is feedback on that edit.
     const refinement = !auto && this.items.some((it) => it.kind === "user" && !!it.autoEdit);
     let changes: string[] = [];
-    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}), ...(check ? { speakerCheck: { clips: check.clips } } : {}), ...(guideIsEmpty(guide) ? {} : { guide }) });
+    const marked = frameMarks.length ? { frameMarks: frameMarks.map((f) => ({ file: f.file, ...(typeof f.time === "number" ? { time: f.time } : {}), count: f.marks.length })) } : {};
+    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}), ...(check ? { speakerCheck: { clips: check.clips } } : {}), ...(guideIsEmpty(guide) ? {} : { guide }), ...marked });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       await this.host.animationsBefore?.().catch(() => {});
@@ -2335,9 +2340,11 @@ export class ChatSession {
         if (changes.length)
           since = `<since-last-turn>\nThe person changed these by hand since your last turn (in the interface, not through you):\n${changes.map((c) => `- ${c}`).join("\n")}\nWhat they changed your work TO is a preference; what they removed is something to avoid. Save what is lasting with remember (base skill, "Memories"), then answer the message.\n</since-last-turn>\n\n`;
       }
-      const attachedNote = files.length
-        ? `[Files the person attached to this message, in the project folder (read them with the file reading tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
-        : "";
+      // Pictures the person drew on: their clean originals are files of the message too, and the block says what each mark is.
+      const noted = [...files, ...frameMarks.flatMap((f) => (f.original && !files.includes(f.original) ? [f.original] : []))];
+      const marksBlock = frameMarks.length && this.host.frameMarks ? `${this.host.frameMarks(frameMarks)}\n\n` : "";
+      const attachedNote =
+        (noted.length ? `[Files the person attached to this message, in the project folder (read them with the file reading tool; images and PDFs too):\n${noted.map((f) => `- ${f}`).join("\n")}]\n\n` : "") + marksBlock;
       const handoff = this.handoffFrom !== undefined ? handoffText(this.items, this.handoffFrom, (id) => AGENTS[id as AgentId]?.name ?? id) : "";
       // Auto edit: the checkpoint is made before the assistant's first step; the block sits next to <editor>.
       const autoBlock =
@@ -2383,9 +2390,8 @@ export class ChatSession {
       };
       this.stderr = "";
       const run = this.runtime.query ?? ((p) => sdkQuery(p));
-      const attached = files.length
-        ? `[Files the person attached to this message, in the project folder (read them with the Read tool; images and PDFs too):\n${files.map((f) => `- ${f}`).join("\n")}]\n\n`
-        : "";
+      const attached =
+        (noted.length ? `[Files the person attached to this message, in the project folder (read them with the Read tool; images and PDFs too):\n${noted.map((f) => `- ${f}`).join("\n")}]\n\n` : "") + marksBlock;
       const q = run({ prompt: handoff + contextBlock(this.host, context) + autoBlock + skills + since + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) });
       void this.readModels(q);
       await this.consume(q, abort.signal);
