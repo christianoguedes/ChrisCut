@@ -1,0 +1,91 @@
+/* ---------- Frame markup: the drawing window, the bigger view and the chat's pictures (web/src/ui/markup/) ---------- */
+dialog.mk-dlg, dialog.iv-dlg {
+  background: var(--panel); color: var(--text); border: 1px solid #3a4049; border-radius: 12px;
+  padding: 0; box-shadow: 0 24px 64px rgba(0, 0, 0, .6); max-width: 96vw; max-height: 96vh; overflow: hidden;
+}
+dialog.mk-dlg[open], dialog.iv-dlg[open] { display: flex; flex-direction: column; }
+dialog.mk-dlg::backdrop, dialog.iv-dlg::backdrop { background: rgba(5, 6, 8, .62); }
+.mk-dlg > header, .iv-dlg > header { height: 46px; flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; }
+.mk-dlg h2, .iv-dlg h2 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mk-dlg .spacer, .iv-dlg .spacer { flex: 1; }
+.mk-head-ico { display: inline-flex; color: var(--accent); }
+.mk-head-ico .ii { margin: 0; }
+
+.mk-tools {
+  align-self: center; display: flex; align-items: center; gap: 2px; padding: 5px 8px; margin: 0 12px 10px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; flex-wrap: wrap; justify-content: center;
+}
+.mk-tools .mk-tool.on { background: var(--accent); color: #fff; }
+.mk-sep { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
+.mk-group { display: flex; align-items: center; gap: 2px; }
+.mk-group[hidden] { display: none; }
+.mk-color, .mk-width, .mk-a {
+  width: 30px; height: 32px; border: 0; border-radius: 6px; background: none; color: var(--text); padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font: inherit;
+}
+.mk-color span { width: 18px; height: 18px; border-radius: 50%; display: block; }
+.mk-color.on span { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--text); }
+.mk-width span { display: block; border-radius: 50%; background: var(--text); }
+.mk-width.on, .mk-a:hover, .mk-width:hover { background: var(--panel-3); }
+.mk-a { font-weight: 700; }
+.mk-a.small { font-size: 12px; }
+.mk-a.big { font-size: 17px; }
+.mk-size { width: 30px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.mk-stage-wrap { display: flex; justify-content: center; align-items: center; padding: 12px 16px; background: #0a0b0d; min-height: 160px; }
+.mk-stage { position: relative; touch-action: none; cursor: crosshair; user-select: none; border-radius: 3px; min-width: 240px; min-height: 135px; }
+.mk-stage.loading { width: 640px; height: 360px; max-width: 80vw; background: #15181c; }
+.mk-stage canvas { position: absolute; left: 0; top: 0; display: block; }
+.mk-stage .mk-pic { border-radius: 3px; }
+.mk-spin { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: var(--muted); }
+.mk-stage.loading .mk-spin { display: flex; }
+.mk-spin .ii svg { animation: mk-spin 1s linear infinite; }
+@keyframes mk-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .mk-spin .ii svg { animation: none; } }
+.mk-sel { position: absolute; border: 1.2px dashed #4da3ff; pointer-events: none; }
+.mk-sel.line { border: 0; }
+.mk-sel[hidden] { display: none; }
+.mk-handle {
+  position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: #fff; border: 1.5px solid #1e6fff;
+  box-sizing: border-box; pointer-events: auto;
+}
+.mk-handle.h-p1, .mk-handle.h-p2 { border-radius: 50%; cursor: move; }
+.mk-handle.h-nw, .mk-handle.h-se { cursor: nwse-resize; }
+.mk-handle.h-ne, .mk-handle.h-sw { cursor: nesw-resize; }
+.mk-handle.h-n, .mk-handle.h-s { cursor: ns-resize; }
+.mk-handle.h-e, .mk-handle.h-w { cursor: ew-resize; }
+.mk-text {
+  position: absolute; margin-left: -5px; padding: 0 4px; background: rgba(0, 0, 0, .55); border: 1px dashed var(--text);
+  border-radius: 3px; outline: none; -webkit-text-stroke: 0; box-sizing: content-box;
+}
+.mk-dlg > footer { height: 58px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 16px; }
+.mk-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.mk-reset { display: inline-flex; align-items: center; gap: 6px; }
+.mk-reset .ii { margin: 0; }
+
+/* ---------- the bigger view ---------- */
+.iv-body { position: relative; display: flex; align-items: center; justify-content: center; background: #0a0b0d; padding: 12px 52px; }
+.iv-body img { display: block; max-width: min(1100px, 86vw); max-height: 78vh; object-fit: contain; border-radius: 3px; }
+.iv-nav { position: absolute; top: 50%; transform: translateY(-50%); }
+.iv-nav.prev { left: 8px; }
+.iv-nav.next { right: 8px; }
+.iv-counter { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.iv-label { color: var(--muted); font-size: 12px; }
+
+/* ---------- pictures in the chat ---------- */
+.chat-img { position: relative; display: inline-block; align-self: flex-start; border-radius: 6px; overflow: hidden; line-height: 0; background: #0a0b0d; }
+.chat-img img { display: block; width: 176px; max-height: 176px; object-fit: contain; cursor: zoom-in; margin: 0; }
+.msg.tool .chat-img img { width: 100%; max-width: 100%; max-height: none; }
+.msg.tool .chat-img { display: block; margin-top: 6px; }
+.chat-img .ci-time {
+  position: absolute; left: 5px; bottom: 5px; padding: 1px 5px; background: rgba(0, 0, 0, .75); border-radius: 4px;
+  font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; color: #fff;
+}
+.chat-img .ci-acts { position: absolute; right: 6px; top: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .12s; line-height: normal; }
+.chat-img:hover .ci-acts, .chat-img:focus-within .ci-acts { opacity: 1; }
+.chat-img .ci-acts .ib { width: 28px; height: 28px; background: rgba(10, 11, 13, .85); color: #fff; border: 1px solid #5a626e; border-radius: 6px; }
+.chat-files .chat-img { margin: 0; }
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Not inside the sequence editor (this version). */
+body.seq-open #markFrame, body.seq-open .chat-mark { display: none; }

@@ -261,6 +261,8 @@ const chat = new ChatPanel($("chat"), {
     seek(Math.min(at, engine.duration));
   },
   // The start screen's examples follow what the project has.
+  fps: () => engine.fps,
+  reveal: () => focusChat(),
   examples: (): ChatExampleContext | null => {
     const p = store.project;
     if (!p) return null;
@@ -661,6 +663,15 @@ $("prevFrame").onclick = () => (sequence.isOpen ? sequence.step(-1) : engine.ste
 $("nextFrame").onclick = () => (sequence.isOpen ? sequence.step(1) : engine.step(1));
 $("toStart").onclick = () => (sequence.isOpen ? sequence.seek(0) : seek(0));
 $("toEnd").onclick = () => (sequence.isOpen ? sequence.seek(Infinity) : seek(engine.duration));
+// Frame markup: the frame at the playhead opens in the drawing window; the marked picture goes to the chat.
+// Not inside the sequence editor (its button is hidden there).
+function markFrame(): void {
+  if (sequence.isOpen || !store.project) return;
+  engine.pause();
+  void chat.markFrame(engine.time);
+}
+$("markFrame").onclick = () => markFrame();
+chat.markFrameHook = () => markFrame();
 $("undo").onclick = () => store.undo();
 $("redo").onclick = () => store.redo();
 $<HTMLInputElement>("hq").onchange = (e) => {
@@ -860,6 +871,7 @@ window.addEventListener("keydown", (e) => {
   else if (code === "KeyC") timeline.setTool("razor");
   else if (code === "KeyS") timeline.toggleMagnet();
   else if (code === "KeyT") textMode.toggle();
+  else if (code === "KeyP" && !e.shiftKey) markFrame();
   else if (code === "KeyQ") timeline.rippleTrimAtPlayhead("start");
   else if (code === "KeyW") timeline.rippleTrimAtPlayhead("end");
   else if (e.key === "=" || e.key === "+") timeline.zoomIn();
@@ -898,7 +910,7 @@ function textModeKey(e: KeyboardEvent): boolean {
   const mod = e.ctrlKey || e.metaKey;
   if (mod) return !e.altKey && ["KeyZ", "KeyY", "KeyS"].includes(e.code) || e.key === ".";
   if (e.altKey) return false;
-  return [" ", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || ["KeyJ", "KeyK", "KeyL", "KeyT"].includes(e.code);
+  return [" ", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || ["KeyJ", "KeyK", "KeyL", "KeyT", "KeyP"].includes(e.code);
 }
 
 /** The element that got the focus from a pointer press (a click), until the focus moves again. */

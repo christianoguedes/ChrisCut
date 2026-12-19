@@ -175,6 +175,15 @@ const PATHS: Record<string, string> = {
   waves: `<path d="M4 14v-4M8 17V7M12 14.5v-5M16 16V8M20 13.5v-3"/>`,
   // An outline sparkle (effects, "Improve voice"): the filled spark stays the assistant's.
   sparkle: `<path d="M11 4c.6 4.2 2 5.6 6.2 6.2-4.2.6-5.6 2-6.2 6.2-.6-4.2-2-5.6-6.2-6.2C9 9.6 10.4 8.2 11 4Z"/><path d="M18 15v4.5M15.75 17.25h4.5"/>`,
+  // ----- frame markup (web/src/ui/markup/)
+  markFrame: `<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M7.5 14.5c1.8-4.5 3-.5 4.6-3.6s2.2.8 4.4-.4"/>`,
+  expand: `<path d="M14 4.5h5.5V10"/><path d="m19.5 4.5-6.5 6.5"/><path d="M10 19.5H4.5V14"/><path d="m4.5 19.5 6.5-6.5"/>`,
+  shapeArrow: `<path d="M5 19 19 5"/><path d="M10 5h9v9"/>`,
+  shapeLine: `<path d="M5 19 19 5"/>`,
+  shapeRect: `<rect x="4" y="6" width="16" height="12" rx="1"/>`,
+  shapeEllipse: `<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>`,
+  highlighter: `<path d="m9 14 6-9 4 3-6 9-4 1Z"/><path d="M4 20h9"/>`,
+  textTool: `<path d="M5 6h14"/><path d="M12 6v13"/><path d="M9 19h6"/>`,
 };
 
 // Names the Text workspace spec uses for drawings the set already has.

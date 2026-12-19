@@ -27,6 +27,9 @@ import { guideIsEmpty } from "../../../src/core/anim-guide.js";
 import { AnimGuide, guideTagsEl } from "./anim-guide.js";
 import { markdown } from "./markdown.js";
 import { parseTimeLink, type TimeLink } from "../../../src/core/time-link.js";
+import { frameShotName, markedPictureName, type Mark, type Size } from "../../../src/core/markup.js";
+import { openMarkup, type MarkupResult } from "./markup/markup-dialog.js";
+import { openImageViewer, type ViewerImage } from "./markup/image-viewer.js";
 
 export { markdown };
 
@@ -39,6 +42,51 @@ export interface ChatEnv {
   examples?(): ChatExampleContext | null;
   /** A time link the assistant wrote was clicked (src/core/time-link.ts): put the playhead there. */
   seekLink?(link: TimeLink): void;
+  /** The project's frame rate (names of marked frames). */
+  fps?(): number;
+  /** Shows the panel (its column, or the Text mode's assistant) and focuses it. */
+  reveal?(): void;
+}
+
+/** A pending attachment; a picture drawn on keeps its marks (editable until the message is sent). */
+interface Attached {
+  path: string;
+  name: string;
+  markup?: { original: string; marks: Mark[]; time?: number; size: Size };
+  /** Bumped when the file is written over, so its thumbnail is read again. */
+  v?: number;
+}
+
+const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
+/** URL of a picture of the attachments folder. */
+const attachmentUrl = (rel: string, v?: number) => `/api/chat/file?path=${encodeURIComponent(rel)}${v ? `&v=${v}` : ""}`;
+/** "00:02:27" of a time. */
+function hms(sec: number): string {
+  const x = Math.max(0, Math.floor(sec));
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(Math.floor(x / 3600))}:${p(Math.floor(x / 60) % 60)}:${p(x % 60)}`;
+}
+
+/**
+ * A picture of the chat with its hover actions (pencil, expand; remove for a pending one). The
+ * actions are read by one delegated listener (`data-act`, `data-src`), so no state lives in this DOM.
+ */
+function pictureEl(src: string, o: { label?: string; time?: number; pending?: number; remove?: () => void } = {}): HTMLElement {
+  const data: Record<string, string> = { src, ...(o.label ? { label: o.label } : {}), ...(o.pending !== undefined ? { pending: String(o.pending) } : {}) };
+  const btn = (icon: string, tip: string, act: string) => iconButton(icon, tip, undefined, { cls: "sm", data: { act, ...data } });
+  return h(
+    "div",
+    { class: "chat-img", ...(o.pending !== undefined ? { "data-pending": String(o.pending) } : {}) },
+    h("img", { src, alt: o.label ?? "", "data-act": "img-view", "data-src": src, ...(o.label ? { "data-label": o.label } : {}), ...(o.pending !== undefined ? { "data-pending": String(o.pending) } : {}) }),
+    typeof o.time === "number" ? h("span", { class: "ci-time" }, hms(o.time)) : null,
+    h(
+      "div",
+      { class: "ci-acts" },
+      btn("pencil", t("markup.edit"), "img-edit"),
+      btn("expand", t("markup.expand"), "img-view"),
+      o.remove ? iconButton("close", t("markup.remove"), () => o.remove!(), { cls: "sm", data: { act: "img-remove" } }) : null,
+    ),
+  );
 }
 
 /** The hook another screen calls to host the assistant (the same panel, moved in and back out). */
@@ -63,7 +111,9 @@ export class ChatPanel {
   private files = h("input", { type: "file", multiple: true, hidden: true });
   private chips = h("div", { class: "chat-files", hidden: true });
   /** Files attached to the next message (uploaded to the project's attachments folder). */
-  private attached: { path: string; name: string }[] = [];
+  private attached: Attached[] = [];
+  /** The markup window is open (one at a time). */
+  private marking = false;
   private uploading = 0;
   private state: ChatState | null = null;
   private els: HTMLElement[] = [];
@@ -144,6 +194,7 @@ export class ChatPanel {
         "div",
         { class: "chat-bar" },
         iconButton("attach", t("chat.attach"), () => this.files.click(), { cls: "sm flat chat-attach" }),
+        iconButton("markFrame", t("markup.button"), () => this.markFrameHook?.(), { cls: "sm flat chat-mark", key: "P", data: { act: "mark-frame" } }),
         this.guideBtn,
         this.agent,
         this.model,
@@ -180,6 +231,8 @@ export class ChatPanel {
       const link = parseTimeLink(a.dataset.timeLink ?? "");
       if (link) this.env.seekLink?.(link);
     });
+    // The pictures of the conversation and of the composer: the bigger view and the markup window.
+    for (const el of [this.list, this.chips]) el.addEventListener("click", (e) => this.pictureClick(e));
     openSettingsHook = () => this.openSettings();
     openMemoriesHook = () => this.env.openSettings?.("memorias");
     memoryErrorHook = (message) => this.env.message(t("memory.error", { message }), "error");
@@ -438,22 +491,136 @@ export class ChatPanel {
 
   private renderChips(): void {
     this.chips.hidden = !this.attached.length && !this.uploading;
+    const remove = (i: number) => () => {
+      this.attached.splice(i, 1);
+      this.renderChips();
+    };
     this.chips.replaceChildren(
       ...this.attached.map((f, i) =>
-        h(
+        PICTURE.test(f.name) ? pictureEl(attachmentUrl(f.path, f.v), { label: f.name, time: f.markup?.time, pending: i, remove: remove(i) }) : h(
           "span",
           { class: "chat-file", title: f.path },
           inlineIcon(/\.(png|jpe?g|gif|webp)$/i.test(f.name) ? "image" : /\.(mp4|mov|webm|mkv)$/i.test(f.name) ? "video" : "transcript", 13),
           h("span", { class: "n" }, f.name),
-          iconButton("close", t("chat.removeAttachment"), () => {
-            this.attached.splice(i, 1);
-            this.renderChips();
-          }, { cls: "sm flat" }),
+          iconButton("close", t("chat.removeAttachment"), remove(i), { cls: "sm flat" }),
         ),
       ),
       this.uploading ? h("span", { class: "chat-file up" }, t("chat.sending")) : "",
     );
     this.send.disabled = this.uploading > 0;
+  }
+
+  // ------------------------------------------------------------ frame markup
+
+  /** Set by the editor: what the chat bar's button does (the same as P: pause, then markFrame at the playhead). */
+  markFrameHook?: () => void;
+
+  /**
+   * Marks the frame at `time` for the assistant: the window opens at once (the frame renders behind a
+   * spinner); on confirm the clean frame and the marked one are uploaded, the marked one is the chip.
+   */
+  async markFrame(time: number): Promise<void> {
+    if (this.marking) return;
+    this.marking = true;
+    let frame: Blob | null = null;
+    let r: MarkupResult | null = null;
+    try {
+      r = await openMarkup({ base: async () => (frame = await api.frame(time)), time, name: "", confirm: "attach" });
+    } catch (e) {
+      this.env.message(t("markup.frameError", { message: (e as Error).message }), "error");
+    }
+    try {
+      if (!r || !frame) return;
+      const fps = this.env.fps?.() ?? 30;
+      const orig = await api.chatAttach(frame, frameShotName(time, fps));
+      const marked = await api.chatAttach(r.marked, frameShotName(time, fps, true));
+      this.attached.push({ path: marked.path, name: marked.name, markup: { original: orig.path, marks: r.marks, time, size: r.size } });
+      this.renderChips();
+      this.reveal();
+    } catch (e) {
+      this.env.message(t("markup.saveError", { message: (e as Error).message }), "error");
+    } finally {
+      this.marking = false;
+    }
+  }
+
+  private reveal(): void {
+    if (this.env.reveal) this.env.reveal();
+    else this.focus();
+  }
+
+  /** The pencil on a pending picture: its marks again (written over), or a picture from disk marked for the first time. */
+  private async editPending(i: number): Promise<void> {
+    const f = this.attached[i];
+    if (!f || this.marking) return;
+    this.marking = true;
+    try {
+      const r = await openMarkup({ base: attachmentUrl(f.markup?.original ?? f.path, f.markup ? undefined : f.v), time: f.markup?.time, marks: f.markup?.marks, name: f.name, confirm: f.markup ? "save" : "attach" });
+      if (!r) return;
+      const cur = this.attached.indexOf(f);
+      if (cur < 0) return;
+      if (f.markup) {
+        await api.chatAttach(r.marked, f.name, f.path);
+        this.attached[cur] = { ...f, markup: { ...f.markup, marks: r.marks, size: r.size }, v: (f.v ?? 0) + 1 };
+      } else {
+        // A picture attached from disk: it becomes the original, the marked copy takes its place.
+        const up = await api.chatAttach(r.marked, markedPictureName(f.name));
+        this.attached[cur] = { path: up.path, name: up.name, markup: { original: f.path, marks: r.marks, size: r.size } };
+      }
+      this.renderChips();
+      this.reveal();
+    } catch (e) {
+      this.env.message(t("markup.saveError", { message: (e as Error).message }), "error");
+    } finally {
+      this.marking = false;
+    }
+  }
+
+  /** The pencil on a picture already sent (or the assistant's): a copy is marked and becomes a new pending attachment. */
+  private async editCopy(src: string, name: string, time?: number): Promise<void> {
+    if (this.marking) return;
+    this.marking = true;
+    try {
+      const blob = await (await fetch(src)).blob();
+      const r = await openMarkup({ base: blob, time, name, confirm: "attach" });
+      if (!r) return;
+      const fps = this.env.fps?.() ?? 30;
+      const ext = blob.type === "image/jpeg" ? ".jpg" : blob.type === "image/webp" ? ".webp" : blob.type === "image/gif" ? ".gif" : ".png";
+      const baseName = typeof time === "number" ? frameShotName(time, fps) : /\.[a-z0-9]+$/i.test(name) ? name : `${name || "picture"}${ext}`;
+      const orig = await api.chatAttach(blob, baseName);
+      const marked = await api.chatAttach(r.marked, typeof time === "number" ? frameShotName(time, fps, true) : markedPictureName(baseName));
+      this.attached.push({ path: marked.path, name: marked.name, markup: { original: orig.path, marks: r.marks, ...(typeof time === "number" ? { time } : {}), size: r.size } });
+      this.renderChips();
+      this.reveal();
+    } catch (e) {
+      this.env.message(t("markup.saveError", { message: (e as Error).message }), "error");
+    } finally {
+      this.marking = false;
+    }
+  }
+
+  /** What the pencil does for one picture element of the panel. */
+  private editOf(el: HTMLElement): () => void {
+    const pending = el.dataset.pending;
+    if (pending !== undefined) return () => void this.editPending(Number(pending));
+    const src = el.dataset.src ?? "";
+    const time = el.dataset.time !== undefined ? Number(el.dataset.time) : undefined;
+    return () => void this.editCopy(src, el.dataset.label ?? "", time);
+  }
+
+  private pictureClick(e: MouseEvent): void {
+    const el = (e.target as HTMLElement | null)?.closest?.("[data-act]") as HTMLElement | null;
+    if (!el || !this.root.contains(el)) return;
+    const act = el.dataset.act;
+    if (act !== "img-edit" && act !== "img-view") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (act === "img-edit") return this.editOf(el)();
+    // Every picture of the conversation in order (sent, the assistant's, then the pending ones), from the clicked one.
+    const imgs = [...this.list.querySelectorAll<HTMLImageElement>(".chat-img img"), ...this.chips.querySelectorAll<HTMLImageElement>(".chat-img img")];
+    const items: ViewerImage[] = imgs.map((im) => ({ src: im.dataset.src ?? im.src, label: im.dataset.label, edit: this.editOf(im) }));
+    const at = imgs.findIndex((im) => im.dataset.src === el.dataset.src && (im.dataset.pending ?? "") === (el.dataset.pending ?? ""));
+    openImageViewer(items, Math.max(0, at));
   }
 
   focus(): void {
@@ -801,6 +968,8 @@ export class ChatPanel {
     const guide = this.guide.picks;
     if ((!text && !this.attached.length && guideIsEmpty(guide)) || this.state?.busy || this.uploading) return;
     const files = this.attached.map((f) => f.path);
+    const frameMarks = this.attached.flatMap((f) => (f.markup ? [{ file: f.path, original: f.markup.original, ...(typeof f.markup.time === "number" ? { time: f.markup.time } : {}), size: f.markup.size, marks: f.markup.marks }] : []));
+    const pending = this.attached;
     this.input.value = "";
     this.autosize();
     this.attached = [];
@@ -809,9 +978,11 @@ export class ChatPanel {
     this.guide.picks = {};
     this.setGuideOpen(false);
     try {
-      await api.chatSend(text || (files.length ? t("chat.seeAttached") : t("animGuide.onlyPicks")), { ...this.context(), ...(guideIsEmpty(guide) ? {} : { guide }) }, files);
+      await api.chatSend(text || (files.length ? t("chat.seeAttached") : t("animGuide.onlyPicks")), { ...this.context(), ...(guideIsEmpty(guide) ? {} : { guide }), ...(frameMarks.length ? { frameMarks } : {}) }, files);
     } catch (e) {
       this.input.value = text;
+      this.attached = pending;
+      this.renderChips();
       this.guide.picks = guide;
       this.env.message(t("chat.error", { message: (e as Error).message }), "error");
     }
@@ -1003,7 +1174,20 @@ function itemEl(item: ChatItem): HTMLElement {
         // An auto edit sent with the options alone carries only its name as text: the mark says it already.
         item.speakerCheck ? h("div", { class: "ae-sent" }, h("span", { class: "ae-sent-title", "data-speaker-check": "" }, inlineIcon("target", 12), t("reframe.checkTag", { n: item.speakerCheck.clips.length }))) : null,
         item.autoEdit && item.text === t("autoEdit.title") ? null : item.text,
-        item.files?.length ? h("div", { class: "msg-files" }, ...item.files.map((f) => h("span", { class: "chat-file" }, inlineIcon("attach", 12), f.split("/").pop()!))) : null,
+        item.files?.length
+          ? h(
+              "div",
+              { class: "msg-files" },
+              ...item.files.map((f) => {
+                const name = f.split("/").pop()!;
+                if (!PICTURE.test(f)) return h("span", { class: "chat-file" }, inlineIcon("attach", 12), name);
+                const time = item.frameMarks?.find((m) => m.file === f)?.time;
+                const el = pictureEl(attachmentUrl(f), { label: name, time });
+                if (typeof time === "number") for (const x of el.querySelectorAll<HTMLElement>("[data-src]")) x.dataset.time = String(time);
+                return el;
+              }),
+            )
+          : null,
         item.guide && !guideIsEmpty(item.guide) ? guideTagsEl(item.guide) : null,
         msgActions(item.text, true),
       );
@@ -1026,7 +1210,7 @@ function itemEl(item: ChatItem): HTMLElement {
         h("span", { class: "ico" }, inlineIcon(item.status === "running" ? "refresh" : item.status === "ok" ? "check" : "close", 14)),
         h("span", {}, item.summary),
         item.detail ? h("div", { class: "detail" }, item.detail) : null,
-        item.image ? h("img", { src: item.image, alt: item.summary }) : null,
+        item.image ? pictureEl(item.image, { label: item.summary }) : null,
       );
     case "audio":
       return h("div", { class: "msg audio" }, h("span", { class: "audio-label" }, inlineIcon("volume", 13), h("span", {}, item.label)), h("audio", { controls: true, preload: "none", src: item.src, "aria-label": t("chat.audio") }));

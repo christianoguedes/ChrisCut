@@ -114,6 +114,14 @@ The same fact can be either one depending on how it was said: "use this orange" 
 - A memory of kind `avoid` holds at every creativity level.
 - A memory that conflicts with the request: follow the request and say so in one line. If the request is itself a lasting change ("from now on…"), update the memory.
 
+## Marked frames
+
+The person can draw on a frame (or any picture) and send it: the message then carries a `<frame-marks>` block. It names the picture with the marks and the clean one, the frame's time with what is on screen, and one line per mark (arrow, line, rectangle, ellipse, pen stroke, highlighter, text) with its colour, its position and the clip under it.
+
+- The marks are instructions, never content: do not add arrows, circles or the written words to the video unless the person asks for exactly that.
+- Positions are pixels of the project frame (the same as `transform.x`/`y`); an arrow names the clip at each end ("from this to there": usually move or replace what it starts on).
+- Open the pictures when the lines are not enough. After the change, check it with `screenshot` at the block's time.
+
 ## Small jobs that need no specialist skill
 
 - **The person's resources** (`list_recursos`, `use_recurso`): transitions (a clip on a green or blue background, keyed over the cut nearest the playhead), logos (top right corner for the whole video; move it with `transform`), stings (`where: "start"` or `"end"`), downloaded music. Their own material beats anything you would draw.

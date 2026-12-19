@@ -105,6 +105,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
       ["Ctrl + S", t("shortcuts.saveNow")],
       ["Ctrl + M", t("shortcuts.render")],
       ["Ctrl + .", t("shortcuts.chat")],
+      ["P", t("markup.button")],
       ["? ", t("shortcuts.list")],
       ["Esc", t("shortcuts.cancel")],
     ],

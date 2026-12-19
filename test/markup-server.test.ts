@@ -26,7 +26,7 @@ const agent = fakeAgent();
 const post = (url: string, body: unknown) => fetch(srv.url + url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const get = async <T>(url: string) => (await (await fetch(srv.url + url)).json()) as T;
 const attach = async (name: string, bytes: Buffer, replace?: string) =>
-  (await (await fetch(`${srv.url}/api/chat/attach?name=${encodeURIComponent(name)}${replace ? `&replace=${encodeURIComponent(replace)}` : ""}`, { method: "POST", body: bytes })).json()) as { path: string; size: number };
+  (await (await fetch(`${srv.url}/api/chat/attach?name=${encodeURIComponent(name)}${replace ? `&replace=${encodeURIComponent(replace)}` : ""}`, { method: "POST", body: new Uint8Array(bytes) })).json()) as { path: string; size: number };
 const idle = () => expect.poll(async () => (await get<ChatState>("/api/chat")).busy, { timeout: 30_000 }).toBe(false);
 
 beforeAll(async () => {
@@ -148,7 +148,7 @@ describe("frame markup with an ACP assistant", () => {
   it("the same block reaches it", async () => {
     const p = (u: string, body: unknown) => fetch(acp.url + u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     expect(((await (await p("/api/chat/config", { agent: "gemini" })).json()) as ChatState).agent).toBe("gemini");
-    const up = (await (await fetch(`${acp.url}/api/chat/attach?name=m.png`, { method: "POST", body: PNG })).json()) as { path: string };
+    const up = (await (await fetch(`${acp.url}/api/chat/attach?name=m.png`, { method: "POST", body: new Uint8Array(PNG) })).json()) as { path: string };
     expect((await p("/api/chat", { text: "veja a marca", files: [up.path], context: { frameMarks: [{ file: up.path, time: 0.5, size: { width: 1080, height: 1920 }, marks }] } })).status).toBe(202);
     await expect.poll(async () => ((await (await fetch(acp.url + "/api/chat")).json()) as ChatState).busy, { timeout: 30_000 }).toBe(false);
     const prompts = (await readFile(logFile(), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === "session/prompt");

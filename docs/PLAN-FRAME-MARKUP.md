@@ -1,6 +1,6 @@
 # Plan: mark a frame for the assistant (frame markup)
 
-Status: **planned, nothing coded yet.** This file is the work order. It is written for agents
+Status: **done** (packages 1 to 8). This file was the work order and stays as the record of the decisions. It was written for agents
 that code one package at a time: every package says which files to touch, what to write, and
 how to prove it works before moving on. Do the packages in order; do not start one before the
 "Done when" of the previous one passes.
