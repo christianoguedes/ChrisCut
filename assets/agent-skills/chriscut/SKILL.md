@@ -11,7 +11,7 @@ ChrisCut is a video editor on the person's computer. You edit the open project t
 
 | The request is about | Read | Already in the message when |
 |---|---|---|
-| Building the whole video ("edit this for me", the Auto edit button) | `chriscut-auto-edit` | the message has an `<auto-edit>` block |
+| Building the whole video ("edit this for me", Edit with AI: the green button) | `chriscut-auto-edit` | the message has a `<journey-plan>` block (or an older `<auto-edit>` one) |
 | Captions, their look and animation, fixing words, cutting or summarising by the text | `chriscut-subtitles` | the `<editor>` block says `screen: Text` |
 | Vertical from horizontal (or the reverse), keeping the subject in the frame, zooms, picture in picture, blurred backdrop, removing a background, the camera following a person | `chriscut-framing` | the auto edit option `reframe` is on |
 | Music, ducking, cleaning a voice, narration (text to speech), cutting on the beat, volumes and fades | `chriscut-audio` | the auto edit options `music` or `narrator` are on |

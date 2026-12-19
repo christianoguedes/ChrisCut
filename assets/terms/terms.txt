@@ -21,9 +21,10 @@ What may be sent to the assistant:
 - transcripts, subtitles and scripts;
 - images: frames of your videos, photos, captures of the preview and of the app's window;
 - names, paths and contents of files in the project folder that the assistant reads to do what was asked;
-- the project's memories (notes) and the app's global ones.
+- the project's memories (notes) and the app's global ones;
+- short summaries of the videos you finished in ChrisCut on this computer (from this and other projects) and of the choices you usually make, used as examples for new edits.
 
-When this happens: whenever you use the assistant (chat, auto edit, suggested cuts, animations), and also in automatic features that prepare the material for it, such as describing the scenes of the project's videos (the visual log). After a conversation, the app may also send one more automatic request with your message, the assistant's answer and the memories, only to notice lasting preferences worth saving as memories; you can turn this off in Settings > Memories ("Learn by itself").
+When this happens: whenever you use the assistant (chat, Edit with AI, auto edit, suggested cuts, animations), and also in automatic features that prepare the material for it, such as describing the scenes of the project's videos (the visual log). After a conversation, the app may also send one more automatic request with your message, the assistant's answer and the memories, only to notice lasting preferences worth saving as memories; you can turn this off in Settings > Memories ("Learn by itself"). When you render the whole video, the app may send one more automatic request with the edit's facts and what you asked in the project's conversations, to write the short summary of that video; you can turn it off for a video in the render window ("Keep as an example") and erase the summaries in Settings > Memories.
 
 The data goes straight from your computer to the chosen service, with your account or your key, without passing through any server of ours. Each service handles it under its own terms and privacy policy. Do not use ChrisCut with content you are not allowed to share with those services.
 

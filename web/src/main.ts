@@ -202,7 +202,6 @@ function loadTranscripts(): void {
   api.transcripts().then(
     (list) => {
       library.setTranscribed(list.map((t) => t.assetId));
-      autoEdit.setTranscribed(list.map((t) => t.assetId));
       text.setTranscripts(list);
       textMode.setTranscripts(list);
     },
@@ -290,14 +289,11 @@ const chat = new ChatPanel($("chat"), {
   },
 });
 
-// Auto edit: its card lives in the chat panel (the green button of the timeline toolbar opens it).
+// Auto edit: the run's card in the chat panel (the request is made in Edit with AI, the green button).
 const autoEdit: AutoEditCard = new AutoEditCard(chat.slot, {
   store,
-  // The checkpoint is the project file as it is when the request arrives: what is still waiting to be saved goes first.
-  send: async (text, options, more) => {
-    if (options) await store.flush().catch(() => {});
-    return chat.sendMessage(text, { autoEdit: options, ...more });
-  },
+  // A follow-up of the run (its refinement chips).
+  send: (text, _options, more) => chat.sendMessage(text, more),
   busy: () => chat.busy,
   inConversation: () => chat.hasAutoEdit,
   markdown,
@@ -320,19 +316,7 @@ chat.onBusy = (busy) => {
   autoEdit.setBusy(busy);
   reframeCheck.onBusy(busy);
 };
-// One thing at a time in the conversation's place: the auto edit card or the animation guide.
-chat.onGuideOpen = () => autoEdit.dismiss();
 chat.onState = () => autoEdit.conversationChanged();
-async function openAutoEdit(): Promise<void> {
-  // The edit is of the whole timeline: its card lives in the Timeline mode's chat, over the conversation.
-  if (textMode.isOpen) textMode.close();
-  focusChat();
-  chat.showConversation();
-  // Each auto edit is a conversation of its own, like an animation (the current one stays in the history);
-  // the wand pressed again while choosing the options keeps the one it opened.
-  if (!autoEdit.isOpen && !(await chat.newConversation())) return;
-  autoEdit.open();
-}
 
 /**
  * The assistant inside another screen (the Text screen): the same panel, moved
@@ -1238,7 +1222,6 @@ connectEvents(
       autoEdit.onRun(ev.run);
       stretches.refresh();
     }
-    else if (ev.type === "learning") void autoEdit.loadLearning();
     else if (ev.type === "recursos" && !$("recursos").hidden) void recursos.load();
     else if (ev.type === "agent") {
       chat.onAgent(ev.status);

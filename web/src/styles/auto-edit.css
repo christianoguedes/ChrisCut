@@ -1,4 +1,4 @@
-/* Auto edit: the green button of the timeline toolbar and its card in the chat (web/src/ui/auto-edit.ts). */
+/* Auto edit: the green button of the timeline toolbar (it opens Edit with AI) and the run's card in the chat (web/src/ui/auto-edit.ts). */
 
 :root {
   --ae: #4cc38a;
@@ -25,78 +25,24 @@
 /* A finished run: one line (its arrow opens the details). */
 .ae-card.compact .ae-run { padding: 5px 6px 5px 11px; }
 .ae-card.compact .ae-title { font-size: 12.5px; }
-/* Choosing the options: the card is the whole panel (its own request box replaces the chat's). */
-.chat:not(.docked):has(.ae-card[data-mode="setup"]) > .chat-list, .chat:not(.docked):has(.ae-card[data-mode="setup"]) > .chat-composer { display: none; }
-.chat:not(.docked):not(.show-history):has(.ae-card[data-mode="setup"]) > .chat-slot { flex: 1; }
-.ae-card[data-mode="setup"] { margin-bottom: 12px; }
-.ae-setup, .ae-run { display: flex; flex-direction: column; gap: 9px; padding: 10px 11px 11px; }
+.ae-run { display: flex; flex-direction: column; gap: 9px; padding: 10px 11px 11px; }
 .ae-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 .ae-head .spacer { flex: 1; }
 .ae-title { display: inline-flex; align-items: center; gap: 6px; color: var(--ae-text); font-weight: 600; }
 .ae-run-title { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.ae-explain { margin: 0; color: var(--text); font-size: 12px; line-height: 1.45; }
-.ae-empty { margin: 0; padding: 7px 9px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; }
 
-.ae-marks { display: flex; flex-wrap: wrap; gap: 5px 12px; }
-.ae-marks[hidden] { display: none; }
-.ae-mark { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; cursor: default; }
-.ae-mark.ready { color: #6cc28a; }
-
-.ae-chips, .ae-refine { display: flex; flex-wrap: wrap; gap: 5px; }
+.ae-refine { display: flex; flex-wrap: wrap; gap: 5px; }
 .ae-chip {
   display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px 3px 7px; border: 1px solid var(--line); border-radius: 999px;
   background: none; color: var(--muted); font-size: 12px; cursor: pointer; transition: border-color .15s, color .15s, background-color .15s;
 }
 .ae-chip:hover:not(:disabled) { border-color: var(--ae-line); color: var(--text); }
-.ae-chip.on { border-color: var(--ae-line); background: var(--ae-bg); color: var(--ae-text); }
 .ae-chip:focus-visible { outline: 1.5px solid var(--ae); outline-offset: 1px; }
-.ae-chip.ae-more { border-style: dashed; padding-left: 9px; }
 .ae-refine .ae-chip { padding-left: 9px; }
-.ae-chip-group { display: inline-flex; align-items: center; gap: 4px; }
-.ae-seconds { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 12px; }
-.ae-seconds input { width: 58px; padding: 2px 5px; border-radius: 999px; text-align: right; }
-.ae-seconds input:focus { border-color: var(--ae); }
 
-/* A small mark inside a chip: made by the assistant (sparkle), spends credits, needs a key. */
-.ae-chip-mark { display: inline-grid; place-items: center; opacity: .75; }
-.ae-chip-mark.warn { color: #e0b060; opacity: 1; }
-/* An option the assistant or the person made: the ✕ shows on hover (or with the keyboard). */
-.ae-custom { position: relative; gap: 0; }
-.ae-chip-x {
-  display: inline-grid; place-items: center; width: 0; height: 18px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--muted);
-  overflow: hidden; opacity: 0; cursor: pointer; transition: width .12s, opacity .12s;
-}
-.ae-custom:hover .ae-chip-x, .ae-chip-x:focus-visible { width: 18px; opacity: 1; }
-.ae-chip-x:hover { color: var(--text); }
-.ae-chip.ae-add { padding: 3px 7px; border-style: dashed; }
-.ae-chips .ae-reset { margin-left: auto; color: var(--muted); }
-/* The person's own option: name, what it does, where it shows. */
-.ae-new { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; flex-basis: 100%; padding: 6px; border: 1px dashed var(--ae-line); border-radius: 8px; }
-.ae-new input { min-width: 0; padding: 3px 8px; border-radius: 6px; font-size: 12px; }
-.ae-new input:focus { border-color: var(--ae); }
-.ae-new .ae-new-label { flex: 1 1 110px; }
-.ae-new .ae-new-meaning { flex: 3 1 200px; }
-.ae-new .seg button { padding: 3px 8px; font-size: 11.5px; }
-
-/* Creativity and style: one compact row under the options. */
-.ae-tune { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ae-tune-ico { display: inline-grid; place-items: center; color: var(--ae-text); cursor: default; }
-.ae-tune .seg button { padding: 3px 9px; font-size: 12px; color: var(--muted); }
-.ae-tune .seg button.on { background: var(--ae-bg); color: var(--ae-text); box-shadow: inset 0 0 0 1px var(--ae-line); }
-.ae-style { margin-left: auto; max-width: 46%; padding: 3px 6px; border-radius: 6px; font-size: 12px; }
-.ae-style:focus { border-color: var(--ae); }
 .ae-run .mem-applied { border-top: 1px solid #ffffff14; padding-top: 7px; }
 
-.ae-request { width: 100%; min-height: 64px; resize: vertical; border-radius: 8px; padding: 7px 9px; line-height: 1.4; }
-.ae-request:focus { border-color: var(--ae); }
 .ae-actions { display: flex; justify-content: flex-end; gap: 6px; }
-.ae-go {
-  display: inline-flex; align-items: center; gap: 6px; padding: 6px 16px; border: 1px solid var(--ae); border-radius: 8px;
-  background: var(--ae); color: #0b2a1b; font-weight: 700; cursor: pointer;
-}
-.ae-go:hover:not(:disabled) { background: #63d39c; }
-.ae-go:focus-visible { outline: 1.5px solid #c9f5de; outline-offset: 2px; }
-
 /* ---------- running and done ---------- */
 .ae-state { color: var(--muted); font-size: 12px; font-style: italic; }
 .ae-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
