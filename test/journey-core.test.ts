@@ -1,0 +1,326 @@
+/**
+ * The journey plan, pure (src/core/journey.ts): the registry, applicability, the resolver's
+ * sources in order, the model's answer checked, learning from runs, the build's block.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  allowedValue,
+  fieldHow,
+  journeyCheck,
+  journeyPlanBlock,
+  JOURNEY_FIELDS,
+  lookKey,
+  observationsFor,
+  orderCheck,
+  ProposalSchema,
+  resolvePlan,
+  routineReady,
+  stepApplies,
+  validateProposal,
+  type JourneyContext,
+  type MaterialFile,
+  type Proposal,
+} from "../src/core/journey.js";
+import { type JourneyRun, type StyleObs } from "../src/core/learning.js";
+import type { EditFacts } from "../src/core/edit-digest.js";
+import { parseProject, SubtitleStyleSchema } from "../src/schema/project.js";
+
+const NOW = Date.UTC(2026, 11, 19);
+const interview: MaterialFile = { id: "cam", type: "video", name: "interview.mp4", seconds: 180, width: 1920, height: 1080, speech: "yes", transcript: true };
+
+export function ctxOf(o: Partial<JourneyContext> = {}): JourneyContext {
+  return {
+    now: NOW,
+    lang: "en-US",
+    scope: "video",
+    newVideo: false,
+    request: "",
+    chosen: {},
+    material: [interview],
+    frame: { aspect: "9:16", width: 1080, height: 1920 },
+    facts: null,
+    reuse: null,
+    example: null,
+    memories: [],
+    learning: { edits: [], obs: [], runs: [], forgotten: [] },
+    ready: { assistant: true, reframeModel: true, elevenLabs: "paid", voices: [{ id: "v1", name: "Ana", usable: true }, { id: "v2", name: "Lib", usable: false }], ownMusic: false, catalog: true },
+    ...o,
+  };
+}
+
+const facts = (o: Partial<EditFacts> = {}): EditFacts => ({
+  kind: "talk",
+  format: { aspect: "9:16", width: 1080, height: 1920, fps: 30 },
+  duration: 45,
+  sources: { video: 1, image: 0, audio: 0, animation: 0 },
+  cuts: { clips: 10, perMinute: 12, median: 3 },
+  captions: { count: 20, animation: "palavra", lines: "two", font: "Inter", size: 0.033, uppercase: false, color: "#FFFFFF", highlight: "#FFD400", background: false, y: null },
+  music: null,
+  narration: null,
+  voice: null,
+  framing: { clips: 3, follow: "person", framing: "tight", smoothness: 0.5 },
+  zooms: { jump: 0, keyframed: 0 },
+  animations: { clips: 0, engines: [], names: [], lowerThirds: 0 },
+  overlays: { video: 0, image: 0 },
+  effects: { chroma: 0, cutout: 0, backdrop: 0, crop: 0, dissolves: 0, fades: 0 },
+  ...o,
+});
+
+const obs = (field: string, values: string[], kind: "talk" | "footage" = "talk"): StyleObs[] => values.map((value, i) => ({ edit: `e0000000${i}`, kind, field, value, how: "kept", at: NOW - i * 1000 }));
+const proposal = (o: Partial<Proposal> = {}): Proposal => ({ kind: "talk", asked: [], memory: [], suggested: [], script: { title: "T", seconds: 10, beats: [{ id: "b1", title: "One", seconds: 10, shows: "x", how: "", uses: ["footage"] }] }, ask: null, ...o });
+
+describe("the registry", () => {
+  it("ids unique, steps exist, covers exist, fromFacts values allowed", () => {
+    const ids = JOURNEY_FIELDS.map((f) => f.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const f of JOURNEY_FIELDS) {
+      expect(["request", "script", "text", "framing", "narration", "music", "captions"]).toContain(f.step);
+      for (const c of f.covers ?? []) expect(ids).toContain(c);
+      for (const fx of [facts(), facts({ captions: null, framing: null, music: { tracks: 1, share: 1, volume: 0.1, ducked: true } })]) {
+        const v = f.fromFacts?.(fx);
+        if (v !== undefined) expect(allowedValue(f, v), `${f.id} = ${v}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe("stepApplies", () => {
+  it("every reason code", () => {
+    expect(stepApplies("text", ctxOf({ material: [{ ...interview, speech: "no", transcript: false }] }), {})).toEqual({ ok: false, why: "no-speech" });
+    expect(stepApplies("framing", ctxOf({ scope: "piece" }), {})).toEqual({ ok: false, why: "piece" });
+    expect(stepApplies("framing", ctxOf({ material: [{ ...interview, width: 1080, height: 1920 }] }), {})).toEqual({ ok: false, why: "same-shape" });
+    expect(stepApplies("framing", ctxOf({ material: [] }), {})).toEqual({ ok: false, why: "no-video" });
+    expect(stepApplies("music", ctxOf({ scope: "piece" }), {})).toEqual({ ok: false, why: "piece" });
+    expect(stepApplies("captions", ctxOf({ material: [] }), {})).toEqual({ ok: false, why: "no-words" });
+    expect(stepApplies("captions", ctxOf({ material: [] }), { narration: true })).toEqual({ ok: true });
+    expect(stepApplies("narration", ctxOf({ material: [] }), {})).toEqual({ ok: true });
+  });
+});
+
+describe("resolvePlan(ctx, null): the deterministic plan", () => {
+  const on = (p: ReturnType<typeof resolvePlan>) => Object.fromEntries(p.steps.map((s) => [s.id, s.on]));
+  it("talk: text, framing, captions on; narration, music off", () => {
+    const p = resolvePlan(ctxOf(), null);
+    expect(p.kind).toBe("talk");
+    expect(on(p)).toEqual({ text: true, framing: true, narration: false, music: false, captions: true });
+    expect(p.model).toBe(false);
+    expect(p.script.beats[0]).toMatchObject({ source: "cam", type: "camera", words: { asset: "cam", from: 0, to: 180 } });
+  });
+  it("footage: music on", () => {
+    const p = resolvePlan(ctxOf({ material: [{ ...interview, speech: "no", transcript: false }] }), null);
+    expect(p.kind).toBe("footage");
+    expect(on(p)).toMatchObject({ music: true, narration: false, text: false, captions: false });
+  });
+  it("animated: narration on, then captions apply", () => {
+    const p = resolvePlan(ctxOf({ material: [] }), null);
+    expect(p.kind).toBe("animated");
+    expect(on(p)).toMatchObject({ narration: true, captions: false, framing: false });
+    expect(p.steps.find((s) => s.id === "captions")!.applicable).toBe(true);
+  });
+});
+
+describe("the sources, pairwise", () => {
+  const F = "framing.framing";
+  const value = (c: JourneyContext, prop: ReturnType<typeof proposal> | null = null) => {
+    const p = resolvePlan(c, prop ? validateProposal(c, prop) : null);
+    return p.fields[F];
+  };
+  const learned = { edits: [{ id: "e00000000", file: "/a.chris", title: "Clinic", kind: "talk" as const, rendered: NOW, renders: 1, aspect: "9:16", duration: 45, line: "", reuse: {} }], obs: obs(F, ["wide", "wide", "wide"]), runs: [], forgotten: [] };
+  const example = { id: "e1111111a", file: "/x.chris", title: "Example", kind: "talk" as const, rendered: NOW, renders: 1, aspect: "9:16", duration: 45, line: "", reuse: {}, digest: { v: 1 as const, id: "e1111111a", key: "k", first: 0, at: 0, rendered: 0, renders: 1, facts: facts({ framing: { clips: 1, follow: "person", framing: "medium", smoothness: 0.5 } }) } };
+  it("1 request beats 2 example", () => {
+    const f = value(ctxOf({ request: "frame it wide please", example }), proposal({ asked: [{ field: F, value: "wide", quote: "frame it wide" }] }));
+    expect(f).toMatchObject({ value: "wide", source: "request" });
+    expect(f.because).toContain("frame it wide");
+  });
+  it("2 example beats 3 project", () => {
+    expect(value(ctxOf({ example, facts: facts() }))).toMatchObject({ value: "medium", source: "example" });
+  });
+  it("3 project beats 4 project memory", () => {
+    const c = ctxOf({ facts: facts(), memories: [{ id: "p1", text: "Always wide shots" }] });
+    expect(value(c, proposal({ memory: [{ id: "p1", field: F, value: "wide" }] }))).toMatchObject({ value: "tight", source: "project" });
+  });
+  it("4 project memory beats 5 global memory", () => {
+    const c = ctxOf({ memories: [{ id: "g1", text: "Tight framing" }, { id: "p1", text: "Wide here" }] });
+    const f = value(c, proposal({ memory: [{ id: "g1", field: F, value: "tight" }, { id: "p1", field: F, value: "wide" }] }));
+    expect(f).toMatchObject({ value: "wide", source: "project-memory", ref: "p1" });
+  });
+  it("5 global memory beats 6 profile", () => {
+    const c = ctxOf({ memories: [{ id: "g1", text: "Tight framing" }], learning: learned });
+    const f = value(c, proposal({ memory: [{ id: "g1", field: F, value: "tight" }] }));
+    expect(f).toMatchObject({ value: "tight", source: "global-memory" });
+    // The habit is offered as an alternative.
+    expect(f.alternatives?.[0]).toMatchObject({ value: "wide", source: "profile" });
+  });
+  it("6 profile beats 7 last edit", () => {
+    const c = ctxOf({ learning: { ...learned, obs: [...obs(F, ["tight"]).map((o) => ({ ...o, at: NOW })), ...obs(F, ["wide", "wide", "wide", "wide"]).map((o, i) => ({ ...o, at: NOW - 10_000 - i }))] } });
+    expect(value(c)).toMatchObject({ value: "wide", source: "profile" });
+  });
+  it("7 last edit beats 8 suggested", () => {
+    const c = ctxOf({ learning: { ...learned, obs: obs(F, ["wide"]) } });
+    const f = value(c, proposal({ suggested: [{ field: F, value: "tight", because: "a close interview" }] }));
+    expect(f).toMatchObject({ value: "wide", source: "last-edit", confidence: "likely" });
+    expect(f.because).toContain("Clinic");
+  });
+  it("8 suggested beats 9 default", () => {
+    const f = value(ctxOf(), proposal({ suggested: [{ field: F, value: "tight", because: "a close interview" }] }));
+    expect(f).toMatchObject({ value: "tight", source: "suggested", confidence: "guess", because: "a close interview" });
+  });
+  it("9: the default", () => {
+    expect(value(ctxOf())).toMatchObject({ value: "medium", source: "default", confidence: "default" });
+  });
+  it("material: two people → follow who speaks", () => {
+    const p = resolvePlan(ctxOf({ material: [{ ...interview, people: 2 }] }), null);
+    expect(p.fields["framing.follow"]).toMatchObject({ value: "speaker", source: "material" });
+  });
+});
+
+describe("resolver rules", () => {
+  it("applicability beats a request: cannot is filled", () => {
+    const c = ctxOf({ request: "with framing", material: [{ ...interview, width: 1080, height: 1920 }] });
+    const p = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "framing.on", value: "yes", quote: "with framing" }] })));
+    expect(p.steps.find((s) => s.id === "framing")).toMatchObject({ on: false, applicable: false, why: "same-shape" });
+    expect(p.cannot).toEqual([{ step: "framing", because: "The video already has the frame's shape" }]);
+  });
+  it("an asked field pulls its step in", () => {
+    const c = ctxOf({ request: "calm music please" });
+    const p = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "music.mood", value: "calm", quote: "calm music" }] })));
+    // On, but a talk's music is chosen by ChrisCut unless the person asks to choose it.
+    expect(p.steps.find((s) => s.id === "music")).toMatchObject({ on: true, shown: false });
+    expect(p.fields["music.on"].source).toBe("request");
+    const q = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "music.review", value: "yes", quote: "calm music" }] })));
+    expect(q.steps.find((s) => s.id === "music")).toMatchObject({ on: true, shown: true });
+  });
+  it("music.review asked no: on but not shown", () => {
+    const c = ctxOf({ request: "put music, you can choose it" });
+    const p = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "music.on", value: "yes", quote: "put music" }, { field: "music.review", value: "no", quote: "you can choose it" }] })));
+    expect(p.steps.find((s) => s.id === "music")).toMatchObject({ on: true, shown: false });
+  });
+  it("covered fields follow the look unless asked; the custom animation note", () => {
+    const look = SubtitleStyleSchema.parse({ lines: "two", animation: "custom", uppercase: true, custom: { name: "Mine", path: "a/b.js" } });
+    const key = lookKey(look);
+    const learning = { edits: [{ id: "e00000000", file: "/a.chris", title: "A", kind: "talk" as const, rendered: NOW, renders: 1, aspect: "9:16", duration: 45, line: "", reuse: { captions: look } }], obs: [...obs("captions.look", [key, key]), ...obs("captions.lines", ["one", "one"])], runs: [], forgotten: [] };
+    const c = ctxOf({ learning, request: "one line this time" });
+    let p = resolvePlan(c, null);
+    expect(p.fields["captions.look"]).toMatchObject({ value: key, source: "profile", note: "custom-animation" });
+    expect((p.fields["captions.look"].data as { animation: string }).animation).toBe("none");
+    // Covered: from the look, not from the lines' own habit.
+    expect(p.fields["captions.lines"]).toMatchObject({ value: "two", source: "profile" });
+    expect(p.fields["captions.uppercase"].value).toBe("yes");
+    p = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "captions.lines", value: "one", quote: "one line this time" }] })));
+    expect(p.fields["captions.lines"]).toMatchObject({ value: "one", source: "request" });
+  });
+  it("an invalid voice falls to the next source", () => {
+    const c = ctxOf({ learning: { edits: [], obs: obs("narration.voice", ["v2", "v2"]), runs: [], forgotten: [] } });
+    expect(resolvePlan(c, null).fields["narration.voice"]).toMatchObject({ value: "v1", source: "default" });
+  });
+  it("chosen on the Request screen is the request source", () => {
+    expect(resolvePlan(ctxOf({ chosen: { "format.aspect": "4:5" } }), null).fields["format.aspect"]).toMatchObject({ value: "4:5", source: "request" });
+  });
+});
+
+describe("validateProposal", () => {
+  const c = ctxOf({ request: "Corta as pausas e põe legenda", memories: [{ id: "g1", text: "x" }] });
+  it("drops a quote not in the request, an unknown memory, a forgotten suggestion, narration alone", () => {
+    const cf = { ...c, learning: { ...c.learning, forgotten: [{ what: "style" as const, key: "talk|framing.framing|wide", at: NOW }] } };
+    const v = validateProposal(cf, proposal({
+      asked: [{ field: "captions.on", value: "yes", quote: "poe legenda" }, { field: "music.on", value: "yes", quote: "with music" }],
+      memory: [{ id: "g9", field: "captions.on", value: "yes" }],
+      suggested: [{ field: "framing.framing", value: "wide", because: "because" }, { field: "narration.on", value: "yes", because: "would be nice" }],
+    }));
+    expect(v.asked.map((a) => a.field)).toEqual(["captions.on"]);
+    expect(v.memory).toEqual([]);
+    expect(v.suggested.map((s) => s.field)).toEqual(["narration.on"]);
+    expect(resolvePlan(cf, v).fields["narration.on"].value).toBe("no");
+  });
+  it("repairs the script: unknown source removed, words checked, seconds = the sum, types filled", () => {
+    const v = validateProposal(c, proposal({ script: { title: "T", seconds: 100, beats: [
+      { id: "b1", title: "Hook", seconds: 5, shows: "x", how: "", uses: ["footage"], source: "cam", words: { asset: "cam", from: 10, to: 15 } },
+      { id: "b2", title: "Bad", seconds: 5, shows: "y", how: "", uses: ["footage"], source: "nope", words: { asset: "cam", from: 170, to: 200 } },
+    ] } }));
+    expect(v.script!.seconds).toBe(10);
+    expect(v.script!.beats[0]).toMatchObject({ type: "camera", words: { asset: "cam", from: 10, to: 15 } });
+    expect(v.script!.beats[1].source).toBeUndefined();
+    expect(v.script!.beats[1].words).toBeUndefined();
+    expect(v.script!.beats[1].type).toBe("animation");
+    expect(v.script!.layout).toBe("sequence");
+  });
+  it("the question is dropped when its field is resolved", () => {
+    const cc = ctxOf({ request: "two lines" });
+    const v = validateProposal(cc, proposal({ asked: [{ field: "captions.lines", value: "two", quote: "two lines" }], ask: { question: "How many lines?", options: ["one", "two"], field: "captions.lines" } }));
+    expect(resolvePlan(cc, v).ask).toBeUndefined();
+    const w = validateProposal(cc, proposal({ ask: { question: "Who is it for?", options: ["a", "b"] } }));
+    expect(resolvePlan(cc, w).ask?.question).toBe("Who is it for?");
+  });
+  it("the schema refuses a script without beats", () => {
+    expect(ProposalSchema.safeParse({ ...proposal(), script: { title: "x", seconds: 1, beats: [] } }).success).toBe(false);
+  });
+});
+
+describe("learning from runs", () => {
+  const run = (o: Partial<JourneyRun> = {}): JourneyRun => ({ id: "j00000001", at: NOW, project: "/a.chris", kind: "talk", scope: "video", text: "", model: true, steps: [{ id: "music", proposed: false, final: false, visited: false }], fields: [{ id: "captions.lines", proposed: "two", final: "two", how: "kept" }], state: "built", ...o });
+  it("fieldHow", () => {
+    expect(fieldHow("two", "two", "chose")).toBe("kept");
+    expect(fieldHow("two", "one", "kept")).toBe("chose");
+    expect(fieldHow("two", "one", "asked")).toBe("asked");
+  });
+  it("routineReady: three clean runs; one changed step breaks it; undone runs skipped", () => {
+    expect(routineReady([run(), run()], "talk")).toBe(false);
+    expect(routineReady([run(), run(), run()], "talk")).toBe(true);
+    expect(routineReady([run(), run({ steps: [{ id: "music", proposed: false, final: true, visited: true }] }), run()], "talk")).toBe(false);
+    expect(routineReady([run(), run(), run(), run({ state: "undone", steps: [{ id: "music", proposed: false, final: true, visited: true }] })], "talk")).toBe(true);
+    expect(routineReady([run(), run(), run({ fields: [{ id: "music.review", proposed: "yes", final: "no", how: "chose" }] })], "talk")).toBe(false);
+  });
+  it("observationsFor: result, the run's how, chose when changed after; .on = no rules", () => {
+    const f = facts({ captions: { ...facts().captions!, lines: "one" } });
+    const o = observationsFor(f, null, null);
+    expect(o.find((x) => x.field === "captions.lines")).toEqual({ field: "captions.lines", value: "one", how: "result" });
+    expect(o.find((x) => x.field === "music.on")).toEqual({ field: "music.on", value: "no", how: "result" });
+    expect(o.find((x) => x.field === "narration.on")).toBeUndefined();
+    expect(o.find((x) => x.field === "text.on")).toBeUndefined();
+    const r = run({ fields: [{ id: "captions.lines", proposed: "two", final: "two", how: "kept" }, { id: "music.mood", proposed: "calm", final: "upbeat", how: "chose" }, { id: "framing.framing", final: "tight", how: "asked" }] });
+    const o2 = observationsFor(f, null, r);
+    expect(o2.find((x) => x.field === "captions.lines")!.how).toBe("chose");
+    expect(o2.find((x) => x.field === "music.mood")).toEqual({ field: "music.mood", value: "upbeat", how: "chose" });
+    expect(o2.find((x) => x.field === "framing.framing")!.how).toBe("asked");
+  });
+});
+
+describe("the build's block", () => {
+  it("has the steps, fields with their sources, done, decisions, order; never because", () => {
+    const c = ctxOf({ request: "two lines" });
+    const plan = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "captions.lines", value: "two", quote: "two lines" }] })), { id: "j4c81kq0z" });
+    const block = journeyPlanBlock(plan, {
+      fields: [{ id: "captions.lines", final: "two", how: "asked" }, { id: "text.level", final: "standard", how: "kept" }],
+      steps: plan.steps.map((s) => ({ id: s.id, on: s.on, visited: true })),
+      script: plan.script,
+      ordered: true,
+      decisions: { framing: [{ beat: "b1", target: { t: 12.4, box: [0.21, 0.1, 0.48, 0.92] } }], narration: [], captions: { what: "all" } },
+      done: ["19 cuts by the text"],
+    });
+    expect(block).toContain('<journey-plan id="j4c81kq0z" kind="talk" scope="video">');
+    expect(block).toContain("steps: text on · framing on · narration off · music off · captions on");
+    expect(block).toContain("- captions.lines = two (asked)");
+    expect(block).toContain("- text.level = standard (default)");
+    expect(block).toContain("done in code before your turn (do not redo, do not undo): 19 cuts by the text");
+    expect(block).toContain("- framing [b1]: follow the person at t=12.4 box=[0.21,0.1,0.48,0.92]");
+    expect(block).toContain("order: set by the person by hand.");
+    expect(block).not.toContain("You asked");
+    expect(journeyPlanBlock(plan, { fields: [], steps: [], script: plan.script })).not.toContain("order:");
+  });
+});
+
+describe("checks after a build", () => {
+  it("journeyCheck lists what the facts contradict", () => {
+    expect(journeyCheck([{ id: "captions.lines", final: "one", how: "chose" }, { id: "framing.framing", final: "tight", how: "kept" }], facts())).toEqual([{ field: "captions.lines", wanted: "one", got: "two" }]);
+  });
+  it("orderCheck: the shots in the recording's order while the script swapped them", () => {
+    const p = parseProject({ assets: [{ id: "cam", type: "video", path: "c.mp4" }], tracks: [{ id: "t" }], clips: [{ id: "a", asset: "cam", track: "t", start: 0, in: 0, out: 5 }, { id: "b", asset: "cam", track: "t", start: 5, in: 20, out: 25 }] });
+    const script = { title: "T", seconds: 10, layout: "sequence" as const, beats: [
+      { id: "b1", title: "Later", seconds: 5, shows: "", how: "", uses: [], type: "camera" as const, words: { asset: "cam", from: 20, to: 25 } },
+      { id: "b2", title: "First", seconds: 5, shows: "", how: "", uses: [], type: "camera" as const, words: { asset: "cam", from: 0, to: 5 } },
+    ] };
+    expect(orderCheck(script, p)).toEqual({ field: "script.order", wanted: "b1 · b2", got: "b2 · b1" });
+    expect(orderCheck({ ...script, beats: [script.beats[1], script.beats[0]] }, p)).toBeNull();
+  });
+});
+

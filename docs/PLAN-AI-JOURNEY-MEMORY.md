@@ -777,6 +777,8 @@ export interface JourneyContext {
 | 8 | `suggested` | `proposal.suggested` has the field | the model's own `because` (≤ 140 chars, interface language) | guess |
 | 9 | `material` / `default` | `fallback(ctx)` | per field (`journey.why.<field>`), e.g. "Two people on screen" / "The usual for a video led by speech" | material: guess; default: default |
 
+**A change of mind** (decided while building W6, so that the simulation's "edit 7 proposes `one` from `last-edit`" holds): when the newest observation of the field (`lastValue`) was chosen by hand (`how: "chose"`) and differs from `styleDefault`'s value, `last-edit` comes before `profile` for that field, until the new value becomes the habit or the old one comes back. A value asked in the request (`how: "asked"`) is an exception and never does this.
+
 Then, in this order:
 
 1. **Applicability.** For each step, `stepApplies`. Not applicable → `.on = no`, `applicable: false`, whatever the sources said; if source 1 had asked for it, add `{ step, because }` to `plan.cannot` (the Request screen shows that one line: it is an error the person must read).

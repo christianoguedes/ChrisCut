@@ -71,9 +71,9 @@ export function styleDefault(obs: readonly StyleObs[], kind: EditKind, field: st
 }
 
 /** What the last edit of that kind had. */
-export function lastValue(obs: readonly StyleObs[], kind: EditKind, field: string, o: ProfileOptions): { value: string; edit: string } | null {
+export function lastValue(obs: readonly StyleObs[], kind: EditKind, field: string, o: ProfileOptions): { value: string; edit: string; how: StyleObs["how"] } | null {
   const first = looked(obs, kind, field, o)[0];
-  return first ? { value: first.value, edit: first.edit } : null;
+  return first ? { value: first.value, edit: first.edit, how: first.how } : null;
 }
 
 /**
