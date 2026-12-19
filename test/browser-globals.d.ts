@@ -5,7 +5,7 @@ interface Window {
       seek(t: number): void;
       play(): void;
       pause(): void;
-      ready(): Promise<void>;
+      ready(timeoutMs?: number): Promise<void>;
       preferLive: boolean;
       waitForVideo: boolean;
       readonly liveSupported: boolean;
