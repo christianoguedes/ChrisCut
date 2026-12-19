@@ -445,7 +445,7 @@ export const api = {
   removeChip: (id: string) => req<Learning>("DELETE", `/api/learning/chips/${encodeURIComponent(id)}`),
   /** A memory card's buttons: undo (forget the item) and move (to the other memory). */
   memoryUndo: (id: string) => req<{ ok: true }>("DELETE", `/api/memory/items/${encodeURIComponent(id)}`),
-  memoryMove: (id: string) => req<{ ok: true }>("POST", `/api/memory/items/${encodeURIComponent(id)}/move`, {}),
+  memoryMove: (id: string) => req<{ ok: true; item: { scope: "global" | "project"; id: string; text: string } }>("POST", `/api/memory/items/${encodeURIComponent(id)}/move`, {}),
   /** Auto edit: the project goes back to the checkpoint of the last run. */
   autoEditUndo: () => req<{ run: AutoEditRun }>("POST", "/api/auto-edit/undo", {}),
   /** Uploads a file to the attachments folder; `replace` (an attachment's path) writes over it instead. */
