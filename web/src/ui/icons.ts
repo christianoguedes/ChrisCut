@@ -154,6 +154,8 @@ const PATHS: Record<string, string> = {
   textLines: `<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 9.5h10M7 12.5h10M7 15.5h6"/>`,
   arrowLeft: `<path d="M19 12H5.5"/><path d="m11 6.5-5.5 5.5 5.5 5.5"/>`,
   arrowRight: `<path d="M5 12h13.5"/><path d="m13 6.5 5.5 5.5-5.5 5.5"/>`,
+  // Four arrows: move in any direction.
+  move: `<path d="M12 3.5v17M3.5 12h17"/><path d="m9.5 6 2.5-2.5L14.5 6M9.5 18l2.5 2.5 2.5-2.5M6 9.5 3.5 12 6 14.5M18 9.5l2.5 2.5-2.5 2.5"/>`,
   // Six dots: a drag handle.
   grip: `<path d="M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01" stroke-width="2.6"/>`,
   // Cut suggestions (never the spark, which is only the assistant).

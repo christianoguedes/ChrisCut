@@ -521,7 +521,7 @@ export function applySpeakerReframe(
   clipId: string,
   track: ReframeTrack,
   pieces: readonly SpeakerPiece[],
-  settings: { smoothness: number; framing: ReframeFraming; transition: "cut" | "smooth" },
+  settings: { smoothness: number; framing: ReframeFraming; transition: "cut" | "smooth"; center?: boolean; offset?: { x: number; y: number } },
 ): SpeakerApplied {
   const clip = project.clips.find((c) => c.id === clipId);
   if (!clip) throw new Error(`applySpeakerReframe: unknown clip "${clipId}"`);
@@ -561,6 +561,8 @@ export function applySpeakerReframe(
       target: piece.target,
       smoothness: settings.smoothness,
       framing: settings.framing,
+      center: settings.center,
+      offset: settings.offset,
       by: "speaker",
       ...(smooth ? { enter: "smooth" as const } : {}),
       ...(piece.sure ? {} : { unsure: true as const }),

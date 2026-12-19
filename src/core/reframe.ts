@@ -534,6 +534,8 @@ export function sigmaSeconds(smoothness: number): number {
 
 /** Where the person's head goes: this fraction of the box height below its top. */
 const HEAD_FRACTION = 0.1;
+/** The frame is this many times the person's height or more: the whole person is shown, centred (between 1 and this, part of the way). */
+const WHOLE_BODY_FIT = 1.12;
 /** A camera path spanning less than this (fraction of the source) is a fixed camera. */
 const STATIC_SPAN = 0.03;
 /** Keyframes stay within this many output px of the smoothed path. */
@@ -589,6 +591,81 @@ export const centreToX = (g: ReframeGeometry, frame: Size, u: number): number =>
 export const centreToY = (g: ReframeGeometry, frame: Size, v: number): number => frame.height / 2 - (v - 0.5) * g.height;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** What `clip.reframe` says about where the person sits in the frame. */
+export type ReframeAim = Pick<Reframe, "center" | "offset">;
+
+/** A manual offset moves the frame at most this far (fraction of the frame) on each axis. */
+export const OFFSET_MAX = 0.5;
+/** With a manual offset the face (this share of the box, from its top) stays this far (fraction of the frame) inside the frame. */
+const FACE_FRACTION = 0.2;
+const OFFSET_MARGIN = 0.02;
+/** Sideways the person stays whole in the frame, or (a person wider than it) their middle within this share of half the frame. */
+const SIDE_ROOM = 0.3;
+
+/** The head a third of the frame from its top: the framing when nothing else is asked. */
+const headV = (box: readonly number[], g: ReframeGeometry) => box[1] + HEAD_FRACTION * (box[3] - box[1]) + g.halfV / 3;
+
+/**
+ * Automatic centring, vertically: a person taller than the frame is framed by
+ * the head (a third from the top); a person who fits is shown whole, centred,
+ * so the frame never leaves empty room above the head while it cuts the legs.
+ * In between the two blend, so someone walking closer never makes the camera jump.
+ */
+function wholeV(box: readonly number[], g: ReframeGeometry): number {
+  const h = box[3] - box[1];
+  const head = headV(box, g);
+  if (!(h > 0)) return head;
+  const w = clamp(((2 * g.halfV) / h - 1) / (WHOLE_BODY_FIT - 1), 0, 1);
+  const whole = Math.max(head, (box[1] + box[3]) / 2);
+  return head + (whole - head) * w * w * (3 - 2 * w);
+}
+
+/**
+ * Where the frame's centre goes (fractions of the source) for a person's box,
+ * before the source's edges limit it. Nothing asked: the person in the middle
+ * sideways, the head a third from the top. `center`: the person whole and
+ * centred when they fit (see wholeV); the offset is ignored. `offset`: the
+ * frame moved from the default by that share of its own size (y > 0: down,
+ * more of what is below the person's head; x > 0: right), as far as the face
+ * stays inside the frame and the person stays in it sideways.
+ */
+export function aimPoint(box: readonly number[], g: ReframeGeometry, aim: ReframeAim = {}): { u: number; v: number } {
+  const cx = (box[0] + box[2]) / 2;
+  const head = headV(box, g);
+  if (aim.center) return { u: cx, v: wholeV(box, g) };
+  const o = aim.offset;
+  if (!o) return { u: cx, v: head };
+  const h = box[3] - box[1];
+  const m = OFFSET_MARGIN * 2 * g.halfV;
+  const lo = Math.min(head, box[1] + FACE_FRACTION * h + m - g.halfV);
+  const hi = Math.max(head, box[1] - m + g.halfV);
+  const side = Math.max(g.halfU - (box[2] - box[0]) / 2, SIDE_ROOM * g.halfU);
+  return {
+    u: clamp(cx + (Number.isFinite(o.x) ? o.x : 0) * 2 * g.halfU, cx - side, cx + side),
+    v: clamp(head + (Number.isFinite(o.y) ? o.y : 0) * 2 * g.halfV, lo, hi),
+  };
+}
+
+/**
+ * The offset that puts the frame's centre at (`u`, `v`) for this box: what the
+ * window stores when the person drags the frame. Limited as aimPoint limits it.
+ */
+export function offsetFor(box: readonly number[], g: ReframeGeometry, u: number, v: number): { x: number; y: number } {
+  const base = aimPoint(box, g);
+  const raw = { x: (u - base.u) / (2 * g.halfU), y: (v - base.v) / (2 * g.halfV) };
+  const at = aimPoint(box, g, { offset: raw });
+  return { x: r4((at.u - base.u) / (2 * g.halfU)), y: r4((at.v - base.v) / (2 * g.halfV)) };
+}
+
+/** Vertical drift allowed around the aim `v`: half of half the frame, less when the aim was moved from the head rule or holds a whole person. */
+function slackOfV(box: readonly number[], g: ReframeGeometry, v: number, aim: ReframeAim): number {
+  const least = 0.1 * g.halfV;
+  const most = 0.5 * g.halfV;
+  const h = box[3] - box[1];
+  if (aim.center) return h < 2 * g.halfV ? clamp(g.halfV - h / 2, least, most) : most;
+  return Math.max(most - Math.abs(v - headV(box, g)), least);
+}
 
 /** Fills the gaps of a series: the last value, the next one at the start, else `fallback`. */
 function hold(values: (number | null)[], fallback: number): number[] {
@@ -665,11 +742,12 @@ export function reframeClip(track: ReframeTrack, clip: ReframeClipInfo, frame: S
     let b = a;
     while (b + 1 < samples.length && shot[b + 1] === shot[a]) b++;
     const part = samples.slice(a, b + 1);
-    const tx = hold(part.map((s) => (s.box ? (s.box[0] + s.box[2]) / 2 : null)), midU);
-    const half = hold(part.map((s) => (s.box ? (s.box[2] - s.box[0]) / 2 : null)), 0);
-    const ty = hold(part.map((s) => (s.box ? s.box[1] + HEAD_FRACTION * (s.box[3] - s.box[1]) + g.halfV / 3 : null)), midV);
-    const slackU = half.map((h) => Math.max(g.halfU - h * 1.15, 0.12 * g.halfU));
-    const slackV = ty.map(() => 0.5 * g.halfV);
+    const aims = part.map((s) => (s.box ? aimPoint(s.box, g, settings) : null));
+    const tx = hold(aims.map((a) => (a ? a.u : null)), midU);
+    const ty = hold(aims.map((a) => (a ? a.v : null)), midV);
+    // How far the smoothed camera may drift from its aim and still hold the person: less when the aim itself was moved.
+    const slackU = hold(part.map((s, i) => (s.box ? Math.max(g.halfU - ((s.box[2] - s.box[0]) / 2) * 1.15 - Math.abs(aims[i]!.u - (s.box[0] + s.box[2]) / 2), 0.12 * g.halfU) : null)), g.halfU);
+    const slackV = hold(part.map((s, i) => (s.box ? slackOfV(s.box, g, aims[i]!.v, settings) : null)), 0.5 * g.halfV);
     camU.push(...shotPath(tx, slackU, sigma, g.u));
     camV.push(...shotPath(ty, slackV, sigma, g.v));
     a = b + 1;
@@ -847,6 +925,12 @@ export function reframeSettings(s: Partial<ReframeSettings> = {}): ReframeSettin
   if (s.by === "speaker") out.by = "speaker";
   if (s.enter === "smooth") out.enter = "smooth";
   if (s.unsure === true) out.unsure = true;
+  if (s.center === true) out.center = true;
+  else if (s.offset) {
+    const lim = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? r4(clamp(v, -OFFSET_MAX, OFFSET_MAX)) : 0);
+    const o = { x: lim(s.offset.x), y: lim(s.offset.y) };
+    if (o.x || o.y) out.offset = o;
+  }
   return out;
 }
 

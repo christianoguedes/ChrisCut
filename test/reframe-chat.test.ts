@@ -326,6 +326,29 @@ describe("the assistant's auto reframe tools", () => {
     expect((await onDisk()).clips.find((x) => x.id === "c")!.reframe?.target?.box[0]).toBeCloseTo(LEFT[0], 3);
   });
 
+  it("where the person sits in the frame: center, or an offset, kept when the person changes", async () => {
+    const right = { t: 1.5, box: RIGHT.slice(0, 4) };
+    await tools.json<Answer>("auto_reframe", { clip: "c", target: right, framing: "tight" });
+    const plain = (await onDisk()).clips.find((x) => x.id === "c")!;
+    expect(plain.reframe?.center).toBeUndefined();
+    expect(plain.reframe?.offset).toBeUndefined();
+    // The frame a tenth lower: the picture sits higher by a tenth of the frame.
+    await tools.json<Answer>("auto_reframe", { clip: "c", target: right, framing: "tight", offset: { y: 0.1 } });
+    const lower = (await onDisk()).clips.find((x) => x.id === "c")!;
+    expect(lower.reframe?.offset).toEqual({ x: 0, y: 0.1 });
+    expect(lower.transform!.y!).toBeLessThan(plain.transform!.y! - 10);
+    // Another person on the analysed clip: at once, the offset stays.
+    calls = 0;
+    await tools.json<Answer>("auto_reframe", { clip: "c", target: { t: 1.5, box: LEFT.slice(0, 4) } });
+    expect(calls).toBe(0);
+    expect((await onDisk()).clips.find((x) => x.id === "c")!.reframe).toMatchObject({ framing: "tight", offset: { x: 0, y: 0.1 } });
+    // Automatic centring replaces the offset.
+    await tools.json<Answer>("auto_reframe", { clip: "c", target: right, framing: "tight", center: true });
+    const centred = (await onDisk()).clips.find((x) => x.id === "c")!;
+    expect(centred.reframe?.center).toBe(true);
+    expect(centred.reframe?.offset).toBeUndefined();
+  });
+
   it("reframe_people with spread: several frames in one picture, each with its people and how much each mouth moves", async () => {
     const r = await tools.call("reframe_people", { clip: "c", spread: 4 });
     expect(r.isError).toBeFalsy();

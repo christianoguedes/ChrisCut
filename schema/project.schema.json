@@ -866,6 +866,26 @@
               "unsure": {
                 "type": "boolean",
                 "const": true
+              },
+              "center": {
+                "type": "boolean"
+              },
+              "offset": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -0.5,
+                    "maximum": 0.5
+                  },
+                  "y": {
+                    "default": 0,
+                    "type": "number",
+                    "minimum": -0.5,
+                    "maximum": 0.5
+                  }
+                }
               }
             },
             "description": "Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing"
