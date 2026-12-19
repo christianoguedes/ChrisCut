@@ -1342,8 +1342,20 @@ export function screenLines(c: ChatContext | undefined): string[] {
 /** Skill blocks of one message, together, at most this many characters (the rest is named for read_skill). */
 const FLOW_SKILLS_BUDGET = 60_000;
 
+/** An Edit with AI build sent as a chat message (src/server/journey.ts). */
+export interface JourneyMessage {
+  /** The plan's id. */
+  plan: string;
+  /** The script's title (the person's bubble shows it). */
+  title: string;
+  /** The `<journey-plan>` block (src/core/journey.ts `journeyPlanBlock`). */
+  block: string;
+  /** What decides the specialist skills handed over with the message (as the Auto edit card's options would). */
+  flow: Partial<AutoEditOptions>;
+}
+
 /** The skills a message's flow needs (name and file inside the skill), in order. */
-export function flowSkillNames(flow: { autoEdit?: AutoEditOptions; guide?: boolean; guideRemotion?: boolean; screen?: ChatScreen; project: Project }): { name: string; file?: string }[] {
+export function flowSkillNames(flow: { autoEdit?: Partial<AutoEditOptions>; journey?: boolean; guide?: boolean; guideRemotion?: boolean; screen?: ChatScreen; project: Project }): { name: string; file?: string }[] {
   const out: { name: string; file?: string }[] = [];
   const add = (name: string, file?: string) => {
     if (!out.some((x) => x.name === name && x.file === file)) out.push({ name, ...(file ? { file } : {}) });
@@ -1356,6 +1368,8 @@ export function flowSkillNames(flow: { autoEdit?: AutoEditOptions; guide?: boole
     if (a.reframe) add("chriscut-framing");
     if (a.music || a.narrator || a.beatCuts) add("chriscut-audio");
     if (a.captions || a.cutPauses) add("chriscut-subtitles");
+    // An Edit with AI build: how to build from the approved plan, before the styles.
+    if (flow.journey) add("chriscut-auto-edit", "references/plan.md");
     add("chriscut", "references/styles.md");
   }
   if (flow.guide) add(flow.guideRemotion ? "chriscut-remotion" : "chriscut-hyperframes");
@@ -1369,12 +1383,12 @@ export function flowSkillNames(flow: { autoEdit?: AutoEditOptions; guide?: boole
  * the specialist skill over with the message, so the assistant does not spend a call reading
  * it. The format is the one `read_skill` answers with. `sent`: what this conversation got.
  */
-async function flowSkills(h: ChatHost, sent: Set<string>, flow: { autoEdit?: AutoEditOptions; guide?: GuidePicks; screen?: ChatScreen; project: Project }): Promise<string> {
+async function flowSkills(h: ChatHost, sent: Set<string>, flow: { autoEdit?: Partial<AutoEditOptions>; journey?: boolean; guide?: GuidePicks; screen?: ChatScreen; project: Project }): Promise<string> {
   const sk = h.skills?.();
   if (!sk) return "";
   // The guide has no engine choice today: an "engine" section naming Remotion would bring its skill, when it is installed.
   const remotionGuide = !!flow.guide && (flow.guide.engine ?? []).includes("remotion") && sk.remotion().installed;
-  const names = flowSkillNames({ autoEdit: flow.autoEdit, guide: !!flow.guide && !guideIsEmpty(flow.guide), guideRemotion: remotionGuide, screen: flow.screen, project: flow.project });
+  const names = flowSkillNames({ autoEdit: flow.autoEdit, journey: flow.journey, guide: !!flow.guide && !guideIsEmpty(flow.guide), guideRemotion: remotionGuide, screen: flow.screen, project: flow.project });
   const blocks: { key: string; name: string; text: string }[] = [];
   for (const { name, file } of names) {
     const key = `${name}/${file ?? "SKILL.md"}`;
@@ -2349,7 +2363,15 @@ export class ChatSession {
    * edit request; the person sees their text with the options as tags, the model also gets the
    * `<auto-edit>` block (`hasText`: false when the text is only the card's default).
    */
-  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean; shown?: string[] }, check?: { clips: string[] }, frameMarks: FrameMarksInput[] = []): Promise<void> {
+  async send(
+    userText: string,
+    context?: ChatContext,
+    files: string[] = [],
+    auto?: { options: AutoEditOptions; hasText: boolean; shown?: string[] },
+    check?: { clips: string[] },
+    frameMarks: FrameMarksInput[] = [],
+    journey?: JourneyMessage,
+  ): Promise<void> {
     if (!this.loaded) await this.load();
     if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
@@ -2362,7 +2384,17 @@ export class ChatSession {
     const refinement = !auto && this.items.some((it) => it.kind === "user" && !!it.autoEdit);
     let changes: string[] = [];
     const marked = frameMarks.length ? { frameMarks: frameMarks.map((f) => ({ file: f.file, ...(typeof f.time === "number" ? { time: f.time } : {}), count: f.marks.length })) } : {};
-    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}), ...(check ? { speakerCheck: { clips: check.clips } } : {}), ...(guideIsEmpty(guide) ? {} : { guide }), ...marked });
+    this.push({
+      kind: "user",
+      text: userText,
+      at: Date.now(),
+      ...(files.length ? { files } : {}),
+      ...(auto ? { autoEdit: auto.options } : {}),
+      ...(check ? { speakerCheck: { clips: check.clips } } : {}),
+      ...(guideIsEmpty(guide) ? {} : { guide }),
+      ...marked,
+      ...(journey ? { journey: { plan: journey.plan, title: journey.title } } : {}),
+    });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       await this.host.animationsBefore?.().catch(() => {});
@@ -2386,9 +2418,11 @@ export class ChatSession {
       // Auto edit: the checkpoint is made before the assistant's first step; the block sits next to <editor>.
       const autoBlock =
         (auto && this.host.autoEdit ? await this.host.autoEdit(auto.options, { hasText: auto.hasText, text: auto.hasText ? userText : "", shown: auto.shown }) : "") +
-        (check && this.host.speakerCheck ? await this.host.speakerCheck({ clips: check.clips }) : "");
+        (check && this.host.speakerCheck ? await this.host.speakerCheck({ clips: check.clips }) : "") +
+        // An Edit with AI build: its <journey-plan> block takes the place of <auto-edit>.
+        (journey ? `${journey.block}\n\n` : "");
       // The specialist skills of this message's flow, once per conversation.
-      const skills = await flowSkills(this.host, this.flowSent, { autoEdit: auto?.options, guide, screen: context?.screen, project: this.host.project() });
+      const skills = await flowSkills(this.host, this.flowSent, { autoEdit: auto?.options ?? journey?.flow, journey: !!journey, guide, screen: context?.screen, project: this.host.project() });
       if (this.agent !== "claude") {
         const st = await this.ensureAcp();
         const seen = `${memory.global}\n${memory.project}`;

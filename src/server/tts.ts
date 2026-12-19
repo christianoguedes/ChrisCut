@@ -29,7 +29,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Express, Request, Response } from "express";
-import { t } from "../i18n/index.js";
+import { getLocale, t } from "../i18n/index.js";
 import { ELEVENLABS_API, ElevenLabsError, errorFrom, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
 import type { UserSettings } from "./settings.js";
 
@@ -417,6 +417,21 @@ const sendError = (res: Response, e: unknown) => {
 };
 
 export function registerTtsRoutes(app: Express, tts: Tts): void {
+  // The voices for the narration step (docs/AI-JOURNEY.md 5.3): `fresh=1` asks ElevenLabs again.
+  app.get("/api/tts/voices", async (req: Request, res: Response) => {
+    try {
+      res.json(await tts.voices(getLocale(), req.query.fresh === "1" || req.query.fresh === "true"));
+    } catch (e) {
+      sendError(res, e);
+    }
+  });
+  // How long a text is said and what it costs: spends nothing.
+  app.post("/api/tts/estimate", (req: Request, res: Response) => {
+    const text = typeof req.body?.text === "string" ? req.body.text.slice(0, 20_000) : "";
+    const model: TtsModel = req.body?.model === "fast" ? "fast" : "expressive";
+    const speed = typeof req.body?.speed === "number" && req.body.speed >= 0.7 && req.body.speed <= 1.2 ? req.body.speed : 1;
+    res.json({ seconds: Math.round(speechSeconds(text, speed) * 10) / 10, credits: ttsCredits(text, model) });
+  });
   app.get("/api/tts/sample/:voiceId", async (req: Request, res: Response) => {
     try {
       const file = await tts.sample(String(req.params.voiceId));

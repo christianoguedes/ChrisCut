@@ -180,6 +180,10 @@ The camera of a video clip follows a person: what a horizontal recording needs i
 
 In the report, name which clips were auto reframed, who is followed in each, and any clip you framed by hand instead.
 
+## Building from a plan (Edit with AI)
+
+A message with a `<journey-plan>` block in the place of `<auto-edit>` is a plan the person approved step by step: follow `references/plan.md` of this skill (it comes with that message).
+
 ## Refinements and undo
 
 - A follow-up ("shorter", "more dynamic", "change the music", "another caption style", a refinement button) continues the same auto edit: do **not** call `begin_auto_edit`; change only what was asked, report the steps and the new report with `auto_edit_progress`, and say what changed.

@@ -55,6 +55,7 @@ import {
   type AutoEditStep,
 } from "../core/auto-edit.js";
 import { addChip, addRun, chipsFor, findChip, lastRunOf, recentRequests } from "../core/learning.js";
+import { MAX_STRETCHES, type Stretch } from "../core/journey.js";
 import type { LearningStore } from "./learning.js";
 import type { Sources } from "../core/edit.js";
 import { CACHE_DIR } from "../core/proxy.js";
@@ -93,6 +94,8 @@ export interface AutoEditHost {
   built?(run: AutoEditRun): Promise<void> | void;
   /** The build was undone. */
   undone?(run: AutoEditRun): Promise<void> | void;
+  /** The assistant's turn ended before the run reported (stopped by the person, or an error). */
+  stopped?(run: AutoEditRun): Promise<void> | void;
 }
 
 /** An error with the HTTP status the routes answer with. */
@@ -155,6 +158,62 @@ export class AutoEdit {
   private checkpointFile(id: string): string {
     return path.join(this.folder(), `checkpoint-${id}.json`);
   }
+  private stretchFile(): string {
+    return path.join(this.folder(), "stretches.json");
+  }
+
+  /** The project as it was when a run started (its checkpoint), or null when it is gone. */
+  async checkpointOf(runId: string): Promise<unknown | null> {
+    try {
+      return JSON.parse(await readFile(this.checkpointFile(runId), "utf8"));
+    } catch {
+      return null;
+    }
+  }
+
+  /** What the Edit with AI builds of this project file made (docs/AI-JOURNEY.md 5.5), oldest first. */
+  async stretches(): Promise<Stretch[]> {
+    return (await this.readStretches()).list;
+  }
+
+  private async readStretches(): Promise<{ next: number; list: Stretch[] }> {
+    try {
+      const raw = JSON.parse(await readFile(this.stretchFile(), "utf8")) as { next?: number; list?: Stretch[] };
+      const list = Array.isArray(raw.list) ? raw.list.filter((x) => x && typeof x.run === "string" && Array.isArray(x.clips)) : [];
+      return { next: Math.max(typeof raw.next === "number" ? raw.next : 1, ...list.map((x) => x.n + 1)), list };
+    } catch {
+      return { next: 1, list: [] };
+    }
+  }
+
+  private async writeStretches(st: { next: number; list: Stretch[] }): Promise<void> {
+    await mkdir(this.folder(), { recursive: true });
+    const tmp = `${this.stretchFile()}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(st), "utf8");
+    await rename(tmp, this.stretchFile());
+  }
+
+  /** Writes (or rewrites, for the same run) the stretch of a build; at most MAX_STRETCHES. */
+  async putStretch(s: Omit<Stretch, "n">): Promise<Stretch> {
+    const st = await this.readStretches();
+    const had = st.list.find((x) => x.run === s.run);
+    const out: Stretch = { ...s, n: had?.n ?? st.next };
+    st.list = st.list.filter((x) => x.run !== s.run);
+    st.list.push(out);
+    if (!had) st.next++;
+    if (st.list.length > MAX_STRETCHES) st.list.splice(0, st.list.length - MAX_STRETCHES);
+    await this.writeStretches(st);
+    return out;
+  }
+
+  /** "Undo" of a build: its stretch is no longer drawn. */
+  async stretchUndone(runId: string): Promise<void> {
+    const st = await this.readStretches();
+    const s = st.list.find((x) => x.run === runId);
+    if (!s || s.undone) return;
+    s.undone = true;
+    await this.writeStretches(st);
+  }
 
   /** Reads the project's last run (once per project file). A run left "running" by a closed app is over. */
   private async ready(): Promise<void> {
@@ -208,7 +267,7 @@ export class AutoEdit {
    * Starts a run: the project file as it is now becomes the checkpoint (the earlier
    * one goes away). While a run is running it is returned as it is: one checkpoint per run.
    */
-  async begin(o: { title?: string; options?: AutoEditOptions } = {}): Promise<AutoEditRun> {
+  async begin(o: { title?: string; options?: AutoEditOptions; journey?: string } = {}): Promise<AutoEditRun> {
     await this.ready();
     if (this.current?.state === "running") {
       if (o.title && !this.current.title) {
@@ -230,7 +289,7 @@ export class AutoEdit {
     for (const f of await readdir(this.folder()).catch(() => [] as string[])) if (/^checkpoint-.*\.json$/.test(f)) await rm(path.join(this.folder(), f), { force: true });
     await writeFile(this.checkpointFile(id), content, "utf8");
     this.turn = new AbortController();
-    this.current = { id, at: Date.now(), state: "running", steps: [], ...(o.title ? { title: o.title } : {}), ...(o.options ? { options: o.options } : {}) };
+    this.current = { id, at: Date.now(), state: "running", steps: [], ...(o.title ? { title: o.title } : {}), ...(o.options ? { options: o.options } : {}), ...(o.journey ? { journey: o.journey } : {}) };
     await this.save();
     return this.current;
   }
@@ -356,6 +415,7 @@ export class AutoEdit {
     if (this.loadedFor !== this.host.file() || this.current?.state !== "running") return;
     this.current = { ...this.current, state: "stopped" };
     await this.save();
+    await Promise.resolve(this.host.stopped?.(this.current)).catch(() => {});
   }
 
   /** "Undo auto edit": the checkpoint becomes the project again (it stays, until the next run). */

@@ -98,6 +98,8 @@ import { CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
 import type { ScriptSources } from "../core/script.js";
 import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
 import { memoryFiles, readMemory, readMemoryWithIds, writeMemory } from "./memory.js";
+import { parseMemory } from "../core/memory.js";
+import { visualLogForModel } from "../core/visual-log.js";
 import { Memories, registerMemoryItemRoutes } from "./memory-tools.js";
 import { MemoryReflection } from "./memory-reflect.js";
 import { EditDigests, registerDigestRoutes } from "./edit-digest.js";
@@ -136,12 +138,14 @@ import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { Envelopes, registerEnvelopeRoutes, type EnvelopeHost } from "./envelope.js";
 import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
+import { Journey, JourneyError, registerJourneyRoutes } from "./journey.js";
 import { visualLogDescriber, type VisionQuery } from "./visual-log-ai.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
 import { AnimationVersions, registerAnimationVersionRoutes } from "./animation-versions.js";
-import { beatsExtension } from "./beats.js";
+import { analyzeBeats, beatsExtension, beatsOf } from "./beats.js";
+import { BEAT_MIN_CONFIDENCE } from "../core/beats.js";
 import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
 import { JobQueue, type Job } from "./jobs.js";
@@ -167,7 +171,7 @@ import type { CatalogQuery, ChatContext, JobSummary, MediaSummary, MemoryView, P
 import { cleanAdvanced, type RenderAdvanced } from "../core/render-format.js";
 import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
-import { t } from "../i18n/index.js";
+import { getLocale, t } from "../i18n/index.js";
 
 /** The background lane works once the person has been quiet this long (ms). */
 const BACKGROUND_IDLE_MS = 4000;
@@ -282,6 +286,8 @@ export interface ServerOptions {
    * or CHRISCUT_EDIT_DIGEST=off (the tests), so no test sees a `digest` it did not ask for.
    */
   editDigest?: { query?: VisionQuery; graceMs?: number };
+  /** Edit with AI: scripts the plan request (tests); without it the plan is the deterministic one when CHRISCUT_JOURNEY_AI=off. */
+  journeyPlan?: { query?: VisionQuery };
 }
 
 export interface RunningServer {
@@ -369,6 +375,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   /** The record of each edit (edit-digest.ts); made once the chat and the memories exist. */
   let digests: EditDigests | undefined;
+  let journey: Journey | undefined;
   jobs.on("job", (job: Job) => {
     broadcast({ type: "job", job });
     if (job.type === "render" && (job.status === "done" || job.status === "error" || job.status === "canceled")) digests?.renderEnded(job.id, job.status);
@@ -1778,8 +1785,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     learning,
     // The narrator option needs an ElevenLabs key (the card marks it when there is none).
     capabilities: () => ({ narration: settings.elevenLabsKeys.length > 0 }),
-    built: () => digests?.buildEnded(),
-    undone: () => digests?.buildUndone(),
+    built: async (run) => {
+      // The journey's run first: the record of the edit reads it for its observations.
+      await journey?.built(run).catch(() => {});
+      await digests?.buildEnded();
+    },
+    undone: async (run) => {
+      await journey?.undone(run).catch(() => {});
+      await digests?.buildUndone();
+    },
+    stopped: (run) => journey?.stopped(run),
   });
   chatExtensions.push(autoEdit.extension());
 
@@ -1821,6 +1836,36 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       storeTranscript: (transcript) => transcripts.store(transcript),
     }),
     beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),
+  );
+  // The beats of a file or of a catalog track the person is looking at (the music step, docs/AI-JOURNEY.md 5.3).
+  const beatsAnswer = (r: { bpm: number; confidence: number; beats: number[] }) => (r.confidence < BEAT_MIN_CONFIDENCE ? { none: true } : { bpm: r.bpm, confidence: r.confidence, beats: r.beats.slice(0, 400) });
+  app.get(
+    "/api/beats/:assetId",
+    wrap(async (req, res) => {
+      const info = media.get(String(req.params.assetId));
+      if (!info || (info.kind === "image") || !info.hasAudio) throw new HttpError(404, t("server.notFound"));
+      res.json(beatsAnswer(await beatsOf(lp.dir, info)));
+    }),
+  );
+  const catalogBeats = new Map<string, ReturnType<typeof beatsAnswer>>();
+  app.get(
+    "/api/catalog/beats",
+    rwrap(async (req, res) => {
+      const id = String(req.query.id ?? "");
+      if (!id) throw new HttpError(400, t("server.notFound"));
+      const kept = catalogBeats.get(id);
+      if (kept) return void res.json(kept);
+      const r = await catalog.open(id);
+      const tmp = path.join(os.tmpdir(), `chriscut-beats-${process.pid}-${Date.now().toString(36)}.audio`);
+      try {
+        await pipeline(Readable.fromWeb(r.body as never), createWriteStream(tmp));
+        const out = beatsAnswer(await analyzeBeats(tmp));
+        catalogBeats.set(id, out);
+        res.json(out);
+      } finally {
+        await rm(tmp, { force: true });
+      }
+    }),
   );
   // What the editor can do on this machine, told in every prompt (capabilities.ts). First: its section leads the others'.
   // A feature with a model of its own gives its state here (e.g. `footageModel: () => !!model.file()`).
@@ -2115,6 +2160,69 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
     () => settings.value,
   );
+  // ---------- Edit with AI (journey.ts): the plan, its changes and the build ----------
+
+  journey = new Journey({
+    ai: !!opts.journeyPlan?.query || (!opts.agentQuery && process.env.CHRISCUT_JOURNEY_AI !== "off"),
+    agent: () => settings.value.agent,
+    agents,
+    claude: { query: opts.journeyPlan?.query, executable: claudeExe, env: envFor },
+    claudeModel: () => settings.value.model || CHAT_MODELS[0].id,
+    agentModel: (agent) => settings.value.agentModels[agent],
+    dir: () => lp.dir,
+    file: () => lp.file,
+    project: () => lp.project,
+    media: () => media,
+    transcript: (assetId) => transcripts.read(assetId).catch(() => null),
+    speech: async (assetId) => {
+      const info = media.get(assetId);
+      return info ? ((await speechOf(lp.dir, assetId, info, { detect: true }).catch(() => null)) as [number, number][] | null) : null;
+    },
+    visualLog: async (assetId) => {
+      const log = await visualLogs.logOf(assetId).catch(() => null);
+      const a = lp.project.assets.find((x) => x.id === assetId);
+      return log ? visualLogForModel(log, { asset: assetId, name: a ? path.basename(a.path) : assetId, maxChars: 400 }) : null;
+    },
+    thumb: (assetId) => `/api/footage/thumb/${encodeURIComponent(assetId)}?t=${media.get(assetId)?.kind === "video" ? 1 : 0}`,
+    known: (p) => factsKnownOf(p),
+    learning,
+    memories,
+    memoryItems: async () => {
+      const f = memoryFiles(path.dirname(settings.file), lp.dir);
+      const items = (file: string, scope: "global" | "project") =>
+        readMemory(file)
+          .then((text) => parseMemory(text, scope).items.map((i) => ({ id: i.id, text: i.text, scope })))
+          .catch(() => []);
+      return [...(await items(f.project, "project")), ...(await items(f.global, "global"))];
+    },
+    ready: async () => {
+      let voices: { id: string; name: string; usable: boolean }[] = [];
+      let eleven: "paid" | "free" | "none" = "none";
+      if (settings.elevenLabsKeys.length) {
+        eleven = "paid";
+        try {
+          const list = await tts.voices(getLocale(), false);
+          voices = list.voices.map((v) => ({ id: v.id, name: v.name, usable: v.usable }));
+          if (list.account?.plan === "free") eleven = "free";
+        } catch {
+          /* the voices stay unknown */
+        }
+      }
+      const rec = await recursos.list(assetOf).catch(() => null);
+      const ownTracks = (rec?.categories ?? []).filter((c) => c.id === "musicas").flatMap((c) => c.items.map((i) => `own:${i.path}`));
+      return { assistant: journey!.canAsk(), reframeModel: !!reframeModel.file(), elevenLabs: eleven, voices, ownMusic: ownTracks.length > 0, catalog: true, ownTracks };
+    },
+    autoEdit,
+    setProject: (doc, reason) => setProject(doc, reason),
+    chat: {
+      busy: async () => (await chat.state()).busy,
+      reset: () => chat.reset(),
+      send: (text, context, j) => chat.send(text, context as ChatContext | undefined, [], undefined, undefined, [], j),
+    },
+    emit: (ev) => broadcast(ev),
+  });
+  registerJourneyRoutes(app, journey, { emit: (ev) => broadcast(ev) });
+
   let serverUrl: string | undefined;
   // The editor's tools for ACP agents (MCP over HTTP, with the chat's token).
   app.all("/mcp/editor", (req, res, next) => {
@@ -2205,6 +2313,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     "/api/chat",
     wrap(async (req, res) => {
       let text = String(req.body?.text ?? "").trim();
+      // An Edit with AI build: checked, the checkpoint saved, the prebuilt project applied, then the turn (journey.ts).
+      if (req.body?.journey !== undefined && req.body.journey !== null) {
+        try {
+          const context = req.body?.context && typeof req.body.context === "object" ? (req.body.context as Record<string, unknown>) : undefined;
+          res.status(202).json({ ok: true, ...(await journey!.buildFromChat(req.body.journey, text, context)) });
+        } catch (e) {
+          if (!(e instanceof JourneyError)) throw e;
+          res.status(e.status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+        }
+        return;
+      }
       // An auto edit request (the card's options): the options alone are a request, the text is optional.
       let auto: { options: ReturnType<typeof parseAutoEditOptions>; hasText: boolean; shown?: string[] } | undefined;
       if (req.body?.autoEdit !== undefined && req.body.autoEdit !== null) {

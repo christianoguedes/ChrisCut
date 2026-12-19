@@ -901,6 +901,64 @@ export function journeyPlanBlock(
   return out.join("\n");
 }
 
+// ------------------------------------------------------------------ stretches
+
+/** At most this many stretches per project file (the oldest go first). */
+export const MAX_STRETCHES = 20;
+
+/**
+ * What one build made (docs/AI-JOURNEY.md 5.5), so that the person can find it on the timeline
+ * and reopen its review. Kept in `stretches.json` next to the Auto edit run; its place on the
+ * timeline is computed when drawn (`stretchSpan`), never stored in the `.chris`.
+ */
+export interface Stretch {
+  /** The Auto edit run's id. */
+  run: string;
+  /** The journey plan's id. */
+  plan: string;
+  /** 1, 2, 3… in the order built, never reused. */
+  n: number;
+  title: string;
+  /** The person's words for this stretch (≤ 2,000), for "Redo this stretch". */
+  request: string;
+  at: number;
+  /** Clips the build created or changed. */
+  clips: string[];
+  undone?: true;
+  /** The build stopped before the assistant reported (the person stopped it, or an error). */
+  stopped?: true;
+  review: {
+    stats: { from?: number; to: number; aspect: string; beats: number; animations: number };
+    script: DirectorScript;
+    fields: { id: string; final: string; how: string }[];
+    steps: { id: StepId; on: boolean }[];
+    mismatch: { field: string; wanted: string; got: string }[];
+    report?: string;
+    /** Memories the person said themselves that two builds in a row went against (10.4): asked once in the Review. */
+    stillValid?: { id: string; scope: "global" | "project"; text: string }[];
+  };
+}
+
+/** The clips of `after` that are new or different from `before` (by id, compared as stable JSON). */
+export function changedClips(before: Project | null, after: Project): string[] {
+  const old = new Map((before?.clips ?? []).map((c) => [c.id, stableJson(c)]));
+  return after.clips.filter((c) => old.get(c.id) !== stableJson(c)).map((c) => c.id);
+}
+
+/** Where a stretch is on the timeline now: from the earliest start to the latest end of its clips that still exist; null when none is left or it was undone. */
+export function stretchSpan(s: Stretch, clips: readonly { id: string; start: number; end: number }[]): { start: number; end: number } | null {
+  if (s.undone) return null;
+  const ids = new Set(s.clips);
+  let a = Infinity;
+  let b = -Infinity;
+  for (const c of clips) {
+    if (!ids.has(c.id)) continue;
+    a = Math.min(a, c.start);
+    b = Math.max(b, c.end);
+  }
+  return a < b ? { start: a, end: b } : null;
+}
+
 // ------------------------------------------------------------------ learning from runs
 
 const DAY = 86_400_000;

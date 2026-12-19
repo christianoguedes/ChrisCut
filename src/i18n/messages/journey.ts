@@ -142,4 +142,17 @@ export default {
   "journey.value.cuts.pace.slow": { en: "Slow", pt: "Lento", es: "Lento", zh: "慢" },
   "journey.value.cuts.pace.medium": { en: "Medium", pt: "Médio", es: "Medio", zh: "中" },
   "journey.value.cuts.pace.fast": { en: "Fast", pt: "Rápido", es: "Rápido", zh: "快" },
+  // ----- the server's answers (src/server/journey.ts)
+  "journeySrv.badBody": { en: "Invalid request: {message}", pt: "Pedido inválido: {message}", es: "Solicitud no válida: {message}", zh: "请求无效：{message}" },
+  "journeySrv.badField": { en: "This value cannot be used: {id}", pt: "Este valor não pode ser usado: {id}", es: "Este valor no se puede usar: {id}", zh: "此值无法使用：{id}" },
+  "journeySrv.badBeat": { en: "Unknown script line: {id}", pt: "Linha do roteiro desconhecida: {id}", es: "Línea del guion desconocida: {id}", zh: "未知的脚本行：{id}" },
+  "journeySrv.badTrack": { en: "That music file is not in your resources folder", pt: "Essa música não está na sua pasta de recursos", es: "Esa música no está en tu carpeta de recursos", zh: "该音乐文件不在你的素材文件夹中" },
+  "journeySrv.canceled": { en: "Canceled", pt: "Cancelado", es: "Cancelado", zh: "已取消" },
+  "journeySrv.stale": { en: "The timeline changed since this plan was made", pt: "A timeline mudou desde que este plano foi feito", es: "La línea de tiempo cambió desde que se hizo este plan", zh: "制定此计划后时间线已更改" },
+  "journeySrv.unknownPlan": { en: "This plan is no longer known; make it again", pt: "Este plano não está mais disponível; faça de novo", es: "Este plan ya no está disponible; vuelve a hacerlo", zh: "此计划已不可用，请重新制定" },
+  "journeySrv.noAssistant": { en: "No AI assistant is signed in", pt: "Nenhum assistente de IA conectado", es: "Ningún asistente de IA conectado", zh: "没有已登录的 AI 助手" },
+  "journeySrv.aiFailed": { en: "The assistant did not answer; try again", pt: "O assistente não respondeu; tente de novo", es: "El asistente no respondió; inténtalo de nuevo", zh: "助手没有回应，请重试" },
+  "journeySrv.buildMessage": { en: "Build the plan I approved", pt: "Monte o plano que aprovei", es: "Monta el plan que aprobé", zh: "按我确认的计划剪辑" },
+  "journeySrv.appliedStep": { en: "Applied in the editor", pt: "Aplicado no editor", es: "Aplicado en el editor", zh: "已在编辑器中应用" },
+  "journeySrv.appliedReport": { en: "Built without the assistant: the files, the cuts by the text and the caption look are in place.", pt: "Montado sem o assistente: os arquivos, os cortes pelo texto e o visual das legendas estão no lugar.", es: "Montado sin el asistente: los archivos, los cortes por el texto y el aspecto de los subtítulos están en su lugar.", zh: "未使用助手完成：文件、按文字的剪切和字幕样式已就位。" },
 } satisfies Msgs;
