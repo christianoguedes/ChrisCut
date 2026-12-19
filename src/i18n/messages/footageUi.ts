@@ -4,6 +4,7 @@ import type { Msgs } from "./types.js";
 export default {
   // ----- the search field of the timeline (web/src/ui/footage-search.ts)
   "footageUi.searchTip": { en: "Search in the footage: what is shown or said", pt: "Buscar nas imagens: o que aparece ou é dito", es: "Buscar en las imágenes: lo que se ve o se dice", zh: "搜索画面：画面中出现的或说过的内容" },
+  "footageUi.clear": { en: "Clear the search", pt: "Limpar a busca", es: "Borrar la búsqueda", zh: "清空搜索" },
   "footageUi.placeholder": { en: "Search what is shown or said", pt: "Buscar o que aparece ou é dito", es: "Buscar lo que se ve o se dice", zh: "搜索画面内容或说过的话" },
   "footageUi.scopeTimeline": { en: "Searching only what is in the timeline\nClick to search every file of the project", pt: "Buscando só no que está na timeline\nClique para buscar em todos os arquivos do projeto", es: "Buscando solo en lo que está en la línea de tiempo\nHaz clic para buscar en todos los archivos del proyecto", zh: "仅搜索时间线中的内容\n点击以搜索项目中的所有文件" },
   "footageUi.scopeLibrary": { en: "Searching every file of the project\nClick to search only what is in the timeline", pt: "Buscando em todos os arquivos do projeto\nClique para buscar só no que está na timeline", es: "Buscando en todos los archivos del proyecto\nHaz clic para buscar solo en lo que está en la línea de tiempo", zh: "正在搜索项目中的所有文件\n点击以仅搜索时间线中的内容" },
@@ -58,6 +59,6 @@ export default {
   "footageUi.bgPause": { en: "Click to pause", pt: "Clique para pausar", es: "Haz clic para pausar", zh: "点击暂停" },
   "footageUi.bgResume": { en: "Click to go on", pt: "Clique para continuar", es: "Haz clic para continuar", zh: "点击继续" },
   // ----- the shortcuts panel
-  "footageUi.shortcut": { en: "Search in the footage", pt: "Buscar nas imagens", es: "Buscar en las imágenes", zh: "搜索画面" },
+  "footageUi.shortcut": { en: "Go to the footage search field", pt: "Ir para o campo de busca nas imagens", es: "Ir al campo de búsqueda en las imágenes", zh: "转到画面搜索框" },
   "footageUi.shortcutWalk": { en: "Walk the results / go to one", pt: "Percorrer os resultados / ir a um", es: "Recorrer los resultados / ir a uno", zh: "浏览结果 / 跳到某一项" },
 } satisfies Msgs;

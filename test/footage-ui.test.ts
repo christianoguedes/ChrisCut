@@ -233,10 +233,9 @@ const shot = async (r: Running, name: string) => {
   if (process.env.FOOTAGE_UI_SHOTS) await r.page.screenshot({ path: path.join(process.env.FOOTAGE_UI_SHOTS, `${name}.png`) });
 };
 
-/** Types a query in the timeline's field (opening it) and waits for its answer to be on show. */
+/** Types a query in the timeline's field (always open) and waits for its answer to be on show. */
 async function ask(r: Running, q: string): Promise<Locator> {
   const { page } = r;
-  if (!(await page.locator(".tl-toolbar .fq-box").isVisible())) await page.click('[data-act="footage-search"]');
   await page.locator(".tl-toolbar .fq-input").fill(q);
   const drop = page.locator(`.fq-drop[data-q="${q}"]`);
   await drop.waitFor({ state: "visible" });
@@ -244,12 +243,15 @@ async function ask(r: Running, q: string): Promise<Locator> {
 }
 const scopeOf = (r: Running) => r.page.locator('[data-act="footage-scope"]').getAttribute("data-scope");
 async function setScope(r: Running, scope: "timeline" | "library"): Promise<void> {
-  if (!(await r.page.locator(".tl-toolbar .fq-box").isVisible())) await r.page.click('[data-act="footage-search"]');
   if ((await scopeOf(r)) !== scope) await r.page.click('[data-act="footage-scope"]');
   expect(await scopeOf(r)).toBe(scope);
 }
+/** Puts the search away (Esc in the field): the list goes, the keys go back to the timeline. */
 const closeSearch = async (r: Running) => {
-  if (await r.page.locator(".tl-toolbar .fq-box").isVisible()) await r.page.click('[data-act="footage-close"]');
+  const input = r.page.locator(".tl-toolbar .fq-input");
+  if (!(await r.page.locator(".fq-drop").isVisible()) && !(await input.evaluate((el) => el === document.activeElement))) return;
+  await input.press("Escape");
+  await expect.poll(() => r.page.locator(".fq-drop").isVisible()).toBe(false);
 };
 /** The media window's state: the player's time and the range, as the dialog says them. */
 const mediaWindow = (r: Running) => r.page.locator("dialog.mw-dlg[open]");
@@ -356,36 +358,63 @@ describe("with the model", () => {
     await expect.poll(() => mark().isVisible()).toBe(false);
   });
 
-  it("the search field opens with its button and with Ctrl+F, and Esc closes it", async () => {
+  it("the search field is always open: Ctrl+F puts the keys in it, Esc gives them back, × empties it", async () => {
     const { page } = r;
-    const button = page.locator('.tl-toolbar [data-act="footage-search"]');
     const box = page.locator(".tl-toolbar .fq-box");
-    expect(await button.isVisible()).toBe(true);
-    expect(await box.isVisible()).toBe(false);
-    expect(await button.getAttribute("data-tip")).toBe(t("footageUi.searchTip"));
-    expect(await button.getAttribute("data-key")).toBe("Ctrl+F");
+    const input = box.locator(".fq-input");
+    const clear = box.locator('[data-act="footage-clear"]');
+    const focused = () => page.evaluate(() => document.activeElement?.classList.contains("fq-input") ?? false);
+    // At rest: the field is there, no button stands for it (an earlier test left a query in it: emptied first).
+    await input.fill("");
+    await input.press("Escape");
+    await expect.poll(focused).toBe(false);
+    expect(await box.isVisible()).toBe(true);
+    expect(await page.locator('[data-act="footage-search"]').count()).toBe(0);
+    expect(await input.getAttribute("placeholder")).toBe(t("footageUi.placeholder"));
+    expect(await box.locator(".fq-lens").getAttribute("data-tip")).toBe(t("footageUi.searchTip"));
+    expect(await box.locator(".fq-lens").getAttribute("data-key")).toBe("Ctrl+F");
+    expect(await clear.isVisible()).toBe(false);
     // The green button stays the one with a name.
     expect(await page.locator('.tl-toolbar [data-act="auto-edit"]').isVisible()).toBe(true);
-
-    await button.click();
-    await box.waitFor({ state: "visible" });
-    expect(await button.isVisible()).toBe(false);
-    expect(await page.evaluate(() => document.activeElement?.classList.contains("fq-input"))).toBe(true);
-    expect(await box.locator(".fq-input").getAttribute("placeholder")).toBe(t("footageUi.placeholder"));
-    await page.keyboard.press("Escape");
-    await box.waitFor({ state: "hidden" });
-    expect(await button.isVisible()).toBe(true);
-    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+    // In a 1024 px wide window the whole toolbar is one line, the field in it, nothing cut off.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 1024, height: size.height });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const bar = document.querySelector(".tl-toolbar")!.getBoundingClientRect();
+          const items = [...document.querySelectorAll(".tl-toolbar > *")].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0);
+          const field = document.querySelector(".tl-toolbar .fq-box")!.getBoundingClientRect();
+          return {
+            oneLine: Math.max(...items.map((b) => b.top + b.height / 2)) - Math.min(...items.map((b) => b.top + b.height / 2)) < 6,
+            inside: items.every((b) => b.left >= bar.left - 1 && b.right <= bar.right + 1),
+            field: field.width >= 120 && field.right <= bar.right,
+          };
+        }),
+      )
+      .toEqual({ oneLine: true, inside: true, field: true });
+    await page.setViewportSize(size);
 
     await page.keyboard.press("Control+f");
-    await box.waitFor({ state: "visible" });
-    expect(await page.evaluate(() => document.activeElement?.classList.contains("fq-input"))).toBe(true);
+    await expect.poll(focused).toBe(true);
     // Typing there is not a shortcut of the editor.
     await page.keyboard.type("v c s");
-    expect(await box.locator(".fq-input").inputValue()).toBe("v c s");
+    expect(await input.inputValue()).toBe("v c s");
     expect(await page.evaluate(() => document.querySelector(".tl-toolbar .tool-razor")?.classList.contains("on"))).toBe(false);
+    expect(await clear.isVisible()).toBe(true);
+    // Esc: the keys go back to the timeline; the field and its text stay.
     await page.keyboard.press("Escape");
-    await box.waitFor({ state: "hidden" });
+    await expect.poll(focused).toBe(false);
+    expect(await box.isVisible()).toBe(true);
+    expect(await input.inputValue()).toBe("v c s");
+    // ×: the text goes, the keys stay in the field.
+    await clear.click();
+    expect(await input.inputValue()).toBe("");
+    expect(await clear.isVisible()).toBe(false);
+    expect(await focused()).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect.poll(focused).toBe(false);
+    expect(await box.isVisible()).toBe(true);
     // The shortcuts panel lists it.
     await page.keyboard.press("?");
     await page.locator("dialog.shortcuts .sc-search").fill(t("footageUi.shortcut"));
@@ -430,11 +459,10 @@ describe("with the model", () => {
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await editor(r)).time).toBeCloseTo(places[0].time, 1);
     expect((await editor(r)).selection).toEqual({ kind: "clip", id: "c1" });
-    // The person is there: the search goes away (field and list), and the keys are the timeline's again.
-    const box = page.locator(".tl-toolbar .fq-box");
-    await expect.poll(() => box.isVisible()).toBe(false);
-    expect(await drop.isVisible()).toBe(false);
-    expect(await page.locator('[data-act="footage-search"]').isVisible()).toBe(true);
+    // The person is there: the list goes away and the keys are the timeline's again; the field keeps the text.
+    await expect.poll(() => drop.isVisible()).toBe(false);
+    expect(await page.locator(".tl-toolbar .fq-box").isVisible()).toBe(true);
+    expect(await page.locator(".tl-toolbar .fq-input").inputValue()).toBe("green");
     expect(await page.evaluate(() => document.activeElement?.classList.contains("fq-input"))).toBe(false);
     // Opened again it shows the same list, the query selected, the hit gone to marked.
     await page.keyboard.press("Control+f");
@@ -452,7 +480,7 @@ describe("with the model", () => {
     await chip.click();
     await expect.poll(async () => (await editor(r)).time).toBeCloseTo(places[1].time, 1);
     expect((await editor(r)).selection).toEqual({ kind: "clip", id: "c2" });
-    await expect.poll(() => box.isVisible()).toBe(false);
+    await expect.poll(() => drop.isVisible()).toBe(false);
 
     // The arrows walk the list; Enter goes to the hit on show; a click too.
     if (res.hits.length > 1 && res.hits[1].timeline?.length) {
@@ -463,7 +491,7 @@ describe("with the model", () => {
       expect(await rows.first().evaluate((el) => el.classList.contains("on"))).toBe(false);
       await page.keyboard.press("Enter");
       await expect.poll(async () => (await editor(r)).time).toBeCloseTo(res.hits[1].timeline![0].time, 1);
-      await expect.poll(() => box.isVisible()).toBe(false);
+      await expect.poll(() => drop.isVisible()).toBe(false);
       await page.keyboard.press("Control+f");
       await drop.waitFor({ state: "visible" });
       await page.keyboard.press("ArrowUp");
@@ -475,7 +503,7 @@ describe("with the model", () => {
     await row.click();
     await expect.poll(async () => (await editor(r)).time).toBeCloseTo(places[0].time, 1);
     expect((await editor(r)).selection).toEqual({ kind: "clip", id: "c1" });
-    await expect.poll(() => box.isVisible()).toBe(false);
+    await expect.poll(() => drop.isVisible()).toBe(false);
     await closeSearch(r);
     expect(await page.locator(".fq-drop").count()).toBe(0);
   });

@@ -1,17 +1,19 @@
 /**
- * Footage search in the timeline: a magnifier among the timeline's tools opens
- * a compact field (Ctrl/Cmd+F); typing searches what the footage shows and
- * what is said in it (POST /api/footage/search), and the hits drop down under
- * the field:
+ * Footage search in the timeline: a field always open among the timeline's
+ * tools (Ctrl/Cmd+F puts the keys in it, text selected); typing searches what
+ * the footage shows and what is said in it (POST /api/footage/search), and the
+ * hits drop down under the field:
  *
  *  - each hit: a picture of the moment, its time on the timeline (the file's
  *    time when that part is not in the edit), the file's name, an icon for how
  *    it was found (picture, speech, visual log) and the matched text; a weak
  *    hit is dimmed and says so in its tooltip;
  *  - Enter or a click moves the playhead there, selects the clip and puts the
- *    search away (the first place when the clip is used more than once: the
- *    other places are small chips on the hit); ↑/↓ walk the list, Esc closes;
- *    opened again, the field shows the same list, the hit gone to marked;
+ *    list away, the text staying in the field (the first place when the clip
+ *    is used more than once: the other places are small chips on the hit);
+ *    ↑/↓ walk the list, Esc puts it away and gives the keys back to the
+ *    timeline, × empties the field; back in the field, the same list shows
+ *    again, the hit gone to marked;
  *  - a hit that is not in the edit opens the media window at that moment
  *    (media-window.ts);
  *  - one quiet line under the list says how much was looked at;
@@ -219,11 +221,12 @@ interface Row {
 }
 
 export class FootageSearch {
-  /** The button and the field, for the timeline's toolbar. */
+  /** The field, for the timeline's toolbar (always there). */
   readonly el: HTMLElement;
-  private readonly button: HTMLButtonElement;
   private readonly box: HTMLElement;
   private readonly input: HTMLInputElement;
+  /** Empties the field (shown only while there is text). */
+  private readonly clearBtn: HTMLButtonElement;
   private readonly lens = inlineIcon("search", 15);
   private readonly scopeBtn: HTMLButtonElement;
   private readonly drop = h("div", { class: "fq-drop", role: "listbox", hidden: true });
@@ -246,60 +249,59 @@ export class FootageSearch {
   private goWhenReady = false;
 
   constructor(private readonly env: FootageSearchEnv) {
-    this.button = iconButton("search", t("footageUi.searchTip"), () => this.open(), { cls: "tb-i fq-btn", key: "Ctrl+F", data: { act: "footage-search" } });
     this.input = h("input", { type: "text", class: "fq-input", placeholder: t("footageUi.placeholder"), "aria-label": t("footageUi.searchTip"), spellcheck: false, autocomplete: "off" });
     this.scopeBtn = iconButton("layers", "", () => this.toggleScope(), { cls: "sm flat fq-scope", data: { act: "footage-scope" } });
+    this.clearBtn = iconButton("close", t("footageUi.clear"), () => this.clear(), { cls: "sm flat", data: { act: "footage-clear" } });
+    this.clearBtn.hidden = true;
     this.lens.classList.add("fq-lens");
-    this.box = h(
-      "div",
-      { class: "fq-box", role: "search", hidden: true },
-      this.lens,
-      this.input,
-      this.scopeBtn,
-      iconButton("close", t("common.close"), () => this.close(), { cls: "sm flat", key: "Esc", data: { act: "footage-close" } }),
-    );
-    this.el = h("div", { class: "fq" }, this.button, this.box);
+    this.lens.dataset.tip = t("footageUi.searchTip");
+    this.lens.dataset.key = "Ctrl+F";
+    this.box = h("div", { class: "fq-box", role: "search" }, this.lens, this.input, this.clearBtn, this.scopeBtn);
+    this.el = h("div", { class: "fq" }, this.box);
     this.offer = new ModelOffer({ ready: () => this.run(true), message: env.message });
     this.drop.append(this.list, this.progress, this.offer.el, this.foot);
     this.showScope();
 
-    this.input.addEventListener("input", () => this.changed());
-    this.input.addEventListener("focus", () => this.showDrop());
+    this.input.addEventListener("input", () => ((this.clearBtn.hidden = !this.input.value), this.changed()));
+    this.input.addEventListener("focus", () => (this.loadIndex(), this.showDrop()));
     this.input.addEventListener("keydown", (e) => this.onKey(e));
-    // The keys stay in the field after a press on one of the buttons around it (some of them go away when pressed).
-    for (const el of [this.box, this.drop]) el.addEventListener("click", () => void (this.box.hidden || this.input.focus()));
-    // A press elsewhere puts the list away (an empty field goes back to its button).
+    // The keys stay in the field after a press on one of the buttons around it (some of them go away when pressed);
+    // not after going to a hit, which put the list away and gave the keys back to the timeline.
+    this.box.addEventListener("click", () => this.input.focus());
+    this.drop.addEventListener("click", () => void (this.drop.hidden || this.input.focus()));
+    // A press elsewhere puts the list away; the field and its text stay.
     document.addEventListener(
       "pointerdown",
       (e) => {
-        if (this.box.hidden) return;
+        if (this.drop.hidden) return;
         const tgt = e.target as Node;
         if (this.el.contains(tgt) || this.drop.contains(tgt)) return;
-        if (this.input.value.trim()) this.drop.hidden = true;
-        else this.close();
+        this.drop.hidden = true;
       },
       true,
     );
     window.addEventListener("resize", () => this.place());
   }
 
+  /** The list is on screen or the keys are in the field. */
   get isOpen(): boolean {
-    return !this.box.hidden;
+    return !this.drop.hidden || document.activeElement === this.input;
   }
 
-  /** Opens the field (the button, Ctrl/Cmd+F) with its text selected. */
+  /** Puts the keys in the field (Ctrl/Cmd+F) with its text selected; the list on show comes back. */
   open(): void {
     // The toolbar is not on screen (a sequence is open, Text mode without the timeline): nothing to open.
     if (!this.el.offsetParent) return;
-    this.button.hidden = true;
-    this.box.hidden = false;
     this.input.focus();
     this.input.select();
     this.showDrop();
-    if (!this.indexLoaded) {
-      this.indexLoaded = true;
-      void api.footage().then((st) => ((this.indexFiles = st.files), this.drawProgress())).catch(() => {});
-    }
+  }
+
+  /** The index's state, the first time the field is used (the footage events keep it current after that). */
+  private loadIndex(): void {
+    if (this.indexLoaded) return;
+    this.indexLoaded = true;
+    void api.footage().then((st) => ((this.indexFiles = st.files), this.drawProgress())).catch(() => {});
   }
 
   private drawProgress(): void {
@@ -307,17 +309,24 @@ export class FootageSearch {
     this.progress.replaceChildren(...(el ? [el] : []));
   }
 
+  /** Puts the search away: the list goes, the keys go back to the timeline, the field and its text stay. */
   close(): void {
     clearTimeout(this.timer);
     this.seq++;
     this.setBusy(false);
     this.goWhenReady = false;
-    this.box.hidden = true;
-    this.button.hidden = false;
     this.drop.hidden = true;
     this.offer.hide();
     this.drop.remove();
     if (document.activeElement === this.input) this.input.blur();
+  }
+
+  /** The × of the field: empties it, the keys stay there. */
+  clear(): void {
+    this.input.value = "";
+    this.clearBtn.hidden = true;
+    this.changed();
+    this.input.focus();
   }
 
   /** The project or an index changed: the list on show is asked for again (times move with the clips, hits come as the index grows). */
@@ -328,7 +337,7 @@ export class FootageSearch {
       this.indexLoaded = true;
       this.drawProgress();
     }
-    if (ev.type !== "project" || this.box.hidden || this.drop.hidden || !this.answered) return;
+    if (ev.type !== "project" || this.drop.hidden || !this.answered) return;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => this.run(true), 600);
   }
@@ -378,7 +387,7 @@ export class FootageSearch {
   private run(quiet = false): void {
     clearTimeout(this.timer);
     const q = this.input.value.trim();
-    if (!q || this.box.hidden) return;
+    if (!q || !this.el.offsetParent) return;
     const seq = ++this.seq;
     if (!quiet) this.setBusy(true);
     api.footageSearch({ q, scope: this.scope, limit: 12 }).then(
@@ -481,7 +490,7 @@ export class FootageSearch {
   }
 
   private showDrop(): void {
-    if (this.box.hidden || !this.answered || this.answered !== this.input.value.trim()) return;
+    if (!this.el.offsetParent || !this.answered || this.answered !== this.input.value.trim()) return;
     if (!this.drop.isConnected) document.body.appendChild(this.drop);
     this.drop.hidden = false;
     this.place();
@@ -489,7 +498,7 @@ export class FootageSearch {
 
   /** Under the field, as tall as the window allows; over it when the timeline is too short. */
   private place(): void {
-    if (this.drop.hidden || this.box.hidden) return;
+    if (this.drop.hidden) return;
     const r = this.box.getBoundingClientRect();
     const width = Math.min(Math.max(r.width, 440), innerWidth - 16);
     const below = innerHeight - r.bottom - 12;

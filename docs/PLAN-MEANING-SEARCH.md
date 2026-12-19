@@ -712,7 +712,7 @@ Each package ends with its tests green and `npm run typecheck` clean. Commit aft
 
 **Package 7: the interface.** Section 8, test 9.5, the four languages.
 
-**Package A: the search field always open.** Section 13. Independent of everything else here: it can be the first thing built.
+**Package A: the search field always open.** Section 13. **Done.** Built as written, plus two details: the tooltip with the shortcut is on the lens (on the whole box it would cover the field while typing), and the box has a neutral border at rest, the accent only while the keys are in it.
 
 **Package 10: one relevance scale, one list.** Section 14, after package 6 (it changes `mergeHits`, which package 6 feeds). Its tests are in 14.6.
 

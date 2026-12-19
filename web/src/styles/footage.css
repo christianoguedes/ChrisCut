@@ -1,10 +1,11 @@
 /* ---------- Footage search: the timeline's field and its results (web/src/ui/footage-search.ts) ---------- */
-.fq { display: inline-flex; align-items: center; }
+.fq { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; }
 .fq [hidden], .fq-drop [hidden], .fq-drop[hidden], dialog.mw-dlg [hidden], .bgw[hidden], .bgw [hidden] { display: none !important; }
 .fq-box {
-  display: flex; align-items: center; gap: 2px; width: 340px; max-width: 38vw; height: 28px; padding: 0 2px 0 8px;
-  background: var(--bg); border: 1px solid var(--accent-line); border-radius: 7px;
+  display: flex; align-items: center; gap: 2px; width: clamp(170px, 26vw, 340px); min-width: 120px; flex: 0 1 auto; height: 28px; padding: 0 2px 0 8px;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 7px;
 }
+.fq-box:hover { border-color: #3d444e; }
 .fq-box:focus-within { border-color: var(--accent); }
 .fq-lens { flex: none; margin: 0 4px 0 0; color: var(--muted); }
 .fq-lens.working { color: var(--accent); }
