@@ -4,6 +4,8 @@ Status: **not built.** This is the specification to build from. It covers only t
 
 Written for agents that will implement it without the context of the design conversations. Where a number, a name or a rule is given, use it as written. Where this text says "check", read the named code before deciding. Section 13 splits the work into packages; section 14 says how each part is tested and how the whole is judged.
 
+**The screens** (every control, where each value on screen comes from, what each button does) are specified in `docs/AI-JOURNEY.md`, with pictures in `docs/ai-journey/`. The two documents are one design. Section 9.12 here lists what the screens added to this plan.
+
 Read first: `CLAUDE.md`, then `docs/PLAN-AI-EXPERIENCE.md` (what already exists: memory items, `learning.json`, candidates, the reflection pass, the Auto edit card), then this file from top to bottom.
 
 ---
@@ -447,9 +449,9 @@ Server option `editDigest?: { query?: ReflectQuery; graceMs?: number }` (the sam
 
 ### 6.8 What the person sees
 
-- `web/src/ui/render.ts`, the done state (`rd-done`): under it one muted line with the digest's `line`, a spinner mark with the tooltip "Noting what this edit was like" while `state: "working"`, and a small switch "Learn from this edit" (on). Off → `POST /api/digest/off` (11.1 F2). No other text.
-- Memories saved by the digest appear as the existing `memory` chat items in the open conversation.
-- Routes (register in `src/server/edit-digest.ts`): `GET /api/digest` → the open project's digest or `null`; `POST /api/digest/off { off: boolean }`; `GET /api/edits` → `LearnedEdit[]` without the whole digests, each with `missing: boolean` (the file is not there now); `GET /api/edits/:id` → the whole digest (7.3); `DELETE /api/edits/:id` (11.1 F3).
+- `web/src/ui/render.ts`, the done state (`rd-done`): under it the digest's `summary`, a spinner mark with the tooltip "Noting what this edit was like" while `state: "working"`, and a small switch "Learn from this edit" (on). Off → `POST /api/digest/off` (11.1 F2). Control by control: `docs/AI-JOURNEY.md`, 19.1.
+- Memories saved by the digest appear as the existing `memory` chat items in the open conversation, and in the render's done state, each with a three-way choice already set to where it was saved (always · this project · no): 9.12 point 6.
+- Routes (register in `src/server/edit-digest.ts`): `GET /api/digest` → `{ digest: EditDigest | null, saved: { id, text, scope }[], state: "idle" | "working" }` (`saved`: the memories the last render saved); `POST /api/digest/off { off: boolean }`; `GET /api/edits` → `LearnedEdit[]` without the whole digests, each with `missing: boolean` (the file is not there now); `GET /api/edits/:id` → the whole digest (7.3); `DELETE /api/edits/:id` (11.1 F3).
 
 ---
 
@@ -626,7 +628,7 @@ Labels for the chat's tool lines go in `src/i18n/messages/assistTools.ts`. All t
 
 New pure file `src/core/journey.ts`; new server file `src/server/journey.ts`.
 
-The idea that keeps this simple: **a step is a field.** Each optional step has a field `<step>.on` (`yes` / `no`). The trail shows a step when its `.on` is `yes`. So "which steps does this edit get" and "what is each control set to" are answered by the same resolver, with the same sources, the same learning and the same forgetting. The person's "+" sets `.on` to `yes`; taking a step out sets it to `no`. A step in the trail that the person never opened before building is simply `visited: false` in the run (the prototype's "without checking").
+The idea that keeps this simple: **a step is a field.** Each optional step has a field `<step>.on` (`yes` / `no`): the feature is part of this edit. The trail shows a step when its `.on` is `yes` (and, for `text`, `framing` and `music`, when its `.review` field is `yes` too: 9.12 point 1; a feature can be left to ChrisCut without its step). So "which steps does this edit get" and "what is each control set to" are answered by the same resolver, with the same sources, the same learning and the same forgetting. The person's "+" sets `.on` to `yes`; taking a step out sets it to `no`. A step in the trail that the person never opened before building is simply `visited: false` in the run (the prototype's "without checking").
 
 ### 9.1 The step catalog
 
@@ -899,7 +901,7 @@ Body `{ plan, where: { step?: StepId; beat?: string }, text }`. One request to t
 
 ### 9.9 Building from the plan
 
-The build is a chat message, as an auto edit is today: `POST /api/chat` with `journey: { plan, fields: [{ id, final, how }], steps: [{ id, on, visited }] }`. The server:
+The build is a chat message, as an auto edit is today: `POST /api/chat` with `journey: { plan, fields: [{ id, final, how }], steps: [{ id, on, visited }] }` (plus `base`, `prebuilt`, `script` and `decisions`: 9.12 point 4). The server:
 
 1. Validates everything against the registry (ids, allowed values). Texts of the plan that the page sends back (`because`, labels) are never given to the model.
 2. Starts the auto edit run (the checkpoint, `AutoEdit.begin`) and writes the block below next to `<editor>`, in the place of `<auto-edit>`; the `chriscut-auto-edit` skill goes with the message (`flowSkills`).
@@ -931,6 +933,29 @@ A question (`plan.ask`) is shown on the Request screen before the steps, as chip
 ### 9.11 The earned shortcut
 
 `routineReady(runs: JourneyRun[], kind: EditKind): boolean` (pure, computed, never stored): the last 3 runs of that kind with state `built` (runs `undone` or `left` are skipped) each have at least 90 % of their fields `kept`, and no step whose `final` differs from `proposed`. When true, `plan.routine` is true and the Request screen offers "the usual": it goes to Review with the plan as filled. The first later run that breaks the rule turns it off by itself.
+
+### 9.12 What the screens added to this plan
+
+`docs/AI-JOURNEY.md` (section 7 there, with the reasons) extends sections 9.1 to 9.9. Where they and this section disagree, this section wins. Build these with W6 and W7.
+
+1. **A feature, and deciding it yourself.** Three more fields: `text.review`, `framing.review`, `music.review` (yes/no; not cross kind; learned from journeys only; product default `yes` for `talk`, `talk`, `footage`). `<step>.on` = the feature is part of the edit (as 9.2 learns it from the facts). A step is **shown** in the trail when it applies, `on = yes`, and its `review` is `yes` or it has no `review` field (`narration`, `captions`). `on = yes` with `review = no`: ChrisCut does it with the step's resolved fields, and it is one line of the Script step's "The whole video". `JourneyPlan.steps[]` gains `shown: boolean`. The footer's "Without …" writes `review = no` for those three steps and `on = no` for the other two; "+" writes the opposite. `routineReady` counts a changed `review` as a changed step. The plan's system prompt gains two examples: "I want to choose the music" → `music.on` and `music.review` asked `yes`; "you can choose the music" → `music.review` asked `no`.
+2. **More fields.**
+
+   | Field | Step | Values | Cross kind | From the facts | Product default |
+   |---|---|---|---|---|---|
+   | `animations.style` | script | tag (≤ 40 characters, `cleanLine`) | yes | (none) | none |
+   | `sounds.on` | script | yes/no | no | (none, unless `EditFacts` counts sound effects) | none |
+   | `captions.what` | captions | `all` `keywords` | yes | (none, unless the facts know it) | `all` |
+   | `framing.transition` | framing | `cut` `smooth` | yes | (none) | `cut` |
+   | `framing.position` | framing | `center` `left` `right` | yes | (none) | `center` |
+   | `music.track` | music | ref: `own:<path>` or `catalog:<id>`; `valid`: the file exists or the catalog is reachable | yes | `EditReuse.music` | none |
+   | `music.fadeOut` | music | yes/no | yes | (none) | `yes` |
+
+   `PlanField` gains `data?: unknown`, filled by `resolvePlan` for `ref` fields so that a screen can show the thing and not its key: `captions.look` → the look's `Partial<SubtitleStyle>`; `narration.voice` → `{ name }`; `music.track` → `{ from, id, title, seconds, bpm?, credit? }`. The page never sends `data` back.
+3. **The script the screens draw.** `ScriptBeat` gains `type` (`camera` `animation` `broll` `overlay` `moment` `scene`; required), `screen?`, `sound?`, `start?`, `place?`, `words?: { asset, from, to }`, `why?`, `basis?`, `alt?: string[]`; `DirectorScript` gains `idea?`, `layout` (`sequence` `layers` `single`; required) and `background?`. The user prompt gains a `<speech>` block (the transcript of the selected files, one line per sentence with its file and times, at most 14,000 characters) and the instruction to give `words` for every line that keeps speech, copied from it. `validateProposal` checks `words` against the file and moves each range to pauses with `snapRangeToPauses`. Shapes, limits and defaults: `docs/AI-JOURNEY.md` 7.3. `Proposal` gains `piece: boolean` (the request is for one animation or overlay over what exists): honoured only when the project has clips; then `plan.scope = "piece"` (7.5 there). The route body gains `at` (the playhead, where a piece lands).
+4. **The build.** The `journey` object of 9.9 also carries `base` (the content key the page built from), `prebuilt` (the project with what code applies by itself: the material placed, the Text step's cuts, caption line breaks, the caption look), `script` (the working copy) and `decisions` (per shot framing targets, the narration's final lines, the chosen track, what to caption). The server saves the checkpoint, applies `prebuilt` with `setProject(…, "journey-build")`, then starts the turn; `journeyPlanBlock` writes a "done in code" line, a "left to you" line and the decisions (`docs/AI-JOURNEY.md` 5.4 and 7.4). `POST /api/journey/apply` is the same build without an assistant turn.
+5. **More routes** (`docs/AI-JOURNEY.md` 5.2): `GET /api/journey/start` (everything the Request screen shows), `POST /api/journey/:id/resolve` (the same plan resolved again without the model, after something was forgotten), `GET /api/journey/stretches`. The plan job reports its stage (`listen` `look` `recall` `write` `steps`) in a new optional `stage` property of the `text-ai` server event, kind `"journey-plan"`. `journeyCheck(finals, facts)` (pure): the final fields that the built result's facts contradict; shown in the Review.
+6. **Memories at the render's end** are saved by themselves when "Learn by itself" is on (6.4 step 6), and the render's done state shows each with a three-way choice already set (always · this project · no). Nothing is saved while it is off.
 
 ---
 
@@ -1062,7 +1087,7 @@ W1 pure digest ─► W0 format and plumbing ─► W2 store and profile ─┬�
 | **W7 Journey server** | 9.5, 9.7, 9.9, 9.10, 10.2, 10.4; server option `journeyPlan?: { query }`; `CHRISCUT_JOURNEY_AI=off` in `test/setup-env.ts` (the deterministic plan in every other test) | `src/server/journey.ts`, `src/server/chat.ts` (the `journey` field of a message and its block), `src/server/auto-edit.ts` (the hook when a run is done), `src/server/types.ts`, `assets/agent-skills/chriscut-auto-edit/SKILL.md`, `scripts/journey-bench.mts` | `test/journey.test.ts`; `test/auto-edit.test.ts` (must still pass) |
 | **W8 Terms and docs** | Section 12; `CLAUDE.md` (a paragraph "Edit memory and the journey's plan", the three pure files in the list, the env switches); `docs/ARCHITECTURE.md`; Appendix B of `docs/PLAN-AI-EXPERIENCE.md`; the status line of this file | those files, `assets/terms/terms.txt`, `build/license.txt` (through `npm run terms`) | `test/about.test.ts` (must still pass) |
 
-W0 to W5 are useful **without the new journey screens**: the digest, the recent edits, the style profile, the lookup tools and the forgetting already serve today's chat and the Auto edit card. W6 and W7 are what the journey's screens (another plan) will call. Suggested order of delivery to the owner: W1+W0+W2+W3 (the record exists and is visible), then W4+W5 (the assistant uses it; the person controls it), then W6+W7.
+W0 to W5 are useful **without the new journey screens**: the digest, the recent edits, the style profile, the lookup tools and the forgetting already serve today's chat and the Auto edit card. W6 and W7 are what the journey's screens call (`docs/AI-JOURNEY.md`, whose packages J0 to J12 build them). Suggested order of delivery to the owner: W1+W0+W2+W3 (the record exists and is visible), then W4+W5 (the assistant uses it; the person controls it), then W6+W7.
 
 Per package, "done" means: the functions named in its sections exist with those names and signatures; every limit is a named exported constant; every text on screen has four languages; the tests of 14 for it pass; nothing outside its files changed.
 
