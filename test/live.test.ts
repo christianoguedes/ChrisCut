@@ -397,7 +397,13 @@ describe("live animations in the preview", () => {
     // The new picture comes from the live page (the render is held, and stays "pending" below), so
     // the time only measures reloading that page: ~1 s here, 2.7 s on a busy CI machine, over 5 s
     // when the test files running beside it keep the machine busy.
-    await expect.poll(async () => near(await previewPixel(page, 250, 450), [0x40, 0xc0, 0x80], 12), { timeout: 15_000, interval: 20 }).toBe(true);
+    try {
+      await expect.poll(async () => near(await previewPixel(page, 250, 450), [0x40, 0xc0, 0x80], 12), { timeout: 15_000, interval: 20 }).toBe(true);
+    } catch (e) {
+      // Say where it stopped: did the server see the new file, and what does the preview show?
+      const now = await hf();
+      throw new Error(`${(e as Error).message}\nserver saw the change: ${now.key !== before} (${now.status}); pixel ${await previewPixel(page, 250, 450)}; after ${Date.now() - t0} ms`);
+    }
     const ms = Date.now() - t0;
     console.log(`edit in the folder → new picture in the preview: ${ms} ms`);
     expect(ms).toBeLessThan(12_000);

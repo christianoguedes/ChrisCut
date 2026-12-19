@@ -114,7 +114,11 @@ describe("Google Drive UI", () => {
     await expect.poll(() => dlg.locator(".drive-folder-label").inputValue()).toBe("ChrisCut › Entregas");
     await dlg.locator(".ex-folder").fill("Para o cliente");
     await dlg.locator("footer .btn.primary").click();
-    await dlg.locator(".drive-result").waitFor({ timeout: 120_000 });
+    await dlg.locator(".drive-result").waitFor({ timeout: 100_000 }).catch(async (e: Error) => {
+      // Say what the app was doing: the test's own timeout would only name the test.
+      const jobs = await (await fetch(`${srv.url}/api/jobs`)).text();
+      throw new Error(`${e.message}\njobs: ${jobs}\ndialog: ${await dlg.innerText()}`);
+    });
     expect(await dlg.locator(".drive-result").textContent()).toContain("Sent to Google Drive: Para o cliente");
     const entregas = [...fake.files.values()].find((f) => f.name === "Entregas")!;
     const sent = fake.childrenOf(entregas.id);

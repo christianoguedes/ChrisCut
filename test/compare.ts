@@ -21,6 +21,9 @@ function rawRgb(args: string[], w: number, h: number): Promise<Buffer> {
  */
 export async function comparePreview(page: Page, renderFile: string, t: number, shot: string, size: [number, number] = [90, 160]): Promise<{ mean: number; bad: number }> {
   await page.evaluate((t) => window.chrisCut.seek(t), t);
+  // Every clip at its frame for `t` first: a video still seeking keeps its last picture on screen, and two
+  // equal shots of that would pass for a settled frame (seen in CI as one same wrong difference, again and again).
+  await page.evaluate(() => window.chrisCut.engine.ready(30_000)).catch(() => undefined);
   // Wait for a settled frame (on a slow machine the seek or the switch from the
   // proxy to the original can land after the first screenshot): two equal shots in a row.
   let prev = await page.locator("#preview").screenshot();
