@@ -24,9 +24,9 @@
     "sha256": "912111098ea99503a6f4967361d2bbdc9dbf58cf9c678c8e27e5b02d1a07f0c1"
   },
   "toy3d": {
-    "version": "0.1.0",
+    "version": "0.2.0",
     "global": "TOY",
     "file": "toy3d.min.js",
-    "sha256": "9915de135c50a011ed6f3cc34b99e4c6d25dfc6996261c62ab6fa030009fe334"
+    "sha256": "0a78da662c31e1ff7b056af2ec7a2f757172dffa5ca5e02349456917efcb9b38"
   }
 }

@@ -182,6 +182,59 @@ describe("animation libraries: the catalog and the copy into an animation", () =
     expect(bad).toMatch(/beat "b1".*"moon"/);
     await page.close();
   }, 60_000);
+
+  it("every set the 3D skill names exists with the anchors it names, by day and by night; a seat anchor sits", async () => {
+    // The sets tables of references/beats.md: "| `type` | options | `anchor` …, `other` (*seat*) |".
+    const md = await readFile(path.join(process.cwd(), "assets", "agent-skills", "chriscut-3d", "references", "beats.md"), "utf8");
+    const documented = md.split("\n").filter((l) => /^\| `[a-zA-Z]+` \|/.test(l) && l.split("|").length === 5).map((l) => {
+      const [, type, , anchors] = l.split("|");
+      return { type: type.trim().replace(/`/g, ""), anchors: [...anchors.matchAll(/`([a-zA-Z0-9]+)`/g)].map((m) => m[1]) };
+    }).filter((s) => !["medBox", "sign"].includes(s.type));
+    expect(documented.length).toBeGreaterThanOrEqual(24);
+    const page = await browser.newPage({ viewport: { width: 180, height: 320 } });
+    const errs: string[] = [];
+    page.on("pageerror", (e) => errs.push(e.message));
+    await page.setContent('<!doctype html><html><body style="margin:0"><div id="root" data-composition-id="main" data-width="180" data-height="320" data-duration="1"><canvas id="gl"></canvas></div></body></html>');
+    for (const id of ["three", "toy3d"] as const) await page.addScriptTag({ content: (await libScript(id)).toString("utf8") });
+    const r = await page.evaluate(async (documented) => {
+      const T = (window as unknown as Record<string, any>).TOY;
+      const missing: string[] = [];
+      for (const { type, anchors } of documented) {
+        if (typeof T.sets[type] !== "function") { missing.push(type); continue; }
+        for (const time of ["day", "night"]) {
+          const s = T.sets[type]({ time });
+          for (const a of anchors) if (!s.anchors[a]) missing.push(`${type}.${a}`);
+        }
+      }
+      // One film through every set: each beat draws something of its own, at night too.
+      const types = documented.map((d) => d.type);
+      const sets: Record<string, unknown> = {};
+      types.forEach((t) => { sets[t] = { type: t }; sets[t + "N"] = { type: t, time: "night" }; });
+      const beats = types.flatMap((t, i) => [
+        { id: t, start: i * 2, end: i * 2 + 1, set: t, cast: { a: { at: Object.keys(T.sets[t]({}).anchors)[0] } }, camera: { size: "wide" } },
+        { id: t + "N", start: i * 2 + 1, end: i * 2 + 2, set: t + "N", camera: { size: "wide" } },
+      ]);
+      const film = await T.film({ quality: "draft", width: 180, height: 320, duration: types.length * 2, cast: { a: {} }, sets, beats });
+      const hash = (t: number) => {
+        film.renderAt(t);
+        const gl = film.stage.renderer.getContext(), px = new Uint8Array(180 * 320 * 4);
+        gl.readPixels(0, 0, 180, 320, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        let h = 0; for (let i = 0; i < px.length; i += 61) h = (h * 31 + px[i]) >>> 0;
+        return h;
+      };
+      const frames = beats.map((b) => hash(b.start + 0.5));
+      // Seated: on a seat anchor the default action is "sit" (the hips come down).
+      const seat = T.sets.cafe({}).anchors.seatLeft;
+      const sit = T.actions.sit(0.3, {});
+      return { missing, distinct: new Set(frames).size, beats: beats.length, seat: !!seat.sit, sitDrop: sit.bodyPos[1] };
+    }, documented);
+    expect(errs).toEqual([]);
+    expect(r.missing).toEqual([]);
+    expect(r.distinct).toBe(r.beats);
+    expect(r.seat).toBe(true);
+    expect(r.sitDrop).toBeLessThan(-0.2);
+    await page.close();
+  }, 120_000);
 });
 
 /**
