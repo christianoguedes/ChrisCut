@@ -43,6 +43,7 @@ export default {
   "cache.kindAnimationVersions": { en: "Earlier versions of the animations (undo)", pt: "Versões anteriores das animações (desfazer)", es: "Versiones anteriores de las animaciones (deshacer)", zh: "动画的早期版本（撤销）" },
   "cache.kindVisualLog": { en: "Visual logs", pt: "Decupagens", es: "Minutados", zh: "画面记录" },
   "cache.kindFootageIndex": { en: "Footage search index", pt: "Índice da busca nas imagens", es: "Índice de búsqueda en las imágenes", zh: "画面搜索索引" },
+  "cache.kindMeaningIndex": { en: "Search by meaning index", pt: "Índice da busca por significado", es: "Índice de búsqueda por significado", zh: "语义搜索索引" },
   "cache.kindAutoEdit": { en: "Auto edit checkpoint", pt: "Ponto de restauração da auto edição", es: "Punto de restauración de la autoedición", zh: "自动剪辑还原点" },
   "cache.kindTemp": { en: "Temporary files", pt: "Arquivos temporários", es: "Archivos temporales", zh: "临时文件" },
   "cache.kindOther": { en: "Other", pt: "Outros", es: "Otros", zh: "其他" },

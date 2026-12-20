@@ -81,6 +81,8 @@ export interface ProjectSnapshot {
   visualLog?: Record<string, VisualLogStatus>;
   /** Footage search: the index of each file that is waiting, being indexed, indexed or failed (asset id → state). */
   footage?: Record<string, FootageFileStatus>;
+  /** The search by meaning's index of each transcribed file, by asset id (absent when there is nothing to say). */
+  meaning?: Record<string, MeaningFileStatus>;
   /**
    * The custom caption animation in use (subtitles.style.animation "custom"):
    * its code, checked by the server (the preview runs it only inside the
@@ -714,6 +716,8 @@ export interface FootageSearchHit {
   text?: string;
   /** Visual: cosine against the query. */
   similarity?: number;
+  /** "meaning": found by the meaning of what is said, not by its words (the range is the whole passage). */
+  match?: "meaning";
   /** Where the best moment shows on the timeline (absent: that part of the file is not in the edit). */
   timeline?: { clip: string; time: number }[];
 }
@@ -727,6 +731,15 @@ export interface FootageSearchResponse {
    */
   looked: { files: number; indexed: number; seconds: number; total: number };
   model: FootageModelStatus["state"];
+  /** The search by meaning: its model's state, the files in the scope with a transcript, how many of them were searched by meaning. */
+  meaning?: { model: MeaningModelStatus["state"]; files: number; indexed: number };
+}
+
+/** The search by meaning's index of one transcribed file. */
+export interface MeaningFileStatus {
+  state: "queued" | "running" | "ready" | "error";
+  progress?: number;
+  error?: string;
 }
 
 /** GET /api/about: "Sobre o ChrisCut". */

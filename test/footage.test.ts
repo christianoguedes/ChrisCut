@@ -484,7 +484,8 @@ describe("the index in the background lane", () => {
     expect(found.hits[0].timeline[0]).toEqual({ clip: "c1", at: 10 + found.hits[0].at - 2 });
     expect(found.hits.length).toBeLessThanOrEqual(3);
     expect(found.searched).toEqual({ files: 2, indexed: 2, seconds: 16, of: 16 });
-    expect(found.note).toBeUndefined();
+    // Every picture was searched; what is said only by its words (no meaning model in this test).
+    expect(found.note).toBe("What is said was searched by its words only: the model that finds it by meaning is not downloaded (the person can download it in Settings › Performance).");
     expect(similar.hits[0]).toMatchObject({ asset: "shots", by: "visual", range: [8.5, 12], timeline: [] });
     // The chat shows what the tools are doing, in the interface's language.
     const chat = JSON.stringify((await call<ChatState>(r, "GET", "/api/chat")).json);

@@ -49,6 +49,7 @@ import {
   type TimeRange,
   type VisualHit,
 } from "../core/footage-search.js";
+import { withMeaning } from "../core/meaning-search.js";
 import type { MediaInfo } from "../core/probe.js";
 import { t } from "../i18n/index.js";
 import type { Project } from "../schema/project.js";
@@ -71,6 +72,7 @@ import {
   type FootageEmbedder,
 } from "./footage-index.js";
 import type { FootageModelFiles } from "./footage-model.js";
+import type { MeaningSearch } from "./meaning.js";
 import type { FootageFileStatus, FootageModelStatus, FootageSearchHit, FootageSearchRequest, FootageSearchResponse, FootageState } from "./types.js";
 
 /** The text side of the model is released after this long without a query (ms). */
@@ -113,6 +115,8 @@ export interface FootageHost {
   /** The words said in a file (its transcript), when it has one. */
   words(assetId: string): Promise<{ text: string; start: number; end: number }[] | null>;
   visualLog?: VisualLogProvider;
+  /** The search by meaning of what is said (meaning.ts); absent: words only. */
+  meaning?: { search(q: string, sources: TextSource[]): Promise<MeaningSearch> };
   /** "state": a file's index changed state (the snapshot should go out); "progress": only how far it is. */
   changed(what: "state" | "progress"): void;
   /** Tests: smaller batches, a partial index sooner, a shorter idle time. */
@@ -604,7 +608,10 @@ export class Footage {
       }
     }
     // Every text hit, so that the pictures order them before the list is cut.
-    const text = q ? searchText(sources, q, { limit: Infinity }) : [];
+    const lexical = q ? searchText(sources, q, { limit: Infinity }) : [];
+    // And by its meaning, when that model is there (it never fails the search, nor waits for an index).
+    const meant = q && this.host.meaning ? await this.host.meaning.search(q, sources).catch(() => null) : null;
+    const text = meant?.hits.length ? withMeaning(lexical, meant.hits) : lexical;
 
     const hits: FootageSearchHit[] = mergeHits(visual, text, limit, picture).map((h) => {
       // Its best moment was cut out but another part of it plays: that part is where it is in the edit.
@@ -619,10 +626,16 @@ export class Footage {
         source: h.source,
         ...(h.text !== undefined ? { text: h.text } : {}),
         ...(h.similarity !== undefined ? { similarity: h.similarity } : {}),
+        ...(h.match ? { match: h.match } : {}),
         ...(places.length ? { timeline: places.map((p) => ({ clip: p.clip, time: r3(p.time) })) } : {}),
       };
     });
-    return { hits, looked: { files: looked.files, indexed: looked.indexed, seconds: r3(looked.seconds), total: r3(looked.total) }, model: this.modelState() };
+    return {
+      hits,
+      looked: { files: looked.files, indexed: looked.indexed, seconds: r3(looked.seconds), total: r3(looked.total) },
+      model: this.modelState(),
+      ...(meant ? { meaning: { model: meant.model, files: meant.files, indexed: meant.indexed } } : {}),
+    };
   }
 
   // ---------------------------------------------------------------------------
@@ -721,6 +734,7 @@ function hitsForModel(res: FootageSearchResponse, project: Project, picture: boo
     at: h.peak,
     range: [h.start, h.end],
     by: h.source,
+    ...(h.match ? { match: h.match } : {}),
     score: h.score,
     ...(h.weak ? { weak: true } : {}),
     ...(h.text ? { text: h.text } : {}),
@@ -731,6 +745,9 @@ function hitsForModel(res: FootageSearchResponse, project: Project, picture: boo
   if (res.model !== "ready") notes.push(picture ? "The semantic search model is not downloaded (the person can download it in Settings): this only works for moments already indexed." : "Semantic search is not downloaded (the person can download it in Settings): only what is said in transcribed files was searched, not what the pictures show.");
   else if (l.files && l.indexed < l.files) notes.push(`Only ${l.indexed} of ${l.files} files are indexed so far (the index is made in the background): moments in the others cannot be found by picture yet.`);
   else if (l.total > 0 && l.seconds < l.total * 0.98) notes.push(`The index is still being made (${Math.round((100 * l.seconds) / l.total)}% of this footage searched by picture): try again later for the rest.`);
+  const m = res.meaning;
+  if (m && m.files > 0 && m.model !== "ready") notes.push("What is said was searched by its words only: the model that finds it by meaning is not downloaded (the person can download it in Settings › Performance).");
+  else if (m && m.model === "ready" && m.indexed < m.files) notes.push(`What is said in ${m.files - m.indexed} of ${m.files} transcribed files has not been read for the search by meaning yet (it is being done in the background): try again shortly.`);
   if (!hits.length) notes.push("Nothing found.");
   return { hits, searched: { files: l.files, indexed: l.indexed, seconds: l.seconds, of: l.total }, ...(notes.length ? { note: notes.join(" ") } : {}) };
 }
@@ -746,7 +763,7 @@ export function footageChatExtension(footage: Footage, project: () => Project): 
     tools: {
       search_footage: {
         description:
-          "Finds moments in the project's media by a description of what is SEEN (semantic search over the footage index: one picture per second) and by what is SAID (the transcripts' words; also the visual logs' descriptions when there are any). query: a short descriptive phrase of what the picture shows (\"two people sitting on rocks by the sea\", \"aerial view of a street\"), in any language, or words that were spoken. scope: \"library\" (default, every file of the project) or \"timeline\" (only the parts the clips play). assets: only these asset ids. Returns hits best first: asset, file, at (the best moment, seconds IN THE FILE; for a \"log\" hit, the frame of the described scene that looks most like the query), range [start, end] in the file, by (\"visual\", \"speech\" or \"log\"), score (0..1, relative to the best hit of this search), weak (it scores low against the query: it may not be there at all, check before relying on it), text (the words or the description) and timeline (where that moment is in the edit: clip id and timeline seconds; empty when that part of the file is not on the timeline). `searched` says how much footage was looked at; `note` says when the index or the model is missing.",
+          "Finds moments in the project's media by a description of what is SEEN (semantic search over the footage index: one picture per second) and by what is SAID (the transcripts' words; also the visual logs' descriptions when there are any). With the speech meaning model (optional), what is said is also found by its meaning: a query like \"where the price is explained\" finds the passage even when none of its words were used, in any language; such a hit has by \"speech\" and match \"meaning\", its text is the passage, and its range is the whole passage (several sentences), so read the script there before cutting. query: a short descriptive phrase of what the picture shows (\"two people sitting on rocks by the sea\", \"aerial view of a street\"), in any language, or words that were spoken. scope: \"library\" (default, every file of the project) or \"timeline\" (only the parts the clips play). assets: only these asset ids. Returns hits best first: asset, file, at (the best moment, seconds IN THE FILE; for a \"log\" hit, the frame of the described scene that looks most like the query), range [start, end] in the file, by (\"visual\", \"speech\" or \"log\"), score (0..1, relative to the best hit of this search), weak (it scores low against the query: it may not be there at all, check before relying on it), text (the words or the description) and timeline (where that moment is in the edit: clip id and timeline seconds; empty when that part of the file is not on the timeline). `searched` says how much footage was looked at; `note` says when the index or the model is missing.",
         shape: { query: z.string().min(1), scope, assets: z.array(z.string()).optional(), limit: z.number().int().min(1).max(LIMIT_MAX).optional() },
         run: async (i) => {
           try {
@@ -777,6 +794,7 @@ export function footageChatExtension(footage: Footage, project: () => Project): 
         "## Finding moments in the footage",
         "",
         "`search_footage` finds where something is shown or said in the project's media, and `find_similar` finds moments that look like one you already have. Use them instead of guessing times or asking the person to scrub. Write the query as a short descriptive phrase of the picture (\"a dog running on the beach\"), not a question or a list of keywords.",
+        "What is said is found by its words and, when the meaning model is there, by its meaning: ask in plain words what the passage is about.",
         "The picture search is good at scenes, people, actions and places; it is weak on colours, visual style, small objects and text on screen, and it always returns its best guess: treat `weak` hits as maybe absent and, for a moment that is on the timeline, look at it (`screenshot` at its timeline time) before relying on it. Hit times are seconds in the file; `timeline` gives the same moment in the edit.",
       ].join("\n"),
   };

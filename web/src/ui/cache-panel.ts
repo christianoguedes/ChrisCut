@@ -34,6 +34,7 @@ const LABEL: Record<string, MessageKey> = {
   beats: "cache.kindBeats",
   visualLog: "cache.kindVisualLog",
   footageIndex: "cache.kindFootageIndex",
+  meaningIndex: "cache.kindMeaningIndex",
   autoEdit: "cache.kindAutoEdit",
   animationVersions: "cache.kindAnimationVersions",
   captions: "cache.kindCaptions",

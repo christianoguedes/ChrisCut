@@ -161,6 +161,7 @@ import { speechFromSpans, speechFromWords, SPEAKER_CHECK_MAX } from "../core/ref
 import { z } from "zod";
 import { speechOf } from "../core/speech.js";
 import { Footage, footageChatExtension, registerFootageRoutes, type FootageHost } from "./footage.js";
+import { Meaning, type MeaningHost } from "./meaning.js";
 import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
@@ -249,6 +250,10 @@ export interface ServerOptions {
   envelopeOf?: EnvelopeHost["envelopeOf"];
   /** Footage search: smaller batches, a partial index sooner, a shorter idle time (tests). */
   footageTuning?: FootageHost["tuning"];
+  /** Search by meaning: a fake embedder instead of gte-multilingual-base (tests; the model's files must still be there). */
+  meaningEmbedder?: MeaningHost["embedder"];
+  /** Search by meaning: a partial index sooner, a shorter idle time (tests). */
+  meaningTuning?: MeaningHost["tuning"];
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -386,6 +391,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const chatExtensions: ChatExtension[] = [];
   /** The footage index and search (footage.ts), created further down, once the model and the transcripts exist. */
   let footage: Footage | undefined;
+  /** The search by meaning (meaning.ts), created with the footage search. */
+  let meaning: Meaning | undefined;
 
   /** Why an asset could not be read (a Remotion animation without Remotion installed, a code error…). */
   let mediaErrors = new Map<string, string>();
@@ -538,6 +545,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     // Not awaited: it reads the files (fingerprints) and says when a state changes.
     void visualLogs.sync().catch(() => {});
     await footage?.sync().catch(() => {});
+    void meaning?.sync().catch(() => {});
   }
 
   /** Queues the proxies that are missing, in a helpful order (proxy-order.ts); those of a large import leave room for the person's work. */
@@ -781,6 +789,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const reframe = reframes.snapshot();
     const visualLog = visualLogs.snapshot();
     const footageFiles = footage?.snapshot() ?? {};
+    const meaningFiles = meaning?.snapshot() ?? {};
     return {
       seq: ++snapshotSeq,
       file: lp.file,
@@ -796,6 +805,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...(Object.keys(reframe).length ? { reframe } : {}),
       ...(Object.keys(visualLog).length ? { visualLog } : {}),
       ...(Object.keys(footageFiles).length ? { footage: footageFiles } : {}),
+      ...(Object.keys(meaningFiles).length ? { meaning: meaningFiles } : {}),
       ...speechIndex.snapshot(),
       ...captionAnimationSnapshot(),
       fonts: fontUrls(),
@@ -1435,9 +1445,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       broadcast({ type: "project", reason: "cache", snapshot: snapshot() });
       // The pages read the list of transcripts again (the library's marks).
       if (kinds.includes("transcripts")) for (const a of lp.project.assets) broadcast({ type: "transcript", assetId: a.id });
+      if (kinds.includes("transcripts")) for (const a of lp.project.assets) meaning?.transcriptChanged(a.id);
       // What these keep in memory is read again from the (now empty) folders: no log, index or undo that is no longer there.
       if (kinds.includes("visualLog")) await visualLogs.forget();
       if (kinds.includes("footageIndex")) await footage?.forget();
+      if (kinds.includes("meaningIndex")) await meaning?.forget();
       if (kinds.includes("autoEdit")) await autoEdit.reload();
       if (kinds.includes("animationVersions")) animVersions.forget();
       if (kinds.includes("envelope")) envelopes.forget();
@@ -1694,6 +1706,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (ev.type === "transcript" && !ev.partial) void speechIndex.sync().then(() => broadcast({ type: "project", reason: "speech", snapshot: snapshot() }));
       // Its loudness too, so the cuts made next find it ready.
       if (ev.type === "transcript" && !ev.partial) void envelopes.of(ev.assetId).catch(() => undefined);
+      // Its passages are read again for the search by meaning.
+      if (ev.type === "transcript" && !ev.partial) meaning?.transcriptChanged(ev.assetId);
     },
   });
   registerTranscriptRoutes(app, transcripts);
@@ -1721,6 +1735,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   // ---------- footage index and search ----------
 
+  /** The words said in a file, for the footage search and the search by meaning. */
+  const spokenWords = async (assetId: string) => (await transcripts.read(assetId))?.transcript.words.filter((w) => w.type === "word") ?? null;
+  meaning = new Meaning({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    lane,
+    auto: () => settings.value.footageIndexAuto,
+    model: meaningModel,
+    embedder: opts.meaningEmbedder,
+    words: spokenWords,
+    changed: () => broadcast({ type: "project", reason: "meaning", snapshot: snapshot() }),
+    tuning: opts.meaningTuning,
+  });
   footage = new Footage({
     dir: () => lp.dir,
     project: () => lp.project,
@@ -1729,7 +1756,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     auto: () => settings.value.footageIndexAuto,
     model: footageModel,
     embedder: opts.footageEmbedder,
-    words: async (assetId) => (await transcripts.read(assetId))?.transcript.words.filter((w) => w.type === "word") ?? null,
+    words: spokenWords,
+    meaning,
     // What is seen, as text: the visual log's scenes are searched too (with or without the model).
     visualLog: (assetId) => visualLogs.logOf(assetId),
     changed: (what) => (what === "state" ? broadcast({ type: "project", reason: "footage", snapshot: snapshot() }) : broadcast({ type: "footage", state: footage!.state() })),
@@ -1740,6 +1768,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The model arrived or left, or the setting changed: look at the queue again.
   const stopFootageModel = footageModel.onChange(() => void footage!.sync().catch(() => {}));
   settings.on(() => void footage!.sync().catch(() => {}));
+  const stopMeaningModel = meaningModel.onChange(() => void meaning!.sync().catch(() => {}));
+  settings.on(() => void meaning!.sync().catch(() => {}));
 
   // ---------- the Text workspace's AI jobs (passages, summary, key words, highlights, translation) ----------
 
@@ -1860,6 +1890,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       remotion: remotionOn,
       desktop: () => !!opts.desktop,
       footageModel: () => footageModel.ready,
+      meaningModel: () => meaningModel.ready,
       extensionTools: () => chatExtensions.flatMap((e) => Object.keys(e.tools)),
     }),
   );
@@ -2360,6 +2391,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       visualLogs.close();
       stopFootageModel();
       footage?.dispose();
+      stopMeaningModel();
+      meaning?.dispose();
       reflection.cancel();
       chat.dispose();
       watcher?.close();

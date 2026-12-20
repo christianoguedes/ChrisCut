@@ -19,7 +19,7 @@
  */
 
 /** Something a way of using a capability depends on, checked on this machine by the server. */
-export type Requirement = "elevenlabs" | "whisperModel" | "whisperBinary" | "deepFilter" | "modnet" | "reframeModel" | "faceModel" | "footageModel" | "remotion" | "desktop" | "claude";
+export type Requirement = "elevenlabs" | "whisperModel" | "whisperBinary" | "deepFilter" | "modnet" | "reframeModel" | "faceModel" | "footageModel" | "meaningModel" | "remotion" | "desktop" | "claude";
 
 export interface RequirementInfo {
   kind: "key" | "model" | "bundled" | "engine" | "desktop" | "assistant";
@@ -36,6 +36,7 @@ export const REQUIREMENTS: Record<Requirement, RequirementInfo> = {
   reframeModel: { kind: "model", needs: "the auto reframe model (YOLOX-s, about 36 MB: the person downloads it in Settings › Performance, or from the Auto reframe window)" },
   faceModel: { kind: "model", needs: "the face model (MediaPipe Face Landmarker, about 5 MB: the person downloads it in Settings › Performance, or from the Auto reframe window when choosing \"Who speaks\")" },
   footageModel: { kind: "model", needs: "the footage search model (SigLIP 2, about 750 MB: the person downloads it in Settings, or at the first search)" },
+  meaningModel: { kind: "model", needs: "the speech meaning model (gte-multilingual-base, about 345 MB: the person downloads it in Settings › Performance, or from the search field)" },
   remotion: { kind: "engine", needs: "Remotion installed (Settings › Remotion animations)" },
   desktop: { kind: "desktop", needs: "the desktop app (this session runs in a browser)" },
   claude: { kind: "assistant", needs: "Claude Code signed in (Settings › AI assistants)" },
@@ -387,11 +388,12 @@ export const CAPABILITIES: Capability[] = [
   {
     id: "footageSearch",
     title: "Footage search",
-    what: "Find the moment in the project's footage that matches a description (\"a hand opening a door\", \"wide shot of the city at night\") or that looks like another moment, with file and timeline times, also in files that are not in the edit yet.",
+    what: "Find the moment in the project's footage that matches a description (\"a hand opening a door\", \"wide shot of the city at night\") or that looks like another moment, or where something is talked about, in the person's own words, with file and timeline times, also in files that are not in the edit yet.",
     how: { skill: "chriscut-footage", tools: ["search_footage", "find_similar"], note: "the answer says how much of the footage it looked at" },
     ways: [
       { name: "by picture", needs: ["footageModel"], cost: "local, slow to index (in the background, about 7 minutes per hour of footage on 4 processor cores), then instant" },
       { name: "by text (transcripts and visual logs only)", needs: [], cost: "instant" },
+      { name: "by the meaning of what is said", needs: ["meaningModel"], cost: "local; a transcript is read once in the background (about half a minute per hour of speech), then instant" },
     ],
     extension: true,
   },

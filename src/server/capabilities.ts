@@ -43,6 +43,8 @@ export interface CapabilitiesHost {
   faceModel?(): boolean | undefined;
   /** The footage search model is downloaded; absent: not asked (taken as available). */
   footageModel?(): boolean | undefined;
+  /** The speech meaning model is downloaded (meaning-model.ts). */
+  meaningModel?(): boolean | undefined;
   /** Claude Code is signed in; absent or undefined: not known (taken as available). */
   claude?(): boolean | undefined;
   /** Names of the tools the ChatExtensions registered (a capability whose tools are missing is not told). */
@@ -79,6 +81,8 @@ export function requirementState(h: CapabilitiesHost): RequirementState {
   if (face !== undefined) state.faceModel = face;
   const footage = h.footageModel?.();
   if (footage !== undefined) state.footageModel = footage;
+  const meaning = h.meaningModel?.();
+  if (meaning !== undefined) state.meaningModel = meaning;
   const claude = h.claude?.();
   if (claude !== undefined) state.claude = claude;
   return state;

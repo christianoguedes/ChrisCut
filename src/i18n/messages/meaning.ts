@@ -32,6 +32,8 @@ export default {
     es: "no se pudo descargar el modelo de sentido (HTTP {status})",
     zh: "无法下载语义模型（HTTP {status}）",
   },
+  "meaning.modelMissing": { en: "The meaning model is not downloaded: download it in Settings.", pt: "O modelo de sentido não foi baixado: baixe em Configurações.", es: "El modelo de sentido no está descargado: descárgalo en Configuración.", zh: "尚未下载语义模型：请在设置中下载。" },
+  "meaning.noRuntime": { en: "Could not start the meaning model: {message}", pt: "Não deu para iniciar o modelo de sentido: {message}", es: "No se pudo iniciar el modelo de sentido: {message}", zh: "无法启动语义模型：{message}" },
   "meaning.badChecksum": {
     en: "the downloaded meaning model is damaged (checksum does not match): download it again",
     pt: "o modelo de sentido baixado está corrompido (checksum não confere): baixe de novo",

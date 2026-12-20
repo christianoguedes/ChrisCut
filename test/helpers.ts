@@ -101,3 +101,65 @@ export function fakeEnvelope(duration: number, spans: [number, number][], loud =
   // The floor and speech levels as the spans say (the percentiles of a short fake can miss one of them).
   return { ...e, floor: quiet, speech: loud, ...(o.voice ? { voice: true as const } : {}) };
 }
+
+// ---------------------------------------------------------------------------
+// The search by meaning (src/server/meaning.ts): a fake model and a fake embedder, never the real ones.
+
+/**
+ * Two small files where the speech meaning model's are: the `meaningModel` server option whose
+ * `override` points at them (the model counts as downloaded). `box.dir = null` takes it away.
+ */
+export async function fakeMeaningModel(dir: string): Promise<{ box: { dir: string | null }; options: { override: () => string | null } }> {
+  await mkdir(dir, { recursive: true });
+  const { writeFile } = await import("node:fs/promises");
+  for (const name of ["sentencepiece.bpe.model", "model_quantized.onnx"]) await writeFile(path.join(dir, name), "not a model");
+  const box: { dir: string | null } = { dir };
+  return { box, options: { override: () => box.dir } };
+}
+
+/** Subjects of the fake embedder: one dimension each, counted by these words. */
+export const MEANING_SUBJECTS: Record<string, string[]> = {
+  price: ["preço", "preco", "custa", "custo", "reais", "valor", "price", "cost", "costs", "cuesta", "quatrocentos"],
+  light: ["luz", "iluminação", "softbox", "light", "lighting", "lights"],
+  deadline: ["prazo", "domingo", "deadline", "matrículas", "until"],
+  dog: ["cachorro", "dog", "perro", "cão"],
+};
+
+export interface MeaningEmbedderLog {
+  /** Every text it was given, in order. */
+  texts: string[];
+  /** Embedders made (one per model). */
+  made: number;
+  released: number;
+  /** Throw on every call. */
+  fail?: boolean;
+  /** Wait this long on every call. */
+  slowMs?: number;
+}
+
+/**
+ * A deterministic embedder of dimension 8: one dimension per subject of MEANING_SUBJECTS, the count
+ * of that subject's words in the text, and a small constant on the last one so no vector is zero.
+ * So "quanto custa" and "sai por quatrocentos reais" are close without sharing a word.
+ */
+export function fakeMeaningEmbedder(log: MeaningEmbedderLog): () => { dim: number; embed(text: string): Promise<Float32Array>; release(): Promise<void> } {
+  const subjects = Object.values(MEANING_SUBJECTS);
+  return () => {
+    log.made++;
+    return {
+      dim: 8,
+      async embed(text: string) {
+        log.texts.push(text);
+        if (log.slowMs) await new Promise((r) => setTimeout(r, log.slowMs));
+        if (log.fail) throw new Error("the fake meaning embedder broke");
+        const v = new Float32Array(8);
+        for (const token of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) subjects.forEach((words, i) => (v[i] += words.includes(token) ? 1 : 0));
+        v[7] = 0.05;
+        return v;
+      },
+      async release() {
+        log.released++;
+      },
+    };
+  };
+}

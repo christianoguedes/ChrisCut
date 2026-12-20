@@ -202,7 +202,7 @@ describe("capability catalog: the state of a machine", () => {
     expect(byId(off, "cutout")).toMatchObject({ ready: false });
     expect(byId(off, "remotion")).toMatchObject({ ready: false, ways: [{ needs: [REQUIREMENTS.remotion.needs] }] });
     // Footage search still works by text without its model.
-    expect(byId(off, "footageSearch")).toMatchObject({ ready: true, ways: [{ ready: false }, { ready: true }] });
+    expect(byId(off, "footageSearch")).toMatchObject({ ready: true, ways: [{ ready: false }, { ready: true }, { ready: false, needs: [REQUIREMENTS.meaningModel.needs] }] });
 
     const local = capabilityStates({ ...none, whisperBinary: true, whisperModel: true }, { engines: { remotion: false } });
     expect(byId(local, "transcription")).toMatchObject({ ready: true, ways: [{ ready: false }, { ready: true, needs: [] }], extras: [{ ready: false, needs: [REQUIREMENTS.claude.needs] }] });

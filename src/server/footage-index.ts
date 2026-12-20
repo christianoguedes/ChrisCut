@@ -378,10 +378,10 @@ export async function indexMedia(o: IndexRun): Promise<FootageIndex> {
 // ---------------------------------------------------------------------------
 // SigLIP 2
 
-type Ort = typeof import("onnxruntime-node");
+export type Ort = typeof import("onnxruntime-node");
 type Session = import("onnxruntime-node").InferenceSession;
 
-async function loadOrt(): Promise<Ort> {
+export async function loadOrt(): Promise<Ort> {
   try {
     const mod = (await import("onnxruntime-node")) as Ort & { default?: Ort };
     return mod.InferenceSession ? mod : mod.default!;

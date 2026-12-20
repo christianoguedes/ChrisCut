@@ -67,6 +67,8 @@ export const CACHE_KINDS: CacheKind[] = [
   // The assistant described these (frames sent to the AI provider) or the computer worked long on them.
   { id: "visualLog", folder: "visualLog", costly: true, writers: ["visual-log"] },
   { id: "footageIndex", folder: "footageIndex", costly: true, writers: ["footage"] },
+  // The search by meaning's passages of each transcript (meaning-index.ts): seconds per hour of speech to make again.
+  { id: "meaningIndex", folder: "meaningIndex", writers: ["meaning"] },
   // The last auto edit's checkpoint: what "Undo auto edit" restores.
   { id: "autoEdit", folder: "autoEdit", costly: true, writers: ["auto-edit"] },
   // The animations as they were before each change the assistant made: what Ctrl+Z brings back.
