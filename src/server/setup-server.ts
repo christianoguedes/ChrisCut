@@ -12,6 +12,7 @@
  *   /api/settings/reframe-model…  see reframe-model.ts (finishing the setup with
  *                                 `downloadReframeModel` on starts the download)
  *   /api/settings/footage-model…  see footage-model.ts (the same, with `downloadFootageModel`)
+ *   /api/settings/meaning-model…  see meaning-model.ts (the same, with `downloadMeaningModel`)
  *   /api/settings/face-model…     see face-model.ts (the face model of "Who speaks": with `downloadReframeModel`)
  */
 import { existsSync } from "node:fs";
@@ -30,6 +31,7 @@ import { defaultRecursosDir } from "./recursos.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
+import { meaningModelDir, meaningModelFor, registerMeaningModelRoutes, type MeaningModelOptions } from "./meaning-model.js";
 import { faceModelDir, faceModelFor, registerFaceModelRoutes, type FaceModelOptions } from "./face-model.js";
 import { followLocaleSetting } from "./locale.js";
 import type { UserSettings } from "./settings.js";
@@ -52,6 +54,7 @@ export interface SetupServerOptions {
   reframeModel?: Partial<ReframeModelOptions>;
   /** Footage search model: overrides for tests (fake model server; never the real one). */
   footageModel?: Partial<FootageModelOptions>;
+  meaningModel?: Partial<MeaningModelOptions>;
   /** Tests: the face model's fake server. */
   faceModel?: Partial<FaceModelOptions>;
 }
@@ -73,12 +76,15 @@ export async function startSetupServer(o: SetupServerOptions): Promise<{ url: st
   registerReframeModelRoutes(app, reframeModel);
   const footageModel = footageModelFor({ dir: footageModelDir(settings.file), ...o.footageModel });
   registerFootageModelRoutes(app, footageModel);
+  const meaningModel = meaningModelFor({ dir: meaningModelDir(settings.file), ...o.meaningModel });
+  registerMeaningModelRoutes(app, meaningModel);
   const faceModel = faceModelFor({ dir: faceModelDir(settings.file), ...o.faceModel });
   registerFaceModelRoutes(app, faceModel);
   registerSettingsRoutes(app, {
     settings,
     reframeModel,
     footageModel,
+    meaningModel,
     faceModel,
     recursosDir,
     recursosDirIsDefault: () => !settings.value.recursosDir,

@@ -154,6 +154,7 @@ import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
+import { meaningModelDir, meaningModelFor, registerMeaningModelRoutes, type MeaningModelOptions } from "./meaning-model.js";
 import { faceModelDir, faceModelFor, registerFaceModelRoutes, type FaceModelOptions } from "./face-model.js";
 import type { MouthReaderFactory } from "../core/reframe-face.js";
 import { speechFromSpans, speechFromWords, SPEAKER_CHECK_MAX } from "../core/reframe-speaker.js";
@@ -236,6 +237,8 @@ export interface ServerOptions {
   reframeDetector?: (modelPath: string) => ReframeDetector;
   /** Footage search model: overrides for tests (fake model server, small fake files; never the real ones). */
   footageModel?: Partial<FootageModelOptions>;
+  /** Tests: the speech meaning model's download (a fake server, small files, an override folder). */
+  meaningModel?: Partial<MeaningModelOptions>;
   /** The face model of auto reframe's "Who speaks": overrides for tests (fake model server, small fake files; never the real ones). */
   faceModel?: Partial<FaceModelOptions>;
   /** Auto reframe's "Who speaks": a scripted mouth reader instead of the face model (tests; the model's files must still be there). */
@@ -1649,10 +1652,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The footage search's model (SigLIP 2), downloaded on demand into the settings folder (Settings, the first search, first-run setup).
   const footageModel = footageModelFor({ dir: footageModelDir(settings.file), ...opts.footageModel });
   registerFootageModelRoutes(app, footageModel);
+  // The search by meaning's model (gte-multilingual-base), downloaded on demand the same way.
+  const meaningModel = meaningModelFor({ dir: meaningModelDir(settings.file), ...opts.meaningModel });
+  registerMeaningModelRoutes(app, meaningModel);
   registerSettingsRoutes(app, {
     settings,
     reframeModel,
     footageModel,
+    meaningModel,
     faceModel,
     recursosDir: () => recursos.dir,
     recursosDirIsDefault: () => !settings.value.recursosDir && !opts.recursosDir,

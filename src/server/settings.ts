@@ -100,6 +100,8 @@ export const SettingsSchema = z.object({
   downloadReframeModel: z.boolean().default(true),
   /** First-run setup choice: download the footage search model (SigLIP 2, about 750 MB) when the setup is finished. Offered, not pre-ticked. */
   downloadFootageModel: z.boolean().default(false),
+  /** First-run setup choice: download the speech meaning model (gte-multilingual-base, about 345 MB) when the setup is finished. Offered, not pre-ticked. */
+  downloadMeaningModel: z.boolean().default(false),
   /** Footage search: index the project's media on its own, in the background, once the model is downloaded. */
   footageIndexAuto: z.boolean().default(true),
   /** Language of the app: "auto" follows the system's. */

@@ -81,6 +81,7 @@ import autoEditMsgs from "./autoEdit.js";
 import footageMsgs from "./footage.js";
 import animGuideMsgs from "./animGuide.js";
 import footageUiMsgs from "./footageUi.js";
+import meaningMsgs from "./meaning.js";
 import memoryMsgs from "./memory.js";
 import markupMsgs from "./markup.js";
 
@@ -167,6 +168,7 @@ export const MESSAGES = {
   ...footageMsgs,
   ...animGuideMsgs,
   ...footageUiMsgs,
+  ...meaningMsgs,
   ...memoryMsgs,
   ...markupMsgs,
 };

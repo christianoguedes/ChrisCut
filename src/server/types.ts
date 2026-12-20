@@ -590,6 +590,8 @@ export interface SettingsView {
   memoryAuto: boolean;
   /** First-run setup choice: download the footage search model (about 750 MB) when the setup is finished (default false). */
   downloadFootageModel: boolean;
+  /** First-run setup choice: download the speech meaning model (about 345 MB) when the setup is finished (default false). */
+  downloadMeaningModel: boolean;
   /** Index the project's footage on its own, in the background, once the model is downloaded (default true). */
   footageIndexAuto: boolean;
   settingsFile: string;
@@ -645,6 +647,15 @@ export type ReframeModelStatus = ModelDownloadStatus;
  * stopped and the next one resumes it (`partial` bytes are here).
  */
 export interface FootageModelStatus extends ModelDownloadStatus {
+  state: "missing" | "downloading" | "paused" | "ready" | "error";
+}
+
+/**
+ * GET /api/settings/meaning-model: the speech meaning model of the search by
+ * meaning (gte-multilingual-base, two files downloaded one after the other;
+ * src/server/meaning-model.ts). As FootageModelStatus.
+ */
+export interface MeaningModelStatus extends ModelDownloadStatus {
   state: "missing" | "downloading" | "paused" | "ready" | "error";
 }
 

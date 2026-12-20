@@ -104,6 +104,8 @@ export interface SettingsRoutesOptions {
   reframeModel?: { download(): Promise<void> };
   /** The footage search model: its download starts when the setup is finished with `downloadFootageModel` on. */
   footageModel?: { download(): Promise<void> };
+  /** The speech meaning model: its download starts when the setup is finished with `downloadMeaningModel` on. */
+  meaningModel?: { download(): Promise<void> };
   /** The face model of "Who speaks": downloaded with the person detector (the same `downloadReframeModel` choice). */
   faceModel?: { download(): Promise<void> };
 }
@@ -153,6 +155,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       visualLogAuto: v.visualLogAuto,
       memoryAuto: v.memoryAuto,
       downloadFootageModel: v.downloadFootageModel,
+      downloadMeaningModel: v.downloadMeaningModel,
       footageIndexAuto: v.footageIndexAuto,
       settingsFile: settings.file,
       version: APP_VERSION,
@@ -209,6 +212,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.visualLogAuto === "boolean") patch.visualLogAuto = b.visualLogAuto;
       if (typeof b.memoryAuto === "boolean") patch.memoryAuto = b.memoryAuto;
       if (typeof b.downloadFootageModel === "boolean") patch.downloadFootageModel = b.downloadFootageModel;
+      if (typeof b.downloadMeaningModel === "boolean") patch.downloadMeaningModel = b.downloadMeaningModel;
       if (typeof b.footageIndexAuto === "boolean") patch.footageIndexAuto = b.footageIndexAuto;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
       if (b.transcribeEngine === "elevenlabs" || b.transcribeEngine === "local") patch.transcribeEngine = b.transcribeEngine;
@@ -253,6 +257,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
         void o.faceModel?.download();
       }
       if (patch.onboarded === true && settings.value.downloadFootageModel) void o.footageModel?.download();
+      if (patch.onboarded === true && settings.value.downloadMeaningModel) void o.meaningModel?.download();
       res.json(view());
     }),
   );
