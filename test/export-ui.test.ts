@@ -13,6 +13,7 @@ import { makeSample } from "../examples/make-sample.js";
 import { loadProject } from "../src/core/project-io.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { freshDir } from "./helpers.js";
+import type { JobSummary } from "../src/server/types.js";
 import { t } from "../src/i18n/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -114,5 +115,30 @@ describe("export dialog", () => {
     await page.locator(".job", { hasText: t("export.title") }).waitFor();
     await dlg.locator("footer .btn", { hasText: t("common.close") }).click();
     await expect.poll(() => page.locator("dialog.exportar").count()).toBe(0);
+  });
+
+  it("an export that ends before the page learns its id still shows its result", async () => {
+    // The answer to the request is held until the job is over on the server: its events reach the page
+    // first, while the dialog does not know the job yet (a small export takes milliseconds).
+    await page.route("**/api/export", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const r = await route.fetch();
+      const job = (await r.json()) as JobSummary;
+      await expect.poll(async () => ((await (await fetch(`${srv.url}/api/jobs/${job.id}`)).json()) as JobSummary).status, { timeout: 60_000 }).toBe("done");
+      await new Promise((ok) => setTimeout(ok, 300)); // its last event has gone to the page
+      await route.fulfill({ status: r.status(), contentType: "application/json", body: JSON.stringify(job) });
+    });
+    try {
+      await page.click("#exportProject");
+      const dlg = page.locator("dialog.exportar");
+      await dlg.locator('input[data-group="video"]').waitFor();
+      await dlg.locator(".ex-dest").fill(path.join(dir, "rapida"));
+      await dlg.locator(".ex-folder").fill("Rápida");
+      await dlg.locator("footer .btn.primary").click();
+      await dlg.locator(".ex-result.ok").waitFor({ timeout: 30_000 });
+      await dlg.locator("footer .btn", { hasText: t("common.close") }).click();
+    } finally {
+      await page.unroute("**/api/export");
+    }
   });
 });

@@ -473,6 +473,9 @@ export class RenderDialog {
       this.cancelBtn.disabled = false;
       this.env.started(job);
       this.onJob(job);
+      // A short render can end before its id was known here: its events went by unread. Its state now, once.
+      const now = await api.job(job.id).catch(() => null);
+      if (now && this.running && this.jobId === job.id) this.onJob(now);
     } catch (e) {
       this.env.message((e as Error).message, "error");
     }

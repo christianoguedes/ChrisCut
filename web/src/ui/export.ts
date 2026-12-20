@@ -12,6 +12,7 @@ import { iconButton, inlineIcon } from "./icons.js";
 import type { ExportOptions, ExportPlanSummary, ExportResult } from "../../../src/core/export-plan.js";
 import type { JobSummary } from "../../../src/server/types.js";
 import { desktop } from "../desktop.js";
+import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtBytes, h } from "./dom.js";
 import { pickFolder } from "./filebrowser.js";
@@ -352,6 +353,9 @@ export class ExportDialog {
       this.setBusy(true);
       this.closeBtn.textContent = t("export.cancelExport");
       this.onJob(job);
+      // A small export can end before its id was known here: its events went by unread. Its state now, once.
+      const now = await api.job(job.id).catch(() => null);
+      if (now && this.running && this.jobId === job.id) this.onJob(now);
     } catch (e) {
       this.go.disabled = false;
       this.result.hidden = false;

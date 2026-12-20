@@ -274,6 +274,7 @@ export const api = {
   freezeFrame: (clipId: string, t: number) => req<{ assetId: string; clipId: string }>("POST", "/api/freeze", { clipId, t }),
   renderDefaults: () => req<RenderDefaults>("GET", "/api/render/defaults"),
   jobs: () => req<JobSummary[]>("GET", "/api/jobs"),
+  job: (id: string) => req<JobSummary>("GET", `/api/jobs/${encodeURIComponent(id)}`),
   cancel: (id: string) => req<{ canceled: boolean }>("POST", `/api/jobs/${id}/cancel`),
   outputUrl: (id: string) => `/api/jobs/${id}/output`,
   recursos: () => req<RecursosState>("GET", "/api/recursos"),
