@@ -1,4 +1,5 @@
-# Installers: Windows (.exe) and Apple Silicon Mac (.dmg), as run artifacts.
+# Installers: Windows (.exe) and Apple Silicon Mac (.dmg), as run artifacts, each with its update pack
+# (scripts/update-pack.ts: the files the installed apps download to update themselves).
 # Called by the release pipeline (release.yml) with the new version; run by hand
 # (Actions → Installers → Run workflow) it builds both for testing, publishing nothing.
 name: Installers
@@ -87,6 +88,12 @@ jobs:
         env:
           CHRIS_FFMPEG: ${{ github.workspace }}\vendor\ffmpeg\ffmpeg.exe
           CHRIS_FFPROBE: ${{ github.workspace }}\vendor\ffmpeg\ffprobe.exe
+      # The updater (docs/PLAN-AUTO-UPDATE.md): the pack, the download, and the helper that swaps
+      # the installed app, here in PowerShell (the Mac job runs the same with sh).
+      - name: Updater tests on Windows
+        run: npx vitest run test/app-update-core.test.ts test/app-update.test.ts test/app-update-apply.test.ts
+        env:
+          CHRISCUT_SKIP_WEB_BUILD: "1"
       - name: Check Claude Code and HyperFrames
         shell: pwsh
         run: |
@@ -103,6 +110,10 @@ jobs:
       # HyperFrames CLI (run here with the app's Electron as Node), the model and the skills are there.
       - name: Check the app's content
         run: node scripts/check-package.mjs release\win-unpacked\resources release\win-unpacked\ChrisCut.exe
+      # The update of this version (docs/PLAN-AUTO-UPDATE.md): every file of the app compressed alone in
+      # one pack, and its index; an installed app downloads only the files that changed.
+      - name: Update pack
+        run: npx tsx scripts/update-pack.ts release\win-unpacked --platform win32-x64 --out release\update
       # The icon Windows itself reads from the .exe (what the taskbar and the shortcuts show) must be
       # ChrisCut's, not the blank document nor Electron's; the window's icon ships as a real file.
       - name: Check the app's icon
@@ -147,6 +158,12 @@ jobs:
           CHRISCUT_PACKAGED_APP: release\win-unpacked\ChrisCut.exe
           CHRIS_FFMPEG: ${{ github.workspace }}\vendor\ffmpeg\ffmpeg.exe
           CHRIS_FFPROBE: ${{ github.workspace }}\vendor\ffmpeg\ffprobe.exe
+      # The packaged app updating itself from a fake release: downloads, staging and the swap at quit.
+      - name: Packaged app updating itself
+        run: npx vitest run test/app-update-desktop.test.ts
+        env:
+          CHRISCUT_SKIP_WEB_BUILD: "1"
+          CHRISCUT_PACKAGED_APP: release\win-unpacked\ChrisCut.exe
       # Someone who already has ChrisCut and installs this one over it: the last published installer is
       # installed first, then this one. The shortcuts made by the old install (desktop, Start menu and a
       # copy standing for a taskbar pin) must still open the app, and Windows must read ChrisCut's icon
@@ -226,6 +243,11 @@ jobs:
         with:
           name: windows
           path: release/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-update
+          path: release/update/*
           if-no-files-found: error
 
   macos:
@@ -307,6 +329,11 @@ jobs:
         env:
           CHRIS_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
           CHRIS_FFPROBE: ${{ github.workspace }}/vendor/ffmpeg/ffprobe
+      # The updater (docs/PLAN-AUTO-UPDATE.md): the pack, the download, and the helper that swaps the app.
+      - name: Updater tests on the Mac
+        run: npx vitest run test/app-update-core.test.ts test/app-update.test.ts test/app-update-apply.test.ts
+        env:
+          CHRISCUT_SKIP_WEB_BUILD: "1"
       - name: Check Claude Code and HyperFrames
         run: |
           c=node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude
@@ -349,6 +376,10 @@ jobs:
           ls -lh release/*.dmg
           du -sh "$app"
           hdiutil verify release/*.dmg
+      # The update of this version (docs/PLAN-AUTO-UPDATE.md): the signed .app's files in one pack, and its
+      # index (links kept); an installed app downloads only the files that changed.
+      - name: Update pack
+        run: npx tsx scripts/update-pack.ts release/mac-arm64/ChrisCut.app --platform darwin-arm64 --out release/update
       # The packaged app itself (code in app.asar): opens a project, renders with animated subtitles
       # (HyperFrames), removes a background (onnxruntime) and compiles Remotion (esbuild).
       - name: Packaged app test
@@ -358,8 +389,19 @@ jobs:
           CHRISCUT_PACKAGED_APP: release/mac-arm64/ChrisCut.app/Contents/MacOS/ChrisCut
           CHRIS_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
           CHRIS_FFPROBE: ${{ github.workspace }}/vendor/ffmpeg/ffprobe
+      # The packaged app updating itself from a fake release: downloads, staging and the swap at quit.
+      - name: Packaged app updating itself
+        run: npx vitest run test/app-update-desktop.test.ts
+        env:
+          CHRISCUT_SKIP_WEB_BUILD: "1"
+          CHRISCUT_PACKAGED_APP: release/mac-arm64/ChrisCut.app/Contents/MacOS/ChrisCut
       - uses: actions/upload-artifact@v4
         with:
           name: macos
           path: release/*.dmg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-update
+          path: release/update/*
           if-no-files-found: error

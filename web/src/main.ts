@@ -40,6 +40,7 @@ import { openReframeDialog } from "./ui/reframe-dialog.js";
 import { FootageSearch } from "./ui/footage-search.js";
 import { openMediaWindow, type MediaWindowAt } from "./ui/media-window.js";
 import { BackgroundMark } from "./ui/background-mark.js";
+import { AppUpdateMark } from "./ui/app-update.js";
 import type { ReframeSettings } from "../../src/core/reframe.js";
 import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { frameSize, KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
@@ -1216,6 +1217,9 @@ function pushAnimationVersion(v: { id: string; folder: string; label: string }):
 // One mark for the work the app does on its own (the footage index, the automatic visual log), next to the preview copies mark.
 const backgroundMark = new BackgroundMark({ message: showMessage });
 $("prep").after(backgroundMark.el);
+// A newer version of the app (desktop): its mark, its card and "What's new" (docs/PLAN-AUTO-UPDATE.md).
+const appUpdateMark = new AppUpdateMark({ message: showMessage });
+backgroundMark.el.after(appUpdateMark.el);
 
 // ---------- boot ----------
 
@@ -1263,6 +1267,7 @@ connectEvents(
     // The library's visual log marks follow the snapshot (no list rebuild).
     if (ev.type === "project" && store.project) library.syncVisualLog();
     backgroundMark.onEvent(ev);
+    appUpdateMark.onEvent(ev);
     footageSearch.onEvent(ev);
   },
   (on) => {
@@ -1276,6 +1281,7 @@ connectEvents(
       void chat.load();
       void autoEdit.load();
       void backgroundMark.load();
+      void appUpdateMark.load();
       loadTranscripts();
     }
   },

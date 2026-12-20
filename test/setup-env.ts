@@ -44,6 +44,8 @@ if (process.env.CHRIS_MEANING) {
   process.env.CHRIS_MEANING_REAL = process.env.CHRIS_MEANING;
   delete process.env.CHRIS_MEANING;
 }
+// The packaged app's updater never asks GitHub for a new version (test/app-update*.test.ts use a fake feed).
+process.env.CHRISCUT_UPDATE = "off";
 // The interface (server, editor and app) in American English: tests compare
 // texts through the same messages (t()) the app shows.
 process.env.CHRISCUT_LOCALE = "en-US";

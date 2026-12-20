@@ -1,0 +1,60 @@
+{
+  "important": false,
+  "highlights": [
+    {
+      "title": { "en": "Edit with AI", "pt": "Editar com IA", "es": "Editar con IA", "zh": "AI 剪辑" },
+      "text": {
+        "en": "Say the video you want: the assistant plans it with you, screen by screen, and builds the edit. Undo it all in one click.",
+        "pt": "Diga o vídeo que você quer: o assistente planeja com você, tela a tela, e monta a edição. Desfaça tudo com um clique.",
+        "es": "Di el video que quieres: el asistente lo planea contigo, pantalla a pantalla, y arma la edición. Deshaz todo con un clic.",
+        "zh": "说出你想要的视频：助手与你逐步规划，并完成剪辑。一键即可全部撤销。"
+      }
+    },
+    {
+      "title": { "en": "Find any moment", "pt": "Encontre qualquer momento", "es": "Encuentra cualquier momento", "zh": "找到任何片段" },
+      "text": {
+        "en": "Search your footage by what it shows or by what is said, even in other words (Ctrl/Cmd+F).",
+        "pt": "Busque nas suas gravações pelo que aparece ou pelo que é dito, mesmo com outras palavras (Ctrl/Cmd+F).",
+        "es": "Busca en tus grabaciones por lo que se ve o por lo que se dice, incluso con otras palabras (Ctrl/Cmd+F).",
+        "zh": "按画面内容或说话内容搜索素材，换一种说法也能找到（Ctrl/Cmd+F）。"
+      }
+    },
+    {
+      "title": { "en": "The camera follows who speaks", "pt": "A câmera segue quem fala", "es": "La cámara sigue a quien habla", "zh": "镜头跟随说话的人" },
+      "text": {
+        "en": "Auto reframe follows the person talking and switches between people in a conversation.",
+        "pt": "O reenquadramento automático acompanha quem está falando e alterna entre as pessoas numa conversa.",
+        "es": "El reencuadre automático sigue a quien está hablando y alterna entre las personas en una conversación.",
+        "zh": "自动重新构图会跟随正在说话的人，并在对话中自动切换。"
+      }
+    },
+    {
+      "title": { "en": "Cleaner cuts", "pt": "Cortes mais limpos", "es": "Cortes más limpios", "zh": "更干净的剪切" },
+      "text": {
+        "en": "Cuts made by text land in the silences of the voice, so no word is clipped.",
+        "pt": "Os cortes feitos pelo texto caem nos silêncios da voz, sem cortar palavras ao meio.",
+        "es": "Los cortes hechos por texto caen en los silencios de la voz, sin cortar palabras.",
+        "zh": "按文本剪辑时，剪切点落在语音的停顿处，不会切断字词。"
+      }
+    },
+    {
+      "title": { "en": "Flip, freeze frame and reverse", "pt": "Espelhar, congelar e inverter", "es": "Voltear, congelar y revertir", "zh": "翻转、定格和倒放" },
+      "text": {
+        "en": "Mirror a clip, hold a frame (Shift+F) or play a clip backwards.",
+        "pt": "Espelhe um clipe, congele um quadro (Shift+F) ou toque um clipe de trás para frente.",
+        "es": "Voltea un clip, congela un fotograma (Shift+F) o reproduce un clip al revés.",
+        "zh": "镜像翻转片段、定格画面（Shift+F）或倒放片段。"
+      }
+    },
+    {
+      "title": { "en": "Show the assistant what you mean", "pt": "Mostre ao assistente o que você quer", "es": "Muestra al asistente lo que quieres", "zh": "给助手看你的意思" },
+      "text": {
+        "en": "Press P to mark a frame and send it to the assistant.",
+        "pt": "Aperte P para marcar um quadro e enviar ao assistente.",
+        "es": "Pulsa P para marcar un fotograma y enviarlo al asistente.",
+        "zh": "按 P 在画面上标注，然后发送给助手。"
+      }
+    }
+  ],
+  "resources": ["footageModel", "meaningModel", "faceModel"]
+}

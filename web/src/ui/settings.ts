@@ -9,8 +9,10 @@
  * transcription: the ElevenLabs keys, the local Whisper
  * model (whisper-panel.ts) and the default engine.
  *
+ * Updates (desktop app, app-update.ts): the state, "Check now" and the switches.
+ *
  * Layout: a navigation column (General, Performance, AI assistants, Memories,
- * Transcription, Google Drive, About) beside one scrolling page of sections;
+ * Transcription, Remotion, Google Drive, Updates, About) beside one scrolling page of sections;
  * the item of the section in view is highlighted.
  */
 import { learnedPanel } from "./learned-panel.js";
@@ -29,6 +31,7 @@ import { reframeModelPanel } from "./reframe-model-panel.js";
 import { footageModelPanel } from "./footage-model-panel.js";
 import { meaningModelPanel } from "./meaning-model-panel.js";
 import { cachePanel } from "./cache-panel.js";
+import { appUpdateState, updatesSection } from "./app-update.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
 import { secretField } from "./secret-field.js";
 
@@ -41,7 +44,7 @@ export function settingsMemoryChanged(): void {
 
 export interface SettingsOptions {
   /** Scrolls to a section when the dialog opens. */
-  section?: "transcricao" | "desempenho" | "drive" | "assistentes" | "remotion" | "memorias";
+  section?: "transcricao" | "desempenho" | "drive" | "assistentes" | "remotion" | "memorias" | "atualizacoes";
   /** Called when the dialog closes (e.g. to try a transcription again). */
   onClose?: () => void;
 }
@@ -306,6 +309,9 @@ export async function openSettings(
   reframeModel.el.append(...footageModel.rows, ...meaningModel.rows);
   // ---- Performance › Project cache: its size by kind, and cleaning.
   const cache = cachePanel({ message: (text, kind) => showStatus(text, kind ?? "") });
+  // Updates: only where the app can update itself (the desktop app, packaged).
+  const updateView = appUpdateState.get() ?? (await appUpdateState.load());
+  const updates = updateView?.supported ? updatesSection({ settings: s, save: (patch, what) => savePref(patch, what), message }) : null;
 
   // ---- Performance: graphics card or processor
   const accelBox = h("div", { class: "set-choices", role: "radiogroup", "aria-label": t("settings.encodeWith") });
@@ -353,7 +359,7 @@ export async function openSettings(
   // ---- Layout: a navigation column and the sections, one scrolling page.
   const row = (label: string, ...field: (HTMLElement | null)[]) => h("label", { class: "set-row" }, h("span", {}, label), h("div", { class: "set-field" }, ...field));
   const group = (...children: (HTMLElement | string | null)[]) => h("div", { class: "set-card" }, ...children);
-  type SectionId = "geral" | "desempenho" | "assistentes" | "memorias" | "transcricao" | "remotion" | "drive";
+  type SectionId = "geral" | "desempenho" | "assistentes" | "memorias" | "transcricao" | "remotion" | "drive" | "atualizacoes";
   const sections: { id: SectionId; ico: string; label: string; el: HTMLElement }[] = [];
   const section = (id: SectionId, ico: string, label: string, heading: HTMLElement, desc: (string | HTMLElement)[] | null, ...children: (HTMLElement | null)[]) => {
     const el = h(
@@ -447,6 +453,7 @@ export async function openSettings(
     ),
     section("remotion", "motion", t("remotion.section"), title(t("remotion.section"), "set-remotion"), [t("remotion.sectionLead")], remotion.el),
     section("drive", "cloudDown", "Google Drive", title("Google Drive", "set-drive"), null, group(driveSettingsSection(showStatus))),
+    updates ? section("atualizacoes", "download", t("appUpdate.section"), title(t("appUpdate.section"), "set-updates"), [t("appUpdate.sectionDesc")], ...updates.els) : null,
   );
 
   const navButtons = sections.map(({ id, ico, label, el }) => {
@@ -516,6 +523,7 @@ export async function openSettings(
     footageModel.dispose();
     meaningModel.dispose();
     cache.dispose();
+    updates?.dispose();
     memoryListener = null;
     dlg.remove();
     opts.onClose?.();

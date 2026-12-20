@@ -114,6 +114,7 @@
       "assets/**/*",
       "!assets/animation-libs-src/**/*",
       "docs/PROJECT-FORMAT.md",
+      "release-notes/**/*",
       "build/icon.png",
       "build/icon.ico",
       "package.json",

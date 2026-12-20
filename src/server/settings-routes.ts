@@ -22,6 +22,7 @@ import { CHAT_EFFORTS, CHAT_MODELS } from "./chat.js";
 import { checkElevenLabsKey, ElevenLabsError, type ElevenFetch } from "./elevenlabs.js";
 import { captionStylesOf, checkApiKey, type SettingsPatch, type UserSettings } from "./settings.js";
 import { MAX_CAPTION_STYLES } from "../core/captions.js";
+import { UPDATE_SETTING_KEYS } from "../core/app-update.js";
 import type { AccelerationView, SettingsView } from "./types.js";
 import { APP_VERSION } from "./version.js";
 import { getLocale, isLocale } from "../i18n/index.js";
@@ -157,6 +158,12 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       downloadFootageModel: v.downloadFootageModel,
       downloadMeaningModel: v.downloadMeaningModel,
       footageIndexAuto: v.footageIndexAuto,
+      updateCheck: v.updateCheck,
+      updateDownload: v.updateDownload,
+      updateInstallOnQuit: v.updateInstallOnQuit,
+      updateOnBattery: v.updateOnBattery,
+      updateNotifyResources: v.updateNotifyResources,
+      updateExtras: v.updateExtras,
       settingsFile: settings.file,
       version: APP_VERSION,
       desktop: !!o.desktop,
@@ -214,6 +221,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.downloadFootageModel === "boolean") patch.downloadFootageModel = b.downloadFootageModel;
       if (typeof b.downloadMeaningModel === "boolean") patch.downloadMeaningModel = b.downloadMeaningModel;
       if (typeof b.footageIndexAuto === "boolean") patch.footageIndexAuto = b.footageIndexAuto;
+      for (const k of UPDATE_SETTING_KEYS) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
       if (b.transcribeEngine === "elevenlabs" || b.transcribeEngine === "local") patch.transcribeEngine = b.transcribeEngine;
       if (typeof b.captionFont === "string" && b.captionFont.trim() && b.captionFont.length <= 200) patch.captionFont = b.captionFont.trim();

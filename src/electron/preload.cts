@@ -48,6 +48,12 @@ contextBridge.exposeInMainWorld("chrisDesktop", {
   driveImport: (): Promise<void> => ipcRenderer.invoke("drive-import"),
   showStart: (): Promise<void> => ipcRenderer.invoke("show-start"),
   finishOnboarding: (): Promise<void> => ipcRenderer.invoke("finish-onboarding"),
+  // Updates (start screen; the editor uses its server's /api/app-update).
+  update: (): Promise<unknown> => ipcRenderer.invoke("update-state"),
+  updateAction: (action: string, arg?: unknown): Promise<unknown> => ipcRenderer.invoke("update-action", action, arg),
+  onUpdate: (fn: (state: unknown) => void): void => {
+    ipcRenderer.on("update", (_e, state: unknown) => fn(state));
+  },
   onMenu: (fn: (cmd: string) => void): void => {
     ipcRenderer.on("menu", (_e, cmd: string) => fn(cmd));
   },

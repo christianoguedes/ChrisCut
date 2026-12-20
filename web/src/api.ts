@@ -4,6 +4,7 @@ import type { CaptionPreset, SavedCaptionStyle } from "../../src/core/captions.j
 import type { AutoEditOptions, AutoEditRun } from "../../src/core/auto-edit.js";
 import type { LastOptions, LearnedEdit, Learning } from "../../src/core/learning.js";
 import type { DirectorScript, JourneyPlan, JourneyStart, StepId, Stretch } from "../../src/core/journey.js";
+import type { AppUpdateView } from "../../src/core/app-update.js";
 import type {
   CacheCleanResult,
   CacheUsage,
@@ -250,6 +251,12 @@ export type SettingsPatch = Partial<
     | "downloadFootageModel"
     | "downloadMeaningModel"
     | "footageIndexAuto"
+    | "updateCheck"
+    | "updateDownload"
+    | "updateInstallOnQuit"
+    | "updateOnBattery"
+    | "updateNotifyResources"
+    | "updateExtras"
   >
 > & {
   apiKey?: string | null;
@@ -362,6 +369,13 @@ export const api = {
   /** The background lane (work the app does on its own): its state, and the person's pause. */
   background: () => req<BackgroundState>("GET", "/api/background"),
   setBackground: (paused: boolean) => req<BackgroundState>("POST", "/api/background", { paused }),
+  // Updates (desktop app; docs/PLAN-AUTO-UPDATE.md).
+  appUpdate: () => req<AppUpdateView>("GET", "/api/app-update"),
+  appUpdateCheck: () => req<AppUpdateView>("POST", "/api/app-update/check"),
+  appUpdateDownload: () => req<AppUpdateView>("POST", "/api/app-update/download"),
+  appUpdateInstall: () => req<AppUpdateView>("POST", "/api/app-update/install"),
+  appUpdateSeen: () => req<AppUpdateView>("POST", "/api/app-update/seen"),
+  appUpdateResources: (ids: string[]) => req<AppUpdateView>("POST", "/api/app-update/resources", { ids }),
   analyzeTranscript: (assetId: string, instructions?: string) =>
     req<JobSummary>("POST", `/api/transcripts/${encodeURIComponent(assetId)}/analyze`, { instructions: instructions || undefined }),
   // The Text workspace's AI jobs: each POST answers when its job ends; progress comes as `text-ai` events.

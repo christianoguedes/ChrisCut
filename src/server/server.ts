@@ -130,7 +130,7 @@ import type { ChatExtension } from "./chat-extensions.js";
 import { AutoEdit, registerAutoEditRoutes } from "./auto-edit.js";
 import { parseAutoEditOptions } from "../core/auto-edit.js";
 import { registerDeriveRoute } from "./project-derive.js";
-import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
+import { registerWhisperRoutes, whisperModelDir, whisperModelFor, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
 import { Reversals, registerReversedRoutes } from "./reversed.js";
@@ -152,6 +152,8 @@ import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
 import { FreezeError, FreezeFrames } from "./freeze-frame.js";
 import { JobQueue, type Job } from "./jobs.js";
+import { registerAppUpdateRoutes, type AppUpdater } from "./app-update.js";
+import { APP_VERSION } from "./version.js";
 import { registerExportRoutes } from "./export-project.js";
 import { AnimationImportError, checkAnimationFolder, importAnimationFile, importAnimationFolder, importAnimationScript, isAnimationScript, MAX_SCRIPT_BYTES } from "./animation-import.js";
 import { registerAboutRoutes } from "./about.js";
@@ -299,6 +301,8 @@ export interface ServerOptions {
   editDigest?: { query?: VisionQuery; graceMs?: number };
   /** Edit with AI: scripts the plan request (tests); without it the plan is the deterministic one when CHRISCUT_JOURNEY_AI=off. */
   journeyPlan?: { query?: VisionQuery };
+  /** The desktop app's updater (app-update.ts): its routes and the `app-update` event. Without it the routes answer "not supported". */
+  appUpdate?: AppUpdater;
 }
 
 export interface RunningServer {
@@ -306,6 +310,8 @@ export interface RunningServer {
   server: Server;
   /** The background lane (tests queue a task to see it hold and resume). */
   lane: BackgroundLane;
+  /** A render or an export runs or waits (the app's update waits for it). */
+  busy: () => boolean;
   close: () => Promise<void>;
 }
 
@@ -1693,6 +1699,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The search by meaning's model (gte-multilingual-base), downloaded on demand the same way.
   const meaningModel = meaningModelFor({ dir: meaningModelDir(settings.file), ...opts.meaningModel });
   registerMeaningModelRoutes(app, meaningModel);
+  // Updates (app-update.ts): the desktop app's updater, or "not supported" with the models' state.
+  const whisperModel = whisperModelFor({ dir: whisperModelDir(settings.file), ...opts.whisper });
+  registerAppUpdateRoutes(app, {
+    updater: opts.appUpdate,
+    current: APP_VERSION,
+    settings,
+    resources: { whisperModel, reframeModel, faceModel, footageModel, meaningModel },
+  });
+  const offAppUpdate = opts.appUpdate?.on((state) => broadcast({ type: "app-update", state }));
+  // A render ending lets a held update download go on.
+  jobs.on("job", (job: Job) => {
+    if ((job.type === "render" || job.type === "export") && job.status !== "running" && job.status !== "queued") opts.appUpdate?.poke();
+  });
   registerSettingsRoutes(app, {
     settings,
     reframeModel,
@@ -1713,7 +1732,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // ---------- transcription and automatic cuts ----------
 
   // The local engine's model, downloaded on demand into the settings folder (Settings › Transcription).
-  const whisperModel = new WhisperModel({ dir: path.join(path.dirname(settings.file), "whisper"), ...opts.whisper });
   registerWhisperRoutes(app, whisperModel);
   const transcripts = new Transcripts({
     dir: () => lp.dir,
@@ -2584,7 +2602,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     url,
     server,
     lane,
+    busy: () => jobs.list().some((j) => (j.type === "render" || j.type === "export") && (j.status === "running" || j.status === "queued")),
     close: async () => {
+      offAppUpdate?.();
       clearInterval(hfTimer);
       void disposeRemotionBuilds();
       sequenceRoutes.close();

@@ -11,7 +11,7 @@
  * - Menu: Arquivo (novo, abrir, importar do Google Drive, recentes, pasta do projeto), Exibir, Ajuda.
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, safeStorage, shell, type MenuItemConstructorOptions } from "electron";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants as fsc, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,13 @@ import { followLocaleSetting } from "../server/locale.js";
 import { defaultSettingsDir, fileSecretStore, newProjectCaptionStyle, UserSettings, type SecretStore } from "../server/settings.js";
 import { getLocale, onLocaleChange, t } from "../i18n/index.js";
 import { MESSAGES, type MessageKey } from "../i18n/messages/index.js";
+import { AppUpdater, codesignVerify, unsupportedView, type UpdateResource } from "../server/app-update.js";
+import type { ManualReason, UpdateResourceId } from "../core/app-update.js";
+import { reframeModelDir, reframeModelFor } from "../server/reframe-model.js";
+import { faceModelDir, faceModelFor } from "../server/face-model.js";
+import { footageModelDir, footageModelFor } from "../server/footage-model.js";
+import { meaningModelDir, meaningModelFor } from "../server/meaning-model.js";
+import { whisperModelDir, whisperModelFor } from "../server/whisper.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(HERE, "..", "..");
@@ -92,6 +99,9 @@ let driveServer: { url: string; close: () => Promise<void> } | null = null;
 let setupServer: { url: string; close: () => Promise<void> } | null = null;
 const ownUrl = (url: string) => [server, driveServer, setupServer].some((s) => !!s && url.startsWith(s.url));
 let settings: UserSettings;
+/** The app updating itself (server/app-update.ts); null when this copy cannot (development, Linux, CHRISCUT_UPDATE=off). */
+let updater: AppUpdater | null = null;
+let updateResources: Partial<Record<UpdateResourceId, UpdateResource>> = {};
 
 async function loadState(): Promise<void> {
   try {
@@ -256,6 +266,7 @@ async function openProject(file: string, o: { journey?: boolean } = {}): Promise
         log: false,
         settings,
         desktop: true,
+        appUpdate: updater ?? undefined,
         // Claude Code's sign-in page opens in the user's browser.
         openExternal: (url) => void shell.openExternal(url),
         // The agent's "screenshot of the interface".
@@ -437,6 +448,7 @@ function buildMenu(): void {
         { label: t("desktop.mShortcuts"), enabled: inProject, click: () => send("shortcuts") },
         { label: t("desktop.setup"), click: () => void showOnboarding() },
         { label: t("desktop.mDocs"), click: () => void shell.openExternal("https://github.com/christianoguedes/ChrisCut#readme") },
+        ...(updater ? [{ label: t("appUpdate.menuCheck"), click: () => void checkForUpdatesNow() }] : []),
         { type: "separator" },
         { label: t("desktop.mAboutDots"), enabled: inProject, click: () => send("about") },
         { label: t("desktop.mVersion", { version: app.getVersion() }), enabled: false },
@@ -483,6 +495,110 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// ------------------------------------------------------------------ updates (docs/PLAN-AUTO-UPDATE.md)
+
+/** The app's folder and its parent can be written to (the update swaps the folder). */
+function canReplace(root: string): boolean {
+  try {
+    accessSync(root, fsc.W_OK);
+    rmdirSync(mkdtempSync(path.join(path.dirname(root), ".chriscut-probe-")));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The installed app (the `.app` on macOS, the install folder on Windows) and why
+ * it cannot replace itself, if so. Null: no updater (development, Linux).
+ * CHRISCUT_UPDATE_FEED + CHRISCUT_UPDATE_ROOT: a test feed and a stand-in app folder.
+ */
+function installedApp(): { root: string; manual?: ManualReason } | null {
+  if (process.env.CHRISCUT_UPDATE === "off") return null;
+  const testRoot = process.env.CHRISCUT_UPDATE_ROOT;
+  if (process.env.CHRISCUT_UPDATE_FEED && testRoot) return { root: path.resolve(testRoot) };
+  if (!app.isPackaged) return null;
+  if (process.platform === "darwin") {
+    const root = path.resolve(process.execPath, "..", "..", "..");
+    if (!root.endsWith(".app")) return null;
+    if (root.startsWith("/Volumes/")) return { root, manual: "dmg" };
+    if (root.includes("/AppTranslocation/")) return { root, manual: "translocated" };
+    return canReplace(root) ? { root } : { root, manual: "readonly" };
+  }
+  if (process.platform === "win32") {
+    const root = path.dirname(process.execPath);
+    return canReplace(root) ? { root } : { root, manual: "readonly" };
+  }
+  return null;
+}
+
+function createUpdater(): void {
+  // The optional models, the same instances the editor's server uses (shared per folder).
+  updateResources = {
+    whisperModel: whisperModelFor({ dir: whisperModelDir(settings.file) }),
+    reframeModel: reframeModelFor({ dir: reframeModelDir(settings.file) }),
+    faceModel: faceModelFor({ dir: faceModelDir(settings.file) }),
+    footageModel: footageModelFor({ dir: footageModelDir(settings.file) }),
+    meaningModel: meaningModelFor({ dir: meaningModelDir(settings.file) }),
+  };
+  const where = installedApp();
+  if (!where) return;
+  updater = new AppUpdater({
+    current: app.getVersion(),
+    platform: process.env.CHRISCUT_UPDATE_PLATFORM || `${process.platform}-${process.arch}`,
+    appRoot: where.root,
+    manual: where.manual,
+    settings,
+    dir: path.join(path.dirname(settings.file), "update"),
+    notesDir: path.join(APP_ROOT, "release-notes"),
+    feedUrl: process.env.CHRISCUT_UPDATE_FEED || undefined,
+    // A test feed (test/app-update-desktop.test.ts): the first check at once.
+    checkDelayMs: process.env.CHRISCUT_UPDATE_FEED ? 500 : undefined,
+    fetch: (url, init) => netFetch(url, init),
+    onBattery: () => powerMonitor.isOnBatteryPower(),
+    busy: () => server?.busy() ?? false,
+    resources: updateResources,
+    // Windows: the uninstaller sits in the install folder but is not part of the app.
+    keep: process.platform === "win32" ? (rel) => /^Uninstall [^/]*\.exe$/i.test(rel) : undefined,
+    verifyStaged: process.platform === "darwin" && !process.env.CHRISCUT_UPDATE_ROOT ? codesignVerify : undefined,
+    quit: () => app.quit(),
+    // The new app opens after "Restart and update" (not the stand-in folder of a test).
+    relaunch: process.env.CHRISCUT_UPDATE_ROOT ? undefined : process.platform === "darwin" ? where.root : path.join(where.root, path.basename(process.execPath)),
+  });
+  updater.on((v) => {
+    if (win && !win.isDestroyed()) win.webContents.send("update", v);
+  });
+  powerMonitor.on("resume", () => updater?.resumed());
+  powerMonitor.on("on-ac", () => updater?.poke());
+  void updater.start();
+}
+
+/** Help › Check for Updates…: the answer in a native message. */
+async function checkForUpdatesNow(): Promise<void> {
+  if (!updater) return;
+  await updater.check();
+  const v = updater.view();
+  const show = (o: Electron.MessageBoxOptions) => (win ? dialog.showMessageBox(win, o) : dialog.showMessageBox(o));
+  if (!v.latest) {
+    if (v.error) await show({ type: "warning", message: t("appUpdate.checkFailed"), detail: v.error });
+    else await show({ type: "info", message: t("appUpdate.upToDate"), detail: t("appUpdate.upToDateDetail", { version: v.current }) });
+    return;
+  }
+  const message = t("appUpdate.availableTitle", { version: v.latest.version });
+  if (v.phase === "ready") {
+    const r = await show({ type: "info", message, buttons: [t("appUpdate.restart"), t("appUpdate.later")], defaultId: 0, cancelId: 1 });
+    if (r.response === 0) updater.restartAndInstall();
+  } else if (v.phase === "manual") {
+    const r = await show({ type: "info", message, detail: v.manual ? t(`appUpdate.manual.${v.manual}`) : undefined, buttons: [t("appUpdate.downloadPage"), t("appUpdate.later")], defaultId: 0, cancelId: 1 });
+    if (r.response === 0) void shell.openExternal(v.latest.url);
+  } else if (v.phase === "available" && !settings.value.updateDownload) {
+    const r = await show({ type: "info", message, buttons: [t("appUpdate.download"), t("appUpdate.later")], defaultId: 0, cancelId: 1 });
+    if (r.response === 0) void updater.download();
+  } else {
+    await show({ type: "info", message, detail: t("appUpdate.availableDetail") });
+  }
+}
+
 // ------------------------------------------------------------------ IPC (preload.cts)
 
 function registerIpc(): void {
@@ -520,8 +636,26 @@ function registerIpc(): void {
   // The start screen's texts (a file:// page without the i18n bundle).
   ipcMain.handle("strings", () => ({
     locale: getLocale(),
-    messages: Object.fromEntries(Object.keys(MESSAGES).filter((k) => k.startsWith("start.")).map((k) => [k, t(k as MessageKey)])),
+    messages: Object.fromEntries(
+      Object.keys(MESSAGES)
+        .filter((k) => k.startsWith("start.") || k.startsWith("appUpdate."))
+        .map((k) => [k, t(k as MessageKey)]),
+    ),
   }));
+  // Updates on the start screen (the editor uses its server's /api/app-update).
+  ipcMain.handle("update-state", () => updater?.view() ?? unsupportedView(app.getVersion(), settings, updateResources));
+  ipcMain.handle("update-action", async (_e, action: string, arg?: unknown) => {
+    if (!updater) return unsupportedView(app.getVersion(), settings, updateResources);
+    if (action === "check") await updater.check();
+    else if (action === "download") void updater.download();
+    else if (action === "install") updater.restartAndInstall();
+    else if (action === "seen") await updater.markSeen();
+    else if (action === "resources" && Array.isArray(arg)) updater.downloadResources(arg.filter((x): x is UpdateResourceId => typeof x === "string") as UpdateResourceId[]);
+    // The release's page: the newer version's, or the running one's ("What's new").
+    else if (action === "notes") void shell.openExternal(arg === "current" ? `${APP_RELEASES_URL}/tag/v${app.getVersion()}` : (updater.view().latest?.url ?? APP_RELEASES_URL));
+    else if (action === "page") void shell.openExternal(updater.view().latest?.url ?? APP_RELEASES_URL);
+    return updater.view();
+  });
   ipcMain.handle("drive-import", () => driveImport());
   ipcMain.handle("show-start", () => showStart());
   ipcMain.handle("finish-onboarding", () => finishOnboarding());
@@ -568,6 +702,7 @@ if (!app.requestSingleInstanceLock()) {
       // The start screen is a local page: reload it in the new language (the editor reloads itself).
       if (!currentProject && win?.webContents.getURL().startsWith("file:")) win.webContents.reload();
     });
+    createUpdater();
     registerIpc();
     power = watchPower(powerMonitor, () => server?.url);
     // The menu comes first: on macOS Cmd+C/Cmd+V/Cmd+A in text fields only work
@@ -583,6 +718,11 @@ if (!app.requestSingleInstanceLock()) {
     else await showStart();
   });
 
+
+  // An update that is ready installs as the app goes (setting, or "Restart and update").
+  app.on("will-quit", () => {
+    updater?.installAtQuit();
+  });
 
   // Closing the window quits, on macOS too: the project's server lives with it.
   app.on("window-all-closed", () => {

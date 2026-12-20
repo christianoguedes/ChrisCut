@@ -7,6 +7,7 @@ import type { CutSuggestion } from "../core/transcript.js";
 import type { AutoEditOptions, AutoEditRun } from "../core/auto-edit.js";
 import type { GuidePicks } from "../core/anim-guide.js";
 import type { FrameMarksInput } from "../core/markup-block.js";
+import type { AppUpdateView } from "../core/app-update.js";
 
 export interface MediaSummary {
   kind: "video" | "image" | "audio";
@@ -444,6 +445,8 @@ export type ServerEvent =
   | { type: "job"; job: JobSummary }
   /** The background lane changed (work the app does on its own: the footage index, the automatic visual log). */
   | { type: "background"; state: BackgroundState }
+  /** The desktop app's updater changed (GET /api/app-update gives the same; docs/PLAN-AUTO-UPDATE.md). */
+  | { type: "app-update"; state: AppUpdateView }
   /** A footage index moved on (progress of the file being indexed; a change of state comes with a "project" event). */
   | { type: "footage"; state: FootageState }
   | { type: "chat"; event: ChatEvent }
@@ -613,6 +616,13 @@ export interface SettingsView {
   downloadMeaningModel: boolean;
   /** Index the project's footage on its own, in the background, once the model is downloaded (default true). */
   footageIndexAuto: boolean;
+  /** Updates (docs/PLAN-AUTO-UPDATE.md): check, download in the background, install at quit, on battery, offer new models, always download extra resources. */
+  updateCheck: boolean;
+  updateDownload: boolean;
+  updateInstallOnQuit: boolean;
+  updateOnBattery: boolean;
+  updateNotifyResources: boolean;
+  updateExtras: boolean;
   settingsFile: string;
   version: string;
   /** Running inside the desktop app. */

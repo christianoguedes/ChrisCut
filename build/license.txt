@@ -45,7 +45,7 @@ Some features depend on third-party services (Anthropic, OpenAI, Google, ElevenL
 
 5. Third-party programs
 
-ChrisCut includes open source programs, each under its own license; the list and the texts are in "About ChrisCut". Some components are downloaded when you ask (the AI assistants' programs, the transcription, auto reframe and footage search models, and Remotion) and follow their authors' licenses; Remotion requires you to declare your license.
+ChrisCut includes open source programs, each under its own license; the list and the texts are in "About ChrisCut". Some components are downloaded when you ask (the AI assistants' programs, the transcription, auto reframe and footage search models, and Remotion; the models also by themselves if you turn on "Always download extra resources") and follow their authors' licenses; Remotion requires you to declare your license.
 
 6. Your content
 
@@ -88,6 +88,7 @@ Summary
 - We do not collect, receive or store your personal data, your videos or your credentials. Nothing is sent to the developer's servers.
 - ChrisCut is an AI editor: project data, images included, is sent straight from your computer to the AI assistant you choose (Part 1, section 2).
 - When you use another feature that depends on a third-party service (Google, ElevenLabs, music catalogs), the app talks to that service directly from your computer.
+- The desktop app checks GitHub for new versions of ChrisCut by itself and downloads them in the background (Settings > Updates turns this off). Only the files are requested, as in any download: nothing about you or your projects is sent.
 
 1. Data that stays on your computer
 
@@ -120,7 +121,7 @@ Some features use external services with your own accounts and keys:
 - ElevenLabs: transcription and cleanup of the audio of the parts you choose, and narration (text to speech) of the texts you ask for.
 - Google: sign-in and Google Drive, as described above.
 - Openverse and incompetech.com: music search and download.
-- GitHub, npm and Hugging Face: download of installers, updates, the assistants' programs and models.
+- GitHub, npm and Hugging Face: download of installers, updates, the assistants' programs and models. The desktop app asks GitHub for the latest version every few hours and downloads its update in the background; with "Always download extra resources" on, it also downloads the optional models by itself. Both are set in Settings > Updates.
 
 In these cases the data goes straight from your computer to the service, without passing through any server of ours. Each service handles it under its own terms and privacy policy.
 

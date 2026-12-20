@@ -44,7 +44,7 @@ if (someStartsWith("node_modules/remotion/") || someStartsWith("node_modules/@re
 if (someStartsWith("node_modules/@anthropic-ai/claude-agent-sdk-")) fail("Claude Code should not be in the app");
 
 // The prompt's project manual, the ChrisCut skills, the licenses ("About ChrisCut").
-for (const f of ["docs/PROJECT-FORMAT.md", "assets/agent-skills/chriscut-remotion/SKILL.md", "assets/agent-skills/chriscut-hyperframes/SKILL.md", "dist/licenses.json", "dist/THIRD-PARTY-NOTICES.txt", "dist/electron/main.js", "electron/start.html"])
+for (const f of ["docs/PROJECT-FORMAT.md", "assets/agent-skills/chriscut-remotion/SKILL.md", "assets/agent-skills/chriscut-hyperframes/SKILL.md", "dist/licenses.json", "dist/THIRD-PARTY-NOTICES.txt", "dist/electron/main.js", "electron/start.html", "release-notes/next.json"])
   if (!has(f)) fail(`${f} is not in the app`);
 
 // Unpacked, opened by other programs.

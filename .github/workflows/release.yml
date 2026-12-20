@@ -7,9 +7,13 @@
 # from anywhere else), runs the tests, builds the installers with the new version and
 # only then: makes the "Version X.Y.Z" commit (npm version: package.json and
 # package-lock.json), brings that commit to main, creates the vX.Y.Z tag, publishes
-# the GitHub Release with the installers and the notes (commit titles since the
-# previous version) and deletes the branch. If anything fails, nothing is published:
-# fix it on main and push the branch again.
+# the GitHub Release with the installers and the notes (the version's highlights from
+# release-notes/next.json, then the commit titles since the previous version) and
+# deletes the branch. The Release also carries the update (docs/PLAN-AUTO-UPDATE.md):
+# each platform's pack and index, and update.json, which installed apps read at
+# releases/latest/download/update.json. In the "Version" commit next.json becomes
+# release-notes/X.Y.Z.json and an empty next.json starts the next version. If
+# anything fails, nothing is published: fix it on main and push the branch again.
 name: Release
 
 on:
@@ -104,6 +108,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+      # tsx and zod, for update.json (scripts/update-manifest.ts).
+      - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@v4
         with:
           path: dist-release
@@ -111,7 +118,8 @@ jobs:
       - name: Commit "Version", main and tag
         run: |
           ls -l dist-release
-          ls dist-release/*.exe dist-release/*.dmg >/dev/null || { echo "::error::faltam os instaladores"; exit 1; }
+          ls dist-release/*.exe dist-release/*.dmg >/dev/null || { echo "::error::the installers are missing"; exit 1; }
+          ls dist-release/*.update-asset.json dist-release/*.pack dist-release/*.index.json.gz >/dev/null || { echo "::error::the update packs are missing"; exit 1; }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Same check as at the start: the main may have been rewritten meanwhile.
@@ -119,13 +127,26 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_SHA is no longer on main"; exit 1; }
           git checkout -q "$GITHUB_SHA"
           npm version "$VERSION" --no-git-tag-version
+          # The release notes: next.json is this version's; an empty one starts the next.
+          if [ -f release-notes/next.json ]; then
+            git mv release-notes/next.json "release-notes/$VERSION.json"
+            echo '{ "important": false, "highlights": [], "resources": [] }' > release-notes/next.json
+            git add release-notes
+          fi
           git commit -q -am "Version $VERSION"
           git tag -a "v$VERSION" -m "Version $VERSION"
           tagged=$(git rev-parse HEAD)
           # The main gets the version commit: directly when it hasn't moved, merged otherwise.
           if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
             git checkout -q origin/main
-            git merge -q --no-edit -m "Version $VERSION on main" "$tagged"
+            if ! git merge -q --no-edit -m "Version $VERSION on main" "$tagged"; then
+              # Only next.json may clash (a highlight added on main meanwhile): main's is kept.
+              [ "$(git diff --name-only --diff-filter=U)" = "release-notes/next.json" ] || { echo "::error::the Version commit does not merge into main"; exit 1; }
+              git checkout --ours release-notes/next.json
+              git add release-notes/next.json
+              git commit -q --no-edit
+              echo "::warning::release-notes/next.json changed on main during the release: main's was kept; take the highlights of $VERSION out of it"
+            fi
           fi
           # Both or neither.
           git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
@@ -135,7 +156,15 @@ jobs:
           prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$tag^" 2>/dev/null || true)
           range="${prev:+$prev..}$tag"
           changes=$(git log --no-merges --pretty='- %s' "$range" | grep -v -E '^- (v?[0-9]+\.[0-9]+\.[0-9]+|Versão [0-9]|Version [0-9])' || true)
+          # update.json: what installed apps read to update (the notes, the packs, the versions so far).
+          count=$(printf '%s\n' "$changes" | grep -c '^- ' || true)
+          history=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 50 | tr '\n' ' ')
+          notes=()
+          if [ -f "release-notes/$VERSION.json" ]; then notes=(--notes "release-notes/$VERSION.json"); fi
+          npx tsx scripts/update-manifest.ts --version "$VERSION" --assets dist-release "${notes[@]}" \
+            --changes "$count" --history "$history" --out dist-release/update.json --highlights-md highlights.md
           {
+            cat highlights.md
             echo "## What changed${prev:+ since $prev}"
             echo
             echo "${changes:-- (no changes recorded)}"
@@ -146,7 +175,7 @@ jobs:
             echo
             echo '**Mac (Apple Silicon, M1 or newer):** download the .dmg file below, open it and drag ChrisCut to Applications. It is not signed by Apple: the first time, right-click the app → **Open** (on macOS 15 or newer, if the option does not show, go to System Settings → Privacy & Security → **Open Anyway**). If macOS says the app "is damaged", run in Terminal: `xattr -dr com.apple.quarantine /Applications/ChrisCut.app`.'
           } > notes.md
-          gh release create "$tag" dist-release/*.exe dist-release/*.dmg --verify-tag --title "ChrisCut $VERSION" --notes-file notes.md --latest
+          gh release create "$tag" dist-release/*.exe dist-release/*.dmg dist-release/*.pack dist-release/*.index.json.gz dist-release/update.json --verify-tag --title "ChrisCut $VERSION" --notes-file notes.md --latest
       - name: Delete the branch
         if: always()
         run: git push origin --delete "$GITHUB_REF_NAME" || true

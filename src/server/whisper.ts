@@ -113,6 +113,25 @@ export class WhisperModel extends ModelDownload {
   }
 }
 
+/** The model's folder next to the settings file. */
+export const whisperModelDir = (settingsFile: string) => path.join(path.dirname(settingsFile), "whisper");
+
+const shared = new Map<string, WhisperModel>();
+
+/**
+ * The model of a folder, shared by every server of the process and the
+ * updater's extra resources (two downloads into the same file never run at
+ * once). Options that replace the download (tests: `fetch`, `spec`) make a
+ * new, unshared instance.
+ */
+export function whisperModelFor(o: WhisperModelOptions): WhisperModel {
+  if (o.fetch || o.spec) return new WhisperModel(o);
+  const key = path.resolve(o.dir);
+  let m = shared.get(key);
+  if (!m) shared.set(key, (m = new WhisperModel({ dir: key })));
+  return m;
+}
+
 /** ISO 639-1 code whisper.cpp understands ("pt-br" → "pt", "por" → "pt"); undefined: detect. */
 export function whisperLanguage(lang: string | undefined): string | undefined {
   if (!lang) return undefined;

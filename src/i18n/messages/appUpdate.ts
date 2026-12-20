@@ -1,0 +1,155 @@
+import type { Msgs } from "./types.js";
+
+/** The app updating itself (docs/PLAN-AUTO-UPDATE.md): the notice, "What's new", Settings › Updates, the start screen, the menu. */
+export default {
+  // ---- the updater's errors (server)
+  "appUpdate.errCheck": { en: "Could not check for updates: {message}", pt: "Não foi possível procurar atualizações: {message}", es: "No se pudieron buscar actualizaciones: {message}", zh: "无法检查更新：{message}" },
+  "appUpdate.errDownload": { en: "The update could not be downloaded: {message}", pt: "Não foi possível baixar a atualização: {message}", es: "No se pudo descargar la actualización: {message}", zh: "无法下载更新：{message}" },
+  "appUpdate.errInstall": {
+    en: "The last update could not be installed ({reason}). It is tried again when the app quits.",
+    pt: "A última atualização não pôde ser instalada ({reason}). Ela é tentada de novo quando o app fechar.",
+    es: "La última actualización no se pudo instalar ({reason}). Se intentará de nuevo al cerrar la app.",
+    zh: "上次更新未能安装（{reason}）。关闭应用时会再次尝试。",
+  },
+  "appUpdate.errFeed": { en: "the update information is not valid", pt: "as informações da atualização não são válidas", es: "la información de la actualización no es válida", zh: "更新信息无效" },
+
+  // ---- the menu and its messages (desktop)
+  "appUpdate.menuCheck": { en: "Check for Updates…", pt: "Procurar atualizações…", es: "Buscar actualizaciones…", zh: "检查更新…" },
+  "appUpdate.upToDate": { en: "ChrisCut is up to date", pt: "O ChrisCut está atualizado", es: "ChrisCut está actualizado", zh: "ChrisCut 已是最新版本" },
+  "appUpdate.upToDateDetail": { en: "You have the latest version, {version}.", pt: "Você tem a versão mais recente, {version}.", es: "Tienes la versión más reciente, {version}.", zh: "你使用的是最新版本 {version}。" },
+  "appUpdate.checkFailed": { en: "Could not check for updates", pt: "Não foi possível procurar atualizações", es: "No se pudieron buscar actualizaciones", zh: "无法检查更新" },
+  "appUpdate.availableTitle": { en: "ChrisCut {version} is available", pt: "O ChrisCut {version} está disponível", es: "ChrisCut {version} está disponible", zh: "ChrisCut {version} 已发布" },
+  "appUpdate.availableDetail": {
+    en: "It is downloading in the background. You will see a notice when it is ready.",
+    pt: "Ela está sendo baixada em segundo plano. Um aviso aparece quando estiver pronta.",
+    es: "Se está descargando en segundo plano. Verás un aviso cuando esté lista.",
+    zh: "正在后台下载，准备好后会通知你。",
+  },
+  "appUpdate.later": { en: "Later", pt: "Depois", es: "Más tarde", zh: "稍后" },
+
+  // ---- the notice (editor's top bar, start screen)
+  "appUpdate.tipDownloading": { en: "Downloading ChrisCut {version}: {pct}%", pt: "Baixando o ChrisCut {version}: {pct}%", es: "Descargando ChrisCut {version}: {pct}%", zh: "正在下载 ChrisCut {version}：{pct}%" },
+  "appUpdate.tipReady": { en: "ChrisCut {version} is ready to install", pt: "O ChrisCut {version} está pronto para instalar", es: "ChrisCut {version} está listo para instalar", zh: "ChrisCut {version} 已可安装" },
+  "appUpdate.tipAvailable": { en: "ChrisCut {version} is available", pt: "O ChrisCut {version} está disponível", es: "ChrisCut {version} está disponible", zh: "ChrisCut {version} 已发布" },
+  "appUpdate.tipManual": { en: "ChrisCut {version} is available on the site", pt: "O ChrisCut {version} está disponível no site", es: "ChrisCut {version} está disponible en el sitio", zh: "ChrisCut {version} 已在网站发布" },
+  "appUpdate.kind.features": { en: "New version", pt: "Nova versão", es: "Nueva versión", zh: "新版本" },
+  "appUpdate.kind.important": { en: "Important update", pt: "Atualização importante", es: "Actualización importante", zh: "重要更新" },
+  "appUpdate.kind.fixes": { en: "Fixes and improvements", pt: "Correções e melhorias", es: "Correcciones y mejoras", zh: "修复与改进" },
+  "appUpdate.changes.one": { en: "{n} change", pt: "{n} mudança", es: "{n} cambio", zh: "{n} 项更改" },
+  "appUpdate.changes.other": { en: "{n} changes", pt: "{n} mudanças", es: "{n} cambios", zh: "{n} 项更改" },
+  "appUpdate.alsoIncludes": { en: "Also includes {versions}", pt: "Inclui também a {versions}", es: "Incluye también la {versions}", zh: "同时包含 {versions}" },
+  "appUpdate.restart": { en: "Restart and update", pt: "Reiniciar e atualizar", es: "Reiniciar y actualizar", zh: "重启并更新" },
+  "appUpdate.onQuit": { en: "On quit", pt: "Ao fechar", es: "Al cerrar", zh: "退出时" },
+  "appUpdate.onQuitTip": { en: "It installs when you close ChrisCut", pt: "Ela é instalada quando você fechar o ChrisCut", es: "Se instala cuando cierres ChrisCut", zh: "关闭 ChrisCut 时安装" },
+  "appUpdate.download": { en: "Download", pt: "Baixar", es: "Descargar", zh: "下载" },
+  "appUpdate.downloadPage": { en: "Download page", pt: "Página de download", es: "Página de descarga", zh: "下载页面" },
+  "appUpdate.fullNotes": { en: "All the changes", pt: "Todas as mudanças", es: "Todos los cambios", zh: "全部更改" },
+  "appUpdate.downloadingPct": { en: "Downloading… {pct}%", pt: "Baixando… {pct}%", es: "Descargando… {pct}%", zh: "正在下载… {pct}%" },
+  "appUpdate.waitBattery": { en: "Waits for the computer to be plugged in", pt: "Aguarda o computador ser ligado na tomada", es: "Espera a que la computadora esté enchufada", zh: "等待电脑接通电源" },
+  "appUpdate.waitBusy": { en: "Waits for the render to finish", pt: "Aguarda a renderização terminar", es: "Espera a que termine el render", zh: "等待渲染完成" },
+  "appUpdate.manual.dmg": {
+    en: "ChrisCut is running from the disk image. Drag it to Applications so it updates by itself; for now, download the new version from the site.",
+    pt: "O ChrisCut está rodando de dentro da imagem de disco. Arraste-o para Aplicativos para ele se atualizar sozinho; por enquanto, baixe a nova versão no site.",
+    es: "ChrisCut se está ejecutando desde la imagen de disco. Arrástralo a Aplicaciones para que se actualice solo; por ahora, descarga la nueva versión del sitio.",
+    zh: "ChrisCut 正从磁盘映像运行。把它拖到“应用程序”后即可自动更新；目前请从网站下载新版本。",
+  },
+  "appUpdate.manual.translocated": {
+    en: "Move ChrisCut to the Applications folder so it updates by itself; for now, download the new version from the site.",
+    pt: "Mova o ChrisCut para a pasta Aplicativos para ele se atualizar sozinho; por enquanto, baixe a nova versão no site.",
+    es: "Mueve ChrisCut a la carpeta Aplicaciones para que se actualice solo; por ahora, descarga la nueva versión del sitio.",
+    zh: "把 ChrisCut 移到“应用程序”文件夹后即可自动更新；目前请从网站下载新版本。",
+  },
+  "appUpdate.manual.readonly": {
+    en: "ChrisCut cannot write to its own folder, so it cannot update by itself: download the new version from the site.",
+    pt: "O ChrisCut não consegue gravar na própria pasta, então não pode se atualizar sozinho: baixe a nova versão no site.",
+    es: "ChrisCut no puede escribir en su propia carpeta, así que no puede actualizarse solo: descarga la nueva versión del sitio.",
+    zh: "ChrisCut 无法写入自己的文件夹，因此不能自动更新：请从网站下载新版本。",
+  },
+  "appUpdate.manual.platform": {
+    en: "There is no automatic update for this computer: download the new version from the site.",
+    pt: "Não há atualização automática para este computador: baixe a nova versão no site.",
+    es: "No hay actualización automática para esta computadora: descarga la nueva versión del sitio.",
+    zh: "这台电脑没有自动更新：请从网站下载新版本。",
+  },
+
+  // ---- "What's new"
+  "appUpdate.whatsNewTitle": { en: "What's new in ChrisCut {version}", pt: "Novidades do ChrisCut {version}", es: "Novedades de ChrisCut {version}", zh: "ChrisCut {version} 新功能" },
+  "appUpdate.newResources": { en: "New resources", pt: "Recursos novos", es: "Recursos nuevos", zh: "新资源" },
+  "appUpdate.resourcesTip": {
+    en: "Optional models that run on this computer. You can also download them later in Settings.",
+    pt: "Modelos opcionais que rodam neste computador. Você também pode baixá-los depois em Configurações.",
+    es: "Modelos opcionales que se ejecutan en esta computadora. También puedes descargarlos más tarde en Configuración.",
+    zh: "在本机运行的可选模型，也可以稍后在设置中下载。",
+  },
+  "appUpdate.downloadAll": { en: "Download all · {size}", pt: "Baixar todos · {size}", es: "Descargar todos · {size}", zh: "全部下载 · {size}" },
+  "appUpdate.queued": { en: "In line", pt: "Na fila", es: "En cola", zh: "排队中" },
+  "appUpdate.installed": { en: "Downloaded", pt: "Baixado", es: "Descargado", zh: "已下载" },
+  "appUpdate.gotIt": { en: "Got it", pt: "Entendi", es: "Entendido", zh: "知道了" },
+  "appUpdate.res.whisperModel": { en: "Local transcription", pt: "Transcrição local", es: "Transcripción local", zh: "本地转录" },
+  "appUpdate.res.reframeModel": { en: "Auto reframe", pt: "Reenquadramento automático", es: "Reencuadre automático", zh: "自动重新构图" },
+  "appUpdate.res.faceModel": { en: "Who speaks (faces)", pt: "Quem fala (rostos)", es: "Quién habla (rostros)", zh: "谁在说话（人脸）" },
+  "appUpdate.res.footageModel": { en: "Search by picture", pt: "Busca pela imagem", es: "Búsqueda por imagen", zh: "按画面搜索" },
+  "appUpdate.res.meaningModel": { en: "Search by meaning", pt: "Busca pelo sentido", es: "Búsqueda por sentido", zh: "按语义搜索" },
+
+  // ---- Settings › Updates
+  "appUpdate.section": { en: "Updates", pt: "Atualizações", es: "Actualizaciones", zh: "更新" },
+  "appUpdate.sectionDesc": {
+    en: "New versions of ChrisCut and the optional resources.",
+    pt: "Novas versões do ChrisCut e os recursos opcionais.",
+    es: "Nuevas versiones de ChrisCut y los recursos opcionales.",
+    zh: "ChrisCut 的新版本和可选资源。",
+  },
+  "appUpdate.version": { en: "Version {version}", pt: "Versão {version}", es: "Versión {version}", zh: "版本 {version}" },
+  "appUpdate.state.upToDate": { en: "Up to date", pt: "Atualizado", es: "Actualizado", zh: "已是最新" },
+  "appUpdate.state.checking": { en: "Checking…", pt: "Procurando…", es: "Buscando…", zh: "正在检查…" },
+  "appUpdate.lastCheck": { en: "Last checked {when}", pt: "Última verificação {when}", es: "Última comprobación {when}", zh: "上次检查 {when}" },
+  "appUpdate.checkNow": { en: "Check now", pt: "Procurar agora", es: "Buscar ahora", zh: "立即检查" },
+  "appUpdate.set.check": { en: "Check for updates by itself", pt: "Procurar atualizações sozinho", es: "Buscar actualizaciones automáticamente", zh: "自动检查更新" },
+  "appUpdate.set.checkTip": {
+    en: "Looks for a new version when the app opens and every few hours. Only the latest version's information is read from GitHub.",
+    pt: "Procura uma nova versão quando o app abre e a cada poucas horas. Só as informações da versão mais recente são lidas do GitHub.",
+    es: "Busca una nueva versión al abrir la app y cada pocas horas. Solo se lee del GitHub la información de la versión más reciente.",
+    zh: "在应用打开时以及每隔几小时检查新版本。只会从 GitHub 读取最新版本的信息。",
+  },
+  "appUpdate.set.download": { en: "Download in the background", pt: "Baixar em segundo plano", es: "Descargar en segundo plano", zh: "在后台下载" },
+  "appUpdate.set.downloadTip": {
+    en: "Downloads only what changed, while you work. Nothing is installed without you.",
+    pt: "Baixa só o que mudou, enquanto você trabalha. Nada é instalado sem você.",
+    es: "Descarga solo lo que cambió, mientras trabajas. Nada se instala sin ti.",
+    zh: "在你工作时只下载有变化的部分。未经你同意不会安装。",
+  },
+  "appUpdate.set.installOnQuit": { en: "Install when the app quits", pt: "Instalar ao fechar o app", es: "Instalar al cerrar la app", zh: "退出应用时安装" },
+  "appUpdate.set.installOnQuitTip": {
+    en: "A downloaded version is installed when you close ChrisCut. Off: only with Restart and update.",
+    pt: "Uma versão baixada é instalada quando você fecha o ChrisCut. Desligado: só com Reiniciar e atualizar.",
+    es: "Una versión descargada se instala cuando cierras ChrisCut. Apagado: solo con Reiniciar y actualizar.",
+    zh: "关闭 ChrisCut 时安装已下载的版本。关闭此项：只能通过“重启并更新”。",
+  },
+  "appUpdate.set.onBattery": { en: "Also download on battery", pt: "Baixar também na bateria", es: "Descargar también con batería", zh: "使用电池时也下载" },
+  "appUpdate.set.onBatteryTip": {
+    en: "Off: downloads wait for the computer to be plugged in.",
+    pt: "Desligado: os downloads aguardam o computador estar na tomada.",
+    es: "Apagado: las descargas esperan a que la computadora esté enchufada.",
+    zh: "关闭时：下载会等到电脑接通电源。",
+  },
+  "appUpdate.set.notifyResources": { en: "Notify about new resources", pt: "Avisar sobre recursos novos", es: "Avisar de recursos nuevos", zh: "提示新资源" },
+  "appUpdate.set.notifyResourcesTip": {
+    en: "After an update, What's new offers the optional models the version brings, with their size.",
+    pt: "Depois de uma atualização, as Novidades oferecem os modelos opcionais que a versão traz, com o tamanho.",
+    es: "Después de una actualización, Novedades ofrece los modelos opcionales que trae la versión, con su tamaño.",
+    zh: "更新后，“新功能”会列出该版本带来的可选模型及其大小。",
+  },
+  "appUpdate.set.extras": { en: "Always download extra resources", pt: "Baixar sempre os recursos extras", es: "Descargar siempre los recursos extra", zh: "始终下载额外资源" },
+  "appUpdate.set.extrasTip": {
+    en: "Downloads every optional model by itself, new or updated: local transcription, auto reframe, faces, search by picture and by meaning (a few GB in all).",
+    pt: "Baixa sozinho todo modelo opcional, novo ou atualizado: transcrição local, reenquadramento, rostos, busca pela imagem e pelo sentido (alguns GB no total).",
+    es: "Descarga solo cada modelo opcional, nuevo o actualizado: transcripción local, reencuadre, rostros, búsqueda por imagen y por sentido (algunos GB en total).",
+    zh: "自动下载每个可选模型（新的或更新的）：本地转录、自动重新构图、人脸、按画面和按语义搜索（总计数 GB）。",
+  },
+
+  // ---- the start screen's chip
+  "appUpdate.chipReady": { en: "{version} ready · Restart", pt: "{version} pronta · Reiniciar", es: "{version} lista · Reiniciar", zh: "{version} 已就绪 · 重启" },
+  "appUpdate.chipDownloading": { en: "{version} · {pct}%", pt: "{version} · {pct}%", es: "{version} · {pct}%", zh: "{version} · {pct}%" },
+  "appUpdate.close": { en: "Close", pt: "Fechar", es: "Cerrar", zh: "关闭" },
+  "appUpdate.chipAvailable": { en: "{version} available", pt: "{version} disponível", es: "{version} disponible", zh: "{version} 可用" },
+} satisfies Msgs;

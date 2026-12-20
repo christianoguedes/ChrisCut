@@ -17,6 +17,10 @@ export interface DesktopBridge {
   /** The first-run setup is done: on to the start screen (or back to the open project). */
   finishOnboarding?(): Promise<void>;
   onMenu(fn: (cmd: string) => void): void;
+  /** Updates, for the start screen (the editor uses its server's /api/app-update). */
+  update?(): Promise<unknown>;
+  updateAction?(action: "check" | "download" | "install" | "seen" | "resources" | "notes" | "page", arg?: unknown): Promise<unknown>;
+  onUpdate?(fn: (state: unknown) => void): void;
 }
 
 declare global {

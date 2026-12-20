@@ -129,6 +129,20 @@ export const SettingsSchema = z.object({
   captionStyleDefault: z.string().min(1).max(40).optional(),
   /** The last caption look the person used, saved as a style or not (D2): new projects and the Text workspace start from it. */
   captionStyleLast: CaptionPresetSchema.optional(),
+  /** Updates (docs/PLAN-AUTO-UPDATE.md): look for a new version by itself. */
+  updateCheck: z.boolean().default(true),
+  /** Download a new version in the background (only what changed). */
+  updateDownload: z.boolean().default(true),
+  /** Install a downloaded version when the app quits. */
+  updateInstallOnQuit: z.boolean().default(true),
+  /** The update's download (and the extra resources) also run on battery. */
+  updateOnBattery: z.boolean().default(false),
+  /** "What's new" offers the models a version brings. */
+  updateNotifyResources: z.boolean().default(true),
+  /** "Always download extra resources": every optional model, new or updated, by itself (off by default). */
+  updateExtras: z.boolean().default(false),
+  /** The last version "What's new" was shown (or recorded) for. */
+  updateSeenVersion: z.string().max(40).optional(),
 });
 export type Settings = z.output<typeof SettingsSchema>;
 export type SettingsPatch = Partial<Settings> & { apiKey?: string | null };
@@ -390,7 +404,20 @@ export class UserSettings {
     this.listeners.add(fn);
   }
 
-  async update(patch: SettingsPatch): Promise<Settings> {
+  private writing: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Changes and saves the settings. Updates run one at a time, each from the
+   * last one's result: two at once (a switch in Settings while the updater
+   * records a version) would share the temporary file and lose a change.
+   */
+  update(patch: SettingsPatch): Promise<Settings> {
+    const run = this.writing.then(() => this.apply(patch));
+    this.writing = run.catch(() => {});
+    return run;
+  }
+
+  private async apply(patch: SettingsPatch): Promise<Settings> {
     const { apiKey, ...rest } = patch;
     const next = SettingsSchema.parse({ ...this.data, ...rest });
     // Another sign-in (subscription or key) may reach other models: the list is learned again.
