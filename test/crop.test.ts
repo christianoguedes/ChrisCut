@@ -240,6 +240,8 @@ describe("crop: preview matches the render", () => {
     await page.keyboard.press("Control+z");
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "pip")!.crop?.right)).toBe(0.15);
     // Soft edge: dragging the text 20 px to the right adds 20 (from 30).
+    // The inspector scrolls: the field is at its bottom edge, and below it where the fonts make the panel taller.
+    await sec.locator(".drag-text").scrollIntoViewIfNeeded();
     const ft = (await sec.locator(".drag-text").boundingBox())!;
     await page.mouse.move(ft.x + 10, ft.y + ft.height / 2);
     await page.mouse.down();

@@ -163,7 +163,8 @@ async function clearTracks(): Promise<void> {
 
 const dlg = () => page.locator("dialog.reframe-dlg");
 async function menuOf(clipId: string): Promise<string[]> {
-  const b = (await page.locator(`[data-clip="${clipId}"]`).boundingBox())!;
+  // A timeline re-render may replace the clip right then: its box once it is on screen.
+  const b = await boxOf(page.locator(`[data-clip="${clipId}"]`));
   await page.mouse.click(b.x + Math.min(30, b.width / 2), b.y + b.height / 2, { button: "right" });
   await page.locator(".ctx-menu").waitFor();
   const labels = await page.locator(".ctx-menu .ctx-label").allTextContents();

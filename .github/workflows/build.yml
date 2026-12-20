@@ -99,4 +99,6 @@ jobs:
           name: test-report-${{ matrix.shard }}-${{ github.run_attempt }}
           path: test/.tmp/ci-report-*.json
           if-no-files-found: ignore
+          # test/.tmp is a hidden folder, which upload-artifact leaves out unless told.
+          include-hidden-files: true
           retention-days: 30
