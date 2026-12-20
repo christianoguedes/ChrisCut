@@ -9,7 +9,7 @@ You cannot edit what you have not seen. Three things tell you what the footage h
 
 - **what is said**: the transcript of each file (`read_transcript`) and the script of the edit (`get_script`);
 - **what is seen**: the visual log of each file (`read_visual_log`): its scenes with times, one line each, and a summary;
-- **where something is**: the footage search (`search_footage`, `find_similar`), over the pictures and over the words.
+- **where something is**: the footage search (`search_footage`, `find_similar`), over the pictures, the words and what they mean.
 
 `screenshot` shows one instant of the **edit**; it checks a choice, it does not replace knowing the material. The visual log and the search tools are not on every computer: «What this editor can do here» in your instructions, or `get_capabilities`, says what is ready.
 
@@ -23,12 +23,14 @@ Times in a log, a transcript and a search hit are seconds **in the file**. On th
 
 ## Find a shot
 
-`search_footage({ query })`: write a short description of the picture you want, as a phrase: "a hand opening a door", "wide shot of the city at night", "two people laughing at a table". Not a question, not a list of keywords. Words that were spoken work too.
+`search_footage({ query })`: say what you want in plain words, as a short phrase: "a hand opening a door", "wide shot of the city at night", "two people laughing at a table", "where she talks about leaving her job". Not a question, not a list of keywords. One search looks three ways: at the pictures, at the words that were said, and, when the meaning model is downloaded, at what was said in other words (a passage about the same thing, even in another language).
 
 - `scope: "library"` (default) looks at every file of the project, also the ones not on the timeline; `"timeline"` only at what the clips play. `assets` limits it to some files.
 - Each hit: `asset`, `at` (the best second; for a `"log"` hit, the frame of the described scene that looks most like the query), `range` (start and end of the moment), `by` (`"visual"`, `"speech"` or `"log"`), `score`, `weak`. Scenes whose description matches equally come ordered by how much their picture looks like the query.
+- `score` (0..1) is how likely the hit is what was asked, comparable between hits found by picture, by words and by meaning: the list is in that order. Under 0.3 the hit is marked `weak`: it may not be about that at all. `also` lists the other ways that found the same moment (a picture that shows what is being said there): such a hit is usually right.
+- A hit with `match: "meaning"` was found by what is said, not by its words: its `range` is a passage of several sentences. Before cutting there, read the script at that place with `get_script` and choose the exact sentence.
 - The picture search is good at scenes, people, actions and places. It is weak at colours, visual style, small objects and text on screen. It always answers its best guess: a `weak` hit may not be there at all. **Look before you rely on it**: for a moment on the timeline, `screenshot` at its timeline time; otherwise the visual log's line for that scene.
-- The answer says how much of the footage it looked at: while the index is being made, some files are not searched yet. Say so rather than "there is no such shot".
+- The answer says how much of the footage it looked at: while the indexes are being made, some files are not searched yet (pictures or meaning). Say so rather than "there is no such shot".
 - `find_similar({ asset, time })` finds moments that look like one you have: more of the same place or subject, and the near-duplicates of a shot.
 
 Without the search tools: the visual logs' scene lines are your index; read them and choose by their times.

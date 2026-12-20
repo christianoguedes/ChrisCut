@@ -1,6 +1,13 @@
 # Plan: search what is said by its meaning
 
-Status: **designed and measured, not implemented.** This document is the work order. It is written so that an agent that did not take part in the study can build the feature package by package without making design decisions of its own.
+Status: **implemented** (packages 1 to 8, 10 and A). Package 9, the same measurement on the user's own projects on Windows and an Apple Silicon Mac, is by hand and still to do. This document was the work order and stays as the record of the decisions and measurements.
+
+Built differently from the text below, or beyond it:
+- The search field's offer rows carry `data-offer` (`footage-offer`, `meaning-offer`) so each can be found; the meaning offer shows only when the pictures' offer is not visible and the scope has transcripts.
+- Equal scores: what is said first, then the hit with the better picture (a described scene or a joined row), then the input order.
+- `also` is set on a described scene joined with its frame too, not only on speech.
+- `find_similar`'s description says its score is relative to the best hit of that search (it keeps `pictures: "relative"`).
+- `test/footage-ui.test.ts`: with the fake embedder every clear picture sits at the top of the curve, so "a hit outside the edit above a weaker one inside" is checked as the server's order being kept, not by building that exact case.
 
 Two adjustments asked for after the first version of this plan are sections 13 (the search field always open) and 14 (one relevance scale for words, meaning and pictures, and one list on screen). Section 13 does not depend on the model and can be built first.
 

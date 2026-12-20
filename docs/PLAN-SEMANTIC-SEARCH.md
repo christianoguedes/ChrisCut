@@ -17,7 +17,7 @@ ChrisCut already has most of the plumbing: `onnxruntime-node` with DirectML/Core
 | Alternative | Perception Encoder PE-Core B16 (Meta) | Apache 2.0 | Strong; compare with SigLIP 2 on our footage. |
 | Lighter fallback | OpenAI CLIP ViT-B/32 | MIT | English only (the assistant could translate). |
 | Video (actions, motion) — optional, later | Qwen3-VL-Embedding-2B | Apache 2.0 | ~2B params: GPU-class machines only. |
-| Speech meaning | gte-multilingual-base int8 (multilingual-e5-small and BGE-M3 were measured and set aside) | Apache-2.0 | On the transcripts we already cache. Planned in `docs/PLAN-MEANING-SEARCH.md`. |
+| Speech meaning | gte-multilingual-base int8 (multilingual-e5-small and BGE-M3 were measured and set aside) | Apache-2.0 | On the transcripts we already cache. Built: `docs/PLAN-MEANING-SEARCH.md` (model chosen: gte-multilingual-base int8). |
 | Sounds | LAION CLAP (htsat-fused) | Apache 2.0 | Check the license of any other variant. |
 | **Not usable** | MobileCLIP / MobileCLIP2 (Apple, research only); jina-clip-v2 and nomic-embed-vision (CC BY-NC) | — | Not in a product. |
 | Faces | — | — | Avoid for now: the good face models (InsightFace) are non-commercial, and faces are sensitive personal data (LGPD/GDPR). |
