@@ -23,6 +23,7 @@ A short video where clay-like characters act out what the narration says: a coun
 3. **Build** (after approval):
    - create the animation folder (`chriscut-hyperframes` says where) and call `add_animation_libs` with `libs: ["toy3d"]` (it copies `three` too);
    - write `beats.json` (references/beats.md) and `index.html` (the template below; usually unchanged);
+   - a set or character the kit lacks: its file in `sets/` and a `<script>` for it after `lib/toy3d.min.js` (references/style.md);
    - `hyperframes lint`, then `hyperframes snapshot` at the middle of every beat; look at the frames (references/review.md) and fix framing, overlaps and labels before going on.
 4. **Put it on the timeline**: `add_hyperframes` at the narration's start (the times in beats.json are the animation's own, from 0: subtract the start of the narration from the `get_script` times). The scene is full frame and opaque: it covers the video under it (the voice keeps playing).
 5. Tell the user what was made in two lines, and that each change is a request to you (the scene is code: the sequence editor can move, trim and fade the block, not what is inside it).
@@ -69,7 +70,8 @@ A 10 s scene at 30 fps is 300 frames: ~3 min in draft or standard, ~18 min in hi
 
 ## Style (the look that works)
 
-- Rounded primitives, matte clay (roughness ~0.6), saturated but soft colours, a light warm background; characters about 1.45 m with a big head (the kit's proportions). Do not imitate a real channel, brand or person: invent the cast.
+- Rounded primitives, matte clay (roughness ~0.6), saturated but soft colours from `TOY.palette`, a light warm background; characters about 1.45 m with a big head (the kit's proportions). Do not imitate a real channel, brand or person: invent the cast.
+- **The kit's sets and people are examples, not limits.** When the narration needs a place, an object or a person the kit does not have, build it in the animation's folder with `TOY.build`, `TOY.palette` and `TOY.size` (references/style.md: the rules, the blocks and three worked recipes). It then matches the rest of the kit; `TOY.film` warns (`toy3d style:` in the console) about whatever does not. No need to ask first: mark it "(new set)" / "(new character)" in the beat sheet.
 - One idea per beat, one action per character, one label at most. Labels are short (1–3 words, upper case), on a person (`at: "<character>"`) or a place.
 - Camera: a hard cut on every beat (the kit adds the small "punch"); alternate sizes (wide → close → medium); handheld shake on (1; 1.5–2 for chaos), never off for the whole film.
 - Faces carry the joke: `grin`, `grit`, `shock`, `shout` on the beat that needs it; `talk: true` on whoever speaks moves the mouth with the narration's words.
@@ -78,4 +80,5 @@ A 10 s scene at 30 fps is 300 frames: ~3 min in draft or standard, ~18 min in hi
 
 - references/beats.md — the beats.json format: cast, sets, props, beats, camera words, labels, words.
 - references/kit.md — the TOY API for a scene `film()` does not cover (custom set, extra prop, a one-off move).
+- references/style.md — making sets, props and characters of your own in the kit's style: rules, palette, measures, building blocks, recipes.
 - references/review.md — checking the frames before `add_hyperframes`.

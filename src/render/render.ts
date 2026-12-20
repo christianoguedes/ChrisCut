@@ -14,7 +14,8 @@ import { ffmpegThreads, type PerformanceMode } from "../core/performance.js";
 
 /** Short side of draft renders (px). */
 const DRAFT_SHORT_SIDE = 480;
-import { buildRenderPlan, shiftSubtitles, type PlanQuality, type RenderPlan } from "./plan.js";
+import { buildRenderPlan, shiftSubtitles, type PlanQuality, type RenderPlan, type ReversedCopy } from "./plan.js";
+import { makeReversed } from "../core/reverse.js";
 import { animatedCaptions, tarjaSpans } from "../core/captions.js";
 import { ensureCaptionsVideo } from "./captions.js";
 import { customValues } from "../core/hf-variables.js";
@@ -22,7 +23,7 @@ import { t } from "../i18n/index.js";
 import type { MediaInfo } from "../core/probe.js";
 import { ducking, speaks, type Span } from "../core/ducking.js";
 import { speechOf } from "../core/speech.js";
-import type { ResolvedClip } from "../core/timeline.js";
+import { gridFrames, sourceTimeAt, steadyFps, type ResolvedClip } from "../core/timeline.js";
 import { findVoiceFile, makeVoiceFile, voiceRange, voiceTagFor, type VoiceFile } from "../core/voice.js";
 import { cutoutImageTagFor, cutoutRange, cutoutTagFor, findCutoutFile, findCutoutImage, makeCutoutFile, makeCutoutImage, type CutoutFile } from "../core/cutout.js";
 
@@ -40,6 +41,8 @@ export interface RenderOptions {
   probeCache?: ProbeCache;
   /** Keep the temp folder with graph.txt / subs.ass (debugging). */
   keepTemp?: boolean;
+  /** Make the reversed copies of the clips played in reverse (default true; false for a plan only printed, which reads them in its own graph). */
+  reverseCopies?: boolean;
   /** Render only this part of the timeline (seconds). */
   range?: { start: number; end: number };
   /** Single image of the frame at range.start (output: .png or .jpg). */
@@ -159,7 +162,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     const R1 = Math.min(timeline.duration, opts.range?.end ?? timeline.duration);
     for (const c of timeline.clips) {
       const info = media.get(c.asset.id);
-      if (!c.clip.audio.voice || !c.audible || !info?.hasAudio || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
+      if (!c.clip.audio.voice || c.reverse || !c.audible || !info?.hasAudio || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
       opts.onProgress?.(0, t("renderSrv.stageVoice"));
       voiceInputs.set(c.clip.id, await (opts.voiceFile ?? defaultVoiceFile(lp.dir))(c, info, opts.signal));
     }
@@ -175,7 +178,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     const sizes = new Map<string, { width: number; height: number }>();
     for (const c of timeline.clips) {
       const info = media.get(c.asset.id);
-      if (!c.clip.cutout || !c.visible || !info || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
+      if (!c.clip.cutout || c.reverse || !c.visible || !info || info.hyperframes || c.end <= R0 || c.start >= R1) continue;
       if (info.kind === "image") {
         opts.onProgress?.(0, t("renderSrv.stageCutout"));
         cutoutImages.set(c.clip.id, await (opts.cutoutImage ?? defaultCutoutImage(lp.dir))(info, opts.signal));
@@ -192,6 +195,39 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
         sizes.set(file, size);
       }
       cutoutInputs.set(c.clip.id, { file: m.matte, start: m.start, ...size });
+    }
+  }
+
+  // Unique per render: two renders of the same project can start in the same millisecond.
+  const workDir = path.join(lp.dir, CACHE_DIR, `render-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}`);
+
+  // Clips played in reverse: the frames each one plays, reversed beforehand in chunks (src/core/reverse.ts)
+  // into the render's folder, so memory stays bounded however long the clip. Not for a plan only printed.
+  const reversedInputs = new Map<string, ReversedCopy>();
+  if (opts.reverseCopies !== false) {
+    const R0 = Math.max(0, opts.range?.start ?? 0);
+    const R1 = opts.still ? R0 + 2 / timeline.fps : Math.min(timeline.duration, opts.range?.end ?? timeline.duration);
+    const visible = timeline.clips.filter((c) => c.reverse && c.visible && c.source.kind === "video" && c.end > R0 && c.start < R1);
+    try {
+      for (const [i, c] of visible.entries()) {
+        const rate = steadyFps(c.source.fps);
+        // The part of the clip in the range, a frame wider on each side (the plan picks its own frames from it).
+        const top = sourceTimeAt(c, Math.max(c.start, R0)) + 1 / rate;
+        const bottom = Math.max(0, sourceTimeAt(c, Math.min(c.end, R1)) - 1 / rate);
+        const { lo, hi } = gridFrames(top, bottom, rate);
+        const file = path.join(workDir, `reversed-${i}.mkv`);
+        await mkdir(workDir, { recursive: true });
+        opts.onProgress?.(0, t("renderSrv.stageReverse"));
+        await makeReversed(inputs.get(c.asset.id) ?? assetPath(lp.dir, c.asset.path), file, {
+          lo, hi, rate, width: c.source.width, height: c.source.height, kind: "lossless",
+          signal: opts.signal, performance: opts.performance,
+          onProgress: (p) => opts.onProgress?.((i + p) / visible.length, t("renderSrv.stageReverse")),
+        });
+        reversedInputs.set(c.clip.id, { file: path.relative(workDir, file), lo, hi });
+      }
+    } catch (e) {
+      await rm(workDir, { recursive: true, force: true });
+      throw e;
     }
   }
 
@@ -231,8 +267,6 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   }
 
   const fontsDir = path.join(lp.dir, "fonts");
-  // Unique per render: two renders of the same project can start in the same millisecond.
-  const workDir = path.join(lp.dir, CACHE_DIR, `render-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}`);
   const encoder = opts.encoder ?? (opts.still ? "libx264" : await chooseEncoder(opts.acceleration));
   const scriptArgs = await filterScriptArgs("graph.txt");
   const planFor = (enc: H264Encoder): RenderPlan => {
@@ -251,6 +285,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
       voiceInput: (clipId) => voiceInputs.get(clipId),
       cutoutInput: (clipId) => cutoutInputs.get(clipId),
       cutoutImage: (clipId) => cutoutImages.get(clipId),
+      reversedInput: (clipId) => reversedInputs.get(clipId),
       speech: (id) => speech.get(id),
       soundInput: (id, i) => {
         const s = media.get(id)?.sounds?.[i];

@@ -10,7 +10,7 @@
  * otherwise the WebM once it is rendered (src/core/render-policy.ts).
  */
 import { duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
-import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, placeClip, uncroppedPlacement } from "../../../src/core/layout.js";
+import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, flipOf, placeClip, uncroppedPlacement } from "../../../src/core/layout.js";
 import { cropAt, transformAt } from "../../../src/core/animation.js";
 import { opacityAt, resolveTimeline, sourceTimeAt, type ResolvedClip, type ResolvedTimeline, type SourceInfo } from "../../../src/core/timeline.js";
 import { previewSource } from "../../../src/core/render-policy.js";
@@ -406,7 +406,7 @@ export class PreviewEngine {
     const voice = this.snapshot?.voice;
     const duck = this.duckFor(tl);
     const gate = this.held ? this.gate.open() : undefined;
-    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout, gate);
+    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout, gate, this.snapshot?.reversed);
     // The video just got ready: keep the live frame until the video shows this instant.
     const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
     if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));
@@ -501,6 +501,8 @@ export class PreviewEngine {
       const key = c.clip.chromaKey?.enabled ? c.clip.chromaKey : undefined;
       const size = { width: c.source.width, height: c.source.height };
       const crop = cropOf(cropAt(c.clip, t - c.clip.start));
+      const fl = flipOf(c.clip.transform);
+      const flip = fl ? ([fl.h, fl.v] as [boolean, boolean]) : undefined;
       if (this.cropGhost === c.clip.id) {
         // Crop mode on the preview: the whole picture, faint, under the cropped one (as in Canva).
         const p = placementAt(c, frame, t);
@@ -510,6 +512,7 @@ export class PreviewEngine {
           dynamic: c.source.kind !== "image",
           placement: { ...uncroppedPlacement(p, crop), opacity: p.opacity * 0.35 },
           sourceSize: size,
+          flip,
         });
       }
       // Background removed: the backdrop is still the whole picture (as in the render), from the plain proxy.
@@ -524,6 +527,7 @@ export class PreviewEngine {
           placement: { ...backdropPlacement(size, frame), opacity: opacityAt(c, t) },
           sourceSize: size,
           blur: backdropSigma(c.clip.backdrop.blur, frame),
+          flip,
         });
       }
       items.push({
@@ -534,6 +538,7 @@ export class PreviewEngine {
         sourceSize: { width: c.source.width, height: c.source.height },
         ...(crop ? { uvRect: [crop.left, crop.top, 1 - crop.right, 1 - crop.bottom] as [number, number, number, number] } : {}),
         feather: c.clip.crop?.feather || undefined,
+        flip,
         chroma: key ? { color: resolveKeyColor(key.color), similarity: key.similarity, blend: key.blend } : undefined,
       });
     }

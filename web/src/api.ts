@@ -261,6 +261,8 @@ export const api = {
   /** `base`: content key of the version this edit started from (see core/content-key.ts). */
   saveProject: (p: ProjectInput, base?: string) => req<ProjectSnapshot>("PUT", "/api/project", p, base ? { "x-chris-base": base } : {}),
   render: (r: RenderRequest) => req<JobSummary>("POST", "/api/render", r),
+  /** Freeze frame: a still of clip `clipId`'s frame at timeline time `t`, put at a cut (one undo). */
+  freezeFrame: (clipId: string, t: number) => req<{ assetId: string; clipId: string }>("POST", "/api/freeze", { clipId, t }),
   renderDefaults: () => req<RenderDefaults>("GET", "/api/render/defaults"),
   jobs: () => req<JobSummary[]>("GET", "/api/jobs"),
   cancel: (id: string) => req<{ canceled: boolean }>("POST", `/api/jobs/${id}/cancel`),

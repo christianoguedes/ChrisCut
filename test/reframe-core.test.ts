@@ -636,3 +636,23 @@ describe("cropFor: the window of one frame (the journey's Framing step)", () => 
     expect(w.left + w.width / 2).toBeCloseTo(Math.min(Math.max(u, g.u[0]), g.u[1]), 3);
   });
 });
+
+describe("auto reframe on a flipped clip", () => {
+  // Two people: the one at 0.25 walks right, the one at 0.8 stands; the target is the walker, in file coordinates.
+  const fr = frames(0, 6, (t) => [person(0.25 + t * 0.03), person(0.8, 0.08, 0.6, 0.3, 0.95)]);
+  const target: ReframeTarget = { t: 1, box: person(0.28).slice(0, 4) as [number, number, number, number] };
+
+  it("the camera is the mirror of the unflipped one, and the target is still found", () => {
+    const plain = applyReframe(project(), "c", trackOf(fr), settings({ target }));
+    const flipped = applyReframe(project({ transform: { flipH: true } }), "c", trackOf(fr), settings({ target }));
+    const at = (p: Project, tau: number) => transformAt(p.clips[0], tau).x!;
+    for (const tau of [0.5, 2, 3.5, 5]) {
+      // Where the person lands on screen mirrors too: the frame follows the mirrored walker, not the other one.
+      expect(at(flipped, tau)).toBeCloseTo(FRAME.width - at(plain, tau), 0);
+      const seen = landing(flipped, tau, 1 - (0.25 + (tau * 0.03)));
+      expect(Math.abs(seen.x - FRAME.width / 2)).toBeLessThan(FRAME.width / 2);
+    }
+    expect(flipped.clips[0].reframe?.target).toEqual(target);
+    expect(flipped.clips[0].transform.flipH).toBe(true);
+  });
+});

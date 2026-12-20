@@ -302,13 +302,18 @@ export function markId(): string {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** `frame-HH-MM-SS-FF.png` (in the app's language); `marked` adds the suffix (`frame-…-marked.png`). */
-export function frameShotName(t: number, fps: number, marked = false, locale?: Locale): string {
+/** `HH-MM-SS-FF` of a time (the frame it falls in, at `fps`): for file names. */
+export function frameTimecode(t: number, fps: number): string {
   const f = Math.max(1, Math.round(fps));
   const total = Math.max(0, Math.floor(t * f + 1e-6));
   const ff = total % f;
   const secs = Math.floor(total / f);
-  const stem = `${folderName("frameShot", locale)}-${pad(Math.floor(secs / 3600))}-${pad(Math.floor(secs / 60) % 60)}-${pad(secs % 60)}-${pad(ff)}`;
+  return `${pad(Math.floor(secs / 3600))}-${pad(Math.floor(secs / 60) % 60)}-${pad(secs % 60)}-${pad(ff)}`;
+}
+
+/** `frame-HH-MM-SS-FF.png` (in the app's language); `marked` adds the suffix (`frame-…-marked.png`). */
+export function frameShotName(t: number, fps: number, marked = false, locale?: Locale): string {
+  const stem = `${folderName("frameShot", locale)}-${frameTimecode(t, fps)}`;
   return `${stem}${marked ? `-${folderName("frameShotMarked", locale)}` : ""}.png`;
 }
 

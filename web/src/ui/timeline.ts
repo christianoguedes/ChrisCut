@@ -25,7 +25,9 @@ import {
   addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt, shownKeyframes,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
   trimStart, updateSubtitle, updateTrack, DEFAULT_IMAGE_DURATION, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
+  freezePoint,
 } from "../../../src/core/edit.js";
+import { api } from "../api.js";
 import { openMenu } from "./menu.js";
 import { canReframeClip } from "./reframe-dialog.js";
 import { checkingClip } from "./reframe-check.js";
@@ -33,7 +35,7 @@ import { PERSON_COLOURS, reframeWho } from "../../../src/core/reframe.js";
 import { volumeAt } from "../../../src/core/animation.js";
 import { duckGainAt, ducking, duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
-import { isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
+import { clipReversed, isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
 import type { EditorStore } from "../state/store.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { draggedMedia } from "./drag-media.js";
@@ -269,6 +271,56 @@ export class TimelineView {
     if (p !== this.store.project) this.store.apply(p);
   }
 
+  /** A freeze frame is being made (the server renders the still): a second press is ignored. */
+  private freezing = false;
+
+  /**
+   * Freeze frame (Shift + F, the clip's menu): the selected clip when it is a video under the
+   * playhead, else the topmost visible video clip under the playhead on an unlocked track. The
+   * still is made by the server from the original file; the project comes back as one change (one undo).
+   */
+  async freezeAtPlayhead(clipId?: string): Promise<void> {
+    if (this.freezing) return;
+    const tt = this.env.time();
+    const p = this.store.project;
+    const can = (id: string) => !!freezePoint(p, this.store.media, id, tt);
+    const sel = this.store.selection;
+    let id = clipId ?? (sel?.kind === "clip" && can(sel.id) ? sel.id : undefined);
+    if (!id) {
+      // Drawn bottom to top: the last one under the playhead is on top.
+      const under = (this.env.timeline()?.clips ?? []).filter((c) => c.visible && tt >= c.start - 1e-6 && tt < c.end - 1e-6 && can(c.clip.id));
+      id = under[under.length - 1]?.clip.id;
+    }
+    if (!id || !can(id)) {
+      this.env.message(t("freeze.noVideo"));
+      return;
+    }
+    this.freezing = true;
+    this.root.classList.add("freezing");
+    try {
+      // The server works on the saved project: an edit still waiting to be saved goes first.
+      await this.store.flush();
+      const r = await api.freezeFrame(id, tt);
+      this.selectWhenThere(r.clipId);
+    } catch (e) {
+      this.env.message((e as Error).message);
+    } finally {
+      this.freezing = false;
+      this.root.classList.remove("freezing");
+    }
+  }
+
+  /** Selects a clip the server just added, now or as soon as its project arrives. */
+  private selectWhenThere(id: string): void {
+    if (this.store.project.clips.some((c) => c.id === id)) return this.store.select({ kind: "clip", id });
+    const off = this.store.on(() => {
+      if (!this.store.project.clips.some((c) => c.id === id)) return;
+      off();
+      this.store.select({ kind: "clip", id });
+    });
+    setTimeout(off, 10_000);
+  }
+
   /** Right click on a clip or a subtitle: its actions. */
   private onContextMenu(e: MouseEvent): void {
     const target = e.target as HTMLElement;
@@ -306,6 +358,7 @@ export class TimelineView {
       /* unknown length */
     }
     const under = tt > c.start + 1e-3 && tt < c.start + len - 1e-3;
+    const canFreeze = !this.freezing && !!freezePoint(p, this.store.media, id, tt);
     openMenu(e.clientX, e.clientY, [
       isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
       kind === "video" || kind === "audio" ? { label: t("timeline.editTranscript"), icon: "transcript", key: "T", run: () => this.env.editTranscript(id, tt > c.start && tt < c.start + len ? tt : undefined) } : "-",
@@ -320,6 +373,7 @@ export class TimelineView {
           }
         : "-",
       { label: t("timeline.split"), icon: "split", key: "Ctrl+K", disabled: !under, run: () => this.splitSelected() },
+      ...(kind !== "audio" ? [{ label: t("timeline.freeze"), icon: "freeze", key: "Shift+F", disabled: !canFreeze, run: () => void this.freezeAtPlayhead(id) }] : []),
       { label: t("timeline.duplicate"), icon: "duplicate", key: "Ctrl+Shift+D", run: () => this.duplicateSelected() },
       "-",
       { label: linked ? t("timeline.deleteWithCaption") : t("timeline.delete"), icon: "trash", key: "Delete", danger: true, run: () => this.deleteSelected() },
@@ -737,7 +791,11 @@ export class TimelineView {
           const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
           // The wave covers the source seconds the clip plays (len × speed), squeezed or stretched to its width.
           const wave = waveformElement(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len * speedOf(c, p.assets), len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
-          if (wave) b.appendChild(wave);
+          if (wave) {
+            // Played in reverse: the sound runs from the end of its piece to its start.
+            if (clipReversed(c, asset?.type)) wave.style.transform = "scaleX(-1)";
+            b.appendChild(wave);
+          }
           b.append(...this.soundOverlay(c, len, waveH));
           if (c.audio.muted) b.classList.add("muted");
         }
@@ -760,6 +818,14 @@ export class TimelineView {
           badge.dataset.speed = String(sp);
           label.prepend(badge);
           b.title += `\n${t("timeline.speedNote", { speed: fmtSpeed(sp) })}`;
+        }
+        if (clipReversed(c, asset?.type)) {
+          // Played in reverse: a mark before the name.
+          const mark = inlineIcon("reverse", 11);
+          mark.classList.add("tl-reverse");
+          label.prepend(mark);
+          b.classList.add("tl-reversed");
+          b.title += `\n${t("timeline.reverseNote")}`;
         }
         if (hasLinkedCaptions(p, c.id)) {
           label.prepend(inlineIcon("link", 11));

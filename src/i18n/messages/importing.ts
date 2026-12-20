@@ -32,6 +32,7 @@ export default {
   "cache.kindSpeech": { en: "Speech detection", pt: "Detecção de fala", es: "Detección de voz", zh: "语音检测" },
   "cache.kindVoice": { en: "Improved voice", pt: "Voz melhorada", es: "Voz mejorada", zh: "人声增强" },
   "cache.kindVoiceIsolator": { en: "Improved voice (ElevenLabs)", pt: "Voz melhorada (ElevenLabs)", es: "Voz mejorada (ElevenLabs)", zh: "人声增强（ElevenLabs）" },
+  "cache.kindReversed": { en: "Reversed clips", pt: "Clipes ao contrário", es: "Clips al revés", zh: "倒放片段" },
   "cache.kindCutout": { en: "Removed backgrounds", pt: "Fundos removidos", es: "Fondos eliminados", zh: "已移除的背景" },
   "cache.kindReframe": { en: "Auto reframe analysis", pt: "Análise do enquadramento automático", es: "Análisis del encuadre automático", zh: "自动构图分析" },
   "cache.kindTts": { en: "Text to speech", pt: "Texto para fala", es: "Texto a voz", zh: "文字转语音" },

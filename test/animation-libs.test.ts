@@ -182,6 +182,106 @@ describe("animation libraries: the catalog and the copy into an animation", () =
     expect(bad).toMatch(/beat "b1".*"moon"/);
     await page.close();
   }, 60_000);
+
+  it("every set the 3D skill names exists with the anchors it names, by day and by night; a seat anchor sits", async () => {
+    // The sets tables of references/beats.md: "| `type` | options | `anchor` …, `other` (*seat*) |".
+    const md = await readFile(path.join(process.cwd(), "assets", "agent-skills", "chriscut-3d", "references", "beats.md"), "utf8");
+    const documented = md.split("\n").filter((l) => /^\| `[a-zA-Z]+` \|/.test(l) && l.split("|").length === 5).map((l) => {
+      const [, type, , anchors] = l.split("|");
+      return { type: type.trim().replace(/`/g, ""), anchors: [...anchors.matchAll(/`([a-zA-Z0-9]+)`/g)].map((m) => m[1]) };
+    }).filter((s) => !["medBox", "sign"].includes(s.type));
+    expect(documented.length).toBeGreaterThanOrEqual(24);
+    const page = await browser.newPage({ viewport: { width: 180, height: 320 } });
+    const errs: string[] = [];
+    page.on("pageerror", (e) => errs.push(e.message));
+    await page.setContent('<!doctype html><html><body style="margin:0"><div id="root" data-composition-id="main" data-width="180" data-height="320" data-duration="1"><canvas id="gl"></canvas></div></body></html>');
+    for (const id of ["three", "toy3d"] as const) await page.addScriptTag({ content: (await libScript(id)).toString("utf8") });
+    const r = await page.evaluate(async (documented) => {
+      const T = (window as unknown as Record<string, any>).TOY;
+      const missing: string[] = [];
+      for (const { type, anchors } of documented) {
+        if (typeof T.sets[type] !== "function") { missing.push(type); continue; }
+        for (const time of ["day", "night"]) {
+          const s = T.sets[type]({ time });
+          for (const a of anchors) if (!s.anchors[a]) missing.push(`${type}.${a}`);
+        }
+      }
+      // One film through every set: each beat draws something of its own, at night too.
+      const types = documented.map((d) => d.type);
+      const sets: Record<string, unknown> = {};
+      types.forEach((t) => { sets[t] = { type: t }; sets[t + "N"] = { type: t, time: "night" }; });
+      const beats = types.flatMap((t, i) => [
+        { id: t, start: i * 2, end: i * 2 + 1, set: t, cast: { a: { at: Object.keys(T.sets[t]({}).anchors)[0] } }, camera: { size: "wide" } },
+        { id: t + "N", start: i * 2 + 1, end: i * 2 + 2, set: t + "N", camera: { size: "wide" } },
+      ]);
+      const film = await T.film({ quality: "draft", width: 180, height: 320, duration: types.length * 2, cast: { a: {} }, sets, beats });
+      const hash = (t: number) => {
+        film.renderAt(t);
+        const gl = film.stage.renderer.getContext(), px = new Uint8Array(180 * 320 * 4);
+        gl.readPixels(0, 0, 180, 320, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        let h = 0; for (let i = 0; i < px.length; i += 61) h = (h * 31 + px[i]) >>> 0;
+        return h;
+      };
+      const frames = beats.map((b) => hash(b.start + 0.5));
+      // Seated: on a seat anchor the default action is "sit" (the hips come down).
+      const seat = T.sets.cafe({}).anchors.seatLeft;
+      const sit = T.actions.sit(0.3, {});
+      return { missing, distinct: new Set(frames).size, beats: beats.length, seat: !!seat.sit, sitDrop: sit.bodyPos[1] };
+    }, documented);
+    expect(errs).toEqual([]);
+    expect(r.missing).toEqual([]);
+    expect(r.distinct).toBe(r.beats);
+    expect(r.seat).toBe(true);
+    expect(r.sitDrop).toBeLessThan(-0.2);
+    await page.close();
+  }, 120_000);
+
+  it("the style guide's recipes run as written: new sets and people in the kit's style, and the style check catches what is not", async () => {
+    const md = await readFile(path.join(process.cwd(), "assets", "agent-skills", "chriscut-3d", "references", "style.md"), "utf8");
+    const blocks = [...md.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
+    expect(blocks.length).toBeGreaterThanOrEqual(3);
+    // Every block the guide names exists (TOY.build.<name>, TOY.palette.<name>, TOY.size.<name>).
+    const page = await browser.newPage({ viewport: { width: 180, height: 320 } });
+    const errs: string[] = [], warns: string[] = [];
+    page.on("pageerror", (e) => errs.push(e.message));
+    page.on("console", (m) => { if (m.text().startsWith("toy3d style:")) warns.push(m.text()); });
+    await page.setContent('<!doctype html><html><body style="margin:0"><div id="root" data-composition-id="main" data-width="180" data-height="320" data-duration="3"><canvas id="gl"></canvas></div></body></html>');
+    for (const id of ["three", "toy3d"] as const) await page.addScriptTag({ content: (await libScript(id)).toString("utf8") });
+    const before = await page.evaluate(() => { const T = (window as unknown as Record<string, any>).TOY; return { sets: Object.keys(T.sets), people: Object.keys(T.characters) }; });
+    for (const b of blocks) await page.addScriptTag({ content: b });
+    const named = {
+      build: [...md.matchAll(/`(box|cylinder|sphere|put|picture|text|glass|speckle|ground|room|street|sky|nightLight|moving|updates|set|posters|screen|board)[(.`]/g)].map((m) => m[1]),
+      palette: [...md.split("## Palette")[1].split("## Building")[0].matchAll(/`([a-zA-Z0-9]+)`/g)].map((m) => m[1]).filter((n) => !/^skin\d$/.test(n) || n === "skin1"),
+    };
+    const r = await page.evaluate(async ({ before, named }) => {
+      const T = (window as unknown as Record<string, any>).TOY;
+      const newSets = Object.keys(T.sets).filter((n) => !before.sets.includes(n));
+      const newPeople = Object.keys(T.characters).filter((n) => !before.people.includes(n));
+      const missing = [...named.build.filter((n) => !(n in T.build)), ...named.palette.filter((n) => typeof T.palette[n] !== "number")];
+      const lints = [...newSets.flatMap((n) => ["day", "night"].flatMap((time) => T.lint(T.sets[n]({ time }), n))), ...newPeople.flatMap((n) => T.lint(T.characters[n]({}).root, n))];
+      const film = await T.film({ quality: "draft", width: 180, height: 320, duration: newSets.length,
+        cast: Object.fromEntries(newPeople.map((p) => [p, { type: p }])), sets: Object.fromEntries(newSets.map((s) => [s, { type: s }])),
+        beats: newSets.map((s, i) => ({ id: s, start: i, end: i + 1, set: s, cast: Object.fromEntries(newPeople.map((p, k) => [p, { at: "center", x: k * 0.6 }])), camera: { size: "wide" } })) });
+      film.renderAt(0.5);
+      // What the check reports: a shiny material, a photo texture, a set without anchors.
+      const THREE = (window as unknown as Record<string, any>).THREE;
+      const bad = new THREE.Group();
+      bad.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhongMaterial()));
+      bad.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ metalness: 1, roughness: 0.05 })));
+      const img = new Image(2, 2); bad.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map: new THREE.Texture(img) })));
+      return { newSets, newPeople, missing, lints, style: film.style, caught: T.lint({ group: bad, bg: 0 }, "bad") };
+    }, { before, named });
+    expect(errs).toEqual([]);
+    expect(r.newSets.length).toBeGreaterThanOrEqual(2);
+    expect(r.newPeople.length).toBeGreaterThanOrEqual(1);
+    expect(r.missing).toEqual([]);
+    expect(r.lints).toEqual([]);
+    expect(r.style).toEqual([]);
+    expect(warns).toEqual([]);
+    const caught = r.caught.join("\n");
+    for (const s of ["no anchors", "MeshPhongMaterial", "metallic", "picture file"]) expect(caught).toContain(s);
+    await page.close();
+  }, 120_000);
 });
 
 /**

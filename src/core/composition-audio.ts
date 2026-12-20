@@ -6,7 +6,7 @@
  * preview plays them with the editor's own mixer and the render mixes them
  * with ffmpeg, under the clip's own volume, keyframes, fades and mute.
  *
- * The attribute rules follow HyperFrames 0.10.25 (@hyperframes/parsers
+ * The attribute rules follow HyperFrames 0.10.25, unchanged through 0.10.52 (@hyperframes/parsers
  * `media-duration` / `media-timing`, @hyperframes/core `audio-fade` /
  * `audio-gain` and the runtime's `refreshRuntimeMediaCache`):
  *

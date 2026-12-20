@@ -68,6 +68,7 @@ function clipChanges(a: Clip, b: Clip): string[] {
   if (differs(a.duration, b.duration)) trim.push(`duration ${a.duration === undefined ? "auto" : num(a.duration)} → ${b.duration === undefined ? "auto" : num(b.duration)}`);
   if (trim.length) out.push(`trimmed (${trim.join(", ")})`);
   if (differs(a.speed ?? 1, b.speed ?? 1)) out.push(`speed ${num(a.speed ?? 1)} → ${num(b.speed ?? 1)}`);
+  if (!!a.reverse !== !!b.reverse) out.push(b.reverse ? "set to play in reverse" : "set to play forwards");
 
   const aa = a.audio;
   const ba = b.audio;

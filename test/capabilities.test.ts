@@ -70,6 +70,7 @@ const EXTENSION_TOOLS: Record<string, string[]> = {
   autoEdit: ["begin_auto_edit", "auto_edit_progress", "ensure_transcripts", "save_auto_edit_chip"],
   memory: ["remember", "forget", "memory_applied"],
   editMemory: ["list_edits", "read_edit"],
+  freeze: ["freeze_frame"],
 };
 
 type Zod = { shape?: Record<string, Zod>; def?: { innerType?: Zod; element?: Zod; in?: Zod } };

@@ -1,5 +1,5 @@
 /*!
- * toy3d.js 0.1.0 — ChrisCut's "toy 3D" kit for HyperFrames animations (docs/PLAN-3D.md).
+ * toy3d.js 0.3.0 — ChrisCut's "toy 3D" kit for HyperFrames animations (docs/PLAN-3D.md).
  * Copyright (c) 2026 ChrisCut. MIT License.
  *
  * One global, TOY, on top of THREE (the editor's bundled three.min.js, which
@@ -11,11 +11,18 @@
  *                         compiles and answers hf-seek. Most animations need only this.
  *   TOY.stage(o)          renderer, scene, camera, lights and post-processing by quality tier
  *   TOY.character(o)      rigged primitive character with a face; reach() for IK hands
- *   TOY.actions.*         pose generators: idle, talk, tug, shock, point, fall, cheer, walk, wave, think, jump, hold
+ *   TOY.characters.*      ready-made people (kid, elder, doctor, worker, student, presenter); add your own
+ *   TOY.palette, TOY.size the house colours and measures; TOY.build.* the blocks the kit's sets are made of;
+ *   TOY.lint(set)         what would not look like the kit (film() prints it as "toy3d style:" warnings)
+ *   TOY.actions.*         pose generators: idle, talk, tug, shock, point, fall, cheer, walk, wave, think, jump, hold, sit
  *   TOY.expressions.*     named faces: neutral, happy, grin, grit, shout, shock, sad, angry, think, worried
  *   TOY.timeline(keys)    action/expression keys → pose at t, with cross-fades and blinks
- *   TOY.props.*           sign, medBox, counter, shelf, window, clock, floor, blob, ladder, plant, table, sofa, frame, door
- *   TOY.sets.*            pharmacy, room, studio, crowd: a group plus named anchors
+ *   TOY.props.*           sign, medBox, counter, shelf, window, clock, floor, blob, ladder, plant, table, sofa, frame, door,
+ *                         and everyday things (chair, desk, laptop, fridge, car, tree, house, shopFront, gasPump… see props)
+ *   TOY.sets.*            a group plus named anchors (sit: true = a seat), o.time "day" | "dusk" | "night":
+ *                         pharmacy, room, studio, crowd, kitchen, bedroom, bathroom, homeOffice, houseFront, office,
+ *                         meeting, bank, clinic, classroom, supermarket, shop, cafe, gasStation, shopStreet, park,
+ *                         carInterior, bus, stage, desk
  *   TOY.cameraRig(shots)  explicit shots with easing, handheld shake, dutch roll, punch, focus
  *   TOY.shot(spec, tgt)   a shot from words ("close" on a character, "wide" on an anchor, "pushIn")
  */
@@ -192,15 +199,27 @@
       key.position.copy(center).add(new T.Vector3(-3.5, 7, 5.5));
       sc.left = -size; sc.right = size; sc.top = size; sc.bottom = -size; sc.updateProjectionMatrix();
     }
-    return { renderer, scene, camera, key, fill, hemi, composer, gtao, bokeh, quality: q, W, H, render, setFocus, fitShadow };
+    // Light per set (a set's mood: day, dusk, night, indoorNight, stage; none = these defaults).
+    const base = { hemi: [hemi.color.getHex(), hemi.groundColor.getHex(), hemi.intensity], key: [key.color.getHex(), key.intensity], fill: [fill.color.getHex(), fill.intensity], env: scene.environmentIntensity, exposure: renderer.toneMappingExposure };
+    let moodNow = null;
+    function setMood(m) {
+      if (m === moodNow) return;
+      moodNow = m;
+      const x = Object.assign({}, base, m || {});
+      hemi.color.setHex(x.hemi[0]); hemi.groundColor.setHex(x.hemi[1]); hemi.intensity = x.hemi[2];
+      key.color.setHex(x.key[0]); key.intensity = x.key[1]; fill.color.setHex(x.fill[0]); fill.intensity = x.fill[1];
+      scene.environmentIntensity = x.env; renderer.toneMappingExposure = x.exposure;
+    }
+    return { renderer, scene, camera, key, fill, hemi, composer, gtao, bokeh, quality: q, W, H, render, setFocus, fitShadow, setMood };
   }
 
   // ---------------------------------------------------------------- character
   const MOUTHS = ["smile", "grin", "grit", "open", "o", "frown", "flat", "shout"];
   /**
    * A rigged character made of primitives. Facing +Z, feet at y = 0.
-   * opts: skin, shirt, pants, shoes, hair ("tuft" | "bald" | "bun" | "none"), hairColor,
-   *       mustache, glasses, bowtie, coat (lab coat over the shirt), scale, seed.
+   * opts: skin, shirt, pants, shoes, hair ("tuft" | "short" | "long" | "curly" | "bun" | "bald" | "none"), hairColor,
+   *       mustache, beard, glasses, bowtie, coat (lab coat over the shirt), skirt (+ skirtColor),
+   *       hat ("cap" | "beanie" | "hardhat") + hatColor, build ("slim" | "regular" | "heavy"), scale, seed.
    */
   function character(opts = {}) {
     const o = Object.assign({ skin: 0xf1d3b3, shirt: 0xf2c933, pants: 0x2a5f9e, shoes: 0x222222, hair: "tuft", hairColor: 0x6b3f22, scale: 1, seed: 1 }, opts);
@@ -213,10 +232,15 @@
     const shoes = clay(o.shoes, { rough: 0.5 });
     const dark = clay(0x1b1b1f, { rough: 0.35 });
 
+    const BW = { slim: 0.86, heavy: 1.24 }[o.build] ?? 1; // body width
     const hips = new T.Group(); hips.position.y = 0.62; body.add(hips);
-    const pelvis = mesh(new T.CylinderGeometry(0.205, 0.2, 0.14, 32), pants); pelvis.position.y = 0.03; hips.add(pelvis);
+    const pelvis = mesh(new T.CylinderGeometry(0.205, 0.2, 0.14, 32), pants); pelvis.position.y = 0.03; pelvis.scale.set(BW, 1, BW); hips.add(pelvis);
     const spine = new T.Group(); spine.position.y = 0.06; hips.add(spine);
-    const torso = mesh(new T.CapsuleGeometry(0.2, 0.26, 8, 32), shirt); torso.position.y = 0.2; spine.add(torso);
+    const torso = mesh(new T.CapsuleGeometry(0.2, 0.26, 8, 32), shirt); torso.position.y = 0.2; torso.scale.set(BW, 1, BW * (BW > 1 ? 1.08 : 1)); spine.add(torso);
+    if (o.skirt) {
+      const sk = mesh(new T.CylinderGeometry(0.2 * BW, 0.34 * BW, 0.4, 32, 1, true), new T.MeshStandardMaterial({ color: o.skirtColor ?? o.pants, roughness: 0.62, side: T.DoubleSide, envMapIntensity: 0.55 }));
+      sk.position.y = -0.12; hips.add(sk);
+    }
     if (o.coat) {
       const coatLow = mesh(new T.CylinderGeometry(0.215, 0.23, 0.22, 32), shirt); coatLow.position.y = -0.02; spine.add(coatLow);
       for (let i = 0; i < 3; i++) { const b = mesh(new T.SphereGeometry(0.014, 12, 8), clay(0xcfd3d8)); b.position.set(0, 0.06 + i * 0.09, 0.205); spine.add(b); }
@@ -237,7 +261,7 @@
       return { j1, j2, end: e };
     }
     const armMat = shirt;
-    const arms = [-1, 1].map((s) => limb(spine, s * 0.235, 0.34, 0.058, 0.17, 0.15, armMat, armMat, () => {
+    const arms = [-1, 1].map((s) => limb(spine, s * 0.235 * BW, 0.34, 0.058, 0.17, 0.15, armMat, armMat, () => {
       const h = mesh(new T.SphereGeometry(0.068, 20, 14), skin); return h;
     }));
     const legs = [-1, 1].map((s) => limb(hips, s * 0.105, 0, 0.072, 0.24, 0.22, pants, pants, () => {
@@ -297,6 +321,13 @@
         gr.addColorStop(0, "rgba(240,120,130,0.55)"); gr.addColorStop(1, "rgba(240,120,130,0)");
         g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, 40, 30, 0, 0, TAU); g.fill();
       }
+      if (o.beard) {
+        // A painted beard around the jaw, with the skin left around the mouth (the mouth stays readable).
+        const hc = "#" + new T.Color(o.hairColor).getHexString(), sc = "#" + new T.Color(o.skin).getHexString();
+        const [bx, by] = uvOf(1.98, 0);
+        g.fillStyle = hc; g.beginPath(); g.ellipse(bx, by - 6, 150, 92, 0, 0.02 * Math.PI, 0.98 * Math.PI); g.lineTo(bx - 150, by - 40); g.quadraticCurveTo(bx, by - 60, bx + 150, by - 40); g.fill();
+        g.fillStyle = sc; g.beginPath(); g.ellipse(bx, by - 8, 52, 30, 0, 0, TAU); g.fill();
+      }
       const [mx, my] = uvOf(1.93, 0);
       g.lineCap = "round"; g.lineJoin = "round";
       const m = expr.mouth || "smile";
@@ -331,7 +362,7 @@
       const cap = mesh(new T.SphereGeometry(R * 1.035, 40, 20, 0, TAU, 0, o.hair === "bald" ? 0.62 * Math.PI : 0.42 * Math.PI), hairMat);
       cap.rotation.x = o.hair === "bald" ? -0.5 : -0.38;
       head.add(cap);
-      if (o.hair === "tuft") {
+      if (o.hair === "tuft" && !o.hat) {
         const r = rng(o.seed * 31 + 7);
         for (let i = 0; i < 5; i++) {
           const t = mesh(new T.CapsuleGeometry(0.045, 0.12, 4, 12), hairMat);
@@ -342,7 +373,25 @@
         }
       } else if (o.hair === "bun") {
         const bun = mesh(new T.SphereGeometry(0.11, 20, 14), hairMat); bun.position.copy(sph(0.5, Math.PI, R * 1.05)); head.add(bun);
+      } else if (o.hair === "long") {
+        const back = mesh(new T.CapsuleGeometry(0.19, 0.22, 6, 20), hairMat); back.position.set(0, -0.08, -0.13); back.scale.set(1.4, 1, 0.75); head.add(back);
+        for (const sd of [-1, 1]) { const lock = mesh(new T.CapsuleGeometry(0.06, 0.24, 4, 12), hairMat); lock.position.set(sd * R * 0.93, -0.1, -0.02); head.add(lock); }
+      } else if (o.hair === "curly" && !o.hat) {
+        const r = rng(o.seed * 17 + 3);
+        for (let i = 0; i < 22; i++) { const th = 0.15 + r() * 0.95, az = Math.PI * (r() * 2 - 1); if (Math.abs(az) < 0.6 && th > 0.7) continue; const c = mesh(new T.SphereGeometry(0.075 + r() * 0.025, 14, 10), hairMat); c.position.copy(sph(th, az, R * 1.02)); head.add(c); }
       }
+    }
+    if (o.beard) { const chin = mesh(new T.SphereGeometry(0.12, 20, 14), clay(o.hairColor, { rough: 0.8 })); chin.scale.set(1.5, 0.75, 0.9); chin.position.copy(sph(2.25, 0, R * 0.82)); head.add(chin); }
+    if (o.hat) {
+      const hm = clay(o.hatColor ?? 0xd2232a, { rough: o.hat === "hardhat" ? 0.35 : 0.7 });
+      const dome = mesh(new T.SphereGeometry(R * (o.hat === "beanie" ? 1.07 : 1.06), 40, 20, 0, TAU, 0, (o.hat === "beanie" ? 0.48 : 0.42) * Math.PI), hm);
+      dome.rotation.x = -0.32; if (o.hat === "beanie") dome.scale.y = 1.12; head.add(dome);
+      if (o.hat === "cap" || o.hat === "hardhat") {
+        const brim = mesh(new T.CylinderGeometry(o.hat === "cap" ? 0.17 : R * 1.2, o.hat === "cap" ? 0.17 : R * 1.2, 0.02, 32), hm);
+        if (o.hat === "cap") { brim.scale.z = 1.2; brim.position.copy(sph(1.02, 0, R * 1.02)).add(new T.Vector3(0, 0.0, 0.1)); brim.rotation.x = 0.25; }
+        else { brim.position.set(0, 0.11, -0.02); brim.rotation.x = -0.32; }
+        head.add(brim);
+      } else { const band = mesh(new T.TorusGeometry(R * 1.02, 0.035, 10, 40), hm); band.rotation.x = Math.PI / 2 - 0.32; band.position.set(0, 0.1, -0.03); head.add(band); }
     }
     if (o.mustache) {
       const mm = clay(0x9a9a9a, { rough: 0.8 });
@@ -490,6 +539,20 @@
     },
     /** Arms forward at chest height: the start pose for holding something (reach() then puts the hands on it). */
     hold: (u, o = {}) => ({ spine: [0.04 * Math.sin(TAU * 0.5 * u), 0, 0], armL: [-1.2, 0, 0.1], armR: [-1.2, 0, -0.1], elbowL: [-0.5, 0, 0], elbowR: [-0.5, 0, 0] }),
+    /**
+     * Seated (on a chair, bench or car seat at ~0.3 m: the anchors marked sit). o.arms: "lap" (default),
+     * "talk" (gestures), "type" (hands forward on a desk), "wheel" (driving).
+     */
+    sit: (u, o = {}) => {
+      const b = Math.sin(TAU * 0.4 * u), arms = o.arms || "lap";
+      const p = { bodyPos: [0, -0.25, 0], hips: [0, 0, 0], spine: [0.04 + 0.02 * b, 0, 0], head: [0.03 * Math.sin(TAU * 0.3 * u), 0.06 * Math.sin(TAU * 0.17 * u), 0],
+        legL: [-1.45, 0, -0.06], legR: [-1.45, 0, 0.06], kneeL: [1.65, 0, 0], kneeR: [1.65, 0, 0],
+        armL: [-0.55, 0, -0.1], armR: [-0.55, 0, 0.1], elbowL: [-0.7, 0, 0], elbowR: [-0.7, 0, 0] };
+      if (arms === "talk") Object.assign(p, (({ armL, armR, elbowL, elbowR, head }) => ({ armL, armR, elbowL, elbowR, head }))(actions.talk(u)));
+      else if (arms === "type") { const k = 0.06 * Math.sin(TAU * 4 * u); Object.assign(p, { armL: [-1.05 + k, 0, 0.18], armR: [-1.05 - k, 0, -0.18], elbowL: [-0.55, 0, 0], elbowR: [-0.55, 0, 0], head: [0.12, 0, 0] }); }
+      else if (arms === "wheel") Object.assign(p, { armL: [-1.3, 0, 0.22 + 0.04 * b], armR: [-1.3, 0, -0.22 + 0.04 * b], elbowL: [-0.35, 0, 0], elbowR: [-0.35, 0, 0] });
+      return p;
+    },
   });
 
   /** Named faces for beat sheets ("expr": "shout"); an object works too. */
@@ -888,6 +951,1218 @@
     },
   };
 
+  // ---------------------------------------------------------------- everyday props and sets (0.2.0)
+  // Furniture is sized for the kit's characters (short legs): a seat at 0.3 m, a table at 0.58 m,
+  // a counter at 0.86 m. Everything is a primitive or a canvas texture: no files, no Math.random.
+  const RB = (w, h, d, color, o = {}) => {
+    const r = Math.max(0.001, Math.min(o.r ?? 0.02, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3));
+    return mesh(new T.RoundedBoxGeometry(w, h, d, o.seg ?? 2, r), color && color.isMaterial ? color : clay(color, o), o);
+  };
+  const CY = (rt, rb, h, color, o = {}) => mesh(new T.CylinderGeometry(rt, rb, h, o.seg ?? 24), color && color.isMaterial ? color : clay(color, o), o);
+  const SP = (r, color, o = {}) => mesh(new T.SphereGeometry(r, o.seg ?? 24, Math.round((o.seg ?? 24) * 0.7)), color && color.isMaterial ? color : clay(color, o), o);
+  /** Position (and yaw) an object, add it to a group, return it. */
+  const put = (g, obj, x = 0, y = 0, z = 0, ry = 0) => { obj.position.set(x, y, z); obj.rotation.y = ry; g.add(obj); return obj; };
+  /** An unlit picture (screen, window view, poster with light): canvas → plane. */
+  const pic = (w, h, draw, o = {}) => {
+    const px = o.px ?? 512;
+    const tex = canvasTex(px, Math.max(8, Math.round(px * h / w)), draw, o);
+    const mat = o.lit ? clay(0xffffff, { map: tex, rough: o.rough ?? 0.6 }) : new T.MeshBasicMaterial({ map: tex, toneMapped: false });
+    const m = mesh(new T.PlaneGeometry(w, h), mat, { cast: false });
+    m.userData.tex = tex;
+    return m;
+  };
+  const glassMat = (o = {}) => new T.MeshStandardMaterial({ color: o.color ?? 0xcfe8f2, transparent: true, opacity: o.opacity ?? 0.28, roughness: 0.05, metalness: 0.1, depthWrite: false });
+  const text = (g, s, x, y, size, o = {}) => {
+    g.fillStyle = o.color ?? "#16171b"; g.font = `${o.weight ?? 900} ${Math.round(size)}px ${FONT}`;
+    g.textAlign = o.align ?? "center"; g.textBaseline = "middle"; g.fillText(s, x, y);
+  };
+  /** Speckled surface (asphalt, concrete, grass): deterministic dots on a base colour. */
+  const speckle = (base, dots, o = {}) => canvasTex(256, 256, (g, W, H) => {
+    g.fillStyle = base; g.fillRect(0, 0, W, H);
+    const r = rng(o.seed ?? 3);
+    for (let i = 0; i < (o.n ?? 1400); i++) { g.fillStyle = dots[i % dots.length]; const s = 1 + r() * (o.size ?? 2.2); g.fillRect(r() * W, r() * H, s, s); }
+  }, { repeat: o.repeat ?? [8, 8] });
+  const ground = (w, d, tex, o = {}) => { const m = mesh(new T.PlaneGeometry(w, d), clay(0xffffff, { map: tex, rough: o.rough ?? 0.9 }), { cast: false }); m.rotation.x = -Math.PI / 2; return m; };
+
+  /** A landscape for exterior and moving views: sky, far hills, a few buildings. time: day | dusk | night. */
+  function skyDraw(time = "day", o = {}) {
+    return (g, W, H) => {
+      const sky = g.createLinearGradient(0, 0, 0, H);
+      const c = { day: ["#4f9fe6", "#bfe2fb"], dusk: ["#3d4a8c", "#f6a96b"], night: ["#0b1430", "#1f2d55"] }[time] || ["#4f9fe6", "#bfe2fb"];
+      sky.addColorStop(0, c[0]); sky.addColorStop(0.7, c[1]); g.fillStyle = sky; g.fillRect(0, 0, W, H);
+      const r = rng(o.seed ?? 21);
+      if (time === "night") {
+        g.fillStyle = "#fff"; for (let i = 0; i < 160; i++) { const s = r() * 1.8 + 0.4; g.globalAlpha = 0.4 + r() * 0.6; g.fillRect(r() * W, r() * H * 0.6, s, s); }
+        g.globalAlpha = 1; g.fillStyle = "#f4f1dc"; g.beginPath(); g.arc(W * 0.78, H * 0.18, H * 0.05, 0, TAU); g.fill();
+      } else {
+        g.fillStyle = time === "dusk" ? "rgba(255,214,180,0.9)" : "#fff";
+        for (let i = 0; i < 7; i++) { const x = r() * W, y = H * (0.08 + r() * 0.3), s = H * (0.03 + r() * 0.03); for (const [dx, dy, k] of [[-1.1, 0.3, 0.8], [0, 0, 1.1], [1.1, 0.25, 0.85], [0.5, -0.4, 0.8]]) { g.beginPath(); g.arc(x + dx * s, y + dy * s, k * s, 0, TAU); g.fill(); } }
+      }
+      const hill = { day: ["#8cc98a", "#6fb77a"], dusk: ["#6b6f8f", "#575a7a"], night: ["#16233f", "#101a31"] }[time] || ["#8cc98a", "#6fb77a"];
+      for (let k = 0; k < 2; k++) {
+        g.fillStyle = hill[k]; g.beginPath(); g.moveTo(0, H);
+        for (let x = 0; x <= W; x += W / 40) g.lineTo(x, H * (0.66 + k * 0.08) - Math.sin(x / W * TAU * (2 + k) + k * 2) * H * 0.04 - Math.sin(x / W * TAU * 7 + k) * H * 0.012);
+        g.lineTo(W, H); g.fill();
+      }
+      if (o.city !== false) {
+        for (let i = 0; i < 22; i++) {
+          const bw = W * (0.02 + r() * 0.03), bh = H * (0.06 + r() * 0.14), bx = r() * W, by = H * 0.8 - bh;
+          g.fillStyle = time === "night" ? "#1a2442" : time === "dusk" ? "#8a8fae" : "#dfe6ee"; g.fillRect(bx, by, bw, bh);
+          g.fillStyle = time === "night" ? "#f7d27a" : time === "dusk" ? "#c9cde0" : "#b9cfe4";
+          for (let y = by + 4; y < by + bh - 6; y += 9) for (let x = bx + 3; x < bx + bw - 4; x += 7) if (time !== "night" || r() < 0.5) g.fillRect(x, y, 3, 4);
+        }
+      }
+      g.fillStyle = { day: "#7cc06f", dusk: "#4e5a5a", night: "#0d1626" }[time] || "#7cc06f"; g.fillRect(0, H * 0.8, W, H * 0.2);
+    };
+  }
+  /** A big curved sky behind an exterior set (unlit). */
+  function skyDome(time, o = {}) {
+    const tex = canvasTex(2048, 512, skyDraw(time, o));
+    const m = new T.Mesh(new T.CylinderGeometry(o.r ?? 40, o.r ?? 40, o.h ?? 26, 64, 1, true, Math.PI * 0.5, Math.PI), new T.MeshBasicMaterial({ map: tex, side: T.BackSide, toneMapped: false, fog: false }));
+    m.position.y = (o.h ?? 26) / 2 - 3;
+    return m;
+  }
+  /** Lights per time of day (film applies the set's mood each beat). */
+  const MOODS = {
+    indoor: null,
+    day: { bg: 0xbfe2fb, hemi: [0xdff1ff, 0x9ab98a, 1.0], key: [0xfff1dc, 2.6], fill: [0xdfe8ff, 0.5], env: 0.7, exposure: 1.0 },
+    dusk: { bg: 0xf3b48a, hemi: [0xffd2b0, 0x4a4060, 0.7], key: [0xffa463, 2.0], fill: [0x8f9be0, 0.5], env: 0.45, exposure: 1.0 },
+    night: { bg: 0x0b1430, hemi: [0x34466e, 0x101522, 0.35], key: [0x9fb4ff, 0.35], fill: [0x6070a0, 0.15], env: 0.12, exposure: 1.1 },
+    stage: { hemi: [0x8090b0, 0x202028, 0.35], key: [0xfff1dc, 1.6], fill: [0x8fa0ff, 0.25], env: 0.3, exposure: 1.05 },
+    indoorNight: { hemi: [0xfff1dd, 0x6a5a48, 0.45], key: [0xffd9a8, 0.7], fill: [0x8090c0, 0.2], env: 0.35, exposure: 1.05 },
+  };
+  /** A warm light that only exists at night (lamp, window, street light). */
+  const nightLight = (g, on, x, y, z, o = {}) => { if (!on) return null; const l = new T.PointLight(o.color ?? 0xffc983, o.intensity ?? 6, o.distance ?? 5, 2); l.position.set(x, y, z); g.add(l); return l; };
+
+  Object.assign(props, {
+    chair(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xd99a5b, { rough: 0.6 }), h = o.h ?? 0.3;
+      put(g, RB(0.4, 0.05, 0.4, c), 0, h, 0);
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(g, CY(0.018, 0.018, h, c, { seg: 8 }), x * 0.17, h / 2, z * 0.17);
+      if (o.back !== false) { put(g, RB(0.4, 0.42, 0.04, c), 0, h + 0.24, -0.18); }
+      g.userData.seat = h + 0.025;
+      return g;
+    },
+    stool(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0x2f3540), h = o.h ?? 0.5;
+      put(g, CY(0.17, 0.17, 0.05, clay(o.seat ?? 0xe8574f)), 0, h, 0);
+      put(g, CY(0.025, 0.025, h, c, { seg: 10 }), 0, h / 2, 0);
+      put(g, CY(0.15, 0.17, 0.03, c), 0, 0.015, 0);
+      return g;
+    },
+    officeChair(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0x2c3340, { rough: 0.7 }), m = clay(0x8a8f98, { rough: 0.35 }), h = o.h ?? 0.32;
+      put(g, RB(0.44, 0.08, 0.42, c, { r: 0.035 }), 0, h, 0);
+      const back = put(g, RB(0.42, 0.5, 0.07, c, { r: 0.03 }), 0, h + 0.32, -0.2); back.rotation.x = -0.12;
+      put(g, CY(0.025, 0.025, h - 0.06, m, { seg: 10 }), 0, (h - 0.06) / 2 + 0.05, 0);
+      for (let i = 0; i < 5; i++) { const a = i / 5 * TAU; const s = put(g, RB(0.26, 0.03, 0.04, m), Math.cos(a) * 0.12, 0.06, Math.sin(a) * 0.12); s.rotation.y = -a; put(g, SP(0.03, 0x1b1b1f, { seg: 10 }), Math.cos(a) * 0.24, 0.03, Math.sin(a) * 0.24); }
+      return g;
+    },
+    desk(o = {}) {
+      const g = new T.Group(), w = o.w ?? 1.3, d = o.d ?? 0.62, h = o.h ?? 0.58, c = clay(o.color ?? 0xf2efe8, { rough: 0.5 }), leg = clay(o.legs ?? 0x3b4250);
+      put(g, RB(w, 0.04, d, c, { r: 0.015 }), 0, h, 0);
+      for (const s of [-1, 1]) put(g, RB(0.04, h, d * 0.9, leg, { r: 0.01 }), s * (w / 2 - 0.06), h / 2, 0);
+      if (o.drawers) put(g, RB(0.36, h * 0.7, d * 0.85, c), w / 2 - 0.26, h * 0.35 + 0.15, 0);
+      g.userData.top = h + 0.02;
+      return g;
+    },
+    laptop(o = {}) {
+      const g = new T.Group(), body = clay(o.color ?? 0xb8bcc4, { rough: 0.35 });
+      put(g, RB(0.36, 0.018, 0.25, body, { r: 0.006 }), 0, 0.009, 0);
+      const lid = new T.Group(); lid.position.set(0, 0.018, -0.12); lid.rotation.x = -0.28; g.add(lid);
+      put(lid, RB(0.36, 0.24, 0.012, body, { r: 0.006 }), 0, 0.12, 0);
+      const scr = pic(0.33, 0.21, o.draw || drawChartScreen("#ffffff"), { px: 384 }); scr.position.set(0, 0.12, 0.007); lid.add(scr);
+      return g;
+    },
+    monitor(o = {}) {
+      const g = new T.Group(), dark = clay(0x22252b, { rough: 0.4 }), w = o.w ?? 0.6, h = w * 0.58;
+      put(g, RB(0.22, 0.015, 0.16, dark), 0, 0.008, 0);
+      put(g, RB(0.04, 0.22, 0.03, dark), 0, 0.12, -0.03);
+      put(g, RB(w + 0.03, h + 0.03, 0.03, dark, { r: 0.01 }), 0, 0.22 + h / 2, 0);
+      const s = pic(w, h, o.draw || drawChartScreen("#f7f9fc"), { px: 512 }); s.position.set(0, 0.22 + h / 2, 0.016); g.add(s);
+      return g;
+    },
+    phone(o = {}) {
+      const g = new T.Group();
+      put(g, RB(0.08, 0.16, 0.01, clay(o.color ?? 0x1d1f25, { rough: 0.3 }), { r: 0.004 }), 0, 0, 0);
+      const s = pic(0.072, 0.15, o.draw || ((c, W, H) => { const gr = c.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "#6f7cff"); gr.addColorStop(1, "#47c2c8"); c.fillStyle = gr; c.fillRect(0, 0, W, H); c.fillStyle = "rgba(255,255,255,.85)"; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { roundRect(c, W * (0.1 + i * 0.21), H * (0.2 + j * 0.12), W * 0.15, W * 0.15, 8); c.fill(); } }), { px: 128 });
+      s.position.z = 0.0055; g.add(s);
+      return g;
+    },
+    mug(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xffffff, { rough: 0.35 });
+      put(g, CY(0.04, 0.036, 0.09, c), 0, 0.045, 0);
+      const h = put(g, mesh(new T.TorusGeometry(0.025, 0.007, 8, 16), c), 0.045, 0.05, 0); h.rotation.y = 0;
+      put(g, CY(0.034, 0.034, 0.005, clay(0x5a3420)), 0, 0.085, 0);
+      return g;
+    },
+    books(o = {}) {
+      const g = new T.Group(), r = rng(o.seed ?? 4), cols = [0xe8574f, 0x4f86c6, 0xf2d04b, 0x58b98f, 0x9b6fd6, 0xf29d4b];
+      let y = 0;
+      for (let i = 0; i < (o.n ?? 3); i++) { const h = 0.03 + r() * 0.025; const b = put(g, RB(0.2 + r() * 0.06, h, 0.15 + r() * 0.03, cols[Math.floor(r() * cols.length)], { r: 0.004 }), (r() - 0.5) * 0.02, y + h / 2, 0); b.rotation.y = (r() - 0.5) * 0.3; y += h; }
+      return g;
+    },
+    /** Bookcase: a shelf of books (one InstancedMesh). */
+    bookcase(o = {}) {
+      return props.shelf(Object.assign({ w: 1.1, h: 1.7, d: 0.32, rows: 4, cols: 9, seed: 13, frame: o.frame ?? 0xc98a5a, palette: [0xe8574f, 0x4f86c6, 0xf2d04b, 0x58b98f, 0x9b6fd6, 0xf29d4b, 0x2f3540, 0xf7f7f4] }, o));
+    },
+    /** Ceiling pendant lamp (hang it at the ceiling height, y = 0 is the ceiling). */
+    pendant(o = {}) {
+      const g = new T.Group(), L = o.l ?? 0.9;
+      put(g, CY(0.006, 0.006, L, clay(0x1b1b1f), { seg: 6, cast: false }), 0, -L / 2, 0);
+      put(g, mesh(new T.ConeGeometry(o.r ?? 0.18, 0.2, 24, 1, true), new T.MeshStandardMaterial({ color: o.color ?? 0x2f3540, roughness: 0.5, side: T.DoubleSide }), { cast: false }), 0, -L - 0.08, 0);
+      put(g, SP(0.05, clay(0xfff6e0, { emissive: o.on ? 0xffe2a8 : undefined, emissiveIntensity: 2 }), { seg: 12, cast: false }), 0, -L - 0.15, 0);
+      nightLight(g, o.on, 0, -L - 0.3, 0, { intensity: o.intensity ?? 4, distance: 4 });
+      return g;
+    },
+    lamp(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0x2f3540, { rough: 0.4 }), h = o.h ?? 0.42;
+      put(g, CY(0.08, 0.1, 0.03, c), 0, 0.015, 0);
+      put(g, CY(0.012, 0.012, h, c, { seg: 8 }), 0, h / 2, 0);
+      put(g, CY(0.09, 0.15, 0.16, clay(o.shade ?? 0xf6e7c8, { rough: 0.9, emissive: o.on ? 0xffd9a0 : undefined, emissiveIntensity: 1.2 })), 0, h + 0.04, 0);
+      nightLight(g, o.on, 0, h + 0.05, 0.1, { intensity: o.intensity ?? 3.5, distance: 4 });
+      return g;
+    },
+    bed(o = {}) {
+      const g = new T.Group(), w = o.w ?? 1.5, L = o.l ?? 2.0, wood = clay(o.frame ?? 0xc98a5a, { rough: 0.6 });
+      put(g, RB(w, 0.22, L, wood), 0, 0.15, 0);
+      put(g, RB(w + 0.04, 0.75, 0.08, wood, { r: 0.03 }), 0, 0.38, -L / 2);
+      put(g, RB(w - 0.06, 0.16, L - 0.08, 0xf7f5ef, { r: 0.05 }), 0, 0.33, 0.02);
+      put(g, RB(w - 0.02, 0.06, L * 0.62, clay(o.blanket ?? 0x6fa8dc, { rough: 0.9 }), { r: 0.03 }), 0, 0.43, L * 0.18);
+      for (const s of (w > 1.1 ? [-1, 1] : [0])) put(g, RB(w > 1.1 ? w * 0.4 : w * 0.7, 0.1, 0.32, clay(0xffffff, { rough: 0.9 }), { r: 0.045 }), s * w * 0.23, 0.46, -L / 2 + 0.28);
+      g.userData.top = 0.46;
+      return g;
+    },
+    nightstand(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xd9b48a, { rough: 0.55 });
+      put(g, RB(0.42, 0.45, 0.38, c), 0, 0.225, 0);
+      put(g, RB(0.36, 0.005, 0.01, clay(0x8a6a4a)), 0, 0.3, 0.19);
+      put(g, SP(0.018, 0xe0b23a, { seg: 10 }), 0, 0.37, 0.2);
+      g.userData.top = 0.45;
+      return g;
+    },
+    wardrobe(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xf2efe8, { rough: 0.5 }), w = o.w ?? 1.1, h = o.h ?? 2.0;
+      put(g, RB(w, h, 0.55, c), 0, h / 2, 0);
+      put(g, RB(0.008, h - 0.1, 0.01, clay(0xbdb8ad)), 0, h / 2, 0.28);
+      for (const s of [-1, 1]) put(g, RB(0.02, 0.22, 0.03, clay(0x8a8f98, { rough: 0.3 })), s * 0.06, h * 0.55, 0.29);
+      return g;
+    },
+    fridge(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xf4f5f6, { rough: 0.3 }), h = o.h ?? 1.75;
+      put(g, RB(0.7, h, 0.66, c, { r: 0.05 }), 0, h / 2, 0);
+      put(g, RB(0.68, 0.01, 0.01, clay(0xc5c8cc)), 0, h * 0.68, 0.335);
+      for (const y of [h * 0.82, h * 0.45]) put(g, RB(0.03, 0.28, 0.04, clay(0x9aa0a8, { rough: 0.25 })), -0.27, y, 0.35);
+      return g;
+    },
+    stove(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xe9eaec, { rough: 0.35 }), dark = clay(0x22252b, { rough: 0.4 });
+      put(g, RB(0.6, 0.86, 0.6, c), 0, 0.43, 0);
+      put(g, RB(0.6, 0.02, 0.6, dark, { r: 0.008 }), 0, 0.87, 0);
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(g, CY(0.07, 0.07, 0.025, 0x3b3f47, { seg: 18 }), x * 0.14, 0.89, z * 0.13);
+      const win = put(g, RB(0.42, 0.26, 0.01, glassMat({ color: 0x20242c, opacity: 0.85 })), 0, 0.42, 0.302);
+      put(g, RB(0.44, 0.03, 0.04, clay(0x9aa0a8, { rough: 0.3 })), 0, 0.66, 0.33);
+      for (let i = 0; i < 4; i++) put(g, CY(0.025, 0.025, 0.03, dark, { seg: 12 }), -0.2 + i * 0.13, 0.78, 0.31).rotation.x = Math.PI / 2;
+      g.userData.top = 0.88; void win;
+      return g;
+    },
+    /** A run of base cabinets with a worktop; sink: x of a sink (or null). */
+    cabinets(o = {}) {
+      const g = new T.Group(), w = o.w ?? 2.0, h = o.h ?? 0.86, d = o.d ?? 0.6, c = clay(o.color ?? 0x7fb3a6, { rough: 0.55 });
+      put(g, RB(w, h - 0.04, d, c, { r: 0.012 }), 0, (h - 0.04) / 2, 0);
+      const n = Math.max(1, Math.round(w / 0.5));
+      for (let i = 0; i < n; i++) {
+        const x = -w / 2 + (i + 0.5) * w / n;
+        put(g, RB(w / n - 0.03, h - 0.12, 0.012, clay(o.door ?? 0x8fc2b5, { rough: 0.5 }), { r: 0.006 }), x, (h - 0.04) / 2, d / 2 + 0.006);
+        put(g, RB(0.12, 0.015, 0.02, clay(0x9aa0a8, { rough: 0.3 })), x, h - 0.15, d / 2 + 0.02);
+      }
+      put(g, RB(w + 0.04, 0.04, d + 0.03, clay(o.top ?? 0xf3f1ec, { rough: 0.3 }), { r: 0.01 }), 0, h - 0.02, 0.01);
+      if (o.sink != null) {
+        put(g, RB(0.5, 0.01, 0.36, clay(0xb9bec6, { rough: 0.2, env: 1 })), o.sink, h + 0.002, 0.03);
+        put(g, RB(0.44, 0.01, 0.3, clay(0x8e949c, { rough: 0.2 })), o.sink, h + 0.006, 0.03);
+        const m = clay(0xc9ced6, { rough: 0.15, env: 1 });
+        put(g, CY(0.015, 0.015, 0.28, m, { seg: 10 }), o.sink, h + 0.14, -0.2);
+        put(g, CY(0.012, 0.012, 0.16, m, { seg: 10 }), o.sink, h + 0.27, -0.13).rotation.x = Math.PI / 2;
+      }
+      g.userData.top = h;
+      return g;
+    },
+    upperCabinets(o = {}) {
+      const g = new T.Group(), w = o.w ?? 2.0, c = clay(o.color ?? 0xf2efe8, { rough: 0.5 });
+      put(g, RB(w, 0.62, 0.34, c, { r: 0.012 }), 0, 0, 0);
+      const n = Math.max(1, Math.round(w / 0.5));
+      for (let i = 0; i < n; i++) put(g, RB(0.012, 0.12, 0.02, clay(0x9aa0a8, { rough: 0.3 })), -w / 2 + (i + 0.5) * w / n + (i % 2 ? -1 : 1) * (w / n / 2 - 0.05), -0.2, 0.18);
+      return g;
+    },
+    toilet(o = {}) {
+      const g = new T.Group(), c = clay(0xfbfbfa, { rough: 0.2 });
+      put(g, CY(0.15, 0.12, 0.3, c), 0, 0.15, 0.05);
+      const bowl = put(g, CY(0.2, 0.16, 0.1, c), 0, 0.33, 0.08); bowl.scale.z = 1.25;
+      const lid = put(g, CY(0.2, 0.2, 0.025, c), 0, 0.39, 0.08); lid.scale.z = 1.25;
+      put(g, RB(0.42, 0.36, 0.17, c, { r: 0.04 }), 0, 0.52, -0.2);
+      put(g, RB(0.08, 0.03, 0.03, clay(0xc9ced6, { rough: 0.15 })), 0.12, 0.66, -0.2);
+      return g;
+    },
+    shower(o = {}) {
+      const g = new T.Group(), w = o.w ?? 0.95, d = o.d ?? 0.95, h = 2.0, m = clay(0xc9ced6, { rough: 0.15 });
+      put(g, RB(w, 0.06, d, 0xf4f5f6, { r: 0.02 }), 0, 0.03, 0);
+      put(g, RB(0.008, h, d, glassMat({ opacity: 0.22 })), w / 2, h / 2, 0);
+      put(g, RB(w, h, 0.008, glassMat({ opacity: 0.22 })), 0, h / 2, d / 2);
+      for (const [x, z, hh] of [[w / 2, d / 2, h], [w / 2, -d / 2, h], [-w / 2, d / 2, h]]) put(g, RB(0.025, hh, 0.025, m), x, hh / 2, z);
+      put(g, CY(0.012, 0.012, 1.6, m, { seg: 8 }), -w / 2 + 0.08, 1.1, -d / 2 + 0.06);
+      put(g, CY(0.09, 0.07, 0.03, m, { seg: 20 }), -w / 2 + 0.2, 1.9, -d / 2 + 0.12);
+      return g;
+    },
+    mirror(o = {}) {
+      const g = new T.Group(), w = o.w ?? 0.7, h = o.h ?? 0.85;
+      put(g, RB(w + 0.05, h + 0.05, 0.03, clay(o.frame ?? 0x2f3540)), 0, 0, 0);
+      // A drawn reflection (a real one would show the empty room behind the camera).
+      put(g, pic(w, h, (c, W, H) => { const gr = c.createLinearGradient(0, 0, W, H); gr.addColorStop(0, "#eef6fa"); gr.addColorStop(1, "#bcd6e4"); c.fillStyle = gr; c.fillRect(0, 0, W, H); c.fillStyle = "rgba(255,255,255,.7)"; for (const [x, k] of [[0.25, 0.12], [0.45, 0.05]]) { c.beginPath(); c.moveTo(W * x, 0); c.lineTo(W * (x + k), 0); c.lineTo(W * (x + k - 0.35), H); c.lineTo(W * (x - 0.35), H); c.fill(); } }, { lit: true, px: 256, rough: 0.1 }), 0, 0, 0.017);
+      return g;
+    },
+    towel(o = {}) {
+      const g = new T.Group();
+      put(g, CY(0.012, 0.012, 0.6, clay(0xc9ced6, { rough: 0.15 }), { seg: 8 }), 0, 0, 0.04).rotation.z = Math.PI / 2;
+      put(g, RB(0.42, 0.6, 0.03, clay(o.color ?? 0xf29d4b, { rough: 0.95 }), { r: 0.012 }), 0, -0.28, 0.05);
+      return g;
+    },
+    /** A board on the wall: whiteboard (default), chalk (green) or cork; draw(g, W, H) for its content. */
+    board(o = {}) {
+      const g = new T.Group(), w = o.w ?? 1.6, h = o.h ?? 0.95;
+      const kind = o.kind ?? "white";
+      put(g, RB(w + 0.08, h + 0.08, 0.04, clay(kind === "chalk" ? 0xb07a4f : 0xc5cad2, { rough: 0.4 })), 0, 0, 0);
+      const bg = { white: "#fbfcfd", chalk: "#2f5b46", cork: "#c99a64" }[kind];
+      put(g, pic(w, h, (c, W, H) => { c.fillStyle = bg; c.fillRect(0, 0, W, H); (o.draw || drawBoard(kind))(c, W, H); }, { lit: true, px: 768, rough: kind === "white" ? 0.25 : 0.9 }), 0, 0, 0.021);
+      put(g, RB(w * 0.5, 0.025, 0.07, clay(kind === "chalk" ? 0xb07a4f : 0xc5cad2)), 0, -h / 2 - 0.05, 0.04);
+      return g;
+    },
+    tv(o = {}) {
+      const g = new T.Group(), w = o.w ?? 1.4, h = w * 0.5625;
+      put(g, RB(w + 0.04, h + 0.04, 0.04, clay(0x16171b, { rough: 0.3 }), { r: 0.012 }), 0, 0, 0);
+      const s = pic(w, h, o.draw || drawChartScreen("#16233f", true), { px: 768 }); s.position.z = 0.021; g.add(s);
+      g.userData.screen = s;
+      return g;
+    },
+    waterCooler(o = {}) {
+      const g = new T.Group();
+      put(g, RB(0.32, 0.9, 0.32, 0xf2f2ef, { r: 0.03 }), 0, 0.45, 0);
+      put(g, CY(0.13, 0.13, 0.34, glassMat({ color: 0x7cc4f2, opacity: 0.55 })), 0, 1.07, 0);
+      for (const [x, c] of [[-0.06, 0x4f86c6], [0.06, 0xe8574f]]) put(g, RB(0.04, 0.04, 0.04, c), x, 0.72, 0.17);
+      return g;
+    },
+    /** Glass wall with a thin frame (offices, banks). */
+    glassWall(o = {}) {
+      const g = new T.Group(), w = o.w ?? 3, h = o.h ?? 2.3, m = clay(o.frame ?? 0x3b4250, { rough: 0.4 });
+      put(g, RB(w, h, 0.012, glassMat({ opacity: o.opacity ?? 0.22 })), 0, h / 2, 0);
+      for (const y of [0.02, h]) put(g, RB(w, 0.04, 0.05, m), 0, y, 0);
+      for (let i = 0; i <= (o.panes ?? 3); i++) put(g, RB(0.04, h, 0.05, m), -w / 2 + i * w / (o.panes ?? 3), h / 2, 0);
+      return g;
+    },
+    /** Cubicle partition: a low fabric panel. */
+    partition(o = {}) {
+      const g = new T.Group(), w = o.w ?? 1.4, h = o.h ?? 1.0;
+      put(g, RB(w, h, 0.05, clay(o.color ?? 0x9fb2c8, { rough: 0.95 }), { r: 0.015 }), 0, h / 2, 0);
+      put(g, RB(w + 0.02, 0.03, 0.07, clay(0x6b7686, { rough: 0.4 })), 0, h, 0);
+      return g;
+    },
+    atm(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0x2f6fb8, { rough: 0.4 });
+      put(g, RB(0.62, 1.55, 0.5, c, { r: 0.03 }), 0, 0.775, 0);
+      put(g, RB(0.5, 0.3, 0.08, clay(0x22252b)), 0, 1.22, 0.27).rotation.x = -0.2;
+      put(g, pic(0.4, 0.24, (c2, W, H) => { c2.fillStyle = "#e9f3ff"; c2.fillRect(0, 0, W, H); text(c2, o.label ?? "SAQUE", W / 2, H * 0.35, H * 0.16, { color: "#2f6fb8" }); c2.fillStyle = "#2f6fb8"; for (let i = 0; i < 4; i++) { roundRect(c2, i % 2 ? W * 0.55 : W * 0.08, H * (0.55 + Math.floor(i / 2) * 0.2), W * 0.37, H * 0.14, 6); c2.fill(); } }, { px: 256 }), 0, 1.23, 0.315).rotation.x = -0.2;
+      const kp = put(g, RB(0.34, 0.04, 0.2, clay(0x3b4250)), 0, 0.98, 0.28); kp.rotation.x = 0.25;
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) put(kp, RB(0.05, 0.015, 0.035, 0xd9dde3, { r: 0.004 }), -0.07 + i * 0.07, 0.025, -0.06 + j * 0.042);
+      put(g, RB(0.24, 0.02, 0.02, 0x16171b), 0, 0.85, 0.255);
+      put(g, RB(0.66, 0.16, 0.54, clay(0xf2f2ef), { r: 0.03 }), 0, 1.62, 0);
+      return g;
+    },
+    /** A service counter with a glass screen (bank teller, clinic reception). */
+    tellerWindow(o = {}) {
+      const g = props.counter({ w: o.w ?? 1.3, h: 0.9, d: 0.6, color: o.color ?? 0x2f6fb8, panel: o.panel ?? 0x4a86cc });
+      put(g, RB((o.w ?? 1.3) * 0.92, 0.75, 0.012, glassMat({ opacity: 0.2 })), 0, 0.96 + 0.38, -0.05);
+      put(g, RB(0.3, 0.12, 0.014, clay(0x3b4250)), 0, 0.98, -0.04);
+      return g;
+    },
+    /** Queue posts with belts, along x. */
+    queuePosts(o = {}) {
+      const g = new T.Group(), n = o.n ?? 4, gap = o.gap ?? 0.9, m = clay(0xc9ced6, { rough: 0.2 }), belt = clay(o.belt ?? 0xd2232a);
+      for (let i = 0; i < n; i++) { put(g, CY(0.02, 0.02, 0.9, m, { seg: 10 }), i * gap, 0.45, 0); put(g, CY(0.13, 0.14, 0.03, m), i * gap, 0.015, 0); if (i) put(g, RB(gap - 0.04, 0.05, 0.008, belt, { r: 0.002 }), (i - 0.5) * gap, 0.85, 0); }
+      return g;
+    },
+    /** "Now serving" display. */
+    ticketDisplay(o = {}) {
+      const g = new T.Group();
+      put(g, RB(0.9, 0.42, 0.06, clay(0x16171b)), 0, 0, 0);
+      put(g, pic(0.84, 0.36, (c, W, H) => { c.fillStyle = "#0b0c0f"; c.fillRect(0, 0, W, H); text(c, o.title ?? "SENHA", W * 0.28, H / 2, H * 0.3, { color: "#ffd83a" }); text(c, o.number ?? "042", W * 0.72, H / 2, H * 0.62, { color: "#ff4d3d" }); }, { px: 512 }), 0, 0, 0.031);
+      return g;
+    },
+    /** Examination bed (clinic). */
+    examBed(o = {}) {
+      const g = new T.Group(), m = clay(0xc9ced6, { rough: 0.25 }), pad = clay(o.color ?? 0x58b98f, { rough: 0.7 });
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) put(g, CY(0.02, 0.02, 0.5, m, { seg: 8 }), x * 0.85, 0.25, z * 0.25);
+      put(g, RB(1.8, 0.1, 0.62, pad, { r: 0.04 }), 0.1, 0.55, 0);
+      const head = put(g, RB(0.6, 0.1, 0.62, pad, { r: 0.04 }), -0.98, 0.7, 0); head.rotation.z = -0.45;
+      put(g, RB(1.3, 0.012, 0.45, clay(0xffffff, { rough: 0.95 })), 0.25, 0.607, 0);
+      g.userData.top = 0.6;
+      return g;
+    },
+    /** A poster on the wall; draw(g, W, H). Named drawings: "body", "map", "chart", "price". */
+    poster(o = {}) {
+      const g = new T.Group(), w = o.w ?? 0.6, h = o.h ?? 0.85;
+      const d = typeof o.draw === "function" ? o.draw : (POSTERS[o.draw] || POSTERS.chart);
+      put(g, RB(w + 0.03, h + 0.03, 0.015, clay(o.frame ?? 0xf7f7f4)), 0, 0, 0);
+      put(g, pic(w, h, d, { lit: true, px: 512 }), 0, 0, 0.009);
+      return g;
+    },
+    /** School desk with its chair (facing +z). */
+    schoolDesk(o = {}) {
+      const g = new T.Group();
+      put(g, props.desk({ w: 0.6, d: 0.42, h: 0.5, color: o.color ?? 0xd9b48a, legs: 0x3b4250 }), 0, 0, 0);
+      put(g, props.chair({ color: o.chair ?? 0x4f86c6, h: 0.3 }), 0, 0, -0.38).rotation.y = 0;
+      return g;
+    },
+    /** Supermarket gondola: shelves of products on both faces. */
+    gondola(o = {}) {
+      const g = new T.Group(), w = o.w ?? 2.4, h = o.h ?? 1.6;
+      const pal = o.palette ?? [0xe8574f, 0xf2d04b, 0x4f86c6, 0x58b98f, 0xf29d4b, 0xffffff, 0x9b6fd6, 0xd2232a];
+      for (const s of [-1, 1]) { const sh = props.shelf({ w, h, d: 0.38, rows: o.rows ?? 4, cols: o.cols ?? 10, seed: (o.seed ?? 31) + s, palette: pal, frame: o.frame ?? 0xe4e6ea }); sh.position.z = s * 0.21; sh.rotation.y = s > 0 ? 0 : Math.PI; g.add(sh); }
+      put(g, RB(w + 0.04, 0.1, 0.86, clay(o.frame ?? 0xe4e6ea)), 0, 0.05, 0);
+      return g;
+    },
+    cart(o = {}) {
+      const g = new T.Group(), m = clay(o.color ?? 0xc9ced6, { rough: 0.25 }), red = clay(o.handle ?? 0xd2232a);
+      const bw = 0.42, bl = 0.6, bh = 0.32, y0 = 0.36;
+      for (const y of [y0, y0 + bh]) for (const [x, z, w, l] of [[0, -bl / 2, bw, 0.015], [0, bl / 2, bw, 0.015], [-bw / 2, 0, 0.015, bl], [bw / 2, 0, 0.015, bl]]) put(g, RB(w, 0.015, l, m, { r: 0.004 }), x, y, z);
+      for (let i = 1; i < 6; i++) for (const s of [-1, 1]) put(g, RB(0.008, bh, 0.008, m), s * bw / 2, y0 + bh / 2, -bl / 2 + i * bl / 6);
+      for (let i = 1; i < 4; i++) for (const s of [-1, 1]) put(g, RB(0.008, bh, 0.008, m), -bw / 2 + i * bw / 4, y0 + bh / 2, s * bl / 2);
+      put(g, RB(bw, 0.01, bl, glassMat({ color: 0xc9ced6, opacity: 0.5 })), 0, y0, 0);
+      put(g, CY(0.018, 0.018, bw + 0.04, red, { seg: 10 }), 0, y0 + bh + 0.12, -bl / 2 - 0.1).rotation.z = Math.PI / 2;
+      for (const s of [-1, 1]) put(g, RB(0.015, 0.16, 0.015, m), s * bw / 2, y0 + bh + 0.05, -bl / 2 - 0.05).rotation.x = 0.5;
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { put(g, RB(0.015, y0 - 0.05, 0.015, m), x * bw / 2.2, (y0 - 0.05) / 2 + 0.05, z * bl / 2.3); put(g, CY(0.04, 0.04, 0.025, 0x1b1b1f, { seg: 14 }), x * bw / 2.2, 0.04, z * bl / 2.3).rotation.z = Math.PI / 2; }
+      if (o.full) { const r = rng(9); const pal = [0xe8574f, 0xf2d04b, 0x58b98f, 0xf29d4b, 0xffffff]; for (let i = 0; i < 7; i++) put(g, RB(0.1 + r() * 0.06, 0.1 + r() * 0.1, 0.1, pal[i % pal.length], { r: 0.015 }), (r() - 0.5) * 0.25, y0 + 0.07 + r() * 0.08, (r() - 0.5) * 0.4).rotation.y = r(); }
+      return g;
+    },
+    /** Checkout: counter with a moving belt (update(t)), a register and a bagging area. */
+    checkout(o = {}) {
+      const g = new T.Group(), L = o.l ?? 1.8;
+      put(g, RB(0.7, 0.8, L, clay(o.color ?? 0xd2232a), { r: 0.02 }), 0, 0.4, 0);
+      const beltTex = canvasTex(64, 256, (c, W, H) => { c.fillStyle = "#24272e"; c.fillRect(0, 0, W, H); c.fillStyle = "#30343c"; for (let y = 0; y < H; y += 16) c.fillRect(0, y, W, 6); }, { repeat: [1, 6] });
+      const belt = put(g, mesh(new T.PlaneGeometry(0.5, L * 0.6), clay(0xffffff, { map: beltTex, rough: 0.8 }), { cast: false }), -0.05, 0.805, L * 0.15); belt.rotation.x = -Math.PI / 2;
+      put(g, RB(0.6, 0.04, L * 0.35, clay(0xf3f1ec, { rough: 0.3 })), 0, 0.82, -L * 0.3);
+      put(g, props.monitor({ w: 0.3, draw: (c, W, H) => { c.fillStyle = "#0e2a1f"; c.fillRect(0, 0, W, H); text(c, o.total ?? "R$ 287,90", W / 2, H / 2, H * 0.26, { color: "#53f29a" }); } }), 0.2, 0.84, -L * 0.25).rotation.y = -Math.PI / 2;
+      g.userData.update = (t) => { beltTex.offset.y = -t * 0.6; };
+      g.userData.top = 0.82;
+      return g;
+    },
+    /** A big price tag (canvas): text and an old price struck out. */
+    priceTag(o = {}) {
+      const g = new T.Group(), w = o.w ?? 0.6, h = o.h ?? 0.36;
+      put(g, RB(w, h, 0.02, clay(o.bg ?? 0xffd83a)), 0, 0, 0);
+      put(g, pic(w * 0.96, h * 0.92, (c, W, H) => { c.fillStyle = o.bgCss ?? "#ffd83a"; c.fillRect(0, 0, W, H); if (o.old) { text(c, o.old, W / 2, H * 0.24, H * 0.18, { color: "#7a6b2a", weight: 800 }); c.strokeStyle = "#d2232a"; c.lineWidth = H * 0.03; c.beginPath(); c.moveTo(W * 0.3, H * 0.25); c.lineTo(W * 0.7, H * 0.22); c.stroke(); } text(c, o.text ?? "R$ 9,99", W / 2, o.old ? H * 0.62 : H / 2, H * 0.42, { color: "#d2232a" }); }, { lit: true, px: 512 }), 0, 0, 0.011);
+      return g;
+    },
+    displayCase(o = {}) {
+      const g = new T.Group(), w = o.w ?? 1.3;
+      put(g, RB(w, 0.55, 0.6, clay(o.color ?? 0x2f3540), { r: 0.02 }), 0, 0.275, 0);
+      put(g, RB(w, 0.45, 0.58, glassMat({ opacity: 0.18 })), 0, 0.78, 0);
+      put(g, RB(w - 0.04, 0.02, 0.54, clay(0xf3f1ec)), 0, 0.78, 0);
+      const r = rng(o.seed ?? 5), pal = [0xf2d04b, 0xe8574f, 0x9b6fd6, 0x58b98f, 0x4f86c6];
+      for (let i = 0; i < 6; i++) put(g, RB(0.12, 0.08 + r() * 0.06, 0.12, pal[i % pal.length], { r: 0.02 }), -w / 2 + 0.15 + i * (w - 0.3) / 5, 0.6, 0.02);
+      for (let i = 0; i < 4; i++) put(g, SP(0.05, pal[(i + 2) % pal.length], { seg: 14 }), -w / 2 + 0.25 + i * (w - 0.5) / 3, 0.84, 0);
+      g.userData.top = 1.01;
+      return g;
+    },
+    cardMachine(o = {}) {
+      const g = new T.Group();
+      put(g, RB(0.08, 0.04, 0.16, clay(o.color ?? 0x16171b, { rough: 0.35 }), { r: 0.012 }), 0, 0.02, 0);
+      const s = put(g, pic(0.06, 0.05, (c, W, H) => { c.fillStyle = "#53f29a"; c.fillRect(0, 0, W, H); text(c, "✓", W / 2, H / 2, H * 0.7, { color: "#0e2a1f" }); }, { px: 64 }), 0, 0.041, -0.04); s.rotation.x = -Math.PI / 2;
+      return g;
+    },
+    bag(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xd9b48a, { rough: 0.9 });
+      put(g, RB(0.26, 0.32, 0.14, c, { r: 0.01 }), 0, 0.16, 0);
+      put(g, mesh(new T.TorusGeometry(0.06, 0.008, 6, 20, Math.PI), c), 0, 0.32, 0);
+      return g;
+    },
+    cafeTable(o = {}) {
+      const g = new T.Group(), m = clay(o.legs ?? 0x2f3540, { rough: 0.4 });
+      put(g, CY(o.r ?? 0.36, o.r ?? 0.36, 0.035, clay(o.color ?? 0xf3f1ec, { rough: 0.35 }), { seg: 32 }), 0, 0.58, 0);
+      put(g, CY(0.025, 0.025, 0.56, m, { seg: 10 }), 0, 0.29, 0);
+      put(g, CY(0.18, 0.2, 0.025, m), 0, 0.012, 0);
+      g.userData.top = 0.6;
+      return g;
+    },
+    coffeeMachine(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xc9ced6, { rough: 0.2 }), dark = clay(0x22252b, { rough: 0.4 });
+      put(g, RB(0.55, 0.42, 0.4, c, { r: 0.03 }), 0, 0.21, 0);
+      put(g, RB(0.5, 0.06, 0.36, dark), 0, 0.45, 0);
+      for (const s of [-1, 1]) { put(g, CY(0.03, 0.025, 0.06, dark, { seg: 12 }), s * 0.12, 0.27, 0.12); put(g, props.mug({ color: 0xffffff }), s * 0.12, 0.08, 0.12); }
+      put(g, RB(0.3, 0.12, 0.012, dark), 0, 0.36, 0.205);
+      return g;
+    },
+    car(o = {}) {
+      const g = new T.Group(), body = clay(o.color ?? 0xe8574f, { rough: 0.3, env: 1 }), dark = clay(0x1b1b1f, { rough: 0.5 }), glass = glassMat({ color: 0x2a3a4e, opacity: 0.85 });
+      put(g, RB(1.75, 0.5, 3.6, body, { r: 0.14, seg: 4 }), 0, 0.5, 0);
+      put(g, RB(1.55, 0.48, 1.9, body, { r: 0.16, seg: 4 }), 0, 0.92, -0.25);
+      put(g, RB(1.57, 0.36, 1.7, glass, { r: 0.12 }), 0, 0.94, -0.25);
+      for (const [x, z] of [[-1, 1.15], [1, 1.15], [-1, -1.2], [1, -1.2]]) { const w = put(g, CY(0.33, 0.33, 0.24, dark, { seg: 24 }), x * 0.8, 0.33, z); w.rotation.z = Math.PI / 2; put(g, CY(0.18, 0.18, 0.25, clay(0xc9ced6, { rough: 0.25 }), { seg: 16 }), x * 0.8, 0.33, z).rotation.z = Math.PI / 2; }
+      for (const s of [-1, 1]) { put(g, RB(0.32, 0.1, 0.04, clay(0xfff6d8, { emissive: o.lights ? 0xfff1c0 : undefined, emissiveIntensity: 2 })), s * 0.58, 0.6, 1.8); put(g, RB(0.3, 0.08, 0.04, clay(0xd2232a, { emissive: o.lights ? 0xff2a2a : undefined })), s * 0.6, 0.62, -1.8); }
+      put(g, RB(1.7, 0.12, 0.08, clay(0x2f3540)), 0, 0.32, 1.8);
+      put(g, RB(1.7, 0.12, 0.08, clay(0x2f3540)), 0, 0.32, -1.8);
+      return g;
+    },
+    tree(o = {}) {
+      const g = new T.Group(), s = o.size ?? 1, r = rng(o.seed ?? 3);
+      const leaf = clay(o.color ?? 0x4a9a4e, { rough: 0.85 }), leaf2 = clay(o.color2 ?? 0x5bb35b, { rough: 0.85 });
+      put(g, CY(0.08 * s, 0.12 * s, 1.6 * s, clay(0x8a5a3a, { rough: 0.9 }), { seg: 12 }), 0, 0.8 * s, 0);
+      for (let i = 0; i < 7; i++) { const a = r() * TAU, d = (i ? 0.35 + r() * 0.3 : 0) * s; put(g, SP((0.45 + r() * 0.25) * s, i % 2 ? leaf : leaf2, { seg: 18 }), Math.cos(a) * d, (1.85 + r() * 0.55 + (i ? 0 : 0.25)) * s, Math.sin(a) * d); }
+      return g;
+    },
+    bush(o = {}) {
+      const g = new T.Group(), r = rng(o.seed ?? 8), leaf = clay(o.color ?? 0x4a9a4e, { rough: 0.85 });
+      for (let i = 0; i < (o.n ?? 4); i++) put(g, SP(0.22 + r() * 0.12, leaf, { seg: 16 }), (i - (o.n ?? 4) / 2) * 0.28 + r() * 0.08, 0.2, (r() - 0.5) * 0.15);
+      return g;
+    },
+    /** Street light; on: lit (night). */
+    lampPost(o = {}) {
+      const g = new T.Group(), m = clay(o.color ?? 0x3b4250, { rough: 0.45 }), h = o.h ?? 3.6;
+      put(g, CY(0.05, 0.07, h, m, { seg: 12 }), 0, h / 2, 0);
+      put(g, RB(0.7, 0.05, 0.08, m), 0.3, h, 0);
+      put(g, RB(0.34, 0.08, 0.18, clay(0xfff3d6, { emissive: o.on ? 0xffe2a8 : undefined, emissiveIntensity: 2 })), 0.55, h - 0.05, 0);
+      nightLight(g, o.on, 0.55, h - 0.3, 0, { intensity: 14, distance: 8, color: 0xffd9a0 });
+      return g;
+    },
+    /** Utility pole with crossarm (wires are drawn by the set between poles). */
+    utilityPole(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xb9bcc2, { rough: 0.8 }), h = o.h ?? 6;
+      put(g, CY(0.09, 0.13, h, c, { seg: 14 }), 0, h / 2, 0);
+      put(g, RB(1.4, 0.1, 0.1, c), 0, h - 0.5, 0);
+      for (const x of [-0.6, 0, 0.6]) put(g, CY(0.03, 0.03, 0.1, clay(0x6b7686)), x, h - 0.4, 0);
+      g.userData.tops = [-0.6, 0, 0.6].map((x) => [x, h - 0.35]);
+      return g;
+    },
+    /** A sagging cable between two points (world or group coordinates). */
+    wire(a, b, o = {}) {
+      const A = new T.Vector3(...a), B = new T.Vector3(...b), mid = A.clone().lerp(B, 0.5); mid.y -= o.sag ?? 0.35;
+      const curve = new T.QuadraticBezierCurve3(A, mid, B);
+      return mesh(new T.TubeGeometry(curve, 24, o.r ?? 0.012, 5, false), clay(o.color ?? 0x1b1b1f, { rough: 0.5 }), { receive: false });
+    },
+    trafficLight(o = {}) {
+      const g = new T.Group(), m = clay(0x2f3540, { rough: 0.45 }), lit = o.light ?? "red";
+      put(g, CY(0.05, 0.06, 2.6, m, { seg: 12 }), 0, 1.3, 0);
+      put(g, RB(0.3, 0.8, 0.25, clay(0x16171b), { r: 0.04 }), 0, 2.9, 0);
+      [["red", 0xff3b2f], ["yellow", 0xffc93a], ["green", 0x3ddc6a]].forEach(([n, c], i) => put(g, SP(0.085, clay(n === lit ? c : 0x3a3d44, { emissive: n === lit ? c : undefined, emissiveIntensity: 2.2 }), { seg: 14 }), 0, 3.15 - i * 0.25, 0.1));
+      return g;
+    },
+    busStop(o = {}) {
+      const g = new T.Group(), m = clay(o.color ?? 0x2f6fb8, { rough: 0.4 }), w = o.w ?? 2.4;
+      put(g, RB(w + 0.2, 0.06, 1.0, m), 0, 2.3, 0);
+      for (const s of [-1, 1]) put(g, RB(0.06, 2.3, 0.06, m), s * w / 2, 1.15, -0.4);
+      put(g, RB(w, 1.6, 0.012, glassMat({ opacity: 0.25 })), 0, 1.2, -0.42);
+      put(g, props.bench({ w: w * 0.7, color: 0xc9ced6 }), 0, 0, -0.18);
+      put(g, props.sign(o.label ?? "ÔNIBUS", { w: 0.9, h: 0.24, bg: "#2f6fb8" }), w / 2 - 0.5, 2.48, 0);
+      return g;
+    },
+    bench(o = {}) {
+      const g = new T.Group(), w = o.w ?? 1.5, wood = clay(o.color ?? 0xc98a5a, { rough: 0.7 }), m = clay(0x3b4250, { rough: 0.45 });
+      for (let i = 0; i < 3; i++) put(g, RB(w, 0.03, 0.11, wood, { r: 0.01 }), 0, 0.31, -0.13 + i * 0.13);
+      for (let i = 0; i < 2; i++) put(g, RB(w, 0.1, 0.03, wood, { r: 0.01 }), 0, 0.5 + i * 0.14, -0.22).rotation.x = -0.15;
+      for (const s of [-1, 1]) { put(g, RB(0.05, 0.3, 0.36, m), s * (w / 2 - 0.12), 0.15, 0); put(g, RB(0.05, 0.42, 0.05, m), s * (w / 2 - 0.12), 0.52, -0.22); }
+      g.userData.seat = 0.33;
+      return g;
+    },
+    fountain(o = {}) {
+      const g = new T.Group(), stone = clay(0xd9d4c8, { rough: 0.8 }), water = new T.MeshStandardMaterial({ color: 0x6fc3df, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.85 });
+      put(g, CY(1.0, 1.05, 0.4, stone, { seg: 40 }), 0, 0.2, 0);
+      put(g, CY(0.92, 0.92, 0.02, water, { seg: 40 }), 0, 0.37, 0);
+      put(g, CY(0.12, 0.16, 0.9, stone, { seg: 16 }), 0, 0.8, 0);
+      put(g, CY(0.42, 0.25, 0.14, stone, { seg: 30 }), 0, 1.25, 0);
+      const jet = put(g, CY(0.04, 0.08, 0.5, water, { seg: 12 }), 0, 1.55, 0);
+      g.userData.update = (t) => { jet.scale.y = 1 + 0.12 * Math.sin(t * 7); };
+      return g;
+    },
+    /** A house front: walls, a tiled roof (optional solar panels), door, barred windows. */
+    house(o = {}) {
+      const g = new T.Group(), w = o.w ?? 7, d = o.d ?? 6, h = o.h ?? 2.9, night = o.night;
+      const wall = clay(o.color ?? 0xe8e4dc, { rough: 0.85 });
+      put(g, RB(w, h, d, wall, { r: 0.03 }), 0, h / 2, 0);
+      const tile = canvasTex(256, 256, (c, W, H) => { c.fillStyle = "#c8673d"; c.fillRect(0, 0, W, H); for (let y = 0; y < H; y += 32) { c.fillStyle = "rgba(0,0,0,.13)"; c.fillRect(0, y + 26, W, 6); for (let x = (y / 32 % 2) * 16; x < W; x += 32) { c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(x + 2, y + 2, 12, 22); } } }, { repeat: [w / 1.2, d / 2.4] });
+      const roofMat = clay(0xffffff, { map: tile, rough: 0.8 });
+      const rise = o.rise ?? 1.1, half = d / 2 + 0.35, slope = Math.hypot(half, rise), ang = Math.atan2(rise, half);
+      let roofFront;
+      for (const s of [-1, 1]) { const r = put(g, RB(w + 0.6, 0.1, slope, roofMat, { r: 0.02 }), 0, h + rise / 2, s * half / 2); r.rotation.x = s * ang; if (s === 1) roofFront = r; }
+      const gable = new T.Shape(); gable.moveTo(-d / 2, 0); gable.lineTo(d / 2, 0); gable.lineTo(0, rise - 0.05); gable.closePath();
+      for (const s of [-1, 1]) { const m = put(g, mesh(new T.ExtrudeGeometry(gable, { depth: 0.05, bevelEnabled: false }), wall), s * (w / 2 - 0.03), h, 0); m.rotation.y = Math.PI / 2; m.position.z = 0; }
+      if (o.solar) {
+        const pv = canvasTex(256, 128, (c, W, H) => { c.fillStyle = "#14254a"; c.fillRect(0, 0, W, H); c.strokeStyle = "#5c7db8"; c.lineWidth = 2; for (let x = 0; x <= W; x += W / 6) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); } for (let y = 0; y <= H; y += H / 3) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); } });
+        const pm = new T.MeshStandardMaterial({ map: pv, roughness: 0.15, metalness: 0.3, envMapIntensity: 1.3 });
+        for (let i = 0; i < (o.panels ?? 3); i++) { const p = mesh(new T.BoxGeometry(1.0, 0.04, 1.6), [clay(0xc9ced6), clay(0xc9ced6), pm, clay(0xc9ced6), clay(0xc9ced6), clay(0xc9ced6)]); p.position.set(-((o.panels ?? 3) - 1) * 0.55 + i * 1.1, 0.08, 0); roofFront.add(p); }
+      }
+      const win = clay(night ? 0xffd59a : 0x2b3442, { rough: 0.2, emissive: night ? 0xffc06a : undefined, emissiveIntensity: 1.3 });
+      const bars = clay(0x1b1b1f, { rough: 0.4 });
+      for (const x of [-w * 0.3, w * 0.3]) {
+        put(g, RB(1.2, 0.95, 0.04, win), x, 1.55, d / 2 + 0.01);
+        put(g, RB(1.36, 0.08, 0.14, clay(0xf3f1ec)), x, 1.03, d / 2 + 0.05);
+        for (let i = 0; i <= 6; i++) put(g, RB(0.02, 0.95, 0.02, bars), x - 0.6 + i * 0.2, 1.55, d / 2 + 0.05);
+        put(g, RB(1.22, 0.02, 0.02, bars), x, 1.55, d / 2 + 0.05);
+        nightLight(g, night, x, 1.5, d / 2 + 0.9, { intensity: 5, distance: 4.5 });
+      }
+      put(g, RB(0.95, 2.05, 0.06, clay(o.door ?? 0x7a4a2e, { rough: 0.6 })), 0, 1.03, d / 2 + 0.02);
+      put(g, SP(0.035, 0xe0b23a, { seg: 10 }), 0.33, 1.0, d / 2 + 0.07);
+      put(g, RB(0.16, 0.16, 0.05, clay(0xffffff, { emissive: night ? 0xfff1d0 : undefined, emissiveIntensity: 2 })), 0.75, 2.25, d / 2 + 0.03);
+      return g;
+    },
+    /** Front wall (muro) with a gate of bars; gate: width of the opening at x = gateX. */
+    frontWall(o = {}) {
+      const g = new T.Group(), w = o.w ?? 9, h = o.h ?? 1.5, gw = o.gate ?? 2.2, gx = o.gateX ?? 0, c = clay(o.color ?? 0xdedad2, { rough: 0.9 }), bars = clay(0x1b1b1f, { rough: 0.4 });
+      const L = (gx - gw / 2) - (-w / 2), R = w / 2 - (gx + gw / 2);
+      put(g, RB(L, h, 0.2, c, { r: 0.015 }), -w / 2 + L / 2, h / 2, 0);
+      put(g, RB(R, h, 0.2, c, { r: 0.015 }), w / 2 - R / 2, h / 2, 0);
+      for (const x of [gx - gw / 2, gx + gw / 2]) put(g, RB(0.3, h + 0.15, 0.3, c, { r: 0.02 }), x, (h + 0.15) / 2, 0);
+      put(g, RB(gw, 0.04, 0.04, bars), gx, 1.25, 0); put(g, RB(gw, 0.04, 0.04, bars), gx, 0.1, 0);
+      for (let i = 1; i < gw / 0.1; i++) put(g, RB(0.018, 1.2, 0.018, bars, { cast: true }), gx - gw / 2 + i * 0.1, 0.68, 0);
+      put(g, RB(0.28, 0.36, 0.12, clay(0xc5cad2)), w / 2 - 0.6, 1.0, 0.13);
+      return g;
+    },
+    /** A shop front: wall, big window, door, striped awning and a sign. */
+    shopFront(o = {}) {
+      const g = new T.Group(), w = o.w ?? 4, h = o.h ?? 3.4, wall = clay(o.color ?? 0xf2d04b, { rough: 0.85 }), night = o.night;
+      put(g, RB(w, h, 0.4, wall, { r: 0.02 }), 0, h / 2, -0.2);
+      put(g, RB(w * 0.55, 1.6, 0.04, glassMat({ color: night ? 0xffd59a : 0x9fc7de, opacity: night ? 0.9 : 0.55 })), -w * 0.15, 1.3, 0.01);
+      put(g, RB(w * 0.55 + 0.1, 0.08, 0.12, clay(0x3b4250)), -w * 0.15, 0.48, 0.04);
+      put(g, RB(0.95, 2.1, 0.05, glassMat({ color: 0x8fb0c4, opacity: 0.7 })), w * 0.3, 1.05, 0.01);
+      put(g, RB(1.05, 0.08, 0.1, clay(0x3b4250)), w * 0.3, 2.12, 0.03);
+      const stripes = canvasTex(256, 64, (c, W, H) => { for (let x = 0; x < W; x += 32) { c.fillStyle = (x / 32) % 2 ? "#ffffff" : (o.awningCss ?? "#d2232a"); c.fillRect(x, 0, 32, H); } c.fillStyle = "rgba(0,0,0,.12)"; c.fillRect(0, H - 8, W, 8); }, { repeat: [w / 1.3, 1] });
+      const aw = put(g, mesh(new T.BoxGeometry(w * 0.95, 0.04, 1.0), clay(0xffffff, { map: stripes, rough: 0.8 })), 0, 2.55, 0.45); aw.rotation.x = 0.35;
+      put(g, props.sign(o.sign ?? "LOJA", { w: Math.min(w * 0.7, 0.4 + (o.sign ?? "LOJA").length * 0.22), h: 0.42, bg: o.signBg ?? "#16171b", fg: o.signFg ?? "#ffd83a", border: false }), 0, 3.05, 0.05);
+      nightLight(g, night, 0, 1.6, 1.0, { intensity: 6, distance: 4.5 });
+      return g;
+    },
+    gasPump(o = {}) {
+      const g = new T.Group(), c = clay(o.color ?? 0xf2f2ef, { rough: 0.4 }), acc = clay(o.accent ?? 0xd2232a);
+      put(g, RB(0.8, 0.18, 0.55, clay(0xc5cad2)), 0, 0.09, 0);
+      put(g, RB(0.6, 1.6, 0.4, c, { r: 0.04 }), 0, 0.98, 0);
+      put(g, RB(0.62, 0.3, 0.42, acc, { r: 0.04 }), 0, 1.75, 0);
+      put(g, pic(0.42, 0.3, (c2, W, H) => { c2.fillStyle = "#0b0c0f"; c2.fillRect(0, 0, W, H); text(c2, "R$", W * 0.2, H * 0.3, H * 0.16, { color: "#9aa0a8" }); text(c2, o.value ?? "150,00", W * 0.6, H * 0.3, H * 0.2, { color: "#53f29a" }); text(c2, "L", W * 0.2, H * 0.72, H * 0.16, { color: "#9aa0a8" }); text(c2, o.liters ?? "23,4", W * 0.6, H * 0.72, H * 0.2, { color: "#53f29a" }); }, { px: 256 }), 0, 1.3, 0.205);
+      put(g, RB(0.12, 0.22, 0.1, clay(0x1b1b1f)), 0.24, 0.85, 0.24);
+      put(g, props.wire([0.24, 0.8, 0.26], [0.33, 1.0, 0.1], { sag: 0.55, r: 0.02 }));
+      return g;
+    },
+    /** Tall price panel on a pole (fuel or any list): rows [[label, value], ...]. */
+    pricePanel(o = {}) {
+      const g = new T.Group(), rows = o.rows ?? [["GASOLINA", "6,29"], ["ETANOL", "4,19"], ["DIESEL", "6,09"]], h = 0.32 * rows.length + 0.5;
+      put(g, CY(0.08, 0.1, 3.2, clay(0x3b4250, { rough: 0.45 }), { seg: 12 }), 0, 1.6, 0);
+      put(g, RB(1.3, h, 0.16, clay(o.color ?? 0xd2232a)), 0, 3.2 + h / 2, 0);
+      put(g, pic(1.2, h - 0.08, (c, W, H) => { c.fillStyle = "#16171b"; c.fillRect(0, 0, W, H); text(c, o.title ?? "POSTO", W / 2, H * 0.12, H * 0.1, { color: "#ffd83a" }); rows.forEach(([a, b], i) => { const y = H * (0.32 + i * (0.62 / rows.length)); text(c, a, W * 0.06, y, H * 0.075, { color: "#fff", align: "left" }); text(c, b, W * 0.94, y, H * 0.11, { color: "#53f29a", align: "right" }); }); }, { px: 512 }), 0, 3.2 + h / 2, 0.085);
+      return g;
+    },
+    canopy(o = {}) {
+      const g = new T.Group(), w = o.w ?? 7, d = o.d ?? 5, h = o.h ?? 4.2, c = clay(o.color ?? 0xf2f2ef, { rough: 0.5 });
+      put(g, RB(w, 0.4, d, c, { r: 0.04 }), 0, h, 0);
+      put(g, RB(w + 0.02, 0.18, d + 0.02, clay(o.accent ?? 0xd2232a)), 0, h + 0.05, 0);
+      for (const x of [-w / 4, w / 4]) put(g, RB(0.3, h, 0.3, c), x, h / 2, 0);
+      for (const x of [-w / 3, 0, w / 3]) put(g, RB(0.9, 0.02, 0.3, clay(0xffffff, { emissive: 0xffffff, emissiveIntensity: o.night ? 2 : 0.6 })), x, h - 0.21, 0);
+      nightLight(g, o.night, 0, h - 0.6, 0, { intensity: 22, distance: 9, color: 0xf3f6ff });
+      return g;
+    },
+    /** Stage spotlight: a lamp with a soft light cone. */
+    spotlight(o = {}) {
+      const g = new T.Group();
+      put(g, CY(0.09, 0.14, 0.26, clay(0x22252b, { rough: 0.4 })), 0, 0, 0).rotation.x = Math.PI / 2;
+      const cone = mesh(new T.ConeGeometry(o.r ?? 0.9, o.l ?? 4, 32, 1, true), new T.MeshBasicMaterial({ color: o.color ?? 0xfff1d0, transparent: true, opacity: o.opacity ?? 0.045, depthWrite: false, side: T.DoubleSide, toneMapped: false, blending: T.AdditiveBlending }), { cast: false, receive: false });
+      cone.position.z = (o.l ?? 4) / 2; cone.rotation.x = -Math.PI / 2; g.add(cone);
+      return g;
+    },
+    /** A sheet of paper lying flat, with lines (or draw). */
+    paper(o = {}) {
+      const p = pic(o.w ?? 0.21, o.h ?? 0.297, o.draw || ((c, W, H) => { c.fillStyle = "#fbfbf8"; c.fillRect(0, 0, W, H); c.fillStyle = "#2f3540"; c.fillRect(W * 0.1, H * 0.08, W * 0.5, H * 0.04); c.fillStyle = "#b8bcc4"; for (let i = 0; i < 12; i++) c.fillRect(W * 0.1, H * (0.18 + i * 0.06), W * (0.6 + ((i * 37) % 23) / 100), H * 0.014); }), { lit: true, px: 256, rough: 0.9 });
+      p.rotation.x = -Math.PI / 2; p.receiveShadow = true;
+      const g = new T.Group(); g.add(p); return g;
+    },
+    calculator(o = {}) {
+      const g = new T.Group();
+      put(g, RB(0.11, 0.02, 0.17, clay(o.color ?? 0x2f3540, { rough: 0.4 }), { r: 0.008 }), 0, 0.01, 0);
+      const s = put(g, pic(0.09, 0.035, (c, W, H) => { c.fillStyle = "#c9dcc3"; c.fillRect(0, 0, W, H); text(c, o.value ?? "1.250,00", W * 0.95, H / 2, H * 0.6, { color: "#1b1b1f", align: "right" }); }, { px: 128 }), 0, 0.021, -0.055); s.rotation.x = -Math.PI / 2;
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) put(g, RB(0.018, 0.008, 0.016, i === 3 ? 0xf29d4b : 0xd9dde3, { r: 0.003 }), -0.036 + i * 0.024, 0.022, -0.015 + j * 0.022);
+      return g;
+    },
+    pen(o = {}) {
+      const g = new T.Group();
+      put(g, CY(0.006, 0.006, 0.14, clay(o.color ?? 0x2f6fb8, { rough: 0.3 }), { seg: 8 }), 0, 0.006, 0).rotation.x = Math.PI / 2;
+      return g;
+    },
+  });
+
+  // Screens, boards and posters: small canvas drawings shared by the props above.
+  function drawChartScreen(bg, dark) {
+    return (c, W, H) => {
+      c.fillStyle = bg; c.fillRect(0, 0, W, H);
+      const fg = dark ? "#e9eef7" : "#2f3540";
+      c.fillStyle = dark ? "#2a3a5e" : "#e4e9f2"; c.fillRect(0, 0, W, H * 0.12);
+      for (let i = 0; i < 3; i++) { c.fillStyle = ["#ff6b5b", "#ffd83a", "#53d28a"][i]; c.beginPath(); c.arc(W * (0.03 + i * 0.03), H * 0.06, H * 0.022, 0, TAU); c.fill(); }
+      const bars = [0.35, 0.5, 0.42, 0.66, 0.58, 0.82];
+      bars.forEach((v, i) => { c.fillStyle = i === bars.length - 1 ? "#53d28a" : (dark ? "#5c8ef2" : "#4f86c6"); const bw = W * 0.07, x = W * (0.08 + i * 0.1); c.fillRect(x, H * (0.9 - v * 0.7), bw, H * v * 0.7); });
+      c.strokeStyle = fg; c.globalAlpha = 0.3; c.lineWidth = 2; c.beginPath(); c.moveTo(W * 0.06, H * 0.9); c.lineTo(W * 0.66, H * 0.9); c.stroke(); c.globalAlpha = 1;
+      c.fillStyle = dark ? "#e9eef7" : "#c5cad2"; for (let i = 0; i < 4; i++) c.fillRect(W * 0.72, H * (0.25 + i * 0.14), W * (0.2 - i * 0.03), H * 0.05);
+    };
+  }
+  function drawBoard(kind) {
+    return (c, W, H) => {
+      const ink = kind === "chalk" ? "rgba(255,255,255,.85)" : "#2f6fb8";
+      c.strokeStyle = ink; c.fillStyle = ink; c.lineWidth = W * 0.006; c.lineCap = "round";
+      if (kind === "cork") { const pal = ["#fff6a8", "#ffd1dc", "#c8f0ff", "#d5f5c8"]; for (let i = 0; i < 6; i++) { c.fillStyle = pal[i % 4]; c.fillRect(W * (0.06 + (i % 3) * 0.31), H * (0.1 + Math.floor(i / 3) * 0.45), W * 0.24, H * 0.34); } return; }
+      text(c, kind === "chalk" ? "a² + b² = c²" : "META 2027", W * 0.3, H * 0.18, H * 0.11, { color: ink, weight: 800 });
+      c.beginPath(); c.moveTo(W * 0.08, H * 0.85); c.lineTo(W * 0.08, H * 0.35); c.moveTo(W * 0.08, H * 0.85); c.lineTo(W * 0.6, H * 0.85); c.stroke();
+      c.beginPath(); c.moveTo(W * 0.1, H * 0.78); c.bezierCurveTo(W * 0.25, H * 0.75, W * 0.35, H * 0.5, W * 0.55, H * 0.4); c.stroke();
+      if (kind === "chalk") { c.beginPath(); c.moveTo(W * 0.68, H * 0.8); c.lineTo(W * 0.92, H * 0.8); c.lineTo(W * 0.68, H * 0.4); c.closePath(); c.stroke(); }
+      else { c.fillStyle = "#e8574f"; for (let i = 0; i < 3; i++) c.fillRect(W * 0.7, H * (0.4 + i * 0.14), W * 0.22, H * 0.06); }
+    };
+  }
+  const POSTERS = {
+    chart: drawChartScreen("#ffffff"),
+    body: (c, W, H) => {
+      c.fillStyle = "#eef6f7"; c.fillRect(0, 0, W, H); c.fillStyle = "#f2c9b0";
+      c.beginPath(); c.arc(W / 2, H * 0.14, W * 0.1, 0, TAU); c.fill();
+      roundRect(c, W * 0.36, H * 0.24, W * 0.28, H * 0.34, W * 0.06); c.fill();
+      for (const s of [-1, 1]) { roundRect(c, W / 2 + s * W * 0.2 - W * 0.04, H * 0.25, W * 0.08, H * 0.3, W * 0.04); c.fill(); roundRect(c, W / 2 + s * W * 0.08 - W * 0.05, H * 0.56, W * 0.1, H * 0.38, W * 0.05); c.fill(); }
+      c.fillStyle = "#e8574f"; c.beginPath(); c.arc(W * 0.46, H * 0.33, W * 0.04, 0, TAU); c.fill();
+      c.fillStyle = "#f29d4b"; c.fillRect(W * 0.44, H * 0.42, W * 0.14, H * 0.07);
+      c.strokeStyle = "#2f3540"; c.lineWidth = 2; for (const [x, y] of [[0.46, 0.33], [0.51, 0.45]]) { c.beginPath(); c.moveTo(W * x, H * y); c.lineTo(W * 0.82, H * y); c.stroke(); c.fillStyle = "#2f3540"; c.fillRect(W * 0.83, H * y - 3, W * 0.12, 6); }
+    },
+    map: (c, W, H) => {
+      c.fillStyle = "#9fd0ec"; c.fillRect(0, 0, W, H); c.fillStyle = "#86c47a";
+      const blobs = [[0.22, 0.32, 0.14, 0.12], [0.3, 0.62, 0.08, 0.14], [0.52, 0.3, 0.08, 0.08], [0.55, 0.55, 0.09, 0.14], [0.75, 0.35, 0.16, 0.12], [0.82, 0.7, 0.07, 0.05]];
+      for (const [x, y, rx, ry] of blobs) { c.beginPath(); c.ellipse(W * x, H * y, W * rx, H * ry, 0.3, 0, TAU); c.fill(); }
+      c.strokeStyle = "rgba(255,255,255,.5)"; c.lineWidth = 1; for (let i = 1; i < 6; i++) { c.beginPath(); c.moveTo(0, H * i / 6); c.lineTo(W, H * i / 6); c.stroke(); c.beginPath(); c.moveTo(W * i / 6, 0); c.lineTo(W * i / 6, H); c.stroke(); }
+    },
+    menu: (c, W, H) => {
+      c.fillStyle = "#1f2a24"; c.fillRect(0, 0, W, H); text(c, "MENU", W / 2, H * 0.1, H * 0.07, { color: "#ffd83a" });
+      [["CAFÉ", "5,00"], ["CAPUCCINO", "8,50"], ["PÃO DE QUEIJO", "6,00"], ["SUCO", "9,00"], ["BOLO", "7,50"]].forEach(([a, b], i) => { const y = H * (0.25 + i * 0.14); text(c, a, W * 0.08, y, H * 0.045, { color: "#fff", align: "left", weight: 700 }); text(c, b, W * 0.92, y, H * 0.05, { color: "#ffd83a", align: "right" }); });
+    },
+    price: (c, W, H) => { c.fillStyle = "#ffd83a"; c.fillRect(0, 0, W, H); text(c, "OFERTA", W / 2, H * 0.3, H * 0.13, { color: "#d2232a" }); text(c, "-30%", W / 2, H * 0.6, H * 0.22, { color: "#16171b" }); },
+  };
+  /** A moving landscape (car or bus window): a repeating canvas strip; update(t) slides it. */
+  function movingView(w, h, o = {}) {
+    const tex = canvasTex(1024, 256, (c, W, H) => {
+      skyDraw(o.time ?? "day", { seed: o.seed ?? 5, city: false })(c, W, H);
+      const r = rng(o.seed ?? 5);
+      for (let i = 0; i < 18; i++) { const x = r() * W, s = H * (0.08 + r() * 0.08); c.fillStyle = i % 2 ? "#4a9a4e" : "#5bb35b"; c.beginPath(); c.arc(x, H * 0.78 - s, s, 0, TAU); c.fill(); c.fillStyle = "#8a5a3a"; c.fillRect(x - 3, H * 0.78 - s, 6, s); }
+      for (let i = 0; i < 6; i++) { const x = r() * W, bw = W * 0.04, bh = H * (0.15 + r() * 0.1); c.fillStyle = ["#f2d04b", "#e8e4dc", "#9fc7de", "#e8817a"][i % 4]; c.fillRect(x, H * 0.8 - bh, bw, bh); c.fillStyle = "#c8673d"; c.beginPath(); c.moveTo(x - 4, H * 0.8 - bh); c.lineTo(x + bw / 2, H * 0.8 - bh - 14); c.lineTo(x + bw + 4, H * 0.8 - bh); c.fill(); }
+      c.fillStyle = "#6b6f78"; c.fillRect(0, H * 0.86, W, H * 0.14);
+    });
+    tex.wrapS = T.RepeatWrapping; tex.repeat.set(o.repeat ?? 0.5, 1);
+    const m = mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: tex, toneMapped: false }), { cast: false, receive: false });
+    m.userData.update = (t) => { tex.offset.x = (t * (o.speed ?? 0.08) * (o.dir ?? 1)) % 1; };
+    return m;
+  }
+
+  /** Interior shell with options: wall colour, floor, a second side wall (right). */
+  function room(o) {
+    const g = shell(o);
+    if (o.right) { const side = mesh(new T.BoxGeometry(0.2, 4.4, 7), clay(o.wall, { rough: 0.85 })); side.position.set(3.6, 2.2, 1.2); g.add(side); }
+    return g;
+  }
+  const isNight = (o) => o.time === "night";
+  const lit = (o, base) => Object.assign(base, { mood: base.mood ?? (isNight(o) ? (base.exterior ? "night" : "indoorNight") : (base.exterior ? (o.time === "dusk" ? "dusk" : "day") : "indoor")) });
+  const updates = (...fs) => (t) => { for (const f of fs) if (f) f(t); };
+  /** Exterior ground: street (asphalt with a dashed line), curb and sidewalk; returns the group. */
+  function street(o = {}) {
+    const g = new T.Group(), L = o.l ?? 40;
+    const asphalt = speckle("#55585e", ["#4a4d53", "#62656b", "#6d7076", "#3f4247"], { repeat: [L / 3, 3], n: 2600, size: 1.6, seed: 4 });
+    put(g, ground(L, 7, asphalt), 0, 0, o.z ?? 3.5);
+    for (let x = -L / 2; x < L / 2; x += 3) { const m = put(g, mesh(new T.PlaneGeometry(1.5, 0.12), clay(0xf3f1ec, { rough: 0.8 }), { cast: false }), x, 0.006, (o.z ?? 3.5)); m.rotation.x = -Math.PI / 2; }
+    const conc = speckle("#d7d3ca", ["#ccc8bf", "#e2ded6", "#c4c0b6"], { repeat: [L / 2, 1], n: 900, seed: 9 });
+    put(g, RB(L, 0.14, 2.4, clay(0xffffff, { map: conc, rough: 0.9 }), { r: 0.01 }), 0, 0.07, (o.z ?? 3.5) - 4.7);
+    put(g, ground(L, 30, speckle("#7fbf6c", ["#74b461", "#8ac977", "#6aa85a"], { repeat: [L / 4, 4], n: 1800, seed: 12 })), 0, -0.01, (o.z ?? 3.5) - 20.9);
+    // The near side: a second sidewalk and ground, so a camera across the street sees no edge.
+    put(g, RB(L, 0.14, 2.4, clay(0xffffff, { map: conc, rough: 0.9 }), { r: 0.01 }), 0, 0.07, (o.z ?? 3.5) + 4.7);
+    put(g, ground(L, 30, speckle("#7fbf6c", ["#74b461", "#8ac977", "#6aa85a"], { repeat: [L / 4, 4], n: 1800, seed: 13 })), 0, -0.01, (o.z ?? 3.5) + 20.9);
+    return g;
+  }
+
+  Object.assign(sets, {
+    /** Kitchen: worktop with a sink, stove, fridge, upper cabinets, table with two chairs. */
+    kitchen(o = {}) {
+      const g = room({ wall: o.wall ?? 0xf3efe6, skirting: 0xd9d4c8, floorA: "#e9e4da", floorB: "#d9d2c4", tile: 0.5 });
+      const night = isNight(o);
+      const tiles = pic(3.2, 0.62, (c, W, H) => { c.fillStyle = "#ffffff"; c.fillRect(0, 0, W, H); c.strokeStyle = "#c9dbe4"; c.lineWidth = 3; for (let x = 0; x < W; x += W / 26) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); } for (let y = 0; y < H; y += H / 5) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); } }, { lit: true, px: 1024, rough: 0.3 });
+      put(g, tiles, 0.1, 1.17, -1.79);
+      put(g, props.cabinets({ w: 2.2, sink: 0.3, color: o.cabinets ?? 0x7fb3a6, door: o.doors ?? 0x8fc2b5 }), -0.1, 0, -1.48);
+      put(g, props.stove(), 1.3, 0, -1.48);
+      put(g, props.fridge(), -1.65, 0, -1.45);
+      put(g, props.upperCabinets({ w: 2.2 }), -0.1, 1.95, -1.6);
+      const win = props.window({ w: 0.9, h: 0.7 }); win.position.set(1.3, 1.75, -1.79); g.add(win);
+      put(g, props.table({ w: 1.0, d: 0.7, h: 0.58, color: 0xd9b48a }), 0.2, 0, 0.55);
+      put(g, props.chair({ color: 0xe8574f }), -0.35, 0, 0.55, Math.PI / 2);
+      put(g, props.chair({ color: 0xe8574f }), 0.75, 0, 0.55, -Math.PI / 2);
+      put(g, props.mug({ color: 0xf2d04b }), 0.05, 0.61, 0.5);
+      put(g, props.plant(), -0.85, 0.86, -1.5).scale.setScalar(0.7);
+      put(g, props.pendant({ on: night, color: 0xf2d04b }), 0.2, 2.9, 0.55);
+      return lit(o, { group: g, bg: o.background ?? 0xf3efe6, size: 4, view: 0, span: deg(55),
+        anchors: {
+          center: { pos: [0.1, 0, -0.75], yaw: 0, look: [0.1, 1.0, -1.0] }, counter: { pos: [-0.1, 0, -0.95], yaw: Math.PI, look: [-0.1, 1.1, -1.4] },
+          stove: { pos: [1.3, 0, -0.95], yaw: Math.PI }, fridge: { pos: [-1.65, 0, -0.85], yaw: deg(160) },
+          table: { pos: [0.2, 0, 0.55], yaw: 0, look: [0.2, 0.9, 0.55] }, seatLeft: { pos: [-0.35, 0, 0.55], yaw: deg(90), sit: true }, seatRight: { pos: [0.75, 0, 0.55], yaw: deg(-90), sit: true },
+          front: { pos: [0.2, 0, 1.3], yaw: 0 },
+        } });
+    },
+    /** Bedroom: double bed, nightstands with lamps, wardrobe, window, rug. */
+    bedroom(o = {}) {
+      const g = room({ wall: o.wall ?? 0xdfe7f1, skirting: 0xb9c6d6, floorA: "#d9b48a", floorB: "#cfa77b", tile: 0.6 });
+      const night = isNight(o);
+      put(g, props.bed({ blanket: o.blanket ?? 0x6fa8dc }), 0, 0, -0.75);
+      for (const s of [-1, 1]) { put(g, props.nightstand(), s * 1.08, 0, -1.55); put(g, props.lamp({ on: night, h: 0.25 }), s * 1.08, 0.45, -1.55); }
+      put(g, props.wardrobe(), -2.4, 0, -1.5);
+      const win = props.window({ w: 1.1, h: 1.0 }); win.position.set(2.2, 1.7, -1.79); g.add(win);
+      if (night) { win.children[win.children.length - 1].material = new T.MeshBasicMaterial({ map: canvasTex(512, 465, skyDraw("night")), toneMapped: false }); }
+      put(g, props.frame({ w: 0.9, h: 0.5 }), 0, 1.6, -1.78);
+      const rug = put(g, mesh(new T.CircleGeometry(0.9, 40), clay(o.rug ?? 0xf2d04b, { rough: 0.95 }), { cast: false }), 0.9, 0.005, 0.8); rug.rotation.x = -Math.PI / 2; rug.scale.x = 1.4;
+      g.userData.clock = put(g, props.clock({ r: 0.16 }), 2.2, 2.6, -1.77);
+      return lit(o, { group: g, bg: o.background ?? 0xdfe7f1, size: 4, view: 0, span: deg(60), update: (t) => g.userData.clock.userData.update(t),
+        anchors: {
+          center: { pos: [0.9, 0, 0.6], yaw: 0, look: [0.4, 0.9, -0.3] }, bed: { pos: [0, 0.46, -0.6], yaw: 0, look: [0, 0.8, -0.8] }, bedSide: { pos: [-0.95, 0, -0.2], yaw: deg(45) },
+          wardrobe: { pos: [-2.4, 0, -0.8], yaw: 0 }, window: { pos: [2.2, 0, -1.1], yaw: 0, look: [2.2, 1.5, -1.7] }, front: { pos: [0.9, 0, 1.2], yaw: 0 },
+        } });
+    },
+    /** Bathroom: sink with mirror, toilet, shower, towel, tiled walls. */
+    bathroom(o = {}) {
+      const g = room({ wall: o.wall ?? 0xe8f3f4, skirting: 0xc5dfe2, floorA: "#dfe9ec", floorB: "#cfdde1", tile: 0.4 });
+      const tiles = pic(6, 1.3, (c, W, H) => { c.fillStyle = "#cfe9ec"; c.fillRect(0, 0, W, H); c.strokeStyle = "#f7fbfb"; c.lineWidth = 3; for (let x = 0; x < W; x += W / 40) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); } for (let y = 0; y < H; y += H / 8) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); } }, { lit: true, px: 1024, rough: 0.3 });
+      put(g, tiles, 0, 0.65, -1.79);
+      put(g, props.cabinets({ w: 1.0, h: 0.8, d: 0.48, sink: 0, color: o.vanity ?? 0xf2efe8, door: 0xe6e2d8 }), -0.6, 0, -1.55);
+      put(g, props.mirror({ w: 0.8, h: 0.85 }), -0.6, 1.6, -1.78);
+      put(g, props.toilet(), 0.55, 0, -1.55);
+      put(g, props.shower(), 1.7, 0, -1.3);
+      put(g, props.towel({ color: o.towel ?? 0xf29d4b }), -1.6, 1.4, -1.78);
+      put(g, props.plant(), -1.6, 0, -1.4).scale.setScalar(0.7);
+      return lit(o, { group: g, bg: o.background ?? 0xe8f3f4, size: 4, view: 0, span: deg(50),
+        anchors: {
+          center: { pos: [0, 0, -0.3], yaw: 0, look: [0, 1.0, -0.8] }, sink: { pos: [-0.6, 0, -0.95], yaw: Math.PI, look: [-0.6, 1.3, -1.5] },
+          toilet: { pos: [0.55, 0, -0.9], yaw: 0 }, shower: { pos: [1.7, 0, -1.2], yaw: 0 }, front: { pos: [0, 0, 0.6], yaw: 0 },
+        } });
+    },
+    /** Home office: desk with laptop and monitor, office chair, bookcase, lamp, window. */
+    homeOffice(o = {}) {
+      const g = room({ wall: o.wall ?? 0xeee6d8, skirting: 0xcfc2aa, floorA: "#c99a6b", floorB: "#bd8f60", tile: 0.6 });
+      const night = isNight(o);
+      put(g, props.desk({ w: 1.5, d: 0.68, color: o.desk ?? 0xf2efe8, drawers: true }), 0, 0, -1.3);
+      put(g, props.monitor({ w: 0.62 }), -0.15, 0.6, -1.45);
+      put(g, props.laptop(), 0.45, 0.6, -1.25).rotation.y = -0.3;
+      put(g, props.mug({ color: 0x4f86c6 }), -0.6, 0.6, -1.15);
+      put(g, props.books({ n: 3 }), 0.55, 0.6, -1.5);
+      put(g, props.lamp({ on: night, h: 0.3 }), -0.62, 0.6, -1.48);
+      put(g, props.officeChair(), 0, 0, -0.55, Math.PI);
+      put(g, props.bookcase(), -2.0, 0, -1.6);
+      const win = props.window({ w: 1.2, h: 1.0 }); win.position.set(1.7, 1.75, -1.79); g.add(win);
+      put(g, props.board({ kind: "cork", w: 0.9, h: 0.6 }), 0, 1.75, -1.78);
+      put(g, props.plant(), 1.6, 0, -1.4);
+      return lit(o, { group: g, bg: o.background ?? 0xeee6d8, size: 4, view: 0, span: deg(55),
+        anchors: {
+          center: { pos: [0.6, 0, 0.1], yaw: 0, look: [0.2, 1.0, -0.6] }, desk: { pos: [0, 0, -0.65], yaw: Math.PI, sit: true, look: [0, 0.9, -1.2] },
+          bookcase: { pos: [-2.0, 0, -0.9], yaw: 0 }, window: { pos: [1.7, 0, -1.1], yaw: 0, look: [1.7, 1.6, -1.7] }, front: { pos: [0.3, 0, 0.9], yaw: 0 },
+        } });
+    },
+    /** House front on a street: house (solar panels optional), wall with gate, sidewalk, poles and wires, trees. */
+    houseFront(o = {}) {
+      const g = new T.Group(), night = isNight(o);
+      g.add(skyDome(o.time ?? "day"));
+      put(g, street({ z: 4.4 }), 0, 0, 0);
+      put(g, ground(14, 6, speckle("#cfcac0", ["#c4bfb4", "#d9d4ca"], { repeat: [6, 3], n: 700, seed: 2 })), 0, 0.005, -3.4);
+      put(g, props.house({ solar: o.solar ?? true, color: o.color, night }), 0, 0, -6.2);
+      put(g, props.frontWall({ gateX: 0.4 }), 0, 0, -1.6);
+      for (const x of [-2.2, 2.6]) put(g, props.bush(), x, 0, -1.95);
+      const poles = [-5.5, 5.5].map((x) => put(g, props.utilityPole(), x, 0.14, 0.5));
+      for (const [x, y] of poles[0].userData.tops) g.add(props.wire([-5.5 + x, y + 0.14, 0.5], [5.5 + x, y + 0.14, 0.5], { sag: 0.55 }));
+      for (const [x, y] of poles[0].userData.tops) { g.add(props.wire([-25 + x, y + 0.14, 0.5], [-5.5 + x, y + 0.14, 0.5], { sag: 1.2 })); g.add(props.wire([5.5 + x, y + 0.14, 0.5], [25 + x, y + 0.14, 0.5], { sag: 1.2 })); }
+      g.add(props.wire([5.5, 5.4, 0.5], [3.2, 2.6, -3.2], { sag: 0.3, r: 0.01 }));
+      put(g, props.tree({ seed: 3, size: 1.3 }), -4.3, 0, -3.5); put(g, props.tree({ seed: 9, size: 1.1 }), 5.2, 0, -4.5);
+      put(g, props.tree({ seed: 5, size: 1.2 }), -8, 0, -6); put(g, props.house({ w: 6, color: 0xf2e3c6, night }), 9.5, 0, -6.5).rotation.y = 0;
+      put(g, props.house({ w: 6, color: 0xdfe7f1, night }), -10, 0, -6.5);
+      put(g, props.lampPost({ on: night }), -3.2, 0.14, 0.6).rotation.y = -Math.PI / 2;
+      put(g, props.car({ color: o.car ?? 0x4f86c6, lights: night }), -6.5, 0, 5.2).rotation.y = Math.PI / 2;
+      return lit(o, { group: g, bg: MOODS[night ? "night" : o.time === "dusk" ? "dusk" : "day"].bg, size: 9, view: 0, span: deg(70), exterior: true,
+        anchors: {
+          center: { pos: [0.4, 0.14, 0.0], yaw: 0, look: [0.3, 2.2, -3.0] }, gate: { pos: [0.4, 0.14, -1.0], yaw: 0, look: [0.4, 1.3, -1.6] },
+          sidewalk: { pos: [-1.5, 0.14, 0.2], yaw: deg(20) }, street: { pos: [1.5, 0, 5.0], yaw: 0, look: [0.4, 2.2, -3] },
+          roof: { pos: [0, 4.4, -4.5], yaw: 0, look: [0, 3.8, -5.0] }, pole: { pos: [5.5, 0.14, 1.2], yaw: 0, look: [5.5, 3.5, 0.5] },
+        } });
+    },
+    /** Office: cubicles with partitions, desks and screens, glass wall, water cooler, whiteboard. */
+    office(o = {}) {
+      const g = room({ wall: o.wall ?? 0xeef0f3, skirting: 0xc5cad2, floorA: "#c9ced6", floorB: "#bfc5ce", tile: 0.8 });
+      for (const [x, z] of [[-1.1, -0.9], [0.9, -0.9]]) {
+        put(g, props.desk({ w: 1.3, d: 0.66, color: 0xf2efe8 }), x, 0, z);
+        put(g, props.partition({ w: 1.4, color: o.partition ?? 0x9fb2c8 }), x, 0, z - 0.4);
+        put(g, props.monitor({ w: 0.5 }), x, 0.6, z - 0.12);
+        put(g, props.officeChair({ color: 0x2c3340 }), x, 0, z + 0.62, Math.PI);
+        put(g, props.mug({ color: x < 0 ? 0xe8574f : 0x58b98f }), x + 0.42, 0.6, z + 0.05);
+      }
+      put(g, props.partition({ w: 0.66, color: o.partition ?? 0x9fb2c8 }), -0.1, 0, -0.9).rotation.y = Math.PI / 2;
+      put(g, props.board({ kind: "white" }), -0.1, 1.9, -1.78);
+      put(g, props.waterCooler(), 2.6, 0, -1.4);
+      put(g, props.plant(), -2.6, 0, -1.4);
+      put(g, props.clock({ r: 0.18 }), 1.7, 2.7, -1.77);
+      return lit(o, { group: g, bg: o.background ?? 0xeef0f3, size: 4.5, view: 0, span: deg(55),
+        anchors: {
+          center: { pos: [-0.1, 0, 0.6], yaw: 0, look: [-0.1, 1.1, -0.9] }, deskLeft: { pos: [-1.1, 0, -0.28], yaw: Math.PI, sit: true }, deskRight: { pos: [0.9, 0, -0.28], yaw: Math.PI, sit: true },
+          board: { pos: [-0.1, 0, -1.2], yaw: 0, look: [-0.1, 1.8, -1.7] }, cooler: { pos: [2.1, 0, -1.0], yaw: deg(-30) }, front: { pos: [0, 0, 1.4], yaw: 0 },
+        } });
+    },
+    /** Meeting room: long table, chairs, TV with a chart on the wall. */
+    meeting(o = {}) {
+      const g = room({ wall: o.wall ?? 0xe9ecef, skirting: 0xc5cad2, floorA: "#9aa3ad", floorB: "#939ca6", tile: 0.7 });
+      put(g, props.tv({ w: 1.6, draw: o.screen }), 0, 1.75, -1.76);
+      const tb = put(g, props.desk({ w: 0.95, d: 2.6, h: 0.58, color: o.table ?? 0xd9b48a, legs: 0x3b4250 }), 0, 0, -0.1);
+      for (let i = 0; i < 3; i++) for (const s of [-1, 1]) put(g, props.officeChair({ color: 0x2c3340 }), s * 0.72, 0, -0.95 + i * 0.85, s * Math.PI / 2 * -1);
+      for (let i = 0; i < 3; i++) { put(g, props.paper(), -0.25, 0.605, -0.9 + i * 0.85).rotation.y = 0.3; put(g, props.laptop(), 0.25, 0.6, -0.9 + i * 0.85).rotation.y = -Math.PI / 2; }
+      put(g, props.plant(), 2.2, 0, -1.4); put(g, props.plant(), -2.2, 0, -1.4);
+      put(g, props.glassWall({ w: 7, panes: 6 }), 3.0, 0, 1).rotation.y = Math.PI / 2;
+      void tb;
+      return lit(o, { group: g, bg: o.background ?? 0xe9ecef, size: 4.5, view: 0, span: deg(50),
+        anchors: {
+          center: { pos: [0, 0, 1.6], yaw: 0, look: [0, 1.1, -0.6] }, tv: { pos: [0.95, 0, -1.4], yaw: deg(-20), look: [0, 1.75, -1.7] },
+          seatLeft: { pos: [-0.72, 0, 0.75], yaw: deg(90), sit: true }, seatRight: { pos: [0.72, 0, 0.75], yaw: deg(-90), sit: true },
+          head: { pos: [0, 0, 1.45], yaw: Math.PI, sit: true }, front: { pos: [0, 0, 2.2], yaw: 0 },
+        } });
+    },
+    /** Bank: teller windows, ATMs, queue posts, "now serving" display. */
+    bank(o = {}) {
+      const g = room({ wall: o.wall ?? 0xeef1f5, skirting: 0x9fb2c8, floorA: "#e4e6ea", floorB: "#d6d9df", tile: 1.0 });
+      for (const x of [-0.75, 0.75]) put(g, props.tellerWindow({ color: o.color ?? 0x2f6fb8 }), x, 0, -1.3);
+      put(g, props.ticketDisplay({ number: o.number ?? "042" }), 0, 2.45, -1.76);
+      put(g, props.sign(o.sign ?? "BANCO", { w: 1.4, h: 0.34, bg: "#2f6fb8" }), 0, 3.05, -1.76);
+      put(g, props.atm(), -2.3, 0, -1.4); put(g, props.atm(), -3.0, 0, -0.6).rotation.y = Math.PI / 2;
+      put(g, props.queuePosts({ n: 4, gap: 0.8 }), -0.3, 0, 0.3);
+      put(g, props.plant(), 2.6, 0, -1.4);
+      put(g, props.poster({ draw: "chart", w: 0.6, h: 0.8 }), 2.2, 1.6, -1.78);
+      return lit(o, { group: g, bg: o.background ?? 0xeef1f5, size: 4.5, view: 0, span: deg(55),
+        anchors: {
+          center: { pos: [0.5, 0, 0.9], yaw: 0, look: [0, 1.2, -1.0] }, teller: { pos: [-0.75, 0, -0.65], yaw: Math.PI }, behindTeller: { pos: [-0.75, 0, -1.95], yaw: 0 },
+          atm: { pos: [-2.3, 0, -0.85], yaw: Math.PI, look: [-2.3, 1.2, -1.3] }, queue: { pos: [0.6, 0, 0.75], yaw: deg(180) }, front: { pos: [0.2, 0, 1.5], yaw: 0 },
+        } });
+    },
+    /** Clinic: doctor's desk, patient chair, exam bed, anatomy poster. */
+    clinic(o = {}) {
+      const g = room({ wall: o.wall ?? 0xe7f4f1, skirting: 0x9fcfc4, floorA: "#eef1f0", floorB: "#e2e7e5", tile: 0.6 });
+      put(g, props.desk({ w: 1.2, d: 0.62, color: 0xf7f7f4 }), -0.6, 0, -0.6);
+      put(g, props.monitor({ w: 0.45 }), -0.85, 0.6, -0.75).rotation.y = 0.35;
+      put(g, props.officeChair({ color: 0x2c3340 }), -0.6, 0, -1.2);
+      put(g, props.chair({ color: 0x58b98f }), -0.45, 0, 0.05, Math.PI);
+      put(g, props.paper(), -0.4, 0.605, -0.5);
+      put(g, props.examBed({ color: o.bed ?? 0x58b98f }), 1.5, 0, -1.3);
+      put(g, props.poster({ draw: "body", w: 0.6, h: 0.9 }), 0.6, 1.75, -1.78);
+      put(g, props.poster({ draw: "chart", w: 0.5, h: 0.4 }), -1.0, 1.85, -1.78);
+      put(g, props.plant(), -2.0, 0, -1.4);
+      put(g, props.sign(o.sign ?? "CONSULTÓRIO", { w: 1.5, h: 0.3, bg: "#25a88f" }), -0.4, 2.7, -1.76);
+      return lit(o, { group: g, bg: o.background ?? 0xe7f4f1, size: 4, view: 0, span: deg(55),
+        anchors: {
+          center: { pos: [0.3, 0, 0.6], yaw: 0, look: [0, 1.0, -0.7] }, doctor: { pos: [-0.6, 0, -1.2], yaw: 0, sit: true }, patient: { pos: [-0.45, 0, 0.05], yaw: Math.PI, sit: true },
+          bed: { pos: [1.5, 0.6, -1.3], yaw: 0 }, bedSide: { pos: [0.6, 0, -0.7], yaw: deg(60) }, poster: { pos: [0.6, 0, -1.2], yaw: 0, look: [0.6, 1.7, -1.7] }, front: { pos: [0.3, 0, 1.3], yaw: 0 },
+        } });
+    },
+    /** Classroom: chalkboard, teacher's desk, rows of school desks, map. */
+    classroom(o = {}) {
+      const g = room({ wall: o.wall ?? 0xf6ecd5, skirting: 0xd9c6a0, floorA: "#d9b48a", floorB: "#cfa77b", tile: 0.6 });
+      put(g, props.board({ kind: "chalk", w: 2.4, h: 1.1 }), 0, 1.75, -1.78);
+      put(g, props.desk({ w: 1.1, d: 0.55, color: 0xc98a5a }), -1.4, 0, -1.0);
+      put(g, props.books({ n: 2 }), -1.6, 0.6, -1.0); put(g, props.mug({ color: 0xe8574f }), -1.1, 0.6, -0.95);
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) put(g, props.schoolDesk({ chair: [0x4f86c6, 0xe8574f, 0x58b98f][(r + c) % 3] }), -0.9 + c * 1.1, 0, 0.3 + r * 0.95, Math.PI);
+      put(g, props.poster({ draw: "map", w: 0.9, h: 0.6 }), 2.1, 1.8, -1.78);
+      put(g, props.clock({ r: 0.16 }), -2.0, 2.8, -1.77);
+      return lit(o, { group: g, bg: o.background ?? 0xf6ecd5, size: 4.5, view: 0, span: deg(55),
+        anchors: {
+          center: { pos: [0.5, 0, -0.75], yaw: 0, look: [0.3, 1.3, -1.4] }, teacher: { pos: [0.6, 0, -1.2], yaw: 0, look: [0.4, 1.3, -1.6] }, board: { pos: [0, 0, -1.3], yaw: 0, look: [0, 1.7, -1.7] },
+          student: { pos: [0.2, 0, 0.62], yaw: Math.PI, sit: true }, students: { pos: [0.2, 0, 1.3], yaw: Math.PI, look: [0.2, 0.7, 1.2] }, front: { pos: [0.2, 0, 2.8], yaw: 0 },
+        } });
+    },
+    /** Supermarket: an aisle of gondolas, a cart, a big price tag; checkout at the side. */
+    supermarket(o = {}) {
+      const g = new T.Group();
+      g.add(props.floor({ size: 30, a: "#f1f1ee", b: "#e6e6e2", tile: 0.9 }));
+      const back = put(g, mesh(new T.BoxGeometry(14, 4.4, 0.2), clay(o.wall ?? 0xf3f1ec, { rough: 0.85 })), 0, 2.2, -7.5);
+      void back;
+      for (const x of [-1.25, 1.25]) for (const z of [-1.0, -4.0]) put(g, props.gondola({ w: 2.8, seed: Math.round(x * 10 + z) }), x, 0, z, Math.PI / 2);
+      put(g, props.cart({ full: true }), 0.1, 0, 0.6, deg(-20));
+      put(g, props.priceTag({ text: o.price ?? "R$ 4,99", old: o.oldPrice ?? "R$ 6,49" }), 0.78, 1.25, 0.4, -Math.PI / 2 + 0.25);
+      put(g, props.checkout({ total: o.total }), 3.4, 0, 1.2);
+      put(g, props.sign(o.sign ?? "MERCADO", { w: 1.7, h: 0.38, bg: "#d2232a" }), 0, 3.2, -7.38);
+      for (let i = 0; i < 4; i++) put(g, RB(0.25, 0.05, 2.6, clay(0xffffff, { emissive: 0xffffff, emissiveIntensity: 0.6 })), 0, 3.6, -1 - i * 2.4).castShadow = false;
+      const ck = g.children.find((c) => c.userData.update);
+      return lit(o, { group: g, bg: o.background ?? 0xf3f1ec, size: 6, view: 0, span: deg(40), update: (t) => ck && ck.userData.update(t),
+        anchors: {
+          center: { pos: [0, 0, 0.9], yaw: 0, look: [0, 1.1, -1.5] }, aisle: { pos: [0, 0, -1.2], yaw: 0, look: [0, 1.1, -2.5] }, cart: { pos: [-0.2, 0, 1.25], yaw: deg(160) },
+          shelfLeft: { pos: [-0.55, 0, -0.6], yaw: deg(-90) }, shelfRight: { pos: [0.55, 0, -0.6], yaw: deg(90) }, checkout: { pos: [2.85, 0, 1.2], yaw: deg(90), look: [3.4, 1.0, 1.2] }, front: { pos: [0, 0, 2.0], yaw: 0 },
+        } });
+    },
+    /** Shop: counter with a card machine, display case, shelves, shop sign. */
+    shop(o = {}) {
+      const g = room({ wall: o.wall ?? 0xf7e9de, skirting: 0xe0bfa6, floorA: "#e9dccf", floorB: "#dccdbd", tile: 0.7 });
+      const ct = put(g, props.counter({ w: 1.6, h: 0.9, d: 0.62, color: o.color ?? 0xe8817a, panel: 0xf0a49e }), 0, 0, -0.5);
+      put(g, props.cardMachine(), 0.4, ct.userData.top, -0.45, 0.4);
+      put(g, props.bag({ color: 0xd9b48a }), -0.5, ct.userData.top, -0.5);
+      put(g, props.monitor({ w: 0.36 }), -0.05, ct.userData.top, -0.65);
+      put(g, props.displayCase(), -2.1, 0, -0.6, Math.PI / 2 * 0);
+      put(g, props.shelf({ w: 2.0, h: 2.0, rows: 4, cols: 6, seed: 17, palette: [0xe8817a, 0xf2d04b, 0xffffff, 0x9b6fd6, 0x58b98f] }), 0.6, 0, -1.6);
+      put(g, props.sign(o.sign ?? "LOJA", { w: 1.2, h: 0.34, bg: "#16171b", fg: "#ffd83a" }), -1.2, 2.6, -1.76);
+      put(g, props.poster({ draw: "price", w: 0.6, h: 0.6 }), -1.6, 1.55, -1.78);
+      put(g, props.plant(), 2.5, 0, -1.3);
+      return lit(o, { group: g, bg: o.background ?? 0xf7e9de, size: 4.5, view: 0, span: deg(55),
+        anchors: {
+          center: { pos: [0, 0, 0.5], yaw: 0, look: [0, 1.0, -0.6] }, counter: { pos: [0, 0, 0.15], yaw: Math.PI, look: [0, 1.0, -0.4] }, behindCounter: { pos: [0, 0, -1.15], yaw: 0 },
+          display: { pos: [-1.5, 0, -0.1], yaw: deg(-120) }, counterTop: { pos: [0, 0.95, -0.4], yaw: 0 }, front: { pos: [0, 0, 1.3], yaw: 0 },
+        } });
+    },
+    /** Café: small round tables for two, a bar with a coffee machine and stools, a menu board. */
+    cafe(o = {}) {
+      const g = room({ wall: o.wall ?? 0xf1e3cf, skirting: 0xb07a4f, floorA: "#a8714a", floorB: "#9b6741", tile: 0.5 });
+      const night = isNight(o);
+      const bar = put(g, props.counter({ w: 2.4, h: 0.86, d: 0.55, color: o.bar ?? 0x6b4a32, panel: 0x7e5a3e }), 0.6, 0, -1.25);
+      put(g, props.coffeeMachine(), 0.2, bar.userData.top, -1.3);
+      for (let i = 0; i < 3; i++) put(g, props.mug({ color: [0xffffff, 0xf2d04b, 0xe8574f][i] }), 1.0 + i * 0.15, bar.userData.top, -1.15);
+      for (let i = 0; i < 3; i++) put(g, props.stool({ seat: 0x2f3540 }), -0.2 + i * 0.75, 0, -0.75);
+      put(g, props.poster({ draw: "menu", w: 1.1, h: 0.75 }), 0.6, 2.0, -1.78);
+      put(g, props.cafeTable(), -1.3, 0, 0.5);
+      put(g, props.chair({ color: 0x2f3540 }), -1.8, 0, 0.5, Math.PI / 2); put(g, props.chair({ color: 0x2f3540 }), -0.8, 0, 0.5, -Math.PI / 2);
+      put(g, props.mug({ color: 0xffffff }), -1.4, 0.6, 0.45); put(g, props.mug({ color: 0xffffff }), -1.15, 0.6, 0.55);
+      put(g, props.cafeTable(), 1.6, 0, 0.9);
+      for (const [x, z] of [[-1.3, 0.5], [0.6, -1.1], [1.6, 0.9]]) put(g, props.pendant({ on: night }), x, 3.0, z);
+      put(g, props.plant(), -2.6, 0, -1.4);
+      return lit(o, { group: g, bg: o.background ?? 0xf1e3cf, size: 4.5, view: 0, span: deg(55),
+        anchors: {
+          center: { pos: [-1.3, 0, 1.0], yaw: 0, look: [-1.0, 1.0, 0.2] }, table: { pos: [-1.3, 0, 0.5], yaw: 0, look: [-1.3, 0.85, 0.5] },
+          seatLeft: { pos: [-1.8, 0, 0.5], yaw: deg(90), sit: true }, seatRight: { pos: [-0.8, 0, 0.5], yaw: deg(-90), sit: true },
+          bar: { pos: [0.6, 0, -0.7], yaw: Math.PI, look: [0.6, 1.1, -1.2] }, barista: { pos: [0.6, 0, -1.75], yaw: 0 }, front: { pos: [0, 0, 1.7], yaw: 0 },
+        } });
+    },
+    /** Gas station: canopy, two pumps, a car, the price panel. */
+    gasStation(o = {}) {
+      const g = new T.Group(), night = isNight(o);
+      g.add(skyDome(o.time ?? "day"));
+      put(g, ground(40, 40, speckle("#9a9ca0", ["#8f9195", "#a6a8ac", "#85878b"], { repeat: [14, 14], n: 2000, seed: 6 })), 0, 0, 0);
+      put(g, props.canopy({ night }), 0, 0, -1.2);
+      for (const x of [-1.6, 1.6]) put(g, props.gasPump({ value: o.value, liters: o.liters }), x, 0, -1.2);
+      put(g, props.car({ color: o.car ?? 0xe8574f, lights: night }), 0, 0, -1.2);
+      put(g, props.pricePanel({ rows: o.prices }), 4.6, 0, -2.5).rotation.y = -0.3;
+      put(g, props.shopFront({ sign: "CONVENIÊNCIA", color: 0xf2f2ef, signBg: "#d2232a", signFg: "#ffffff", night }), 0, 0, -6.5).scale.setScalar(1.1);
+      for (const x of [-6, 7]) put(g, props.tree({ seed: x + 20, size: 1.3 }), x, 0, -6);
+      put(g, props.lampPost({ on: night }), -5, 0, 1.5);
+      return lit(o, { group: g, bg: MOODS[night ? "night" : o.time === "dusk" ? "dusk" : "day"].bg, size: 8, view: 0, span: deg(60), exterior: true,
+        anchors: {
+          center: { pos: [1.6, 0, 1.0], yaw: 0, look: [0.5, 1.8, -1.2] }, pump: { pos: [1.05, 0, -0.3], yaw: deg(-90), look: [1.3, 1.2, -1.0] }, car: { pos: [-1.0, 0, 1.5], yaw: deg(30) },
+          panel: { pos: [3.8, 0, -1.6], yaw: deg(-20), look: [4.6, 4.0, -2.5] }, front: { pos: [0.5, 0, 3.0], yaw: 0 },
+        } });
+    },
+    /** Shopping street: shop fronts with awnings, sidewalk, crosswalk, traffic light, bus stop. */
+    shopStreet(o = {}) {
+      const g = new T.Group(), night = isNight(o);
+      g.add(skyDome(o.time ?? "day"));
+      put(g, street({ z: 4.4 }), 0, 0, 0);
+      const shops = o.shops ?? [["PADARIA", 0xf2d04b, "#d2232a"], ["FARMÁCIA", 0xdfe7f1, "#25a88f"], ["MODA", 0xe8817a, "#16171b"], ["CAFÉ", 0xc98a5a, "#2f6fb8"]];
+      shops.forEach(([name, color, aw], i) => put(g, props.shopFront({ sign: name, color, awningCss: aw, night, w: 4 }), -6 + i * 4.05, 0.14, -1.5));
+      for (let i = 0; i < 6; i++) { const m = put(g, mesh(new T.PlaneGeometry(0.45, 3.2), clay(0xf3f1ec, { rough: 0.8 }), { cast: false }), 3.2 + i * 0.75, 0.008, 4.4); m.rotation.x = -Math.PI / 2; }
+      put(g, props.trafficLight({ light: o.light ?? "red" }), 2.4, 0.14, 0.6);
+      put(g, props.busStop(), -3.5, 0.14, -0.2);
+      put(g, props.tree({ seed: 7, size: 1.1 }), 0.5, 0.14, 0.6);
+      put(g, props.lampPost({ on: night }), 5.5, 0.14, 0.7).rotation.y = -Math.PI / 2;
+      put(g, props.car({ color: o.car ?? 0xf2d04b, lights: night }), -1.5, 0, 5.2, Math.PI / 2);
+      return lit(o, { group: g, bg: MOODS[night ? "night" : o.time === "dusk" ? "dusk" : "day"].bg, size: 9, view: 0, span: deg(60), exterior: true,
+        anchors: {
+          center: { pos: [0, 0.14, 0.1], yaw: 0, look: [0, 1.8, -1.5] }, shop: { pos: [-4.0, 0.14, -0.6], yaw: 0, look: [-4.0, 2.0, -1.6] }, busStop: { pos: [-3.5, 0.14, -0.38], yaw: 0, sit: true },
+          crosswalk: { pos: [4.5, 0, 3.6], yaw: deg(90) }, sidewalk: { pos: [1.2, 0.14, 0.2], yaw: deg(-20) }, front: { pos: [0, 0, 3.5], yaw: 0 },
+        } });
+    },
+    /** Park: path, benches, trees, lamp post, fountain. */
+    park(o = {}) {
+      const g = new T.Group(), night = isNight(o);
+      g.add(skyDome(o.time ?? "day", { city: true }));
+      put(g, ground(60, 60, speckle("#7fbf6c", ["#74b461", "#8ac977", "#6aa85a", "#93cf7e"], { repeat: [24, 24], n: 2400, seed: 12 })), 0, 0, 0);
+      const path = put(g, ground(2.2, 40, speckle("#e3d3b4", ["#d6c5a4", "#efdfc0", "#c9b893"], { repeat: [1, 16], n: 1500, seed: 3 })), 0, 0.006, -5);
+      const plaza = put(g, mesh(new T.CircleGeometry(3.2, 48), clay(0xffffff, { map: speckle("#e3d3b4", ["#d6c5a4", "#efdfc0"], { repeat: [3, 3], n: 900, seed: 4 }), rough: 0.9 }), { cast: false }), 0, 0.008, -4); plaza.rotation.x = -Math.PI / 2;
+      void path;
+      const ft = put(g, props.fountain(), 0, 0, -4.2);
+      put(g, props.bench(), -1.75, 0, 0.2, Math.PI / 2); put(g, props.bench(), 1.75, 0, -0.6, -Math.PI / 2);
+      const trees = [[-3.5, -1], [3.8, 0.5], [-4.5, -6], [4.2, -5.5], [-2.5, -9], [2.8, -10], [-7, -3], [7, -2.5]];
+      trees.forEach(([x, z], i) => put(g, props.tree({ seed: i + 1, size: 1.2 + (i % 3) * 0.15 }), x, 0, z));
+      for (const x of [-2.5, 2.5]) put(g, props.bush({ n: 3, seed: x + 5 }), x, 0, 1.8);
+      put(g, props.lampPost({ on: night }), 1.6, 0, 1.5).rotation.y = Math.PI;
+      put(g, props.lampPost({ on: night }), -1.6, 0, -6).rotation.y = 0;
+      return lit(o, { group: g, bg: MOODS[night ? "night" : o.time === "dusk" ? "dusk" : "day"].bg, size: 8, view: 0, span: deg(80), exterior: true, update: ft.userData.update,
+        anchors: {
+          center: { pos: [0, 0, 0.5], yaw: 0, look: [0, 1.4, -2.5] }, bench: { pos: [-1.6, 0, 0.2], yaw: deg(90), sit: true }, bench2: { pos: [1.6, 0, -0.6], yaw: deg(-90), sit: true },
+          path: { pos: [0.3, 0, 1.6], yaw: 0 }, fountain: { pos: [0, 0, -2.3], yaw: 0, look: [0, 1.0, -4.2] }, front: { pos: [0, 0, 3.0], yaw: 0 },
+        } });
+    },
+    /** Inside a car: two front seats, dashboard, steering wheel; the landscape slides past the windscreen. */
+    carInterior(o = {}) {
+      const g = new T.Group(), seat = clay(o.seats ?? 0x2f3540, { rough: 0.85 }), trim = clay(o.trim ?? 0x3b4250, { rough: 0.6 }), dark = clay(0x1b1b1f, { rough: 0.5 });
+      put(g, RB(2.0, 0.1, 3.0, trim), 0, -0.05, 0);
+      for (const x of [-0.45, 0.45]) {
+        put(g, RB(0.6, 0.2, 0.6, seat, { r: 0.08 }), x, 0.2, 0);
+        const b = put(g, RB(0.6, 0.85, 0.18, seat, { r: 0.08 }), x, 0.7, -0.35); b.rotation.x = -0.18;
+        put(g, RB(0.32, 0.2, 0.14, seat, { r: 0.06 }), x, 1.25, -0.42);
+      }
+      put(g, RB(0.25, 0.3, 0.7, trim), 0, 0.15, 0.1);
+      const dash = put(g, RB(2.0, 0.35, 0.6, trim, { r: 0.08 }), 0, 0.78, 1.25); dash.rotation.x = 0.15;
+      put(g, pic(0.28, 0.14, (c, W, H) => { c.fillStyle = "#0b0c0f"; c.fillRect(0, 0, W, H); text(c, o.speed ?? "60", W * 0.3, H / 2, H * 0.55, { color: "#53f29a" }); text(c, "km/h", W * 0.72, H * 0.6, H * 0.22, { color: "#9aa0a8" }); }, { px: 256 }), -0.45, 0.93, 0.95).rotation.x = -0.6;
+      const wh = new T.Group(); wh.position.set(-0.45, 0.85, 0.75); wh.rotation.x = -0.55; g.add(wh);
+      put(wh, mesh(new T.TorusGeometry(0.19, 0.025, 10, 36), dark), 0, 0, 0);
+      put(wh, RB(0.36, 0.04, 0.03, dark), 0, 0, 0); put(wh, CY(0.05, 0.05, 0.06, dark), 0, 0, -0.02).rotation.x = Math.PI / 2;
+      for (const s of [-1, 1]) { const p = put(g, RB(0.08, 0.9, 0.08, dark), s * 0.98, 1.35, 1.25); p.rotation.x = -0.5; }
+      put(g, RB(2.05, 0.1, 1.6, trim, { cast: false }), 0, 1.78, 0.25);
+      put(g, RB(0.12, 0.05, 0.05, dark), 0, 1.65, 1.0);
+      for (const s of [-1, 1]) put(g, RB(0.05, 0.5, 2.0, trim), s * 1.0, 0.45, 0.2);
+      const view = movingView(7, 2.6, { speed: 0.06, time: o.time ?? "day", repeat: 0.4, dir: -1 }); view.position.set(0, 1.2, -2.6); g.add(view);
+      const sideL = movingView(5, 2, { speed: 0.25, time: o.time ?? "day", seed: 7, repeat: 0.6, dir: -1 }); sideL.position.set(-2.2, 1.1, 0.4); sideL.rotation.y = Math.PI / 2; g.add(sideL);
+      return lit(o, { group: g, bg: o.background ?? 0x9fc7de, size: 2.5, view: 0, span: deg(35), update: updates(view.userData.update, sideL.userData.update),
+        anchors: {
+          center: { pos: [0, 0, 0.1], yaw: 0, look: [0, 1.0, 0] }, driver: { pos: [-0.45, 0, 0.12], yaw: 0, sit: true, scale: 0.92, look: [-0.45, 1.2, 0.1] }, passenger: { pos: [0.45, 0, 0.12], yaw: 0, sit: true, scale: 0.92, look: [0.45, 1.2, 0.1] },
+        } });
+    },
+    /** Inside a bus: rows of seats, poles and handrails, windows with the city sliding past. */
+    bus(o = {}) {
+      const g = new T.Group(), body = clay(o.wall ?? 0xeef0f3, { rough: 0.7 }), seat = clay(o.seats ?? 0x2f6fb8, { rough: 0.8 }), pole = clay(o.poles ?? 0xf2d04b, { rough: 0.35 });
+      put(g, RB(2.6, 0.1, 12, clay(0x6b7686, { rough: 0.9 })), 0, -0.05, -3);
+      put(g, RB(0.7, 0.012, 12, clay(0x3b4250, { rough: 0.9 })), 0, 0.006, -3);
+      put(g, RB(2.6, 0.1, 12, body, { cast: false }), 0, 2.25, -3);
+      const views = [];
+      for (const s of [-1, 1]) {
+        put(g, RB(0.1, 0.85, 12, body), s * 1.3, 0.42, -3);
+        put(g, RB(0.1, 0.35, 12, body, { cast: false }), s * 1.3, 2.05, -3);
+        for (let z = 2.5; z > -9; z -= 1.5) put(g, RB(0.12, 1.05, 0.12, body), s * 1.3, 1.37, z);
+        const v = movingView(14, 1.6, { speed: s * 0.05, time: o.time ?? "day", seed: s > 0 ? 3 : 11, repeat: 1.2, dir: -s }); v.position.set(s * 1.5, 1.35, -3); v.rotation.y = -s * Math.PI / 2; g.add(v); views.push(v.userData.update);
+        for (let i = 0; i < 6; i++) { const z = 1.5 - i * 1.4; for (const dx of [0.25, 0.7]) { const x = s * (1.25 - dx - 0.05); put(g, RB(0.4, 0.12, 0.42, seat, { r: 0.05 }), x, 0.36, z); put(g, RB(0.4, 0.55, 0.1, seat, { r: 0.05 }), x, 0.68, z - 0.2); put(g, RB(0.06, 0.3, 0.06, clay(0x3b4250)), x, 0.15, z); } }
+        put(g, CY(0.022, 0.022, 12, pole, { seg: 10 }), s * 0.45, 1.85, -3).rotation.x = Math.PI / 2;
+      }
+      for (let i = 0; i < 4; i++) put(g, CY(0.025, 0.025, 2.2, pole, { seg: 10 }), (i % 2 ? 0.4 : -0.4), 1.1, 1.2 - i * 2.6);
+      for (let i = 0; i < 4; i++) put(g, RB(0.6, 0.03, 1.0, clay(0xffffff, { emissive: 0xffffff, emissiveIntensity: 0.7 })), 0, 2.19, 1 - i * 3).castShadow = false;
+      return lit(o, { group: g, bg: o.background ?? 0xbfe2fb, size: 4, view: 0, span: deg(25), update: updates(...views),
+        anchors: {
+          center: { pos: [0, 0, 0.4], yaw: 0, look: [0, 1.1, -1.5] }, standing: { pos: [0.15, 0, 0.3], yaw: deg(-20) },
+          seat: { pos: [-0.9, 0, 1.32], yaw: Math.PI, sit: true }, seatRight: { pos: [0.9, 0, -0.08], yaw: Math.PI, sit: true }, front: { pos: [0, 0, 2.2], yaw: 0 },
+        } });
+    },
+    /** Presentation stage: platform, a big screen, spotlights, a lectern. */
+    stage(o = {}) {
+      const g = new T.Group();
+      put(g, props.floor({ size: 30, a: "#22252e", b: "#1d2028", tile: 1.2 }), 0, 0, 0);
+      put(g, RB(7, 0.4, 3.4, clay(o.stage ?? 0x2f3540, { rough: 0.6 }), { r: 0.03 }), 0, 0.2, -1.0);
+      put(g, RB(7.02, 0.06, 0.06, clay(0xffd83a, { emissive: 0xffd83a, emissiveIntensity: 1.5 })), 0, 0.4, 0.71);
+      const back = put(g, RB(9, 5, 0.2, clay(o.wall ?? 0x16171b, { rough: 0.9 })), 0, 2.5, -2.9); void back;
+      put(g, props.tv({ w: 3.4, draw: o.screen }), 0, 2.4, -2.75);
+      const lec = put(g, RB(0.55, 0.95, 0.4, clay(o.lectern ?? 0xd2232a), { r: 0.03 }), 1.4, 0.4 + 0.475, -0.6); lec.rotation.y = -0.3;
+      for (const [x, c] of [[-2.6, 0xfff1d0], [2.6, 0xfff1d0], [0, 0xd8e6ff]]) { const sp = put(g, props.spotlight({ color: c, l: 5.5, r: 1.2 }), x, 4.4, 0.8); sp.lookAt(x * 0.15, 0.4, -0.8); }
+      put(g, RB(8, 0.12, 0.12, clay(0x3b4250, { rough: 0.4 })), 0, 4.55, 0.8);
+      return lit(o, { group: g, bg: o.background ?? 0x0f1116, size: 5, view: 0, span: deg(50), mood: "stage",
+        anchors: {
+          center: { pos: [0, 0.4, -0.6], yaw: 0, look: [0, 1.5, -1.2] }, lectern: { pos: [1.35, 0.4, -1.05], yaw: deg(-15) }, screen: { pos: [-1.0, 0.4, -1.4], yaw: deg(20), look: [0, 2.4, -2.7] },
+          audience: { pos: [0, 0, 2.5], yaw: Math.PI }, front: { pos: [0, 0, 1.6], yaw: 0 },
+        } });
+    },
+    /** A desk seen from above: papers, calculator, phone, mug, pen, a notebook (camera "top"). */
+    desk(o = {}) {
+      const g = new T.Group();
+      const wood = canvasTex(512, 512, (c, W, H) => { c.fillStyle = "#c98a5a"; c.fillRect(0, 0, W, H); const r = rng(14); for (let i = 0; i < 70; i++) { c.strokeStyle = `rgba(${r() < 0.5 ? "90,55,30" : "230,180,130"},${0.08 + r() * 0.12})`; c.lineWidth = 1 + r() * 3; const y = r() * H; c.beginPath(); c.moveTo(0, y); for (let x = 0; x <= W; x += 32) c.lineTo(x, y + Math.sin(x / 60 + i) * 4); c.stroke(); } }, { repeat: [2, 1] });
+      put(g, RB(2.4, 0.06, 1.4, clay(0xffffff, { map: wood, rough: 0.55 }), { r: 0.02 }), 0, 0.03, 0);
+      const flat = (obj, x, z, ry = 0) => put(g, obj, x, 0.062, z, ry);
+      flat(props.paper(), -0.35, 0.05, 0.12); flat(props.paper(), -0.18, -0.08, -0.08);
+      flat(props.paper({ draw: (c, W, H) => { c.fillStyle = "#fbfbf8"; c.fillRect(0, 0, W, H); text(c, o.bill ?? "CONTA DE LUZ", W / 2, H * 0.08, H * 0.045, { color: "#2f6fb8" }); c.fillStyle = "#e4e9f2"; c.fillRect(W * 0.08, H * 0.16, W * 0.84, H * 0.3); for (let i = 0; i < 6; i++) { c.fillStyle = i === 5 ? "#d2232a" : "#4f86c6"; const h = H * (0.08 + i * 0.03); c.fillRect(W * (0.14 + i * 0.13), H * 0.44 - h, W * 0.08, h); } c.fillStyle = "#b8bcc4"; for (let i = 0; i < 6; i++) c.fillRect(W * 0.08, H * (0.55 + i * 0.05), W * 0.6, H * 0.014); text(c, o.total ?? "R$ 287,90", W * 0.9, H * 0.88, H * 0.05, { color: "#d2232a", align: "right" }); } }), 0.2, -0.05, 0.05);
+      flat(props.calculator({ value: o.value }), 0.6, 0.1, -0.2);
+      const ph = props.phone(); ph.rotation.x = -Math.PI / 2; ph.position.y = 0.005; const phw = new T.Group(); phw.add(ph); flat(phw, -0.75, 0.15, 0.3);
+      flat(props.mug({ color: 0xe8574f }), 0.75, -0.35);
+      flat(props.pen(), 0.42, 0.25, 0.8);
+      const nb = flat(RB(0.22, 0.02, 0.3, clay(0x2f6fb8)), -0.75, -0.3, -0.15); void nb;
+      put(g, props.plant(), 1.0, 0.06, -0.55).scale.setScalar(0.8);
+      put(g, props.floor({ size: 16, a: "#e9e4da", b: "#ded6c9" }), 0, -0.6, 0);
+      return lit(o, { group: g, bg: o.background ?? 0xe9e4da, size: 2, view: 0, span: deg(30),
+        anchors: {
+          center: { pos: [0, 0.06, 0], yaw: 0, look: [0, 0.06, 0] }, bill: { pos: [0.2, 0.06, -0.05], yaw: 0, look: [0.2, 0.06, -0.05] },
+          calculator: { pos: [0.6, 0.06, 0.1], yaw: 0, look: [0.6, 0.06, 0.1] }, phone: { pos: [-0.75, 0.06, 0.15], yaw: 0, look: [-0.75, 0.06, 0.15] },
+        } });
+    },
+  });
+
+  // ---------------------------------------------------------------- the house style, for sets and characters of one's own
+  /** The kit's colours: sets and characters of one's own pick from these (or a mix of two) so they match. */
+  const PALETTE = {
+    // walls and floors (light, warm, low saturation)
+    cream: 0xf3f1ec, warmWall: 0xf3efe6, sand: 0xf1e3cf, peach: 0xf7e9de, mintWall: 0xe7f4f1, skyWall: 0xdfe7f1, grey: 0xe9ecef,
+    oak: 0xd9b48a, wood: 0xc98a5a, darkWood: 0x6b4a32, tile: 0xe9e4da, concrete: 0xd7d3ca, asphalt: 0x55585e, grass: 0x7fbf6c,
+    // accents (saturated but soft)
+    red: 0xe8574f, deepRed: 0xd2232a, coral: 0xe8817a, orange: 0xf29d4b, yellow: 0xf2d04b, green: 0x58b98f, leaf: 0x4a9a4e,
+    teal: 0x25a88f, mint: 0x7fb3a6, sky: 0x6fc3df, blue: 0x4f86c6, royal: 0x2f6fb8, purple: 0x9b6fd6,
+    // neutrals
+    white: 0xf7f7f4, steel: 0xc9ced6, slate: 0x3b4250, ink: 0x2f3540, charcoal: 0x16171b,
+    // skin and hair (characters)
+    skin1: 0xf6dcc4, skin2: 0xf1d3b3, skin3: 0xd9a77e, skin4: 0xa86f4c, skin5: 0x7b4a31,
+    hairBlack: 0x1b1b1f, hairDark: 0x2b1d14, hairBrown: 0x6b3f22, hairBlond: 0xc98a3c, hairGrey: 0xb9bcc2,
+  };
+  /** Measures in metres, made for the kit's characters (short legs, big head). */
+  const SIZE = { character: 1.45, eye: 1.4, seat: 0.3, table: 0.58, desk: 0.58, counter: 0.86, worktop: 0.86, bed: 0.46, door: 2.05, ceiling: 3.0,
+    backWall: -1.9, wallFace: -1.8, sideWall: -3.6, frameWidth: 2.6, cornerRadius: 0.02 };
+
+  /**
+   * Building blocks, the same the kit's own sets are made of: a set or prop of one's own built
+   * with these looks like the kit's. See the chriscut-3d skill, references/style.md.
+   */
+  const build = {
+    box: RB, cylinder: CY, sphere: SP, put, picture: pic, glass: glassMat, text, speckle, ground,
+    sky: skyDome, skyDraw, room, street, nightLight, moving: movingView, updates, deg, isNight,
+    /** Finish a set: fills mood from o.time (exterior: true for outdoor sets) and checks the anchors. */
+    set(o, base) { return lit(o, Object.assign({ size: 4, view: 0, span: deg(55) }, base)); },
+    posters: POSTERS, screen: drawChartScreen, board: drawBoard, shell,
+  };
+
+  /**
+   * Style check of a set (or any Object3D): what would not look like the kit. [] = fine.
+   * film() runs it on every set and character that is not the kit's own and prints the result
+   * as "toy3d style:" warnings in the console.
+   */
+  function lint(x, name = "set") {
+    const out = [], group = x && x.isObject3D ? x : x && x.group;
+    if (!group) return [`${name}: not a set ({ group, anchors, … }) nor an Object3D`];
+    if (!x.isObject3D) {
+      if (!x.anchors || !Object.keys(x.anchors).length) out.push(`${name}: no anchors (at least "center", with a look point)`);
+      else {
+        if (!x.anchors.center) out.push(`${name}: no "center" anchor (the default for the camera)`);
+        for (const [k, a] of Object.entries(x.anchors)) if (!Array.isArray(a.pos) || a.pos.length !== 3 || a.pos.some((v) => typeof v !== "number" || !isFinite(v))) out.push(`${name}.anchors.${k}: pos must be [x, y, z] numbers`);
+      }
+      if (typeof x.bg !== "number") out.push(`${name}: bg (the background colour) missing`);
+      if (x.mood && !(x.mood in MOODS)) out.push(`${name}: unknown mood "${x.mood}" (${Object.keys(MOODS).join(", ")})`);
+    }
+    let meshes = 0, tris = 0, lights = 0;
+    const seen = new Set();
+    group.traverse((o) => {
+      if (o.isLight && !o.isAmbientLight) lights++;
+      if (!o.isMesh) return;
+      meshes += o.isInstancedMesh ? 1 : 1;
+      const gi = o.geometry.index, n = (gi ? gi.count : o.geometry.attributes.position.count) / 3;
+      tris += n * (o.isInstancedMesh ? o.count : 1);
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (seen.has(m)) continue; seen.add(m);
+        const t = m.type;
+        if (t === "MeshPhongMaterial" || t === "MeshLambertMaterial" || t === "MeshToonMaterial" || t === "MeshPhysicalMaterial") out.push(`${name}: ${t} — use TOY.clay(colour) (matte clay) or TOY.build.glass()`);
+        if (t === "MeshStandardMaterial" && !m.transparent && m.metalness > 0.4) out.push(`${name}: a metallic material (metalness ${m.metalness}) — the kit is matte clay; metal is a light grey clay with rough 0.15–0.3`);
+        if (t === "MeshStandardMaterial" && !m.transparent && m.roughness < 0.1 && !m.map) out.push(`${name}: a mirror-like material (roughness ${m.roughness}) — keep roughness ≥ 0.15`);
+        const img = m.map && m.map.image;
+        if (img && !(img instanceof HTMLCanvasElement) && !(typeof OffscreenCanvas !== "undefined" && img instanceof OffscreenCanvas)) out.push(`${name}: a picture file as texture — draw it with a canvas (TOY.canvasTex / TOY.build.picture): no photos, no downloaded images`);
+      }
+    });
+    if (meshes > 900) out.push(`${name}: ${meshes} meshes — too many for software WebGL: repeat things with an InstancedMesh (see props.shelf) or fewer details`);
+    if (tris > 400000) out.push(`${name}: ${Math.round(tris / 1000)}k triangles — lower the segments (TOY.build.* take { seg })`);
+    if (lights > 8) out.push(`${name}: ${lights} lights — at most 8 (night lights: a few TOY.build.nightLight)`);
+    return out;
+  }
+
+  /** Ready-made people: compositions of character() options. Add your own: TOY.characters.name = (o) => TOY.character({...}). */
+  const characters = {
+    kid: (o = {}) => character(Object.assign({ scale: 0.68, shirt: PALETTE.yellow, pants: PALETTE.blue, hair: "tuft" }, o)),
+    elder: (o = {}) => character(Object.assign({ hair: "bald", glasses: true, mustache: true, shirt: PALETTE.mint, pants: PALETTE.slate, build: "heavy" }, o)),
+    doctor: (o = {}) => character(Object.assign({ coat: true, glasses: true, hair: "short", hairColor: PALETTE.hairDark, pants: PALETTE.ink }, o)),
+    worker: (o = {}) => character(Object.assign({ hat: "hardhat", hatColor: PALETTE.yellow, shirt: PALETTE.orange, pants: PALETTE.royal, build: "heavy" }, o)),
+    student: (o = {}) => character(Object.assign({ hair: "long", hairColor: PALETTE.hairBrown, shirt: PALETTE.purple, skirt: true, skirtColor: PALETTE.blue, build: "slim" }, o)),
+    presenter: (o = {}) => character(Object.assign({ hair: "curly", hairColor: PALETTE.hairDark, beard: true, shirt: PALETTE.white, pants: PALETTE.royal }, o)),
+  };
+
   // ---------------------------------------------------------------- shots from words
   // Shot size = how much fits across the frame (metres) at the subject; height of the aim point on a character.
   const SIZES = { extreme: 0.5, close: 1.0, medium: 1.6, wide: 2.6, establishing: 6 };
@@ -969,11 +2244,12 @@
       const { scene } = S;
 
       // Sets, side by side far apart (one is visible at a time).
-      const SETS = {};
+      const SETS = {}, style = [];
       Object.entries(spec.sets || {}).forEach(([name, o], i) => {
         const make = sets[o.type || name];
         if (!make) throw new Error(`toy3d: unknown set type "${o.type || name}"`);
         const st = make(o);
+        if (!KIT_SETS.has(o.type || name)) style.push(...lint(st, `set "${name}" (${o.type || name})`));
         st.offset = new T.Vector3(i * 60, 0, 0);
         st.group.position.copy(st.offset);
         st.group.visible = false;
@@ -983,7 +2259,10 @@
       // Cast.
       const CAST = {};
       Object.entries(spec.cast || {}).forEach(([name, o], i) => {
-        const c = character(Object.assign({ seed: i + 1 }, o));
+        const make = o.type ? characters[o.type] : character;
+        if (!make) throw new Error(`toy3d: unknown character type "${o.type}"`);
+        const c = make(Object.assign({ seed: i + 1 }, o));
+        if (o.type && !KIT_CHARACTERS.has(o.type)) style.push(...lint(c.root, `character "${name}" (${o.type})`));
         c.root.visible = false; scene.add(c.root);
         const blob = props.blob(0.45); blob.visible = false; scene.add(blob);
         CAST[name] = { c, blob, keys: [], name };
@@ -1017,7 +2296,8 @@
           if (e.yaw !== undefined) an.yaw = deg(e.yaw);
           an.scale = (e.scale ?? an.scale ?? 1) * (who.c.opts.scale || 1);
           b._place[name] = an;
-          who.keys.push({ t: b.start, action: e.action || "idle", opts: e.opts, expr: e.expr || "neutral", blend: e.blend ?? 0.01, talk: e.talk });
+          const seated = set.anchors[e.at] && set.anchors[e.at].sit;
+          who.keys.push({ t: b.start, action: e.action || (seated ? "sit" : "idle"), opts: e.opts, expr: e.expr || "neutral", blend: e.blend ?? 0.01, talk: e.talk });
           (e.keys || []).forEach((k) => who.keys.push({ t: k.t, action: k.action || e.action || "idle", opts: k.opts || e.opts, expr: k.expr || e.expr, blend: k.blend, talk: k.talk ?? e.talk }));
         });
       });
@@ -1179,6 +2459,7 @@
         placeProps(t, b);
         for (const w of Object.values(CAST)) if (w.c.root.visible) { w.c.joints.hips.getWorldPosition(tmp2); w.blob.position.set(tmp2.x, 0.004, tmp2.z); w.blob.scale.setScalar(w.c.root.scale.x); }
         scene.background.setHex(b._set.bg);
+        S.setMood(MOODS[b._set.mood] || null);
         S.fitShadow(b._set.offset, b._set.size);
         rig(S, t);
         placeLabels(t, b);
@@ -1189,7 +2470,8 @@
       renderAt(0);
       // Read one pixel back: a software GPU finishes the first (slowest) frame inside setup.
       const gl = S.renderer.getContext(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-      api.renderAt = renderAt; api.stage = S; api.spec = spec; api.quality = S.quality;
+      api.renderAt = renderAt; api.stage = S; api.spec = spec; api.quality = S.quality; api.style = style;
+      for (const w of style) console.warn("toy3d style: " + w);
       return api;
     })();
     const api = { ready };
@@ -1202,6 +2484,7 @@
     return ready;
   }
 
-  window.TOY = { version: "0.1.0", rng, noise1, ease, clamp, lerp, smooth, clay, mesh, canvasTex, roundRect, setFont, stage, resolveQuality, character, actions, expressions, blendPose, timeline, props, sets, cameraRig, shot, film };
+  const KIT_SETS = new Set(Object.keys(sets)), KIT_CHARACTERS = new Set(Object.keys(characters));
+  window.TOY = { version: "0.3.0", palette: PALETTE, size: SIZE, build, lint, characters, rng, noise1, ease, clamp, lerp, smooth, clay, mesh, canvasTex, roundRect, setFont, stage, resolveQuality, character, actions, expressions, blendPose, timeline, props, sets, cameraRig, shot, film };
 
 })();

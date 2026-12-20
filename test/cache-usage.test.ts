@@ -108,6 +108,7 @@ describe("project cache: sizes by kind", () => {
       voice: 300,
       voiceIsolator: 600,
       cutout: 2500,
+      reversed: 0,
       reframe: 80,
       tts: 500,
       waveforms: 40,
@@ -163,7 +164,7 @@ describe("project cache: cleaning", () => {
     const dir = await fabricate("all");
     const r = await cleanCache(hostFor(dir), { all: true });
     expect(r.cleaned.map((c) => c.id)).toEqual(["proxies", "animations", "speech", "voice", "cutout", "reframe", "waveforms", "envelope", "beats", "animationVersions", "captions", "temp"]);
-    expect(sizes(r.usage)).toEqual({ proxies: 0, animations: 0, transcripts: 900, speech: 0, voice: 0, voiceIsolator: 600, cutout: 0, reframe: 0, tts: 500, waveforms: 0, envelope: 0, beats: 0, visualLog: 333, footageIndex: 444, autoEdit: 111, animationVersions: 0, captions: 0, temp: 0, other: 222 });
+    expect(sizes(r.usage)).toEqual({ proxies: 0, animations: 0, transcripts: 900, speech: 0, voice: 0, voiceIsolator: 600, cutout: 0, reversed: 0, reframe: 0, tts: 500, waveforms: 0, envelope: 0, beats: 0, visualLog: 333, footageIndex: 444, autoEdit: 111, animationVersions: 0, captions: 0, temp: 0, other: 222 });
     const cache = path.join(dir, ".chris-cache");
     // The isolator's file stays in the voice folder; the local one beside it is gone.
     expect(await readdir(path.join(cache, "voice"))).toEqual([`${PAID_TAG}_0_4000.flac`]);

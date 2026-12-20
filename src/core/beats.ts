@@ -423,11 +423,18 @@ export interface BeatClip {
   from: number;
   to: number;
   speed: number;
+  /** Played backwards: `to` shows at `start`. */
+  reverse?: boolean;
 }
 
 /** File beats → timeline times, through the clips that play the file (sorted, no repeats). */
 export function beatsOnTimeline(beats: number[], clips: BeatClip[]): number[] {
   const out = new Set<number>();
-  for (const c of clips) for (const b of beats) if (b >= c.from && b < c.to) out.add(Math.round((c.start + (b - c.from) / (c.speed || 1)) * 1000) / 1000);
+  for (const c of clips)
+    for (const b of beats) {
+      if (b < c.from || b >= c.to) continue;
+      const at = c.reverse ? c.start + (c.to - b) / (c.speed || 1) : c.start + (b - c.from) / (c.speed || 1);
+      out.add(Math.round(at * 1000) / 1000);
+    }
   return [...out].sort((a, b) => a - b);
 }

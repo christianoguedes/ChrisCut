@@ -8,7 +8,7 @@
  * meant to be applied as ONE `store.apply` (one undo per decision).
  */
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
-import { addClip, addTrack, lengthOf, nextId, syncLinked, type Sources } from "./edit.js";
+import { addClip, addTrack, lengthOf, nextId, reversedOf, syncLinked, type Sources } from "./edit.js";
 import { buildScript, cutSource, deleteTokens, insertSegments, moveStretch, suggestedCuts, type ScriptDoc, type ScriptSource, type ScriptSources, type ScriptToken } from "./script.js";
 import { clipGrid, refineByWords } from "./cut-refine.js";
 import { DEFAULT_PAD, type StepSuggestion } from "./transcript.js";
@@ -390,7 +390,8 @@ function durationOf(sources: Sources, id: string): number {
 function isSpeech(p: Project, sources: Sources, c: Clip, tracks: Map<string, Project["tracks"][number]>): boolean {
   const a = p.assets.find((x) => x.id === c.asset);
   const tr = tracks.get(c.track);
-  return !!a && (a.type === "video" || a.type === "audio") && !!tr && !tr.muted && !c.audio.muted && hasAudio(sources, a.id) && lengthOf(c, sources, p.assets) > EPS;
+  // A reversed clip's speech plays backwards: it is not speech the text can cut.
+  return !!a && (a.type === "video" || a.type === "audio") && !!tr && !tr.muted && !c.audio.muted && !reversedOf(c, p.assets) && hasAudio(sources, a.id) && lengthOf(c, sources, p.assets) > EPS;
 }
 
 interface Stretch {
