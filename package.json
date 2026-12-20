@@ -21,6 +21,7 @@
     "screenshots": "tsx scripts/screenshots.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json",
     "test": "vitest run",
+    "test:history": "node scripts/test-history.mjs",
     "example": "tsx examples/make-sample.ts",
     "web:dev": "vite",
     "app": "npm run build && electron .",
