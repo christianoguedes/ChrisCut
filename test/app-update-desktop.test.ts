@@ -91,7 +91,10 @@ describe.skipIf(!canRun)("the desktop app updating itself", () => {
     const asar = path.join(installed, "resources", "app.asar");
     await expect.poll(async () => (await readFile(asar, "utf8").catch(() => "")).includes("// new"), { timeout: 30_000 }).toBe(true);
     expect(await readFile(path.join(installed, "locales", "en.pak"), "utf8")).toBe("en, better");
-    expect((await readFile(path.join(dir, "settings", "update", "result.txt"), "utf8")).trim()).toBe("ok");
-    expect(existsSync(path.join(dir, "installed", ".ChrisCut-old"))).toBe(false);
+    // The helper (its own process: nothing here can wait for it to end) writes the result once the new app is in
+    // place, then removes the old one: wait for each rather than read them right after the swap.
+    const result = path.join(dir, "settings", "update", "result.txt");
+    await expect.poll(async () => (await readFile(result, "utf8").catch(() => "")).trim(), { timeout: 30_000 }).toBe("ok");
+    await expect.poll(() => existsSync(path.join(dir, "installed", ".ChrisCut-old")), { timeout: 30_000 }).toBe(false);
   });
 });
