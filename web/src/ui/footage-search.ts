@@ -56,11 +56,14 @@ export function clock(s: number): string {
 }
 
 /** The small icon that says how a hit was found (its tooltip also says when the hit is weak). */
-export function howIcon(hit: Pick<FootageSearchHit, "source" | "weak" | "match">): HTMLElement {
+export function howIcon(hit: Pick<FootageSearchHit, "source" | "weak" | "match" | "also">): HTMLElement {
   const [ico, key] = HOW[hit.source];
   const by = hit.match === "meaning" ? t("meaning.byMeaning") : t(key);
-  const tip = hit.weak ? `${by}\n${t("footageUi.weak")}` : by;
-  const el = inlineIcon(ico, 14, tip);
+  const also = (hit.also ?? []).filter((w) => w !== hit.source);
+  const ways = [by, ...also.map((w) => t(HOW[w][1]))];
+  const tip = [...ways, ...(hit.weak ? [t("footageUi.weak")] : [])].join("\n");
+  // One icon per way that found the moment: its own first, each with its tooltip.
+  const el = also.length ? h("span", { class: "fq-hows", "data-tip": tip, "data-also": also.join(" ") }, inlineIcon(ico, 14, by), ...also.map((w) => inlineIcon(HOW[w][0], 14, t(HOW[w][1])))) : inlineIcon(ico, 14, tip);
   el.classList.add("fq-how");
   el.dataset.how = hit.match ?? hit.source;
   el.setAttribute("aria-label", tip);
@@ -513,17 +516,10 @@ export class FootageSearch {
     this.drop.dataset.q = q;
     this.drop.dataset.scope = this.scope;
     const rows = res.hits.map((hit) => this.row(hit));
-    const inEdit = rows.filter((r) => r.place);
-    const outside = rows.filter((r) => !r.place);
-    // In the edit first; the headings only when there are both kinds.
-    this.rows = [...inEdit, ...outside];
-    const both = inEdit.length > 0 && outside.length > 0;
-    const group = (ico: string, text: string, key: string) => h("div", { class: "fq-group", "data-group": key }, inlineIcon(ico, 12), text);
-    this.list.replaceChildren(
-      ...(this.rows.length
-        ? [...(both ? [group("layers", t("footageUi.groupTimeline"), "timeline")] : []), ...inEdit.map((r) => r.el), ...(both ? [group("folder", t("footageUi.groupMedia"), "media")] : []), ...outside.map((r) => r.el)]
-        : [h("div", { class: "fq-empty" }, t("footageUi.none"))]),
-    );
+    // One list, in the server's order (how likely each hit is what was asked): a hit outside the edit
+    // looks different (the file's time) and opens the media window, but is not put apart.
+    this.rows = rows;
+    this.list.replaceChildren(...(this.rows.length ? this.rows.map((r) => r.el) : [h("div", { class: "fq-empty" }, t("footageUi.none"))]));
     this.foot.replaceChildren(...[lookedLine(res)].filter((x): x is HTMLElement => !!x));
     this.offer.show(res.model);
     // One offer row at a time, the pictures' first; the meaning model's only where there is something said.

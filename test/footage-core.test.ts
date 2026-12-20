@@ -8,7 +8,9 @@ import { describe, expect, it } from "vitest";
 import {
   appendSamples, decodeIndex, decodeIndexHeader, emptyIndex, encodeIndex, fileTimeToTimeline, float16Table, foldText, hitPlaces, mergeHits, queryWords, scoreIndex, searchIndex, searchIndexes, searchText,
   timelineToFileTime, toFloat16, unit, usedRanges, vectorAt, visualSupport, WEAK_SIMILARITY, type FootageIndex, type TextSource,
+  curve, joinRelevance, pictureRelevance, PICTURE_CURVE, RELEVANCE_WEAK, type TextHit,
 } from "../src/core/footage-search.js";
+import { MEANING_CURVE, meaningRank } from "../src/core/meaning-search.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import { parseProject } from "../src/schema/project.js";
 
@@ -390,24 +392,66 @@ describe("the text search", () => {
   });
 });
 
-describe("one list of hits", () => {
-  it("puts sure hits first: text on a tie, a weak visual hit under the others", () => {
-    const visual = [
-      { asset: "v", start: 1, end: 2, peak: 1, similarity: 0.12, score: 1 },
-      { asset: "v", start: 9, end: 10, peak: 9, similarity: 0.1, score: 0.7 },
-    ];
-    const text = [
-      { asset: "t", start: 3, end: 4, peak: 3, score: 1, source: "speech" as const, text: "x" },
-      { asset: "t", start: 5, end: 6, peak: 5, score: 0.45, source: "log" as const, text: "y" },
-    ];
-    expect(mergeHits(visual, text).map((h) => [h.source, h.peak])).toEqual([["speech", 3], ["visual", 1], ["visual", 9], ["log", 5]]);
-    const weak = mergeHits([{ ...visual[0], weak: true }], text);
-    expect(weak.map((h) => h.source)).toEqual(["speech", "log", "visual"]);
-    expect(weak[2]).toMatchObject({ weak: true, score: 1, similarity: 0.12 });
+describe("one list of hits, on one scale", () => {
+  const close = (x: number) => Math.round(x * 1000) / 1000;
+  const pic = (asset: string, peak: number, similarity: number, score = 1) => ({ asset, start: peak - 0.5, end: peak + 0.5, peak, similarity, score });
+  const said = (asset: string, start: number, end: number, score: number, extra: Partial<TextHit> = {}): TextHit => ({ asset, start, end, peak: start, score, source: "speech", text: `${asset} said`, ...extra });
+
+  it("curves: the points themselves, straight lines between them, flat outside; both rise", () => {
+    expect(curve([[0, 0], [1, 1]], 0.25)).toBe(0.25);
+    expect(curve(PICTURE_CURVE, 0.12)).toBe(0.35);
+    expect(curve(PICTURE_CURVE, 0.01)).toBe(0.1);
+    expect(curve(PICTURE_CURVE, 0.9)).toBe(0.9);
+    expect(close(pictureRelevance(0.09))).toBe(0.167);
+    for (const c of [PICTURE_CURVE, MEANING_CURVE]) for (let i = 1; i < c.length; i++) expect(c[i][0] > c[i - 1][0] && c[i][1] >= c[i - 1][1]).toBe(true);
+  });
+
+  it("every way on the same scale: words, meaning and pictures in one order; weak under 0.3", () => {
+    const visual = [pic("v", 1, 0.09), pic("v2", 5, 0.15, 0.4)];
+    const text = [said("t", 0, 2, 0.45), said("t2", 0, 2, 0.9), said("t3", 0, 2, 0.72), said("t4", 0, 20, meaningRank({ similarity: 0.7, lift: 1 }), { match: "meaning", similarity: 0.7 })];
+    const list = mergeHits(visual, text);
+    expect(list.map((h) => [h.asset, h.score])).toEqual([["t2", 0.9], ["v2", 0.8], ["t3", 0.72], ["t4", 0.68], ["t", 0.45], ["v", 0.167]]);
+    expect(list.filter((h) => h.weak).map((h) => h.asset)).toEqual(["v"]);
+    expect(RELEVANCE_WEAK).toBe(0.3);
     expect(mergeHits(visual, text, 2)).toHaveLength(2);
   });
 
-  it("shows a described scene at its best frame and orders equal descriptions by the picture", () => {
+  it("the best picture of a search is not 1 by itself: its cosine says how likely it is", () => {
+    expect(mergeHits([pic("v", 1, 0.08)], [])[0]).toMatchObject({ score: 0.133, weak: true });
+    const sure = mergeHits([pic("v", 1, 0.13)], [])[0];
+    expect(sure.score).toBe(0.49);
+    expect(sure.weak).toBeUndefined();
+  });
+
+  it("a picture inside what is said there is one row: the speech hit's range and text, the picture's frame, both ways", () => {
+    const words = said("a", 10, 14, 0.9);
+    const [row] = mergeHits([pic("a", 12, 0.12)], [words]);
+    expect(row).toMatchObject({ source: "speech", also: ["visual"], start: 10, end: 14, peak: 12, text: "a said", similarity: 0.12, score: close(joinRelevance(0.9, 0.35)) });
+    // A hit by meaning alike, a second past its end still counts.
+    const meant = said("b", 0, 20, 0.5, { match: "meaning", similarity: 0.65 });
+    const [m] = mergeHits([pic("b", 20.5, 0.13)], [meant]);
+    expect(m).toMatchObject({ match: "meaning", also: ["visual"], peak: 20.5, score: close(joinRelevance(0.5, 0.49)) });
+    // A picture under WEAK_SIMILARITY stays its own row, and the speech row is as it was.
+    const apart = mergeHits([pic("a", 12, WEAK_SIMILARITY - 0.005)], [words]);
+    expect(apart.map((h) => [h.source, h.score])).toEqual([["speech", 0.9], ["visual", close(pictureRelevance(WEAK_SIMILARITY - 0.005))]]);
+    expect(apart[0].also).toBeUndefined();
+    expect(apart[0].peak).toBe(10);
+    // Another file, or more than a second away: not the same moment.
+    expect(mergeHits([pic("a", 15.5, 0.12), pic("z", 12, 0.12)], [words])).toHaveLength(3);
+    // The input is not changed.
+    expect(words.peak).toBe(10);
+  });
+
+  it("two pictures inside one speech hit: the first (the best) joins, the second is a row of its own", () => {
+    const list = mergeHits([pic("a", 11, 0.15), pic("a", 13, 0.12)], [said("a", 10, 14, 0.9)]);
+    expect(list.map((h) => [h.source, h.peak])).toEqual([["speech", 11], ["visual", 13]]);
+    expect(list[0].score).toBe(close(joinRelevance(0.9, 0.8)));
+    // Two speech hits around one picture: the more likely one takes it.
+    const two = mergeHits([pic("a", 12, 0.12)], [said("a", 10, 14, 0.45), said("a", 11, 13, 0.9)]);
+    expect(two.map((h) => [h.start, h.also ?? []])).toEqual([[11, ["visual"]], [10, []]]);
+  });
+
+  it("shows a described scene at its best frame, joined with that picture; equal descriptions go by the picture", () => {
     // Three scenes say "wreath"; the picture search likes the third most, then the first.
     const text = [
       { asset: "v", start: 30, end: 36, peak: 33, score: 1, source: "log" as const, text: "A wall with a TV and, above it, a wreath." },
@@ -434,19 +478,43 @@ describe("one list of hits", () => {
       // The picture hits inside those scenes are those scenes; the one elsewhere stays.
       ["visual", "v", 66],
     ]);
-    expect(merged[0]).toMatchObject({ start: 47, end: 52, score: 1, similarity: 0.11, text: "Two stockings and a wreath." });
+    expect(merged[0]).toMatchObject({ start: 47, end: 52, score: 1, similarity: 0.11, also: ["visual"], text: "Two stockings and a wreath." });
+    // A frame under WEAK_SIMILARITY shows the scene but adds nothing.
+    expect(merged[2].also).toBeUndefined();
     expect(merged[3].similarity).toBeUndefined();
     // Without pictures: the order given (file order), every visual hit listed.
     expect(mergeHits(visual, text).map((h) => h.peak)).toEqual([33, 41.5, 49.5, 60, 2.5, 49, 66, 32]);
     // The picture never lifts a partial description over a full one.
     const partial = mergeHits([], [{ ...text[2], score: 0.9 }, text[1]], 8, seen);
     expect(partial.map((h) => h.peak)).toEqual([42, 49]);
-    // A description with only some of the words does not bury the moment the pictures found in its scene:
-    // the scene stands where that picture hit would have.
+    expect(partial[1].score).toBe(close(joinRelevance(0.9, pictureRelevance(0.11))));
+    // A description with only some of the words, and the moment the pictures found in its scene: one row, both counted.
     const some = mergeHits(visual, [{ ...text[2], score: 0.45 }], 8, seen);
     expect(some.map((h) => [h.source, h.peak])).toEqual([["log", 49], ["visual", 66], ["visual", 32]]);
-    // A weak picture hit lifts it no more than a weak hit is worth.
-    const dim = mergeHits([{ ...visual[0], weak: true }, visual[1]], [{ ...text[2], score: 0.45 }], 8, seen);
-    expect(dim.map((h) => [h.source, h.peak])).toEqual([["visual", 66], ["log", 49]]);
+    expect(some[0].score).toBe(close(joinRelevance(0.45, pictureRelevance(0.11))));
+    // The index's own weak mark does not matter here: the cosine does.
+    const marked = mergeHits([{ ...visual[0], weak: true }, visual[1]], [{ ...text[2], score: 0.45 }], 8, seen);
+    expect(marked.map((h) => [h.source, h.peak])).toEqual([["log", 49], ["visual", 66]]);
+  });
+
+  it("on a tie, text first", () => {
+    expect(mergeHits([pic("v", 1, 0.15)], [said("t", 0, 1, 0.8)]).map((h) => h.source)).toEqual(["speech", "visual"]);
+  });
+
+  it("\"more like this\" keeps the pictures relative to the best one, and their weak mark", () => {
+    const visual = [
+      { asset: "v", start: 1, end: 2, peak: 1, similarity: 0.12, score: 1 },
+      { asset: "v", start: 9, end: 10, peak: 9, similarity: 0.1, score: 0.7 },
+    ];
+    const text = [
+      { asset: "t", start: 3, end: 4, peak: 3, score: 1, source: "speech" as const, text: "x" },
+      { asset: "t", start: 5, end: 6, peak: 5, score: 0.45, source: "log" as const, text: "y" },
+    ];
+    const rel = { pictures: "relative" as const };
+    expect(mergeHits(visual, text, 8, undefined, rel).map((h) => [h.source, h.peak])).toEqual([["speech", 3], ["visual", 1], ["visual", 9], ["log", 5]]);
+    const weak = mergeHits([{ ...visual[0], weak: true }], text, 8, undefined, rel);
+    expect(weak.map((h) => h.source)).toEqual(["speech", "log", "visual"]);
+    expect(weak[2]).toMatchObject({ weak: true, score: 1, similarity: 0.12 });
   });
 });
+

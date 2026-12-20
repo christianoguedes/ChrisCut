@@ -613,7 +613,8 @@ export class Footage {
     const meant = q && this.host.meaning ? await this.host.meaning.search(q, sources).catch(() => null) : null;
     const text = meant?.hits.length ? withMeaning(lexical, meant.hits) : lexical;
 
-    const hits: FootageSearchHit[] = mergeHits(visual, text, limit, picture).map((h) => {
+    // "More like this" compares pictures with a picture: their scores stay relative to the best one.
+    const hits: FootageSearchHit[] = mergeHits(visual, text, limit, picture, { pictures: like && !q ? "relative" : "calibrated" }).map((h) => {
       // Its best moment was cut out but another part of it plays: that part is where it is in the edit.
       const { peak, places } = hitPlaces(project, h.asset, h, media);
       return {
@@ -627,6 +628,7 @@ export class Footage {
         ...(h.text !== undefined ? { text: h.text } : {}),
         ...(h.similarity !== undefined ? { similarity: h.similarity } : {}),
         ...(h.match ? { match: h.match } : {}),
+        ...(h.also?.length ? { also: h.also } : {}),
         ...(places.length ? { timeline: places.map((p) => ({ clip: p.clip, time: r3(p.time) })) } : {}),
       };
     });
@@ -735,6 +737,7 @@ function hitsForModel(res: FootageSearchResponse, project: Project, picture: boo
     range: [h.start, h.end],
     by: h.source,
     ...(h.match ? { match: h.match } : {}),
+    ...(h.also?.length ? { also: h.also } : {}),
     score: h.score,
     ...(h.weak ? { weak: true } : {}),
     ...(h.text ? { text: h.text } : {}),
@@ -763,7 +766,7 @@ export function footageChatExtension(footage: Footage, project: () => Project): 
     tools: {
       search_footage: {
         description:
-          "Finds moments in the project's media by a description of what is SEEN (semantic search over the footage index: one picture per second) and by what is SAID (the transcripts' words; also the visual logs' descriptions when there are any). With the speech meaning model (optional), what is said is also found by its meaning: a query like \"where the price is explained\" finds the passage even when none of its words were used, in any language; such a hit has by \"speech\" and match \"meaning\", its text is the passage, and its range is the whole passage (several sentences), so read the script there before cutting. query: a short descriptive phrase of what the picture shows (\"two people sitting on rocks by the sea\", \"aerial view of a street\"), in any language, or words that were spoken. scope: \"library\" (default, every file of the project) or \"timeline\" (only the parts the clips play). assets: only these asset ids. Returns hits best first: asset, file, at (the best moment, seconds IN THE FILE; for a \"log\" hit, the frame of the described scene that looks most like the query), range [start, end] in the file, by (\"visual\", \"speech\" or \"log\"), score (0..1, relative to the best hit of this search), weak (it scores low against the query: it may not be there at all, check before relying on it), text (the words or the description) and timeline (where that moment is in the edit: clip id and timeline seconds; empty when that part of the file is not on the timeline). `searched` says how much footage was looked at; `note` says when the index or the model is missing.",
+          "Finds moments in the project's media by a description of what is SEEN (semantic search over the footage index: one picture per second) and by what is SAID (the transcripts' words; also the visual logs' descriptions when there are any). With the speech meaning model (optional), what is said is also found by its meaning: a query like \"where the price is explained\" finds the passage even when none of its words were used, in any language; such a hit has by \"speech\" and match \"meaning\", its text is the passage, and its range is the whole passage (several sentences), so read the script there before cutting. query: a short descriptive phrase of what the picture shows (\"two people sitting on rocks by the sea\", \"aerial view of a street\"), in any language, or words that were spoken. scope: \"library\" (default, every file of the project) or \"timeline\" (only the parts the clips play). assets: only these asset ids. Returns hits best first: asset, file, at (the best moment, seconds IN THE FILE; for a \"log\" hit, the frame of the described scene that looks most like the query), range [start, end] in the file, by (\"visual\", \"speech\" or \"log\"), score (0..1: how likely the hit is what was asked, comparable between hits found by picture, by words and by meaning; under 0.3 it is marked weak and is usually not it: check before relying on it), also (the other ways that found the same moment), text (the words or the description) and timeline (where that moment is in the edit: clip id and timeline seconds; empty when that part of the file is not on the timeline). `searched` says how much footage was looked at; `note` says when the index or the model is missing.",
         shape: { query: z.string().min(1), scope, assets: z.array(z.string()).optional(), limit: z.number().int().min(1).max(LIMIT_MAX).optional() },
         run: async (i) => {
           try {
@@ -776,7 +779,7 @@ export function footageChatExtension(footage: Footage, project: () => Project): 
       },
       find_similar: {
         description:
-          "Finds moments that LOOK like a given moment (\"more like this\"): asset (an asset id) and time (seconds in that file; 0 for a photo). The moment itself is left out. scope, limit and the result are as in search_footage (every hit is \"visual\").",
+          "Finds moments that LOOK like a given moment (\"more like this\"): asset (an asset id) and time (seconds in that file; 0 for a photo). The moment itself is left out. scope, limit and the result are as in search_footage (every hit is \"visual\"; here score is relative to the best hit of this search).",
         shape: { asset: z.string().min(1), time: z.number().min(0), scope, limit: z.number().int().min(1).max(LIMIT_MAX).optional() },
         run: async (i) => {
           try {

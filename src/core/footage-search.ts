@@ -36,10 +36,12 @@
  * compares pictures with pictures, whose cosines sit much higher: there the
  * lift is what tells (`weakLift`).
  *
- * One list (`mergeHits`): a scene whose description has the query's words is
- * shown at the frame of it that looks most like the query (`visualSupport`),
- * and scenes that match the words equally are ordered by that picture, not by
- * their place in the file.
+ * One list (`mergeHits`), on one scale: each hit's `score` is how likely it is
+ * what was asked, from how often hits of each way were judged right on real
+ * footage (`PICTURE_CURVE` here, `MEANING_CURVE` in meaning-search.ts); the same
+ * moment found by its picture and by what is said or described there is one
+ * row. A scene whose description has the query's words is shown at the frame
+ * of it that looks most like the query (`visualSupport`).
  */
 import { clipReversed, clipSpeed, speedApplies, type Project } from "../schema/project.js";
 import { lengthOf, type Sources } from "./edit.js";
@@ -766,40 +768,138 @@ export function searchText(sources: TextSource[], query: string, opts: { limit?:
 // ---------------------------------------------------------------------------
 // One list
 
+export type HitWay = "visual" | "speech" | "log";
+
 export interface FootageHit {
   asset: string;
   start: number;
   end: number;
   peak: number;
+  /** 0..1: how likely the hit is what was asked (calibrated); for "more like this", relative to the best hit. */
   score: number;
   weak?: boolean;
-  source: "visual" | "speech" | "log";
+  source: HitWay;
   /** Found by the meaning of what is said, not by its words. */
   match?: "meaning";
+  /** The other ways that found the same moment (a picture inside what is said there). */
+  also?: HitWay[];
   /** Speech: the words around the match (a passage, for a hit by meaning). Log: the scene's description. */
   text?: string;
-  /** Visual, and a described scene shown at its best frame: that frame's cosine against the query. */
+  /** Visual, a described scene shown at its best frame, and a row joined with a picture: that frame's cosine against the query. */
   similarity?: number;
   /** Where the peak shows on the timeline (absent: not in the edit). */
   timeline?: TimelinePlace[];
 }
 
-/** How much of a rank the picture of a described scene is worth: enough to order equal text matches, never to pass a better one. */
-const SEEN_BONUS = 0.1;
+/**
+ * A frame's cosine against a text query → how likely it shows that. Measured
+ * on five real videos (docs/PLAN-MEANING-SEARCH.md, section 14.7): right,
+ * partly right and judged picture hits: under 0.1, 26 / 21 / 182; 0.10 to
+ * 0.12, 21 / 20 / 98; 0.12 to 0.14, 32 / 9 / 65; 0.14 and up, 14 / 8 / 22.
+ * Being the best picture of its search, or its lift over the others, added
+ * nothing reliable once the cosine is known.
+ */
+export const PICTURE_CURVE: [number, number][] = [
+  [0.07, 0.1],
+  [0.1, 0.2],
+  [0.12, 0.35],
+  [0.135, 0.56],
+  [0.15, 0.8],
+  [0.17, 0.9],
+];
+export const pictureRelevance = (cosine: number) => curve(PICTURE_CURVE, cosine);
+
+/** A row under this relevance is shown as `weak` (dimmed), whatever found it. */
+export const RELEVANCE_WEAK = 0.3;
+
+/** Two findings of the same moment that agree: stronger than either (measured better than the larger one alone). */
+export const joinRelevance = (a: number, b: number) => 1 - (1 - a) * (1 - b);
+
+/** Seconds around a speech hit within which a picture hit's peak is the same moment. */
+const JOIN_PAD = 1;
 
 /**
- * Visual and text hits in one list, best first. Text matches are exact and
- * visual ones relative, so on the same score the text one comes first; a weak
- * visual hit goes under every sure one.
+ * Visual and text hits in one list, best first, on one scale: how likely
+ * each hit is what was asked (`score`). A word hit keeps its score (1: said
+ * word for word); a hit by meaning its `meaningRank`; a picture
+ * `pictureRelevance(cosine)`. A row under `RELEVANCE_WEAK` is `weak`.
  *
- * With `seen` (`visualSupport`), a scene whose description matched is shown at
- * the frame of it that looks most like the query, scenes that match the words
- * equally are ordered by that frame's score (without it: in file order), and a
- * visual hit inside such a scene is that scene, so it is not listed twice.
+ * The same moment found two ways is one row (`joinRelevance` of the two):
+ * a picture hit (cosine at least `WEAK_SIMILARITY`) whose peak is within a
+ * speech hit of the same file (a second on each side) joins the best such
+ * hit, which takes the picture's peak and `also: ["visual"]`; a speech hit
+ * takes one picture, the best. With `seen` (`visualSupport`) a scene whose
+ * description matched is shown at its frame that looks most like the query
+ * and joined with that frame's relevance; a picture hit inside such a scene
+ * is that scene. On a tie a text hit comes first, then the one whose picture
+ * looks more like the query (equal descriptions), then the order given.
+ *
+ * `pictures: "relative"` ("more like this": pictures against a picture, whose
+ * cosines sit much higher) keeps the visual hits' relative score and weak rule.
  */
-export function mergeHits(visual: VisualHit[], text: TextHit[], limit = 8, seen?: (hit: TextHit) => Seen | null): FootageHit[] {
+export function mergeHits(visual: VisualHit[], text: TextHit[], limit = 8, seen?: (hit: TextHit) => Seen | null, opts: { pictures?: "calibrated" | "relative" } = {}): FootageHit[] {
+  if (opts.pictures === "relative") return mergeRelative(visual, text, limit, seen);
+  /** Each row's own relevance (words, meaning, or its picture), and the best picture joined to it. */
+  const own = new Map<FootageHit, number>();
+  const picture = new Map<FootageHit, number>();
+  const rows: FootageHit[] = text.map((h) => {
+    const s = h.source === "log" && seen ? seen(h) : null;
+    const out: FootageHit = s ? { ...h, peak: s.peak, similarity: s.similarity } : { ...h };
+    own.set(out, h.score);
+    if (s && s.similarity >= WEAK_SIMILARITY) picture.set(out, pictureRelevance(s.similarity));
+    return out;
+  });
+  const isScene = (h: FootageHit) => h.source === "log" && h.similarity !== undefined;
+  const relevance = (h: FootageHit) => (picture.has(h) ? joinRelevance(own.get(h)!, picture.get(h)!) : own.get(h)!);
+  const took = new Set<FootageHit>();
+  const pictures: FootageHit[] = [];
+  for (const v of visual) {
+    const pr = pictureRelevance(v.similarity);
+    const sure = v.similarity >= WEAK_SIMILARITY;
+    // Inside a described scene shown at its frame: that scene.
+    const scene = rows.find((h) => isScene(h) && h.asset === v.asset && v.peak >= h.start && (v.peak < h.end || h.end === h.start));
+    if (scene) {
+      if (sure && pr > (picture.get(scene) ?? 0)) picture.set(scene, pr);
+      if (sure && !scene.also) scene.also = ["visual"];
+      continue;
+    }
+    // Inside what is said there: one row, at the picture's frame.
+    const said = sure
+      ? rows
+          .filter((h) => h.source === "speech" && !took.has(h) && h.asset === v.asset && v.peak >= h.start - JOIN_PAD && v.peak <= h.end + JOIN_PAD)
+          .sort((a, b) => relevance(b) - relevance(a))[0]
+      : undefined;
+    if (said) {
+      took.add(said);
+      picture.set(said, pr);
+      said.peak = v.peak;
+      said.similarity = v.similarity;
+      said.also = ["visual"];
+      continue;
+    }
+    const row: FootageHit = { asset: v.asset, start: v.start, end: v.end, peak: v.peak, score: v.score, similarity: v.similarity, source: "visual" };
+    own.set(row, pr);
+    pictures.push(row);
+  }
+  const all = [...rows, ...pictures];
+  return all
+    .map((h, i) => ({ h, i, r: relevance(h), text: h.source === "visual" ? 1 : 0, pic: h.source === "visual" ? 0 : (picture.get(h) ?? 0) }))
+    .sort((a, b) => b.r - a.r || a.text - b.text || b.pic - a.pic || a.i - b.i)
+    .slice(0, limit)
+    .map(({ h, r }) => {
+      const out: FootageHit = { ...h, score: Math.round(r * 1000) / 1000 };
+      if (r < RELEVANCE_WEAK) out.weak = true;
+      else delete out.weak;
+      return out;
+    });
+}
+
+/** How much of a rank the picture of a described scene is worth in "more like this": enough to order equal text matches, never to pass a better one. */
+const SEEN_BONUS = 0.1;
+
+/** The list as it was before the one scale: visual hits relative to the best one ("more like this"). */
+function mergeRelative(visual: VisualHit[], text: TextHit[], limit: number, seen?: (hit: TextHit) => Seen | null): FootageHit[] {
   const visualRank = (h: { score: number; weak?: boolean }) => (h.weak ? h.score * 0.4 : h.score);
-  /** A described scene shown at its best frame → what that picture adds to its rank. */
   const bonus = new Map<FootageHit, number>();
   const texts: FootageHit[] = text.map((h) => {
     const s = h.source === "log" && seen ? seen(h) : null;
@@ -808,8 +908,6 @@ export function mergeHits(visual: VisualHit[], text: TextHit[], limit = 8, seen?
     bonus.set(out, SEEN_BONUS * s.score);
     return out;
   });
-  // A picture hit inside such a scene is listed as the scene, which then ranks at least as it would have
-  // (a description with only some of the query's words must not bury the moment the pictures found).
   const floor = new Map<FootageHit, number>();
   const alone = visual.filter((v) => {
     const scene = texts.find((h) => bonus.has(h) && h.asset === v.asset && v.peak >= h.start && (v.peak < h.end || h.end === h.start));

@@ -389,7 +389,8 @@ describe("the index in the background lane", () => {
     expect(res.model).toBe("ready");
     expect(res.looked).toEqual({ files: 3, indexed: 3, seconds: 32, total: 32 });
     // The two green shots of shots.mp4 (3–6 and 9–12) on top; then what is less like it.
-    const green = res.hits.filter((h) => h.score > 0.99);
+    // (The fake model's cosines are far above a real one's: every clear picture is at the top of the scale.)
+    const green = res.hits.filter((h) => (h.similarity ?? 0) > 0.9);
     expect(res.hits.slice(0, 2)).toEqual(green);
     expect(green.every((h) => !h.weak)).toBe(true);
     expect(green.map((h) => [h.asset, h.source])).toEqual([["shots", "visual"], ["shots", "visual"]]);
@@ -398,14 +399,14 @@ describe("the index in the background lane", () => {
     expect(second).toMatchObject({ start: 8.5, end: 12 });
     expect(first.peak).toBeGreaterThanOrEqual(3);
     expect(first.peak).toBeLessThanOrEqual(5);
-    expect(green.map((h) => h.score)).toEqual([1, 1]);
+    expect(green.map((h) => h.score)).toEqual([0.9, 0.9]);
     // c1 shows 2–8 of the file from 10 s; c2 shows 3–5 from 20 s.
     const places = [{ clip: "c1", time: 10 + first.peak - 2 }, ...(first.peak < 5 ? [{ clip: "c2", time: 20 + first.peak - 3 }] : [])];
     expect(first.timeline).toEqual(places);
     // 9–12 is not in the edit.
     expect(second.timeline).toBeUndefined();
     // In another language, and other files.
-    expect((await search(r, { q: "tela verde" })).hits[0]).toMatchObject({ asset: "shots", score: 1 });
+    expect((await search(r, { q: "tela verde" })).hits[0]).toMatchObject({ asset: "shots", score: 0.9 });
     expect((await search(r, { q: "yellow" })).hits[0]).toMatchObject({ asset: "long", start: 9.5, end: 20, source: "visual" });
     expect((await search(r, { q: "magenta" })).hits[0]).toMatchObject({ asset: "photo", peak: 0, source: "visual" });
     expect((await search(r, { q: "magenta" })).hits[0].timeline).toBeUndefined();
@@ -421,7 +422,7 @@ describe("the index in the background lane", () => {
     expect(only.looked).toMatchObject({ files: 2, indexed: 2, total: 12 });
     expect(only.hits.every((h) => h.asset !== "long")).toBe(true);
     // The second green shot (9–12) is not on the timeline.
-    const greens = (await search(r, { q: "green", scope: "timeline" })).hits.filter((h) => h.score > 0.99);
+    const greens = (await search(r, { q: "green", scope: "timeline" })).hits.filter((h) => (h.similarity ?? 0) > 0.9);
     expect(greens).toHaveLength(1);
     expect(greens[0].peak).toBeLessThan(6);
     expect((await search(r, { q: "green", limit: 1 })).hits).toHaveLength(1);
@@ -480,17 +481,36 @@ describe("the index in the background lane", () => {
     await call(r, "POST", "/api/chat", { text: "find the green shot" });
     await expect.poll(async () => (await call<ChatState>(r, "GET", "/api/chat")).json.busy, { timeout: 30_000 }).toBe(false);
     const [found, similar] = r.agent.results.at(-1)!.map((x) => JSON.parse((x.result as { content: { text: string }[] }).content[0].text));
-    expect(found.hits[0]).toMatchObject({ asset: "shots", file: "shots.mp4", by: "visual", score: 1, range: [2.5, 5.5] });
+    expect(found.hits[0]).toMatchObject({ asset: "shots", file: "shots.mp4", by: "visual", score: 0.9, range: [2.5, 5.5] });
     expect(found.hits[0].timeline[0]).toEqual({ clip: "c1", at: 10 + found.hits[0].at - 2 });
     expect(found.hits.length).toBeLessThanOrEqual(3);
     expect(found.searched).toEqual({ files: 2, indexed: 2, seconds: 16, of: 16 });
     // Every picture was searched; what is said only by its words (no meaning model in this test).
     expect(found.note).toBe("What is said was searched by its words only: the model that finds it by meaning is not downloaded (the person can download it in Settings › Performance).");
     expect(similar.hits[0]).toMatchObject({ asset: "shots", by: "visual", range: [8.5, 12], timeline: [] });
+    // "More like this" stays relative to its best hit.
+    expect(similar.hits[0].score).toBe(1);
     // The chat shows what the tools are doing, in the interface's language.
     const chat = JSON.stringify((await call<ChatState>(r, "GET", "/api/chat")).json);
     expect(chat).toContain(t("footage.toolSearch", { query: "green" }));
     expect(chat).toContain(t("footage.toolSimilar"));
+  });
+
+  it("the same moment found by its picture and by what is said there is one row, and the assistant is told both ways", async () => {
+    // "room" is said at 10.5–10.9 s of long.mp4, where its pictures are yellow.
+    const res = await search(r, { q: "yellow room" });
+    const joined = res.hits.filter((h) => h.also?.length);
+    expect(joined).toHaveLength(1);
+    expect(joined[0]).toMatchObject({ asset: "long", source: "speech", also: ["visual"] });
+    expect(joined[0]).toMatchObject({ start: 10.5, end: 10.9 });
+    // The frame that matched is where the person lands; both findings count.
+    expect(joined[0].peak).toBeGreaterThanOrEqual(10);
+    expect(joined[0].score).toBeGreaterThan(0.9);
+    r.agent.script.push([{ tools: [{ name: "search_footage", input: { query: "yellow room" } }] }, { text: "ok" }]);
+    await call(r, "POST", "/api/chat", { text: "find the elephant" });
+    await expect.poll(async () => (await call<ChatState>(r, "GET", "/api/chat")).json.busy, { timeout: 30_000 }).toBe(false);
+    const [found] = r.agent.results.at(-1)!.map((x) => JSON.parse((x.result as { content: { text: string }[] }).content[0].text));
+    expect(found.hits.find((h: { also?: string[] }) => h.also)).toMatchObject({ by: "speech", also: ["visual"] });
   });
 
   it("a renamed file keeps its index", async () => {

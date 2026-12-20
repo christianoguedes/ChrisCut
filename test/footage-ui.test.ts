@@ -538,6 +538,15 @@ describe("with the model", () => {
     expect(await dim.textContent()).not.toContain(t("footageUi.weak"));
     await shot(r, "search-speech-and-weak");
 
+    // A moment found by its picture and by what is said there: one row, one icon per way, each with its tooltip.
+    const both = await ask(r, "yellow room");
+    const two = both.locator('.fq-hit .fq-how[data-also="visual"]');
+    await two.waitFor();
+    expect(await both.locator(".fq-how[data-also]").count()).toBe(1);
+    expect(await two.getAttribute("data-how")).toBe("speech");
+    expect(await two.getAttribute("data-tip")).toBe(`${t("footageUi.bySpeech")}\n${t("footageUi.byVisual")}`);
+    expect(await two.locator(".ii").evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.tip))).toEqual([t("footageUi.bySpeech"), t("footageUi.byVisual")]);
+
     // Enter asked for before the answer is there still goes to the first hit.
     await page.locator(".fq-input").fill("purple");
     await page.keyboard.press("Enter");
@@ -559,15 +568,20 @@ describe("with the model", () => {
     const away = outside.find((h) => h.asset === "shots" && h.peak >= 9)!;
     expect(away).toBeTruthy();
     expect(inEdit.length).toBeGreaterThan(0);
-    expect(await drop.locator(".fq-group").allTextContents()).toEqual([t("footageUi.groupTimeline"), t("footageUi.groupMedia")]);
+    // One list, no headings, in the server's order.
+    expect(await drop.locator(".fq-group").count()).toBe(0);
     expect(await drop.locator(".fq-hit").count()).toBe(res.hits.length);
+    expect(await drop.locator(".fq-hit").evaluateAll((els) => els.map((el) => [(el as HTMLElement).dataset.asset, Number((el as HTMLElement).dataset.peak)]))).toEqual(res.hits.map((h) => [h.asset, h.peak]));
+    // (Grouped, everything in the edit came first; now a hit outside it can come before one inside.)
+    const at = res.hits.indexOf(away);
+    expect(res.hits.slice(at + 1).some((h) => h.timeline?.length && h.score <= away.score)).toBe(true);
     expect(await drop.locator(".fq-hit.out").count()).toBe(outside.length);
     expect(await drop.locator(".fq-foot").textContent()).toBe(tn("footageUi.looked", res.looked.files, { indexed: res.looked.indexed }));
     const row = drop.locator(`.fq-hit.out[data-asset="shots"][data-peak="${away.peak}"]`);
     // The file's own time, since the moment has none in the edit.
     expect(await row.locator(".fq-time").textContent()).toBe(clock(away.peak));
     expect(await row.locator(".fq-time").getAttribute("data-tip")).toBe(t("footageUi.fileTime", { time: clock(away.peak) }));
-    await shot(r, "search-library-groups");
+    await shot(r, "search-library");
 
     const before = await editor(r);
     await row.click();
@@ -752,7 +766,7 @@ describe("with the model", () => {
     expect(await drop.locator('.fq-hit[data-source="log"].out').count()).toBe(0);
     const row = drop.locator('.fq-hit[data-source="log"]').first();
     expect(await drop.locator('.fq-hit[data-source="log"]').count()).toBe(described.length);
-    // (The list puts what is in the edit first: the same hits, maybe in another order.)
+    // (The same hits; the order of equal ones is not asserted.)
     expect((await drop.locator('.fq-hit[data-source="log"] .fq-text').allTextContents()).sort()).toEqual(described.map((h) => h.text).sort());
     expect(await row.locator(".fq-how").getAttribute("data-tip")).toBe(t("footageUi.byLog"));
     await closeSearch(r);

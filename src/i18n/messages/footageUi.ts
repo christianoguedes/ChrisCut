@@ -8,8 +8,6 @@ export default {
   "footageUi.placeholder": { en: "Search what is shown or said", pt: "Buscar o que aparece ou é dito", es: "Buscar lo que se ve o se dice", zh: "搜索画面内容或说过的话" },
   "footageUi.scopeTimeline": { en: "Searching only what is in the timeline\nClick to search every file of the project", pt: "Buscando só no que está na timeline\nClique para buscar em todos os arquivos do projeto", es: "Buscando solo en lo que está en la línea de tiempo\nHaz clic para buscar en todos los archivos del proyecto", zh: "仅搜索时间线中的内容\n点击以搜索项目中的所有文件" },
   "footageUi.scopeLibrary": { en: "Searching every file of the project\nClick to search only what is in the timeline", pt: "Buscando em todos os arquivos do projeto\nClique para buscar só no que está na timeline", es: "Buscando en todos los archivos del proyecto\nHaz clic para buscar solo en lo que está en la línea de tiempo", zh: "正在搜索项目中的所有文件\n点击以仅搜索时间线中的内容" },
-  "footageUi.groupTimeline": { en: "In the timeline", pt: "Na timeline", es: "En la línea de tiempo", zh: "时间线中" },
-  "footageUi.groupMedia": { en: "In the media, not in the edit", pt: "Na mídia, fora da edição", es: "En los medios, fuera de la edición", zh: "媒体中，未用于剪辑" },
   "footageUi.byVisual": { en: "Found by what is shown", pt: "Encontrado pelo que aparece", es: "Encontrado por lo que se ve", zh: "按画面内容找到" },
   "footageUi.bySpeech": { en: "Found in what is said", pt: "Encontrado no que é dito", es: "Encontrado en lo que se dice", zh: "在所说的话中找到" },
   "footageUi.byLog": { en: "Found in the visual log", pt: "Encontrado na decupagem", es: "Encontrado en el minutado", zh: "在画面记录中找到" },

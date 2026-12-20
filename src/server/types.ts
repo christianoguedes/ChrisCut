@@ -706,12 +706,14 @@ export interface FootageSearchHit {
   start: number;
   end: number;
   peak: number;
-  /** 0..1, relative: a visual hit against the best one of this search, a text hit by how much of the query it has. */
+  /** 0..1: how likely the hit is what was asked, on one scale for every way (for "more like this": relative to the best hit). */
   score: number;
-  /** A visual hit close to the footage's typical score: maybe not there at all. */
+  /** Under RELEVANCE_WEAK (for "more like this": close to the footage's typical score): maybe not there at all. */
   weak?: boolean;
   /** Found by what is seen (the index), said (a transcript) or described (a visual log). */
   source: "visual" | "speech" | "log";
+  /** The other ways that found the same moment (a picture inside what is said or described there). */
+  also?: ("visual" | "speech" | "log")[];
   /** Speech: the words around the match. Log: the scene's description. */
   text?: string;
   /** Visual: cosine against the query. */

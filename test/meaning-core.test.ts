@@ -160,6 +160,16 @@ describe("withMeaning", () => {
     expect(said.score).toBe(0.45);
     expect(withMeaning([], [m({ weak: true, similarity: 0.62 })])[0].weak).toBe(true);
   });
+  it("relevance: how likely a passage is the right one, from its cosine; a row under MEANING_SURE is weak", () => {
+    expect(meaningRelevance(0.6)).toBe(0.08);
+    expect(meaningRelevance(MEANING_SURE)).toBeCloseTo(0.3, 1);
+    expect(meaningRelevance(0.8)).toBe(0.97);
+    expect(meaningRelevance(0.5)).toBe(0.08);
+    const [row] = mergeHits([], withMeaning([], [m({ similarity: 0.62, lift: 1, weak: true })]));
+    expect(row.weak).toBe(true);
+    const [sure] = mergeHits([], withMeaning([], [m({ similarity: 0.7, lift: 1 })]));
+    expect(sure.weak).toBeUndefined();
+  });
   it("in the list: a sure meaning hit is above a weak picture hit and under the query said word for word", () => {
     const exact: TextHit = { ...said, asset: "c", score: 1 };
     const picture: VisualHit = { asset: "d", start: 0, end: 2, peak: 1, similarity: 0.07, score: 1, weak: true };
