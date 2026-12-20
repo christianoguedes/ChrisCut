@@ -253,7 +253,8 @@ describe("the first-run setup and its routes", () => {
       expect(settings.value.downloadScreenTextModel).toBe(false);
       requests.length = 0;
       await call(srv.url, "PUT", "/api/settings", { onboarded: true });
-      await new Promise((r) => setTimeout(r, 150));
+      // A download starts in the same step as the answer (its state turns "downloading" at once): none did.
+      expect((await status(srv.url)).state).toBe("missing");
       expect(requests).toEqual([]);
       await call(srv.url, "PUT", "/api/settings", { downloadScreenTextModel: true });
       await call(srv.url, "PUT", "/api/settings", { onboarded: true });

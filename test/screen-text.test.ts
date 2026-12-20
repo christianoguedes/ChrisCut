@@ -18,7 +18,7 @@ import { CACHE_DIR } from "../src/core/proxy.js";
 import { ppocrReader } from "../src/server/screen-text-reader.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
-import type { CacheUsage, FootageSearchRequest, FootageSearchResponse, ProjectSnapshot } from "../src/server/types.js";
+import type { BackgroundState, CacheUsage, FootageSearchRequest, FootageSearchResponse, ProjectSnapshot } from "../src/server/types.js";
 import { fakeScreenReader, fakeScreenTextModel, freshDir, screenTextVideo, type ScreenReaderLog } from "./helpers.js";
 import { textOf, toolCaller, type ToolCaller } from "./tool-caller.js";
 
@@ -210,7 +210,9 @@ describe("with the automatic reading off", () => {
   });
 
   it("reads nothing by itself, and a file asked for (the tool) is read", async () => {
-    await new Promise((res) => setTimeout(res, 400));
+    // The lane is free and has nothing waiting (no other model here: only the text on screen could be queued).
+    await expect.poll(async () => (await call<BackgroundState>(r, "GET", "/api/background")).json).toMatchObject({ running: null, queued: 0 });
+    expect(await state(r)).toBeUndefined();
     expect(r.log.seconds).toEqual([]);
     const first = await r.tools.json<{ read: string; note?: string }>("read_screen_text", { asset: "title" });
     expect(first.read).not.toBe("all");

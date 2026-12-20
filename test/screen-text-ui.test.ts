@@ -164,8 +164,8 @@ describe("without the model", () => {
       await offerOf(page).locator('[data-act="screen-text-offer-dismiss"]').click();
       await offerOf(page).waitFor({ state: "hidden" });
       expect(await page.evaluate(() => localStorage.getItem("chrisCut.screenTextOfferDismissed"))).toBe("1");
+      // The offer rows are decided with the answer that sets the list's data-q (ask waits for it).
       await ask(page, "bruna costa hoje");
-      await page.waitForTimeout(300);
       expect(await offerOf(page).isVisible()).toBe(false);
     } finally {
       await page.close();
