@@ -246,6 +246,20 @@ export function decodeIndex(bytes: Uint8Array): FootageIndex | null {
   return { model: h.model, dim, interval: h.interval, duration: h.duration, complete: h.complete, times, vectors };
 }
 
+/** Straight lines between points (`[x, y]`, x rising), flat outside them. */
+export function curve(points: [x: number, y: number][], x: number): number {
+  if (!points.length) return 0;
+  if (x <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [x1, y1] = points[i];
+    if (x <= x1) {
+      const [x0, y0] = points[i - 1];
+      return x1 === x0 ? y1 : y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+    }
+  }
+  return points[points.length - 1][1];
+}
+
 // ---------------------------------------------------------------------------
 // Search
 
@@ -580,8 +594,14 @@ export interface TextHit {
   /** 1: every word of the query, in a row. Less: some of them, or not in a row. */
   score: number;
   source: "speech" | "log";
-  /** The words around the match, or the scene's description. */
+  /** The words around the match, or the scene's description (a passage, for a hit by meaning). */
   text: string;
+  /** Found by the meaning of what is said (`src/core/meaning-search.ts`), not by its words. */
+  match?: "meaning";
+  /** May not be about that (a hit by meaning whose cosine is under `MEANING_SURE`). */
+  weak?: boolean;
+  /** A hit by meaning: the passage's cosine against the query. */
+  similarity?: number;
 }
 
 /** Scripts written without spaces between words (Chinese, Japanese, Thai…): matched as one run of characters. */
@@ -754,7 +774,9 @@ export interface FootageHit {
   score: number;
   weak?: boolean;
   source: "visual" | "speech" | "log";
-  /** Speech: the words around the match. Log: the scene's description. */
+  /** Found by the meaning of what is said, not by its words. */
+  match?: "meaning";
+  /** Speech: the words around the match (a passage, for a hit by meaning). Log: the scene's description. */
   text?: string;
   /** Visual, and a described scene shown at its best frame: that frame's cosine against the query. */
   similarity?: number;
