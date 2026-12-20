@@ -212,7 +212,11 @@ async function start(name: string, model: "ready" | "download"): Promise<Running
 async function openPage(r: Running): Promise<void> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+  await page.addInitScript(() => {
+    localStorage.setItem("chrisCut.chatOpen", "0");
+    // The meaning model's offer has its own test (meaning-ui.test.ts): only the pictures' one here.
+    localStorage.setItem("chrisCut.meaningOfferDismissed", "1");
+  });
   await page.goto(r.srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips === 3, null, { timeout: 90_000 });
   await page.waitForFunction(() => document.querySelectorAll("#library .lib-item:not(.missing)").length === 3, null, { timeout: 90_000 });
@@ -451,7 +455,7 @@ describe("with the model", () => {
     expect(res.looked).toMatchObject({ files: 2, indexed: 2 });
     expect(await drop.locator(".fq-foot").textContent()).toBe(tn("footageUi.looked", 2, { indexed: 2 }));
     // The model is there: nothing is offered.
-    expect(await drop.locator(".fq-offer").isVisible()).toBe(false);
+    expect(await drop.locator(".fq-offer:visible").count()).toBe(0);
     await shot(r, "search-hits");
 
     // The first hit is the one Enter takes.
@@ -781,9 +785,9 @@ describe("with the model", () => {
     const card = page.locator("dialog.settings .rfm-panel");
     const line = card.locator(".ftm-row");
     await line.waitFor();
-    // Under the auto reframe and face models, in the same card.
+    // Under the auto reframe and face models, in the same card (the meaning model's row follows).
     expect(await card.locator(".set-label").textContent()).toBe(t("reframe.localModels"));
-    expect(await card.locator(".set-row").count()).toBe(4);
+    expect(await card.locator(".set-row").count()).toBe(5);
     expect((await line.locator("span").first().textContent())?.trim()).toBe(t("footage.title"));
     const status = await call<FootageModelStatus>(r, "GET", "/api/settings/footage-model");
     expect(status.state).toBe("ready");
@@ -816,7 +820,7 @@ describe("with the model", () => {
 describe("without the model", () => {
   let r: Running;
   const model = () => call<FootageModelStatus>(r, "GET", "/api/settings/footage-model");
-  const offer = () => r.page.locator(".fq-drop .fq-offer");
+  const offer = () => r.page.locator('.fq-drop .fq-offer[data-offer="footage-offer"]');
   const size = () => `${Math.round(TOTAL / 1e6)} MB`;
 
   beforeAll(async () => {

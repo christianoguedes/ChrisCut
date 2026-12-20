@@ -18,14 +18,16 @@
  *    (media-window.ts);
  *  - one quiet line under the list says how much was looked at;
  *  - without the model, what is said is still found and a discreet row offers
- *    the download (once dismissed, it stays in Settings only).
+ *    the download (once dismissed, it stays in Settings only); the same for the
+ *    model that finds what is said by its meaning (one offer row at a time, the
+ *    pictures' first), shown only when a file in scope has a transcript.
  *
  * The scope is the timeline (what the clips play) unless the small toggle
  * says the whole project; remembered in this browser.
  */
 import "../styles/footage.css";
-import type { FootageFileStatus, FootageModelStatus, FootageSearchHit, FootageSearchResponse, ServerEvent } from "../../../src/server/types.js";
-import { t, tn } from "../../../src/i18n/index.js";
+import type { FootageFileStatus, FootageSearchHit, FootageSearchResponse, ModelDownloadStatus, ServerEvent } from "../../../src/server/types.js";
+import { t, tn, type MessageKey } from "../../../src/i18n/index.js";
 import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { h } from "./dom.js";
@@ -42,7 +44,6 @@ export interface FootageSearchEnv {
 }
 
 const SCOPE_KEY = "chrisCut.footageScope";
-const OFFER_KEY = "chrisCut.footageOfferDismissed";
 const DEBOUNCE_MS = 250;
 const HOW = { visual: ["image", "footageUi.byVisual"], speech: ["ask", "footageUi.bySpeech"], log: ["eye", "footageUi.byLog"] } as const;
 
@@ -55,12 +56,13 @@ export function clock(s: number): string {
 }
 
 /** The small icon that says how a hit was found (its tooltip also says when the hit is weak). */
-export function howIcon(hit: Pick<FootageSearchHit, "source" | "weak">): HTMLElement {
+export function howIcon(hit: Pick<FootageSearchHit, "source" | "weak" | "match">): HTMLElement {
   const [ico, key] = HOW[hit.source];
-  const tip = hit.weak ? `${t(key)}\n${t("footageUi.weak")}` : t(key);
+  const by = hit.match === "meaning" ? t("meaning.byMeaning") : t(key);
+  const tip = hit.weak ? `${by}\n${t("footageUi.weak")}` : by;
   const el = inlineIcon(ico, 14, tip);
   el.classList.add("fq-how");
-  el.dataset.how = hit.source;
+  el.dataset.how = hit.match ?? hit.source;
   el.setAttribute("aria-label", tip);
   return el;
 }
@@ -84,8 +86,11 @@ export function lookedLine(res: FootageSearchResponse): HTMLElement | null {
   if (!l.files) return null;
   if (res.model !== "ready" && !l.indexed) return h("div", { class: "fq-foot", "data-looked": "text" }, t("footageUi.lookedText"));
   const pct = l.total > 0 ? Math.min(100, Math.round((l.seconds / l.total) * 100)) : l.indexed >= l.files ? 100 : 0;
-  const tip = t("footageUi.lookedTip", { pct });
-  return h("div", { class: "fq-foot", "data-looked": `${l.indexed}/${l.files}`, ...(l.indexed < l.files || pct < 100 ? { "data-tip": tip, "aria-label": tip } : {}) }, tn("footageUi.looked", l.files, { indexed: l.indexed }));
+  const m = res.meaning;
+  // What is said is still being read for the search by meaning: a second line of the tooltip.
+  const reading = m && m.model === "ready" && m.indexed < m.files ? tn("meaning.lookedTip", m.files - m.indexed) : "";
+  const tip = [l.indexed < l.files || pct < 100 ? t("footageUi.lookedTip", { pct }) : "", reading].filter(Boolean).join("\n");
+  return h("div", { class: "fq-foot", "data-looked": `${l.indexed}/${l.files}`, ...(tip ? { "data-tip": tip, "aria-label": tip } : {}) }, tn("footageUi.looked", l.files, { indexed: l.indexed }));
 }
 
 /**
@@ -111,39 +116,89 @@ export function indexProgress(files: Record<string, FootageFileStatus>, nameOf: 
 // ---------------------------------------------------------------------------
 // The model's offer
 
+/** Which model an offer row is for: its API, texts and names. */
+export interface OfferKind {
+  icon: string;
+  tip: MessageKey;
+  /** `localStorage` key of "dismissed". */
+  dismissKey: string;
+  /** `data-act` prefix of its buttons. */
+  act: string;
+  status(): Promise<ModelDownloadStatus>;
+  download(): Promise<ModelDownloadStatus>;
+  cancel(): Promise<ModelDownloadStatus>;
+  text: { offer: MessageKey; progress: MessageKey; paused: MessageKey };
+}
+
+/** The footage search model (pictures). */
+export const FOOTAGE_OFFER: OfferKind = {
+  icon: "image",
+  tip: "footageUi.offerTip",
+  dismissKey: "chrisCut.footageOfferDismissed",
+  act: "footage-offer",
+  status: () => api.footageModel(),
+  download: () => api.footageModelDownload(),
+  cancel: () => api.footageModelCancel(),
+  text: { offer: "footageUi.offer", progress: "footageUi.offerProgress", paused: "footageUi.offerPaused" },
+};
+
+/** The model that finds what is said by its meaning. */
+export const MEANING_OFFER: OfferKind = {
+  icon: "ask",
+  tip: "meaning.onboardingTip",
+  dismissKey: "chrisCut.meaningOfferDismissed",
+  act: "meaning-offer",
+  status: () => api.meaningModel(),
+  download: () => api.meaningModelDownload(),
+  cancel: () => api.meaningModelCancel(),
+  text: { offer: "meaning.offer", progress: "meaning.offerProgress", paused: "meaning.offerPaused" },
+};
+
 /**
- * The discreet row that offers the search model where the person reaches for
+ * The discreet row that offers a search model where the person reaches for
  * it: download (with the size), then the progress with a pause, resumable. It
  * shows nothing once the model is there, or after the person dismissed it.
  */
 export class ModelOffer {
   readonly el = h("div", { class: "fq-offer", hidden: true });
-  private st: FootageModelStatus | null = null;
+  private st: ModelDownloadStatus | null = null;
   private timer = 0;
   private shown = false;
   private readonly text = h("span", { class: "fq-offer-text" });
   private readonly bar = h("div", { class: "rm-bar fq-offer-bar", hidden: true }, h("i", {}));
-  private readonly download = iconButton("download", "", () => void this.act(() => api.footageModelDownload()), { cls: "sm flat", data: { act: "footage-offer-download" } });
-  private readonly pause = iconButton("pause", t("reframe.modelPause"), () => void this.act(() => api.footageModelCancel()), { cls: "sm flat", data: { act: "footage-offer-pause" } });
-  private readonly dismiss = iconButton("close", t("footageUi.offerDismiss"), () => this.dismissed(), { cls: "sm flat", data: { act: "footage-offer-dismiss" } });
+  private readonly download: HTMLButtonElement;
+  private readonly pause: HTMLButtonElement;
+  private readonly dismiss: HTMLButtonElement;
   private readonly warn = inlineIcon("warning", 13);
 
-  /** `ready`: the model has just become usable (the search can look at the pictures now). */
-  constructor(private readonly o: { ready(): void; message(text: string, kind?: "error" | "warn" | "info"): void }) {
+  /** `ready`: the model has just become usable (the search can use it now). */
+  constructor(
+    private readonly kind: OfferKind,
+    private readonly o: { ready(): void; message(text: string, kind?: "error" | "warn" | "info"): void },
+  ) {
+    this.download = iconButton("download", "", () => void this.act(() => kind.download()), { cls: "sm flat", data: { act: `${kind.act}-download` } });
+    this.pause = iconButton("pause", t("reframe.modelPause"), () => void this.act(() => kind.cancel()), { cls: "sm flat", data: { act: `${kind.act}-pause` } });
+    this.dismiss = iconButton("close", t("footageUi.offerDismiss"), () => this.dismissed(), { cls: "sm flat", data: { act: `${kind.act}-dismiss` } });
+    this.el.dataset.offer = kind.act;
     this.warn.classList.add("fq-offer-warn");
     this.warn.hidden = true;
-    const ico = inlineIcon("image", 14, t("footageUi.offerTip"));
+    const ico = inlineIcon(kind.icon, 14, t(kind.tip));
     ico.classList.add("fq-offer-ico");
     this.el.append(ico, h("div", { class: "fq-offer-main" }, this.text, this.bar), this.warn, this.download, this.pause, this.dismiss);
   }
 
-  static get wasDismissed(): boolean {
-    return localStorage.getItem(OFFER_KEY) === "1";
+  get wasDismissed(): boolean {
+    return localStorage.getItem(this.kind.dismissKey) === "1";
+  }
+
+  /** The row is on screen (or about to be: its state is being asked). */
+  get visible(): boolean {
+    return this.shown;
   }
 
   /** Called with every answer of the search: the model's state as the server sees it. */
-  show(model: FootageModelStatus["state"]): void {
-    this.shown = model !== "ready" && !ModelOffer.wasDismissed;
+  show(model: string): void {
+    this.shown = model !== "ready" && !this.wasDismissed;
     if (!this.shown) return this.hide();
     void this.refresh();
   }
@@ -155,11 +210,11 @@ export class ModelOffer {
   }
 
   private dismissed(): void {
-    localStorage.setItem(OFFER_KEY, "1");
+    localStorage.setItem(this.kind.dismissKey, "1");
     this.hide();
   }
 
-  private async act(fn: () => Promise<FootageModelStatus>): Promise<void> {
+  private async act(fn: () => Promise<ModelDownloadStatus>): Promise<void> {
     try {
       this.st = await fn();
     } catch (e) {
@@ -170,7 +225,7 @@ export class ModelOffer {
 
   private async refresh(): Promise<void> {
     try {
-      this.st = await api.footageModel();
+      this.st = await this.kind.status();
     } catch {
       return; // the next search asks again
     }
@@ -181,7 +236,7 @@ export class ModelOffer {
     clearTimeout(this.timer);
     const st = this.st;
     if (!st || !this.shown) return;
-    if (st.state === "ready") {
+    if (st.installed) {
       this.hide();
       this.o.ready();
       return;
@@ -189,8 +244,9 @@ export class ModelOffer {
     const size = fmtMB(st.size);
     const dl = st.downloading;
     const pct = Math.floor(((dl?.received ?? st.partial ?? 0) / Math.max(1, st.size)) * 100);
-    this.text.textContent = dl ? t("footageUi.offerProgress", { pct }) : st.partial ? t("footageUi.offerPaused", { pct }) : t("footageUi.offer", { size });
-    this.el.dataset.state = st.state;
+    const k = this.kind.text;
+    this.text.textContent = dl ? t(k.progress, { pct }) : st.partial ? t(k.paused, { pct }) : t(k.offer, { size });
+    this.el.dataset.state = (st as ModelDownloadStatus & { state?: string }).state ?? "";
     this.bar.hidden = !dl && !st.partial;
     (this.bar.firstChild as HTMLElement).style.width = `${pct}%`;
     // The buttons stay (shown, hidden, retitled): made again they would move under the mouse.
@@ -237,6 +293,7 @@ export class FootageSearch {
   private indexFiles: Record<string, FootageFileStatus> = {};
   private indexLoaded = false;
   private readonly offer: ModelOffer;
+  private readonly meaningOffer: ModelOffer;
   private scope: "timeline" | "library" = localStorage.getItem(SCOPE_KEY) === "library" ? "library" : "timeline";
   private rows: Row[] = [];
   private active = -1;
@@ -258,8 +315,9 @@ export class FootageSearch {
     this.lens.dataset.key = "Ctrl+F";
     this.box = h("div", { class: "fq-box", role: "search" }, this.lens, this.input, this.clearBtn, this.scopeBtn);
     this.el = h("div", { class: "fq" }, this.box);
-    this.offer = new ModelOffer({ ready: () => this.run(true), message: env.message });
-    this.drop.append(this.list, this.progress, this.offer.el, this.foot);
+    this.offer = new ModelOffer(FOOTAGE_OFFER, { ready: () => this.run(true), message: env.message });
+    this.meaningOffer = new ModelOffer(MEANING_OFFER, { ready: () => this.run(true), message: env.message });
+    this.drop.append(this.list, this.progress, this.offer.el, this.meaningOffer.el, this.foot);
     this.showScope();
 
     this.input.addEventListener("input", () => ((this.clearBtn.hidden = !this.input.value), this.changed()));
@@ -317,6 +375,7 @@ export class FootageSearch {
     this.goWhenReady = false;
     this.drop.hidden = true;
     this.offer.hide();
+    this.meaningOffer.hide();
     this.drop.remove();
     if (document.activeElement === this.input) this.input.blur();
   }
@@ -467,6 +526,9 @@ export class FootageSearch {
     );
     this.foot.replaceChildren(...[lookedLine(res)].filter((x): x is HTMLElement => !!x));
     this.offer.show(res.model);
+    // One offer row at a time, the pictures' first; the meaning model's only where there is something said.
+    const meaningWanted = !!res.meaning && res.meaning.model !== "ready" && res.meaning.files > 0;
+    this.meaningOffer.show(meaningWanted && !this.offer.visible ? res.meaning!.model : "ready");
     const same = was ? this.rows.findIndex((r) => r.hit.asset === was.asset && r.hit.peak === was.peak && r.hit.source === was.source) : -1;
     this.active = -1;
     this.setActive(same >= 0 ? same : this.rows.length ? 0 : -1, !quiet);

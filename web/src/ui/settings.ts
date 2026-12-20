@@ -26,6 +26,7 @@ import { remotionPanel } from "./remotion-panel.js";
 import { whisperPanel } from "./whisper-panel.js";
 import { reframeModelPanel } from "./reframe-model-panel.js";
 import { footageModelPanel } from "./footage-model-panel.js";
+import { meaningModelPanel } from "./meaning-model-panel.js";
 import { cachePanel } from "./cache-panel.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
 import { secretField } from "./secret-field.js";
@@ -299,7 +300,9 @@ export async function openSettings(
   const reframeModel = reframeModelPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
   // The footage search model and its automatic index, in the same card.
   const footageModel = footageModelPanel({ settings: () => s, save: savePref, message: (text, kind) => showStatus(text, kind ?? "") });
-  reframeModel.el.append(...footageModel.rows);
+  // The model that finds what is said by its meaning, right after.
+  const meaningModel = meaningModelPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
+  reframeModel.el.append(...footageModel.rows, ...meaningModel.rows);
   // ---- Performance › Project cache: its size by kind, and cleaning.
   const cache = cachePanel({ message: (text, kind) => showStatus(text, kind ?? "") });
 
@@ -509,6 +512,7 @@ export async function openSettings(
     whisper.dispose();
     reframeModel.dispose();
     footageModel.dispose();
+    meaningModel.dispose();
     cache.dispose();
     memoryListener = null;
     dlg.remove();

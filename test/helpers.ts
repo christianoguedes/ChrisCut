@@ -135,6 +135,8 @@ export interface MeaningEmbedderLog {
   fail?: boolean;
   /** Wait this long on every call. */
   slowMs?: number;
+  /** Every call waits for this first (a test lets it go). */
+  hold?: Promise<void>;
 }
 
 /**
@@ -150,6 +152,7 @@ export function fakeMeaningEmbedder(log: MeaningEmbedderLog): () => { dim: numbe
       dim: 8,
       async embed(text: string) {
         log.texts.push(text);
+        if (log.hold) await log.hold;
         if (log.slowMs) await new Promise((r) => setTimeout(r, log.slowMs));
         if (log.fail) throw new Error("the fake meaning embedder broke");
         const v = new Float32Array(8);

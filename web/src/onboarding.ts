@@ -102,8 +102,10 @@ const feature = (ico: string, title: string, text: string) => h("li", {}, h("spa
 
 /**
  * Step 3's "Local models": the auto reframe detector, checked by default, and
- * the footage search model, offered unchecked (about 750 MB). A choice is
- * saved at once (`downloadReframeModel`, `downloadFootageModel`); finishing
+ * the footage search model, offered unchecked (about 750 MB), and the model
+ * that finds what is said by its meaning, unchecked too (about 345 MB). A choice
+ * is saved at once (`downloadReframeModel`, `downloadFootageModel`,
+ * `downloadMeaningModel`); finishing
  * the setup with it on starts the download (the server does it on
  * `onboarded: true`).
  */
@@ -146,6 +148,14 @@ function localModels(): HTMLElement {
       status: api.footageModel,
       name: t("footage.title"),
       tip: t("footage.onboardingTip"),
+    }),
+    row({
+      act: "ob-meaning-model",
+      checked: settings.downloadMeaningModel === true,
+      save: (on) => void save({ downloadMeaningModel: on }),
+      status: api.meaningModel,
+      name: t("meaning.title"),
+      tip: t("meaning.onboardingTip"),
     }),
   );
 }

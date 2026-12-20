@@ -34,6 +34,9 @@ export default {
   },
   "meaning.modelMissing": { en: "The meaning model is not downloaded: download it in Settings.", pt: "O modelo de sentido não foi baixado: baixe em Configurações.", es: "El modelo de sentido no está descargado: descárgalo en Configuración.", zh: "尚未下载语义模型：请在设置中下载。" },
   "meaning.noRuntime": { en: "Could not start the meaning model: {message}", pt: "Não deu para iniciar o modelo de sentido: {message}", es: "No se pudo iniciar el modelo de sentido: {message}", zh: "无法启动语义模型：{message}" },
+  "meaning.modelRemoveConfirm": { en: "Remove the meaning model? The indexes already made are kept, and you can download it again at any time.", pt: "Remover o modelo de sentido? Os índices já feitos ficam, e você pode baixar de novo quando quiser.", es: "¿Quitar el modelo de sentido? Los índices ya hechos se conservan y puedes descargarlo de nuevo cuando quieras.", zh: "要移除语义模型吗？已建好的索引会保留，之后可以随时重新下载。" },
+  "meaning.modelRemoved": { en: "Meaning model removed.", pt: "Modelo de sentido removido.", es: "Modelo de sentido quitado.", zh: "已移除语义模型。" },
+  "meaning.modelDownloaded": { en: "Meaning model downloaded.", pt: "Modelo de sentido baixado.", es: "Modelo de sentido descargado.", zh: "语义模型已下载。" },
   "meaning.badChecksum": {
     en: "the downloaded meaning model is damaged (checksum does not match): download it again",
     pt: "o modelo de sentido baixado está corrompido (checksum não confere): baixe de novo",

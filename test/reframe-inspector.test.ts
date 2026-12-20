@@ -394,6 +394,16 @@ describe("first-run setup, step 3", () => {
       await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadFootageModel).toBe(true);
       await footage.uncheck();
       await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadFootageModel).toBe(false);
+      // The model that finds what is said by its meaning, under it: offered, not pre-ticked (about 345 MB).
+      const meaning = p.locator('[data-act="ob-meaning-model"]');
+      expect(await meaning.isChecked()).toBe(false);
+      expect(await p.locator(".ob-model-name").nth(2).textContent()).toBe(t("meaning.title"));
+      expect(await p.locator(".ob-models .ii.info").nth(2).getAttribute("data-tip")).toBe(t("meaning.onboardingTip"));
+      await expect.poll(() => p.locator(".ob-model-size").nth(2).textContent()).toBe("345 MB");
+      await meaning.check();
+      await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadMeaningModel).toBe(true);
+      await meaning.uncheck();
+      await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadMeaningModel).toBe(false);
       // Unchecked: saved at once.
       await box.uncheck();
       await expect.poll(async () => (await new UserSettings(settings.file).load()).value.downloadReframeModel).toBe(false);
