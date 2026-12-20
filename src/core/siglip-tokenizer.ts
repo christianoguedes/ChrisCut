@@ -52,7 +52,16 @@ export interface SentencePieceModel {
   byteFallback: boolean;
   treatWhitespaceAsSuffix: boolean;
   /** Normaliser: its name, the size of its character map (0: identity), and its flags. */
-  normalizer: { name: string; charsmap: number; addDummyPrefix: boolean; removeExtraWhitespaces: boolean; escapeWhitespaces: boolean };
+  normalizer: {
+    name: string;
+    /** Size of the precompiled character map (0: identity). */
+    charsmap: number;
+    /** The precompiled character map's bytes (a view into the model's bytes); absent when there is none. */
+    precompiled?: Uint8Array;
+    addDummyPrefix: boolean;
+    removeExtraWhitespaces: boolean;
+    escapeWhitespaces: boolean;
+  };
 }
 
 const SPACE = "\u2581";
@@ -150,7 +159,10 @@ export function parseSentencePieceModel(bytes: Uint8Array): SentencePieceModel {
       while (r.more) {
         const g = r.field();
         if (g.no === 1 && g.wire === 2) m.normalizer.name = text(g.from, g.to);
-        else if (g.no === 2 && g.wire === 2) m.normalizer.charsmap = g.value;
+        else if (g.no === 2 && g.wire === 2) {
+          m.normalizer.charsmap = g.value;
+          if (g.value) m.normalizer.precompiled = bytes.subarray(g.from, g.to);
+        }
         else if (g.no === 3 && g.wire === 0) m.normalizer.addDummyPrefix = g.value !== 0;
         else if (g.no === 4 && g.wire === 0) m.normalizer.removeExtraWhitespaces = g.value !== 0;
         else if (g.no === 5 && g.wire === 0) m.normalizer.escapeWhitespaces = g.value !== 0;

@@ -36,6 +36,11 @@ if (process.env.CHRIS_SIGLIP) {
   process.env.CHRIS_SIGLIP_REAL = process.env.CHRIS_SIGLIP;
   delete process.env.CHRIS_SIGLIP;
 }
+// The same for the speech meaning model (CHRIS_MEANING): the real-model blocks read CHRIS_MEANING_REAL.
+if (process.env.CHRIS_MEANING) {
+  process.env.CHRIS_MEANING_REAL = process.env.CHRIS_MEANING;
+  delete process.env.CHRIS_MEANING;
+}
 // The interface (server, editor and app) in American English: tests compare
 // texts through the same messages (t()) the app shows.
 process.env.CHRISCUT_LOCALE = "en-US";
