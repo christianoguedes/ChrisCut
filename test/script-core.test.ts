@@ -3,7 +3,7 @@
  * from the project and the transcripts, and text edits turned into clip edits.
  */
 import { describe, expect, it } from "vitest";
-import { lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
+import { FREEZE_SECONDS, freezeFrame, lengthOf, splitClip, trimEnd } from "../src/core/edit.js";
 import { syncLinked } from "../src/core/edit.js";
 import {
   buildScript, captionsFromScript, copyTokens, correctCaptions, correctWords, cutReport, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, reflowCaptions, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
@@ -992,5 +992,26 @@ describe("cuts placed by the sound (the file's envelope)", () => {
       expect(b!.in).toBeCloseTo(r.to, 6);
       expect(b!.start * fps).toBeCloseTo(Math.round(b!.start * fps), 6);
     }
+  });
+});
+
+describe("the script after a freeze frame", () => {
+  const withStill = (): Project => ({ ...base(), assets: [...base().assets, { id: "still", type: "image", path: "stills/fala-00-00-02-00.png" }] });
+  const srcs = new Map<string, SourceInfo>([...sources, ["still", { kind: "image", duration: 0, width: 1080, height: 1920, hasAudio: false }]]);
+
+  it("the text is the same before and after; the still has no words; a cut by text after it still lands", () => {
+    const before = buildScript(withStill(), srcs, scripts);
+    const r = freezeFrame(withStill(), srcs, "c1", 2, "still")!;
+    const after = buildScript(r.project, srcs, scripts);
+    expect(words(after)).toEqual(words(before));
+    // Both pieces keep the transcript id; the still has none.
+    expect(r.project.clips.filter((c) => c.asset === "fala").map((c) => c.transcript)).toEqual(["t1", "t1"]);
+    expect(r.project.clips.find((c) => c.id === r.stillId)!.transcript).toBeUndefined();
+    // The words after the cut play 3 s later.
+    expect(after.tokens.find((k) => k.text === "falar")!.start).toBeCloseTo(before.tokens.find((k) => k.text === "falar")!.start + FREEZE_SECONDS, 3);
+    const cutDone = deleteTokens(r.project, srcs, after, keysOf(after, "edição"), scripts);
+    const doc = buildScript(cutDone, srcs, scripts);
+    expect(words(doc)).toEqual(TEXTS.filter((w) => w !== "edição"));
+    expect(cutDone.clips.find((c) => c.id === r.stillId)).toMatchObject({ start: 2, duration: FREEZE_SECONDS });
   });
 });

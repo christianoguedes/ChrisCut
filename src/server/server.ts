@@ -21,6 +21,7 @@
  *                                         replace= an attachment's path: write over it (a picture edited again before sending)
  *   GET  /api/chat/file?path=             a picture of the attachments folder (thumbnails of the chat; nothing outside that folder)
  *   GET  /api/frame?t=                    PNG of the edit at t (draft still; frame markup)
+ *   POST /api/freeze         {clipId, t}  freeze frame: a still of the video's frame at t put at a cut → {assetId, clipId} (freeze-frame.ts)
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
  *   GET  /media/:assetId?variant=proxy|original
  *   GET  /media/:assetId/sound/:index        a sound inside a HyperFrames animation
@@ -92,7 +93,7 @@ import { APP_RELEASES_URL, isDocVersionError } from "../schema/doc-version.js";
 import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
-import { addClip, addTrack } from "../core/edit.js";
+import { addClip, addTrack, type Sources } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
 import { CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
 import type { ScriptSources } from "../core/script.js";
@@ -128,6 +129,7 @@ import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, WhisperModel, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
 import { Cutouts, registerCutoutRoutes } from "./cutout.js";
+import { Reversals, registerReversedRoutes } from "./reversed.js";
 import { Reframes, registerReframeRoutes } from "./reframe.js";
 import { reframeChatExtension, speakerCheckFor } from "./reframe-chat.js";
 import type { ReframeDetector } from "../core/reframe-analyze.js";
@@ -142,6 +144,7 @@ import { AnimationVersions, registerAnimationVersionRoutes } from "./animation-v
 import { beatsExtension } from "./beats.js";
 import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
+import { FreezeError, FreezeFrames } from "./freeze-frame.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerExportRoutes } from "./export-project.js";
 import { AnimationImportError, checkAnimationFolder, importAnimationFile, importAnimationFolder, importAnimationScript, isAnimationScript, MAX_SCRIPT_BYTES } from "./animation-import.js";
@@ -431,6 +434,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "cutout", snapshot: snapshot() }),
   });
   registerCutoutRoutes(app, cutouts, () => lp.dir);
+  // Clips played in reverse: the reversed preview copy of each video they use (reversed.ts).
+  const reversals = new Reversals({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    changed: () => broadcast({ type: "project", reason: "reversed", snapshot: snapshot() }),
+  });
+  registerReversedRoutes(app, () => lp.dir);
   // Auto reframe: the analysis of a clip, then its keyframes (reframe.ts). The model is created with the settings below.
   const reframes = new Reframes({
     dir: () => lp.dir,
@@ -517,6 +529,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     queueProxies();
     await voices.sync().catch(() => {});
     await cutouts.sync().catch(() => {});
+    await reversals.sync().catch(() => {});
     await reframes.sync().catch(() => {});
     await speechIndex.sync().catch(() => {});
     // Not awaited: it reads the files (fingerprints) and says when a state changes.
@@ -761,6 +774,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const errs = Object.fromEntries([...mediaErrors].filter(([id]) => missing.includes(id)));
     const voice = voices.snapshot();
     const cutout = cutouts.snapshot();
+    const reversed = reversals.snapshot();
     const reframe = reframes.snapshot();
     const visualLog = visualLogs.snapshot();
     const footageFiles = footage?.snapshot() ?? {};
@@ -775,6 +789,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       error,
       ...(Object.keys(voice).length ? { voice } : {}),
       ...(Object.keys(cutout).length ? { cutout } : {}),
+      ...(Object.keys(reversed).length ? { reversed } : {}),
       ...(Object.keys(reframe).length ? { reframe } : {}),
       ...(Object.keys(visualLog).length ? { visualLog } : {}),
       ...(Object.keys(footageFiles).length ? { footage: footageFiles } : {}),
@@ -1423,6 +1438,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (kinds.includes("autoEdit")) await autoEdit.reload();
       if (kinds.includes("animationVersions")) animVersions.forget();
       if (kinds.includes("envelope")) envelopes.forget();
+      if (kinds.includes("reversed")) reversals.forget();
     },
   });
   app.get("/api/jobs/:id", (req, res) => {
@@ -1777,6 +1793,40 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   registerMemoryItemRoutes(app, memories);
   registerAutoEditRoutes(app, autoEdit);
 
+  /**
+   * Registers a file as an asset and lets `edit` change the project with it, in ONE project change
+   * through the same path as PUT /api/project (one Ctrl+Z); `sources` already knows the new file.
+   * Narration and freeze frame use it. Returns the asset's id.
+   */
+  async function addAssetWith(file: string, edit: (project: Project, assetId: string, sources: Sources) => Project, reason: string): Promise<string> {
+    const info = await probes.get(file);
+    let id = "";
+    await updateProject((project) => {
+      [id] = addAssets(project, [file], [info]);
+      return edit(project, id, new Map(media).set(id, info));
+    }, reason);
+    return id;
+  }
+
+  // Freeze frame: a still of the frame under the playhead put at a cut (freeze-frame.ts).
+  const freezes = new FreezeFrames({ loaded: () => lp, probes, media: () => media, addAsset: addAssetWith });
+  chatExtensions.push(freezes.extension());
+  app.post(
+    "/api/freeze",
+    wrap(async (req, res) => {
+      const clipId = String(req.body?.clipId ?? "");
+      const at = Number(req.body?.t);
+      if (!clipId) throw new HttpError(400, "missing `clipId`");
+      if (!Number.isFinite(at) || at < 0) throw new HttpError(400, t("server.badTime"));
+      try {
+        res.json(await freezes.freeze(clipId, at));
+      } catch (e) {
+        if (e instanceof FreezeError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    }),
+  );
+
   // ---------- chat with Claude ----------
 
   // Narration and beats for the assistant (narration.ts, beats.ts).
@@ -1787,15 +1837,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       playhead: () => lp.project.editor?.playhead ?? 0,
       tts,
       hasKey: () => settings.elevenLabsKeys.length > 0,
-      addAsset: async (file, edit) => {
-        const info = await probes.get(file);
-        let id = "";
-        await updateProject((project) => {
-          [id] = addAssets(project, [file], [info]);
-          return edit(project, id, new Map(media).set(id, info));
-        }, "chat");
-        return id;
-      },
+      addAsset: (file, edit) => addAssetWith(file, edit, "chat"),
       storeTranscript: (transcript) => transcripts.store(transcript),
     }),
     beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),

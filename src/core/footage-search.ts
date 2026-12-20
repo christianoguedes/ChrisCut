@@ -41,7 +41,7 @@
  * and scenes that match the words equally are ordered by that picture, not by
  * their place in the file.
  */
-import { clipSpeed, speedApplies, type Project } from "../schema/project.js";
+import { clipReversed, clipSpeed, speedApplies, type Project } from "../schema/project.js";
 import { lengthOf, type Sources } from "./edit.js";
 
 export const FOOTAGE_INDEX_VERSION = 1;
@@ -451,7 +451,7 @@ export interface TimelinePlace {
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
 
 /** Source seconds a clip plays, `[from, to)`, its speed and its timeline length (null when its length cannot be known). */
-function clipSource(project: Project, clipId: string, sources: Sources): { from: number; to: number; speed: number; length: number } | null {
+function clipSource(project: Project, clipId: string, sources: Sources): { from: number; to: number; speed: number; length: number; reverse: boolean; start: number } | null {
   const c = project.clips.find((x) => x.id === clipId)!;
   const asset = project.assets.find((a) => a.id === c.asset);
   const speed = speedApplies(asset?.type) ? clipSpeed(c) : 1;
@@ -461,8 +461,11 @@ function clipSource(project: Project, clipId: string, sources: Sources): { from:
   } catch {
     return null;
   }
-  return { from: c.in, to: c.in + length * speed, speed, length };
+  return { from: c.in, to: c.in + length * speed, speed, length, reverse: clipReversed(c, asset?.type), start: c.start };
 }
+
+/** Timeline time at which a clip shows file time `t` (a reversed clip plays from `to` down to `from`). */
+const placeOf = (s: NonNullable<ReturnType<typeof clipSource>>, t: number) => (s.reverse ? s.start + (s.to - t) / s.speed : s.start + (t - s.from) / s.speed);
 
 /**
  * Where a moment of a file shows on the timeline: one place per clip that
@@ -483,7 +486,7 @@ export function fileTimeToTimeline(project: Project, assetId: string, t: number,
     const s = clipSource(project, c.id, sources);
     // The last instant belongs to the clip that follows (a cut at `to`).
     if (!s || t < s.from - 1e-6 || t >= s.to - 1e-6) continue;
-    out.push({ clip: c.id, time: r6(c.start + (Math.max(t, s.from) - s.from) / s.speed) });
+    out.push({ clip: c.id, time: r6(Math.min(c.start + s.length, placeOf(s, Math.max(t, s.from)))) });
   }
   return out.sort((a, b) => a.time - b.time);
 }
@@ -495,7 +498,8 @@ export function timelineToFileTime(project: Project, time: number, sources: Sour
     const asset = project.assets.find((a) => a.id === c.asset);
     const s = asset ? clipSource(project, c.id, sources) : null;
     if (!asset || !s || time < c.start - 1e-6 || time >= c.start + s.length - 1e-6) continue;
-    out.push({ clip: c.id, asset: c.asset, time: asset.type === "image" ? 0 : r6(s.from + (Math.max(time, c.start) - c.start) * s.speed) });
+    const dt = Math.max(time, c.start) - c.start;
+    out.push({ clip: c.id, asset: c.asset, time: asset.type === "image" ? 0 : r6(s.reverse ? s.to - dt * s.speed : s.from + dt * s.speed) });
   }
   return out;
 }
@@ -547,7 +551,7 @@ export function hitPlaces(project: Project, assetId: string, hit: { start: numbe
     const best = near.length ? Math.abs(near[0].t - hit.peak) : Infinity;
     if (d > best + 1e-3) continue;
     if (d < best - 1e-3) near = [];
-    near.push({ t, clip: c.id, time: r6(c.start + (t - s.from) / s.speed) });
+    near.push({ t, clip: c.id, time: r6(placeOf(s, t)) });
   }
   if (!near.length) return { peak: hit.peak, places: [] };
   return { peak: r3(near[0].t), places: near.map((n) => ({ clip: n.clip, time: n.time })).sort((a, b) => a.time - b.time) };

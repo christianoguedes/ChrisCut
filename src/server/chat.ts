@@ -55,7 +55,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { AudioEnvelope } from "../core/audio-envelope.js";
 import { auditSeams, CLEAR_PAUSE, GOOD_PAUSE, joinPauses, joinQualities, placeEdge, clipGrid, SHORT_PAUSE, wordsAround, widenToClean, type SeamQuality } from "../core/cut-refine.js";
 import { buildScript, captionOf, correctCaptions, deleteTokens, noteWordTexts, restoreTokens, cutReport, cutSource, type CutReport, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
-import { lengthOf, syncLinked, type Sources } from "../core/edit.js";
+import { lengthOf, reversedOf, syncLinked, type Sources } from "../core/edit.js";
 import { LEVEL_KINDS, PAUSE_CUT_DEFAULT, type TextScreenId } from "../core/text-journey.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { animationLibs, installAnimationLibs } from "./animation-libs.js";
@@ -980,6 +980,7 @@ async function cutTimeRanges(h: ChatHost, i: Record<string, unknown>): Promise<T
   const p = h.project();
   const c = p.clips.find((x) => x.id === i.clip);
   if (!c) return fail(`No clip "${String(i.clip)}". Nothing was changed.`);
+  if (reversedOf(c, p.assets)) return fail(`The clip "${c.id}" plays in reverse: its sound is not speech to cut by pauses. Change its in/out (or split it) with patch_project instead. Nothing was changed.`);
   const got = h.script ? await h.script().catch(() => null) : null;
   const sources: Sources = got?.sources ?? new Map();
   const len = lengthOf(c, sources, p.assets);
@@ -1278,7 +1279,7 @@ export function selectionLines(p: Project, c: ChatContext | undefined): string[]
     if (!cl) return `clip "${id}"`;
     const asset = p.assets.find((a) => a.id === cl.asset);
     const end = cl.duration !== undefined ? cl.start + cl.duration : cl.out !== undefined ? cl.start + (cl.out - cl.in) / (cl.speed ?? 1) : undefined;
-    return `clip "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "video", image: "image", audio: "audio", hyperframes: "HyperFrames animation", remotion: "Remotion animation" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", track ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s${cl.speed && cl.speed !== 1 ? `, speed ${cl.speed}×` : ""})`;
+    return `clip "${cl.id}"${cl.name ? ` "${cl.name}"` : ""} (${({ video: "video", image: "image", audio: "audio", hyperframes: "HyperFrames animation", remotion: "Remotion animation" } as Record<string, string>)[asset?.type ?? ""] ?? "?"} "${asset?.name ?? asset?.path ?? cl.asset}", track ${trackName(cl.track)}, ${cl.start.toFixed(3)}${end !== undefined ? `–${end.toFixed(3)}` : ""} s${cl.speed && cl.speed !== 1 ? `, speed ${cl.speed}×` : ""}${cl.reverse && asset?.type === "video" ? ", reversed" : ""})`;
   };
   const s = c?.selection as { kind?: string; id?: string; index?: number; clipId?: string; side?: string } | null | undefined;
   if (s?.kind === "clip" && s.id) out.push(`selection: ${clipLine(s.id)}`);

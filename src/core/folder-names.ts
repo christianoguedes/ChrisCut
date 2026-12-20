@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "frameShot" | "frameShotMarked";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "frameShot" | "frameShotMarked" | "stills";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -34,6 +34,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   frameShot: { "en-US": ["frame"], "pt-BR": ["quadro"], es: ["fotograma"], "zh-CN": ["帧"] },
   /** Suffix of the same picture with the marks drawn on it. */
   frameShotMarked: { "en-US": ["marked"], "pt-BR": ["marcado"], es: ["marcado"], "zh-CN": ["标注"] },
+  /** In the project folder: the stills of "Freeze frame" (PNG of a video's frame at its full size; project content, not cache). */
+  stills: { "en-US": ["stills"], "pt-BR": ["quadros"], es: ["fotogramas"], "zh-CN": ["定格"] },
 };
 
 /** The name a new folder (or file) of this kind gets, in the app's language (or the one given). */

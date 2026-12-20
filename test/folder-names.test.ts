@@ -27,6 +27,7 @@ describe("folder names in the app's language", () => {
     expect(folderName("memory", "pt-BR")).toBe("memoria.md");
     expect(folderName("music", "pt-BR")).toBe("Músicas");
     expect(["en-US", "pt-BR", "es", "zh-CN"].map((l) => folderName("narration", l as never))).toEqual(["narration", "narracao", "narracion", "旁白"]);
+    expect(["en-US", "pt-BR", "es", "zh-CN"].map((l) => folderName("stills", l as never))).toEqual(["stills", "quadros", "fotogramas", "定格"]);
     setLocale("es");
     expect(folderNames("animations")[0]).toBe("animaciones");
     expect(folderNames("animations")).toEqual(expect.arrayContaining(["animations", "animacoes", "动画"]));

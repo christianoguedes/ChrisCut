@@ -360,6 +360,8 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .tl-resize:hover::after, body.tl-resizing .tl-resize::after { background: var(--accent); height: 2px; top: 2.5px; }
 body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-select: none; }
 .tl { display: flex; flex-direction: column; height: 100%; user-select: none; }
+/* A freeze frame is being made (the server renders the still). */
+.tl.freezing, .tl.freezing * { cursor: progress !important; }
 .tl-toolbar { display: flex; align-items: center; gap: 4px; padding: 5px 10px; border-bottom: 1px solid var(--line); }
 .tb { background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 3px 8px; cursor: pointer; font-size: 12px; color: var(--text); }
 .tb:hover:not(:disabled) { background: var(--panel-2); border-color: var(--line); }
@@ -1550,6 +1552,7 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 /* Speed badge on a clip (slow motion in blue, faster in amber). */
 .tl-speed { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 700; line-height: 14px; background: #f2c14e33; color: #f6d27a; vertical-align: 1px; }
 .tl-speed.slow { background: #5aa8ff33; color: #9ccaff; }
+.tl-reverse { margin-right: 4px; color: #f6d27a; vertical-align: -1px; }
 .tl-rf-who { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; vertical-align: 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
 .tl-rf-unsure { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-right: 5px; border-radius: 50%; background: #e0b060; color: #1b1b1b; font-size: 10px; font-weight: 800; line-height: 14px; vertical-align: -2px; cursor: pointer; pointer-events: auto; }
 .tl-rf-unsure.checking .ii { animation: spin 1s linear infinite; }

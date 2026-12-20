@@ -33,6 +33,8 @@ import { canHaveBackdrop } from "../../../src/core/layout.js";
 import { applyReframe, PERSON_COLOURS, reframeSettings, reframeWho, reviewTrack, type ReframeFraming, type ReframeSettings, type ReframeTarget, type ReframeTrack } from "../../../src/core/reframe.js";
 import { canReframeClip, openReframeDialog } from "./reframe-dialog.js";
 import { fetchReframeTrack, loadedTracks, loadReframeTrack } from "./reframe-tracks.js";
+import { flipped } from "./flip.js";
+import { canReverse, reversed } from "./reverse.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
@@ -526,6 +528,16 @@ export class Inspector {
       const more = iconButton(this.speedOpen ? "up" : "down", t("inspector.speedPresets"), () => ((this.speedOpen = !this.speedOpen), this.render(true)), { cls: "sm flat", data: { act: "speed-more" } });
       more.setAttribute("aria-expanded", String(this.speedOpen));
       const quiet = sp < 0.25 || sp > 4;
+      // Reverse (video files): a toggle beside the speed; the reversed preview copy's state as a small mark.
+      let reverseBtn: HTMLElement | null = null;
+      let reverseMark: HTMLElement | null = null;
+      if (canReverse(this.store, c.id)) {
+        reverseBtn = iconButton("reverse", t("inspector.reverse"), () => this.apply(reversed(this.store, c.id)), { cls: `sm${c.reverse ? " on" : ""}`, data: { act: "reverse" } });
+        reverseBtn.setAttribute("aria-pressed", String(!!c.reverse));
+        const rs = c.reverse ? this.store.snapshot.reversed?.[c.asset] : undefined;
+        if (rs?.state === "working") reverseMark = stateBadge("reverse-state", "working", t("inspector.reverseWorking", { pct: Math.round(rs.progress * 100) }), `${Math.round(rs.progress * 100)}%`);
+        else if (rs?.state === "error") reverseMark = stateBadge("reverse-state", "error", t("inspector.reverseFailed", { message: rs.error }));
+      }
       speedCell = h(
         "div",
         { class: "tcell speed-cell" },
@@ -535,6 +547,8 @@ export class Inspector {
           { class: "speed-val" },
           this.scrub(sp, (v) => setSp(Math.min(MAX_SPEED, Math.max(MIN_SPEED, v))), { step: 0.05, min: MIN_SPEED, max: MAX_SPEED, digits: 2, suffix: "×", tip: t("inspector.speedTip") }),
           quiet ? h("span", { class: "state-badge error", "data-speed-hint": "", "data-tip": t("inspector.speedQuiet"), "aria-label": t("inspector.speedQuiet") }, inlineIcon("mute", 13)) : null,
+          reverseBtn,
+          reverseMark,
           more,
         ),
       );
@@ -628,7 +642,20 @@ export class Inspector {
     const varsSec = isAnim ? this.variablesSection(c, media?.hyperframes?.variables ?? []) : null;
     const reframeSec = this.reframeSection(c);
 
-    const resetMotion = quick("refresh", t("inspector.reset"), { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1 }, true);
+    const resetMotion = quick("refresh", t("inspector.reset"), { fit: isImage ? "none" : "contain", scale: 1, x: undefined, y: undefined, rotation: 0, opacity: 1, flipH: undefined, flipV: undefined }, true);
+    // Flip: two toggles; the name and the shortcut are in their tooltips.
+    const flipBtn = (axis: "h" | "v") => {
+      const on = !!(axis === "h" ? tt.flipH : tt.flipV);
+      const b = iconButton(axis === "h" ? "flipH" : "flipV", axis === "h" ? t("inspector.flipH") : t("inspector.flipV"), () => this.apply(flipped(this.store, c.id, axis)), {
+        cls: `sm${on ? " on" : ""}`,
+        key: axis === "h" ? "Shift+H" : "Shift+V",
+        data: { act: axis === "h" ? "flip-h" : "flip-v" },
+      });
+      b.setAttribute("aria-pressed", String(on));
+      return b;
+    };
+    const flipRow = this.prow(t("inspector.flip"), flipBtn("h"), flipBtn("v"));
+    flipRow.classList.add("flip-row");
     const motionSec = isAudio
       ? null
       : this.fold(
@@ -640,6 +667,7 @@ export class Inspector {
           this.animated(c, "scale", local, this.prow(t("inspector.zoom"), this.scrub(val("scale"), (v) => setAt("scale")(v), { scale: 100, min: 1, max: 1000, suffix: "%" }))),
           this.animated(c, "rotation", local, this.prow(t("inspector.rotation"), this.scrub(val("rotation"), setAt("rotation"), { min: -3600, max: 3600, suffix: "°" }))),
           this.animated(c, "opacity", local, this.prow(t("inspector.opacity"), this.scrub(val("opacity"), setAt("opacity"), { scale: 100, min: 0, max: 100, suffix: "%" }))),
+          flipRow,
           this.easeRow(c, local),
           h("div", { class: "f prow" }, h("span", {}, t("inspector.fit")), h("div", { class: "vals" }, fitSel)),
         );

@@ -54,7 +54,7 @@ export function speakerCheckFor(reframes: Reframes, project: Project, clips: rea
     if (!c?.reframe) continue;
     let end = c.start;
     try {
-      end = toTimeline(c, reframes.source(id).range.end);
+      end = clipEnd(c, reframes.source(id).range);
     } catch {
       /* not a video any more: its start only */
     }
@@ -127,9 +127,10 @@ function outline(c: Canvas, x1: number, y1: number, x2: number, y2: number, rgb:
 
 const side = (cx: number) => (cx < 0.38 ? "left" : cx > 0.62 ? "right" : "centre");
 
-/** Timeline ↔ source seconds through a clip. */
-const toSource = (c: Clip, time: number) => c.in + (time - c.start) * clipSpeed(c);
-const toTimeline = (c: Clip, source: number) => c.start + (source - c.in) / clipSpeed(c);
+/** Timeline ↔ source seconds through a clip (a reframed clip is a video: `reverse` applies as it is). */
+const clipEnd = (c: Clip, range: ReframeRange) => c.start + (range.end - c.in) / clipSpeed(c);
+const toSource = (c: Clip, time: number, range: ReframeRange) => (c.reverse ? range.end - (time - c.start) * clipSpeed(c) : c.in + (time - c.start) * clipSpeed(c));
+const toTimeline = (c: Clip, source: number, range: ReframeRange) => (c.reverse ? c.start + (range.end - source) / clipSpeed(c) : c.start + (source - c.in) / clipSpeed(c));
 
 export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): ChatExtension {
   /** The analysis an auto_reframe call is waiting for, by clip: a repeated call goes on waiting. */
@@ -148,7 +149,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
     const track = await reframes.trackOf(clip.id, { any: true }).catch(() => null);
     const parts: { canvas: Canvas; time: number; people: unknown[] }[] = [];
     for (const time of times) {
-      const at = Math.min(range.end, Math.max(range.start, toSource(clip, time)));
+      const at = Math.min(range.end, Math.max(range.start, toSource(clip, time, range)));
       const found = await reframes.detect(clip.id, at);
       const frame = await frameRgb(info, found.t, SPREAD_SIDE);
       const canvas: Canvas = { data: frame.data, width: frame.width, height: frame.height };
@@ -160,7 +161,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
       });
       parts.push({
         canvas,
-        time: r2(toTimeline(clip, found.t)),
+        time: r2(toTimeline(clip, found.t, range)),
         people: people.map((p, k) => {
           const mouth = mouthNear(track, p.box, found.t);
           return { n: k + 1, side: side((p.box[0] + p.box[2]) / 2), height: r2(p.box[3] - p.box[1]), score: p.score, target: { t: found.t, box: p.box }, ...(mouth !== undefined ? { mouth } : {}) };
@@ -193,7 +194,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
       const info = reframes.pieceInfo(id);
       let end = c.start;
       try {
-        end = toTimeline(c, reframes.source(id).range.end);
+        end = clipEnd(c, reframes.source(id).range);
       } catch {
         /* removed meanwhile */
       }
@@ -223,10 +224,10 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
     const { clip, range } = reframes.source(clipId);
     const track = await reframes.trackOf(clipId);
     const start = r2(clip.start);
-    const end = r2(toTimeline(clip, range.end));
+    const end = r2(clipEnd(clip, range));
     if (!track) return { clip: clipId, timeline: { start, end }, note: "No track was found for this clip: look at it with screenshot." };
     const rv = reviewTrack(track, range, clip.reframe?.target);
-    const tl = (s: number) => r2(Math.min(end, Math.max(start, toTimeline(clip, s))));
+    const tl = (s: number) => r2(Math.min(end, Math.max(start, toTimeline(clip, s, range))));
     const len = end - start;
     const edge = Math.min(0.3, len / 4);
     // After a cut or a switch the camera has landed: look a moment later.
@@ -254,7 +255,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
     tools: {
       reframe_people: {
         description:
-          "Auto reframe, step 1 (who to follow): finds the people in one frame of a video clip and returns that frame as a picture with a numbered box on each person, plus { time, people: [{ n, side, height, score, target }] }. Look at the picture, decide which number is the person the camera must follow (the one speaking in this clip, the one the person named, the main subject) and hand that person's `target` to auto_reframe unchanged. time: TIMELINE seconds inside the clip (default: its middle); choose an instant where the person is clearly seen, and call again at another time when they are not in this frame or you cannot tell who is who. To tell who speaks, compare two or three instants of the same sentence (the mouth moves, the others listen) with what get_script / read_transcript say is being said then. One person only: you may skip this tool and call auto_reframe without a target. spread (2 to 6): that many instants evenly spaced inside the clip, side by side in one picture (each with its own numbered boxes); the JSON lists the people per frame and, when the mouths were read (Who speaks), each person's `mouth`: how much it moves in the second around that instant (the one who speaks moves it more). Local and free; needs the auto reframe model.",
+          "Auto reframe, step 1 (who to follow): finds the people in one frame of a video clip and returns that frame as a picture with a numbered box on each person, plus { time, people: [{ n, side, height, score, target }] }. Look at the picture, decide which number is the person the camera must follow (the one speaking in this clip, the one the person named, the main subject) and hand that person's `target` to auto_reframe unchanged. time: TIMELINE seconds inside the clip (default: its middle); choose an instant where the person is clearly seen, and call again at another time when they are not in this frame or you cannot tell who is who. To tell who speaks, compare two or three instants of the same sentence (the mouth moves, the others listen) with what get_script / read_transcript say is being said then. One person only: you may skip this tool and call auto_reframe without a target. A flipped clip (transform.flipH/flipV) is mirrored on screen; targets are still given on the file's own picture, as this tool draws it. spread (2 to 6): that many instants evenly spaced inside the clip, side by side in one picture (each with its own numbered boxes); the JSON lists the people per frame and, when the mouths were read (Who speaks), each person's `mouth`: how much it moves in the second around that instant (the one who speaks moves it more). Local and free; needs the auto reframe model.",
         shape: {
           clip: z.string().min(1).describe("Clip id (a video clip)"),
           time: z.number().min(0).optional().describe("Timeline seconds, inside the clip (default: the middle of the clip)"),
@@ -263,10 +264,10 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
         run: async (i) => {
           try {
             const { clip, info, range } = reframes.source(String(i.clip));
-            const end = toTimeline(clip, range.end);
+            const end = clipEnd(clip, range);
             if (typeof i.spread === "number") return await spreadPeople(clip, info, range, end, i.spread);
             if (typeof i.time === "number" && (i.time < clip.start - 1e-6 || i.time > end + 1e-6)) return errorResult(`time ${i.time} is outside clip "${clip.id}", which plays from ${r2(clip.start)} to ${r2(end)} s on the timeline.`);
-            const at = typeof i.time === "number" ? toSource(clip, i.time) : (range.start + range.end) / 2;
+            const at = typeof i.time === "number" ? toSource(clip, i.time, range) : (range.start + range.end) / 2;
             const found = await reframes.detect(clip.id, at);
             const frame = await frameRgb(info, found.t);
             const canvas: Canvas = { data: frame.data, width: frame.width, height: frame.height };
@@ -280,7 +281,7 @@ export function reframeChatExtension(reframes: Reframes, h: ReframeChatHost): Ch
             });
             const body = {
               clip: clip.id,
-              time: r2(toTimeline(clip, found.t)),
+              time: r2(toTimeline(clip, found.t, range)),
               people: people.map((p, k) => ({ n: k + 1, side: side((p.box[0] + p.box[2]) / 2), height: r2(p.box[3] - p.box[1]), score: p.score, target: { t: found.t, box: p.box } })),
               note: people.length
                 ? "Numbers are drawn on the picture, left to right. Pass the chosen person's `target` to auto_reframe as it is."

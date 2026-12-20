@@ -28,6 +28,8 @@ export interface DrawItem {
   uvRect?: [number, number, number, number];
   /** Soft edge width in output px (crop feather). */
   feather?: number;
+  /** The clip's flips (h, v): the source is mirrored before the crop and everything else. */
+  flip?: [boolean, boolean];
 }
 
 const VERT = /* glsl */ `#version 300 es
@@ -56,6 +58,7 @@ uniform vec2 u_blur;         // gaussian sigma in uv units (0 = sharp)
 uniform vec4 u_uvRect;       // part of the texture drawn (crop): u0, v0, u1, v1
 uniform vec2 u_quad;         // drawn size in output px
 uniform float u_feather;     // soft edge in output px
+uniform vec2 u_flip;         // 1 = mirrored on that axis (h, v)
 ${CHROMA_GLSL}
 // 9×9 taps two thirds of a sigma apart (±2.7 sigma), gaussian weights: close to ffmpeg's gblur.
 vec4 blurred(vec2 uv) {
@@ -73,7 +76,8 @@ vec4 blurred(vec2 uv) {
 }
 out vec4 outColor;
 void main() {
-  vec2 uv = mix(u_uvRect.xy, u_uvRect.zw, v_uv);
+  vec2 uv = mix(u_uvRect.xy, u_uvRect.zw, v_uv);   // position in the (mirrored) picture
+  uv = mix(uv, 1.0 - uv, u_flip);                  // back to the texture's own coordinates
   vec4 c = u_blur.x > 0.0 ? blurred(uv) : texture(u_tex, uv);
   float a = c.a;
   if (u_chroma) a *= chromaAlpha(u_tex, uv);
@@ -107,7 +111,7 @@ export class Compositor {
     this.gl = gl;
     this.prog = this.link(VERT, FRAG);
     gl.useProgram(this.prog);
-    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur", "u_uvRect", "u_quad", "u_feather"]) {
+    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur", "u_uvRect", "u_quad", "u_feather", "u_flip"]) {
       this.loc[n] = gl.getUniformLocation(this.prog, n);
     }
     const buf = gl.createBuffer();
@@ -154,6 +158,8 @@ export class Compositor {
       gl.uniform4f(this.loc.u_uvRect, r[0], r[1], r[2], r[3]);
       gl.uniform2f(this.loc.u_quad, p.width, p.height);
       gl.uniform1f(this.loc.u_feather, it.feather ?? 0);
+      // Set for every item, or a mirrored clip would leak its flip into the next one.
+      gl.uniform2f(this.loc.u_flip, it.flip?.[0] ? 1 : 0, it.flip?.[1] ? 1 : 0);
       gl.uniform2f(this.loc.u_blur, it.blur ? it.blur / p.width : 0, it.blur ? it.blur / p.height : 0);
       if (it.chroma) {
         const [u, v] = keyColorUV(it.chroma.color);

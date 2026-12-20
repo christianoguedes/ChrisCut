@@ -325,6 +325,8 @@ export class Reframes {
     const { clip, info, ids, range } = this.clipsOf(clipId, all);
     const detector = this.detector();
     const options = startOptionsOf(body);
+    // Speech played backwards has no speaker turns to cut at.
+    if (options.follow === "speaker" && clip.reverse) throw new ReframeError(400, t("reframe.speakerReversed"));
     const reader = options.follow === "speaker" ? this.mouthReader() : null;
     const settings = settingsOf(body);
     for (const id of ids) {

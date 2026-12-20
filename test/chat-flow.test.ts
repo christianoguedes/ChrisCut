@@ -63,8 +63,11 @@ describe("the base skill and the trimmed prompt", () => {
     // had 78,454 characters. What the skills say was taken out of it: without the base skill it is at least
     // 3,000 characters shorter. (With the base skill it is longer: the skill has about 14,800.)
     const BEFORE = 78_454;
+    // Features documented since then add their manual lines and catalog entry to every prompt, named here so the
+    // guard still catches the skills' text coming back: flip and freeze frame, about 1,100 characters; reverse, about 600.
+    const GROWN = 1_700;
     const rest = prompt.split(dir).join("<dir>").length - base.length;
-    expect(rest).toBeLessThan(BEFORE - 3000);
+    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).
     expect(prompt).toContain("- A simple animation (a banner or strip with text, a lower third, a title, a label, a dialog box or speech bubble, a callout, a simple end card) is always made editable in the editor, every piece a layer: do not ask.");
     expect(prompt).toContain("- Texts of an animation are variables whenever possible (every text a person reads:");

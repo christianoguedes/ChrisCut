@@ -13,10 +13,13 @@
  *   loads the ORIGINAL file at the same instant so you can check detail/focus.
  * - "Remove background": once its copy is ready (picture + transparency, at
  *   proxy size, covering only the clip's range) it plays instead of the proxy.
+ * - Played in reverse: once the file's reversed copy is ready (src/server/reversed.ts) it
+ *   plays forwards, source time p at element time `duration − p`; until then the proxy is
+ *   seeked to each frame, muted.
  */
 import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
 import { volumeAt } from "../../../src/core/animation.js";
-import type { CutoutStatus, VoiceStatus } from "../../../src/server/types.js";
+import type { CutoutStatus, ReversedStatus, VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 import { follow, follower, Leads, NUDGE, prime, reset, rest, type Follower, type StartGate } from "./follow.js";
 
@@ -28,6 +31,8 @@ interface Slot extends Follower<HTMLVideoElement> {
   url: string;
   /** Seconds the element's file starts into the source (the "remove background" copy covers only a range). */
   offset: number;
+  /** A reversed copy: element time = `mirror` − source time (else source time − offset). */
+  mirror?: number;
   hq?: { el: HTMLVideoElement; target: number; ready: boolean };
   /**
    * The proxy as it is, muted, for the blurred backdrop of a clip whose
@@ -70,6 +75,7 @@ export class VideoPool {
     duck?: Map<string, ClipDuck>,
     cutout?: Record<string, CutoutStatus>,
     gate?: StartGate,
+    reversed?: Record<string, ReversedStatus>,
   ): void {
     const wanted = new Set<string>();
     const now = performance.now();
@@ -83,16 +89,20 @@ export class VideoPool {
       const upcoming = !active && c.start > t && c.start - t <= LOOKAHEAD;
       if (!active && !upcoming) continue;
       wanted.add(c.clip.id);
+      const rv = c.reverse ? reversed?.[c.asset.id] : undefined;
+      const back = rv?.state === "ready" ? rv : undefined;
+      // Played in reverse with no copy yet: the proxy, seeked to every frame.
+      const still = c.reverse && !back;
       const cut = cutout?.[c.clip.id];
-      const slot = this.slotFor(c, cut?.state === "ready" ? cut : undefined);
+      const slot = this.slotFor(c, !c.reverse && cut?.state === "ready" ? cut : undefined, back);
       const el = slot.el;
       // An animation's sound plays from its own files (SoundPool), never from its render.
       // "Improve voice": the cleaned sound plays from its own file (SoundPool) once it is ready.
-      el.muted = !c.audible || !!c.source.sounds || voice?.[c.clip.id]?.state === "ready";
+      el.muted = !c.audible || still || !!c.source.sounds || voice?.[c.clip.id]?.state === "ready";
       const d = duck?.get(c.clip.id);
       el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t, PREVIEW_SEAM_FADE) * (d ? duckGainAt(d.spans, t, d.settings) : 1)));
 
-      const wantsPlain = !!c.clip.backdrop && slot.url !== this.opts.urlFor(c, "proxy");
+      const wantsPlain = !!c.clip.backdrop && !c.reverse && slot.url !== this.opts.urlFor(c, "proxy");
       if (wantsPlain && !slot.plain) {
         const p = this.makeVideo(this.opts.urlFor(c, "proxy"));
         p.muted = true;
@@ -103,15 +113,15 @@ export class VideoPool {
       }
 
       if (!active) {
-        rest(slot, c.srcIn - slot.offset, 1 / fps);
+        rest(slot, elementTime(slot, sourceTimeAt(c, c.start)), 1 / fps);
         if (slot.plain) rest(slot.plain, c.srcIn, 1 / fps);
         this.dropHq(slot);
         continue;
       }
 
-      const target = sourceTimeAt(c, t) - slot.offset;
+      const target = elementTime(slot, sourceTimeAt(c, t));
       // Speed: the element plays at the clip's rate (source seconds per timeline second).
-      if (!playing || (gate && el.muted)) rest(slot, target, 0.5 / fps);
+      if (!playing || still || (gate && el.muted)) rest(slot, target, 0.5 / fps);
       else if (gate) gate.note(prime(slot, target, 0.5 / fps, c.speed, now));
       else follow(slot, target, 0.5 / fps, c.speed, this.leads, now);
       if (slot.plain) {
@@ -119,8 +129,8 @@ export class VideoPool {
         else follow(slot.plain, target + slot.offset, 0.5 / fps, c.speed, this.leads, now);
       }
       if (playing) this.dropHq(slot);
-      // The original has no transparency: no HQ for a clip whose background is removed.
-      else if (this.hqEnabled && slot.url === this.opts.urlFor(c, "proxy") && now - this.restingSince > HQ_DELAY_MS) this.ensureHq(slot, c, target);
+      // The original has no transparency: no HQ for a clip whose background is removed (nor one played in reverse).
+      else if (this.hqEnabled && !c.reverse && slot.url === this.opts.urlFor(c, "proxy") && now - this.restingSince > HQ_DELAY_MS) this.ensureHq(slot, c, target);
       else this.dropHq(slot);
     }
 
@@ -156,7 +166,7 @@ export class VideoPool {
       if (!s) return false;
       const el = s.el;
       if (el.seeking || el.readyState < 2 || s.seekingTo !== null) return false;
-      if (Math.abs(el.currentTime - (sourceTimeAt(c, t) - s.offset)) > 0.5 / fps + 0.002) return false;
+      if (Math.abs(el.currentTime - elementTime(s, sourceTimeAt(c, t))) > 0.5 / fps + 0.002) return false;
       const p = s.plain?.el;
       if (p && (p.seeking || p.readyState < 2 || s.plain!.seekingTo !== null || Math.abs(p.currentTime - sourceTimeAt(c, t)) > 0.5 / fps + 0.002)) return false;
     }
@@ -171,22 +181,24 @@ export class VideoPool {
     for (const [id, s] of this.slots) this.release(id, s);
   }
 
-  private slotFor(c: ResolvedClip, cut?: { url: string; start: number }): Slot {
-    const url = cut ? cut.url : this.opts.urlFor(c, "proxy");
-    const offset = cut ? cut.start : 0;
+  private slotFor(c: ResolvedClip, cut?: { url: string; start: number }, back?: { url: string; duration: number }): Slot {
+    const url = back ? back.url : cut ? cut.url : this.opts.urlFor(c, "proxy");
+    const offset = cut && !back ? cut.start : 0;
+    const mirror = back?.duration;
     let s = this.slots.get(c.clip.id);
-    if (s && s.url !== url) {
-      // Proxy became available, the background was removed (or put back): swap source, keep position.
-      const pos = s.el.currentTime + s.offset - offset;
+    if (s && (s.url !== url || s.mirror !== mirror)) {
+      // Proxy became available, the background was removed (or put back), the clip turned around: swap source, keep position.
+      const pos = sourceTime(s, s.el.currentTime);
       s.el.src = url;
       s.url = url;
       s.offset = offset;
+      s.mirror = mirror;
       reset(s);
-      s.el.currentTime = Math.max(0, pos);
+      s.el.currentTime = Math.max(0, elementTime(s, pos));
       this.dropHq(s);
     }
     if (!s) {
-      s = Object.assign(follower(this.makeVideo(url)), { clipId: c.clip.id, url, offset });
+      s = Object.assign(follower(this.makeVideo(url)), { clipId: c.clip.id, url, offset, mirror });
       this.slots.set(c.clip.id, s);
     }
     return s;
@@ -244,4 +256,14 @@ export class VideoPool {
     el.load();
     el.remove();
   }
+}
+
+/** The element's time for a source time (a reversed copy runs the other way). */
+function elementTime(s: Pick<Slot, "offset" | "mirror">, source: number): number {
+  return s.mirror !== undefined ? s.mirror - source : source - s.offset;
+}
+
+/** The source time an element's time shows. */
+function sourceTime(s: Pick<Slot, "offset" | "mirror">, el: number): number {
+  return s.mirror !== undefined ? s.mirror - el : el + s.offset;
 }

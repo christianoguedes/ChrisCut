@@ -11,7 +11,7 @@
  *
  * Pure (no DOM, no Node): the chat's markdown and the editor use it.
  */
-import { clipSpeed, type Project } from "../schema/project.js";
+import { clipReversed, clipSpeed, type Project } from "../schema/project.js";
 
 export interface TimeLink {
   /** Seconds (`t=`), on the timeline or, with `clip`, in the clip's source. */
@@ -53,8 +53,12 @@ export function timeLinkTarget(project: Project, link: TimeLink, clipLength?: (c
   if (!c) return null;
   const asset = project.assets.find((a) => a.id === c.asset);
   const speed = asset?.type === "image" ? 1 : clipSpeed(c);
-  const at = c.start + (s - (asset?.type === "image" ? 0 : c.in ?? 0)) / speed;
   const len = clipLength?.(c.id) ?? c.duration ?? (c.out !== undefined ? (c.out - (c.in ?? 0)) / speed : undefined);
+  // A reversed clip shows the top of its range at its start.
+  const at =
+    clipReversed(c, asset?.type) && len !== undefined
+      ? c.start + ((c.in ?? 0) + len * speed - s) / speed
+      : c.start + (s - (asset?.type === "image" ? 0 : c.in ?? 0)) / speed;
   const end = len !== undefined ? c.start + Math.max(0, len - 1e-3) : Infinity;
   return Math.max(c.start, Math.min(end, at));
 }

@@ -13,9 +13,9 @@ const DEFLATE_EXT = /\.(json|srt|md|txt|html?|css|js|mjs|svg|xml|ass|vtt|csv)$/i
 const DEFLATE_MAX = 32 * 1024 * 1024;
 const MAX32 = 0xffffffff;
 
-// zlib.crc32 exists since Node 22.2 / 20.15; a table version for older ones.
+// zlib.crc32 exists since Node 22.2 / 20.15; a table version for older ones. Also used for PNG chunks (freeze-frame.ts).
 let table: Uint32Array | undefined;
-function crc32(buf: Buffer, prev = 0): number {
+export function crc32(buf: Buffer, prev = 0): number {
   const native = (zlib as unknown as { crc32?: (b: Buffer, v?: number) => number }).crc32;
   if (native) return native(buf, prev);
   if (!table) {

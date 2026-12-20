@@ -175,3 +175,12 @@ export function uncroppedPlacement(p: ClipPlacement, crop: CropRect | null): Cli
   const r = (p.rotation * Math.PI) / 180;
   return { ...p, width, height, cx: p.cx - (dx * Math.cos(r) - dy * Math.sin(r)), cy: p.cy - (dx * Math.sin(r) + dy * Math.cos(r)) };
 }
+
+/**
+ * The clip's flips (`transform.flipH`/`flipV`), or null when it has none. A
+ * flip mirrors the source picture before anything else: crop, key, cutout,
+ * soft edge, backdrop, placement and rotation all act on the mirrored picture.
+ */
+export function flipOf(t: { flipH?: boolean; flipV?: boolean }): { h: boolean; v: boolean } | null {
+  return t.flipH || t.flipV ? { h: !!t.flipH, v: !!t.flipV } : null;
+}

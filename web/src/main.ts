@@ -13,6 +13,7 @@ import { rememberCaptionStyle, setCaptionDefaults } from "./caption-defaults.js"
 import { EditorStore } from "./state/store.js";
 import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
+import { flipSelected } from "./ui/flip.js";
 import { Library } from "./ui/library.js";
 import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { AutoEditCard } from "./ui/auto-edit.js";
@@ -665,6 +666,13 @@ $("toStart").onclick = () => (sequence.isOpen ? sequence.seek(0) : seek(0));
 $("toEnd").onclick = () => (sequence.isOpen ? sequence.seek(Infinity) : seek(engine.duration));
 // Frame markup: the frame at the playhead opens in the drawing window; the marked picture goes to the chat.
 // Not inside the sequence editor (its button is hidden there).
+/** Shift + H / Shift + V: flips the selected clip (not an audio clip, a locked track nor in the sequence editor). */
+function flipShortcut(axis: "h" | "v"): void {
+  const sel = store.selection;
+  if (sequence.isOpen || !store.project || sel?.kind !== "clip") return;
+  flipSelected(store, sel.id, axis);
+}
+
 function markFrame(): void {
   if (sequence.isOpen || !store.project) return;
   engine.pause();
@@ -863,6 +871,10 @@ window.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowDown") timeline.goToEdit(1);
   else if (e.key === "Home") seek(0);
   else if (e.key === "End") seek(engine.duration);
+  else if (code === "KeyH" && e.shiftKey) flipShortcut("h");
+  // Before the plain V (the select tool), which would also take Shift + V.
+  else if (code === "KeyV" && e.shiftKey) flipShortcut("v");
+  else if (code === "KeyF" && e.shiftKey) void timeline.freezeAtPlayhead();
   else if (code === "KeyI" && e.shiftKey) marks().in !== undefined && seek(marks().in!);
   else if (code === "KeyO" && e.shiftKey) marks().out !== undefined && seek(marks().out!);
   else if (code === "KeyI") setMark("in");
@@ -1041,11 +1053,11 @@ function showJob(job: JobSummary): void {
   }
   const pct = Math.round(job.progress * 100);
   const stage =
-    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" ? "" : "render";
+    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" || job.type === "reverse" ? "" : "render";
   el.className = `job ${job.status}`;
   el.dataset.type = job.type;
   const title =
-    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "reframe" ? t("reframe.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
+    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "reverse" ? t("main.jobReverse", { label: job.label }) : job.type === "reframe" ? t("reframe.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
   let body = "";
   if (job.status === "done" && job.type === "render") {
     const out = (job.result as { output?: string })?.output ?? "";
@@ -1077,7 +1089,7 @@ function scheduleDismiss(job: JobSummary, el: HTMLDivElement): void {
   clearTimeout(dismissTimers.get(job.id));
   dismissTimers.delete(job.id);
   if (job.status === "running" || job.status === "queued") return;
-  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe";
+  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" || job.type === "reverse";
   // A background job canceled because a newer one replaced it is not news.
   const ms = job.status === "done" ? (background ? 1500 : 15000) : job.status === "canceled" ? (background ? 800 : 4000) : 12000;
   const remove = () => {

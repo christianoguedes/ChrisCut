@@ -45,6 +45,9 @@ export function describeMoment(project: Project, tl: ResolvedTimeline | null, t:
       if (c.source.kind !== "image") bits.push(`shows ${n2(sourceTimeAt(c, t))} s of the file`);
       if (tf.scale !== 1) bits.push(`zoom ${n2(tf.scale)}`);
       if (tf.rotation) bits.push(`rotation ${n2(tf.rotation)}°`);
+      if (tf.flipH && tf.flipV) bits.push("mirrored and flipped vertically");
+      else if (tf.flipH) bits.push("mirrored");
+      else if (tf.flipV) bits.push("flipped vertically");
       if (tf.x !== undefined || tf.y !== undefined) bits.push(`position ${n2(tf.x ?? 0)},${n2(tf.y ?? 0)}`);
       if (op < 0.999) bits.push(`opacity ${n2(op)}`);
       if (c.clip.chromaKey?.enabled) bits.push("chroma key");

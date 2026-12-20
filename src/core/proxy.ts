@@ -24,6 +24,7 @@ import { encoderThreadArgs, ffmpegGlobalThreadArgs, type PerformanceMode } from 
 import type { MediaInfo } from "./probe.js";
 import { valuesKey, type VariableValues } from "./hf-variables.js";
 import { t } from "../i18n/index.js";
+import { fpsFraction, steadyFps } from "./timeline.js";
 
 
 export const PROXY_SHORT_SIDES = [480, 720, 1080] as const;
@@ -63,10 +64,7 @@ export function hasProxy(projectDir: string, info: MediaInfo): boolean {
 
 /** Frame rate of the proxy: the source's average, snapped to the usual rates. */
 export function proxyFps(info: Pick<MediaInfo, "fps">): number {
-  const common = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
-  const fps = info.fps || 30;
-  const near = common.reduce((a, b) => (Math.abs(b - fps) < Math.abs(a - fps) ? b : a));
-  return Math.abs(near - fps) / near < 0.03 ? near : Math.min(120, Math.max(1, Math.round(fps)));
+  return steadyFps(info.fps);
 }
 
 export interface ProxyEncodeOptions {
@@ -79,8 +77,7 @@ export function proxyArgs(input: string, output: string, info: MediaInfo, shortS
   const enc = o.encoder ?? "libx264";
   const s = shortSide;
   const scale = `scale=w='if(gte(iw,ih),-2,min(${s},iw))':h='if(gte(iw,ih),min(${s},ih),-2)':flags=bilinear`;
-  const fps = proxyFps(info);
-  const rate = Number.isInteger(fps) ? String(fps) : `${Math.round(fps * 1001)}/1001`;
+  const rate = fpsFraction(proxyFps(info));
   const tone = isHdrTransfer(info.transfer) ? `${toneMapFilters(info.transfer)},` : "";
   return [
     ...ffmpegGlobalThreadArgs(o.performance, false),
