@@ -163,3 +163,70 @@ export function fakeMeaningEmbedder(log: MeaningEmbedderLog): () => { dim: numbe
     };
   };
 }
+
+// ---------------------------------------------------------------------------
+// The text on screen (src/server/screen-text.ts): a fake model and a fake reader, never the real ones.
+
+/**
+ * Three small files where the screen text model's are: the `screenTextModel` server option whose
+ * `override` points at them (the model counts as downloaded). `box.dir = null` takes it away.
+ */
+export async function fakeScreenTextModel(dir: string): Promise<{ box: { dir: string | null }; options: { override: () => string | null } }> {
+  await mkdir(dir, { recursive: true });
+  const { writeFile } = await import("node:fs/promises");
+  for (const name of ["det.onnx", "rec.onnx", "rec.yml"]) await writeFile(path.join(dir, name), "not a model");
+  const box: { dir: string | null } = { dir };
+  return { box, options: { override: () => box.dir } };
+}
+
+export interface ScreenReaderLog {
+  /** The second of each frame it read (from the frame's brightness: see fakeScreenReader). */
+  seconds: number[];
+  made: number;
+  released: number;
+  /** Throw on every frame. */
+  fail?: boolean;
+  /** Every frame waits for this first (a test lets it go). */
+  hold?: Promise<void>;
+}
+
+/**
+ * A reader that knows a frame's second by its brightness: the test videos are grey at
+ * `SCREEN_STEP × second` (see `screenTextVideo`), and `script` says what is written on each second.
+ */
+export const SCREEN_STEP = 20;
+export function fakeScreenReader(
+  log: ScreenReaderLog,
+  script: (second: number) => { text: string; box?: [number, number, number, number]; score?: number }[],
+): () => { read(rgb: Uint8Array, width: number, height: number): Promise<{ text: string; score: number; box: [number, number, number, number] }[]>; release(): Promise<void> } {
+  return () => {
+    log.made++;
+    return {
+      async read(rgb) {
+        if (log.hold) await log.hold;
+        if (log.fail) throw new Error("the fake screen reader broke");
+        let sum = 0;
+        let n = 0;
+        for (let i = 0; i < rgb.length; i += 3 * 97) {
+          sum += rgb[i];
+          n++;
+        }
+        const second = Math.round(sum / n / SCREEN_STEP);
+        log.seconds.push(second);
+        return script(second).map((l) => ({ text: l.text, score: l.score ?? 0.95, box: l.box ?? [0.1, 0.1, 0.5, 0.06] }));
+      },
+      async release() {
+        log.released++;
+      },
+    };
+  };
+}
+
+/** ffmpeg arguments of a grey video whose brightness is `SCREEN_STEP × second` (the second rounded), with sound. */
+export function screenTextVideo(file: string, seconds: number): string[] {
+  return [
+    "-f", "lavfi", "-i", `color=c=black:s=320x180:r=30:d=${seconds},format=gray,geq=lum='${SCREEN_STEP}*floor(T+0.5)'`,
+    "-f", "lavfi", "-i", `sine=f=330:d=${seconds}:sample_rate=48000`,
+    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file,
+  ];
+}

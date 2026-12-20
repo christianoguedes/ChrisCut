@@ -1,0 +1,85 @@
+graded items 896 queries 113
+
+== all: 113 queries
+today (no screen text)               nDCG@5 0.811 | first right  65% | in first 3  74% | MRR 0.704 | wrong in first 3 1.10 | dup 12 | unjudged 0
+screen rows, word scale, no join     nDCG@5 0.869 | first right  78% | in first 3  85% | MRR 0.817 | wrong in first 3 1.12 | dup 47 | unjudged 0
+screen, word scale, joins            nDCG@5 0.887 | first right  77% | in first 3  85% | MRR 0.812 | wrong in first 3 0.99 | dup 21 | unjudged 0
+screen x0.85, joins                  nDCG@5 0.885 | first right  76% | in first 3  85% | MRR 0.808 | wrong in first 3 1.00 | dup 22 | unjudged 0
+screen x read confidence, joins      nDCG@5 0.886 | first right  77% | in first 3  85% | MRR 0.812 | wrong in first 3 0.99 | dup 21 | unjudged 0
+screen x text size, joins            nDCG@5 0.885 | first right  76% | in first 3  85% | MRR 0.808 | wrong in first 3 1.00 | dup 22 | unjudged 0
+screen, partial x0.8, joins          nDCG@5 0.887 | first right  77% | in first 3  85% | MRR 0.812 | wrong in first 3 1.00 | dup 21 | unjudged 0
+screen, word scale, joins by max     nDCG@5 0.888 | first right  76% | in first 3  85% | MRR 0.807 | wrong in first 3 0.98 | dup 23 | unjudged 0
+partial x0.8, join speech only       nDCG@5 0.883 | first right  77% | in first 3  85% | MRR 0.812 | wrong in first 3 1.05 | dup 30 | unjudged 0
+partial x0.8, joins, picture's frame nDCG@5 0.828 | first right  71% | in first 3  79% | MRR 0.751 | wrong in first 3 1.16 | dup 20 | unjudged 22
+ChrisCut's mergeHits (implemented)   nDCG@5 0.887 | first right  77% | in first 3  85% | MRR 0.812 | wrong in first 3 1.00 | dup 21 | unjudged 0
+rank fusion (RRF)                    nDCG@5 0.759 | first right  54% | in first 3  81% | MRR 0.670 | wrong in first 3 1.17 | dup 18 | unjudged 0
+
+== written on screen (T): 35 queries
+today (no screen text)               nDCG@5 0.687 | first right  60% | in first 3  63% | MRR 0.621 | wrong in first 3 1.17 | dup 5 | unjudged 0
+screen rows, word scale, no join     nDCG@5 0.885 | first right  97% | in first 3  97% | MRR 0.971 | wrong in first 3 1.14 | dup 33 | unjudged 0
+screen, word scale, joins            nDCG@5 0.935 | first right  94% | in first 3  97% | MRR 0.957 | wrong in first 3 0.80 | dup 13 | unjudged 0
+screen x0.85, joins                  nDCG@5 0.930 | first right  91% | in first 3  97% | MRR 0.943 | wrong in first 3 0.83 | dup 14 | unjudged 0
+screen x read confidence, joins      nDCG@5 0.932 | first right  94% | in first 3  97% | MRR 0.957 | wrong in first 3 0.80 | dup 13 | unjudged 0
+screen x text size, joins            nDCG@5 0.928 | first right  91% | in first 3  97% | MRR 0.943 | wrong in first 3 0.83 | dup 14 | unjudged 0
+screen, partial x0.8, joins          nDCG@5 0.936 | first right  94% | in first 3  97% | MRR 0.957 | wrong in first 3 0.83 | dup 13 | unjudged 0
+screen, word scale, joins by max     nDCG@5 0.930 | first right  94% | in first 3  97% | MRR 0.957 | wrong in first 3 0.83 | dup 14 | unjudged 0
+partial x0.8, join speech only       nDCG@5 0.925 | first right  94% | in first 3  97% | MRR 0.957 | wrong in first 3 0.97 | dup 22 | unjudged 0
+partial x0.8, joins, picture's frame nDCG@5 0.753 | first right  74% | in first 3  77% | MRR 0.758 | wrong in first 3 1.31 | dup 12 | unjudged 20
+ChrisCut's mergeHits (implemented)   nDCG@5 0.936 | first right  94% | in first 3  97% | MRR 0.957 | wrong in first 3 0.83 | dup 13 | unjudged 0
+rank fusion (RRF)                    nDCG@5 0.776 | first right  60% | in first 3  91% | MRR 0.755 | wrong in first 3 1.03 | dup 10 | unjudged 0
+
+== seen (S, B): 36 queries
+today (no screen text)               nDCG@5 0.862 | first right  64% | in first 3  83% | MRR 0.732 | wrong in first 3 0.94 | dup 1 | unjudged 0
+screen rows, word scale, no join     nDCG@5 0.859 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.94 | dup 1 | unjudged 0
+screen, word scale, joins            nDCG@5 0.850 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.97 | dup 2 | unjudged 0
+screen x0.85, joins                  nDCG@5 0.850 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.97 | dup 2 | unjudged 0
+screen x read confidence, joins      nDCG@5 0.850 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.97 | dup 2 | unjudged 0
+screen x text size, joins            nDCG@5 0.850 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.97 | dup 2 | unjudged 0
+screen, partial x0.8, joins          nDCG@5 0.851 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.97 | dup 2 | unjudged 0
+screen, word scale, joins by max     nDCG@5 0.859 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.94 | dup 2 | unjudged 0
+partial x0.8, join speech only       nDCG@5 0.851 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.97 | dup 2 | unjudged 0
+partial x0.8, joins, picture's frame nDCG@5 0.851 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.97 | dup 2 | unjudged 0
+ChrisCut's mergeHits (implemented)   nDCG@5 0.851 | first right  67% | in first 3  83% | MRR 0.745 | wrong in first 3 0.97 | dup 2 | unjudged 0
+rank fusion (RRF)                    nDCG@5 0.652 | first right  31% | in first 3  72% | MRR 0.516 | wrong in first 3 1.17 | dup 0 | unjudged 0
+
+== said in the words (W): 12 queries
+today (no screen text)               nDCG@5 0.919 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.58 | dup 3 | unjudged 0
+screen rows, word scale, no join     nDCG@5 0.893 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.83 | dup 10 | unjudged 0
+screen, word scale, joins            nDCG@5 0.937 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.58 | dup 3 | unjudged 0
+screen x0.85, joins                  nDCG@5 0.939 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.58 | dup 3 | unjudged 0
+screen x read confidence, joins      nDCG@5 0.937 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.58 | dup 3 | unjudged 0
+screen x text size, joins            nDCG@5 0.939 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.58 | dup 3 | unjudged 0
+screen, partial x0.8, joins          nDCG@5 0.939 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.58 | dup 3 | unjudged 0
+screen, word scale, joins by max     nDCG@5 0.945 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.50 | dup 4 | unjudged 0
+partial x0.8, join speech only       nDCG@5 0.928 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.67 | dup 3 | unjudged 0
+partial x0.8, joins, picture's frame nDCG@5 0.916 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.67 | dup 3 | unjudged 2
+ChrisCut's mergeHits (implemented)   nDCG@5 0.939 | first right 100% | in first 3 100% | MRR 1.000 | wrong in first 3 0.58 | dup 3 | unjudged 0
+rank fusion (RRF)                    nDCG@5 0.873 | first right  92% | in first 3 100% | MRR 0.958 | wrong in first 3 1.00 | dup 6 | unjudged 0
+
+== said, by meaning (M): 30 queries
+today (no screen text)               nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+screen rows, word scale, no join     nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+screen, word scale, joins            nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+screen x0.85, joins                  nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+screen x read confidence, joins      nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+screen x text size, joins            nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+screen, partial x0.8, joins          nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+screen, word scale, joins by max     nDCG@5 0.849 | first right  57% | in first 3  67% | MRR 0.630 | wrong in first 3 1.40 | dup 3 | unjudged 0
+partial x0.8, join speech only       nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+partial x0.8, joins, picture's frame nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+ChrisCut's mergeHits (implemented)   nDCG@5 0.853 | first right  60% | in first 3  67% | MRR 0.648 | wrong in first 3 1.40 | dup 3 | unjudged 0
+rank fusion (RRF)                    nDCG@5 0.819 | first right  60% | in first 3  70% | MRR 0.642 | wrong in first 3 1.40 | dup 2 | unjudged 0
+
+== queries about nothing (20): rows shown / not weak, in the first 5; first row's score
+today (no screen text)               5.00 / 0.80   0.23
+screen rows, word scale, no join     5.00 / 0.90   0.23
+screen, word scale, joins            5.00 / 0.90   0.23
+screen x0.85, joins                  5.00 / 0.90   0.23
+screen x read confidence, joins      5.00 / 0.85   0.23
+screen x text size, joins            5.00 / 0.90   0.23
+screen, partial x0.8, joins          5.00 / 0.85   0.23
+screen, word scale, joins by max     5.00 / 0.90   0.23
+partial x0.8, join speech only       5.00 / 0.85   0.23
+partial x0.8, joins, picture's frame 5.00 / 0.85   0.23
+ChrisCut's mergeHits (implemented)   5.00 / 0.85   0.23
+rank fusion (RRF)                    3.15 / 2.55   0.34

@@ -84,6 +84,8 @@ export interface ProjectSnapshot {
   footage?: Record<string, FootageFileStatus>;
   /** The search by meaning's index of each transcribed file, by asset id (absent when there is nothing to say). */
   meaning?: Record<string, MeaningFileStatus>;
+  /** The text on screen of each file that is waiting, being read, read or failed (asset id → state). */
+  screenText?: Record<string, ScreenTextFileStatus>;
   /**
    * The custom caption animation in use (subtitles.style.animation "custom"):
    * its code, checked by the server (the preview runs it only inside the
@@ -614,6 +616,7 @@ export interface SettingsView {
   downloadFootageModel: boolean;
   /** First-run setup choice: download the speech meaning model (about 345 MB) when the setup is finished (default false). */
   downloadMeaningModel: boolean;
+  downloadScreenTextModel: boolean;
   /** Index the project's footage on its own, in the background, once the model is downloaded (default true). */
   footageIndexAuto: boolean;
   /** Updates (docs/PLAN-AUTO-UPDATE.md): check, download in the background, install at quit, on battery, offer new models, always download extra resources. */
@@ -689,6 +692,15 @@ export interface MeaningModelStatus extends ModelDownloadStatus {
 }
 
 /**
+ * GET /api/settings/screen-text-model: the model that reads the text on screen
+ * (PP-OCRv6 small, three files downloaded one after the other;
+ * src/server/screen-text-model.ts). As FootageModelStatus.
+ */
+export interface ScreenTextModelStatus extends ModelDownloadStatus {
+  state: "missing" | "downloading" | "paused" | "ready" | "error";
+}
+
+/**
  * GET /api/settings/face-model: the face model "Who speaks" reads the mouths
  * with (MediaPipe Face Landmarker, two files downloaded one after the other;
  * src/server/face-model.ts). As FootageModelStatus.
@@ -737,12 +749,14 @@ export interface FootageSearchHit {
   score: number;
   /** Under RELEVANCE_WEAK (for "more like this": close to the footage's typical score): maybe not there at all. */
   weak?: boolean;
-  /** Found by what is seen (the index), said (a transcript) or described (a visual log). */
-  source: "visual" | "speech" | "log";
-  /** The other ways that found the same moment (a picture inside what is said or described there). */
-  also?: ("visual" | "speech" | "log")[];
-  /** Speech: the words around the match. Log: the scene's description. */
+  /** Found by what is seen (the index), said (a transcript), described (a visual log) or written on screen (the text read on the frames). */
+  source: "visual" | "speech" | "log" | "screen";
+  /** The other ways that found the same moment (a picture or a line on screen where something is said, a picture inside a line on screen or a described scene). */
+  also?: ("visual" | "speech" | "log" | "screen")[];
+  /** Speech: the words around the match. Log: the scene's description. Screen: the lines read there. */
   text?: string;
+  /** Screen: where the matching lines are, as fractions of the frame (x, y, width, height). */
+  box?: [number, number, number, number];
   /** Visual: cosine against the query. */
   similarity?: number;
   /** "meaning": found by the meaning of what is said, not by its words (the range is the whole passage). */
@@ -762,6 +776,15 @@ export interface FootageSearchResponse {
   model: FootageModelStatus["state"];
   /** The search by meaning: its model's state, the files in the scope with a transcript, how many of them were searched by meaning. */
   meaning?: { model: MeaningModelStatus["state"]; files: number; indexed: number };
+  /** The text on screen: its model's state, the files in the scope that can be read, how many of them were read completely. */
+  screenText?: { model: ScreenTextModelStatus["state"]; files: number; indexed: number };
+}
+
+/** The text on screen of one file (video, photo, rendered animation). */
+export interface ScreenTextFileStatus {
+  state: "queued" | "running" | "ready" | "error";
+  progress?: number;
+  error?: string;
 }
 
 /** The search by meaning's index of one transcribed file. */

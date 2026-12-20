@@ -170,6 +170,9 @@ import { z } from "zod";
 import { speechOf } from "../core/speech.js";
 import { Footage, footageChatExtension, registerFootageRoutes, type FootageHost } from "./footage.js";
 import { Meaning, type MeaningHost } from "./meaning.js";
+import { registerScreenTextModelRoutes, screenTextModelDir, screenTextModelFor, type ScreenTextModelOptions } from "./screen-text-model.js";
+import { ScreenText, screenTextChatExtension, type ScreenTextHost } from "./screen-text.js";
+import { shownSegments } from "../core/screen-text.js";
 import { followLocaleSetting } from "./locale.js";
 import { registerSequenceRoutes } from "./sequence.js";
 import { createDriveService, registerDriveRoutes, type DriveTuning } from "./google-drive.js";
@@ -262,6 +265,12 @@ export interface ServerOptions {
   meaningEmbedder?: MeaningHost["embedder"];
   /** Search by meaning: a partial index sooner, a shorter idle time (tests). */
   meaningTuning?: MeaningHost["tuning"];
+  /** Tests: the download of the model that reads the text on screen (a fake server, small files, an override folder). */
+  screenTextModel?: Partial<ScreenTextModelOptions>;
+  /** The text on screen: a fake reader instead of PP-OCRv6 (tests; the model's files must still be there). */
+  screenTextReader?: ScreenTextHost["reader"];
+  /** The text on screen: a partial index sooner, a shorter idle time (tests). */
+  screenTextTuning?: ScreenTextHost["tuning"];
   /** Replaces fetch for Google (OAuth and Drive; tests: a fake API, never the real one). */
   googleFetch?: GoogleFetch;
   /** Google Drive tuning (tests: small chunks, no backoff, import folder). */
@@ -419,6 +428,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let footage: Footage | undefined;
   /** The search by meaning (meaning.ts), created with the footage search. */
   let meaning: Meaning | undefined;
+  /** The text on screen (screen-text.ts), created with the footage search. */
+  let screenText: ScreenText | undefined;
 
   /** Why an asset could not be read (a Remotion animation without Remotion installed, a code error…). */
   let mediaErrors = new Map<string, string>();
@@ -531,6 +542,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     settings,
     lane,
     transcript: (assetId) => transcripts.read(assetId),
+    // What is already read on screen (never waits for a reading: the log does not depend on it).
+    screenText: async (assetId) => {
+      const read = await screenText?.lines(assetId);
+      return read ? shownSegments(read.segments) : null;
+    },
     describer:
       opts.visualLog?.query || (!opts.agentQuery && process.env.CHRISCUT_VISUAL_LOG_AUTO !== "off")
         ? visualLogDescriber({ settings, agents, claude: { query: opts.visualLog?.query, executable: claudeExe, env: envFor }, cwd: () => lp.dir })
@@ -572,6 +588,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     void visualLogs.sync().catch(() => {});
     await footage?.sync().catch(() => {});
     void meaning?.sync().catch(() => {});
+    void screenText?.sync().catch(() => {});
   }
 
   /** Queues the proxies that are missing, in a helpful order (proxy-order.ts); those of a large import leave room for the person's work. */
@@ -816,6 +833,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const visualLog = visualLogs.snapshot();
     const footageFiles = footage?.snapshot() ?? {};
     const meaningFiles = meaning?.snapshot() ?? {};
+    const screenFiles = screenText?.snapshot() ?? {};
     return {
       seq: ++snapshotSeq,
       file: lp.file,
@@ -832,6 +850,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...(Object.keys(visualLog).length ? { visualLog } : {}),
       ...(Object.keys(footageFiles).length ? { footage: footageFiles } : {}),
       ...(Object.keys(meaningFiles).length ? { meaning: meaningFiles } : {}),
+      ...(Object.keys(screenFiles).length ? { screenText: screenFiles } : {}),
       ...speechIndex.snapshot(),
       ...captionAnimationSnapshot(),
       fonts: fontUrls(),
@@ -1480,6 +1499,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (kinds.includes("visualLog")) await visualLogs.forget();
       if (kinds.includes("footageIndex")) await footage?.forget();
       if (kinds.includes("meaningIndex")) await meaning?.forget();
+      if (kinds.includes("screenText")) await screenText?.forget();
       if (kinds.includes("autoEdit")) await autoEdit.reload();
       if (kinds.includes("animationVersions")) animVersions.forget();
       if (kinds.includes("envelope")) envelopes.forget();
@@ -1699,13 +1719,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // The search by meaning's model (gte-multilingual-base), downloaded on demand the same way.
   const meaningModel = meaningModelFor({ dir: meaningModelDir(settings.file), ...opts.meaningModel });
   registerMeaningModelRoutes(app, meaningModel);
+  // The model that reads the text on screen (PP-OCRv6 small), downloaded on demand the same way.
+  const screenTextModel = screenTextModelFor({ dir: screenTextModelDir(settings.file), ...opts.screenTextModel });
+  registerScreenTextModelRoutes(app, screenTextModel);
   // Updates (app-update.ts): the desktop app's updater, or "not supported" with the models' state.
   const whisperModel = whisperModelFor({ dir: whisperModelDir(settings.file), ...opts.whisper });
   registerAppUpdateRoutes(app, {
     updater: opts.appUpdate,
     current: APP_VERSION,
     settings,
-    resources: { whisperModel, reframeModel, faceModel, footageModel, meaningModel },
+    resources: { whisperModel, reframeModel, faceModel, footageModel, meaningModel, screenTextModel },
   });
   const offAppUpdate = opts.appUpdate?.on((state) => broadcast({ type: "app-update", state }));
   // A render ending lets a held update download go on.
@@ -1717,6 +1740,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     reframeModel,
     footageModel,
     meaningModel,
+    screenTextModel,
     faceModel,
     recursosDir: () => recursos.dir,
     recursosDirIsDefault: () => !settings.value.recursosDir && !opts.recursosDir,
@@ -1792,6 +1816,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     changed: () => broadcast({ type: "project", reason: "meaning", snapshot: snapshot() }),
     tuning: opts.meaningTuning,
   });
+  screenText = new ScreenText({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    lane,
+    auto: () => settings.value.footageIndexAuto,
+    model: screenTextModel,
+    reader: opts.screenTextReader,
+    // Progress goes out with the lane's own events (the background mark).
+    changed: (what) => (what === "state" ? broadcast({ type: "project", reason: "screen-text", snapshot: snapshot() }) : undefined),
+    tuning: opts.screenTextTuning,
+  });
   footage = new Footage({
     dir: () => lp.dir,
     project: () => lp.project,
@@ -1802,6 +1838,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     embedder: opts.footageEmbedder,
     words: spokenWords,
     meaning,
+    screenText,
     // What is seen, as text: the visual log's scenes are searched too (with or without the model).
     visualLog: (assetId) => visualLogs.logOf(assetId),
     changed: (what) => (what === "state" ? broadcast({ type: "project", reason: "footage", snapshot: snapshot() }) : broadcast({ type: "footage", state: footage!.state() })),
@@ -1809,11 +1846,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   registerFootageRoutes(app, footage);
   chatExtensions.push(footageChatExtension(footage, () => lp.project));
+  chatExtensions.push(screenTextChatExtension(screenText, () => lp.project));
   // The model arrived or left, or the setting changed: look at the queue again.
   const stopFootageModel = footageModel.onChange(() => void footage!.sync().catch(() => {}));
   settings.on(() => void footage!.sync().catch(() => {}));
   const stopMeaningModel = meaningModel.onChange(() => void meaning!.sync().catch(() => {}));
   settings.on(() => void meaning!.sync().catch(() => {}));
+  const stopScreenTextModel = screenTextModel.onChange(() => void screenText!.sync().catch(() => {}));
+  settings.on(() => void screenText!.sync().catch(() => {}));
 
   // ---------- the Text workspace's AI jobs (passages, summary, key words, highlights, translation) ----------
 
@@ -1979,6 +2019,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       desktop: () => !!opts.desktop,
       footageModel: () => footageModel.ready,
       meaningModel: () => meaningModel.ready,
+      screenTextModel: () => screenTextModel.ready,
       extensionTools: () => chatExtensions.flatMap((e) => Object.keys(e.tools)),
     }),
   );
@@ -2620,6 +2661,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       footage?.dispose();
       stopMeaningModel();
       meaning?.dispose();
+      stopScreenTextModel();
+      screenText?.dispose();
       reflection.cancel();
       chat.dispose();
       watcher?.close();

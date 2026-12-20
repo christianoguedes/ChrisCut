@@ -33,6 +33,7 @@ import { reframeModelDir, reframeModelFor } from "../server/reframe-model.js";
 import { faceModelDir, faceModelFor } from "../server/face-model.js";
 import { footageModelDir, footageModelFor } from "../server/footage-model.js";
 import { meaningModelDir, meaningModelFor } from "../server/meaning-model.js";
+import { screenTextModelDir, screenTextModelFor } from "../server/screen-text-model.js";
 import { whisperModelDir, whisperModelFor } from "../server/whisper.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -540,6 +541,7 @@ function createUpdater(): void {
     faceModel: faceModelFor({ dir: faceModelDir(settings.file) }),
     footageModel: footageModelFor({ dir: footageModelDir(settings.file) }),
     meaningModel: meaningModelFor({ dir: meaningModelDir(settings.file) }),
+    screenTextModel: screenTextModelFor({ dir: screenTextModelDir(settings.file) }),
   };
   const where = installedApp();
   if (!where) return;

@@ -13,6 +13,7 @@
  *                                 `downloadReframeModel` on starts the download)
  *   /api/settings/footage-model…  see footage-model.ts (the same, with `downloadFootageModel`)
  *   /api/settings/meaning-model…  see meaning-model.ts (the same, with `downloadMeaningModel`)
+ *   /api/settings/screen-text-model…  see screen-text-model.ts (the same, with `downloadScreenTextModel`)
  *   /api/settings/face-model…     see face-model.ts (the face model of "Who speaks": with `downloadReframeModel`)
  */
 import { existsSync } from "node:fs";
@@ -32,6 +33,7 @@ import { registerSettingsRoutes } from "./settings-routes.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
 import { meaningModelDir, meaningModelFor, registerMeaningModelRoutes, type MeaningModelOptions } from "./meaning-model.js";
+import { registerScreenTextModelRoutes, screenTextModelDir, screenTextModelFor, type ScreenTextModelOptions } from "./screen-text-model.js";
 import { faceModelDir, faceModelFor, registerFaceModelRoutes, type FaceModelOptions } from "./face-model.js";
 import { followLocaleSetting } from "./locale.js";
 import type { UserSettings } from "./settings.js";
@@ -55,6 +57,7 @@ export interface SetupServerOptions {
   /** Footage search model: overrides for tests (fake model server; never the real one). */
   footageModel?: Partial<FootageModelOptions>;
   meaningModel?: Partial<MeaningModelOptions>;
+  screenTextModel?: Partial<ScreenTextModelOptions>;
   /** Tests: the face model's fake server. */
   faceModel?: Partial<FaceModelOptions>;
 }
@@ -78,6 +81,8 @@ export async function startSetupServer(o: SetupServerOptions): Promise<{ url: st
   registerFootageModelRoutes(app, footageModel);
   const meaningModel = meaningModelFor({ dir: meaningModelDir(settings.file), ...o.meaningModel });
   registerMeaningModelRoutes(app, meaningModel);
+  const screenTextModel = screenTextModelFor({ dir: screenTextModelDir(settings.file), ...o.screenTextModel });
+  registerScreenTextModelRoutes(app, screenTextModel);
   const faceModel = faceModelFor({ dir: faceModelDir(settings.file), ...o.faceModel });
   registerFaceModelRoutes(app, faceModel);
   registerSettingsRoutes(app, {
@@ -85,6 +90,7 @@ export async function startSetupServer(o: SetupServerOptions): Promise<{ url: st
     reframeModel,
     footageModel,
     meaningModel,
+    screenTextModel,
     faceModel,
     recursosDir,
     recursosDirIsDefault: () => !settings.value.recursosDir,

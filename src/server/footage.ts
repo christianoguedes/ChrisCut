@@ -50,6 +50,7 @@ import {
   type VisualHit,
 } from "../core/footage-search.js";
 import { withMeaning } from "../core/meaning-search.js";
+import { placeWords } from "../core/screen-text.js";
 import type { MediaInfo } from "../core/probe.js";
 import { t } from "../i18n/index.js";
 import type { Project } from "../schema/project.js";
@@ -73,6 +74,7 @@ import {
 } from "./footage-index.js";
 import type { FootageModelFiles } from "./footage-model.js";
 import type { MeaningSearch } from "./meaning.js";
+import type { ScreenTextSearch } from "./screen-text.js";
 import type { FootageFileStatus, FootageModelStatus, FootageSearchHit, FootageSearchRequest, FootageSearchResponse, FootageState } from "./types.js";
 
 /** The text side of the model is released after this long without a query (ms). */
@@ -117,6 +119,8 @@ export interface FootageHost {
   visualLog?: VisualLogProvider;
   /** The search by meaning of what is said (meaning.ts); absent: words only. */
   meaning?: { search(q: string, sources: TextSource[]): Promise<MeaningSearch> };
+  /** The text on screen (screen-text.ts); absent: not searched. */
+  screenText?: { search(q: string, scope: { asset: string; ranges?: TimeRange[] }[]): Promise<ScreenTextSearch> };
   /** "state": a file's index changed state (the snapshot should go out); "progress": only how far it is. */
   changed(what: "state" | "progress"): void;
   /** Tests: smaller batches, a partial index sooner, a shorter idle time. */
@@ -611,7 +615,10 @@ export class Footage {
     const lexical = q ? searchText(sources, q, { limit: Infinity }) : [];
     // And by its meaning, when that model is there (it never fails the search, nor waits for an index).
     const meant = q && this.host.meaning ? await this.host.meaning.search(q, sources).catch(() => null) : null;
-    const text = meant?.hits.length ? withMeaning(lexical, meant.hits) : lexical;
+    const said = meant?.hits.length ? withMeaning(lexical, meant.hits) : lexical;
+    // And where it is written on screen (what was read so far; it never fails the search either).
+    const written = q && this.host.screenText ? await this.host.screenText.search(q, scope).catch(() => null) : null;
+    const text = written?.hits.length ? [...said, ...written.hits] : said;
 
     // "More like this" compares pictures with a picture: their scores stay relative to the best one.
     const hits: FootageSearchHit[] = mergeHits(visual, text, limit, picture, { pictures: like && !q ? "relative" : "calibrated" }).map((h) => {
@@ -629,6 +636,7 @@ export class Footage {
         ...(h.similarity !== undefined ? { similarity: h.similarity } : {}),
         ...(h.match ? { match: h.match } : {}),
         ...(h.also?.length ? { also: h.also } : {}),
+        ...(h.box ? { box: h.box } : {}),
         ...(places.length ? { timeline: places.map((p) => ({ clip: p.clip, time: r3(p.time) })) } : {}),
       };
     });
@@ -637,6 +645,7 @@ export class Footage {
       looked: { files: looked.files, indexed: looked.indexed, seconds: r3(looked.seconds), total: r3(looked.total) },
       model: this.modelState(),
       ...(meant ? { meaning: { model: meant.model, files: meant.files, indexed: meant.indexed } } : {}),
+      ...(written ? { screenText: { model: written.model, files: written.files, indexed: written.indexed } } : {}),
     };
   }
 
@@ -741,6 +750,7 @@ function hitsForModel(res: FootageSearchResponse, project: Project, picture: boo
     score: h.score,
     ...(h.weak ? { weak: true } : {}),
     ...(h.text ? { text: h.text } : {}),
+    ...(h.box ? { where: placeWords(h.box) } : {}),
     timeline: (h.timeline ?? []).map((p) => ({ clip: p.clip, at: p.time })),
   }));
   const l = res.looked;
@@ -751,6 +761,9 @@ function hitsForModel(res: FootageSearchResponse, project: Project, picture: boo
   const m = res.meaning;
   if (m && m.files > 0 && m.model !== "ready") notes.push("What is said was searched by its words only: the model that finds it by meaning is not downloaded (the person can download it in Settings › Performance).");
   else if (m && m.model === "ready" && m.indexed < m.files) notes.push(`What is said in ${m.files - m.indexed} of ${m.files} transcribed files has not been read for the search by meaning yet (it is being done in the background): try again shortly.`);
+  const w = res.screenText;
+  if (w && w.files > 0 && w.model !== "ready") notes.push("The text written on screen was not searched: the model that reads it is not downloaded (the person can download it in Settings › Performance).");
+  else if (w && w.model === "ready" && w.indexed < w.files) notes.push(`The text on screen of ${w.files - w.indexed} of ${w.files} files has not been read completely yet (it is being done in the background): try again shortly.`);
   if (!hits.length) notes.push("Nothing found.");
   return { hits, searched: { files: l.files, indexed: l.indexed, seconds: l.seconds, of: l.total }, ...(notes.length ? { note: notes.join(" ") } : {}) };
 }
@@ -766,7 +779,7 @@ export function footageChatExtension(footage: Footage, project: () => Project): 
     tools: {
       search_footage: {
         description:
-          "Finds moments in the project's media by a description of what is SEEN (semantic search over the footage index: one picture per second) and by what is SAID (the transcripts' words; also the visual logs' descriptions when there are any). With the speech meaning model (optional), what is said is also found by its meaning: a query like \"where the price is explained\" finds the passage even when none of its words were used, in any language; such a hit has by \"speech\" and match \"meaning\", its text is the passage, and its range is the whole passage (several sentences), so read the script there before cutting. query: a short descriptive phrase of what the picture shows (\"two people sitting on rocks by the sea\", \"aerial view of a street\"), in any language, or words that were spoken. scope: \"library\" (default, every file of the project) or \"timeline\" (only the parts the clips play). assets: only these asset ids. Returns hits best first: asset, file, at (the best moment, seconds IN THE FILE; for a \"log\" hit, the frame of the described scene that looks most like the query), range [start, end] in the file, by (\"visual\", \"speech\" or \"log\"), score (0..1: how likely the hit is what was asked, comparable between hits found by picture, by words and by meaning; under 0.3 it is marked weak and is usually not it: check before relying on it), also (the other ways that found the same moment), text (the words or the description) and timeline (where that moment is in the edit: clip id and timeline seconds; empty when that part of the file is not on the timeline). `searched` says how much footage was looked at; `note` says when the index or the model is missing.",
+          "Finds moments in the project's media by a description of what is SEEN (semantic search over the footage index: one picture per second), by what is SAID (the transcripts' words; also the visual logs' descriptions when there are any) and by what is WRITTEN on screen (titles, captions burnt into the picture, signs, name tags, slides: the text read on each second, when its model is there). With the speech meaning model (optional), what is said is also found by its meaning: a query like \"where the price is explained\" finds the passage even when none of its words were used, in any language; such a hit has by \"speech\" and match \"meaning\", its text is the passage, and its range is the whole passage (several sentences), so read the script there before cutting. query: a short descriptive phrase of what the picture shows (\"two people sitting on rocks by the sea\", \"aerial view of a street\"), in any language, or words that were spoken or written. scope: \"library\" (default, every file of the project) or \"timeline\" (only the parts the clips play). assets: only these asset ids. Returns hits best first: asset, file, at (the best moment, seconds IN THE FILE; for a \"log\" hit, the frame of the described scene that looks most like the query; for a \"screen\" hit, a second the text is on screen), range [start, end] in the file (for \"screen\": while the text stays on screen), by (\"visual\", \"speech\", \"log\" or \"screen\"), score (0..1: how likely the hit is what was asked, comparable between hits found by picture, by words, by meaning and on screen; under 0.3 it is marked weak and is usually not it: check before relying on it), also (the other ways that found the same moment: \"screen\" on a speech hit means the words are also written there), text (the words, the description, or the lines read on screen, which may have a wrong letter), where (screen hits: where the text is in the frame) and timeline (where that moment is in the edit: clip id and timeline seconds; empty when that part of the file is not on the timeline). `searched` says how much footage was looked at; `note` says when an index or a model is missing.",
         shape: { query: z.string().min(1), scope, assets: z.array(z.string()).optional(), limit: z.number().int().min(1).max(LIMIT_MAX).optional() },
         run: async (i) => {
           try {
@@ -798,7 +811,8 @@ export function footageChatExtension(footage: Footage, project: () => Project): 
         "",
         "`search_footage` finds where something is shown or said in the project's media, and `find_similar` finds moments that look like one you already have. Use them instead of guessing times or asking the person to scrub. Write the query as a short descriptive phrase of the picture (\"a dog running on the beach\"), not a question or a list of keywords.",
         "What is said is found by its words and, when the meaning model is there, by its meaning: ask in plain words what the passage is about.",
-        "The picture search is good at scenes, people, actions and places; it is weak on colours, visual style, small objects and text on screen, and it always returns its best guess: treat `weak` hits as maybe absent and, for a moment that is on the timeline, look at it (`screenshot` at its timeline time) before relying on it. Hit times are seconds in the file; `timeline` gives the same moment in the edit.",
+        "What is written on screen (titles, captions, signs, name tags) is found by the text read on each second, when that model is there; `read_screen_text` gives all of it for a file, with times and where it is.",
+        "The picture search is good at scenes, people, actions and places; it is weak on colours, visual style and small objects, and it always returns its best guess: treat `weak` hits as maybe absent and, for a moment that is on the timeline, look at it (`screenshot` at its timeline time) before relying on it. Hit times are seconds in the file; `timeline` gives the same moment in the edit.",
       ].join("\n"),
   };
 }

@@ -30,6 +30,7 @@ import { whisperPanel } from "./whisper-panel.js";
 import { reframeModelPanel } from "./reframe-model-panel.js";
 import { footageModelPanel } from "./footage-model-panel.js";
 import { meaningModelPanel } from "./meaning-model-panel.js";
+import { screenTextModelPanel } from "./screen-text-model-panel.js";
 import { cachePanel } from "./cache-panel.js";
 import { appUpdateState, updatesSection } from "./app-update.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
@@ -306,7 +307,8 @@ export async function openSettings(
   const footageModel = footageModelPanel({ settings: () => s, save: savePref, message: (text, kind) => showStatus(text, kind ?? "") });
   // The model that finds what is said by its meaning, right after.
   const meaningModel = meaningModelPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
-  reframeModel.el.append(...footageModel.rows, ...meaningModel.rows);
+  const screenTextModel = screenTextModelPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
+  reframeModel.el.append(...footageModel.rows, ...meaningModel.rows, ...screenTextModel.rows);
   // ---- Performance › Project cache: its size by kind, and cleaning.
   const cache = cachePanel({ message: (text, kind) => showStatus(text, kind ?? "") });
   // Updates: only where the app can update itself (the desktop app, packaged).
@@ -522,6 +524,7 @@ export async function openSettings(
     reframeModel.dispose();
     footageModel.dispose();
     meaningModel.dispose();
+    screenTextModel.dispose();
     cache.dispose();
     updates?.dispose();
     memoryListener = null;

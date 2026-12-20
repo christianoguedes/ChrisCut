@@ -75,7 +75,7 @@ export class BackgroundMark {
     }
     const pct = Math.round((run?.progress ?? 0) * 100);
     const lines = [t("footageUi.bgTitle")];
-    if (run) lines.push(run.kind === "footage" ? t("footageUi.bgFootage", { label: run.label, pct }) : run.kind === "visual-log" ? t("footageUi.bgVisualLog", { label: run.label, pct }) : run.kind === "meaning" ? t("meaning.bg", { label: run.label, pct }) : t("footageUi.bgOther", { label: run.label, pct }));
+    if (run) lines.push(run.kind === "footage" ? t("footageUi.bgFootage", { label: run.label, pct }) : run.kind === "visual-log" ? t("footageUi.bgVisualLog", { label: run.label, pct }) : run.kind === "meaning" ? t("meaning.bg", { label: run.label, pct }) : run.kind === "screen-text" ? t("screenText.bg", { label: run.label, pct }) : t("footageUi.bgOther", { label: run.label, pct }));
     if (waiting > 0) lines.push(tn("footageUi.bgWaiting", waiting));
     if (s.hold) lines.push(s.hold === "user" ? t("footageUi.bgHoldUser") : s.hold === "battery" ? t("footageUi.bgHoldBattery") : t("footageUi.bgHoldBusy"));
     lines.push(s.paused ? t("footageUi.bgResume") : t("footageUi.bgPause"));

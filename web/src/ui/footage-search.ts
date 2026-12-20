@@ -45,7 +45,7 @@ export interface FootageSearchEnv {
 
 const SCOPE_KEY = "chrisCut.footageScope";
 const DEBOUNCE_MS = 250;
-const HOW = { visual: ["image", "footageUi.byVisual"], speech: ["ask", "footageUi.bySpeech"], log: ["eye", "footageUi.byLog"] } as const;
+const HOW = { visual: ["image", "footageUi.byVisual"], speech: ["ask", "footageUi.bySpeech"], log: ["eye", "footageUi.byLog"], screen: ["textTool", "screenText.onScreen"] } as const;
 
 /** 65.3 → "1:05", 3725 → "1:02:05". */
 export function clock(s: number): string {
@@ -92,7 +92,10 @@ export function lookedLine(res: FootageSearchResponse): HTMLElement | null {
   const m = res.meaning;
   // What is said is still being read for the search by meaning: a second line of the tooltip.
   const reading = m && m.model === "ready" && m.indexed < m.files ? tn("meaning.lookedTip", m.files - m.indexed) : "";
-  const tip = [l.indexed < l.files || pct < 100 ? t("footageUi.lookedTip", { pct }) : "", reading].filter(Boolean).join("\n");
+  const w = res.screenText;
+  // And the text on screen still being read.
+  const screen = w && w.model === "ready" && w.indexed < w.files ? tn("screenText.lookedTip", w.files - w.indexed) : "";
+  const tip = [l.indexed < l.files || pct < 100 ? t("footageUi.lookedTip", { pct }) : "", reading, screen].filter(Boolean).join("\n");
   return h("div", { class: "fq-foot", "data-looked": `${l.indexed}/${l.files}`, ...(tip ? { "data-tip": tip, "aria-label": tip } : {}) }, tn("footageUi.looked", l.files, { indexed: l.indexed }));
 }
 
@@ -155,6 +158,18 @@ export const MEANING_OFFER: OfferKind = {
   download: () => api.meaningModelDownload(),
   cancel: () => api.meaningModelCancel(),
   text: { offer: "meaning.offer", progress: "meaning.offerProgress", paused: "meaning.offerPaused" },
+};
+
+/** The model that reads the text on screen. */
+export const SCREEN_TEXT_OFFER: OfferKind = {
+  icon: "textTool",
+  tip: "screenText.onboardingTip",
+  dismissKey: "chrisCut.screenTextOfferDismissed",
+  act: "screen-text-offer",
+  status: () => api.screenTextModel(),
+  download: () => api.screenTextModelDownload(),
+  cancel: () => api.screenTextModelCancel(),
+  text: { offer: "screenText.offer", progress: "screenText.offerProgress", paused: "screenText.offerPaused" },
 };
 
 /**
@@ -297,6 +312,7 @@ export class FootageSearch {
   private indexLoaded = false;
   private readonly offer: ModelOffer;
   private readonly meaningOffer: ModelOffer;
+  private readonly screenOffer: ModelOffer;
   private scope: "timeline" | "library" = localStorage.getItem(SCOPE_KEY) === "library" ? "library" : "timeline";
   private rows: Row[] = [];
   private active = -1;
@@ -320,7 +336,8 @@ export class FootageSearch {
     this.el = h("div", { class: "fq" }, this.box);
     this.offer = new ModelOffer(FOOTAGE_OFFER, { ready: () => this.run(true), message: env.message });
     this.meaningOffer = new ModelOffer(MEANING_OFFER, { ready: () => this.run(true), message: env.message });
-    this.drop.append(this.list, this.progress, this.offer.el, this.meaningOffer.el, this.foot);
+    this.screenOffer = new ModelOffer(SCREEN_TEXT_OFFER, { ready: () => this.run(true), message: env.message });
+    this.drop.append(this.list, this.progress, this.offer.el, this.meaningOffer.el, this.screenOffer.el, this.foot);
     this.showScope();
 
     this.input.addEventListener("input", () => ((this.clearBtn.hidden = !this.input.value), this.changed()));
@@ -379,6 +396,7 @@ export class FootageSearch {
     this.drop.hidden = true;
     this.offer.hide();
     this.meaningOffer.hide();
+    this.screenOffer.hide();
     this.drop.remove();
     if (document.activeElement === this.input) this.input.blur();
   }
@@ -525,6 +543,9 @@ export class FootageSearch {
     // One offer row at a time, the pictures' first; the meaning model's only where there is something said.
     const meaningWanted = !!res.meaning && res.meaning.model !== "ready" && res.meaning.files > 0;
     this.meaningOffer.show(meaningWanted && !this.offer.visible ? res.meaning!.model : "ready");
+    // Then the text on screen's, where there are pictures to read.
+    const screenWanted = !!res.screenText && res.screenText.model !== "ready" && res.screenText.files > 0;
+    this.screenOffer.show(screenWanted && !this.offer.visible && !this.meaningOffer.visible ? res.screenText!.model : "ready");
     const same = was ? this.rows.findIndex((r) => r.hit.asset === was.asset && r.hit.peak === was.peak && r.hit.source === was.source) : -1;
     this.active = -1;
     this.setActive(same >= 0 ? same : this.rows.length ? 0 : -1, !quiet);

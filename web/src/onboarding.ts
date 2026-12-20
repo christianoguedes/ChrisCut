@@ -157,6 +157,14 @@ function localModels(): HTMLElement {
       name: t("meaning.title"),
       tip: t("meaning.onboardingTip"),
     }),
+    row({
+      act: "ob-screen-text-model",
+      checked: settings.downloadScreenTextModel !== false,
+      save: (on) => void save({ downloadScreenTextModel: on }),
+      status: api.screenTextModel,
+      name: t("screenText.title"),
+      tip: t("screenText.onboardingTip"),
+    }),
   );
 }
 

@@ -35,6 +35,7 @@ const LABEL: Record<string, MessageKey> = {
   visualLog: "cache.kindVisualLog",
   footageIndex: "cache.kindFootageIndex",
   meaningIndex: "cache.kindMeaningIndex",
+  screenText: "cache.kindScreenText",
   autoEdit: "cache.kindAutoEdit",
   animationVersions: "cache.kindAnimationVersions",
   captions: "cache.kindCaptions",
@@ -48,6 +49,7 @@ const COSTLY: Record<string, MessageKey> = {
   voiceIsolator: "cache.costlyVoiceIsolator",
   visualLog: "cache.costlyVisualLog",
   footageIndex: "cache.costlyFootageIndex",
+  screenText: "cache.costlyScreenText",
   autoEdit: "cache.costlyAutoEdit",
   other: "cache.costlyOther",
 };

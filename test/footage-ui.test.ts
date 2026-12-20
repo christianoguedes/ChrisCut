@@ -214,8 +214,9 @@ async function openPage(r: Running): Promise<void> {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.addInitScript(() => {
     localStorage.setItem("chrisCut.chatOpen", "0");
-    // The meaning model's offer has its own test (meaning-ui.test.ts): only the pictures' one here.
+    // The meaning and screen text models' offers have their own tests (meaning-ui, screen-text-ui): only the pictures' one here.
     localStorage.setItem("chrisCut.meaningOfferDismissed", "1");
+    localStorage.setItem("chrisCut.screenTextOfferDismissed", "1");
   });
   await page.goto(r.srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips === 3, null, { timeout: 90_000 });
@@ -799,9 +800,9 @@ describe("with the model", () => {
     const card = page.locator("dialog.settings .rfm-panel");
     const line = card.locator(".ftm-row");
     await line.waitFor();
-    // Under the auto reframe and face models, in the same card (the meaning model's row follows).
+    // Under the auto reframe and face models, in the same card (the meaning and screen text models' rows follow).
     expect(await card.locator(".set-label").textContent()).toBe(t("reframe.localModels"));
-    expect(await card.locator(".set-row").count()).toBe(5);
+    expect(await card.locator(".set-row").count()).toBe(6);
     expect((await line.locator("span").first().textContent())?.trim()).toBe(t("footage.title"));
     const status = await call<FootageModelStatus>(r, "GET", "/api/settings/footage-model");
     expect(status.state).toBe("ready");

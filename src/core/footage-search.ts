@@ -595,8 +595,8 @@ export interface TextHit {
   peak: number;
   /** 1: every word of the query, in a row. Less: some of them, or not in a row. */
   score: number;
-  source: "speech" | "log";
-  /** The words around the match, or the scene's description (a passage, for a hit by meaning). */
+  source: "speech" | "log" | "screen";
+  /** The words around the match, the scene's description (a passage, for a hit by meaning), or the lines on screen. */
   text: string;
   /** Found by the meaning of what is said (`src/core/meaning-search.ts`), not by its words. */
   match?: "meaning";
@@ -768,7 +768,7 @@ export function searchText(sources: TextSource[], query: string, opts: { limit?:
 // ---------------------------------------------------------------------------
 // One list
 
-export type HitWay = "visual" | "speech" | "log";
+export type HitWay = "visual" | "speech" | "log" | "screen";
 
 export interface FootageHit {
   asset: string;
@@ -783,8 +783,10 @@ export interface FootageHit {
   match?: "meaning";
   /** The other ways that found the same moment (a picture inside what is said there). */
   also?: HitWay[];
-  /** Speech: the words around the match (a passage, for a hit by meaning). Log: the scene's description. */
+  /** Speech: the words around the match (a passage, for a hit by meaning). Log: the scene's description. Screen: the lines read there. */
   text?: string;
+  /** Screen: where the matching lines are, as fractions of the frame (x, y, width, height). */
+  box?: [number, number, number, number];
   /** Visual, a described scene shown at its best frame, and a row joined with a picture: that frame's cosine against the query. */
   similarity?: number;
   /** Where the peak shows on the timeline (absent: not in the edit). */
@@ -819,38 +821,81 @@ export const joinRelevance = (a: number, b: number) => 1 - (1 - a) * (1 - b);
 const JOIN_PAD = 1;
 
 /**
+ * A screen hit that matched only part of the query, or a word one letter off:
+ * its share of the query's words counts this much less than in what is said
+ * (words read on a frame are wrong more often than a transcript's). Measured
+ * with the other ways, docs/PLAN-SCREEN-TEXT.md, section 6.
+ */
+export const SCREEN_PARTIAL = 0.8;
+
+/** A screen hit's own relevance: 1 for the whole query in a row, else its score × `SCREEN_PARTIAL`. */
+export const screenRelevance = (score: number) => (score >= 1 ? 1 : score * SCREEN_PARTIAL);
+
+/**
  * Visual and text hits in one list, best first, on one scale: how likely
  * each hit is what was asked (`score`). A word hit keeps its score (1: said
- * word for word); a hit by meaning its `meaningRank`; a picture
- * `pictureRelevance(cosine)`. A row under `RELEVANCE_WEAK` is `weak`.
+ * word for word); a hit by meaning its `meaningRank`; a hit of the text on
+ * screen (`source: "screen"`, src/core/screen-text.ts) `screenRelevance`; a
+ * picture `pictureRelevance(cosine)`. A row under `RELEVANCE_WEAK` is `weak`.
  *
  * The same moment found two ways is one row (`joinRelevance` of the two):
- * a picture hit (cosine at least `WEAK_SIMILARITY`) whose peak is within a
- * speech hit of the same file (a second on each side) joins the best such
- * hit, which takes the picture's peak and `also: ["visual"]`; a speech hit
- * takes one picture, the best. With `seen` (`visualSupport`) a scene whose
- * description matched is shown at its frame that looks most like the query
- * and joined with that frame's relevance; a picture hit inside such a scene
- * is that scene. On a tie a text hit comes first, then the one whose picture
- * looks more like the query (equal descriptions), then the order given.
+ * - a screen hit whose time touches a speech hit of the same file (a second
+ *   on each side) joins the best such hit, which takes `also: ["screen"]`
+ *   (one screen hit per speech hit; the speech hit keeps its words and frame);
+ * - a picture hit (cosine at least `WEAK_SIMILARITY`) whose peak is within a
+ *   speech hit (a second on each side) or inside a screen hit joins the best
+ *   such row, which takes `"visual"` in `also` (a speech row takes the
+ *   picture's frame, a screen row keeps its own: the text is on it); each row
+ *   takes one picture, the best;
+ * - with `seen` (`visualSupport`) a scene whose description matched is shown
+ *   at its frame that looks most like the query and joined with that frame's
+ *   relevance; a picture hit inside such a scene is that scene.
+ * On a tie a text hit comes first, then the one whose picture looks more like
+ * the query (equal descriptions), then the order given.
  *
  * `pictures: "relative"` ("more like this": pictures against a picture, whose
  * cosines sit much higher) keeps the visual hits' relative score and weak rule.
  */
 export function mergeHits(visual: VisualHit[], text: TextHit[], limit = 8, seen?: (hit: TextHit) => Seen | null, opts: { pictures?: "calibrated" | "relative" } = {}): FootageHit[] {
   if (opts.pictures === "relative") return mergeRelative(visual, text, limit, seen);
-  /** Each row's own relevance (words, meaning, or its picture), and the best picture joined to it. */
+  /** Each row's own relevance (words, meaning, screen text, or its picture), and the best picture joined to it. */
   const own = new Map<FootageHit, number>();
   const picture = new Map<FootageHit, number>();
-  const rows: FootageHit[] = text.map((h) => {
+  const rows: FootageHit[] = [];
+  const screens: TextHit[] = [];
+  for (const h of text) {
+    if (h.source === "screen") {
+      screens.push(h);
+      continue;
+    }
     const s = h.source === "log" && seen ? seen(h) : null;
     const out: FootageHit = s ? { ...h, peak: s.peak, similarity: s.similarity } : { ...h };
     own.set(out, h.score);
     if (s && s.similarity >= WEAK_SIMILARITY) picture.set(out, pictureRelevance(s.similarity));
-    return out;
-  });
+    rows.push(out);
+  }
   const isScene = (h: FootageHit) => h.source === "log" && h.similarity !== undefined;
   const relevance = (h: FootageHit) => (picture.has(h) ? joinRelevance(own.get(h)!, picture.get(h)!) : own.get(h)!);
+  const addAlso = (h: FootageHit, way: HitWay) => {
+    if (!h.also?.includes(way)) h.also = [...(h.also ?? []), way];
+  };
+  // The text on screen: with what is said at the same moment, else its own row.
+  const said = rows.filter((h) => h.source === "speech");
+  const tookScreen = new Set<FootageHit>();
+  for (const s of screens) {
+    const rel = screenRelevance(s.score);
+    const host = said.filter((h) => !tookScreen.has(h) && h.asset === s.asset && s.start <= h.end + JOIN_PAD && s.end >= h.start - JOIN_PAD).sort((a, b) => relevance(b) - relevance(a))[0];
+    if (host) {
+      tookScreen.add(host);
+      own.set(host, joinRelevance(own.get(host)!, rel));
+      addAlso(host, "screen");
+      continue;
+    }
+    const { box, read: _read, size: _size, ...rest } = s as TextHit & { box?: FootageHit["box"]; read?: number; size?: number };
+    const row: FootageHit = { ...rest, source: "screen", ...(box ? { box } : {}) };
+    own.set(row, rel);
+    rows.push(row);
+  }
   const took = new Set<FootageHit>();
   const pictures: FootageHit[] = [];
   for (const v of visual) {
@@ -860,21 +905,26 @@ export function mergeHits(visual: VisualHit[], text: TextHit[], limit = 8, seen?
     const scene = rows.find((h) => isScene(h) && h.asset === v.asset && v.peak >= h.start && (v.peak < h.end || h.end === h.start));
     if (scene) {
       if (sure && pr > (picture.get(scene) ?? 0)) picture.set(scene, pr);
-      if (sure && !scene.also) scene.also = ["visual"];
+      if (sure) addAlso(scene, "visual");
       continue;
     }
-    // Inside what is said there: one row, at the picture's frame.
-    const said = sure
+    // Inside what is said or written there: one row.
+    const host = sure
       ? rows
-          .filter((h) => h.source === "speech" && !took.has(h) && h.asset === v.asset && v.peak >= h.start - JOIN_PAD && v.peak <= h.end + JOIN_PAD)
+          .filter(
+            (h) =>
+              !took.has(h) &&
+              h.asset === v.asset &&
+              ((h.source === "speech" && v.peak >= h.start - JOIN_PAD && v.peak <= h.end + JOIN_PAD) || (h.source === "screen" && v.peak >= h.start && v.peak < h.end)),
+          )
           .sort((a, b) => relevance(b) - relevance(a))[0]
       : undefined;
-    if (said) {
-      took.add(said);
-      picture.set(said, pr);
-      said.peak = v.peak;
-      said.similarity = v.similarity;
-      said.also = ["visual"];
+    if (host) {
+      took.add(host);
+      picture.set(host, pr);
+      if (host.source === "speech") host.peak = v.peak;
+      host.similarity = v.similarity;
+      addAlso(host, "visual");
       continue;
     }
     const row: FootageHit = { asset: v.asset, start: v.start, end: v.end, peak: v.peak, score: v.score, similarity: v.similarity, source: "visual" };

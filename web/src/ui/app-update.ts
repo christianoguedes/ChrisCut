@@ -55,6 +55,7 @@ const RESOURCE_LABEL: Record<string, () => string> = {
   faceModel: () => t("appUpdate.res.faceModel"),
   footageModel: () => t("appUpdate.res.footageModel"),
   meaningModel: () => t("appUpdate.res.meaningModel"),
+  screenTextModel: () => t("screenText.title"),
 };
 
 const pct = (p?: { received: number; total: number }) => (p && p.total ? Math.min(100, Math.floor((p.received / p.total) * 100)) : 0);

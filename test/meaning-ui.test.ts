@@ -155,6 +155,8 @@ async function openPage(r: Running, o: { pictureOffer?: boolean; clips: number }
   const pictureOffer = !!o.pictureOffer;
   await page.addInitScript((show) => {
     localStorage.setItem("chrisCut.chatOpen", "0");
+    // The screen text model's offer has its own test (screen-text-ui.test.ts).
+    localStorage.setItem("chrisCut.screenTextOfferDismissed", "1");
     if (!show) localStorage.setItem("chrisCut.footageOfferDismissed", "1");
   }, pictureOffer);
   await page.goto(r.srv.url);

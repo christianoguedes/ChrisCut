@@ -102,6 +102,8 @@ export const SettingsSchema = z.object({
   downloadFootageModel: z.boolean().default(false),
   /** First-run setup choice: download the speech meaning model (gte-multilingual-base, about 345 MB) when the setup is finished. Offered, not pre-ticked. */
   downloadMeaningModel: z.boolean().default(false),
+  /** First-run setup choice: download the model that reads the text on screen (PP-OCRv6 small, about 31 MB) when the setup is finished. Pre-ticked: small, and it gives the assistant what is written in the footage. */
+  downloadScreenTextModel: z.boolean().default(true),
   /** Footage search: index the project's media on its own, in the background, once the model is downloaded. */
   footageIndexAuto: z.boolean().default(true),
   /** Language of the app: "auto" follows the system's. */

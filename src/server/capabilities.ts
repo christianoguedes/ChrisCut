@@ -45,6 +45,8 @@ export interface CapabilitiesHost {
   footageModel?(): boolean | undefined;
   /** The speech meaning model is downloaded (meaning-model.ts). */
   meaningModel?(): boolean | undefined;
+  /** The model that reads the text on screen is downloaded (screen-text-model.ts). */
+  screenTextModel?(): boolean | undefined;
   /** Claude Code is signed in; absent or undefined: not known (taken as available). */
   claude?(): boolean | undefined;
   /** Names of the tools the ChatExtensions registered (a capability whose tools are missing is not told). */
@@ -83,6 +85,8 @@ export function requirementState(h: CapabilitiesHost): RequirementState {
   if (footage !== undefined) state.footageModel = footage;
   const meaning = h.meaningModel?.();
   if (meaning !== undefined) state.meaningModel = meaning;
+  const screen = h.screenTextModel?.();
+  if (screen !== undefined) state.screenTextModel = screen;
   const claude = h.claude?.();
   if (claude !== undefined) state.claude = claude;
   return state;

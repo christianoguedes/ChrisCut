@@ -107,6 +107,8 @@ export interface SettingsRoutesOptions {
   footageModel?: { download(): Promise<void> };
   /** The speech meaning model: its download starts when the setup is finished with `downloadMeaningModel` on. */
   meaningModel?: { download(): Promise<void> };
+  /** The model that reads the text on screen: its download starts when the setup is finished with `downloadScreenTextModel` on. */
+  screenTextModel?: { download(): Promise<void> };
   /** The face model of "Who speaks": downloaded with the person detector (the same `downloadReframeModel` choice). */
   faceModel?: { download(): Promise<void> };
 }
@@ -157,6 +159,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       memoryAuto: v.memoryAuto,
       downloadFootageModel: v.downloadFootageModel,
       downloadMeaningModel: v.downloadMeaningModel,
+      downloadScreenTextModel: v.downloadScreenTextModel,
       footageIndexAuto: v.footageIndexAuto,
       updateCheck: v.updateCheck,
       updateDownload: v.updateDownload,
@@ -220,6 +223,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.memoryAuto === "boolean") patch.memoryAuto = b.memoryAuto;
       if (typeof b.downloadFootageModel === "boolean") patch.downloadFootageModel = b.downloadFootageModel;
       if (typeof b.downloadMeaningModel === "boolean") patch.downloadMeaningModel = b.downloadMeaningModel;
+      if (typeof b.downloadScreenTextModel === "boolean") patch.downloadScreenTextModel = b.downloadScreenTextModel;
       if (typeof b.footageIndexAuto === "boolean") patch.footageIndexAuto = b.footageIndexAuto;
       for (const k of UPDATE_SETTING_KEYS) if (typeof b[k] === "boolean") patch[k] = b[k] as boolean;
       if (b.locale === "auto" || isLocale(b.locale)) patch.locale = b.locale;
@@ -266,6 +270,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       }
       if (patch.onboarded === true && settings.value.downloadFootageModel) void o.footageModel?.download();
       if (patch.onboarded === true && settings.value.downloadMeaningModel) void o.meaningModel?.download();
+      if (patch.onboarded === true && settings.value.downloadScreenTextModel) void o.screenTextModel?.download();
       res.json(view());
     }),
   );

@@ -13,10 +13,10 @@
     {
       "title": { "en": "Find any moment", "pt": "Encontre qualquer momento", "es": "Encuentra cualquier momento", "zh": "找到任何片段" },
       "text": {
-        "en": "Search your footage by what it shows or by what is said, even in other words (Ctrl/Cmd+F).",
-        "pt": "Busque nas suas gravações pelo que aparece ou pelo que é dito, mesmo com outras palavras (Ctrl/Cmd+F).",
-        "es": "Busca en tus grabaciones por lo que se ve o por lo que se dice, incluso con otras palabras (Ctrl/Cmd+F).",
-        "zh": "按画面内容或说话内容搜索素材，换一种说法也能找到（Ctrl/Cmd+F）。"
+        "en": "Search your footage by what it shows, by what is said (even in other words) or by the text written on screen (Ctrl/Cmd+F).",
+        "pt": "Busque nas suas gravações pelo que aparece, pelo que é dito (mesmo com outras palavras) ou pelo texto escrito na tela (Ctrl/Cmd+F).",
+        "es": "Busca en tus grabaciones por lo que se ve, por lo que se dice (incluso con otras palabras) o por el texto escrito en pantalla (Ctrl/Cmd+F).",
+        "zh": "按画面内容、说话内容（换一种说法也能找到）或屏幕上的文字搜索素材（Ctrl/Cmd+F）。"
       }
     },
     {
@@ -56,5 +56,5 @@
       }
     }
   ],
-  "resources": ["footageModel", "meaningModel", "faceModel"]
+  "resources": ["footageModel", "meaningModel", "screenTextModel", "faceModel"]
 }

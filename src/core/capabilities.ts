@@ -19,7 +19,7 @@
  */
 
 /** Something a way of using a capability depends on, checked on this machine by the server. */
-export type Requirement = "elevenlabs" | "whisperModel" | "whisperBinary" | "deepFilter" | "modnet" | "reframeModel" | "faceModel" | "footageModel" | "meaningModel" | "remotion" | "desktop" | "claude";
+export type Requirement = "elevenlabs" | "whisperModel" | "whisperBinary" | "deepFilter" | "modnet" | "reframeModel" | "faceModel" | "footageModel" | "meaningModel" | "screenTextModel" | "remotion" | "desktop" | "claude";
 
 export interface RequirementInfo {
   kind: "key" | "model" | "bundled" | "engine" | "desktop" | "assistant";
@@ -37,6 +37,7 @@ export const REQUIREMENTS: Record<Requirement, RequirementInfo> = {
   faceModel: { kind: "model", needs: "the face model (MediaPipe Face Landmarker, about 5 MB: the person downloads it in Settings › Performance, or from the Auto reframe window when choosing \"Who speaks\")" },
   footageModel: { kind: "model", needs: "the footage search model (SigLIP 2, about 750 MB: the person downloads it in Settings, or at the first search)" },
   meaningModel: { kind: "model", needs: "the speech meaning model (gte-multilingual-base, about 345 MB: the person downloads it in Settings › Performance, or from the search field)" },
+  screenTextModel: { kind: "model", needs: "the model that reads the text on screen (PP-OCRv6 small, about 31 MB: the person downloads it in Settings › Performance, or from the search field)" },
   remotion: { kind: "engine", needs: "Remotion installed (Settings › Remotion animations)" },
   desktop: { kind: "desktop", needs: "the desktop app (this session runs in a browser)" },
   claude: { kind: "assistant", needs: "Claude Code signed in (Settings › AI assistants)" },
@@ -394,7 +395,16 @@ export const CAPABILITIES: Capability[] = [
       { name: "by picture", needs: ["footageModel"], cost: "local, slow to index (in the background, about 7 minutes per hour of footage on 4 processor cores), then instant" },
       { name: "by text (transcripts and visual logs only)", needs: [], cost: "instant" },
       { name: "by the meaning of what is said", needs: ["meaningModel"], cost: "local; a transcript is read once in the background (about half a minute per hour of speech), then instant" },
+      { name: "by the text written on screen", needs: ["screenTextModel"], cost: "local; a file is read once in the background (about 14 minutes per hour of footage on 2 processor cores), then instant" },
     ],
+    extension: true,
+  },
+  {
+    id: "screenText",
+    title: "Text on screen",
+    what: "What is WRITTEN in the picture of a file (titles, lower thirds and name tags, captions burnt in, signs, slides, credits), with times and where it is in the frame: who is on screen, what a slide says, where not to put a caption or a title. It is also in the visual log and found by the footage search.",
+    how: { skill: "chriscut-footage", tools: ["read_screen_text"], note: "a letter may be read wrong: check names with screenshot before writing them" },
+    ways: [{ needs: ["screenTextModel"], cost: "local; read once per file in the background (about 14 minutes per hour of footage), then instant" }],
     extension: true,
   },
   {

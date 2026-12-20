@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "meaningIndex" | "frameShot" | "frameShotMarked" | "stills";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "meaningIndex" | "screenText" | "frameShot" | "frameShotMarked" | "stills";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -32,6 +32,7 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   footageIndex: { "en-US": ["footage-index"], "pt-BR": ["indice-de-imagens"], es: ["indice-de-imagenes"], "zh-CN": ["画面索引"] },
   /** Inside the cache folder: the passages of each transcript read for the search by meaning (src/server/meaning-index.ts). */
   meaningIndex: { "en-US": ["meaning-index"], "pt-BR": ["indice-de-significado"], es: ["indice-de-significado"], "zh-CN": ["语义索引"] },
+  screenText: { "en-US": ["screen-text"], "pt-BR": ["texto-na-tela"], es: ["texto-en-pantalla"], "zh-CN": ["屏幕文字"] },
   /** In the attachments folder: the stem of a frame of the edit the person marked for the assistant (frame markup). */
   frameShot: { "en-US": ["frame"], "pt-BR": ["quadro"], es: ["fotograma"], "zh-CN": ["帧"] },
   /** Suffix of the same picture with the marks drawn on it. */

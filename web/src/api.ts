@@ -20,6 +20,7 @@ import type {
   BackgroundState,
   FootageModelStatus,
   MeaningModelStatus,
+  ScreenTextModelStatus,
   FootageSearchRequest,
   FootageSearchResponse,
   FootageState,
@@ -250,6 +251,7 @@ export type SettingsPatch = Partial<
     | "memoryAuto"
     | "downloadFootageModel"
     | "downloadMeaningModel"
+    | "downloadScreenTextModel"
     | "footageIndexAuto"
     | "updateCheck"
     | "updateDownload"
@@ -357,6 +359,10 @@ export const api = {
   meaningModelDownload: () => req<MeaningModelStatus>("POST", "/api/settings/meaning-model/download", {}),
   meaningModelCancel: () => req<MeaningModelStatus>("DELETE", "/api/settings/meaning-model/download"),
   meaningModelRemove: () => req<MeaningModelStatus>("DELETE", "/api/settings/meaning-model"),
+  screenTextModel: () => req<ScreenTextModelStatus>("GET", "/api/settings/screen-text-model"),
+  screenTextModelDownload: () => req<ScreenTextModelStatus>("POST", "/api/settings/screen-text-model/download", {}),
+  screenTextModelCancel: () => req<ScreenTextModelStatus>("DELETE", "/api/settings/screen-text-model/download"),
+  screenTextModelRemove: () => req<ScreenTextModelStatus>("DELETE", "/api/settings/screen-text-model"),
   /** Footage search (server/footage.ts): each file's index, the search, indexing files now (in front), a result's picture. */
   footage: () => req<FootageState>("GET", "/api/footage"),
   footageSearch: (r: FootageSearchRequest) => req<FootageSearchResponse>("POST", "/api/footage/search", r),

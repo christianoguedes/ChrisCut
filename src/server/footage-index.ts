@@ -180,7 +180,7 @@ const MODEL_PICTURE = `format=rgb24,scale=${FOOTAGE_SIZE}:${FOOTAGE_SIZE}:flags=
 
 type Child = ChildProcessByStdio<null, Readable, Readable>;
 
-function ffmpegProcess(args: string[], signal?: AbortSignal): { child: Child; done: Promise<void> } {
+export function ffmpegProcess(args: string[], signal?: AbortSignal): { child: Child; done: Promise<void> } {
   const child = spawn(ffmpegPath(), ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...args], { windowsHide: true, signal, stdio: ["ignore", "pipe", "pipe"] });
   lowerPriority(child.pid);
   let stderr = "";
@@ -195,23 +195,31 @@ function ffmpegProcess(args: string[], signal?: AbortSignal): { child: Child; do
   return { child, done };
 }
 
-/** A file's frames from second `from` on, one per second, each 256×256 RGB24: pulled one at a time, closed at any moment. */
-class FrameReader {
+/**
+ * A file's frames from second `from` on, one per second, each 256×256 RGB24 (or
+ * `picture` → `bytes` per frame: the text on screen reads them larger): pulled
+ * one at a time, closed at any moment.
+ */
+export class FrameReader {
   private readonly proc: { child: Child; done: Promise<void> };
   private readonly it: AsyncIterator<Buffer>;
   private parts: Buffer[] = [];
   private have = 0;
   private ended = false;
 
-  constructor(src: FrameSource, from: number, signal?: AbortSignal) {
+  private readonly bytes: number;
+
+  constructor(src: FrameSource, from: number, signal?: AbortSignal, shape: { picture: string; bytes: number } = { picture: MODEL_PICTURE, bytes: FRAME_BYTES }) {
+    this.bytes = shape.bytes;
+    const picture = shape.picture;
     const args = src.image
-      ? ["-i", src.file, "-frames:v", "1", "-an", "-sn", "-vf", MODEL_PICTURE]
+      ? ["-i", src.file, "-frames:v", "1", "-an", "-sn", "-vf", `${src.colour}${picture}`]
       : [
           "-threads", String(footageThreads()),
           ...(src.keyframes ? ["-skip_frame", "nokey"] : []),
           ...(from > 0 ? ["-ss", String(from)] : []),
           "-i", src.file, "-an", "-sn",
-          "-vf", `fps=${1 / FOOTAGE_INTERVAL}:round=up,${src.colour}${MODEL_PICTURE}`,
+          "-vf", `fps=${1 / FOOTAGE_INTERVAL}:round=up,${src.colour}${picture}`,
         ];
     this.proc = ffmpegProcess([...args, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], signal);
     this.it = (this.proc.child.stdout as AsyncIterable<Buffer>)[Symbol.asyncIterator]();
@@ -219,6 +227,7 @@ class FrameReader {
 
   /** The next frame (a copy), or null at the end of the file. Throws when ffmpeg failed or was stopped. */
   async next(): Promise<Buffer | null> {
+    const FRAME_BYTES = this.bytes;
     while (this.have < FRAME_BYTES && !this.ended) {
       const r = await this.it.next();
       if (r.done) this.ended = true;

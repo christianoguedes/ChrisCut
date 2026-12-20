@@ -69,6 +69,8 @@ export const CACHE_KINDS: CacheKind[] = [
   { id: "footageIndex", folder: "footageIndex", costly: true, writers: ["footage"] },
   // The search by meaning's passages of each transcript (meaning-index.ts): seconds per hour of speech to make again.
   { id: "meaningIndex", folder: "meaningIndex", writers: ["meaning"] },
+  // The text read on each second of a file (screen-text-index.ts): about a quarter of an hour of work per hour of footage, like the footage index.
+  { id: "screenText", folder: "screenText", costly: true, writers: ["screen-text"] },
   // The last auto edit's checkpoint: what "Undo auto edit" restores.
   { id: "autoEdit", folder: "autoEdit", costly: true, writers: ["auto-edit"] },
   // The animations as they were before each change the assistant made: what Ctrl+Z brings back.

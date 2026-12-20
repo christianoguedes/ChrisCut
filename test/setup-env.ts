@@ -44,6 +44,11 @@ if (process.env.CHRIS_MEANING) {
   process.env.CHRIS_MEANING_REAL = process.env.CHRIS_MEANING;
   delete process.env.CHRIS_MEANING;
 }
+// The same for the screen text model (CHRIS_OCR): the real-model blocks read CHRIS_OCR_REAL.
+if (process.env.CHRIS_OCR) {
+  process.env.CHRIS_OCR_REAL = process.env.CHRIS_OCR;
+  delete process.env.CHRIS_OCR;
+}
 // The packaged app's updater never asks GitHub for a new version (test/app-update*.test.ts use a fake feed).
 process.env.CHRISCUT_UPDATE = "off";
 // The interface (server, editor and app) in American English: tests compare

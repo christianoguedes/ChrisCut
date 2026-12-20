@@ -270,14 +270,38 @@ export function saidDuring(t: SpokenWords | null | undefined, start: number, end
   return `${text.slice(0, half).trimEnd()} … ${text.slice(-half).trimStart()}`;
 }
 
+/** A line of text read on screen (src/core/screen-text.ts), from `start` to `end` seconds. */
+export interface WrittenLine {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** What is written on screen between two times (each line once, in order), shortened when long. */
+export function writtenDuring(lines: WrittenLine[] | null | undefined, start: number, end: number, maxChars = 160): string {
+  if (!lines?.length) return "";
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const l of lines) {
+    if (l.end <= start || l.start >= end || (end === start && !(l.start <= start && l.end > start))) continue;
+    const key = l.text.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(l.text.trim());
+  }
+  const text = out.join(" / ");
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars - 2).trimEnd()} …`;
+}
+
 const span = (s: { start: number; end: number }) => `${s.start.toFixed(1)}–${s.end.toFixed(1)}`;
 
-/** The scenes to describe, one per line: `index: start–end s — said: "…"`. */
-export function sceneTable(scenes: PlannedScene[], transcript?: SpokenWords | null): string {
+/** The scenes to describe, one per line: `index: start–end s — said: "…" — written: "…"`. */
+export function sceneTable(scenes: PlannedScene[], transcript?: SpokenWords | null, screen?: WrittenLine[] | null): string {
   return scenes
     .map((s) => {
       const said = saidDuring(transcript, s.start, s.end);
-      return `${s.index}: ${span(s)} s${said ? ` — said: "${said}"` : ""}`;
+      const written = writtenDuring(screen, s.start, s.end);
+      return `${s.index}: ${span(s)} s${said ? ` — said: "${said}"` : ""}${written ? ` — written: "${written}"` : ""}`;
     })
     .join("\n");
 }
@@ -288,6 +312,8 @@ export interface ForModelOptions {
   name?: string;
   /** The file's transcript: each scene also says what is spoken during it. */
   transcript?: SpokenWords | null;
+  /** The text read on screen in the file: each scene also says what is written during it. */
+  screen?: WrittenLine[] | null;
   /** Longest text (characters): the speech goes first, then the last scenes (said in a note). */
   maxChars?: number;
 }
@@ -295,7 +321,8 @@ export interface ForModelOptions {
 /**
  * The log as compact text for the model (like `transcriptForModel` for speech):
  * a header, the summary and one line per scene with its times, what is on
- * screen, the tags and, with a transcript, what is said during it.
+ * screen, the tags and, with a transcript, what is said during it, and with
+ * the text read on screen, what is written during it.
  */
 export function visualLogForModel(log: VisualLog, o: ForModelOptions = {}): string {
   const head =
@@ -306,10 +333,12 @@ export function visualLogForModel(log: VisualLog, o: ForModelOptions = {}): stri
   const build = (said: boolean, keep: number): string => {
     const lines = [head];
     if (log.summary) lines.push("", `Summary: ${log.summary}`);
-    lines.push("", `Scenes (index: start–end s: what is on screen [tags]${said && o.transcript ? ' — said: "…"' : ""}):`);
+    const screen = said && o.screen?.length ? o.screen : null;
+    lines.push("", `Scenes (index: start–end s: what is on screen [tags]${said && o.transcript ? ' — said: "…"' : ""}${screen ? ' — written: "…" (read on the frames; a letter may be wrong)' : ""}):`);
     for (const s of log.scenes.slice(0, keep)) {
       const spoken = said ? saidDuring(o.transcript, s.start, s.end) : "";
-      lines.push(`${s.index}: ${span(s)}: ${s.caption || "(not described yet)"}${s.tags?.length ? ` [${s.tags.join(", ")}]` : ""}${spoken ? ` — said: "${spoken}"` : ""}`);
+      const written = screen ? writtenDuring(screen, s.start, s.end, 120) : "";
+      lines.push(`${s.index}: ${span(s)}: ${s.caption || "(not described yet)"}${s.tags?.length ? ` [${s.tags.join(", ")}]` : ""}${spoken ? ` — said: "${spoken}"` : ""}${written ? ` — written: "${written}"` : ""}`);
     }
     if (keep < log.scenes.length) lines.push(`(… ${log.scenes.length - keep} more scene${log.scenes.length - keep === 1 ? "" : "s"} not shown: read this asset alone to see them all.)`);
     if (missing.length) lines.push("", `Not finished: ${missing.length} scene${missing.length === 1 ? "" : "s"} without a description${log.summary ? "" : " and no summary"}.`);

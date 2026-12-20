@@ -42,7 +42,7 @@ import type { TranscriptBundle } from "../core/transcript.js";
 import {
   applySave, blankLog, CAPTION_MAX, isComplete, missingScenes, planScenes, planSheets, sceneTable, scenesOfPage, sheetPages, TAG_MAX, TAGS_MAX,
   VISUAL_LOG_VERSION, VisualLogInvalid, visualLogForModel,
-  type PlannedScene, type PlannedSheet, type VisualLog,
+  type PlannedScene, type PlannedSheet, type VisualLog, type WrittenLine,
 } from "../core/visual-log.js";
 import { localeEnglishName, t } from "../i18n/index.js";
 import { isAnimationAsset, type Project } from "../schema/project.js";
@@ -73,6 +73,8 @@ export interface VisualLogHost {
   lane: BackgroundLane;
   /** A file's cached transcript (null: none): what is said goes next to what is seen. */
   transcript(assetId: string): Promise<TranscriptBundle | null>;
+  /** The text read on screen in a file (null: not read): what is written goes next to what is seen. */
+  screenText?(assetId: string): Promise<WrittenLine[] | null>;
   /** Who describes the automatic logs right now (null: nobody; see visualLogDescriber). Absent: no automatic logs. */
   describer?: () => Promise<Describer | null>;
   /** A file's state changed: the snapshot should go out. */
@@ -125,7 +127,7 @@ async function readJson<T>(file: string): Promise<T | null> {
 
 const AUTO_SYSTEM = `You write the visual log of footage for a video editor: a record of what is SEEN, not of what is said.
 You get contact sheets of one media file: grids of frames in time order, each frame with a label in its top left corner, "#<scene index> <time in seconds>s". A scene may have one to three frames.
-For every scene you are asked about write ONE short factual sentence (at most about 25 words): who or what is on screen, where, what happens, the shot size (close-up, medium shot, wide shot, aerial, screen recording, title card…) and any text on screen, quoted.
+For every scene you are asked about write ONE short factual sentence (at most about 25 words): who or what is on screen, where, what happens, the shot size (close-up, medium shot, wide shot, aerial, screen recording, title card…) and any text on screen, quoted (when a scene lists what is written on screen, read by OCR, quote it from there, corrected by what the frames show).
 Describe only what the frames show. Do not guess names, places or facts you cannot see; what is said during a scene is only context. No opinions.
 tags (optional): up to five short lowercase keywords of the scene.
 Answer only with JSON in the requested format.`;
@@ -498,6 +500,7 @@ export class VisualLogs {
     try {
       const plan = await this.ensurePlan(info, fp, { redo: o.redo, signal: ctx.signal, turn: () => ctx.turn(), progress: (f) => progress(f * 0.4) });
       const transcript = await this.host.transcript(assetId).catch(() => null);
+      const screen = await this.written(assetId);
       const at = () => new Date().toISOString();
       // A log left half way (the app was closed) goes on from where it stopped.
       let log = (await this.readLog(fp, plan)) ?? blankLog(fp, plan.duration, plan.scenes, describer.id, at());
@@ -508,7 +511,7 @@ export class VisualLogs {
         const summary = page === pages && !log.summary;
         if (want.length || summary) {
           await ctx.turn();
-          const answer = await this.askPage(describer, { info, fp, plan, page, pages, want, summary, log, transcript, signal: ctx.signal });
+          const answer = await this.askPage(describer, { info, fp, plan, page, pages, want, summary, log, transcript, screen, signal: ctx.signal });
           log = applySave(log, answer, { by: describer.id, at: at() }).log;
           await this.writeLog(fp, log);
         }
@@ -532,7 +535,7 @@ export class VisualLogs {
   /** One request for a page of sheets: asked again once when the answer is not what was asked. */
   private async askPage(
     describer: Describer,
-    p: { info: MediaInfo; fp: string; plan: StoredPlan; page: number; pages: number; want: number[]; summary: boolean; log: VisualLog; transcript: TranscriptBundle | null; signal: AbortSignal },
+    p: { info: MediaInfo; fp: string; plan: StoredPlan; page: number; pages: number; want: number[]; summary: boolean; log: VisualLog; transcript: TranscriptBundle | null; screen: WrittenLine[] | null; signal: AbortSignal },
   ): Promise<{ scenes: { index: number; caption: string; tags?: string[] }[]; summary?: string }> {
     const scenes = p.plan.scenes.filter((s) => p.want.includes(s.index));
     const images = scenes.length ? await this.sheetImages(p.fp, p.plan, p.page) : [];
@@ -540,7 +543,7 @@ export class VisualLogs {
       `File: ${path.basename(p.info.path)} (${p.plan.kind === "image" ? "an image" : `video, ${p.plan.duration.toFixed(1)} s`}). Contact sheets: page ${p.page} of ${p.pages}.`,
       `Write in ${captionLanguage(p.transcript)}.`,
     ];
-    if (scenes.length) lines.push("", `Describe these ${scenes.length} scene${scenes.length === 1 ? "" : "s"}, each one (index: start–end s${p.transcript ? " — what is said during it" : ""}):`, sceneTable(scenes, p.transcript?.transcript));
+    if (scenes.length) lines.push("", `Describe these ${scenes.length} scene${scenes.length === 1 ? "" : "s"}, each one (index: start–end s${p.transcript ? " — what is said during it" : ""}${p.screen?.length ? " — what is written on screen during it, as read by OCR" : ""}):`, sceneTable(scenes, p.transcript?.transcript, p.screen));
     if (p.summary) {
       const done = p.log.scenes.filter((s) => s.caption && !p.want.includes(s.index));
       if (done.length) lines.push("", "Scenes already described:", ...done.map((s) => `${s.index}: ${s.start.toFixed(1)}–${s.end.toFixed(1)}: ${s.caption}`));
@@ -644,6 +647,12 @@ export class VisualLogs {
 
   // ---------------------------------------------------------------- the assistant's tools
 
+  /** The text read on screen in a file, when there is some (never throws: without it the log is made as before). */
+  private async written(assetId: string): Promise<WrittenLine[] | null> {
+    const lines = await this.host.screenText?.(assetId).catch(() => null);
+    return lines?.length ? lines : null;
+  }
+
   private name(assetId: string): string {
     const info = this.host.media().get(assetId);
     return info ? path.basename(info.path) : assetId;
@@ -683,6 +692,7 @@ export class VisualLogs {
     const sheets = plan.sheets.filter((s) => s.page === page);
     const scenes = plan.scenes.filter((s) => scenesOfPage(plan.sheets, page).includes(s.index));
     const transcript = await this.host.transcript(assetId).catch(() => null);
+    const screen = await this.written(assetId);
     const images = await this.sheetImages(fp, plan, page);
     const text = [
       `Contact sheets of asset "${assetId}" (${this.name(assetId)}, ${plan.kind === "image" ? "an image" : `${plan.duration.toFixed(1)} s`}): page ${page} of ${pages}, sheet${sheets.length === 1 ? "" : "s"} ${sheets[0].index + 1}${sheets.length > 1 ? `–${sheets[sheets.length - 1].index + 1}` : ""} of ${plan.sheets.length}; the file has ${plan.scenes.length} scene${plan.scenes.length === 1 ? "" : "s"}.`,
@@ -690,10 +700,10 @@ export class VisualLogs {
         ? "The picture above is the whole image: it is scene 0."
         : 'Each cell is one frame, in time order; its label (top left) is "#<scene index> <time in the file, seconds>s". A scene may have one to three frames.',
       "",
-      `Scenes on this page (index: start–end s${transcript ? " — what is said during it" : ""}):`,
-      sceneTable(scenes, transcript?.transcript),
+      `Scenes on this page (index: start–end s${transcript ? " — what is said during it" : ""}${screen?.length ? " — what is written on screen during it, as read by OCR (a letter may be wrong: trust the frames)" : ""}):`,
+      sceneTable(scenes, transcript?.transcript, screen),
       "",
-      `Now describe EVERY scene listed, each in one short factual sentence (at most about 25 words) in ${captionLanguage(transcript)}: who or what is on screen, where, what happens, the shot size (close-up, medium shot, wide shot, aerial, screen recording, title card…) and any text on screen, quoted. Describe only what the frames show; what is said is only context. tags (optional): up to five short lowercase keywords.`,
+      `Now describe EVERY scene listed, each in one short factual sentence (at most about 25 words) in ${captionLanguage(transcript)}: who or what is on screen, where, what happens, the shot size (close-up, medium shot, wide shot, aerial, screen recording, title card…) and any text on screen, quoted (from the "written" text when there is one, corrected by what the frames show). Describe only what the frames show; what is said is only context. tags (optional): up to five short lowercase keywords.`,
       `Then call save_visual_log({ asset: "${assetId}", page: ${page}, scenes: [{ index, caption, tags? }, …]${page === pages ? ", summary" : ""} }).` +
         (page === pages
           ? " This is the last page: also give summary (two to five sentences on what the whole file shows from start to end, with the times of its key moments)."
@@ -747,7 +757,8 @@ export class VisualLogs {
       const log = await this.readLog(fp);
       if (log && (log.summary || log.scenes.some((s) => s.caption))) {
         const transcript = await this.host.transcript(id).catch(() => null);
-        parts.push(visualLogForModel(log, { asset: id, name: this.name(id), transcript: transcript?.transcript, maxChars: each }));
+        const screen = await this.written(id);
+        parts.push(visualLogForModel(log, { asset: id, name: this.name(id), transcript: transcript?.transcript, screen, maxChars: each }));
         continue;
       }
       const st = this.snapshot()[id];
@@ -774,7 +785,7 @@ export class VisualLogs {
       tools: {
         make_visual_log: {
           description:
-            "Starts the visual log of a video or image file of the project: the record of what is SEEN in it (not the transcript). Returns contact sheets as images (grids of frames, each labelled with its scene index and time) and the list of scenes with their times (and what is said in each, when the file is transcribed). Look at the sheets, describe every scene listed in one short factual sentence, then call save_visual_log. A long file has several pages (the text says how many): page (from 1) continues. redo: true (with the first page) makes it again from scratch. The sheets are cached, so calling it again is cheap. Sends frames of this file to the AI provider (covered by the app's terms).",
+            "Starts the visual log of a video or image file of the project: the record of what is SEEN in it (not the transcript). Returns contact sheets as images (grids of frames, each labelled with its scene index and time) and the list of scenes with their times (and what is said in each, when the file is transcribed, and what is written on screen, when it has been read). Look at the sheets, describe every scene listed in one short factual sentence, then call save_visual_log. A long file has several pages (the text says how many): page (from 1) continues. redo: true (with the first page) makes it again from scratch. The sheets are cached, so calling it again is cheap. Sends frames of this file to the AI provider (covered by the app's terms).",
           shape: { asset: z.string().min(1), page: z.number().int().min(1).optional(), redo: z.boolean().optional() },
           run: guard((i) => this.toolMake(i)),
         },
@@ -792,7 +803,7 @@ export class VisualLogs {
         },
         read_visual_log: {
           description:
-            "Reads the visual log of a file as text: its summary and one line per scene with start and end times (seconds in the file), what is on screen, tags and, when the file is transcribed, what is said during the scene. asset: one asset id; assets: several (long logs are shortened: read one alone to see it whole); neither: every video and image on the timeline. Use it before choosing b-roll or cutaways, to answer what is in the footage and where, and before an auto edit. A file without a log says so and how to make it.",
+            "Reads the visual log of a file as text: its summary and one line per scene with start and end times (seconds in the file), what is on screen, tags and, when the file is transcribed, what is said during the scene, and, when its on-screen text has been read, what is written during it. asset: one asset id; assets: several (long logs are shortened: read one alone to see it whole); neither: every video and image on the timeline. Use it before choosing b-roll or cutaways, to answer what is in the footage and where, and before an auto edit. A file without a log says so and how to make it.",
           shape: { asset: z.string().optional(), assets: z.array(z.string()).max(40).optional() },
           run: guard((i) => this.toolRead(i)),
         },
