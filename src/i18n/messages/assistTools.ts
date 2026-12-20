@@ -12,4 +12,10 @@ export default {
   "freeze.tool": { en: "Froze the frame at {time} s", pt: "Congelou o quadro em {time} s", es: "Congeló el fotograma en {time} s", zh: "在 {time} 秒处定格了画面" },
   // ----- beats (src/server/beats.ts)
   "beats.toolFind": { en: "Found the beats of {name}", pt: "Achou as batidas de {name}", es: "Encontró los pulsos de {name}", zh: "找出了 {name} 的节拍" },
+  // ----- the record of edits (src/server/edit-digest.ts)
+  "edits.toolList": { en: "Looked at your recent edits", pt: "Consultou suas edições recentes", es: "Consultó tus ediciones recientes", zh: "查看了你最近的剪辑" },
+  "edits.toolRead": { en: "Read the record of “{title}”", pt: "Leu o registro de “{title}”", es: "Leyó el registro de “{title}”", zh: "读取了“{title}”的记录" },
+  "edits.toolReadAny": { en: "Read the record of an edit", pt: "Leu o registro de uma edição", es: "Leyó el registro de una edición", zh: "读取了一个剪辑的记录" },
+  "edits.forgotEdit": { en: "Forgot the edit “{title}”", pt: "Esqueceu a edição “{title}”", es: "Olvidó la edición “{title}”", zh: "忘记了剪辑“{title}”" },
+  "edits.forgotStyle": { en: "Stopped suggesting “{value}” for {field}", pt: "Parou de sugerir “{value}” para {field}", es: "Dejó de sugerir “{value}” para {field}", zh: "不再为{field}建议“{value}”" },
 } satisfies Msgs;

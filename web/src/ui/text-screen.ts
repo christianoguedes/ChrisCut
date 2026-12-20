@@ -78,6 +78,8 @@ export interface TextScreenEnv {
   /** Where the docked assistant goes, and the hook that puts it there (main.ts wires the chat). */
   assistantHost?: HTMLElement;
   assistant?: TextAssistantHook;
+  /** "Edit with AI" (the guided path, docs/AI-JOURNEY.md): offered when the timeline is empty. */
+  openJourney?(): void;
 }
 
 /** Shortest pause drawn as a pill in "As spoken" (s); "Clean" uses PAUSE_MIN. */
@@ -412,8 +414,21 @@ export class TextScreen {
       );
     const findBtn = h("button", { type: "button", class: "btn te-btn", "data-act": "text-find", "data-tip": t("texto.findTip"), "data-key": "Ctrl+F" }, inlineIcon("search", 14), h("span", {}, t("script.findBtn")));
     findBtn.onclick = () => this.openFind(false);
-    // Cut and Captions are steps of the journey (3 Text, 5 Review): the step bar above switches them.
-    const items: Node[] = [];
+    // The editor's two tabs, Cut and Captions, at the left of the row.
+    const tabs = h(
+      "div",
+      { class: "te-seg te-tabs", role: "radiogroup", "aria-label": t("textShell.tabs") },
+      ...(["cut", "captions"] as const).map((tab) => {
+        const on = this.tab === tab;
+        const b = h("button", { type: "button", role: "radio", class: `te-seg-btn${on ? " on" : ""}`, "data-act": "text-tab", "data-tab": tab, "aria-checked": String(on) }, h("span", {}, t(tab === "cut" ? "textShell.step3" : "textShell.step4")));
+        b.addEventListener("mousedown", (e) => e.preventDefault());
+        b.onclick = () => {
+          if (this.tab !== tab) this.setTab(tab);
+        };
+        return b;
+      }),
+    );
+    const items: Node[] = [tabs];
     if (this.tab === "cut") {
       items.push(
         seg([
@@ -682,8 +697,7 @@ export class TextScreen {
     }
     const runs = new Map<string, Run>();
     const sections = [...this.body.querySelectorAll<HTMLElement>(":scope > section.script-block")];
-    const emptyHint = this.body.querySelector(":scope > .script-empty");
-    if (emptyHint) (emptyHint.remove(), (moved = true));
+    for (const el of this.body.querySelectorAll(":scope > .script-empty")) (el.remove(), (moved = true));
     const fileTag = (assetId: string, tip: string) =>
       h(
         "span",
@@ -779,7 +793,15 @@ export class TextScreen {
     });
     for (const sec of sections.slice(parts.length)) (sec.remove(), (moved = true));
     this.runs = runs;
-    if (!parts.length) this.body.append(h("p", { class: "hint script-empty" }, t("script.empty")));
+    if (!parts.length) {
+      this.body.append(h("p", { class: "hint script-empty" }, t("script.empty")));
+      // An empty timeline: the guided path starts from nothing (it closes Text mode).
+      if (this.env.openJourney && !this.store.project?.clips.length) {
+        const b = h("button", { type: "button", class: "script-empty script-journey", "data-act": "text-open-journey" }, inlineIcon("wand", 16), h("span", {}, t("journey.title")));
+        b.onclick = () => this.env.openJourney?.();
+        this.body.append(b);
+      }
+    }
     this.paintTop();
     if (moved) this.body.scrollTop = scroll;
     this.paintSelection();
@@ -1935,38 +1957,29 @@ export class TextScreen {
     this.paintRow1();
     this.paintChips();
     this.paintOffers();
-    this.paintStep();
+    this.paintFooter();
   }
 
   /**
-   * The editor's two tabs are steps of the journey: 3 Text (cut by the text, then the
-   * captions' look) and 5 Review (the captions' lines, then the edit goes to the timeline).
+   * The footer: one green Finish that leaves for the timeline. On the Cut tab, with
+   * proposed cuts struck, it says how many go and removes them first (one undo), so no
+   * struck cut is ever dropped silently ("Remove N" above the text does the same).
    */
-  private paintStep(): void {
+  private paintFooter(): void {
     const ctx = this.ctx;
     if (!ctx) return;
-    if (this.tab === "captions") {
-      ctx.setStep(5);
-      ctx.setFooter({
-        back: { label: t("textShell.back"), onClick: () => ctx.go("captions") },
-        next: { step: t("textShell.finishEdit"), what: t("textShell.toTimeline"), finish: true, onClick: () => ctx.finish() },
-      });
-    } else {
-      // The struck cuts leave the video with the next button (or "Remove N" above).
-      const n = this.sugList.filter((c) => c.enabled).length;
-      ctx.setStep(3, n ? tn("textCuts.cuts", n) : undefined);
-      ctx.setFooter({
-        back: { label: t("textShell.back"), onClick: () => ctx.go("cuts") },
-        next: {
-          step: t("textShell.step4"),
-          what: n ? tn("textCuts.applies", n) : undefined,
-          onClick: () => {
-            this.applySugs();
-            ctx.go("captions");
-          },
+    const n = this.tab === "cut" ? this.sugList.filter((c) => c.enabled).length : 0;
+    ctx.setFooter({
+      next: {
+        step: t("textShell.finishEdit"),
+        what: n ? tn("textCuts.applies", n) : t("textShell.toTimeline"),
+        finish: true,
+        onClick: () => {
+          if (n) this.applySugs();
+          ctx.finish();
         },
-      });
-    }
+      },
+    });
   }
 
   /**
@@ -2104,7 +2117,7 @@ export class TextScreen {
     const show = !!this.ctx && this.tab === "cut" && this.doc.tokens.length > 0;
     this.sugTop.hidden = !show;
     if (show) this.paintSugPanel(this.sugTop);
-    if (this.ctx && this.tab === "cut") this.paintStep();
+    if (this.ctx && this.tab === "cut") this.paintFooter();
   }
 
   /** E1.5: the six switches with counts, `cut 3 of 12` with ◀ ▶, Remove N and Dismiss all. */

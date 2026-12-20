@@ -26,7 +26,7 @@
  */
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
-import { CANDIDATE_KINDS, dropCandidates, MEMORY_EVIDENCE, MEMORY_KINDS, memoryKey, noteCandidate, PROMOTE_AT, type MemoryEvidence, type MemoryKind } from "../core/learning.js";
+import { allowAgain, CANDIDATE_KINDS, dropCandidates, forgetNote, isForgotten, MEMORY_EVIDENCE, MEMORY_KINDS, memoryKey, noteCandidate, PROMOTE_AT, type MemoryEvidence, type MemoryKind } from "../core/learning.js";
 import { addItem, cleanItemText, MEMORY_ID_RE, parseMemory, removeItem, replaceItem, sameText, scopeOfId, type MemoryScope, type ParsedMemory } from "../core/memory.js";
 import { t } from "../i18n/index.js";
 import { errorResult, textResult, type ChatExtension } from "./chat-extensions.js";
@@ -52,6 +52,8 @@ export interface MemoryToolsHost {
   mark?(id: string, scope: MemoryScope, patch: { undone?: boolean; scope?: MemoryScope; id?: string }): void;
   /** The memory files changed (the Settings panel reloads them). */
   changed(): void;
+  /** `forget` with an id that is not a memory item's (the record of edits: an edit id, s:<kind>:<field>). */
+  forgetOther?(id: string): Promise<{ ok: true; removed: string; label: string } | { error: string }>;
   /** The memories the assistant says it is following: the running auto edit's card shows them too. */
   applied?(items: MemoryRef[]): Promise<void> | void;
 }
@@ -107,11 +109,16 @@ export class Memories {
     this.touchedNow = false;
   }
 
-  /** Saves (or updates) an item. `quiet`: nothing shows in the chat. */
-  remember(o: RememberInput, opts: { quiet?: boolean } = {}): Promise<{ id: string; scope: MemoryScope; already?: boolean }> {
+  /**
+   * Saves (or updates) an item. `quiet`: nothing shows in the chat. `learned`: the app found it
+   * (the reflection pass, the edit digest), so a text the person forgot is not saved again;
+   * the assistant's own `remember` is the person's to say again, and it lifts the tombstone.
+   */
+  remember(o: RememberInput, opts: { quiet?: boolean; learned?: boolean } = {}): Promise<{ id: string; scope: MemoryScope; already?: boolean; forgotten?: boolean }> {
     return this.serial(async () => {
       const text = cleanItemText(o.text);
       if (text.length < 3) throw new MemoryError("text: write one self-contained sentence");
+      if (opts.learned && isForgotten(await this.h.learning.read(), "memory", text)) return { id: "", scope: o.scope, already: true, forgotten: true };
       const evidence = o.evidence ?? "inferred";
       const project = this.h.projectFile();
       if (o.promotes && o.scope !== "global") throw new MemoryError('promotes confirms a preference seen in other projects: use it with scope "global"');
@@ -145,6 +152,7 @@ export class Memories {
       this.touchedNow = true;
       let promote: { text: string; kind: MemoryKind } | null = null;
       await this.h.learning.update((l) => {
+        if (!opts.learned) allowAgain(l, "memory", text);
         const key = this.key(o.scope, id);
         l.memory[key] = { kind: o.kind, evidence, at: Date.now(), applied: action === "updated" ? (l.memory[key]?.applied ?? 0) : 0, ...(action === "updated" && l.memory[key]?.lastApplied ? { lastApplied: l.memory[key].lastApplied } : {}) };
         if (o.scope === "project" && CANDIDATE_KINDS.includes(o.kind)) {
@@ -193,6 +201,8 @@ export class Memories {
       this.touchedNow = true;
       await this.h.learning.update((l) => {
         delete l.memory[this.key(scope, id)];
+        // F1: not saved again by the app (the reflection pass, the edit digest).
+        forgetNote(l, { what: "memory", key: item.text, at: Date.now() });
         if (scope === "project") {
           // This project no longer holds the preference: its candidate loses it.
           const project = this.h.projectFile();
@@ -296,9 +306,18 @@ export class Memories {
           },
         },
         forget: {
-          description: 'Removes a memory item that is wrong or that the person contradicted. id: as written in your instructions ([g4], [p2]: pass "g4").',
-          shape: { id: z.string().regex(MEMORY_ID_RE) },
+          description: this.h.forgetOther
+            ? 'Removes a memory item that is wrong or that the person contradicted. id: as written in your instructions ([g4], [p2]: pass "g4"). Also forgets what ChrisCut learned: an edit id (e3k9x2ab, from <recent-edits> or list_edits) forgets that edit\'s record; "s:<kind>:<field>" (e.g. "s:talk:captions.lines") stops the value <style-profile> shows for that field from being proposed. Only when the person asks to forget it.'
+            : 'Removes a memory item that is wrong or that the person contradicted. id: as written in your instructions ([g4], [p2]: pass "g4").',
+          shape: { id: this.h.forgetOther ? z.string().min(2).max(80) : z.string().regex(MEMORY_ID_RE) },
           run: async (i) => {
+            const other = this.h.forgetOther;
+            if (other && !MEMORY_ID_RE.test(String(i.id))) {
+              const r = await other(String(i.id));
+              if ("error" in r) return errorResult(r.error);
+              this.touchedNow = true;
+              return textResult({ ok: true, removed: r.removed });
+            }
             try {
               const r = await this.forget(String(i.id));
               return textResult({ ok: true, id: r.id });

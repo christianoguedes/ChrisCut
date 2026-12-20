@@ -36,6 +36,8 @@ for (const name of ["begin_auto_edit", "auto_edit_progress", "ensure_transcripts
 for (const name of ["search_footage", "find_similar", "reframe_people", "auto_reframe"]) EDITOR_TOOLS.add(name);
 // Memory (src/server/memory-tools.ts) and the options the assistant adds to the Auto edit card.
 for (const name of ["remember", "forget", "memory_applied", "save_auto_edit_chip"]) EDITOR_TOOLS.add(name);
+// The record of edits (src/server/edit-digest.ts).
+for (const name of ["list_edits", "read_edit"]) EDITOR_TOOLS.add(name);
 const msg = (m: unknown) => m as SDKMessage;
 
 /** `script`: one entry per user message; each a list of model turns. */

@@ -437,6 +437,8 @@ export interface AutoEditRun {
   memories?: AutoEditMemory[];
   /** Follow-ups the assistant made for this edit (sent with the report), at most 4. */
   refinements?: AutoEditRefinement[];
+  /** The Edit with AI plan this run builds (src/server/journey.ts). */
+  journey?: string;
 }
 
 export interface AutoEditMemory {

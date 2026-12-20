@@ -29,7 +29,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Express, Request, Response } from "express";
-import { t } from "../i18n/index.js";
+import { speechSeconds, ttsCredits } from "../core/tts-estimate.js";
+import { getLocale, t } from "../i18n/index.js";
 import { ELEVENLABS_API, ElevenLabsError, errorFrom, withKeyFailover, type ElevenFetch } from "./elevenlabs.js";
 import type { UserSettings } from "./settings.js";
 
@@ -46,6 +47,8 @@ export interface TtsVoice {
   accent?: string;
   language?: string;
   description?: string;
+  /** What the voice is made for (its `use_case` label: "narration", "conversational"…). */
+  use?: string;
 }
 /** What the account's keys allow: "paid" when one key is on a paid plan, "free" when all are on Free, else "unknown". */
 export type TtsPlan = "free" | "paid" | "unknown";
@@ -88,14 +91,7 @@ export type TtsModel = keyof typeof TTS_MODELS;
 export const TTS_MAX_CHARS = 2000;
 
 /** Text without tone tags (`[excited]`) and extra spaces: what is actually said. */
-export const spokenText = (text: string): string => text.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
-/** Characters per second of an average voice at speed 1 (Portuguese and English alike, close enough to plan). */
-export const SPEECH_CPS = 14.5;
-/** How long a text takes to say, before the real voice exists. */
-export const speechSeconds = (text: string, speed = 1): number => spokenText(text).length / (SPEECH_CPS * speed);
-/** Credits a text costs (ElevenLabs: one per character, half on the fast model). */
-export const ttsCredits = (text: string, model: TtsModel): number => Math.ceil(text.length * (model === "fast" ? 0.5 : 1));
-
+export { spokenText, SPEECH_CPS, speechSeconds, ttsCredits } from "../core/tts-estimate.js";
 export const isFreeTier = (tier: string | null | undefined): boolean => !!tier && /^free$/i.test(tier);
 
 /** The plan of several keys' tiers (null: that key could not read it). */
@@ -171,6 +167,8 @@ function voiceFrom(v: ApiVoice, category: TtsVoiceCategory, plan: TtsPlan): TtsV
   if (accent) out.accent = accent;
   if (language) out.language = language;
   if (description) out.description = description.slice(0, 160);
+  const use = l.use_case ?? l["use case"];
+  if (use) out.use = use.slice(0, 40);
   return out;
 }
 
@@ -417,6 +415,21 @@ const sendError = (res: Response, e: unknown) => {
 };
 
 export function registerTtsRoutes(app: Express, tts: Tts): void {
+  // The voices for the narration step (docs/AI-JOURNEY.md 5.3): `fresh=1` asks ElevenLabs again.
+  app.get("/api/tts/voices", async (req: Request, res: Response) => {
+    try {
+      res.json(await tts.voices(getLocale(), req.query.fresh === "1" || req.query.fresh === "true"));
+    } catch (e) {
+      sendError(res, e);
+    }
+  });
+  // How long a text is said and what it costs: spends nothing.
+  app.post("/api/tts/estimate", (req: Request, res: Response) => {
+    const text = typeof req.body?.text === "string" ? req.body.text.slice(0, 20_000) : "";
+    const model: TtsModel = req.body?.model === "fast" ? "fast" : "expressive";
+    const speed = typeof req.body?.speed === "number" && req.body.speed >= 0.7 && req.body.speed <= 1.2 ? req.body.speed : 1;
+    res.json({ seconds: Math.round(speechSeconds(text, speed) * 10) / 10, credits: ttsCredits(text, model) });
+  });
   app.get("/api/tts/sample/:voiceId", async (req: Request, res: Response) => {
     try {
       const file = await tts.sample(String(req.params.voiceId));

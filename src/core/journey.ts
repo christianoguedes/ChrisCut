@@ -1,0 +1,1127 @@
+/**
+ * The plan of one Edit with AI journey (docs/PLAN-AI-JOURNEY-MEMORY.md section 9, with
+ * docs/AI-JOURNEY.md section 7): which steps the edit gets and every field filled, each value
+ * with its source. The idea that keeps it simple: a step is a field (`<step>.on`), so the steps
+ * and the controls are answered by the same resolver, learned and forgotten the same way.
+ *
+ *   - `JOURNEY_FIELDS`: the registry, the single list of what can be pre-filled and learned;
+ *   - `resolvePlan(ctx, proposal)`: the plan (null proposal = the deterministic plan);
+ *   - `validateProposal(ctx, answer)`: what is kept of the model's answer;
+ *   - `journeyPlanBlock`: the `<journey-plan>` block the build sends the assistant;
+ *   - `routineReady`, `observationsFor`, `fieldHow`, `journeyStats`, `journeyCheck`, `orderCheck`.
+ *
+ * Browser-safe: no Node imports.
+ */
+import { z } from "zod";
+import { t } from "../i18n/index.js";
+import { cleanLine } from "./clean-line.js";
+import { hashString, stableJson } from "./content-key.js";
+import type { EditFacts, EditKind, EditReuse, PrefillSource } from "./edit-digest.js";
+import { isForgotten, noteAgain, setObs, styleKey, type Forgotten, type JourneyRun, type Learning, type LearnedEdit, type ObsHow, type StyleObs } from "./learning.js";
+import { lastValue, styleDefault } from "./style-profile.js";
+import { SubtitleStyleSchema, type Project, type SubtitleStyle } from "../schema/project.js";
+
+export type { EditKind, PrefillSource } from "./edit-digest.js";
+
+// ------------------------------------------------------------------ steps
+
+export type StepId = "text" | "framing" | "narration" | "music" | "captions";
+export const STEP_ORDER: readonly StepId[] = ["text", "framing", "narration", "music", "captions"];
+export type ReasonCode = "no-speech" | "piece" | "same-shape" | "no-video" | "no-words";
+/** Steps the person can leave to ChrisCut without giving the feature up (their `.review` field). */
+export const REVIEW_STEPS: readonly StepId[] = ["text", "framing", "music"];
+export type Scope = "video" | "stretch" | "piece";
+
+/** A file shape differs from the frame's when the ratios differ by more than this. */
+export const SHAPE_TOLERANCE = 0.02;
+/** A file has speech when it is transcribed, or speech was detected on this share of it. */
+export const SPEECH_SHARE = 0.3;
+/** "The usual": this many clean built runs of the kind in a row. */
+export const ROUTINE_RUNS = 3;
+/** A clean run keeps at least this share of its fields. */
+export const ROUTINE_KEPT = 0.9;
+/** At most this many beats in a script. */
+export const MAX_BEATS = 24;
+/** A script whose stated length differs from the sum of its beats by more than this share takes the sum. */
+export const SCRIPT_SECONDS_TOLERANCE = 0.1;
+/** Alternatives offered per field. */
+export const MAX_ALTERNATIVES = 2;
+
+// ------------------------------------------------------------------ the script
+
+export const BEAT_TYPES = ["camera", "animation", "broll", "overlay", "moment", "scene"] as const;
+export const BEAT_USES = ["footage", "broll", "animation", "narration", "captions", "music", "zoom", "overlay"] as const;
+export const BEAT_PLACES = ["top", "center", "bottom", "top-left", "top-right", "bottom-left", "bottom-right", "full"] as const;
+export type BeatUse = (typeof BEAT_USES)[number];
+
+export interface ScriptBeat {
+  id: string;
+  title: string;
+  seconds: number;
+  shows: string;
+  how: string;
+  says?: string;
+  uses: BeatUse[];
+  source?: string;
+  type: (typeof BEAT_TYPES)[number];
+  screen?: string;
+  sound?: string;
+  start?: number;
+  place?: (typeof BEAT_PLACES)[number];
+  words?: { asset: string; from: number; to: number };
+  why?: string;
+  basis?: "memory" | "material" | "request";
+  alt?: string[];
+}
+
+export interface DirectorScript {
+  title: string;
+  seconds: number;
+  beats: ScriptBeat[];
+  idea?: string;
+  layout: "sequence" | "layers" | "single";
+  background?: { source?: string; seconds: number; shows: string };
+}
+
+const txt = (max: number) => z.string().transform((s) => cleanLine(s, max));
+const BeatSchema = z.object({
+  id: z.string().regex(/^b\d{1,3}$/),
+  title: txt(60),
+  seconds: z.number().finite().positive().max(3600),
+  shows: txt(200),
+  how: txt(200).default(""),
+  says: txt(600).optional(),
+  uses: z.array(z.enum(BEAT_USES)).max(8).default([]),
+  source: z.string().max(64).optional(),
+  type: z.enum(BEAT_TYPES).optional(),
+  screen: txt(80).optional(),
+  sound: txt(60).optional(),
+  start: z.number().finite().min(0).optional(),
+  place: z.enum(BEAT_PLACES).optional(),
+  words: z.object({ asset: z.string().max(64), from: z.number().finite().min(0), to: z.number().finite().min(0) }).optional(),
+  why: txt(140).optional(),
+  basis: z.enum(["memory", "material", "request"]).optional(),
+  alt: z.array(txt(40)).optional(),
+});
+
+/** A director's script as the model writes it or the page sends it back (a missing `type`/`layout` is filled by `normaliseScript`). */
+export const DirectorScriptSchema = z.object({
+  title: txt(80),
+  seconds: z.number().finite().min(0).max(7200),
+  beats: z.array(BeatSchema).min(1).max(MAX_BEATS),
+  idea: txt(160).optional(),
+  layout: z.enum(["sequence", "layers", "single"]).optional(),
+  background: z.object({ source: z.string().max(64).optional(), seconds: z.number().finite().positive(), shows: txt(200) }).optional(),
+});
+export type DirectorScriptInput = z.output<typeof DirectorScriptSchema>;
+
+/** Fills what a script may lack (7.3 "Validation"): layout, types, overlay starts, the alt cap; `materialType` says what a source is. */
+export function normaliseScript(s: DirectorScriptInput, materialType: (id: string) => string | undefined = () => undefined): DirectorScript {
+  let layout = s.layout ?? "sequence";
+  if (layout === "layers" && !s.background) layout = "sequence";
+  let run = 0;
+  const beats: ScriptBeat[] = s.beats.map((b) => {
+    const type = b.type ?? (b.source && materialType(b.source) === "video" ? "camera" : "animation");
+    const beat: ScriptBeat = { ...b, type, how: b.how ?? "", uses: b.uses ?? [], ...(b.alt ? { alt: b.alt.slice(0, 2) } : {}) } as ScriptBeat;
+    if ((type === "overlay" || type === "moment") && beat.start === undefined) beat.start = run;
+    run += b.seconds;
+    return beat;
+  });
+  const out: DirectorScript = { title: s.title, seconds: s.seconds, beats, layout, ...(s.idea ? { idea: s.idea } : {}), ...(layout === "layers" && s.background ? { background: s.background } : {}) };
+  return out;
+}
+
+// ------------------------------------------------------------------ context
+
+export interface MaterialFile {
+  id: string;
+  type: "video" | "image" | "audio" | "animation";
+  name: string;
+  seconds?: number;
+  width?: number;
+  height?: number;
+  speech: "yes" | "no" | "unknown";
+  transcript: boolean;
+  people?: number;
+  seen?: string;
+}
+
+export interface JourneyContext {
+  now: number;
+  lang: string;
+  scope: Scope;
+  newVideo: boolean;
+  request: string;
+  chosen: Record<string, string>;
+  material: MaterialFile[];
+  range?: { start: number; end: number };
+  frame: { aspect: string; width: number; height: number };
+  facts: EditFacts | null;
+  reuse: EditReuse | null;
+  example: LearnedEdit | null;
+  memories: { id: string; text: string }[];
+  learning: { edits: LearnedEdit[]; obs: StyleObs[]; runs: JourneyRun[]; forgotten: Forgotten[] };
+  ready: {
+    assistant: boolean;
+    reframeModel: boolean;
+    elevenLabs: "paid" | "free" | "none";
+    voices: { id: string; name: string; usable: boolean }[];
+    ownMusic: boolean;
+    catalog: boolean;
+    /** `own:<path>` values of the music files of the resources folder. */
+    ownTracks?: string[];
+  };
+  /** What the server worked out from the material (the Text screen's recommended level, the jump zoom preference). */
+  hints?: { textLevel?: "light" | "standard" | "tight"; jumpZoom?: boolean };
+}
+
+/** The kind the material suggests (9.3). */
+export function kindGuess(ctx: JourneyContext): EditKind {
+  if (ctx.scope === "piece") return ctx.facts?.kind ?? "animated";
+  const av = ctx.material.filter((m) => m.type === "video" || m.type === "audio");
+  if (!av.length) return ctx.material.some((m) => m.type === "image") ? "footage" : "animated";
+  if (ctx.material.some((m) => m.speech === "yes")) return "talk";
+  return "footage";
+}
+
+// ------------------------------------------------------------------ the registry
+
+export type FieldType = { kind: "enum"; values: readonly string[] } | { kind: "yesno" } | { kind: "bucket"; values: readonly string[] } | { kind: "ref" } | { kind: "tag" } | { kind: "number"; min: number; max: number };
+
+/** A product default: a plain value, or one read from the material with the reason. */
+export type Fallback = { value: string; source: "material" | "default"; why: string };
+
+export interface FieldDef {
+  id: string;
+  step: StepId | "request" | "script";
+  type: FieldType;
+  crossKind: boolean;
+  fromFacts?(f: EditFacts): string | undefined;
+  /** For `ref` fields: the value read from an edit's reusable parts. */
+  fromReuse?(r: EditReuse): string | undefined;
+  fallback(ctx: JourneyContext, kind: EditKind): Fallback | undefined;
+  valid?(value: string, ctx: JourneyContext): boolean;
+  covers?: string[];
+  /** Learned from journeys only (no facts). */
+  journeyOnly?: boolean;
+}
+
+const yn = (b: boolean) => (b ? "yes" : "no");
+const YESNO: FieldType = { kind: "yesno" };
+const def = (value: string, why = "journey.why.default"): Fallback => ({ value, source: "default", why });
+const mat = (value: string, why: string): Fallback => ({ value, source: "material", why });
+const kindDefault = (want: EditKind) => (_ctx: JourneyContext, kind: EditKind) => def(yn(kind === want), kind === want ? `journey.why.kind.${kind}.yes` : `journey.why.kind.${kind}.no`);
+const hasSpeech = (ctx: JourneyContext) => ctx.material.some((m) => m.speech === "yes" || m.transcript);
+
+export const DURATION_BUCKETS = ["≤30", "31-60", "61-90", "91-180", ">180"] as const;
+export function durationBucket(s: number): string {
+  return s <= 30.5 ? "≤30" : s <= 60.5 ? "31-60" : s <= 90.5 ? "61-90" : s <= 180.5 ? "91-180" : ">180";
+}
+export const CAPTION_ANIMATIONS = ["none", "palavra", "subir", "maquina", "negrito", "karaoke", "caixa", "foco", "cor", "custom"] as const;
+const SPEEDS = Array.from({ length: 11 }, (_, i) => (0.7 + i * 0.05).toFixed(2));
+
+/** The key of a caption look (a stable hash of the style). */
+export function lookKey(style: Partial<SubtitleStyle>): string {
+  return hashString(stableJson(style));
+}
+
+export const JOURNEY_FIELDS: readonly FieldDef[] = [
+  { id: "format.aspect", step: "request", type: { kind: "enum", values: ["9:16", "4:5", "1:1", "16:9"] }, crossKind: false, fromFacts: (f) => f.format.aspect, fallback: (ctx) => def(ctx.newVideo ? "9:16" : ctx.frame.aspect) },
+  { id: "duration", step: "request", type: { kind: "bucket", values: DURATION_BUCKETS }, crossKind: false, fromFacts: (f) => durationBucket(f.duration), fallback: () => undefined },
+  { id: "text.on", step: "text", type: YESNO, crossKind: false, fallback: kindDefault("talk") },
+  { id: "text.review", step: "text", type: YESNO, crossKind: false, journeyOnly: true, fallback: kindDefault("talk") },
+  {
+    id: "text.level",
+    step: "text",
+    type: { kind: "enum", values: ["manual", "light", "standard", "tight", "summary"] },
+    crossKind: true,
+    fallback: (ctx) => (ctx.hints?.textLevel ? mat(ctx.hints.textLevel, `journey.why.level.${ctx.hints.textLevel}`) : def("standard")),
+  },
+  { id: "text.pause", step: "text", type: { kind: "number", min: 0.1, max: 60 }, crossKind: true, fallback: () => def("10") },
+  { id: "text.jumpZoom", step: "text", type: YESNO, crossKind: true, fromFacts: (f) => yn(f.zooms.jump > 0), fallback: (ctx) => def(yn(ctx.hints?.jumpZoom ?? true)) },
+  { id: "framing.on", step: "framing", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.framing !== null), fallback: kindDefault("talk") },
+  { id: "framing.review", step: "framing", type: YESNO, crossKind: false, journeyOnly: true, fallback: kindDefault("talk") },
+  {
+    id: "framing.follow",
+    step: "framing",
+    type: { kind: "enum", values: ["person", "speaker"] },
+    crossKind: true,
+    fromFacts: (f) => f.framing?.follow,
+    fallback: (ctx) => (ctx.material.some((m) => (m.people ?? 0) >= 2) ? mat("speaker", "journey.why.twoPeople") : def("person")),
+  },
+  { id: "framing.framing", step: "framing", type: { kind: "enum", values: ["tight", "medium", "wide"] }, crossKind: true, fromFacts: (f) => f.framing?.framing, fallback: () => def("medium") },
+  {
+    id: "framing.smoothness",
+    step: "framing",
+    type: { kind: "bucket", values: ["low", "mid", "high"] },
+    crossKind: true,
+    fromFacts: (f) => (f.framing ? (f.framing.smoothness < 0.34 ? "low" : f.framing.smoothness < 0.67 ? "mid" : "high") : undefined),
+    fallback: () => def("mid"),
+  },
+  { id: "framing.transition", step: "framing", type: { kind: "enum", values: ["cut", "smooth"] }, crossKind: true, fallback: () => def("cut") },
+  { id: "framing.position", step: "framing", type: { kind: "enum", values: ["center", "left", "right"] }, crossKind: true, fallback: () => def("center") },
+  { id: "narration.on", step: "narration", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.narration !== null), fallback: kindDefault("animated") },
+  {
+    id: "narration.voice",
+    step: "narration",
+    type: { kind: "ref" },
+    crossKind: true,
+    fromReuse: (r) => r.voice?.id,
+    fallback: (ctx) => {
+      const v = ctx.ready.voices.find((x) => x.usable);
+      return v ? def(v.id, "journey.why.voice") : undefined;
+    },
+    valid: (v, ctx) => ctx.ready.voices.some((x) => x.id === v && x.usable),
+  },
+  { id: "narration.model", step: "narration", type: { kind: "enum", values: ["expressive", "fast"] }, crossKind: true, fallback: () => def("expressive") },
+  { id: "narration.speed", step: "narration", type: { kind: "enum", values: SPEEDS }, crossKind: true, fallback: () => def("1.00") },
+  { id: "music.on", step: "music", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.music !== null), fallback: kindDefault("footage") },
+  { id: "music.review", step: "music", type: YESNO, crossKind: false, journeyOnly: true, fallback: kindDefault("footage") },
+  { id: "music.mood", step: "music", type: { kind: "enum", values: ["calm", "upbeat"] }, crossKind: false, fallback: () => undefined },
+  {
+    id: "music.source",
+    step: "music",
+    type: { kind: "enum", values: ["own", "catalog"] },
+    crossKind: true,
+    fallback: (ctx) => (ctx.ready.ownMusic ? mat("own", "journey.why.ownMusic") : def("catalog")),
+    valid: (v, ctx) => v !== "catalog" || ctx.ready.catalog,
+  },
+  {
+    id: "music.track",
+    step: "music",
+    type: { kind: "ref" },
+    crossKind: true,
+    fallback: () => undefined,
+    valid: (v, ctx) => (v.startsWith("own:") ? (ctx.ready.ownTracks ?? []).includes(v) : v.startsWith("catalog:") ? ctx.ready.catalog : false),
+  },
+  {
+    id: "music.duck",
+    step: "music",
+    type: YESNO,
+    crossKind: true,
+    fromFacts: (f) => (f.music ? yn(f.music.ducked) : undefined),
+    fallback: (ctx, kind) => def(yn(kind === "talk" || hasSpeech(ctx)), "journey.why.duck"),
+  },
+  {
+    id: "music.level",
+    step: "music",
+    type: { kind: "bucket", values: ["low", "medium", "high"] },
+    crossKind: false,
+    fromFacts: (f) => (f.music ? (f.music.volume < 0.15 ? "low" : f.music.volume <= 0.35 ? "medium" : "high") : undefined),
+    fallback: (ctx, kind) => def(kind === "talk" || hasSpeech(ctx) ? "low" : "medium"),
+  },
+  { id: "music.beatCuts", step: "music", type: YESNO, crossKind: false, fallback: () => def("no") },
+  { id: "music.fadeOut", step: "music", type: YESNO, crossKind: true, fallback: () => def("yes") },
+  { id: "captions.on", step: "captions", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.captions !== null), fallback: kindDefault("talk") },
+  { id: "captions.what", step: "captions", type: { kind: "enum", values: ["all", "keywords"] }, crossKind: true, fallback: () => def("all") },
+  {
+    id: "captions.look",
+    step: "captions",
+    type: { kind: "ref" },
+    crossKind: true,
+    fromReuse: (r) => (r.captions ? lookKey(r.captions) : undefined),
+    fallback: () => undefined,
+    covers: ["captions.lines", "captions.animation", "captions.uppercase"],
+  },
+  { id: "captions.lines", step: "captions", type: { kind: "enum", values: ["one", "two", "word"] }, crossKind: true, fromFacts: (f) => f.captions?.lines, fallback: () => undefined },
+  { id: "captions.animation", step: "captions", type: { kind: "enum", values: CAPTION_ANIMATIONS }, crossKind: true, fromFacts: (f) => f.captions?.animation, fallback: () => undefined },
+  { id: "captions.uppercase", step: "captions", type: YESNO, crossKind: true, fromFacts: (f) => (f.captions ? yn(f.captions.uppercase) : undefined), fallback: () => undefined },
+  {
+    id: "captions.language",
+    step: "captions",
+    type: { kind: "tag" },
+    crossKind: false,
+    fromFacts: (f) => (f.captions ? (f.captions.language ?? "spoken") : undefined),
+    fallback: () => def("spoken"),
+    valid: (v) => v === "spoken" || /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}$/.test(v),
+  },
+  {
+    id: "cuts.pace",
+    step: "script",
+    type: { kind: "bucket", values: ["slow", "medium", "fast"] },
+    crossKind: false,
+    fromFacts: (f) => (f.cuts.clips ? (f.cuts.perMinute < 6 ? "slow" : f.cuts.perMinute <= 15 ? "medium" : "fast") : undefined),
+    fallback: () => undefined,
+  },
+  { id: "animations.on", step: "script", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.animations.clips > 0), fallback: () => undefined },
+  { id: "animations.style", step: "script", type: { kind: "tag" }, crossKind: true, fallback: () => undefined, valid: (v) => v.length >= 1 && v.length <= 40 },
+  { id: "animations.lowerThird", step: "script", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.animations.lowerThirds > 0), fallback: () => undefined },
+  { id: "broll.on", step: "script", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.overlays.video + f.overlays.image > 0), fallback: () => undefined },
+  { id: "voice.improve", step: "script", type: YESNO, crossKind: true, fromFacts: (f) => yn(f.voice !== null), fallback: () => undefined },
+  { id: "sounds.on", step: "script", type: YESNO, crossKind: false, fallback: () => undefined },
+];
+
+const FIELDS = new Map(JOURNEY_FIELDS.map((f) => [f.id, f]));
+export const fieldDef = (id: string): FieldDef | undefined => FIELDS.get(id);
+export const onField = (s: StepId) => `${s}.on`;
+export const reviewField = (s: StepId) => `${s}.review`;
+export const hasReview = (s: StepId) => REVIEW_STEPS.includes(s);
+
+/** Is a value one the field's type accepts? */
+export function allowedValue(f: FieldDef, value: string): boolean {
+  if (typeof value !== "string" || !value || value.length > 400) return false;
+  switch (f.type.kind) {
+    case "enum":
+    case "bucket":
+      return f.type.values.includes(value);
+    case "yesno":
+      return value === "yes" || value === "no";
+    case "number": {
+      const n = Number(value);
+      return Number.isFinite(n) && n >= f.type.min && n <= f.type.max;
+    }
+    case "ref":
+      return value.length <= 300;
+    case "tag":
+      return value === cleanLine(value, 40) && value.length >= 1;
+  }
+}
+
+/** Allowed by the type and `valid` in this context. */
+export function usableValue(id: string, value: string, ctx: JourneyContext): boolean {
+  const f = FIELDS.get(id);
+  return !!f && allowedValue(f, value) && (f.valid ? f.valid(value, ctx) : true);
+}
+
+// ------------------------------------------------------------------ applicability
+
+/** The shape of a file differs from the frame's (more than 2 %). */
+function otherShape(m: MaterialFile, frame: JourneyContext["frame"]): boolean {
+  if (!m.width || !m.height || !frame.width || !frame.height) return false;
+  const a = m.width / m.height;
+  const b = frame.width / frame.height;
+  return Math.abs(a - b) / b > SHAPE_TOLERANCE;
+}
+
+export function stepApplies(step: StepId, ctx: JourneyContext, on: Partial<Record<StepId, boolean>>, kind: EditKind = kindGuess(ctx)): { ok: true } | { ok: false; why: ReasonCode } {
+  switch (step) {
+    case "text":
+      return hasSpeech(ctx) ? { ok: true } : { ok: false, why: "no-speech" };
+    case "framing": {
+      if (ctx.scope === "piece") return { ok: false, why: "piece" };
+      const videos = ctx.material.filter((m) => m.type === "video");
+      if (kind === "animated" || !videos.length) return { ok: false, why: "no-video" };
+      return videos.some((m) => otherShape(m, ctx.frame)) ? { ok: true } : { ok: false, why: "same-shape" };
+    }
+    case "narration":
+      return { ok: true };
+    case "music":
+      return ctx.scope === "piece" ? { ok: false, why: "piece" } : { ok: true };
+    case "captions":
+      return hasSpeech(ctx) || on.narration ? { ok: true } : { ok: false, why: "no-words" };
+  }
+}
+
+// ------------------------------------------------------------------ the plan
+
+export interface PlanField {
+  id: string;
+  value?: string;
+  source?: PrefillSource;
+  ref?: string;
+  because?: string;
+  confidence?: "sure" | "likely" | "guess" | "default";
+  note?: "custom-animation";
+  alternatives?: { value: string; source: PrefillSource; because: string }[];
+  /** For `ref` fields: the thing itself (a look, a voice, a track). Never sent back by the page. */
+  data?: unknown;
+}
+
+export interface PlanStep {
+  id: StepId;
+  on: boolean;
+  applicable: boolean;
+  why?: ReasonCode;
+  /** In the trail: applies, on, and its `.review` is yes (or it has none). */
+  shown: boolean;
+}
+
+export interface JourneyPlan {
+  id: string;
+  at: number;
+  kind: EditKind;
+  scope: Scope;
+  steps: PlanStep[];
+  fields: Record<string, PlanField>;
+  script: DirectorScript;
+  cannot: { step: StepId; because: string }[];
+  ask?: { question: string; options: string[]; field?: string };
+  model: boolean;
+  routine: boolean;
+  /** Where a piece lands (7.5): the range's start, else the playhead when the journey opened. */
+  pieceAt?: number;
+}
+
+/** The model's answer after `validateProposal`. */
+export interface ValidProposal {
+  kind?: EditKind;
+  asked: { field: string; value: string; quote: string }[];
+  memory: { id: string; field: string; value: string }[];
+  suggested: { field: string; value: string; because: string }[];
+  script?: DirectorScript;
+  ask?: { question: string; options: string[]; field?: string } | null;
+  piece?: boolean;
+}
+
+/** The answer the model is asked for (9.5 + 7.3 + 7.5). */
+export const ProposalSchema = z.object({
+  kind: z.enum(["talk", "footage", "animated"]),
+  asked: z.array(z.object({ field: z.string(), value: z.string(), quote: z.string().min(2).max(200) })).max(30),
+  memory: z.array(z.object({ id: z.string(), field: z.string(), value: z.string() })).max(20),
+  suggested: z.array(z.object({ field: z.string(), value: z.string(), because: z.string().min(3).max(140) })).max(30),
+  script: DirectorScriptSchema,
+  ask: z.object({ question: z.string().max(200), options: z.array(z.string().max(60)).min(2).max(4), field: z.string().optional() }).nullable(),
+  piece: z.boolean().optional(),
+});
+export type Proposal = z.output<typeof ProposalSchema>;
+
+/** Lower case, accents removed, whitespace collapsed. */
+export function normalise(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const CONFIDENCE: Record<PrefillSource, PlanField["confidence"]> = {
+  request: "sure",
+  example: "sure",
+  project: "sure",
+  "project-memory": "sure",
+  "global-memory": "sure",
+  profile: "likely",
+  "last-edit": "likely",
+  suggested: "guess",
+  material: "guess",
+  default: "default",
+};
+/** Sources 1 to 5: the person's words, an example, this project, a memory. */
+const STRONG_SOURCES: readonly PrefillSource[] = ["request", "example", "project", "project-memory", "global-memory"];
+
+const kindName = (k: EditKind) => t(`journey.kindName.${k}` as "journey.kindName.talk");
+
+/** "e" id → the edit's title (for the tooltips). */
+const editTitle = (ctx: JourneyContext, id: string) => ctx.learning.edits.find((e) => e.id === id)?.title || id;
+
+/** Finds the caption look of a key among the edits the plan knows. */
+export function findLook(ctx: Pick<JourneyContext, "example" | "reuse" | "learning">, key: string): SubtitleStyle | undefined {
+  const all: (EditReuse | null | undefined)[] = [ctx.example?.reuse, ctx.reuse, ...ctx.learning.edits.map((e) => e.reuse)];
+  for (const r of all) if (r?.captions && lookKey(r.captions) === key) return r.captions;
+  return undefined;
+}
+
+function refData(ctx: JourneyContext, id: string, value: string, source: PrefillSource | undefined): { data?: unknown; note?: "custom-animation" } {
+  if (id === "captions.look") {
+    const look = findLook(ctx, value);
+    if (!look) return {};
+    if (look.animation === "custom" && source !== "project") return { data: { ...look, animation: "none", custom: undefined }, note: "custom-animation" };
+    return { data: look };
+  }
+  if (id === "narration.voice") {
+    const v = ctx.ready.voices.find((x) => x.id === value);
+    return v ? { data: { name: v.name } } : {};
+  }
+  if (id === "music.track") {
+    const [from, ...rest] = value.split(":");
+    const ref = rest.join(":");
+    return { data: { from, id: ref, title: from === "own" ? ref.split(/[\\/]/).pop() : ref } };
+  }
+  return {};
+}
+
+interface Candidate {
+  value: string;
+  source: PrefillSource;
+  ref?: string;
+  because: string;
+}
+
+/** The value a finished edit has for a field (its facts, or its reusable parts). */
+function fromEdit(f: FieldDef, facts: EditFacts | null | undefined, reuse: EditReuse | null | undefined): string | undefined {
+  if (f.fromReuse && reuse) {
+    const v = f.fromReuse(reuse);
+    if (v !== undefined) return v;
+  }
+  return facts && f.fromFacts ? f.fromFacts(facts) : undefined;
+}
+
+/** The candidates of sources 1 to 9 for one field, in order. */
+function candidates(f: FieldDef, ctx: JourneyContext, kind: EditKind, p: ValidProposal | null): Candidate[] {
+  const out: Candidate[] = [];
+  const chosen = ctx.chosen[f.id];
+  if (chosen !== undefined) out.push({ value: chosen, source: "request", because: t("journey.because.chosen") });
+  for (const a of p?.asked ?? []) if (a.field === f.id) out.push({ value: a.value, source: "request", ref: a.quote, because: t("journey.because.request", { quote: a.quote }) });
+  if (ctx.example) {
+    const v = fromEdit(f, ctx.example.digest?.facts, ctx.example.reuse);
+    if (v !== undefined) out.push({ value: v, source: "example", ref: ctx.example.id, because: t("journey.because.example", { title: ctx.example.title }) });
+  }
+  if (ctx.facts) {
+    const v = fromEdit(f, ctx.facts, ctx.reuse);
+    const isOn = f.id.endsWith(".on");
+    if (v !== undefined && (!isOn || ((ctx.scope === "stretch" || ctx.scope === "piece") && v === "yes"))) out.push({ value: v, source: "project", because: t("journey.because.project") });
+  }
+  for (const m of p?.memory ?? []) {
+    if (m.field !== f.id) continue;
+    const item = ctx.memories.find((x) => x.id === m.id);
+    if (!item) continue;
+    const proj = m.id.startsWith("p");
+    out.push({ value: m.value, source: proj ? "project-memory" : "global-memory", ref: m.id, because: t(proj ? "journey.because.projectMemory" : "journey.because.globalMemory", { text: item.text }) });
+  }
+  // Memories come in the order project, then global (4 before 5).
+  out.sort((a, b) => order(a.source) - order(b.source));
+  const po = { crossKind: f.crossKind, now: ctx.now, forgotten: ctx.learning.forgotten };
+  const d = styleDefault(ctx.learning.obs, kind, f.id, po);
+  const last = lastValue(ctx.learning.obs, kind, f.id, po);
+  const lastC: Candidate | null = last && { value: last.value, source: "last-edit", ref: last.edit, because: t("journey.because.lastEdit", { kind: kindName(kind), title: editTitle(ctx, last.edit) }) };
+  // A change of mind: the last edit's value was changed by hand against the habit, so the
+  // last edit leads until the new value becomes the habit (or the old one comes back).
+  if (lastC && last!.how === "chose" && d && d.value !== last!.value) out.push(lastC);
+  if (d) out.push({ value: d.value, source: "profile", ref: d.edit, because: t("journey.because.profile", { support: d.support, of: d.of, kind: kindName(kind) }) });
+  if (lastC) out.push(lastC);
+  for (const s of p?.suggested ?? []) if (s.field === f.id) out.push({ value: s.value, source: "suggested", because: s.because });
+  const fb = f.fallback(ctx, kind);
+  if (fb) out.push({ value: fb.value, source: fb.source, because: t(fb.why as "journey.why.default") });
+  return out;
+}
+const ORDER: PrefillSource[] = ["request", "example", "project", "project-memory", "global-memory", "profile", "last-edit", "suggested", "material", "default"];
+const order = (s: PrefillSource) => ORDER.indexOf(s);
+
+function winner(f: FieldDef, ctx: JourneyContext, kind: EditKind, cands: Candidate[], o: { only?: readonly PrefillSource[] } = {}): Candidate | undefined {
+  const l = { forgotten: ctx.learning.forgotten } as Learning;
+  return cands.find((c) => (!o.only || o.only.includes(c.source)) && allowedValue(f, c.value) && (f.valid ? f.valid(c.value, ctx) : true) && !(c.source === "suggested" && isForgotten(l, "style", styleKey(kind, f.id, c.value))));
+}
+
+function newPlanId(): string {
+  let s = "";
+  while (s.length < 8) s += Math.floor(Math.random() * 36).toString(36);
+  return "j" + s;
+}
+
+/**
+ * The resolver (9.4): for every field of the registry, the first source that gives a usable
+ * value wins; then applicability, covered fields, asked fields pulling their step in, and the
+ * alternatives. `proposal` null = the deterministic plan.
+ */
+export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null, o: { id?: string; model?: boolean } = {}): JourneyPlan {
+  const kind = ctx.scope === "piece" ? kindGuess(ctx) : (proposal?.kind ?? kindGuess(ctx));
+  const fields: Record<string, PlanField> = {};
+  const set = (id: string, c: Candidate | undefined) => {
+    if (!c) {
+      fields[id] = { id };
+      return;
+    }
+    fields[id] = { id, value: c.value, source: c.source, ...(c.ref ? { ref: c.ref } : {}), because: cleanLine(c.because, 300), confidence: CONFIDENCE[c.source] };
+  };
+  const allCands = new Map<string, Candidate[]>();
+  for (const f of JOURNEY_FIELDS) {
+    const cands = candidates(f, ctx, kind, proposal);
+    allCands.set(f.id, cands);
+    let w = winner(f, ctx, kind, cands);
+    // A suggestion never turns narration on by itself (only sources 1 to 7 may).
+    if (f.id === "narration.on" && w?.source === "suggested" && w.value === "yes") w = winner(f, ctx, kind, cands.filter((c) => c.source !== "suggested"));
+    set(f.id, w);
+  }
+
+  // Covered fields: from the person's own sources only; otherwise from the resolved look.
+  for (const f of JOURNEY_FIELDS) {
+    if (!f.covers) continue;
+    const look = fields[f.id].value ? findLook(ctx, fields[f.id].value!) : undefined;
+    for (const cid of f.covers) {
+      const cf = FIELDS.get(cid)!;
+      const own = winner(cf, ctx, kind, allCands.get(cid)!, { only: STRONG_SOURCES });
+      if (own) set(cid, own);
+      else if (look) {
+        const v = cid === "captions.lines" ? look.lines : cid === "captions.animation" ? look.animation : look.uppercase ? "yes" : "no";
+        const src = fields[f.id];
+        fields[cid] = { id: cid, value: v, source: src.source, ...(src.ref ? { ref: src.ref } : {}), because: src.because, confidence: src.confidence };
+      }
+    }
+  }
+
+  // Asked fields pull their step in.
+  const on: Partial<Record<StepId, boolean>> = {};
+  for (const s of STEP_ORDER) on[s] = fields[onField(s)].value === "yes";
+  for (const f of JOURNEY_FIELDS) {
+    const pf = fields[f.id];
+    if (pf.source !== "request" || f.step === "request" || f.step === "script" || f.id === onField(f.step)) continue;
+    const s = f.step;
+    if (f.id === reviewField(s) && pf.value === "no") continue;
+    if (!on[s] && fields[onField(s)].source !== "request") {
+      on[s] = true;
+      fields[onField(s)] = { id: onField(s), value: "yes", source: "request", ...(pf.ref ? { ref: pf.ref } : {}), because: pf.because, confidence: "sure" };
+    }
+    if (f.id === reviewField(s) && pf.value === "yes" && !on[s]) {
+      on[s] = true;
+      fields[onField(s)] = { id: onField(s), value: "yes", source: "request", ...(pf.ref ? { ref: pf.ref } : {}), because: pf.because, confidence: "sure" };
+    }
+  }
+
+  // Applicability (in order: captions depends on narration).
+  const steps: PlanStep[] = [];
+  const cannot: JourneyPlan["cannot"] = [];
+  for (const s of STEP_ORDER) {
+    const a = stepApplies(s, ctx, on, kind);
+    const pf = fields[onField(s)];
+    if (!a.ok) {
+      if (pf.source === "request" && pf.value === "yes") cannot.push({ step: s, because: t(`journey.cannot.${a.why}` as "journey.cannot.piece") });
+      on[s] = false;
+      fields[onField(s)] = { ...pf, value: "no" };
+    }
+    const review = hasReview(s) ? fields[reviewField(s)].value !== "no" : true;
+    steps.push({ id: s, on: !!on[s], applicable: a.ok, ...(a.ok ? {} : { why: a.why }), shown: a.ok && !!on[s] && review });
+  }
+
+  // Alternatives: "your usual" when a strong source chose something else.
+  for (const f of JOURNEY_FIELDS) {
+    const pf = fields[f.id];
+    if (!pf.source || !STRONG_SOURCES.includes(pf.source)) continue;
+    const d = styleDefault(ctx.learning.obs, kind, f.id, { crossKind: f.crossKind, now: ctx.now, forgotten: ctx.learning.forgotten });
+    if (d && d.value !== pf.value && usableValue(f.id, d.value, ctx)) pf.alternatives = [{ value: d.value, source: "profile" as PrefillSource, because: t("journey.because.profile", { support: d.support, of: d.of, kind: kindName(kind) }) }].slice(0, MAX_ALTERNATIVES);
+  }
+
+  // Ref data.
+  for (const f of JOURNEY_FIELDS) {
+    if (f.type.kind !== "ref") continue;
+    const pf = fields[f.id];
+    if (pf.value) Object.assign(pf, refData(ctx, f.id, pf.value, pf.source));
+  }
+
+  const scope: Scope = proposal?.piece && ctx.facts ? "piece" : ctx.scope;
+  const script = proposal?.script ?? fallbackScript(ctx);
+  // A `uses` of a step that ended off goes.
+  const offUses = new Set<BeatUse>((["narration", "captions", "music"] as const).filter((s) => !on[s]));
+  const cleaned: DirectorScript = { ...script, beats: script.beats.map((b) => ({ ...b, uses: b.uses.filter((u) => !offUses.has(u)) })) };
+  const plan: JourneyPlan = {
+    id: o.id ?? newPlanId(),
+    at: ctx.now,
+    kind,
+    scope,
+    steps,
+    fields,
+    script: cleaned,
+    cannot,
+    model: o.model ?? proposal !== null,
+    routine: routineReady(ctx.learning.runs, kind, ctx.now),
+  };
+  const ask = proposal?.ask;
+  if (ask && !(ask.field && fields[ask.field]?.source && ORDER.indexOf(fields[ask.field].source!) <= ORDER.indexOf("last-edit"))) plan.ask = ask;
+  return plan;
+}
+
+/** The deterministic script: one line per file in the order marked, or one animation of 10 s. */
+export function fallbackScript(ctx: JourneyContext): DirectorScript {
+  const files = ctx.material.filter((m) => m.type !== "audio" || m.speech === "yes");
+  if (!files.length) return { title: t("journey.script.untitled"), seconds: 10, layout: "single", beats: [{ id: "b1", title: t("journey.script.animation"), seconds: 10, shows: "", how: "", uses: ["animation"], type: "animation" }] };
+  const beats: ScriptBeat[] = files.map((m, i) => ({
+    id: `b${i + 1}`,
+    title: cleanLine(m.name, 60),
+    seconds: Math.max(0.1, Math.round((m.type === "image" ? 5 : (m.seconds ?? 5)) * 10) / 10),
+    shows: cleanLine(m.name, 200),
+    how: "",
+    uses: ["footage"],
+    source: m.id,
+    type: m.type === "animation" ? "animation" : "camera",
+    ...(m.transcript && m.seconds ? { words: { asset: m.id, from: 0, to: m.seconds } } : {}),
+  }));
+  return { title: t("journey.script.untitled"), seconds: Math.round(beats.reduce((n, b) => n + b.seconds, 0) * 10) / 10, layout: "sequence", beats };
+}
+
+/**
+ * What is kept of the model's answer (9.6, 7.3). `answer` already passed `ProposalSchema`.
+ * The words of each line are checked here against the material; moving them to pauses needs
+ * the transcripts and is done by the server afterwards.
+ */
+export function validateProposal(ctx: JourneyContext, answer: Proposal): ValidProposal {
+  const kind = ctx.scope === "piece" ? kindGuess(ctx) : answer.kind;
+  const req = normalise(ctx.request);
+  const asked = answer.asked.filter((a) => FIELDS.has(a.field) && usableValue(a.field, a.value, ctx) && normalise(a.quote).length >= 2 && req.includes(normalise(a.quote)));
+  const memory = answer.memory.filter((m) => ctx.memories.some((x) => x.id === m.id) && FIELDS.has(m.field) && usableValue(m.field, m.value, ctx));
+  const l = { forgotten: ctx.learning.forgotten } as Learning;
+  const suggested = answer.suggested
+    .filter((s) => FIELDS.has(s.field) && usableValue(s.field, s.value, ctx) && !isForgotten(l, "style", styleKey(kind, s.field, s.value)))
+    .map((s) => ({ ...s, because: cleanLine(s.because, 140) }))
+    .filter((s) => s.because.length >= 3);
+  const mat = new Map(ctx.material.map((m) => [m.id, m]));
+  const script = normaliseScript(answer.script, (id) => mat.get(id)?.type);
+  script.beats = script.beats
+    .map((b) => {
+      const out = { ...b };
+      if (out.source && !mat.has(out.source)) delete out.source;
+      if (out.words) {
+        const m = mat.get(out.words.asset);
+        const len = m?.seconds ?? 0;
+        if (!m || !m.transcript || !(out.words.from >= 0 && out.words.from < out.words.to && out.words.to <= len + 0.05)) delete out.words;
+      }
+      return out;
+    })
+    .filter((b) => b.seconds > 0);
+  const valid = script.beats.length ? script : null;
+  if (valid) {
+    const sum = valid.beats.reduce((n, b) => n + b.seconds, 0);
+    if (valid.layout === "sequence" && Math.abs(sum - valid.seconds) > SCRIPT_SECONDS_TOLERANCE * Math.max(sum, 1)) valid.seconds = Math.round(sum * 10) / 10;
+    // Ids unique, in order.
+    const seen = new Set<string>();
+    valid.beats.forEach((b, i) => {
+      if (seen.has(b.id)) b.id = `b${i + 1}`;
+      seen.add(b.id);
+    });
+  }
+  return { kind, asked, memory, suggested, ...(valid ? { script: valid } : {}), ask: answer.ask, ...(answer.piece ? { piece: true } : {}) };
+}
+
+/** A plan changed with words (9.7): each field becomes `request` with the instruction as its quote. */
+export function applyRevision(ctx: JourneyContext, plan: JourneyPlan, changes: { field: string; value: string }[], instruction: string, script?: DirectorScript): JourneyPlan {
+  const next: JourneyPlan = { ...plan, fields: { ...plan.fields }, ...(script ? { script } : {}) };
+  for (const c of changes) {
+    if (!usableValue(c.field, c.value, ctx)) continue;
+    const quote = cleanLine(instruction, 140);
+    next.fields[c.field] = { id: c.field, value: c.value, source: "request", ref: quote, because: t("journey.because.request", { quote }), confidence: "sure", ...refData(ctx, c.field, c.value, "request") };
+  }
+  // Steps follow their fields.
+  next.steps = plan.steps.map((s) => {
+    const on = next.fields[onField(s.id)]?.value === "yes" && s.applicable;
+    const review = hasReview(s.id) ? next.fields[reviewField(s.id)]?.value !== "no" : true;
+    return { ...s, on, shown: s.applicable && on && review };
+  });
+  return next;
+}
+
+// ------------------------------------------------------------------ the build's block
+
+export interface FinalField {
+  id: string;
+  final: string;
+  how: "kept" | "chose" | "asked";
+}
+
+export interface BuildDecisions {
+  framing: { beat: string; target?: { t: number; box: [number, number, number, number] } }[];
+  narration: { beat: string; text: string; tone?: string }[];
+  music?: { from: "own" | "catalog"; id: string };
+  captions: { what: "all" | "keywords" };
+}
+
+const SOURCE_LABEL: Record<PrefillSource, string> = {
+  request: "asked",
+  example: "example",
+  project: "this edit",
+  "project-memory": "memory",
+  "global-memory": "memory",
+  profile: "habit",
+  "last-edit": "last edit",
+  suggested: "suggested",
+  material: "material",
+  default: "default",
+};
+
+const fmtT = (s: number) => (Math.round(s * 10) / 10).toString();
+
+/** The `<journey-plan>` block (9.9, 7.4). Never carries `because`, `why` or `alt`: they are for the person. */
+export function journeyPlanBlock(
+  plan: JourneyPlan,
+  b: {
+    fields: FinalField[];
+    steps: { id: StepId; on: boolean; visited: boolean }[];
+    script: DirectorScript;
+    ordered?: boolean;
+    decisions?: BuildDecisions;
+    /** What code applied before the turn (7.4 "done in code"). */
+    done?: string[];
+    /** Data of the ref fields as the assistant needs them. */
+    refs?: { look?: Partial<SubtitleStyle>; voice?: { id: string; name: string }; track?: string };
+  },
+): string {
+  const out: string[] = [];
+  out.push(`<journey-plan id="${plan.id}" kind="${plan.kind}" scope="${plan.scope}">`);
+  out.push("The person reviewed and approved this plan step by step. Build exactly it. Where it is silent, follow the chriscut-auto-edit skill's defaults for this kind. Do not add what is off. A value marked (asked) is the person's own words; never trade it for a default.");
+  const stepOn = new Map(b.steps.map((s) => [s.id, s]));
+  out.push("steps: " + STEP_ORDER.map((s) => `${s} ${stepOn.get(s)?.on ? "on" : "off"}`).join(" · "));
+  out.push("fields:");
+  for (const f of b.fields) {
+    const def = FIELDS.get(f.id);
+    if (!def) continue;
+    const pf = plan.fields[f.id];
+    const label = f.how === "asked" ? "asked" : f.how === "chose" ? "chosen" : pf?.source ? SOURCE_LABEL[pf.source] : "default";
+    let value = cleanLine(f.final, 200);
+    if (f.id === "captions.look") {
+      const ref = pf?.source === "last-edit" || pf?.source === "profile" || pf?.source === "example" ? ` of [${cleanLine(pf.ref ?? "", 20)}]` : "";
+      value = `reuse${ref}`;
+      if (b.refs?.look) value += `  → subtitles.style: ${JSON.stringify(b.refs.look).replace(/[<>`]/g, "")}`;
+    } else if (f.id === "narration.voice" && b.refs?.voice) value = `${cleanLine(b.refs.voice.id, 80)} ("${cleanLine(b.refs.voice.name, 80)}")`;
+    out.push(`- ${f.id} = ${value} (${label})`);
+  }
+  if (b.done?.length) out.push(`done in code before your turn (do not redo, do not undo): ${b.done.map((x) => cleanLine(x, 120)).join(" · ")}`);
+  const left: string[] = [];
+  for (const s of STEP_ORDER) {
+    const st = stepOn.get(s);
+    if (!st?.on) continue;
+    if (s === "text") left.push("text (cuts already applied)");
+    else if (s === "framing") left.push(b.decisions?.framing.length ? "framing: decided by the person" : "framing: follow the fields");
+    else if (s === "narration") left.push("narration: generate the lines below");
+    else if (s === "music") left.push(b.decisions?.music ? "music: the track below" : "music: yours to choose within the fields");
+    else if (s === "captions") left.push("captions: create the items");
+  }
+  if (left.length) out.push(`left to you: ${left.join(" · ")}`);
+  const d = b.decisions;
+  if (d && (d.framing.length || d.narration.length || d.music || d.captions)) {
+    out.push("decisions:");
+    for (const f of d.framing) out.push(`- framing [${f.beat}]: ${f.target ? `follow the person at t=${fmtT(f.target.t)} box=[${f.target.box.map((x) => Math.round(x * 100) / 100).join(",")}]` : "the person the camera finds"}`);
+    for (const n of d.narration) out.push(`- narration [${n.beat}]${n.tone ? ` (tone: ${cleanLine(n.tone, 40)})` : ""}: "${cleanLine(n.text, 600)}"`);
+    if (d.music) out.push(d.music.from === "own" ? `- music: own track "${cleanLine(d.music.id, 260)}"` : `- music: catalog track id "${cleanLine(d.music.id, 120)}" (download it first)`);
+    if (stepOn.get("captions")?.on) {
+      const lines = b.fields.find((f) => f.id === "captions.lines")?.final;
+      const lang = b.fields.find((f) => f.id === "captions.language")?.final;
+      out.push(`- captions: ${d.captions.what === "keywords" ? "key words only" : "all the speech"}${lines ? ` · lines: ${lines}` : ""}${lang && lang !== "spoken" ? ` · language: ${lang} (translate after creating)` : ""}`);
+    }
+  }
+  if (b.ordered) out.push("order: set by the person by hand. Keep the lines in exactly this order, also where it is not the order of the recording.");
+  const s = b.script;
+  out.push(`script (${fmtT(s.seconds)} s, ${s.layout}):`);
+  if (s.idea) out.push(`idea: ${s.idea}`);
+  if (s.layout === "layers" && s.background) out.push(`background: ${s.background.source ? `[${s.background.source}] ` : ""}${fmtT(s.background.seconds)} s · ${s.background.shows}`);
+  let at = 0;
+  s.beats.forEach((beat, i) => {
+    const start = beat.start ?? at;
+    const parts = [`${i + 1}. [${beat.id}] ${beat.type}`, `${fmtT(start)}–${fmtT(start + beat.seconds)} s`, beat.title];
+    if (beat.source) parts.push(`file: [${beat.source}]`);
+    if (beat.shows) parts.push(`shows: ${beat.shows}`);
+    if (beat.how) parts.push(`how: ${beat.how}`);
+    if (beat.place) parts.push(`place: ${beat.place}`);
+    if (beat.screen) parts.push(`on screen: "${beat.screen}"`);
+    if (beat.sound) parts.push(`sound: ${beat.sound}`);
+    if (beat.words) parts.push(`words: [${beat.words.asset}] ${fmtT(beat.words.from)}–${fmtT(beat.words.to)}`);
+    if (beat.says) parts.push(`says: "${beat.says}"`);
+    if (beat.uses.length) parts.push(`uses: ${beat.uses.join(", ")}`);
+    out.push(parts.join(" · "));
+    if (s.layout === "sequence") at += beat.seconds;
+  });
+  out.push("</journey-plan>");
+  return out.join("\n");
+}
+
+// ------------------------------------------------------------------ stretches
+
+/** At most this many stretches per project file (the oldest go first). */
+export const MAX_STRETCHES = 20;
+
+/**
+ * What one build made (docs/AI-JOURNEY.md 5.5), so that the person can find it on the timeline
+ * and reopen its review. Kept in `stretches.json` next to the Auto edit run; its place on the
+ * timeline is computed when drawn (`stretchSpan`), never stored in the `.chris`.
+ */
+export interface Stretch {
+  /** The Auto edit run's id. */
+  run: string;
+  /** The journey plan's id. */
+  plan: string;
+  /** 1, 2, 3… in the order built, never reused. */
+  n: number;
+  title: string;
+  /** The person's words for this stretch (≤ 2,000), for "Redo this stretch". */
+  request: string;
+  at: number;
+  /** Clips the build created or changed. */
+  clips: string[];
+  undone?: true;
+  /** The build stopped before the assistant reported (the person stopped it, or an error). */
+  stopped?: true;
+  review: {
+    stats: { from?: number; to: number; aspect: string; beats: number; animations: number };
+    script: DirectorScript;
+    fields: { id: string; final: string; how: string }[];
+    steps: { id: StepId; on: boolean }[];
+    mismatch: { field: string; wanted: string; got: string }[];
+    report?: string;
+    /** Memories the person said themselves that two builds in a row went against (10.4): asked once in the Review. */
+    stillValid?: { id: string; scope: "global" | "project"; text: string }[];
+  };
+}
+
+/** The clips of `after` that are new or different from `before` (by id, compared as stable JSON). */
+export function changedClips(before: Project | null, after: Project): string[] {
+  const old = new Map((before?.clips ?? []).map((c) => [c.id, stableJson(c)]));
+  return after.clips.filter((c) => old.get(c.id) !== stableJson(c)).map((c) => c.id);
+}
+
+/** Where a stretch is on the timeline now: from the earliest start to the latest end of its clips that still exist; null when none is left or it was undone. */
+export function stretchSpan(s: Stretch, clips: readonly { id: string; start: number; end: number }[]): { start: number; end: number } | null {
+  if (s.undone) return null;
+  const ids = new Set(s.clips);
+  let a = Infinity;
+  let b = -Infinity;
+  for (const c of clips) {
+    if (!ids.has(c.id)) continue;
+    a = Math.min(a, c.start);
+    b = Math.max(b, c.end);
+  }
+  return a < b ? { start: a, end: b } : null;
+}
+
+/** Everything the Request screen shows (docs/AI-JOURNEY.md 5.2). */
+export interface JourneyStart {
+  assistant: boolean;
+  edits: { id: string; title: string; at: number; kind: EditKind; seconds: number; summary: string }[];
+  memories: { id: string; text: string; scope: "project" | "global" }[];
+  habits: { kind: EditKind; field: string; value: string; text: string; support: number; of: number }[];
+  material: (MaterialFile & { onTimeline: boolean; thumb: string })[];
+  routine: Partial<Record<EditKind, { steps: StepId[] }>>;
+  stretches: Stretch[];
+  ready: JourneyContext["ready"];
+}
+
+// ------------------------------------------------------------------ learning from runs
+
+const DAY = 86_400_000;
+
+/** `how` as the server accepts it: "kept" exactly when the value is the proposed one. */
+export function fieldHow(proposed: string | undefined, final: string, how: "kept" | "chose" | "asked"): "kept" | "chose" | "asked" {
+  if (proposed !== undefined && final === proposed) return "kept";
+  return how === "kept" ? "chose" : how;
+}
+
+/** Built runs only (a planned run older than a day counts as left). */
+const built = (runs: readonly JourneyRun[]) => runs.filter((r) => r.state === "built");
+
+/** "The usual" (9.11): the last ROUTINE_RUNS built runs of the kind are clean. */
+export function routineReady(runs: readonly JourneyRun[], kind: EditKind, _now = Date.now()): boolean {
+  const last = built(runs)
+    .filter((r) => r.kind === kind)
+    .slice(-ROUTINE_RUNS);
+  if (last.length < ROUTINE_RUNS) return false;
+  return last.every((r) => {
+    if (r.steps.some((s) => s.final !== s.proposed)) return false;
+    if (r.fields.some((f) => (f.id.endsWith(".review") || f.id.endsWith(".on")) && f.final !== undefined && f.proposed !== undefined && f.final !== f.proposed)) return false;
+    const n = r.fields.length;
+    return n === 0 || r.fields.filter((f) => f.how === "kept").length / n >= ROUTINE_KEPT;
+  });
+}
+
+/** A planned run older than a day is a run that was left. */
+export function staleRun(r: JourneyRun, now: number): boolean {
+  return r.state === "planned" && now - r.at > DAY;
+}
+
+/** The observations of one edit (10.3). */
+export function observationsFor(facts: EditFacts, reuse: EditReuse | null, run: JourneyRun | null): { field: string; value: string; how: ObsHow }[] {
+  const out: { field: string; value: string; how: ObsHow }[] = [];
+  const runField = new Map((run?.fields ?? []).map((f) => [f.id, f]));
+  const runStep = new Map((run?.steps ?? []).map((s) => [s.id, s]));
+  for (const f of JOURNEY_FIELDS) {
+    const v = f.fromReuse && reuse ? (f.fromReuse(reuse) ?? (f.fromFacts ? f.fromFacts(facts) : undefined)) : f.fromFacts ? f.fromFacts(facts) : undefined;
+    const rf = runField.get(f.id);
+    if (v !== undefined) {
+      let how: ObsHow = "result";
+      if (rf && rf.final !== undefined) how = v === rf.final ? rf.how : "chose";
+      out.push({ field: f.id, value: v, how });
+    } else if (rf && rf.final !== undefined && !f.fromFacts) out.push({ field: f.id, value: rf.final, how: rf.how });
+  }
+  // A ".on = no" is kept only when the feature could have been there.
+  return out.filter((o) => {
+    if (!o.field.endsWith(".on") || o.value !== "no") return true;
+    const step = o.field.slice(0, -3) as StepId;
+    if (!STEP_ORDER.includes(step)) return true;
+    if (run) return runStep.get(step)?.applicable !== false;
+    if (step === "captions") return facts.kind === "talk" || facts.narration !== null;
+    if (step === "music") return true;
+    if (step === "narration") return facts.kind !== "talk";
+    return false;
+  });
+}
+
+/** Writes one edit's observations and lets a hand choice of a forgotten value count towards learning it again. */
+export function applyObservations(l: Learning, edit: string, kind: EditKind, obs: { field: string; value: string; how: ObsHow }[], at: number): void {
+  for (const o of obs) if (o.how === "chose" || o.how === "asked") noteAgain(l, kind, o.field, o.value);
+  setObs(l, edit, kind, obs, at);
+}
+
+/** The numbers of 10.5. */
+export function journeyStats(runs: readonly JourneyRun[]): {
+  keptBySource: Partial<Record<PrefillSource, { kept: number; chose: number; rate: number }>>;
+  stepsKept: number;
+  stepsProposed: number;
+  modelShare: number;
+  runs: number;
+} {
+  const b = built(runs);
+  const by: Partial<Record<PrefillSource, { kept: number; chose: number; rate: number }>> = {};
+  let proposedSteps = 0;
+  let keptSteps = 0;
+  let finalSteps = 0;
+  let finalProposed = 0;
+  for (const r of b) {
+    for (const f of r.fields) {
+      if (!f.source || f.how === "asked") continue;
+      const s = (by[f.source] ??= { kept: 0, chose: 0, rate: 0 });
+      if (f.how === "kept") s.kept++;
+      else s.chose++;
+    }
+    for (const s of r.steps) {
+      if (s.proposed) proposedSteps++;
+      if (s.proposed && s.final) keptSteps++;
+      if (s.final) finalSteps++;
+      if (s.final && s.proposed) finalProposed++;
+    }
+  }
+  for (const s of Object.values(by)) s!.rate = s!.kept + s!.chose ? s!.kept / (s!.kept + s!.chose) : 0;
+  return { keptBySource: by, stepsKept: proposedSteps ? keptSteps / proposedSteps : 1, stepsProposed: finalSteps ? finalProposed / finalSteps : 1, modelShare: b.length ? b.filter((r) => r.model).length / b.length : 0, runs: b.length };
+}
+
+// ------------------------------------------------------------------ checks after a build
+
+/** The final fields that the built result's facts contradict (shown in the Review). */
+export function journeyCheck(finals: readonly FinalField[], facts: EditFacts | null): { field: string; wanted: string; got: string }[] {
+  if (!facts) return [];
+  const out: { field: string; wanted: string; got: string }[] = [];
+  const on = new Map(finals.filter((f) => f.id.endsWith(".on")).map((f) => [f.id, f.final]));
+  for (const f of finals) {
+    const def = FIELDS.get(f.id);
+    if (!def?.fromFacts || f.id === "text.jumpZoom") continue;
+    // A field of a feature that is off is not checked.
+    const step = def.step;
+    if (step !== "request" && step !== "script" && f.id !== onField(step) && on.get(onField(step)) === "no") continue;
+    const got = def.fromFacts(facts);
+    if (got === undefined) continue;
+    if (got !== f.final) out.push({ field: f.id, wanted: f.final, got });
+  }
+  return out;
+}
+
+/**
+ * Do the shots play in the script's order (9.12 point 7)? Each camera line with `words` is found
+ * on the timeline (the first clip of its file whose source range overlaps its words); the lines
+ * found must be in the same order by time as in the script. Null when they are (or nothing to check).
+ */
+export function orderCheck(script: DirectorScript, project: Project): { field: "script.order"; wanted: string; got: string } | null {
+  if (script.layout !== "sequence") return null;
+  const placed: { id: string; at: number }[] = [];
+  for (const b of script.beats) {
+    if (b.type !== "camera" || !b.words) continue;
+    const w = b.words;
+    let best = Infinity;
+    for (const c of project.clips) {
+      if (c.asset !== w.asset) continue;
+      const len = c.duration ?? (c.out !== undefined ? (c.out - c.in) / (c.speed ?? 1) : Infinity);
+      const srcEnd = c.in + len * (c.speed ?? 1);
+      const overlap = Math.min(srcEnd, w.to) - Math.max(c.in, w.from);
+      if (overlap > 0.2) best = Math.min(best, c.start + Math.max(0, w.from - c.in) / (c.speed ?? 1));
+    }
+    if (best !== Infinity) placed.push({ id: b.id, at: best });
+  }
+  if (placed.length < 2) return null;
+  const wanted = placed.map((p) => p.id);
+  const got = [...placed].sort((a, b) => a.at - b.at).map((p) => p.id);
+  return wanted.join(" · ") === got.join(" · ") ? null : { field: "script.order", wanted: wanted.join(" · "), got: got.join(" · ") };
+}
+
+/** The style a covered look gives (used by the draft when the person picks a look). */
+export function lookFields(look: Partial<SubtitleStyle>): Record<string, string> {
+  const s = SubtitleStyleSchema.parse(look);
+  return { "captions.lines": s.lines, "captions.animation": s.animation, "captions.uppercase": s.uppercase ? "yes" : "no" };
+}
+
+/** The i18n key of a value's label: "one" and "other" would read as plural forms, so they take "Value". */
+export function valueKey(field: string, value: string): string {
+  return `journey.value.${field}.${value === "one" || value === "other" ? `${value}Value` : value}`;
+}

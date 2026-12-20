@@ -13,6 +13,7 @@
  * Transcription, Google Drive, About) beside one scrolling page of sections;
  * the item of the section in view is highlighted.
  */
+import { learnedPanel } from "./learned-panel.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
 import type { SettingsView } from "../../../src/server/types.js";
 import { agentsPanel } from "./agents-panel.js";
@@ -429,6 +430,7 @@ export async function openSettings(
         h("label", { class: "set-mem" }, h("span", {}, t("settings.memProjectTitle")), memProject, memButtons("project", memProject, t("settings.memProject"))),
         memInfo,
       ),
+      learnedPanel((text, kind) => showStatus(text, kind === "error" ? "error" : "ok")),
     ),
     section(
       "transcricao",

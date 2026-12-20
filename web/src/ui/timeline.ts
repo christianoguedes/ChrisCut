@@ -63,6 +63,11 @@ export interface TimelineEnv {
   reframe?(clipId: string): void;
   /** The green "Auto edit" button: opens the assistant with the auto edit card. */
   autoEdit?(): void;
+  /** The Edit with AI button's state: a draft is kept, or a build runs (8.1). */
+  journeyState?(): "draft" | "building" | null;
+  /** The journey's stretches where they are now (8.2), and opening one. */
+  stretches?(): { run: string; n: number; title: string; at: number; start: number; end: number }[];
+  openStretch?(run: string): void;
   /** "Create animation": a new conversation in the assistant with the animation guide. */
   newAnimation?(): void;
   /** The footage search's button and field (web/src/ui/footage-search.ts), shown among the tools. */
@@ -204,7 +209,8 @@ export class TimelineView {
     if (this.pps <= 0) this.fit();
     const width = (duration + TAIL_S) * this.pps;
     this.content.style.width = `${Math.max(width, this.scroll.clientWidth)}px`;
-    this.content.replaceChildren(this.ruler(duration), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.playhead, this.guide);
+    const stretches = this.stretchLane();
+    this.content.replaceChildren(this.ruler(duration), ...(stretches ? [stretches] : []), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.playhead, this.guide);
     this.heads.replaceChildren(...this.headRows(p));
     if (this.renaming?.focus) {
       this.renaming.focus = false;
@@ -699,6 +705,31 @@ export class TimelineView {
     return r;
   }
 
+  /** The "Stretches" lane (8.2): one block per stretch the journey built; never draggable, never selected. */
+  private stretchLane(): HTMLElement | null {
+    const list = this.env.stretches?.() ?? [];
+    if (!list.length) return null;
+    const lane = div("tl-lane tl-stretches");
+    lane.dataset.lane = "stretches";
+    for (const s of list) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tl-stretch";
+      b.dataset.act = "stretch";
+      b.dataset.run = s.run;
+      place(b, s.start, s.end, this.pps);
+      b.textContent = `${s.n} · ${s.title}`;
+      b.dataset.tip = `${s.title} · ${fmtRuler(s.end - s.start, 1)} · ${new Date(s.at).toLocaleDateString()}`;
+      b.onpointerdown = (e) => e.stopPropagation();
+      b.onclick = (e) => {
+        e.stopPropagation();
+        this.env.openStretch?.(s.run);
+      };
+      lane.append(b);
+    }
+    return lane;
+  }
+
   private subtitleLane(p: Project): HTMLElement {
     const lane = div("tl-lane tl-lane-subs");
     lane.dataset.lane = "subs";
@@ -987,6 +1018,13 @@ export class TimelineView {
 
   private headRows(p: Project): HTMLElement[] {
     const rows: HTMLElement[] = [div("tl-head tl-head-ruler")];
+    if (this.env.stretches?.().length) {
+      const head = div("tl-head tl-head-stretches");
+      const name = text(t("journey.stretches"));
+      name.className = "name";
+      head.append(inlineIcon("wand", 12), name);
+      rows.push(head);
+    }
     const subs = div("tl-head");
     const subsName = text(t("timeline.captions"));
     subsName.className = "name";
@@ -1518,13 +1556,29 @@ export class TimelineView {
 
   /** The Dissolve toolbar chip: click = Ctrl+D, drag = drop on a clip edge. */
   /** The one eye-catching button of the toolbar: green, a wand and its name (the card opens in the assistant). */
+  /** "Edit with AI" (docs/AI-JOURNEY.md 8.1): opens the journey; a dot while a draft is kept, a spinner while it builds. */
   private autoEditButton(): HTMLButtonElement {
-    const b = iconButton("wand", t("autoEdit.buttonTip"), () => this.env.autoEdit?.(), { cls: "tb-i ae-btn", label: t("autoEdit.title"), data: { act: "auto-edit" } });
+    const b = iconButton("wand", t("journey.openTip"), () => this.env.autoEdit?.(), { cls: "tb-i ae-btn", label: t("journey.title"), data: { act: "auto-edit" } });
     const label = document.createElement("span");
     label.className = "ae-btn-label";
-    label.textContent = t("autoEdit.title");
+    label.textContent = t("journey.title");
     b.append(label);
+    this.aeBtn = b;
+    this.paintJourneyButton();
     return b;
+  }
+  private aeBtn: HTMLButtonElement | null = null;
+
+  /** The button's state (8.1), painted again when the journey's draft changes. */
+  paintJourneyButton(): void {
+    const b = this.aeBtn;
+    if (!b) return;
+    const st = this.env.journeyState?.() ?? null;
+    b.classList.toggle("has-draft", st === "draft");
+    b.classList.toggle("building", st === "building");
+    const tip = st === "draft" ? t("journey.openTip.draft") : st === "building" ? t("journey.openTip.building") : t("journey.openTip");
+    b.dataset.tip = tip;
+    b.setAttribute("aria-label", tip);
   }
 
   /** "Create animation", next to auto edit: the same look (both open a job of their own in the assistant). */

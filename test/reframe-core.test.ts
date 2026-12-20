@@ -3,6 +3,7 @@ import { transformAt, valueAt } from "../src/core/animation.js";
 import { cropOf, croppedPlacement, placeClip } from "../src/core/layout.js";
 import {
   aimPoint,
+  cropFor,
   applyReframe,
   findCuts,
   followSubject,
@@ -602,6 +603,37 @@ describe("pieces of one cut clip: the smooth change of person", () => {
     p = applyReframe(p, "p3", tr, { target: { t: 1, box: [0.67, 0.3, 0.75, 0.9] } });
     const who = reframeWho(p);
     expect(Object.fromEntries(who)).toEqual({ p1: 1, p2: 0, p3: 1 });
+  });
+});
+
+describe("cropFor: the window of one frame (the journey's Framing step)", () => {
+  const src = { width: 1920, height: 1080 };
+  const vertical = { width: 1080, height: 1920 };
+  it("a vertical frame from a landscape source: a full-height window, placed by position without a box", () => {
+    const mid = cropFor(null, "medium", src, vertical);
+    const left = cropFor(null, "medium", src, vertical, "left");
+    const right = cropFor(null, "medium", src, vertical, "right");
+    for (const w of [mid, left, right]) {
+      expect(w.left).toBeGreaterThanOrEqual(0);
+      expect(w.top).toBeGreaterThanOrEqual(0);
+      expect(w.left + w.width).toBeLessThanOrEqual(1.0001);
+      expect(w.top + w.height).toBeLessThanOrEqual(1.0001);
+    }
+    expect(left.left).toBeLessThan(mid.left);
+    expect(right.left).toBeGreaterThan(mid.left);
+    expect(mid.width).toBeCloseTo(left.width, 4);
+  });
+  it("a box pulls the window towards the person and stays inside the source; tighter framing, smaller window", () => {
+    const box = [0.75, 0.2, 0.9, 0.8];
+    const w = cropFor(box, "medium", src, vertical);
+    expect(w.left + w.width / 2).toBeGreaterThan(0.5);
+    expect(w.left + w.width).toBeLessThanOrEqual(1.0001);
+    expect(cropFor(box, "tight", src, vertical).width).toBeLessThanOrEqual(w.width);
+    expect(cropFor(box, "wide", src, vertical).width).toBeGreaterThanOrEqual(w.width);
+    // The same aim as the camera path.
+    const g = reframeGeometry(src, vertical, "medium");
+    const { u } = aimPoint(box, g);
+    expect(w.left + w.width / 2).toBeCloseTo(Math.min(Math.max(u, g.u[0]), g.u[1]), 3);
   });
 });
 

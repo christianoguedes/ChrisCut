@@ -28,6 +28,7 @@
  * over to the new one (handoffText); "continue with…" starts a conversation
  * seeded with a summary of another one (conversationSummary).
  */
+import { cleanLine } from "../core/clean-line.js";
 import { localizedPath } from "./localized-paths.js";
 import {
   createSdkMcpServer,
@@ -1216,7 +1217,8 @@ function extensionsPrompt(h: ChatHost): string {
  * vanish when Remotion is not installed.
  */
 export function engineBlocks(text: string, on: Record<string, boolean>): string {
-  return text.replace(/<!-- engine:([\w-]+) -->([\s\S]*?)<!-- \/engine:\1 -->\n?/g, (_m, e: string, body: string) => (on[e] === false ? "" : body));
+  // `<!-- prompt:off -->` blocks are for people only (the assistant is told elsewhere).
+  return text.replace(/<!-- prompt:off -->[\s\S]*?<!-- \/prompt:off -->\n?/g, "").replace(/<!-- engine:([\w-]+) -->([\s\S]*?)<!-- \/engine:\1 -->\n?/g, (_m, e: string, body: string) => (on[e] === false ? "" : body));
 }
 
 /** The animation engines the assistant can use, and which one fits each job (the user's choice always wins). */
@@ -1313,19 +1315,23 @@ export function sequenceLines(s: ChatContext["sequence"]): string[] {
   return out;
 }
 
-/** What each screen of the Text workspace is (docs/TEXT-JOURNEY.md), for the `<editor>` block. */
+/** What each screen of the Text workspace is (the editor and its tools, docs/AI-JOURNEY.md 24), for the `<editor>` block. */
 const TEXT_SCREENS: Record<TextScreenId, string> = {
-  sources: "step 1, Sources: which files go into the text and in which order (nothing changes before the next button)",
-  passages: "step 1, Passages of one file: picking the parts of a file to use",
-  transcribing: "step 1, Transcribing: the files are being transcribed",
-  cuts: "step 2, Cuts: choosing how much may be cut (Manual, Light, Standard, Tight or Summary); nothing is cut yet: the cuts found are proposed in step 3, Text",
-  finding: "step 2, Finding cuts: the AI is reading the transcript for cuts",
-  captions: "step 4, Captions: what to caption (everything, key words or nothing) and the caption style",
-  editor: "Editor (step 3, Text): the text of the edit (cut, move, restore and fix words) with the proposed cuts above it (a switch per kind, the shortest pause that is cut); struck-through proposals leave the video only when the person presses the next button or Remove; its captions tab is step 5, Review: the captions' lines before the edit goes to the timeline",
+  sources: "Sources, a tool of the Text editor: choosing which files are in the text and their order; nothing changes before its button",
+  passages: "Passages, a tool of the Text editor: picking the parts of one file to use",
+  transcribing: "Transcribing, a tool of the Text editor: the files are being transcribed",
+  cuts: "Suggest cuts, a tool of the Text editor: choosing how much may be cut (Manual, Light, Standard, Tight or Summary); nothing is cut yet: the cuts found are proposed in the editor, above the text",
+  finding: "Finding cuts, a tool of the Text editor: the AI is reading the transcript for cuts",
+  captions: "Captions, a tool of the Text editor: what to caption (everything, key words or nothing) and the caption style",
+  editor: "the Text editor: the text of the edit (cut, move, restore and fix words) with the proposed cuts above it (a switch per kind, the shortest pause that is cut); struck-through proposals leave the video only when the person presses Finish or Remove; its Captions tab: the captions' lines before the edit goes back to the timeline",
 };
 
 /** The screen the person is talking from: on the Text screen, "this text", "here" and "the captions" refer to the script and its captions. */
 export function screenLines(c: ChatContext | undefined): string[] {
+  if (c?.screen === "journey")
+    return [
+      "screen: Edit with AI (the person is in the Edit with AI journey, after the build: this conversation is the build's; \"the edit\" is what the build made, and the person reviews it there with you beside them)",
+    ];
   if (c?.screen !== "text") return [];
   const out = [
     'screen: Text (the person is in the text screen: the transcript/script of the edit and its captions, with you beside them; "the text", "this sentence" and "the captions" refer to it). Read the script with get_script; follow the chriscut-subtitles skill',
@@ -1341,8 +1347,20 @@ export function screenLines(c: ChatContext | undefined): string[] {
 /** Skill blocks of one message, together, at most this many characters (the rest is named for read_skill). */
 const FLOW_SKILLS_BUDGET = 60_000;
 
+/** An Edit with AI build sent as a chat message (src/server/journey.ts). */
+export interface JourneyMessage {
+  /** The plan's id. */
+  plan: string;
+  /** The script's title (the person's bubble shows it). */
+  title: string;
+  /** The `<journey-plan>` block (src/core/journey.ts `journeyPlanBlock`). */
+  block: string;
+  /** What decides the specialist skills handed over with the message (as the Auto edit card's options would). */
+  flow: Partial<AutoEditOptions>;
+}
+
 /** The skills a message's flow needs (name and file inside the skill), in order. */
-export function flowSkillNames(flow: { autoEdit?: AutoEditOptions; guide?: boolean; guideRemotion?: boolean; screen?: ChatScreen; project: Project }): { name: string; file?: string }[] {
+export function flowSkillNames(flow: { autoEdit?: Partial<AutoEditOptions>; journey?: boolean; guide?: boolean; guideRemotion?: boolean; screen?: ChatScreen; project: Project }): { name: string; file?: string }[] {
   const out: { name: string; file?: string }[] = [];
   const add = (name: string, file?: string) => {
     if (!out.some((x) => x.name === name && x.file === file)) out.push({ name, ...(file ? { file } : {}) });
@@ -1355,6 +1373,8 @@ export function flowSkillNames(flow: { autoEdit?: AutoEditOptions; guide?: boole
     if (a.reframe) add("chriscut-framing");
     if (a.music || a.narrator || a.beatCuts) add("chriscut-audio");
     if (a.captions || a.cutPauses) add("chriscut-subtitles");
+    // An Edit with AI build: how to build from the approved plan, before the styles.
+    if (flow.journey) add("chriscut-auto-edit", "references/plan.md");
     add("chriscut", "references/styles.md");
   }
   if (flow.guide) add(flow.guideRemotion ? "chriscut-remotion" : "chriscut-hyperframes");
@@ -1368,12 +1388,12 @@ export function flowSkillNames(flow: { autoEdit?: AutoEditOptions; guide?: boole
  * the specialist skill over with the message, so the assistant does not spend a call reading
  * it. The format is the one `read_skill` answers with. `sent`: what this conversation got.
  */
-async function flowSkills(h: ChatHost, sent: Set<string>, flow: { autoEdit?: AutoEditOptions; guide?: GuidePicks; screen?: ChatScreen; project: Project }): Promise<string> {
+async function flowSkills(h: ChatHost, sent: Set<string>, flow: { autoEdit?: Partial<AutoEditOptions>; journey?: boolean; guide?: GuidePicks; screen?: ChatScreen; project: Project }): Promise<string> {
   const sk = h.skills?.();
   if (!sk) return "";
   // The guide has no engine choice today: an "engine" section naming Remotion would bring its skill, when it is installed.
   const remotionGuide = !!flow.guide && (flow.guide.engine ?? []).includes("remotion") && sk.remotion().installed;
-  const names = flowSkillNames({ autoEdit: flow.autoEdit, guide: !!flow.guide && !guideIsEmpty(flow.guide), guideRemotion: remotionGuide, screen: flow.screen, project: flow.project });
+  const names = flowSkillNames({ autoEdit: flow.autoEdit, journey: flow.journey, guide: !!flow.guide && !guideIsEmpty(flow.guide), guideRemotion: remotionGuide, screen: flow.screen, project: flow.project });
   const blocks: { key: string; name: string; text: string }[] = [];
   for (const { name, file } of names) {
     const key = `${name}/${file ?? "SKILL.md"}`;
@@ -1666,6 +1686,8 @@ export class ChatSession {
   private afterTurn: { project: Project; at: number } | null = null;
   /** The memories as an ACP conversation last got them (Claude's system prompt is rebuilt for every message). */
   private memorySeen: string | null = null;
+  /** The extensions' changing parts as an ACP conversation last got them (ChatExtension.now). */
+  private extNowSeen: string | null = null;
 
   constructor(
     private readonly host: ChatHost,
@@ -1734,6 +1756,7 @@ export class ChatSession {
     this.flowSent = new Set();
     this.afterTurn = null;
     this.memorySeen = null;
+    this.extNowSeen = null;
   }
 
   /** Puts a saved conversation in memory. */
@@ -1819,6 +1842,39 @@ export class ChatSession {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * What the person asked the assistant in this project since `since` (ms), oldest first: the
+   * `user` items of every conversation of the project, the newest `max`, each through cleanLine.
+   * A request typed in the journey or on the Auto edit card is a `user` item like any other.
+   */
+  async requestsSince(since: number, max = 12): Promise<{ at: number; text: string }[]> {
+    if (!this.loaded) await this.load();
+    const out: { at: number; text: string }[] = [];
+    const take = (items: ChatItem[]) => {
+      for (const it of items) if (it.kind === "user" && (it.at ?? 0) > since) out.push({ at: it.at ?? 0, text: cleanLine(it.text, 300) });
+    };
+    let files: string[] = [];
+    try {
+      files = (await readdir(this.chatsDir())).filter((f) => f.endsWith(".json"));
+    } catch {
+      /* none yet */
+    }
+    for (const f of files) {
+      const id = f.slice(0, -5);
+      if (id === this.id) continue;
+      try {
+        take(((JSON.parse(await readFile(path.join(this.chatsDir(), f), "utf8")) as Saved).items ?? []) as ChatItem[]);
+      } catch {
+        /* unreadable: skipped */
+      }
+    }
+    take(this.items);
+    return out
+      .filter((r) => r.text)
+      .sort((a, b) => a.at - b.at)
+      .slice(-max);
   }
 
   /** Saved conversations of a project folder, newest first (empty ones left out). */
@@ -2113,7 +2169,7 @@ export class ChatSession {
   async useScreen(screen: ChatScreen): Promise<ChatState> {
     if (!this.loaded) await this.load();
     if (screen === this.screen || this.abort) return this.state();
-    if (screen !== "timeline" && screen !== "text") throw new Error(`unknown screen: ${String(screen)}`);
+    if (screen !== "timeline" && screen !== "text" && screen !== "journey") throw new Error(`unknown screen: ${String(screen)}`);
     if (this.items.length) await this.save();
     else this.screenIds[this.screen] = this.id;
     const keep = { agent: this.agent, model: this.model, effort: this.effort, acp: this.acpSaved };
@@ -2312,7 +2368,15 @@ export class ChatSession {
    * edit request; the person sees their text with the options as tags, the model also gets the
    * `<auto-edit>` block (`hasText`: false when the text is only the card's default).
    */
-  async send(userText: string, context?: ChatContext, files: string[] = [], auto?: { options: AutoEditOptions; hasText: boolean; shown?: string[] }, check?: { clips: string[] }, frameMarks: FrameMarksInput[] = []): Promise<void> {
+  async send(
+    userText: string,
+    context?: ChatContext,
+    files: string[] = [],
+    auto?: { options: AutoEditOptions; hasText: boolean; shown?: string[] },
+    check?: { clips: string[] },
+    frameMarks: FrameMarksInput[] = [],
+    journey?: JourneyMessage,
+  ): Promise<void> {
     if (!this.loaded) await this.load();
     if (this.abort) throw new Error(t("chatSrv.busy"));
     const abort = (this.abort = new AbortController());
@@ -2325,7 +2389,17 @@ export class ChatSession {
     const refinement = !auto && this.items.some((it) => it.kind === "user" && !!it.autoEdit);
     let changes: string[] = [];
     const marked = frameMarks.length ? { frameMarks: frameMarks.map((f) => ({ file: f.file, ...(typeof f.time === "number" ? { time: f.time } : {}), count: f.marks.length })) } : {};
-    this.push({ kind: "user", text: userText, at: Date.now(), ...(files.length ? { files } : {}), ...(auto ? { autoEdit: auto.options } : {}), ...(check ? { speakerCheck: { clips: check.clips } } : {}), ...(guideIsEmpty(guide) ? {} : { guide }), ...marked });
+    this.push({
+      kind: "user",
+      text: userText,
+      at: Date.now(),
+      ...(files.length ? { files } : {}),
+      ...(auto ? { autoEdit: auto.options } : {}),
+      ...(check ? { speakerCheck: { clips: check.clips } } : {}),
+      ...(guideIsEmpty(guide) ? {} : { guide }),
+      ...marked,
+      ...(journey ? { journey: { plan: journey.plan, title: journey.title } } : {}),
+    });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;
     try {
       await this.host.animationsBefore?.().catch(() => {});
@@ -2349,9 +2423,11 @@ export class ChatSession {
       // Auto edit: the checkpoint is made before the assistant's first step; the block sits next to <editor>.
       const autoBlock =
         (auto && this.host.autoEdit ? await this.host.autoEdit(auto.options, { hasText: auto.hasText, text: auto.hasText ? userText : "", shown: auto.shown }) : "") +
-        (check && this.host.speakerCheck ? await this.host.speakerCheck({ clips: check.clips }) : "");
+        (check && this.host.speakerCheck ? await this.host.speakerCheck({ clips: check.clips }) : "") +
+        // An Edit with AI build: its <journey-plan> block takes the place of <auto-edit>.
+        (journey ? `${journey.block}\n\n` : "");
       // The specialist skills of this message's flow, once per conversation.
-      const skills = await flowSkills(this.host, this.flowSent, { autoEdit: auto?.options, guide, screen: context?.screen, project: this.host.project() });
+      const skills = await flowSkills(this.host, this.flowSent, { autoEdit: auto?.options ?? journey?.flow, journey: !!journey, guide, screen: context?.screen, project: this.host.project() });
       if (this.agent !== "claude") {
         const st = await this.ensureAcp();
         const seen = `${memory.global}\n${memory.project}`;
@@ -2362,7 +2438,11 @@ export class ChatSession {
             ? `<memories-now>\n<global-memory>\n${memoryForPrompt(memory.global)}\n</global-memory>\n<project-memory>\n${memoryForPrompt(memory.project)}\n</project-memory>\n</memories-now>\n\n`
             : "";
         this.memorySeen = seen;
-        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + contextBlock(this.host, context) + autoBlock + skills + since + attachedNote + userText, abort.signal);
+        // The same for the extensions' changing parts (the record of edits).
+        const extNow = (this.host.extensions?.() ?? []).map((e) => e.now?.().trim()).filter((x): x is string => !!x).join("\n\n");
+        const notesNow = !st.fresh && this.extNowSeen !== null && this.extNowSeen !== extNow && extNow ? `<editor-notes-now>\n${extNow}\n</editor-notes-now>\n\n` : "";
+        this.extNowSeen = extNow;
+        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + notesNow + contextBlock(this.host, context) + autoBlock + skills + since + attachedNote + userText, abort.signal);
         this.handoffFrom = undefined;
         if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: t("chatSrv.maxTurns") });
         else if (stop === "refusal") this.push({ kind: "error", text: t("chatSrv.refused") });

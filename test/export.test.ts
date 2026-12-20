@@ -362,6 +362,14 @@ describe("export (files)", () => {
     expect(built.summary.warnings.some((w) => w.startsWith("Videos won't be taken: 3"))).toBe(true);
   });
 
+  it("the edit digest travels only with the project memory", async () => {
+    const lp = await loadProject(file);
+    const digest = { v: 1 as const, id: "eabcdefgh", key: "k", first: 1, at: 1, rendered: 1, renders: 1, summary: "pedido reescrito" };
+    const withDigest = { ...lp, project: { ...lp.project, digest } };
+    expect((await buildExport(withDigest, new ProbeCache(), { groups: { memory: false } })).project.digest).toBeUndefined();
+    expect((await buildExport(withDigest, new ProbeCache(), { groups: { memory: true } })).project.digest).toEqual(digest);
+  });
+
   it("refuses an export without a destination", async () => {
     const r = await api("/api/export", { dest: "pasta-relativa" });
     expect(r.status).toBe(400);

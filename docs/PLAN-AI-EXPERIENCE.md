@@ -761,6 +761,10 @@ Test: `test/chat-examples.test.ts` (pure): each condition; never more than four;
 | `cut_time_ranges` | tool | cuts that respect the sound (`docs/PLAN-AUDIO-CUTS.md`) |
 | `seams`, `rough` (with `suggest`), `roughCuts`; the `word‖`, `word|` and `word=` marks of `get_script` | fields of the cut tools' and `patch_project`'s answers; a mark in the script | cuts that respect the sound |
 | `<frame-marks>` | block in the message | frame markup (`docs/PLAN-FRAME-MARKUP.md`) |
+| `<journey-plan id="…" kind="…" scope="…">` (decisions, `done in code` line, `order:` line) | block in the message | Edit with AI (`docs/AI-JOURNEY.md`, `docs/PLAN-AI-JOURNEY-MEMORY.md` 9.9) |
+| `<recent-edits>`, `<this-edit>`, `<style-profile>` | blocks in the system prompt | the edit digest (`docs/PLAN-AI-JOURNEY-MEMORY.md` 8) |
+| `list_edits`, `read_edit` | tools | the edit digest |
+| `<speech>` | block of the plan request | Edit with AI (`docs/AI-JOURNEY.md` 7.3) |
 
 ## Appendix C. Why no external memory library
 

@@ -70,8 +70,8 @@ export function tokenAt(tokens: ScriptToken[], time: number): string | null {
 }
 
 function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>): () => void {
-  // Opened alone (S1 from More actions): "Back to the text", and next goes to the editor.
-  const alone = aloneOf(params);
+  // A tool of the editor (from Sources): "Back to the text", and next goes to the editor.
+  const alone = aloneOf(params) ?? {};
   const root = h("div", { class: "tsa tsa-trn" });
   host.append(root);
   // The files of this screen: those S1 sent (or, reopened without them, the untranscribed ones on the timeline).
@@ -178,24 +178,15 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
         return row;
       }),
     );
-    // Step 1 shows the overall percentage while it transcribes; the compact timeline dims what is not read yet.
-    // A cancelled file is not waited for.
+    // The compact timeline dims what is not read yet. A cancelled file is not waited for.
     const frac = transcribedFraction(ids.filter((id) => fileState(id, have).kind !== "canceled"), have);
     const busy = frac < 1;
-    ctx.setStep(alone ? null : 1, busy && !alone ? `${Math.round(frac * 100)}%` : undefined);
     ctx.timeline.setScan(busy ? frac : null);
     const working = ids.some((id) => {
       const k = fileState(id, have).kind;
       return k !== "ready" && k !== "failed" && k !== "canceled";
     });
-    ctx.setFooter(
-      alone
-        ? { back: aloneBack(ctx, alone), next: { step: t("textStart.nextEditor"), what: working ? t("textStart.goOn") : undefined, onClick: () => toEditor(ctx, alone) } }
-        : {
-            back: { label: t("textShell.back"), onClick: () => ctx.go("sources") },
-            next: { step: t("textStart.nextCuts"), what: working ? t("textStart.goOn") : undefined, onClick: () => ctx.go("cuts") },
-          },
-    );
+    ctx.setFooter({ back: aloneBack(ctx, alone), next: { step: t("textStart.nextEditor"), what: working ? t("textStart.goOn") : undefined, onClick: () => toEditor(ctx, alone) } });
   };
 
   async function retryFile(id: string): Promise<void> {

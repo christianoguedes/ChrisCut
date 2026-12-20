@@ -148,11 +148,16 @@ describe("core: caption text fixes", () => {
   it("on the Text screen the model hears which screen of the workspace the person is on, and that nothing is applied without asking", () => {
     const editor = screenLines({ screen: "text", textScreen: "editor" });
     expect(editor[0]).toMatch(/^screen: Text/);
-    expect(editor).toContainEqual(expect.stringMatching(/^text screen: Editor \(step 3, Text\).*proposed cuts/));
+    expect(editor).toContainEqual(expect.stringMatching(/^text screen: the Text editor: .*proposed cuts/));
     expect(editor.at(-1)).toMatch(/nothing is applied without asking/);
-    expect(screenLines({ screen: "text", textScreen: "cuts" })).toContainEqual(expect.stringMatching(/^text screen: step 2, Cuts: .*Manual, Light, Standard, Tight or Summary/));
-    expect(screenLines({ screen: "text", textScreen: "editor" })).toContainEqual(expect.stringMatching(/^text screen: Editor/));
-    // Without a known screen: no step line, the rule still holds; off the Text screen nothing at all.
+    expect(screenLines({ screen: "text", textScreen: "cuts" })).toContainEqual(expect.stringMatching(/^text screen: Suggest cuts, a tool of the Text editor: .*Manual, Light, Standard, Tight or Summary/));
+    // Text mode is the editor: no screen's line speaks of steps (docs/AI-JOURNEY.md 24).
+    for (const id of ["sources", "passages", "transcribing", "cuts", "finding", "captions", "editor"] as const) {
+      const line = screenLines({ screen: "text", textScreen: id }).find((l) => l.startsWith("text screen:"));
+      expect(line).toMatch(/Text editor/);
+      expect(line).not.toMatch(/\bstep\b|next button/i);
+    }
+    // Without a known screen: no screen line, the rule still holds; off the Text screen nothing at all.
     const plain = screenLines({ screen: "text" });
     expect(plain.some((l) => l.startsWith("text screen:"))).toBe(false);
     expect(plain.at(-1)).toMatch(/nothing is applied without asking/);
@@ -333,7 +338,7 @@ describe("the assistant in Text mode", () => {
     await idle();
     const call = agent.calls.at(-1)!;
     expect(call.prompt).toContain("screen: Text");
-    expect(call.prompt).toContain("text screen: Editor");
+    expect(call.prompt).toContain("text screen: the Text editor");
     expect(call.prompt).toContain("nothing is applied without asking");
     const prompt = (call.options.systemPrompt as { append: string }).append;
     expect(prompt).toContain("five cut levels");

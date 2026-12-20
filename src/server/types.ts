@@ -264,6 +264,8 @@ export type ChatItem =
       guide?: GuidePicks;
       /** Pictures the person drew on (frame markup): the marked file, the frame's time, how many marks (docs/PLAN-FRAME-MARKUP.md). */
       frameMarks?: { file: string; time?: number; count: number }[];
+      /** An Edit with AI build (the model got the `<journey-plan>` block): the plan's id and the script's title. */
+      journey?: { plan: string; title: string };
     }
   | { kind: "assistant"; text: string }
   | { kind: "thinking"; text: string }
@@ -347,7 +349,8 @@ export interface ChatContext {
 }
 
 /** Where the assistant panel is: the timeline (its usual column) or the Text screen. */
-export type ChatScreen = "timeline" | "text";
+/** Where the assistant panel is: the timeline's column, the Text screen, or the Edit with AI drawer. */
+export type ChatScreen = "timeline" | "text" | "journey";
 
 /** The open sequence, for "this element" / "here" requests inside an animation (HyperFrames or Remotion alike). */
 export interface ChatSequenceContext {
@@ -452,6 +455,11 @@ export type ServerEvent =
   | { type: "agent"; status: AgentStatus }
   | { type: "agents" }
   | { type: "memory" }
+  /**
+   * The edit digest (edit-digest.ts): `working` while a final render's record is being written,
+   * `ready` when it was written (`edit`: its id), `idle` when it was dropped. GET /api/digest reads it.
+   */
+  | { type: "digest"; state: "working" | "ready" | "idle"; edit?: string }
   /** learning.json changed (GET /api/learning to read it): the Auto edit card's marks, creativity, style and custom options. */
   | { type: "learning" }
   /** Google Drive connection changed (GET /api/drive/status to read it). */
@@ -462,7 +470,16 @@ export type ServerEvent =
    */
   | { type: "transcript"; assetId: string; partial?: TranscriptPartial }
   /** Progress of a job of the Text workspace's AI routes (src/server/text-ai.ts). */
-  | { type: "text-ai"; job: string; kind: TextAiKind; progress: number; state: TextAiState; error?: string }
+  | {
+      type: "text-ai";
+      job: string;
+      kind: TextAiKind | "journey-plan";
+      progress: number;
+      state: TextAiState;
+      error?: string;
+      /** The Edit with AI plan's stage (src/server/journey.ts). */
+      stage?: "listen" | "look" | "recall" | "write" | "steps";
+    }
   | { type: "error"; message: string }
   /** The project file on disk is invalid (an agent is writing it, or made a mistake); `null` when it is fixed. */
   | { type: "file-error"; message: string | null; code?: string };

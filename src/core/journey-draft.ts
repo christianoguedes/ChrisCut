@@ -1,0 +1,614 @@
+/**
+ * The page's state of one Edit with AI journey (docs/AI-JOURNEY.md sections 4 and 7): the
+ * draft the screens read and change, and the pure functions over it. Nothing here touches
+ * the project: `draftProject` is what the preview shows while the person decides and
+ * `prebuild` is what code applies at the build (one undo step on the server).
+ *
+ * Browser-safe: no Node imports.
+ */
+import { contentKey } from "./content-key.js";
+import type { Sources } from "./edit.js";
+import {
+  STEP_ORDER,
+  fieldDef,
+  hasReview,
+  lookFields,
+  onField,
+  reviewField,
+  type DirectorScript,
+  type FinalField,
+  type JourneyPlan,
+  type PlanField,
+  type ReasonCode,
+  type ScriptBeat,
+  type StepId,
+} from "./journey.js";
+import { buildScript, correctWords, deleteTokens, setCaptionBreak, type ScriptDoc, type ScriptSources, type ScriptToken } from "./script.js";
+import { applyJumpZoom, applySources, PAUSE_CUT_DEFAULT, reviewCuts, sourceRows, type CutKind, type CutLevel, type ReviewCut, type SourceRow } from "./text-journey.js";
+import type { Project, SubtitleStyle } from "../schema/project.js";
+
+export type JourneyScreenId = "request" | "waiting" | StepId | "script" | "building" | "review";
+
+export interface FieldState {
+  final: string;
+  how: "kept" | "chose" | "asked";
+  /** Set by a caption look's `covers`: the next look may change it again. */
+  byLook?: true;
+}
+
+export interface MusicTrack {
+  from: "own" | "catalog";
+  id: string;
+  title: string;
+  seconds: number;
+  bpm?: number;
+  credit?: string;
+}
+
+export interface JourneyDraft {
+  v: 1;
+  file: string;
+  at: number;
+  screen: JourneyScreenId;
+  baseKey: string | null;
+  newVideo: boolean;
+  request: {
+    text: string;
+    scope: "video" | "stretch";
+    range?: { start: number; end: number };
+    at: number;
+    material: string[];
+    example?: string;
+    chosen: Record<string, string>;
+    answered?: string;
+    /** "The usual" (S1 control 17): build at once when the plan is routine. */
+    routine?: true;
+  };
+  plan: JourneyPlan | null;
+  fields: Record<string, FieldState>;
+  visited: Partial<Record<StepId, true>>;
+  script: DirectorScript | null;
+  removedBeats: ScriptBeat[];
+  removedAfter: Record<string, string | null>;
+  ordered?: true;
+  text: {
+    keep: string[];
+    cut: string[];
+    fixes: [string, string][];
+    kinds: Partial<Record<CutKind, boolean>>;
+  };
+  framing: { shots: Record<string, { target?: { t: number; box: [number, number, number, number] }; checked?: true }> };
+  narration: { lines: Record<string, { text: string; tone?: string }> };
+  music: { track?: MusicTrack };
+  captions: { style: Partial<SubtitleStyle>; breaks: [string, boolean][]; what: "all" | "keywords" };
+  build?: { run: string; state: "running" | "done" | "stopped" | "failed"; builtKey?: string; conversation?: string; basic?: true };
+}
+
+export const MAX_REQUEST = 2000;
+const EPS = 1e-6;
+const round1 = (x: number) => Math.round(x * 10) / 10;
+
+// ------------------------------------------------------------------ creating and reading
+
+export function newDraft(file: string, o: { newVideo?: boolean; at?: number; scope?: "video" | "stretch"; material?: string[]; range?: { start: number; end: number }; now?: number } = {}): JourneyDraft {
+  return {
+    v: 1,
+    file,
+    at: o.now ?? Date.now(),
+    screen: "request",
+    baseKey: null,
+    newVideo: !!o.newVideo,
+    request: { text: "", scope: o.scope ?? "video", ...(o.range ? { range: o.range } : {}), at: o.at ?? 0, material: [...(o.material ?? [])], chosen: {} },
+    plan: null,
+    fields: {},
+    visited: {},
+    script: null,
+    removedBeats: [],
+    removedAfter: {},
+    text: { keep: [], cut: [], fixes: [], kinds: {} },
+    framing: { shots: {} },
+    narration: { lines: {} },
+    music: {},
+    captions: { style: {}, breaks: [], what: "all" },
+  };
+}
+
+export const value = (d: JourneyDraft, id: string): string | undefined => d.fields[id]?.final;
+const yes = (d: JourneyDraft, id: string) => value(d, id) === "yes";
+
+/** Stores a plan; never overwrites what the person chose or asked. `baseKey`: the project's content key when it was made. */
+export function withPlan(d: JourneyDraft, plan: JourneyPlan, baseKey: string | null = d.baseKey): JourneyDraft {
+  const fields: Record<string, FieldState> = {};
+  for (const [id, f] of Object.entries(plan.fields)) if (f.value !== undefined) fields[id] = { final: f.value, how: "kept" };
+  for (const [id, f] of Object.entries(d.fields)) if (f.how !== "kept") fields[id] = f;
+  let music = d.music;
+  const track = plan.fields["music.track"];
+  if (!music.track && track?.value && track.data && typeof track.data === "object") music = { track: track.data as MusicTrack };
+  const next: JourneyDraft = { ...d, plan, fields, script: plan.script, music, baseKey, at: Date.now() };
+  const t = trail(next);
+  const first = t.find((s) => s.id !== "request");
+  return { ...next, screen: first?.id ?? "review" };
+}
+
+/** A plan changed with words: the changed fields become `asked`; the answer's script replaces the working copy. */
+export function withRevision(d: JourneyDraft, plan: JourneyPlan, changed: readonly string[]): JourneyDraft {
+  const fields = { ...d.fields };
+  for (const id of changed) {
+    const v = plan.fields[id]?.value;
+    if (v !== undefined) fields[id] = { final: v, how: "asked" };
+  }
+  const scriptChanged = JSON.stringify(plan.script) !== JSON.stringify(d.plan?.script ?? null);
+  return { ...d, plan, fields, ...(scriptChanged ? { script: plan.script } : {}), at: Date.now() };
+}
+
+/** Sets a value the person chose or asked; back to the proposal it is `kept` again. A caption look sets the fields it covers. */
+export function setField(d: JourneyDraft, id: string, final: string, how: "chose" | "asked", o: { look?: Partial<SubtitleStyle> } = {}): JourneyDraft {
+  const proposed = d.plan?.fields[id]?.value;
+  const fields: Record<string, FieldState> = { ...d.fields, [id]: { final, how: proposed !== undefined && proposed === final ? "kept" : how } };
+  const covers = fieldDef(id)?.covers;
+  if (covers) {
+    const look = o.look ?? (proposed === final ? (d.plan?.fields[id]?.data as Partial<SubtitleStyle> | undefined) : undefined);
+    if (look) {
+      const vals = lookFields(look);
+      for (const cid of covers) {
+        const cur = fields[cid];
+        if (cur && cur.how !== "kept" && !cur.byLook) continue;
+        const v = vals[cid];
+        if (v === undefined) continue;
+        const p = d.plan?.fields[cid]?.value;
+        fields[cid] = p === v ? { final: v, how: "kept" } : { final: v, how, byLook: true };
+      }
+    }
+  }
+  return { ...d, fields, at: Date.now() };
+}
+
+// ------------------------------------------------------------------ the trail
+
+export interface TrailStation {
+  id: JourneyScreenId;
+  state: "done" | "current" | "todo";
+  why?: PlanField;
+}
+
+/** Is the step shown (7.1): it applies, it is on, and its review is yes (or it has none). */
+export function stepShown(d: JourneyDraft, s: StepId): boolean {
+  const ps = d.plan?.steps.find((x) => x.id === s);
+  if (!ps?.applicable) return false;
+  if (!yes(d, onField(s))) return false;
+  return hasReview(s) ? value(d, reviewField(s)) !== "no" : true;
+}
+
+/** The stations in order (4.2): request, the shown steps with the script after text, review. */
+export function stations(d: JourneyDraft): JourneyScreenId[] {
+  if (!d.plan) return ["request", "review"];
+  const out: JourneyScreenId[] = ["request"];
+  const shown = STEP_ORDER.filter((s) => stepShown(d, s));
+  if (shown.includes("text")) out.push("text");
+  out.push("script");
+  for (const s of shown) if (s !== "text") out.push(s);
+  out.push("review");
+  return out;
+}
+
+export function trail(d: JourneyDraft): TrailStation[] {
+  const ids = stations(d);
+  const screen = d.screen;
+  let cur = ids.indexOf(screen);
+  if (screen === "waiting") cur = 0.5;
+  else if (screen === "building") cur = ids.length - 1.5;
+  else if (cur < 0) cur = 0;
+  return ids.map((id, i) => {
+    const state = i < cur ? "done" : i === cur ? "current" : "todo";
+    const st: TrailStation = { id, state };
+    if (d.plan && (STEP_ORDER as readonly string[]).includes(id)) {
+      const s = id as StepId;
+      const rf = hasReview(s) ? d.plan.fields[reviewField(s)] : undefined;
+      const of = d.plan.fields[onField(s)];
+      const why = rf?.source && rf.source !== "default" ? rf : of;
+      if (why?.source && why.source !== "default" && d.fields[why.id]?.how === "kept") st.why = why;
+    }
+    return st;
+  });
+}
+
+export interface LeftOut {
+  id: StepId;
+  applicable: boolean;
+  mode: "feature-off" | "auto";
+  /** Why it was left out: the plan field's `because` (feature-off). */
+  why?: string;
+  /** Why it cannot be added. */
+  reason?: ReasonCode;
+}
+
+/** The steps not shown, for the "+" menu (6.3). */
+export function leftOut(d: JourneyDraft): LeftOut[] {
+  if (!d.plan) return [];
+  const out: LeftOut[] = [];
+  for (const s of STEP_ORDER) {
+    if (stepShown(d, s)) continue;
+    const ps = d.plan.steps.find((x) => x.id === s);
+    const mode = yes(d, onField(s)) ? "auto" : "feature-off";
+    if (!ps?.applicable) out.push({ id: s, applicable: false, mode, ...(ps?.why ? { reason: ps.why } : {}) });
+    else out.push({ id: s, applicable: true, mode, ...(mode === "feature-off" && d.plan.fields[onField(s)]?.because ? { why: d.plan.fields[onField(s)].because } : {}) });
+  }
+  return out;
+}
+
+export function addStep(d: JourneyDraft, s: StepId): JourneyDraft {
+  let n = d;
+  if (!yes(n, onField(s))) n = setField(n, onField(s), "yes", "chose");
+  if (hasReview(s) && value(n, reviewField(s)) !== "yes") n = setField(n, reviewField(s), "yes", "chose");
+  return n;
+}
+
+export function removeStep(d: JourneyDraft, s: StepId): JourneyDraft {
+  return hasReview(s) ? setField(d, reviewField(s), "no", "chose") : setField(d, onField(s), "no", "chose");
+}
+
+// ------------------------------------------------------------------ the material and the text
+
+/** Does code place the material (4.2)? Scope video on an empty project, or a stretch without a range; never a piece. */
+export function placesMaterial(p: Project, d: JourneyDraft): boolean {
+  if (d.plan?.scope === "piece") return false;
+  if (d.request.scope === "stretch") return !d.request.range;
+  return !p.clips.length;
+}
+
+/** The selected video and audio files with speech, placed in the order of `request.material` (4.2). */
+export function placeMaterial(p: Project, d: JourneyDraft, sources: Sources, scripts: ScriptSources): Project {
+  if (!placesMaterial(p, d)) return p;
+  const types = new Map(p.assets.map((a) => [a.id, a.type]));
+  const wanted = d.request.material.filter((id, i, all) => all.indexOf(id) === i && (types.get(id) === "video" || types.get(id) === "audio") && scripts.has(id));
+  if (!wanted.length) return p;
+  const rows = sourceRows(p, sources, new Set(scripts.keys()));
+  const onTimeline = rows.filter((r) => r.onTimeline && r.checked);
+  const add = wanted.filter((id) => !onTimeline.some((r) => r.assetId === id));
+  if (!add.length) return p;
+  const byId = new Map(rows.map((r) => [r.assetId, r]));
+  const next: SourceRow[] = [...onTimeline];
+  for (const id of add) {
+    const r = byId.get(id);
+    if (r) next.push({ ...r, checked: true });
+  }
+  for (const r of rows) if (!next.some((x) => x.assetId === r.assetId)) next.push(r);
+  return applySources(p, sources, next, scripts);
+}
+
+/** The script doc the Text step shows: the material as placed, before this step's cuts; with a range, only its blocks. */
+export function textDoc(p: Project, d: JourneyDraft, sources: Sources, scripts: ScriptSources): { base: Project; doc: ScriptDoc } {
+  const base = placeMaterial(p, d, sources, scripts);
+  const full = buildScript(base, sources, scripts);
+  const r = d.request.scope === "stretch" ? d.request.range : undefined;
+  if (!r) return { base, doc: full };
+  const blocks = full.blocks
+    .map((b) => ({ ...b, tokens: b.tokens.filter((k) => k.cut || (k.start >= r.start - EPS && k.end <= r.end + EPS)) }))
+    .filter((b) => b.tokens.some((k) => !k.cut));
+  return { base, doc: { ...full, blocks, tokens: blocks.flatMap((b) => b.tokens) } };
+}
+
+const speechKind = (k: ScriptToken) => k.kind === "word" || k.kind === "event";
+const mid = (k: ScriptToken) => (k.srcStart + k.srcEnd) / 2;
+type Range = { asset: string; from: number; to: number };
+
+function beatRanges(script: DirectorScript | null): Range[] {
+  return (script?.beats ?? []).filter((b) => b.type === "camera" && b.words).map((b) => ({ asset: b.words!.asset, from: b.words!.from, to: b.words!.to }));
+}
+const inside = (ranges: Range[], k: ScriptToken) => ranges.some((r) => r.asset === k.assetId && mid(k) >= r.from - EPS && mid(k) <= r.to + EPS);
+const tokSeconds = (doc: ScriptDoc, keys: Iterable<string>) => {
+  const set = new Set(keys);
+  return doc.tokens.filter((k) => set.has(k.key)).reduce((s, k) => s + Math.max(0, k.end - k.start), 0);
+};
+
+/** Summary level (11): everything outside every beat's `words` is cut, one cut per run; plus the tight cuts inside the beats. */
+export function summaryCuts(doc: ScriptDoc, script: DirectorScript | null, scripts: ScriptSources, pauseMin = PAUSE_CUT_DEFAULT): ReviewCut[] {
+  const ranges = beatRanges(script);
+  if (!ranges.length) return [];
+  const out: ReviewCut[] = [];
+  let run: string[] = [];
+  let runAsset = "";
+  const flush = () => {
+    if (run.length) out.push({ id: `summary:${out.length + 1}`, kind: "fora", keys: run, seconds: tokSeconds(doc, run), confident: true, enabled: true });
+    run = [];
+  };
+  for (const k of doc.tokens) {
+    if (k.cut) continue;
+    const out_ = !inside(ranges, k);
+    if (!out_ || (run.length && k.assetId !== runAsset)) flush();
+    if (out_) {
+      run.push(k.key);
+      runAsset = k.assetId;
+    }
+  }
+  flush();
+  const pos = new Map(doc.tokens.map((k, i) => [k.key, i]));
+  const byKey = new Map(doc.tokens.map((k) => [k.key, k]));
+  const within = reviewCuts(doc, scripts, { level: "tight", pauseMin }).filter((c) => c.keys.every((key) => byKey.has(key) && inside(ranges, byKey.get(key)!)));
+  return [...out, ...within].sort((a, b) => (pos.get(a.keys[0]) ?? 0) - (pos.get(b.keys[0]) ?? 0));
+}
+
+/** The level's cuts with the draft's switches: `enabled` is "on" (11). */
+export function draftCuts(d: JourneyDraft, doc: ScriptDoc, scripts: ScriptSources): ReviewCut[] {
+  if (!yes(d, "text.on")) return [];
+  const level = (value(d, "text.level") ?? "standard") as CutLevel;
+  const pauseMin = Number(value(d, "text.pause") ?? PAUSE_CUT_DEFAULT) || PAUSE_CUT_DEFAULT;
+  if (level === "manual") return [];
+  const cuts = level === "summary" ? summaryCuts(doc, d.script, scripts, pauseMin) : reviewCuts(doc, scripts, { level, pauseMin });
+  const keep = new Set(d.text.keep);
+  return cuts.map((c) => ({ ...c, enabled: c.enabled && d.text.kinds[c.kind] !== false && !keep.has(c.id) }));
+}
+
+/** Every token key the draft cuts: the cuts that are on plus the hand cuts that still exist. */
+export function cutKeys(d: JourneyDraft, doc: ScriptDoc, scripts: ScriptSources): Set<string> {
+  const known = new Set(doc.tokens.map((k) => k.key));
+  const keys = new Set<string>();
+  for (const c of draftCuts(d, doc, scripts)) if (c.enabled) for (const k of c.keys) keys.add(k);
+  if (yes(d, "text.on") || d.text.cut.length) for (const k of d.text.cut) if (known.has(k)) keys.add(k);
+  return keys;
+}
+
+/** The token keys of a beat's speech (for removing a camera line, 12.2 control 11). */
+export function beatKeys(b: ScriptBeat, doc: ScriptDoc): string[] {
+  if (!b.words) return [];
+  const r = [{ asset: b.words.asset, from: b.words.from, to: b.words.to }];
+  return doc.tokens.filter((k) => !k.cut && inside(r, k)).map((k) => k.key);
+}
+
+/** The script kept true to the Text step (7.3), in code. Never moves the lines that exist. */
+export function syncScriptToText(script: DirectorScript, doc: ScriptDoc, cuts: ReadonlySet<string>): { script: DirectorScript; removed: ScriptBeat[] } {
+  const removed: ScriptBeat[] = [];
+  const beats: ScriptBeat[] = [];
+  const isCut = (k: ScriptToken) => k.cut || cuts.has(k.key);
+  for (const b of script.beats) {
+    if (b.type !== "camera" || !b.words) {
+      beats.push(b);
+      continue;
+    }
+    const r = [{ asset: b.words.asset, from: b.words.from, to: b.words.to }];
+    const toks = doc.tokens.filter((k) => k.assetId === b.words!.asset && inside(r, k));
+    if (!toks.length) {
+      beats.push(b);
+      continue;
+    }
+    const kept = toks.filter((k) => !isCut(k));
+    const secs = kept.reduce((s, k) => s + Math.max(0, k.srcEnd - k.srcStart), 0);
+    if (secs < 0.4) {
+      removed.push(b);
+      continue;
+    }
+    const says = kept
+      .filter(speechKind)
+      .map((k) => k.text)
+      .filter(Boolean)
+      .join(" ")
+      .slice(0, 600);
+    const nb: ScriptBeat = { ...b, seconds: round1(secs), ...(says ? { says } : {}) };
+    beats.push(JSON.stringify(nb) === JSON.stringify(b) ? b : nb);
+  }
+  // Kept speech no line covers becomes a new line.
+  const ranges = beatRanges({ ...script, beats });
+  const runs: { asset: string; toks: ScriptToken[] }[] = [];
+  let cur: { asset: string; toks: ScriptToken[] } | null = null;
+  for (const k of doc.tokens) {
+    const free = !isCut(k) && speechKind(k) && !inside(ranges, k);
+    if (!free || (cur && cur.asset !== k.assetId)) {
+      if (cur) runs.push(cur);
+      cur = null;
+    }
+    if (free) {
+      cur ??= { asset: k.assetId, toks: [] };
+      cur.toks.push(k);
+    } else if (k.kind === "pause" && !isCut(k) && cur) {
+      /* a pause inside a run keeps it going */
+    }
+  }
+  if (cur) runs.push(cur);
+  let nextId = Math.max(0, ...[...script.beats, ...beats].map((b) => Number(b.id.slice(1)) || 0)) + 1;
+  for (const run of runs) {
+    const from = run.toks[0].srcStart;
+    const to = run.toks[run.toks.length - 1].srcEnd;
+    if (to - from < 1.5 - EPS) continue;
+    const words = run.toks.map((k) => k.text).filter(Boolean);
+    const nb: ScriptBeat = {
+      id: `b${nextId++}`,
+      title: words.slice(0, 6).join(" ").slice(0, 60) || run.asset,
+      seconds: round1(to - from),
+      shows: run.asset,
+      how: "",
+      says: words.join(" ").slice(0, 600),
+      uses: ["footage"],
+      type: "camera",
+      words: { asset: run.asset, from, to },
+      basis: "material",
+    };
+    const same = beats.map((b, i) => ({ b, i })).filter(({ b }) => b.type === "camera" && b.words?.asset === run.asset);
+    const before = same.filter(({ b }) => b.words!.to <= from + EPS).sort((a, b) => b.b.words!.to - a.b.words!.to)[0];
+    if (before) beats.splice(before.i + 1, 0, nb);
+    else if (same.length) beats.splice(same[0].i, 0, nb);
+    else beats.push(nb);
+  }
+  const changed = removed.length > 0 || beats.length !== script.beats.length || beats.some((b, i) => b !== script.beats[i]);
+  if (!changed) return { script, removed };
+  const seconds = script.layout === "sequence" ? round1(beats.reduce((s, b) => s + b.seconds, 0)) : script.seconds;
+  return { script: { ...script, beats, seconds }, removed };
+}
+
+// ------------------------------------------------------------------ the script's lines
+
+/** The start time of each beat: the running sum for a sequence, `start` for layers and single. */
+export function beatStarts(script: DirectorScript): number[] {
+  let run = 0;
+  return script.beats.map((b) => {
+    const s = script.layout === "sequence" ? run : (b.start ?? run);
+    run = s + b.seconds;
+    return round1(s);
+  });
+}
+
+const fileOf = (b: ScriptBeat) => (b.type === "camera" ? (b.words?.asset ?? b.source) : undefined);
+
+/** Puts the line `id` at position `to` (12.4). Unknown id or the same position: `d` itself. */
+export function moveBeat(d: JourneyDraft, id: string, to: number): JourneyDraft {
+  const s = d.script;
+  if (!s) return d;
+  const from = s.beats.findIndex((b) => b.id === id);
+  const dest = Math.max(0, Math.min(s.beats.length - 1, Math.round(to)));
+  if (from < 0 || from === dest) return d;
+  const beats = [...s.beats];
+  const [b] = beats.splice(from, 1);
+  beats.splice(dest, 0, b);
+  let next: ScriptBeat[] = beats;
+  if (s.layout === "layers") {
+    const starts = s.beats.map((x, i) => x.start ?? beatStarts(s)[i]).sort((a, c) => a - c);
+    next = beats.map((x, i) => ({ ...x, start: starts[i] }));
+  } else if (s.layout === "single") {
+    let run = s.beats[0].start ?? 0;
+    next = beats.map((x) => {
+      const y = { ...x, start: round1(run) };
+      run += x.seconds;
+      return y;
+    });
+  }
+  let material = d.request.material;
+  if (s.layout === "sequence") {
+    const order: string[] = [];
+    for (const x of next) {
+      const f = fileOf(x);
+      if (f && !order.includes(f)) order.push(f);
+    }
+    material = [...order.filter((f) => material.includes(f)), ...material.filter((f) => !order.includes(f))];
+  }
+  return { ...d, script: { ...s, beats: next }, ordered: true, request: { ...d.request, material }, at: Date.now() };
+}
+
+/** Takes a line out (12.2 control 11); a camera line's speech becomes a cut. */
+export function removeBeat(d: JourneyDraft, id: string, doc?: ScriptDoc): JourneyDraft {
+  const s = d.script;
+  const i = s?.beats.findIndex((b) => b.id === id) ?? -1;
+  if (!s || i < 0) return d;
+  const b = s.beats[i];
+  const beats = s.beats.filter((x) => x.id !== id);
+  const keys = b.type === "camera" && doc ? beatKeys(b, doc) : [];
+  const cut = keys.length ? [...d.text.cut, ...keys.filter((k) => !d.text.cut.includes(k))] : d.text.cut;
+  const seconds = s.layout === "sequence" ? round1(beats.reduce((t, x) => t + x.seconds, 0)) : s.seconds;
+  return {
+    ...d,
+    script: { ...s, beats, seconds },
+    removedBeats: [...d.removedBeats.filter((x) => x.id !== id), b],
+    removedAfter: { ...d.removedAfter, [id]: i > 0 ? s.beats[i - 1].id : null },
+    text: { ...d.text, cut },
+    at: Date.now(),
+  };
+}
+
+/** Puts a removed line back under the line it was under (else at the end; layers and single stay sorted by start). */
+export function restoreBeat(d: JourneyDraft, id: string, doc?: ScriptDoc): JourneyDraft {
+  const s = d.script;
+  const b = d.removedBeats.find((x) => x.id === id);
+  if (!s || !b) return d;
+  const beats = [...s.beats];
+  if (s.layout === "sequence") {
+    const after = d.removedAfter[id];
+    const i = after === null ? -1 : after !== undefined ? beats.findIndex((x) => x.id === after) : -2;
+    if (after === null) beats.unshift(b);
+    else if (i >= 0) beats.splice(i + 1, 0, b);
+    else beats.push(b);
+  } else {
+    beats.push(b);
+    beats.sort((x, y) => (x.start ?? 0) - (y.start ?? 0));
+  }
+  const keys = new Set(b.type === "camera" && doc ? beatKeys(b, doc) : []);
+  const removedAfter = { ...d.removedAfter };
+  delete removedAfter[id];
+  const seconds = s.layout === "sequence" ? round1(beats.reduce((t, x) => t + x.seconds, 0)) : s.seconds;
+  return {
+    ...d,
+    script: { ...s, beats, seconds },
+    removedBeats: d.removedBeats.filter((x) => x.id !== id),
+    removedAfter,
+    text: { ...d.text, cut: d.text.cut.filter((k) => !keys.has(k)) },
+    at: Date.now(),
+  };
+}
+
+/** Can the lines be dragged (12.4)? With an assistant always; without, only when code applies the order of the files. */
+export function canReorder(d: JourneyDraft, p: Project, assistant: boolean): boolean {
+  if (assistant) return true;
+  const s = d.script;
+  if (!s || s.layout !== "sequence" || !placesMaterial(p, d)) return false;
+  const files = s.beats.filter((b) => b.type === "camera").map(fileOf);
+  return files.every((f) => !!f) && new Set(files).size === files.length;
+}
+
+// ------------------------------------------------------------------ the project the draft makes
+
+export interface DraftSources {
+  sources: Sources;
+  scripts: ScriptSources;
+}
+
+/** What code applies at the build (5.4): material, fixes, caption breaks, the Text step's cuts, the look. No caption items. */
+export function prebuild(p: Project, d: JourneyDraft, s: DraftSources): Project {
+  const { base, doc } = textDoc(p, d, s.sources, s.scripts);
+  let next = base;
+  if (d.text.fixes.length) next = correctWords(next, doc, s.scripts, d.text.fixes);
+  for (const [key, on] of d.captions.breaks) next = setCaptionBreak(next, doc, key, on);
+  const keys = cutKeys(d, doc, s.scripts);
+  if (keys.size) {
+    next = deleteTokens(next, s.sources, doc, keys, s.scripts);
+    if (yes(d, "text.jumpZoom")) next = applyJumpZoom(next, s.sources);
+  }
+  if (Object.keys(d.captions.style).length && (yes(d, "captions.on") || p.subtitles.items.length)) next = { ...next, subtitles: { ...next.subtitles, style: { ...next.subtitles.style, ...d.captions.style } } };
+  return next;
+}
+
+/** The project the preview shows while the person decides (4.2). `captions` makes the captions on the fly (the Captions screen only). */
+export function draftProject(p: Project, d: JourneyDraft, s: DraftSources, o: { captions?: (q: Project) => Project } = {}): Project {
+  const next = prebuild(p, d, s);
+  return o.captions ? o.captions(next) : next;
+}
+
+// ------------------------------------------------------------------ the build
+
+/** What the build sends (AI plan 9.9). */
+export function draftFinals(d: JourneyDraft): { fields: FinalField[]; steps: { id: StepId; on: boolean; visited: boolean }[] } {
+  const fields = Object.entries(d.fields).map(([id, f]) => ({ id, final: f.final, how: f.how }));
+  const steps = (d.plan?.steps ?? []).map((s) => ({ id: s.id, on: s.applicable && yes(d, onField(s.id)), visited: !!d.visited[s.id] }));
+  return { fields, steps };
+}
+
+/** The timeline changed under the plan (6.8). */
+export function stale(d: JourneyDraft, p: Project): boolean {
+  if (d.baseKey === null || d.request.scope !== "video" || d.build?.state === "running") return false;
+  return contentKey(p) !== d.baseKey;
+}
+
+/** The text and token keys of the draft that still exist in a new doc (11, "proposes again"). */
+export function keepKnownKeys(d: JourneyDraft, doc: ScriptDoc): JourneyDraft {
+  const known = new Set(doc.tokens.map((k) => k.key));
+  const cut = d.text.cut.filter((k) => known.has(k));
+  const fixes = d.text.fixes.filter(([k]) => known.has(k));
+  const breaks = d.captions.breaks.filter(([k]) => known.has(k));
+  if (cut.length === d.text.cut.length && fixes.length === d.text.fixes.length && breaks.length === d.captions.breaks.length) return d;
+  return { ...d, text: { ...d.text, cut, fixes }, captions: { ...d.captions, breaks } };
+}
+
+/** The draft as it is written to localStorage: alternatives dropped (4.3). */
+export function storable(d: JourneyDraft): JourneyDraft {
+  if (!d.plan) return d;
+  const fields: Record<string, PlanField> = {};
+  for (const [id, f] of Object.entries(d.plan.fields)) {
+    const { alternatives: _a, ...rest } = f;
+    fields[id] = rest;
+  }
+  return { ...d, plan: { ...d.plan, fields } };
+}
+
+/** "Summary · up to n s" (11, control 5): the duration bucket's top, else the script's length rounded up to 15. */
+export function summaryTarget(d: JourneyDraft): number {
+  const b = value(d, "duration");
+  const top: Record<string, number> = { "≤30": 30, "31-60": 60, "61-90": 90, "91-180": 180 };
+  if (b && top[b]) return top[b];
+  return Math.max(15, Math.ceil((d.script?.seconds ?? 15) / 15) * 15);
+}

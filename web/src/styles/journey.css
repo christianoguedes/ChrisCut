@@ -1,0 +1,312 @@
+/* Edit with AI (docs/AI-JOURNEY.md): the full-screen journey, its screens, and its marks on the timeline. */
+
+/* ---------- the page: the journey covers the editor below the top bar ---------- */
+body.journey {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "bar" "jm";
+}
+body.journey > .panel.left, body.journey > .collapse, body.journey > .center, body.journey > .panel.right,
+body.journey > .panel.chatcol, body.journey > .chat-resize, body.journey > .tl-resize, body.journey > .timeline,
+body.journey > .tm { display: none !important; }
+body.journey .jobs { top: auto; right: auto; left: 12px; bottom: 64px; }
+body.journey .jobs > .job:is([data-type="proxy"], [data-type="voice"], [data-type="speech"], [data-type="cutout"], [data-type="transcribe"]):not(.error) { display: none; }
+
+.jm { grid-area: jm; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: var(--bg); }
+.jm[hidden] { display: none; }
+.jm button:focus-visible, .jm [tabindex]:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- the head: leave, title, the trail of steps, the assistant ---------- */
+.jm-head { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.jm-title { display: flex; align-items: center; gap: 6px; flex: none; font-size: 14px; font-weight: 700; }
+.jm-title .ii, .jm-title .ico { color: var(--audio); }
+.jm-trail { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.jm-st {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; height: 30px; padding: 0 10px 0 4px; border: 0; border-radius: 15px;
+  background: none; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.jm-st:disabled { cursor: default; opacity: .55; }
+.jm-st:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+.jm-st-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); font-size: 11px; }
+.jm-st.current { color: var(--text); }
+.jm-st.current .jm-st-n { background: var(--accent); border-color: var(--accent); color: #fff; }
+.jm-st.done .jm-st-n { background: var(--audio); border-color: var(--audio); color: #fff; }
+.jm-st-line { flex: 0 0 14px; height: 1px; background: var(--line); }
+.jm-st-pending { font-size: 11px; color: var(--muted); font-style: italic; white-space: nowrap; }
+.jm-st-add { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px dashed var(--line); background: none; color: var(--muted); cursor: pointer; }
+.jm-st-add:hover { color: var(--text); border-color: var(--text); }
+.jm-assist-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.jm-assist-btn.dot { position: relative; }
+.jm-assist-btn.dot::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--audio); }
+
+/* Bars under the head: stale project, reopened step. */
+.jm-bars:empty { display: none; }
+.jm-bar { display: flex; align-items: center; gap: 8px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 12px; }
+.jm-bar > span { flex: 1; }
+.jm-bar.warn { background: color-mix(in srgb, #e0a030 16%, var(--panel)); }
+
+/* ---------- the body: the screen, its side column (preview), the assistant drawer ---------- */
+.jm-body { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; }
+.jm-main { min-width: 0; min-height: 0; overflow: auto; }
+.jm-side { display: flex; flex-direction: column; gap: 8px; width: 340px; min-height: 0; padding: 14px 12px 10px; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
+.jm-side:empty { display: none; }
+.jm-assist { display: flex; flex-direction: column; width: 320px; min-height: 0; overflow: hidden; border-left: 1px solid var(--line); background: var(--panel); }
+.jm-assist[hidden] { display: none; }
+.jm-screen { display: flex; flex-direction: column; gap: 16px; max-width: 920px; margin: 0 auto; padding: 24px 28px 40px; }
+.jm-stage { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.jm-stage > .stage { aspect-ratio: 16 / 9; min-height: 160px; padding: 0; border-radius: 10px; }
+.jm-preview { display: flex; flex-direction: column; gap: 8px; }
+.jm-play { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.jm-play > .transport { padding: 0; gap: 0; border: 0; background: none; overflow: visible; }
+.jm-play > .transport > :not(#play):not(#status) { display: none !important; }
+.jm-play #play { width: 40px; height: 36px; border-radius: 7px; border-color: var(--line); background: var(--panel-2); }
+
+/* ---------- the footer ---------- */
+.jm-foot { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 16px; border-top: 1px solid var(--line); background: var(--panel); }
+.jm-foot[hidden] { display: none; }
+.jm-foot-gap { flex: 1; }
+.jm-foot-extra { display: flex; align-items: center; gap: 8px; }
+.jm-foot-extra:empty { display: none; }
+.jm-foot-row { display: flex; align-items: center; gap: 8px; }
+.jm-count { font-size: 12px; color: var(--muted); }
+.jm-back { display: inline-flex; align-items: center; gap: 6px; }
+.jm-remove { border: 0; background: none; color: var(--muted); font-size: 12px; cursor: pointer; text-decoration: underline; }
+.jm-remove:hover { color: var(--danger, #e05555); }
+.jm-remove[hidden], .jm-back[hidden], .jm-cancel[hidden] { display: none; }
+.jm-next { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--audio); color: #fff; font-weight: 600; }
+.jm-next:hover:not(:disabled) { filter: brightness(1.1); }
+.jm-next:disabled { opacity: .5; cursor: default; }
+.jm-next.busy { cursor: progress; }
+
+/* ---------- shared pieces ---------- */
+.jm-h1 { margin: 0; font-size: 22px; font-weight: 700; }
+.jm-h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.jm-h3 { margin: 0; font-size: 13px; font-weight: 700; }
+.jm-muted, .jm-usual, .jm-basis { color: var(--muted); font-size: 12px; }
+.jm-small-caps, .jm-group-title { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.jm-link { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
+.jm-row, .jm-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.jm-row-label { min-width: 110px; font-size: 12px; color: var(--muted); }
+.jm-gap { flex: 1; }
+.jm-card, .jm-block, .jm-whole, .jm-edit { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.jm-card-head, .jm-step-head, .jm-script-head, .jm-shot-head { display: flex; align-items: center; gap: 8px; }
+.jm-empty { padding: 28px; text-align: center; color: var(--muted); font-size: 13px; }
+.jm-error, .jm-shot-error { color: var(--danger, #e05555); font-size: 12px; }
+.jm-chips, .jm-adds, .jm-alts, .jm-kinds, .jm-q-opts, .jm-where-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.jm-chip, .jm-pill, .jm-where-opt {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--panel-2); color: var(--text); font-size: 12px; cursor: pointer;
+}
+.jm-chip:hover, .jm-where-opt:hover { border-color: var(--accent); }
+.jm-chip.on, .jm-where-opt.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.jm-tag, .jm-badge, .jm-kind, .jm-type { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 9px; background: var(--panel-2); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.jm-green { color: var(--audio); }
+.jm-num, .jm-len, .jm-cut-count { font-variant-numeric: tabular-nums; }
+.jm-input, .jm-fix-input, .jm-search { width: 100%; min-height: 32px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+.jm-input:focus, .jm-fix-input:focus, .jm-search:focus { outline: 1.5px solid var(--accent); outline-offset: -1px; }
+textarea.jm-input { resize: vertical; min-height: 64px; line-height: 1.45; }
+.jm-x { border: 0; background: none; color: var(--muted); cursor: pointer; }
+.jm-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--audio); }
+.jm-changed { box-shadow: inset 3px 0 0 var(--accent); }
+.jm-busy-line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.jm-pop, .jm-src-pop, .jm-report { position: absolute; z-index: 30; max-width: 360px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: 0 10px 30px #0006; font-size: 12px; }
+.jm-report { max-height: 60vh; overflow: auto; }
+
+/* Segmented control and switch (controls.ts). */
+.jm-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.jm-seg > button { min-height: 28px; padding: 0 10px; border: 0; background: var(--panel); color: var(--muted); font-size: 12px; cursor: pointer; }
+.jm-seg > button + button { border-left: 1px solid var(--line); }
+.jm-seg > button.on { background: var(--accent); color: #fff; }
+.jm-seg > button:disabled { opacity: .45; cursor: default; }
+.jm-sw { position: relative; display: inline-block; flex: none; width: 34px; height: 20px; border: 0; border-radius: 10px; background: var(--line); cursor: pointer; }
+.jm-sw.on { background: var(--audio); }
+.jm-sw-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .12s; }
+.jm-sw.on .jm-sw-knob { left: 16px; }
+.jm-stepper { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Where a value came from (source-mark.ts). */
+.jm-src-wrap { position: relative; display: inline-flex; }
+.jm-src { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.jm-src.jm-src-guess { color: var(--accent); }
+.jm-src-pop-name { font-weight: 700; }
+.jm-src-because { color: var(--muted); }
+
+/* Ask the assistant (ask.ts). */
+.jm-ask { display: flex; gap: 6px; align-items: flex-start; }
+.jm-ask > .jm-input { flex: 1; }
+.jm-ask-other { font-size: 12px; }
+
+/* Tabs. */
+.jm-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.jm-tab { min-height: 34px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.jm-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+
+/* ---------- S1 request, S2 waiting ---------- */
+.jm-request .jm-input { font-size: 15px; min-height: 110px; }
+.jm-req-extra, .jm-material, .jm-files { display: flex; flex-direction: column; gap: 8px; }
+.jm-file { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.jm-file-thumb { width: 64px; height: 36px; flex: none; border-radius: 5px; object-fit: cover; background: var(--panel-2); }
+.jm-file-icon { width: 64px; height: 36px; display: grid; place-items: center; flex: none; border-radius: 5px; background: var(--panel-2); color: var(--muted); }
+.jm-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.jm-file-check { flex: none; }
+.jm-file-badge, .jm-file-sug { font-size: 11px; color: var(--muted); }
+.jm-continue, .jm-proj, .jm-idea { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel-2); }
+.jm-where { display: flex; flex-direction: column; gap: 6px; }
+.jm-waiting { align-items: stretch; }
+.jm-waiting [data-act="busy-cancel"] { display: none; }
+.jm-question, .jm-q { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--panel); }
+.jm-noassist, .jm-nokey, .jm-cannot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 9px; background: var(--panel-2); font-size: 12px; }
+.jm-cannot-line { font-size: 12px; color: var(--muted); }
+
+/* ---------- S3 text ---------- */
+.jm-text { display: flex; flex-direction: column; gap: 12px; }
+.jm-transcribe { display: flex; align-items: center; gap: 10px; }
+.jm-counters { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+
+/* ---------- S4 script: band, rows, sketch, whole video ---------- */
+.jm-script-title { flex: 1; }
+.jm-script-tools { display: flex; align-items: center; gap: 6px; }
+.jm-band { display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: var(--panel-2); cursor: pointer; }
+.jm-band-seg { min-width: 4px; border-right: 1px solid var(--bg); opacity: .85; }
+.jm-band-seg:hover, .jm-band-seg.on { opacity: 1; }
+.jm-band-bg { background: var(--panel-2); }
+.jm-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); }
+.jm-script-cols { display: grid; grid-template-columns: 28px 64px minmax(0, 1fr) 90px 28px; gap: 10px; padding: 0 10px; font-size: 11px; color: var(--muted); }
+.jm-beats { display: flex; flex-direction: column; gap: 6px; position: relative; }
+.jm-beat { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+.jm-beat:focus-visible { outline: 1.5px solid var(--accent); }
+.jm-beat.open { border-color: var(--accent); }
+.jm-beat > .jm-row { flex-wrap: nowrap; }
+.jm-beat-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
+.jm-beat-open, .jm-beat-edit { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.jm-beat-bg { position: absolute; inset: 0; }
+.jm-grip { flex: none; width: 20px; height: 28px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: grab; touch-action: none; }
+.jm-grip.off { cursor: help; opacity: .45; }
+.jm-beat-rm { flex: none; }
+.jm-thumb { position: relative; flex: none; width: 64px; height: 36px; border-radius: 5px; object-fit: cover; background: var(--panel-2); overflow: hidden; }
+.jm-thumb-icon { display: grid; place-items: center; color: var(--muted); }
+.jm-says { font-size: 12px; color: var(--muted); font-style: italic; }
+.jm-why { font-size: 12px; color: var(--muted); }
+.jm-c1, .jm-c2, .jm-c3, .jm-c4 { min-width: 0; }
+.jm-dragging { opacity: .85; box-shadow: 0 8px 24px #0006; z-index: 5; position: relative; cursor: grabbing; }
+.jm-reordering { user-select: none; }
+.jm-reordering .jm-beat:not(.jm-dragging) { transition: transform .1s; }
+.jm-drop { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); border-radius: 1px; pointer-events: none; }
+.jm-restore { font-size: 12px; }
+.jm-sketch { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.jm-sketch-box { position: relative; flex: none; width: 120px; display: flex; flex-direction: column; gap: 4px; }
+.jm-sketch-img { width: 120px; height: 68px; border-radius: 6px; object-fit: cover; background: var(--panel-2); }
+.jm-sketch-text { font-size: 11px; color: var(--muted); line-height: 1.3; }
+.jm-sketch-tag { position: absolute; top: 4px; left: 4px; padding: 0 5px; border-radius: 4px; background: #000a; color: #fff; font-size: 10px; }
+.jm-whole-row, .jm-whole-line { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: 13px; }
+.jm-whole-v { flex: 1; min-width: 0; color: var(--muted); }
+
+/* ---------- S5 framing ---------- */
+.jm-shots { display: flex; flex-direction: column; gap: 12px; }
+.jm-shot { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.jm-shot-title { flex: 1; font-size: 13px; font-weight: 600; }
+.jm-shot-frame { position: relative; border-radius: 7px; overflow: hidden; background: #000; }
+.jm-shot-img { display: block; width: 100%; height: auto; }
+.jm-shot-frame .rf-box { position: absolute; border: 2px solid #fff9; border-radius: 4px; background: none; cursor: pointer; }
+.jm-shot-frame .rf-box:hover { border-color: #fff; }
+.jm-shot-frame .rf-box.on { border-color: var(--audio); box-shadow: 0 0 0 2px #0006; }
+.jm-crop { position: relative; overflow: hidden; border-radius: 7px; background: #000; }
+.jm-result, .jm-result-box { display: flex; flex-direction: column; gap: 6px; }
+
+/* ---------- S6 narration ---------- */
+.jm-lines, .jm-review-lines { display: flex; flex-direction: column; gap: 6px; }
+.jm-nline, .jm-rline { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.jm-line-text { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; }
+.jm-line-edit { flex: none; }
+.jm-fit { flex: none; font-size: 11px; color: var(--muted); }
+.jm-fit.warn { color: #e0a030; cursor: pointer; }
+.jm-voices { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; }
+.jm-voice { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: 7px; cursor: pointer; }
+.jm-voice:hover { background: var(--panel-2); }
+.jm-voice.on { border-color: var(--accent); background: var(--panel-2); }
+.jm-voice-name { flex: 1; min-width: 0; font-size: 13px; }
+.jm-play { flex: none; }
+.jm-meter { position: relative; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.jm-meter-used { position: absolute; left: 0; top: 0; bottom: 0; background: var(--muted); }
+.jm-meter-new { position: absolute; top: 0; bottom: 0; background: var(--accent); }
+.jm-model-line { display: flex; align-items: center; gap: 10px; }
+
+/* ---------- S7 music ---------- */
+.jm-tracks { display: flex; flex-direction: column; gap: 4px; }
+.jm-track { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid transparent; border-radius: 7px; cursor: pointer; }
+.jm-track:hover { background: var(--panel-2); }
+.jm-track.on { border-color: var(--accent); background: var(--panel-2); }
+.jm-track-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.jm-inedit { display: flex; flex-direction: column; gap: 4px; }
+.jm-inedit-svg { width: 100%; height: 54px; display: block; }
+.jm-ie-voice { fill: color-mix(in srgb, var(--accent) 55%, transparent); }
+.jm-ie-music { fill: none; stroke: var(--audio); stroke-width: 1.5; }
+.jm-ie-cut { stroke: var(--muted); stroke-width: 1; }
+.jm-ie-beat { stroke: #e0a030; stroke-width: 1; opacity: .7; }
+.jm-level-wrap { display: flex; align-items: center; gap: 8px; }
+.jm-level { width: 140px; }
+
+/* ---------- S8 captions ---------- */
+.jm-look-src { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.jm-cap-body { display: flex; flex-direction: column; gap: 4px; }
+.jm-cap-line { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 7px; }
+.jm-cap-line:hover { background: var(--panel-2); }
+.jm-cap-text { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; outline: none; }
+.jm-cap-word { cursor: text; border-radius: 3px; }
+.jm-cap-word:hover { background: var(--panel-2); }
+.jm-cap-word.caret { box-shadow: inset 2px 0 0 var(--accent); }
+.jm-cap-tools { display: flex; gap: 2px; opacity: 0; }
+.jm-cap-line:hover .jm-cap-tools, .jm-cap-line:focus-within .jm-cap-tools { opacity: 1; }
+
+/* ---------- S9 building ---------- */
+.jm-building { align-items: stretch; }
+.jm-build-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- S10 review ---------- */
+.jm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.jm-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+.jm-tile .jm-num { font-size: 20px; font-weight: 700; }
+.jm-blocks { display: flex; flex-direction: column; gap: 8px; }
+.jm-done-wrap { display: flex; flex-direction: column; gap: 6px; }
+.jm-done { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 13px; }
+.jm-done-v { flex: 1; min-width: 0; color: var(--muted); }
+.jm-mismatch { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 7px; background: color-mix(in srgb, #e0a030 16%, var(--panel)); font-size: 12px; }
+.jm-mems { display: flex; flex-direction: column; gap: 6px; }
+.jm-mem { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.jm-mem-text { flex: 1; min-width: 0; }
+.jm-remember { display: flex; flex-direction: column; gap: 6px; }
+.jm-watch { flex: none; }
+.jm-adjust { display: flex; gap: 6px; }
+.jm-adjust > .jm-input { flex: 1; }
+.jm-edits, .jm-edit-cards { display: flex; flex-direction: column; gap: 8px; }
+.jm-edit-title { font-size: 13px; font-weight: 700; }
+.jm-edit-sum, .jm-edit-meta { font-size: 12px; color: var(--muted); }
+.jm-from, .jm-become, .jm-becomes { display: flex; flex-direction: column; gap: 4px; }
+.jm-become-title { font-size: 12px; font-weight: 700; }
+.jm-notes { font-size: 12px; color: var(--muted); }
+.jm-mark { color: var(--accent); }
+.jm-length { font-variant-numeric: tabular-nums; }
+.jm-kind-n { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* The toast after landing on the timeline (8.4), in the stage like Text mode's. */
+.jm-toast { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 40; padding: 8px 14px; border-radius: 8px; background: var(--audio); color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 6px 20px #0007; }
+
+/* ---------- on the timeline: the green button's marks, the stretches lane ---------- */
+.ae-btn.has-draft { position: relative; }
+.ae-btn.has-draft::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px var(--audio); }
+.ae-btn.building .ico { animation: jm-spin 1s linear infinite; }
+@keyframes jm-spin { to { transform: rotate(360deg); } }
+.tl-lane.tl-stretches { position: relative; height: 24px; }
+.tl-head.tl-head-stretches { height: 24px; display: flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 11px; color: var(--muted); }
+.tl-stretch {
+  position: absolute; top: 3px; height: 18px; display: flex; align-items: center; padding: 0 6px; border: 0; border-radius: 4px;
+  background: color-mix(in srgb, var(--audio) 30%, var(--panel)); color: var(--text); font-size: 11px; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; cursor: pointer; box-shadow: inset 0 -2px 0 var(--audio);
+}
+.tl-stretch:hover { background: color-mix(in srgb, var(--audio) 45%, var(--panel)); }
+
+@media (max-width: 1100px) {
+  .jm-side { width: 280px; }
+  .jm-assist { width: 280px; }
+  .jm-screen { padding: 18px 16px 32px; }
+}

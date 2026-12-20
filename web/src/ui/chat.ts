@@ -16,7 +16,7 @@
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
-import { api } from "../api.js";
+import { api, type JourneyBuild } from "../api.js";
 import { h } from "./dom.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 import type { AutoEditOptions } from "../../../src/core/auto-edit.js";
@@ -1014,6 +1014,17 @@ export class ChatPanel {
     }
   }
 
+  /**
+   * An Edit with AI build or a follow-up in its conversation (docs/AI-JOURNEY.md 17.1, 18):
+   * throws the server's refusal (409 busy or stale, 400) so the journey can say why.
+   */
+  async sendJourney(text: string, o: { journey?: JourneyBuild; refine?: string }): Promise<{ run?: string }> {
+    if (this.state?.busy) throw Object.assign(new Error(t("journey.build.busy")), { status: 409, code: "busy" });
+    if (!this.history.hidden) await this.toggleHistory(false);
+    const r = await api.chatSend(text, this.context(), [], undefined, undefined, { ...(o.journey ? { journey: o.journey } : {}), ...(o.refine ? { refine: o.refine } : {}) });
+    return r.run ? { run: r.run.id } : {};
+  }
+
   private async configure(o: { model?: string; effort?: string; agent?: ChatState["agent"] }): Promise<void> {
     try {
       this.setState(await api.chatConfig(o));
@@ -1164,6 +1175,11 @@ function memoryEl(item: Extract<ChatItem, { kind: "memory" }>): HTMLElement {
   );
 }
 
+/** The tag of a message that built an Edit with AI plan: the script's title. */
+function journeyMark(j: { plan: string; title: string }): HTMLElement {
+  return h("div", { class: "ae-sent", "data-journey": j.plan }, h("span", { class: "ae-sent-title" }, inlineIcon("sparkle", 12), t("journey.title")), j.title ? h("span", { class: "ae-tag" }, j.title) : null);
+}
+
 function itemEl(item: ChatItem): HTMLElement {
   switch (item.kind) {
     case "user":
@@ -1171,9 +1187,10 @@ function itemEl(item: ChatItem): HTMLElement {
         "div",
         { class: "msg user" },
         item.autoEdit ? autoEditMark(item.autoEdit) : null,
+        item.journey ? journeyMark(item.journey) : null,
         // An auto edit sent with the options alone carries only its name as text: the mark says it already.
         item.speakerCheck ? h("div", { class: "ae-sent" }, h("span", { class: "ae-sent-title", "data-speaker-check": "" }, inlineIcon("target", 12), t("reframe.checkTag", { n: item.speakerCheck.clips.length }))) : null,
-        item.autoEdit && item.text === t("autoEdit.title") ? null : item.text,
+        (item.autoEdit && item.text === t("autoEdit.title")) || (item.journey && item.text === t("journey.title")) ? null : item.text,
         item.files?.length
           ? h(
               "div",

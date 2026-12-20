@@ -658,6 +658,26 @@ export function offsetFor(box: readonly number[], g: ReframeGeometry, u: number,
   return { x: r4((at.u - base.u) / (2 * g.halfU)), y: r4((at.v - base.v) / (2 * g.halfV)) };
 }
 
+/**
+ * The window one frame shows (fractions of the source: left, top, width, height) when the
+ * camera aims at `box` with `framing`: the same geometry and aim as the reframe's path, for
+ * one moment (the Edit with AI journey's Framing step draws it). No box: the window sits at
+ * `position` sideways, in the middle vertically.
+ */
+export function cropFor(box: readonly number[] | null, framing: ReframeFraming, source: Size, frame: Size, position: "center" | "left" | "right" = "center"): { left: number; top: number; width: number; height: number } {
+  const g = reframeGeometry(source, frame, framing);
+  let u: number;
+  let v: number;
+  if (box) ({ u, v } = aimPoint(box, g));
+  else {
+    u = position === "left" ? g.u[0] : position === "right" ? g.u[1] : (g.u[0] + g.u[1]) / 2;
+    v = (g.v[0] + g.v[1]) / 2;
+  }
+  u = clamp(u, g.u[0], g.u[1]);
+  v = clamp(v, g.v[0], g.v[1]);
+  return { left: r4(u - g.halfU), top: r4(v - g.halfV), width: r4(2 * g.halfU), height: r4(2 * g.halfV) };
+}
+
 /** Vertical drift allowed around the aim `v`: half of half the frame, less when the aim was moved from the head rule or holds a whole person. */
 function slackOfV(box: readonly number[], g: ReframeGeometry, v: number, aim: ReframeAim): number {
   const least = 0.1 * g.halfV;

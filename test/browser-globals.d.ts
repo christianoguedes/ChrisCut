@@ -41,6 +41,16 @@ interface Window {
     text: { text: string; isOpen: boolean; onJob(job: import("../src/server/types.js").JobSummary): void; makeCaptions(): void };
     /** Text mode's shell (web/src/ui/text-mode.ts). */
     textMode: { isOpen: boolean; screen: string | null; open(o?: { screen?: string; params?: Record<string, unknown> }): void; go(screen: string, params?: Record<string, unknown>): void; close(): void };
+    journey: {
+      isOpen: boolean;
+      screen: string | null;
+      open(o?: { newVideo?: boolean; stretch?: string }): Promise<void>;
+      go(screen: string): void;
+      hasDraft(): boolean;
+      building(): boolean;
+      draft(): { request: { text: string; material: string[] }; plan?: { id: string } | null; build?: { run: string; state: string; basic?: boolean } | null; screen: string };
+      leave(how: "keep" | "discard" | "timeline"): void;
+    };
     /** The assistant panel docked in another screen (the Text screen) and back. */
     assistant: { enter(host: HTMLElement): void; leave(): void };
     seek(t: number): Promise<void>;

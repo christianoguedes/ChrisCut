@@ -1,6 +1,6 @@
 ---
 name: chriscut-auto-edit
-description: Build a finished edit in the ChrisCut video editor from everything on the timeline. Read this first when the message has an <auto-edit> block (the person pressed Auto edit) or asks for an automatic edit ("edit this for me", "make a 30 s video from these files"), and for its follow-ups (shorter, another music, another opening, more creative, reframe on the person who speaks). Covers the checkpoint and progress card, the creativity level and the style, preparing the media, the concept and the plan, building with the editor's tools in the right order, checking, reporting, learning the person's preferences and suggesting options for next time.
+description: Build a finished edit in the ChrisCut video editor from everything on the timeline. Read this first when the message has a <journey-plan> block (the person built a plan in Edit with AI, the green button) or an <auto-edit> block (an older conversation's request), or asks for an automatic edit ("edit this for me", "make a 30 s video from these files"), and for its follow-ups (shorter, another music, another opening, more creative, reframe on the person who speaks). Covers the checkpoint and progress card, the creativity level and the style, preparing the media, the concept and the plan, building with the editor's tools in the right order, checking, reporting, learning the person's preferences and suggesting options for next time.
 ---
 
 # Auto edit in ChrisCut
@@ -165,7 +165,7 @@ With the report, send **two to four refinements** made for this edit, not generi
 Then **learn**, before you end the turn (`chriscut` › "Memories" has the rules):
 
 - lasting preferences the person stated or showed in this request: `remember` them, each in the right memory (project for this video's people, brand, voice and decisions; global for how they always want things);
-- when their text repeats, in substance, something in `recent requests:` (they typed it before), turn it into an option for next time: `save_auto_edit_chip({ label, meaning, scope })` when you have it (a label of two or three words in the interface language; `meaning`: what it asks for, in English, as precise as a built-in option; `scope`: `"global"`, or `"project"` when it only makes sense for this video's material). Mention it in one line: "Added the option «Logo in the corner» to the card".
+- when their text repeats, in substance, something in `recent requests:` (they typed it before), turn it into an option for next time: `save_auto_edit_chip({ label, meaning, scope })` when you have it (a label of two or three words in the interface language; `meaning`: what it asks for, in English, as precise as a built-in option; `scope`: `"global"`, or `"project"` when it only makes sense for this video's material). Mention it in one line: "Added the option «Logo in the corner»".
 
 Then one short chat message: where to look first.
 
@@ -179,6 +179,10 @@ The camera of a video clip follows a person: what a horizontal recording needs i
 4. **Fix and look again.** Wrong person: `reframe_people` at an instant where the right one is clearly seen, then `auto_reframe` with that target. Still wrong after two tries: frame that clip by hand and say so in the report.
 
 In the report, name which clips were auto reframed, who is followed in each, and any clip you framed by hand instead.
+
+## Building from a plan (Edit with AI)
+
+A message with a `<journey-plan>` block in the place of `<auto-edit>` is a plan the person approved step by step: follow `references/plan.md` of this skill (it comes with that message).
 
 ## Refinements and undo
 

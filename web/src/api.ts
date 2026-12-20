@@ -2,7 +2,8 @@
 import type { Project, ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
 import type { CaptionPreset, SavedCaptionStyle } from "../../src/core/captions.js";
 import type { AutoEditOptions, AutoEditRun } from "../../src/core/auto-edit.js";
-import type { LastOptions, Learning } from "../../src/core/learning.js";
+import type { LastOptions, LearnedEdit, Learning } from "../../src/core/learning.js";
+import type { DirectorScript, JourneyPlan, JourneyStart, StepId, Stretch } from "../../src/core/journey.js";
 import type {
   CacheCleanResult,
   CacheUsage,
@@ -45,6 +46,67 @@ import type { TranscriptBundle } from "../../src/core/transcript.js";
 import type { AudioEnvelope } from "../../src/core/audio-envelope.js";
 import type { ScriptSources } from "../../src/core/script.js";
 import { t } from "../../src/i18n/index.js";
+
+// ---------- Edit with AI (docs/AI-JOURNEY.md 5)
+
+export type { JourneyStart };
+/** POST /api/journey/plan. */
+export interface JourneyPlanBody {
+  request: string;
+  scope: "video" | "stretch";
+  range?: { start: number; end: number };
+  at?: number;
+  material: string[];
+  chosen?: Record<string, string>;
+  example?: string;
+  newVideo?: boolean;
+  noAsk?: boolean;
+  job: string;
+}
+/** The build's body (POST /api/chat with `journey`, POST /api/journey/apply). */
+export interface JourneyBuild {
+  plan: string;
+  base: string;
+  prebuilt: Project;
+  fields: { id: string; final: string; how: "kept" | "chose" | "asked" }[];
+  steps: { id: StepId; on: boolean; visited: boolean }[];
+  script: DirectorScript;
+  ordered?: boolean;
+  decisions: {
+    framing: { beat: string; target?: { t: number; box: [number, number, number, number] } }[];
+    narration: { beat: string; text: string; tone?: string }[];
+    music?: { from: "own" | "catalog"; id: string };
+    captions: { what: "all" | "keywords" };
+  };
+}
+export interface TtsVoiceView {
+  id: string;
+  name: string;
+  category: string;
+  usable: boolean;
+  hasSample: boolean;
+  gender?: string;
+  age?: string;
+  accent?: string;
+  language?: string;
+  description?: string;
+  use?: string;
+}
+export interface TtsVoiceListView {
+  hasKey: boolean;
+  account: { tier: string | null; used: number | null; limit: number | null; plan: "free" | "paid" | "unknown" } | null;
+  voices: TtsVoiceView[];
+  recommended?: string[];
+  paidOnly?: number;
+  note?: string;
+}
+export type BeatsView = { bpm: number; confidence: number; beats: number[] } | { none: true };
+export type EditListItem = Pick<LearnedEdit, "id" | "title" | "kind" | "rendered" | "aspect" | "duration" | "line"> & { missing: boolean; here: boolean };
+export interface DigestStatus {
+  digest: { id: string; summary: string; off?: boolean } | null;
+  saved: { id: string; text: string; scope: "global" | "project" }[];
+  state: "idle" | "working";
+}
 
 /** One entry of GET /api/transcripts. */
 export interface TranscriptListItem {
@@ -292,6 +354,10 @@ export const api = {
   footage: () => req<FootageState>("GET", "/api/footage"),
   footageSearch: (r: FootageSearchRequest) => req<FootageSearchResponse>("POST", "/api/footage/search", r),
   footageIndex: (assets?: string[]) => req<FootageState>("POST", "/api/footage/index", assets ? { assets } : {}),
+  /** A file's frame and the people in it, by file (the journey's Framing step: no clip yet). */
+  reframeAssetFrameUrl: (assetId: string, time: number) => `/api/reframe/asset/${encodeURIComponent(assetId)}/frame?t=${Math.max(0, time).toFixed(3)}`,
+  reframeAssetDetect: (assetId: string, time: number) =>
+    req<{ t: number; width: number; height: number; people: { box: [number, number, number, number]; score: number }[] }>("POST", `/api/reframe/asset/${encodeURIComponent(assetId)}/detect`, { t: time }),
   footageThumbUrl: (assetId: string, time: number) => `/api/footage/thumb/${encodeURIComponent(assetId)}?t=${Math.max(0, Math.round(time * 10) / 10)}`,
   /** The background lane (work the app does on its own): its state, and the person's pause. */
   background: () => req<BackgroundState>("GET", "/api/background"),
@@ -343,16 +409,41 @@ export const api = {
   agentLogout: () => req<AgentStatus>("POST", "/api/agent/logout", {}),
   memory: () => req<MemoryView>("GET", "/api/memory"),
   saveMemory: (m: { global?: string; project?: string }) => req<MemoryView>("PUT", "/api/memory", m),
-  chatSend: (text: string, context: ChatContext, files: string[] = [], autoEdit?: AutoEditOptions, speakerCheck?: { clips: string[] }, more: { shown?: string[]; refine?: string } = {}) =>
-    req<{ ok: true }>("POST", "/api/chat", {
+  chatSend: (text: string, context: ChatContext, files: string[] = [], autoEdit?: AutoEditOptions, speakerCheck?: { clips: string[] }, more: { shown?: string[]; refine?: string; journey?: JourneyBuild } = {}) =>
+    req<{ ok: true; run?: AutoEditRun }>("POST", "/api/chat", {
       text,
       context,
       files,
       ...(autoEdit ? { autoEdit } : {}),
+      ...(more.journey ? { journey: more.journey } : {}),
       ...(speakerCheck ? { speakerCheck } : {}),
       ...(more.shown ? { shown: more.shown } : {}),
       ...(more.refine ? { refine: more.refine } : {}),
     }),
+  // ---------- Edit with AI (src/server/journey.ts, docs/AI-JOURNEY.md 5)
+  journeyStart: () => req<JourneyStart>("GET", "/api/journey/start"),
+  journeyPlan: (body: JourneyPlanBody) => req<JourneyPlan & { job: string }>("POST", "/api/journey/plan", body),
+  journeyPlanCancel: (job: string) => req<{ canceled: boolean }>("DELETE", `/api/journey/plan/${encodeURIComponent(job)}`),
+  journeyRevise: (body: { plan: JourneyPlan; where?: { step?: string; beat?: string }; text: string; script?: DirectorScript; ordered?: boolean }) =>
+    req<{ plan: JourneyPlan; changed: string[]; because?: string }>("POST", "/api/journey/revise", body),
+  journeyResolve: (id: string) => req<JourneyPlan>("POST", `/api/journey/${encodeURIComponent(id)}/resolve`, {}),
+  journeyLeft: (id: string) => req<{ ok: true }>("POST", `/api/journey/${encodeURIComponent(id)}/left`, {}),
+  journeyApply: (body: JourneyBuild) => req<{ run: AutoEditRun }>("POST", "/api/journey/apply", body),
+  journeyStretches: () => req<{ stretches: Stretch[] }>("GET", "/api/journey/stretches"),
+  journeyKeepMemory: (id: string) => req<{ ok: true }>("POST", `/api/journey/memory/${encodeURIComponent(id)}/keep`, {}),
+  styleForget: (kind: string, field: string, value: string) => req<{ undo: string }>("POST", "/api/learning/style/forget", { kind, field, value }),
+  learningUndo: (token: string) => req<Learning>("POST", "/api/learning/undo", { token }),
+  ttsVoices: (fresh = false) => req<TtsVoiceListView>("GET", `/api/tts/voices?fresh=${fresh ? 1 : 0}`),
+  ttsEstimate: (text: string, model: "expressive" | "fast", speed: number) => req<{ seconds: number; credits: number }>("POST", "/api/tts/estimate", { text, model, speed }),
+  ttsSampleUrl: (voiceId: string) => `/api/tts/sample/${encodeURIComponent(voiceId)}`,
+  beats: (assetId: string) => req<BeatsView>("GET", `/api/beats/${encodeURIComponent(assetId)}`),
+  catalogBeats: (id: string) => req<BeatsView>("GET", `/api/catalog/beats?id=${encodeURIComponent(id)}`),
+  edits: () => req<EditListItem[]>("GET", "/api/edits"),
+  editForget: (id: string) => req<{ undo: string }>("DELETE", `/api/edits/${encodeURIComponent(id)}`),
+  digest: () => req<DigestStatus>("GET", "/api/digest"),
+  digestOff: (off: boolean) => req<{ undo?: string }>("POST", "/api/digest/off", { off }),
+  learningAllow: (what: "memory" | "edit" | "style", key: string) => req<Learning>("POST", "/api/learning/forgotten/allow", { what, key }),
+  learningReset: () => req<{ undo: string }>("POST", "/api/learning/reset", {}),
   /** Auto edit: the current or last run (steps, report), whether this editor makes visual logs, and what is ready here. */
   autoEdit: () => req<{ run: AutoEditRun | null; visualLog: boolean; capabilities?: { narration: boolean } }>("GET", "/api/auto-edit"),
   /** What the app learned about how the person works (the Auto edit card's marks, runs and custom options). */
@@ -362,7 +453,7 @@ export const api = {
   removeChip: (id: string) => req<Learning>("DELETE", `/api/learning/chips/${encodeURIComponent(id)}`),
   /** A memory card's buttons: undo (forget the item) and move (to the other memory). */
   memoryUndo: (id: string) => req<{ ok: true }>("DELETE", `/api/memory/items/${encodeURIComponent(id)}`),
-  memoryMove: (id: string) => req<{ ok: true }>("POST", `/api/memory/items/${encodeURIComponent(id)}/move`, {}),
+  memoryMove: (id: string) => req<{ ok: true; item: { scope: "global" | "project"; id: string; text: string } }>("POST", `/api/memory/items/${encodeURIComponent(id)}/move`, {}),
   /** Auto edit: the project goes back to the checkpoint of the last run. */
   autoEditUndo: () => req<{ run: AutoEditRun }>("POST", "/api/auto-edit/undo", {}),
   /** Uploads a file to the attachments folder; `replace` (an attachment's path) writes over it instead. */

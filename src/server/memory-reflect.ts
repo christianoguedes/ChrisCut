@@ -58,6 +58,8 @@ export interface ReflectHost {
   cwd(): string;
   memories: Memories;
   readMemory(): Promise<{ global: string; project: string }>;
+  /** Memory texts the person forgot (never saved again by this pass; listed to the model). */
+  forgotten?(): Promise<string[]>;
 }
 
 const AnswerSchema = z.object({
@@ -128,8 +130,9 @@ export function shouldReflect(turn: TurnInfo, touched: boolean): boolean {
 export const REFLECT_SYSTEM =
   'You look for lasting preferences in one exchange between a person and a video-editing assistant. Answer ONLY with JSON: {"memories":[{"scope":"global"|"project","text":"…","kind":"style"|"workflow"|"people"|"brand"|"voice"|"avoid"|"decision","evidence":"stated"|"corrected"|"repeated"}]}. At most 3. An empty list is the usual answer.';
 
-export function reflectPrompt(turn: TurnInfo, memory: { global: string; project: string }): string {
+export function reflectPrompt(turn: TurnInfo, memory: { global: string; project: string }, forgotten: string[] = []): string {
   return [
+    ...(forgotten.length ? [`Forgotten by the person (never save these again):\n<forgotten>\n${forgotten.slice(0, 30).join("\n")}\n</forgotten>`] : []),
     `Rules:\n${memoryRules()}`,
     `Already saved (do not repeat):\n<global-memory>\n${memoryForPrompt(memory.global)}\n</global-memory>\n<project-memory>\n${memoryForPrompt(memory.project)}\n</project-memory>`,
     `The person changed by hand: ${turn.changes.length ? `\n${turn.changes.map((c) => (c.startsWith("- ") ? c : `- ${c}`)).join("\n")}` : "nothing"}`,
@@ -171,7 +174,8 @@ export class MemoryReflection {
 
   private async run(turn: TurnInfo, signal: AbortSignal): Promise<void> {
     const memory = await this.h.readMemory();
-    const req = { system: REFLECT_SYSTEM, prompt: reflectPrompt(turn, memory), images: [], schema: ANSWER_JSON_SCHEMA, signal };
+    const forgotten = (await this.h.forgotten?.().catch(() => [])) ?? [];
+    const req = { system: REFLECT_SYSTEM, prompt: reflectPrompt(turn, memory, forgotten), images: [], schema: ANSWER_JSON_SCHEMA, signal };
     const raw =
       turn.agent === "claude"
         ? await askClaudeWithImages({ ...this.h.claude, model: this.h.claudeModel(), effort: "low", cwd: this.h.cwd() }, req)
@@ -181,7 +185,8 @@ export class MemoryReflection {
     if (!parsed.success) return;
     for (const m of parsed.data.memories) {
       if (signal.aborted) return;
-      await this.h.memories.remember({ scope: m.scope, text: m.text, kind: m.kind, evidence: m.evidence ?? "stated" }).catch(() => {});
+      // `learned`: a text the person forgot is not saved again.
+      await this.h.memories.remember({ scope: m.scope, text: m.text, kind: m.kind, evidence: m.evidence ?? "stated" }, { learned: true }).catch(() => {});
     }
   }
 }

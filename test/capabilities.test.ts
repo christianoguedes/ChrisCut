@@ -69,6 +69,7 @@ const EXTENSION_TOOLS: Record<string, string[]> = {
   footageSearch: ["search_footage", "find_similar"],
   autoEdit: ["begin_auto_edit", "auto_edit_progress", "ensure_transcripts", "save_auto_edit_chip"],
   memory: ["remember", "forget", "memory_applied"],
+  editMemory: ["list_edits", "read_edit"],
   freeze: ["freeze_frame"],
 };
 

@@ -416,6 +416,13 @@ export const CAPABILITIES: Capability[] = [
     how: { tools: ["remember", "forget", "memory_applied"], skill: "chriscut", note: "the rules are in the base skill (Memories): global for how they always work, project for this video's own facts; not sure: project" },
     ways: instant,
     extension: true,
+  },  {
+    id: "editMemory",
+    title: "The record of edits",
+    what: "ChrisCut's record of each finished video and of the person's habits.",
+    how: { tools: ["list_edits", "read_edit"], fields: ["digest"], skill: "chriscut", note: "never write `digest`" },
+    ways: instant,
+    extension: true,
   },
 ];
 

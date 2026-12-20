@@ -322,15 +322,12 @@ export function stepSuggestions(scripts: ScriptSources, step: StepSuggestion["st
 }
 
 /**
- * The journey's state (6.3): in memory, one per project, lost on reload on purpose.
+ * The Text editor's session state (6.3; the name is from when Text mode had a journey of
+ * steps, docs/AI-JOURNEY.md 24): in memory, one per project, lost on reload on purpose.
  * The shell (web/src/ui/text-mode.ts) keeps it and hands it to every screen as
  * `ctx.journey`; screens read and write it. Nothing here is saved in the project.
  */
 export interface JourneyState {
-  /** Where the journey was left in this session (reopened there); null = not started. */
-  screen: TextScreenId | null;
-  /** Parameters the screen was opened with (reopened with them). */
-  params?: Record<string, unknown>;
   /** The Sources draft (S1, S1b): null until S1 builds it from the timeline. */
   sources: SourceRow[] | null;
   /** The level chosen in S2 (S2 always opens on "manual"). */
@@ -347,14 +344,11 @@ export interface JourneyState {
   review: ReviewCut[] | null;
   /** What the journey added in this visit of Text mode (the E4 toast); reset on every entry. */
   added: { cuts: number; captions: number; jumpZoom: boolean };
-  /** The caption look (S3) was shown in this session: "Finish" leaves at once (else it shows it first). */
-  styleSeen?: boolean;
 }
 
-/** A fresh journey state (before the first step). */
+/** A fresh session state. */
 export function newJourney(o: { pauseMin?: number; jumpZoom?: boolean; targetSeconds?: number } = {}): JourneyState {
   return {
-    screen: null,
     sources: null,
     level: "manual",
     instructions: "",

@@ -235,3 +235,9 @@
 .te-sugs-top .te-switch, .te-sugs-top .te-dot { flex: none; }
 .te-sugs-top .te-sug-kind.empty { opacity: 1; cursor: default; }
 .te-sugs-top .te-sug-kind.empty > :not(.te-sug-pause) { opacity: .5; }
+
+/* The editor's two tabs (Cut · Captions) at the left of the toolbar row. */
+.te-tabs .te-seg-btn { font-weight: 600; }
+/* An empty timeline: "Edit with AI" under the empty line (docs/AI-JOURNEY.md 24.1). */
+.script-journey { display: inline-flex; align-items: center; gap: 8px; height: 36px; margin: 4px 0 0; padding: 0 18px; border: 0; border-radius: 8px; background: var(--audio); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.script-journey:hover { filter: brightness(1.1); }

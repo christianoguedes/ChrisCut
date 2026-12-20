@@ -46,7 +46,7 @@
  *   POST /api/chat/stop | /api/chat/config {model?, effort?, agent?} | /api/chat/prepare | DELETE /api/chat (new conversation)
  *   GET  /api/chat/sessions?scope=project|all   saved conversations (history)
  *   POST /api/chat/sessions/open {id, dir?} | /continue {id, agent, dir?} | /delete {id}
- *   POST /api/chat/screen {screen: "timeline"|"text"}   the panel moved: that screen's last conversation (a new one the first time in "text")
+ *   POST /api/chat/screen {screen: "timeline"|"text"|"journey"}   the panel moved: that screen's last conversation (a new one the first time in "text")
  *   GET  /api/agents · POST /api/agents/:id/install | /login … (agents-routes.ts) · POST /mcp/editor (editor tools for ACP agents)
  *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | DELETE /api/settings/elevenlabs-keys/:id
@@ -99,8 +99,12 @@ import { CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
 import type { ScriptSources } from "../core/script.js";
 import { agentEnv, bundledClaudeExecutable, hyperframesCli, nodeRuntime, writeShims } from "./claude-code.js";
 import { memoryFiles, readMemory, readMemoryWithIds, writeMemory } from "./memory.js";
+import { parseMemory } from "../core/memory.js";
+import { visualLogForModel } from "../core/visual-log.js";
 import { Memories, registerMemoryItemRoutes } from "./memory-tools.js";
 import { MemoryReflection } from "./memory-reflect.js";
+import { EditDigests, registerDigestRoutes } from "./edit-digest.js";
+import type { FactsKnown } from "../core/edit-digest.js";
 import { learningFile, LearningStore, registerLearningRoutes } from "./learning.js";
 import { candidateLines } from "../core/learning.js";
 import { BUILTIN_SKILLS } from "./agent-skills.js";
@@ -136,12 +140,14 @@ import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { Envelopes, registerEnvelopeRoutes, type EnvelopeHost } from "./envelope.js";
 import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
+import { Journey, JourneyError, registerJourneyRoutes } from "./journey.js";
 import { visualLogDescriber, type VisionQuery } from "./visual-log-ai.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
 import { AnimationVersions, registerAnimationVersionRoutes } from "./animation-versions.js";
-import { beatsExtension } from "./beats.js";
+import { analyzeBeats, beatsExtension, beatsOf } from "./beats.js";
+import { BEAT_MIN_CONFIDENCE } from "../core/beats.js";
 import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
 import { FreezeError, FreezeFrames } from "./freeze-frame.js";
@@ -170,7 +176,7 @@ import type { CatalogQuery, ChatContext, JobSummary, MediaSummary, MemoryView, P
 import { cleanAdvanced, type RenderAdvanced } from "../core/render-format.js";
 import { setAcceleration, setEncoderProbe, type EncoderProbe } from "../core/gpu.js";
 import { isPerformanceMode, type PerformanceMode } from "../core/performance.js";
-import { t } from "../i18n/index.js";
+import { getLocale, t } from "../i18n/index.js";
 
 /** The background lane works once the person has been quiet this long (ms). */
 const BACKGROUND_IDLE_MS = 4000;
@@ -285,6 +291,14 @@ export interface ServerOptions {
    * when `agentQuery` is given or CHRISCUT_MEMORY_REFLECT=off (the tests).
    */
   memoryReflect?: { query?: ReflectQuery };
+  /**
+   * The edit digest (edit-digest.ts): given, it runs (`query` scripts its one-shot request,
+   * `graceMs` the commit's wait for it). Without it the digest is off when `agentQuery` is given
+   * or CHRISCUT_EDIT_DIGEST=off (the tests), so no test sees a `digest` it did not ask for.
+   */
+  editDigest?: { query?: VisionQuery; graceMs?: number };
+  /** Edit with AI: scripts the plan request (tests); without it the plan is the deterministic one when CHRISCUT_JOURNEY_AI=off. */
+  journeyPlan?: { query?: VisionQuery };
 }
 
 export interface RunningServer {
@@ -370,7 +384,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const data = JSON.stringify(msg);
     for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(data);
   };
-  jobs.on("job", (job: Job) => broadcast({ type: "job", job }));
+  /** The record of each edit (edit-digest.ts); made once the chat and the memories exist. */
+  let digests: EditDigests | undefined;
+  let journey: Journey | undefined;
+  jobs.on("job", (job: Job) => {
+    broadcast({ type: "job", job });
+    if (job.type === "render" && (job.status === "done" || job.status === "error" || job.status === "canceled")) digests?.renderEnded(job.id, job.status);
+  });
 
   // The background lane (background-lane.ts): work the app does on its own (the footage
   // index, the automatic visual log) gives way to the person's jobs, to battery and to a pause.
@@ -875,6 +895,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   async function writeProject(next: unknown, reason: string): Promise<void> {
+    // The edit digest is the server's (written only with the reason "digest"): a save, the
+    // assistant's patch, an undo or a restore never change or drop it.
+    if (reason !== "digest" && next && typeof next === "object" && !Array.isArray(next)) next = { ...(next as object), digest: lp.project.digest };
     const project = await saveProject(lp.file, next as never);
     lp = { ...lp, project };
     if (fileError) {
@@ -1131,6 +1154,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       broadcast({ type: "project", reason: "open", snapshot: snapshot() });
       // The auto edit card shows this project's last run, not the one of the project before.
       void autoEdit.reload().catch(() => {});
+      void digests?.opened().catch(() => {});
       res.json(snapshot());
     }),
   );
@@ -1488,6 +1512,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         onProgress: (f, stage) => progress(f, stage),
       }),
     );
+    // A final, whole render: the record of the edit is written while it runs (edit-digest.ts).
+    if (!o.draft && !o.range) digests?.renderStarted(job.id, snap);
     return job;
   }
 
@@ -1790,7 +1816,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // What the app learns about the person's use (learning.ts): next to settings.json.
   const learning = new LearningStore(
     () => learningFile(settings.file),
-    () => broadcast({ type: "learning" }),
+    () => {
+      broadcast({ type: "learning" });
+      void digests?.refresh();
+    },
   );
   registerLearningRoutes(app, { store: learning, projectFile: () => lp.file, emit: (ev) => broadcast(ev) });
 
@@ -1812,6 +1841,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     learning,
     // The narrator option needs an ElevenLabs key (the card marks it when there is none).
     capabilities: () => ({ narration: settings.elevenLabsKeys.length > 0 }),
+    built: async (run) => {
+      // The journey's run first: the record of the edit reads it for its observations.
+      await journey?.built(run).catch(() => {});
+      await digests?.buildEnded();
+    },
+    undone: async (run) => {
+      await journey?.undone(run).catch(() => {});
+      await digests?.buildUndone();
+    },
+    stopped: (run) => journey?.stopped(run),
   });
   chatExtensions.push(autoEdit.extension());
 
@@ -1824,6 +1863,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     show: (item) => chat.note(item),
     mark: (id, scope, patch) => chat.markMemory(id, scope, patch),
     changed: () => broadcast({ type: "memory" }),
+    forgetOther: (id) => digests!.forgetFromTool(id),
     applied: (items) => (autoEdit.running ? autoEdit.addMemories(items) : undefined),
   });
   chatExtensions.push(memories.extension());
@@ -1879,6 +1919,36 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
     beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),
   );
+  // The beats of a file or of a catalog track the person is looking at (the music step, docs/AI-JOURNEY.md 5.3).
+  const beatsAnswer = (r: { bpm: number; confidence: number; beats: number[] }) => (r.confidence < BEAT_MIN_CONFIDENCE ? { none: true } : { bpm: r.bpm, confidence: r.confidence, beats: r.beats.slice(0, 400) });
+  app.get(
+    "/api/beats/:assetId",
+    wrap(async (req, res) => {
+      const info = media.get(String(req.params.assetId));
+      if (!info || (info.kind === "image") || !info.hasAudio) throw new HttpError(404, t("server.notFound"));
+      res.json(beatsAnswer(await beatsOf(lp.dir, info)));
+    }),
+  );
+  const catalogBeats = new Map<string, ReturnType<typeof beatsAnswer>>();
+  app.get(
+    "/api/catalog/beats",
+    rwrap(async (req, res) => {
+      const id = String(req.query.id ?? "");
+      if (!id) throw new HttpError(400, t("server.notFound"));
+      const kept = catalogBeats.get(id);
+      if (kept) return void res.json(kept);
+      const r = await catalog.open(id);
+      const tmp = path.join(os.tmpdir(), `chriscut-beats-${process.pid}-${Date.now().toString(36)}.audio`);
+      try {
+        await pipeline(Readable.fromWeb(r.body as never), createWriteStream(tmp));
+        const out = beatsAnswer(await analyzeBeats(tmp));
+        catalogBeats.set(id, out);
+        res.json(out);
+      } finally {
+        await rm(tmp, { force: true });
+      }
+    }),
+  );
   // What the editor can do on this machine, told in every prompt (capabilities.ts). First: its section leads the others'.
   // A feature with a model of its own gives its state here (e.g. `footageModel: () => !!model.file()`).
   chatExtensions.unshift(
@@ -1922,7 +1992,69 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     cwd: () => lp.dir,
     memories,
     readMemory: readMemories,
+    forgotten: async () => (await learning.read()).forgotten.filter((f) => f.what === "memory").map((f) => f.key),
   });
+
+  // The record of each edit (edit-digest.ts): written while a final render runs, told to the assistant.
+  digests = new EditDigests({
+    enabled: !!opts.editDigest || (!opts.agentQuery && process.env.CHRISCUT_EDIT_DIGEST !== "off"),
+    graceMs: opts.editDigest?.graceMs,
+    auto: () => settings.value.memoryAuto,
+    agent: () => settings.value.agent,
+    agents,
+    claude: { query: opts.editDigest?.query, executable: claudeExe, env: envFor },
+    claudeModel: () => (CHAT_MODELS.find((m) => m.id.includes("haiku")) ?? CHAT_MODELS[0]).id,
+    agentModel: (agent) => settings.value.agentModels[agent],
+    dir: () => lp.dir,
+    file: () => lp.file,
+    project: () => lp.project,
+    known: (p) => factsKnownOf(p),
+    updateProject,
+    learning,
+    memories,
+    readMemory: readMemories,
+    requestsSince: (since) => chat.requestsSince(since),
+    emit: (ev) => broadcast(ev),
+  });
+  chatExtensions.push(digests.extension());
+  registerDigestRoutes(app, digests, { learning, file: () => lp.file });
+
+  /** What the server knows about a project that its file does not say (the digest's facts). */
+  async function factsKnownOf(p: Project): Promise<FactsKnown> {
+    let tl: ReturnType<typeof resolveTimeline> | null = null;
+    try {
+      tl = resolveTimeline(p, media, { skipMissing: true });
+    } catch {
+      /* no timeline */
+    }
+    const clipLength: Record<string, number> = {};
+    const speech: Record<string, number> = {};
+    for (const c of tl?.clips ?? []) {
+      clipLength[c.clip.id] = c.end - c.start;
+      const info = media.get(c.asset.id);
+      if (!info || !c.audible || (info.kind !== "video" && info.kind !== "audio")) continue;
+      const spans = await speechOf(lp.dir, c.asset.id, info).catch(() => null);
+      if (!spans) continue;
+      const a = c.srcIn;
+      const b = c.srcIn + (c.end - c.start) * c.speed;
+      let sec = 0;
+      for (const [s0, s1] of spans) sec += Math.max(0, Math.min(b, s1) - Math.max(a, s0));
+      speech[c.clip.id] = sec / (c.speed || 1);
+    }
+    const sizes: Record<string, { width: number; height: number }> = {};
+    for (const [id, info] of media) if (info.width && info.height) sizes[id] = { width: info.width, height: info.height };
+    const narrDirs = localizedPaths(lp.dir, "narration").map((d) => path.resolve(d));
+    const narration = p.assets
+      .filter((a) => {
+        const abs = path.resolve(lp.dir, a.path);
+        return narrDirs.some((d) => {
+          const r = path.relative(d, abs);
+          return !!r && !r.startsWith("..") && !path.isAbsolute(r);
+        });
+      })
+      .map((a) => a.id);
+    return { duration: tl?.duration ?? 0, clipLength, sizes, speech, narration };
+  }
 
   /** A path relative to the project, resolved only when it lies inside the attachments folder (any language); else null. */
   function attachmentFile(rel: string): string | null {
@@ -2111,6 +2243,69 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
     () => settings.value,
   );
+  // ---------- Edit with AI (journey.ts): the plan, its changes and the build ----------
+
+  journey = new Journey({
+    ai: !!opts.journeyPlan?.query || (!opts.agentQuery && process.env.CHRISCUT_JOURNEY_AI !== "off"),
+    agent: () => settings.value.agent,
+    agents,
+    claude: { query: opts.journeyPlan?.query, executable: claudeExe, env: envFor },
+    claudeModel: () => settings.value.model || CHAT_MODELS[0].id,
+    agentModel: (agent) => settings.value.agentModels[agent],
+    dir: () => lp.dir,
+    file: () => lp.file,
+    project: () => lp.project,
+    media: () => media,
+    transcript: (assetId) => transcripts.read(assetId).catch(() => null),
+    speech: async (assetId) => {
+      const info = media.get(assetId);
+      return info ? ((await speechOf(lp.dir, assetId, info, { detect: true }).catch(() => null)) as [number, number][] | null) : null;
+    },
+    visualLog: async (assetId) => {
+      const log = await visualLogs.logOf(assetId).catch(() => null);
+      const a = lp.project.assets.find((x) => x.id === assetId);
+      return log ? visualLogForModel(log, { asset: assetId, name: a ? path.basename(a.path) : assetId, maxChars: 400 }) : null;
+    },
+    thumb: (assetId) => `/api/footage/thumb/${encodeURIComponent(assetId)}?t=${media.get(assetId)?.kind === "video" ? 1 : 0}`,
+    known: (p) => factsKnownOf(p),
+    learning,
+    memories,
+    memoryItems: async () => {
+      const f = memoryFiles(path.dirname(settings.file), lp.dir);
+      const items = (file: string, scope: "global" | "project") =>
+        readMemory(file)
+          .then((text) => parseMemory(text, scope).items.map((i) => ({ id: i.id, text: i.text, scope })))
+          .catch(() => []);
+      return [...(await items(f.project, "project")), ...(await items(f.global, "global"))];
+    },
+    ready: async () => {
+      let voices: { id: string; name: string; usable: boolean }[] = [];
+      let eleven: "paid" | "free" | "none" = "none";
+      if (settings.elevenLabsKeys.length) {
+        eleven = "paid";
+        try {
+          const list = await tts.voices(getLocale(), false);
+          voices = list.voices.map((v) => ({ id: v.id, name: v.name, usable: v.usable }));
+          if (list.account?.plan === "free") eleven = "free";
+        } catch {
+          /* the voices stay unknown */
+        }
+      }
+      const rec = await recursos.list(assetOf).catch(() => null);
+      const ownTracks = (rec?.categories ?? []).filter((c) => c.id === "musicas").flatMap((c) => c.items.map((i) => `own:${i.path}`));
+      return { assistant: journey!.canAsk(), reframeModel: !!reframeModel.file(), elevenLabs: eleven, voices, ownMusic: ownTracks.length > 0, catalog: true, ownTracks };
+    },
+    autoEdit,
+    setProject: (doc, reason) => setProject(doc, reason),
+    chat: {
+      busy: async () => (await chat.state()).busy,
+      reset: () => chat.reset(),
+      send: (text, context, j) => chat.send(text, context as ChatContext | undefined, [], undefined, undefined, [], j),
+    },
+    emit: (ev) => broadcast(ev),
+  });
+  registerJourneyRoutes(app, journey, { emit: (ev) => broadcast(ev) });
+
   let serverUrl: string | undefined;
   // The editor's tools for ACP agents (MCP over HTTP, with the chat's token).
   app.all("/mcp/editor", (req, res, next) => {
@@ -2201,6 +2396,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     "/api/chat",
     wrap(async (req, res) => {
       let text = String(req.body?.text ?? "").trim();
+      // An Edit with AI build: checked, the checkpoint saved, the prebuilt project applied, then the turn (journey.ts).
+      if (req.body?.journey !== undefined && req.body.journey !== null) {
+        try {
+          const context = req.body?.context && typeof req.body.context === "object" ? (req.body.context as Record<string, unknown>) : undefined;
+          res.status(202).json({ ok: true, ...(await journey!.buildFromChat(req.body.journey, text, context)) });
+        } catch (e) {
+          if (!(e instanceof JourneyError)) throw e;
+          res.status(e.status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+        }
+        return;
+      }
       // An auto edit request (the card's options): the options alone are a request, the text is optional.
       let auto: { options: ReturnType<typeof parseAutoEditOptions>; hasText: boolean; shown?: string[] } | undefined;
       if (req.body?.autoEdit !== undefined && req.body.autoEdit !== null) {
@@ -2337,7 +2543,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.post("/api/chat/sessions/open", chatAction((b) => chat.open(String(b.id ?? ""), optDir(b.dir))));
   app.post("/api/chat/sessions/continue", chatAction((b) => chat.continueWith(String(b.id ?? ""), String(b.agent ?? ""), optDir(b.dir))));
   app.post("/api/chat/sessions/delete", chatAction((b) => chat.remove(String(b.id ?? ""))));
-  app.post("/api/chat/screen", chatAction((b) => chat.useScreen(b.screen === "text" ? "text" : "timeline")));
+  app.post("/api/chat/screen", chatAction((b) => chat.useScreen(b.screen === "text" || b.screen === "journey" ? b.screen : "timeline")));
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ProjectValidationError) {
@@ -2354,6 +2560,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   await refreshMedia();
   watchFile();
+  void digests?.opened().catch(() => {});
 
   const server = createServer(app);
   server.on("upgrade", (req, socket, head) => {

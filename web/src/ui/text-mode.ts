@@ -20,11 +20,9 @@ import { api, withEnvelope, type TranscriptListItem } from "../api.js";
 import { askAssistant, type AssistantDock } from "./chat.js";
 import { h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
+import { NodeMover } from "./move-nodes.js";
 
 export type { TextScreenId } from "../../../src/core/text-journey.js";
-
-/** A step of the journey (the step bar): 1 Sources, 2 Cuts, 3 Text, 4 Captions, 5 Review. */
-export type JourneyStep = 1 | 2 | 3 | 4 | 5;
 
 export interface FooterSpec {
   back?: { label: string; onClick(): void };
@@ -61,7 +59,6 @@ export interface TextCtx {
   go(screen: TextScreenId, params?: Record<string, unknown>): void;
   finish(): void; // leave Text mode (E4)
   message(text: string, kind?: "error" | "warn" | "info"): void;
-  setStep(step: JourneyStep | null, note?: string): void; // step bar; null hides it
   setFooter(f: FooterSpec | null): void;
   setChips(fixed: { title: string; prompt: string }[], step?: StepSuggestion["step"], opts?: ChipOpts): void; // AI ones are added by the shell
   timeline: { setRows(rows: TextTimelineRow[]): void; setScan(fraction: number | null): void; setSelection(a: number, b: number): void; clearSelection(): void };
@@ -69,7 +66,7 @@ export interface TextCtx {
   // ---- beyond the 6.6 contract (needed by the screens; see docs/text-journey/handoff/P1.md)
   /** The preview's playback (the column at the side). */
   playback: TextPlayback;
-  /** The editor's toolbars, in the row under the top bar where the journey's step bar goes; null clears it. */
+  /** The editor's toolbars, in the row under the top bar; null clears it. */
   setToolbar(el: HTMLElement | null): void;
   /** The assistant column's second tab (E1, E2); null removes it. Set again with the same object, it only repaints its label (the count) and stays as it is. */
   setSidePanel(p: SidePanel | null): void;
@@ -189,32 +186,20 @@ export interface TextModeEnv {
   previewProject?(map: PreviewMap | null): void;
 }
 
-/** Where a moved node lives in the Timeline layout: parent and the node after it. */
+/** Where a moved node lives in the Timeline layout: parent and the node after it (the full timeline's own home). */
 interface Home {
   node: HTMLElement;
   parent: Node;
   next: Node | null;
 }
 
-/**
- * The journey's steps, each a screen (3 and 5 are the editor's two tabs): Sources, Cuts (how much
- * the AI cuts, its review), Text (cut by the text), Captions (their look) and Review (the captions'
- * lines, the last check before the edit goes to the timeline).
- */
-const JOURNEY_STEPS: Record<JourneyStep, { screen: TextScreenId; params?: Record<string, unknown> }> = {
-  1: { screen: "sources" },
-  2: { screen: "cuts" },
-  3: { screen: "editor" },
-  4: { screen: "captions" },
-  5: { screen: "editor", params: { tab: "captions" } },
-};
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 /**
  * The cached transcript bundles of the project's files, kept fresh by the
  * "transcript" events (the same requests the editor makes).
  */
-class ScriptCache {
+export class ScriptCache {
   readonly scripts: ScriptSources = new Map();
   private list = new Map<string, string>();
   private have = new Map<string, string>();
@@ -271,7 +256,7 @@ class ScriptCache {
 
 export class TextMode {
   private open_ = false;
-  private homes: Home[] = [];
+  private readonly mover = new NodeMover();
   private readonly root = $("textMode");
   private readonly bar = h("div", { class: "tm-bar", hidden: true });
   private readonly cols = h("div", { class: "tm-cols" });
@@ -304,7 +289,6 @@ export class TextMode {
   private current: { id: TextScreenId; unmount: () => void; ctx: TextCtx; drop: (() => void)[] } | null = null;
   private entering = 0;
   private chipState: { fixed: { title: string; prompt: string }[]; step?: StepSuggestion["step"]; selection?: boolean } = { fixed: [] };
-  private stepState: { step: JourneyStep | null; note?: string } = { step: null };
   private toolbarEl: HTMLElement | null = null;
   private side: { panel: SidePanel; drop: (() => void) | null } | null = null;
   private sideOn = false;
@@ -408,18 +392,15 @@ export class TextMode {
   // ------------------------------------------------------------ open / close
 
   /**
-   * Enters Text mode (or, already in it, goes to `o.screen`). Without a screen: where
-   * a journey was left in this session, else the editor when some file on the timeline
-   * is transcribed, else Start.
+   * Enters Text mode (or, already in it, goes to `o.screen`). Without a screen: the
+   * editor (Text mode is the editor; the guided path is Edit with AI, docs/AI-JOURNEY.md 24).
    */
   open(o: { screen?: TextScreenId; params?: Record<string, unknown> } = {}): void {
     if (!this.open_) this.enter();
     const seq = ++this.entering;
     const pick = () => {
       if (seq !== this.entering || !this.open_) return;
-      const j = this.journey;
-      const screen = o.screen ?? j.screen ?? (this.doc().tokens.length ? "editor" : "sources");
-      this.go(screen, o.params ?? (o.screen ? undefined : j.params));
+      this.go(o.screen ?? "editor", o.params);
     };
     if (o.screen || this.cache.ready) pick();
     else void this.cache.load().then(pick);
@@ -450,18 +431,8 @@ export class TextMode {
     this.env.fit();
   }
 
-  /**
-   * The green "Finish and go to the timeline": from the editor, with captions whose look
-   * was not shown in this session (Automatic, or captions made in the editor), the
-   * caption look (S3) comes first, as the last step; its button finishes. Else it leaves.
-   */
+  /** The green "Finish and go to the timeline" of the top bar: leaves Text mode. */
   finishStep(): void {
-    const p = this.env.store.project;
-    const j = this.journey;
-    if (this.open_ && this.current?.id === "editor" && p?.subtitles.items.length && !p.subtitles.hidden && !j.styleSeen) {
-      this.go("captions", { alone: true, finish: true });
-      return;
-    }
     this.close();
   }
 
@@ -473,8 +444,7 @@ export class TextMode {
     this.showFullTimeline(false);
     this.env.assistant.leave();
     this.time.remove();
-    for (const m of this.homes.reverse()) m.parent.insertBefore(m.node, m.next);
-    this.homes = [];
+    this.mover.restore();
     this.root.hidden = true;
     document.body.classList.remove("texto");
     this.open_ = false;
@@ -491,8 +461,7 @@ export class TextMode {
   }
 
   private move(node: HTMLElement, into: HTMLElement, before: Node | null = null): void {
-    this.homes.push({ node, parent: node.parentNode!, next: node.nextSibling });
-    into.insertBefore(node, before);
+    this.mover.move(node, into, before);
   }
 
   private paintModeSwitch(): void {
@@ -523,15 +492,6 @@ export class TextMode {
     const m = textScreen(screen);
     if (!m) return;
     this.unmount();
-    const j = this.journey;
-    // A journey left half way reopens there; the editor ends it (and so does Finish's last step).
-    if (m.id === "editor" || params?.finish) {
-      j.screen = null;
-      j.params = undefined;
-    } else {
-      j.screen = m.id;
-      j.params = params;
-    }
     const host = h("div", { class: `tm-screen tm-screen-${m.id}` });
     this.content.replaceChildren(host);
     this.content.scrollTop = 0;
@@ -556,7 +516,6 @@ export class TextMode {
       console.error(e);
     }
     for (const d of c.drop) d();
-    this.setStep(null);
     this.setFooter(null);
     this.setToolbar(null);
     this.setSidePanel(null);
@@ -581,7 +540,6 @@ export class TextMode {
       go: (screen, params) => this.go(screen, params),
       finish: () => this.close(),
       message: (text, kind) => env.message(text, kind),
-      setStep: (step, note) => live() && this.setStep(step, note),
       setFooter: (f) => live() && this.setFooter(f),
       setChips: (fixed, step, opts) => {
         if (!live()) return;
@@ -843,54 +801,18 @@ export class TextMode {
     this.paintSide();
   }
 
-  // ------------------------------------------------------------ step bar, toolbar, footer
-
-  private setStep(step: JourneyStep | null, note?: string): void {
-    this.stepState = { step, note };
-    this.paintBar();
-  }
+  // ------------------------------------------------------------ toolbar, footer
 
   private setToolbar(el: HTMLElement | null): void {
     this.toolbarEl = el;
     this.paintBar();
   }
 
-  /** The step bar (every step a button: back or forward, once there is text to work on) and, under it, the editor's toolbars. */
+  /** The row under the top bar: the editor's toolbars. */
   private paintBar(): void {
-    const { step, note } = this.stepState;
     this.bar.replaceChildren();
-    this.bar.hidden = step === null && !this.toolbarEl;
+    this.bar.hidden = !this.toolbarEl;
     this.bar.className = `tm-bar${this.toolbarEl ? " tools" : ""}`;
-    if (step !== null) {
-      const nav = h("nav", { class: "tm-steps", "aria-label": t("textShell.steps") });
-      // Without any transcribed text, only Sources has something to show.
-      const text = this.doc().tokens.length > 0;
-      for (const n of [1, 2, 3, 4, 5] as const) {
-        if (n > 1) nav.append(h("span", { class: "tm-step-line", "aria-hidden": "true" }));
-        const state = n < step ? "done" : n === step ? "current" : "todo";
-        const name = t(`textShell.step${n}`);
-        const mark = h("span", { class: "tm-step-mark" }, state === "done" ? inlineIcon("check", 13) : String(n));
-        const open = n === 1 || text;
-        const el = h(
-          "button",
-          {
-            type: "button",
-            class: `tm-step ${state}`,
-            "data-act": "journey-step",
-            "data-step": String(n),
-            "aria-current": state === "current" ? "step" : undefined,
-            disabled: state === "current" || !open ? true : undefined,
-            "data-tip": !open ? t("textShell.stepNeedsText") : undefined,
-          },
-          mark,
-          h("span", { class: "tm-step-name" }, name),
-          state === "current" && note ? h("span", { class: "tm-step-note" }, note) : null,
-        );
-        if (state !== "current" && open) el.onclick = () => this.go(JOURNEY_STEPS[n].screen, JOURNEY_STEPS[n].params);
-        nav.append(el);
-      }
-      this.bar.append(h("div", { class: "tm-bar-steps" }, nav));
-    }
     if (this.toolbarEl) this.bar.append(this.toolbarEl);
   }
 
@@ -918,7 +840,8 @@ export class TextMode {
       fb.secondary.onclick = () => f.secondary!.onClick();
     }
     const n = f.next;
-    const small = n.busy ? t("textShell.opensByItself") : n.what ? `${t("textShell.nextStep")} · ${n.what}` : t("textShell.nextStep");
+    // Finish says only what it does ("goes to the timeline", "applies 3 cuts"); the others, what comes next.
+    const small = n.busy ? t("textShell.opensByItself") : n.finish ? (n.what ?? "") : n.what ? `${t("textShell.nextStep")} · ${n.what}` : t("textShell.nextStep");
     const next = fb.next;
     next.className = `tm-next${n.busy ? " busy" : ""}${n.finish ? " finish" : ""}`;
     next.disabled = !!(n.busy || n.disabled);

@@ -1,0 +1,795 @@
+/**
+ * Edit with AI (docs/AI-JOURNEY.md): the full-screen workspace of the journey, built like Text
+ * mode. The shell owns the header (leave, the trail, "+", the assistant), the footer, the draft
+ * (history, persistence), the preview it moves in and out, and the server events; every screen
+ * is a module that registers itself here and draws inside the main and side columns.
+ */
+import { contentKey } from "../../../../src/core/content-key.js";
+import {
+  addStep, draftProject, leftOut, newDraft, removeStep, stale, stations, storable, textDoc, trail, type JourneyDraft, type JourneyScreenId,
+} from "../../../../src/core/journey-draft.js";
+import { STEP_ORDER, stretchSpan, type JourneyStart, type StepId, type Stretch } from "../../../../src/core/journey.js";
+import { resolveTimeline } from "../../../../src/core/timeline.js";
+import { buildScript, type ScriptDoc, type ScriptSources } from "../../../../src/core/script.js";
+import type { SourceInfo } from "../../../../src/core/timeline.js";
+import { t, tn } from "../../../../src/i18n/index.js";
+import type { ServerEvent } from "../../../../src/server/types.js";
+import type { Project } from "../../../../src/schema/project.js";
+import type { EditorStore } from "../../state/store.js";
+import { api } from "../../api.js";
+import { spinner } from "../ai-busy.js";
+import { captionDraft } from "../caption-lines.js";
+import { h } from "../dom.js";
+import { iconButton, inlineIcon } from "../icons.js";
+import { openMenu, type MenuItem } from "../menu.js";
+import { NodeMover } from "../move-nodes.js";
+import { player } from "../player.js";
+import { fmtClock } from "../script-view.js";
+import { ScriptCache, type PreviewMap, type TextPlayback } from "../text-mode.js";
+import { sourceMark } from "./source-mark.js";
+import type { JourneyCtx, JourneyFooter, JourneyScreenModule, SettingsSection } from "./types.js";
+
+export type { JourneyCtx, JourneyFooter, JourneyScreenModule } from "./types.js";
+
+const STORE_KEY = "chrisCut.journeyDraft";
+const DAY = 86_400_000;
+const HISTORY = 50;
+const JOIN_MS = 800;
+const SAVE_MS = 400;
+const STORE_MAX = 300_000;
+const $ = (id: string) => document.getElementById(id) as HTMLElement;
+
+export interface JourneyModeEnv {
+  store: EditorStore;
+  playback: Omit<TextPlayback, "onTime">;
+  message(text: string, kind?: "error" | "warn" | "info"): void;
+  fit(): void;
+  previewProject(map: PreviewMap | null): void;
+  /** Docks the assistant in `host` (the journey's drawer), or back with null. */
+  dockAssistant(host: HTMLElement | null): void;
+  openSettings(section: SettingsSection): void;
+  /** The selected clips (ids). */
+  selection(): string[];
+  /** Closes Text mode first (8.1). */
+  closeText(): void;
+  /** Opens the Text editor (after the journey left), e.g. `{ tab: "captions" }`. */
+  openText(params: Record<string, unknown>): void;
+  /** Opened or closed (the timeline's button repaints). */
+  changed?(open: boolean): void;
+  /** Left for the timeline after a build (8.4): the stretch of `run`. */
+  landed?(run: string): void;
+  /** Builds the edit (S9); set by the building screen. */
+  chat: {
+    newConversation(): Promise<boolean>;
+    send(text: string, o: { journey?: import("../../api.js").JourneyBuild; refine?: string }): Promise<{ run?: string }>;
+    stop(): Promise<void>;
+    busy(): boolean;
+  };
+}
+
+const screens = new Map<JourneyScreenId, JourneyScreenModule>();
+export function registerJourneyScreen(m: JourneyScreenModule): void {
+  screens.set(m.id, m);
+}
+
+type Builder = (ctx: JourneyCtx) => Promise<void>;
+let builder: Builder | null = null;
+/** The build (S9), registered by screens/building.ts. */
+export function registerBuilder(b: Builder): void {
+  builder = b;
+}
+
+/** The drafts kept in localStorage: `{ [file]: JourneyDraft }` (4.3). */
+function readStored(): Record<string, JourneyDraft> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE_KEY) ?? "{}") as Record<string, JourneyDraft>;
+    const now = Date.now();
+    const out: Record<string, JourneyDraft> = {};
+    for (const [file, d] of Object.entries(raw)) if (d && d.v === 1 && now - d.at < DAY) out[file] = d;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export class JourneyMode {
+  private open_ = false;
+  private readonly root = $("journeyMode");
+  private readonly mover = new NodeMover();
+  private readonly head = h("header", { class: "jm-head" });
+  private readonly titleEl = h("div", { class: "jm-title" });
+  private readonly trailEl = h("nav", { class: "jm-trail", "aria-label": t("journey.trail") });
+  private readonly assistBtn: HTMLButtonElement;
+  private readonly bars = h("div", { class: "jm-bars" });
+  private readonly main = h("main", { class: "jm-main" });
+  private readonly side = h("aside", { class: "jm-side" });
+  private readonly assist = h("aside", { class: "jm-assist", hidden: true });
+  private readonly foot = h("footer", { class: "jm-foot", hidden: true });
+  private readonly footBack = h("button", { type: "button", class: "btn jm-back", "data-act": "jm-back" }) as HTMLButtonElement;
+  private readonly footRemove = h("button", { type: "button", class: "jm-remove", "data-act": "jm-remove" }) as HTMLButtonElement;
+  private readonly footExtra = h("div", { class: "jm-foot-extra" });
+  private readonly footCount = h("span", { class: "jm-count" });
+  private readonly footNext = h("button", { type: "button", class: "btn jm-next", "data-act": "jm-next" }) as HTMLButtonElement;
+  private footer: JourneyFooter | null = null;
+
+  private drafts: Record<string, JourneyDraft>;
+  private past: JourneyDraft[] = [];
+  private future: JourneyDraft[] = [];
+  private lastPush: { key?: string; at: number } = { at: 0 };
+  private saveTimer = 0;
+  private start_: JourneyStart | null = null;
+  private cache: ScriptCache;
+  private scriptsVersion = 0;
+  private docMemo: { project: unknown; media: unknown; req: unknown; v: number; doc: ScriptDoc } | null = null;
+  private current: { id: JourneyScreenId; unmount: () => void; drop: (() => void)[] } | null = null;
+  private eventFns = new Set<(ev: ServerEvent) => void>();
+  private previewing: { captions: boolean } | null = null;
+  private selected: string[] = [];
+  /** Read-only review of an older stretch (18.2). */
+  private stretch_: Stretch | null = null;
+  private staleClosed: string | null = null;
+  private assistOpen = false;
+  /** The draft as it was when the person went back to a step after the build (18.1). */
+  private reopenCopy: JourneyDraft | null = null;
+  private focusBeat: string | null = null;
+  private readonly footCancel = h("button", { type: "button", class: "btn jm-cancel", "data-act": "reopen-cancel", hidden: true }) as HTMLButtonElement;
+  private readonly ctx: JourneyCtx;
+
+  constructor(private readonly env: JourneyModeEnv) {
+    this.drafts = readStored();
+    this.cache = new ScriptCache(() => {
+      this.scriptsVersion++;
+      this.docMemo = null;
+      for (const fn of this.eventFns) fn({ type: "transcript", assetId: "" });
+    });
+    this.assistBtn = h("button", { type: "button", class: "btn sm jm-assist-btn", "data-act": "assistant", hidden: true }, inlineIcon("sparkle", 14), h("span", {}, t("journey.assistant"))) as HTMLButtonElement;
+    this.assistBtn.onclick = () => this.toggleAssistant();
+    const leave = iconButton("close", t("journey.leave"), () => this.leaveClick(leave), { cls: "flat", data: { act: "jm-leave" } });
+    this.head.append(leave, this.titleEl, this.trailEl, this.assistBtn);
+    const body = h("div", { class: "jm-body" }, this.main, this.side, this.assist);
+    this.footBack.onclick = () => (this.footer?.back ? this.footer.back.onClick() : this.back());
+    this.footRemove.onclick = () => this.footer?.remove?.onClick();
+    this.footNext.onclick = () => {
+      const n = this.footer?.next;
+      if (n && !n.busy && !n.disabled) n.onClick();
+    };
+    this.footCancel.textContent = t("journey.reopen.cancel");
+    this.footCancel.onclick = () => {
+      const c = this.reopenCopy;
+      if (!c) return;
+      this.reopenCopy = null;
+      this.drafts[this.file] = { ...c, at: Date.now() };
+      this.afterChange();
+      this.go("review");
+    };
+    this.foot.append(this.footBack, this.footRemove, h("span", { class: "jm-foot-gap" }), this.footExtra, this.footCount, this.footCancel, this.footNext);
+    this.root.append(this.head, this.bars, body, this.foot);
+    this.ctx = this.makeCtx();
+    env.store.on((reason) => {
+      if (!this.open_) return;
+      if (reason === "project" || reason === "media") {
+        this.docMemo = null;
+        this.paintBars();
+      }
+    });
+  }
+
+  get isOpen(): boolean {
+    return this.open_;
+  }
+
+  get screen(): JourneyScreenId | null {
+    return this.open_ ? (this.current?.id ?? null) : null;
+  }
+
+  /** For tests (window.chrisCut.journey). */
+  register(m: JourneyScreenModule): void {
+    registerJourneyScreen(m);
+  }
+
+  private get file(): string {
+    return this.env.store.snapshot?.file ?? "";
+  }
+
+  /** The draft of the open project (a new one when there is none). */
+  draft(): JourneyDraft {
+    let d = this.drafts[this.file];
+    if (!d) {
+      d = newDraft(this.file);
+      this.drafts[this.file] = d;
+    }
+    return d;
+  }
+
+  /** A draft is kept for this project (the timeline's button shows a dot). */
+  hasDraft(): boolean {
+    const d = this.drafts[this.file];
+    return !!d && (!!d.plan || !!d.request.text.trim());
+  }
+
+  /** A build of this project's draft is running. */
+  building(): boolean {
+    return this.drafts[this.file]?.build?.state === "running";
+  }
+
+  // ------------------------------------------------------------ open / leave
+
+  async open(o: { newVideo?: boolean; stretch?: string } = {}): Promise<void> {
+    const store = this.env.store;
+    if (!store.project) return;
+    this.env.closeText();
+    await store.flush().catch(() => {});
+    this.selected = this.env.selection();
+    if (!this.open_) this.enter();
+    this.stretch_ = null;
+    void this.refreshStart();
+    void this.loadScripts();
+    if (o.stretch) {
+      // Fetched again: the start read before a build does not list it.
+      const list = await api.journeyStretches().then((r) => r.stretches, () => this.start_?.stretches ?? []);
+      this.stretch_ = list.find((s) => s.run === o.stretch) ?? null;
+      if (this.stretch_) return this.go("review");
+    }
+    let d = this.drafts[this.file];
+    if (d && d.screen === "waiting") d = this.drafts[this.file] = { ...d, screen: "request" };
+    if (d?.screen === "building") {
+      const run = await api.autoEdit().then((r) => r.run, () => null);
+      const done = run && run.id === d.build?.run && run.state !== "running";
+      if (done) d = this.drafts[this.file] = { ...d, screen: "review", build: { ...d.build!, state: run.state === "done" ? "done" : "stopped" } };
+    }
+    if (!d || (!d.plan && !d.request.text.trim())) {
+      const p = store.project;
+      const media = (type: string) => type === "video" || type === "audio" || type === "image";
+      const onTl = [...new Set(p.clips.map((c) => c.asset))].filter((id) => p.assets.some((a) => a.id === id && media(a.type)));
+      const newVideo = !!o.newVideo || !p.clips.length;
+      const material = newVideo ? p.assets.filter((a) => media(a.type)).map((a) => a.id) : onTl;
+      d = newDraft(this.file, { newVideo: !!o.newVideo, at: this.env.playback.time(), scope: "video", material });
+      this.drafts[this.file] = d;
+    }
+    this.past = [];
+    this.future = [];
+    // A kept draft reopens on the request with the "continue" bar (S1, control 16), unless it is building or reviewing.
+    const to = d.screen === "building" || d.screen === "review" ? d.screen : "request";
+    this.go(to);
+  }
+
+  private enter(): void {
+    this.open_ = true;
+    this.root.hidden = false;
+    document.body.classList.add("journey");
+    this.env.changed?.(true);
+  }
+
+  /** Leaves the journey (6.1): keeps the draft, deletes it, or goes to the timeline after a build. */
+  leave(how: "keep" | "discard" | "timeline"): void {
+    if (!this.open_) return;
+    const d = this.drafts[this.file];
+    this.unmount();
+    this.closePreview();
+    this.setAssistant(false);
+    player.stop();
+    document.querySelector(".jm-toast")?.remove();
+    if (how === "discard" && d) {
+      if (d.plan && !d.build) void api.journeyLeft(d.plan.id).catch(() => {});
+      delete this.drafts[this.file];
+    } else if (how === "timeline") {
+      if (d) delete this.drafts[this.file];
+    }
+    const landed = how === "timeline" ? (this.stretch_?.run ?? d?.build?.run) : undefined;
+    this.saveNow();
+    this.root.hidden = true;
+    document.body.classList.remove("journey");
+    this.open_ = false;
+    this.stretch_ = null;
+    this.env.changed?.(false);
+    this.env.fit();
+    if (landed) this.env.landed?.(landed);
+  }
+
+  private leaveClick(anchor: HTMLElement): void {
+    const d = this.draft();
+    const screen = this.current?.id;
+    if (this.stretch_) return this.leave("keep");
+    if (screen === "building") return this.leave("keep");
+    if (screen === "review") return this.leave("timeline");
+    if (!d.plan && !d.request.text.trim()) return this.leave("discard");
+    const r = anchor.getBoundingClientRect();
+    openMenu(r.left, r.bottom + 4, [
+      { label: t("journey.leave.keep"), icon: "bookmark", run: () => this.leave("keep") },
+      { label: t("journey.leave.discard"), icon: "trash", danger: true, run: () => this.leave("discard") },
+    ]);
+  }
+
+  // ------------------------------------------------------------ screens
+
+  go(id: JourneyScreenId): void {
+    if (!this.open_) return;
+    const m = screens.get(id);
+    if (!m) return;
+    this.unmount();
+    if (id === "review" || id === "building" || id === "request") this.reopenCopy = null;
+    if (!this.stretch_) {
+      const d = this.draft();
+      const visited = (STEP_ORDER as readonly string[]).includes(id) ? { ...d.visited, [id]: true as const } : d.visited;
+      this.drafts[this.file] = { ...d, screen: id, visited };
+      this.scheduleSave();
+    }
+    this.root.dataset.screen = id;
+    this.main.replaceChildren();
+    this.side.replaceChildren();
+    this.main.scrollTop = 0;
+    const drop: (() => void)[] = [];
+    this.current = { id, unmount: () => {}, drop };
+    this.paintHead();
+    this.paintBars();
+    try {
+      this.current.unmount = m.mount({ main: this.main, side: this.side }, this.ctx);
+    } catch (e) {
+      console.error(e);
+      this.env.message((e as Error).message, "error");
+    }
+  }
+
+  private unmount(): void {
+    const c = this.current;
+    if (!c) return;
+    this.current = null;
+    try {
+      c.unmount();
+    } catch (e) {
+      console.error(e);
+    }
+    for (const fn of c.drop) fn();
+    this.eventFns.clear();
+    this.setFooter(null);
+    this.closePreview();
+  }
+
+  next(): void {
+    const ids = stations(this.draft());
+    const i = ids.indexOf(this.current?.id ?? "request");
+    const to = ids[i + 1];
+    if (to === "review" && !this.draft().build) {
+      void this.build();
+      return;
+    }
+    if (to) this.go(to);
+  }
+
+  back(): void {
+    const ids = stations(this.draft());
+    const i = ids.indexOf(this.current?.id ?? "request");
+    if (i > 0) this.go(ids[i - 1]);
+  }
+
+  private async build(): Promise<void> {
+    if (!builder) return;
+    await builder(this.ctx);
+  }
+
+  /** The read-only stretch being reviewed (18.2), if any. */
+  get stretch(): Stretch | null {
+    return this.stretch_;
+  }
+
+  // ------------------------------------------------------------ the draft
+
+  private update(fn: (d: JourneyDraft) => JourneyDraft, key?: string): void {
+    const before = this.draft();
+    const after = fn(before);
+    if (after === before) return;
+    const now = Date.now();
+    const join = key && this.lastPush.key === key && now - this.lastPush.at < JOIN_MS;
+    if (!join) {
+      this.past.push(before);
+      if (this.past.length > HISTORY) this.past.shift();
+    }
+    this.lastPush = { key, at: now };
+    this.future = [];
+    this.drafts[this.file] = { ...after, at: now };
+    this.afterChange();
+  }
+
+  private afterChange(): void {
+    this.docMemo = null;
+    this.env.changed?.(this.open_);
+    this.scheduleSave();
+    this.paintHead();
+    this.paintBars();
+    this.paintFooter();
+    for (const fn of this.eventFns) fn({ type: "journey-draft" } as unknown as ServerEvent);
+  }
+
+  /** Ctrl/Cmd+Z inside the journey (6.7): the draft's history, never the editor's. */
+  undo(redo = false): void {
+    if (this.current?.id === "building" || this.current?.id === "review" || this.stretch_) return;
+    const from = redo ? this.future : this.past;
+    const to = redo ? this.past : this.future;
+    const d = from.pop();
+    if (!d) return;
+    to.push(this.draft());
+    this.drafts[this.file] = d;
+    this.lastPush = { at: 0 };
+    this.afterChange();
+    const id = this.current?.id;
+    if (id) this.go(id);
+  }
+
+  private scheduleSave(): void {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => this.saveNow(), SAVE_MS);
+  }
+
+  private saveNow(): void {
+    clearTimeout(this.saveTimer);
+    const now = Date.now();
+    const out: Record<string, JourneyDraft> = {};
+    for (const [file, d] of Object.entries(this.drafts)) if (now - d.at < DAY && (d.plan || d.request.text.trim() || d.build)) out[file] = storable(d);
+    let json = JSON.stringify(out);
+    if (json.length > STORE_MAX) json = JSON.stringify(this.drafts[this.file] ? { [this.file]: storable(this.drafts[this.file]) } : {});
+    try {
+      localStorage.setItem(STORE_KEY, json);
+    } catch {
+      /* QuotaExceededError: the draft lives in memory only */
+    }
+  }
+
+  // ------------------------------------------------------------ data
+
+  async refreshStart(): Promise<void> {
+    try {
+      this.start_ = await api.journeyStart();
+    } catch (e) {
+      this.start_ ??= null;
+      if (this.open_) this.env.message((e as Error).message, "error");
+    }
+    for (const fn of this.eventFns) fn({ type: "journey-start" } as unknown as ServerEvent);
+    this.paintHead();
+  }
+
+  async loadScripts(): Promise<void> {
+    try {
+      this.cache.setList(await api.transcripts());
+    } catch {
+      /* none */
+    }
+    await this.cache.load();
+  }
+
+  private sources(): Map<string, SourceInfo> {
+    return new Map(Object.entries(this.env.store.media ?? {})) as Map<string, SourceInfo>;
+  }
+
+  private doc(): ScriptDoc {
+    const p = this.env.store.project;
+    const d = this.draft();
+    const m = this.docMemo;
+    if (m && m.project === p && m.media === this.env.store.media && m.req === d.request && m.v === this.scriptsVersion) return m.doc;
+    const { doc } = textDoc(p, d, this.sources(), this.cache.scripts);
+    this.docMemo = { project: p, media: this.env.store.media, req: d.request, v: this.scriptsVersion, doc };
+    return doc;
+  }
+
+  private draftProject(p: Project, captions: boolean): Project {
+    const d = this.draft();
+    const s = { sources: this.sources(), scripts: this.cache.scripts };
+    return draftProject(p, d, s, captions ? { captions: (q) => captionDraft(q, q.subtitles.style, s.sources, buildScript(q, s.sources, s.scripts)) } : {});
+  }
+
+  // ------------------------------------------------------------ preview
+
+  private showPreview(host: HTMLElement, o: { captions?: boolean } = {}): void {
+    if (this.previewing) this.closePreview();
+    const stage = h("div", { class: "jm-stage" });
+    const play = h("div", { class: "jm-play" });
+    host.append(stage, play);
+    this.mover.move($("stage"), stage);
+    this.mover.move($("captionBar"), stage);
+    this.mover.move(document.querySelector<HTMLElement>(".center > .transport")!, play);
+    this.previewing = { captions: !!o.captions };
+    const built = !!this.draft().build || !!this.stretch_;
+    this.env.previewProject(built ? null : (p) => this.draftProject(p, !!o.captions));
+    this.env.fit();
+  }
+
+  private closePreview(): void {
+    if (!this.previewing) return;
+    this.previewing = null;
+    this.env.previewProject(null);
+    this.mover.restore();
+    this.env.fit();
+  }
+
+  // ------------------------------------------------------------ the assistant drawer (17.3)
+
+  private toggleAssistant(): void {
+    this.setAssistant(!this.assistOpen);
+  }
+
+  setAssistant(on: boolean): void {
+    if (on === this.assistOpen) return;
+    this.assistOpen = on;
+    this.assist.hidden = !on;
+    this.assistBtn.classList.toggle("on", on);
+    this.assistBtn.classList.remove("dot");
+    this.env.dockAssistant(on ? this.assist : null);
+  }
+
+  // ------------------------------------------------------------ events
+
+  onEvent(ev: ServerEvent): void {
+    if (!this.open_) return;
+    if (ev.type === "transcript" && !ev.partial) {
+      this.cache.onTranscript(ev.assetId);
+      void this.cache.load();
+    }
+    if (ev.type === "learning" || ev.type === "memory") void this.refreshStart();
+    if (ev.type === "chat" && this.draft().build && !this.assistOpen) {
+      const e = ev.event as { type?: string; item?: { kind?: string } };
+      if (e?.item?.kind === "question" || e?.item?.kind === "permission") {
+        this.setAssistant(true);
+      }
+    }
+    for (const fn of [...this.eventFns]) fn(ev);
+  }
+
+  /** The journey's keys (3.1): Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Enter. True when taken. */
+  handleKey(e: KeyboardEvent): boolean {
+    if (!this.open_) return false;
+    const mod = e.ctrlKey || e.metaKey;
+    const el = e.target as HTMLElement;
+    const typing = !!el.closest?.("input, textarea, [contenteditable=true]");
+    if (mod && e.key === "Enter") {
+      e.preventDefault();
+      this.footNext.click();
+      return true;
+    }
+    if (mod && !typing && (e.code === "KeyZ" || e.code === "KeyY")) {
+      e.preventDefault();
+      this.undo(e.code === "KeyY" || e.shiftKey);
+      return true;
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------ painting
+
+  private paintHead(): void {
+    if (!this.open_) return;
+    const d = this.draft();
+    const file = this.env.store.snapshot?.file ?? "";
+    const name = file.split(/[\\/]/).pop()?.replace(/\.(chris|json)$/i, "") ?? "";
+    this.titleEl.replaceChildren(h("b", {}, d.newVideo ? t("journey.title.new") : t("journey.title")), name ? h("span", { class: "jm-proj" }, ` · ${name}`) : "");
+    const building = this.current?.id === "building";
+    const built = !!d.build || !!this.stretch_;
+    this.assistBtn.hidden = !built;
+    const list = this.stretch_ ? [{ id: "review" as const, state: "current" as const }] : trail(d);
+    const els: HTMLElement[] = [];
+    let n = 0;
+    list.forEach((s, i) => {
+      if (i > 0) els.push(h("span", { class: "jm-st-line" }));
+      if (!d.plan && i === 1 && !this.stretch_) {
+        els.push(h("span", { class: "jm-st-pending" }, t("journey.trail.pending")), h("span", { class: "jm-st-line" }));
+      }
+      n++;
+      if (s.id === "review" && d.plan && !building && !built && !this.stretch_ && leftOut(d).length) {
+        const add = h("button", { type: "button", class: "jm-st-add", "data-act": "trail-add", "aria-label": t("journey.add.tip"), "data-tip": t("journey.add.tip") }, inlineIcon("plus", 13));
+        add.onclick = () => this.addMenu(add);
+        els.push(add, h("span", { class: "jm-st-line" }));
+      }
+      const back = s.id === "review" && s.state === "todo" && d.build?.state === "done" && this.unchangedSinceReopen();
+      const disabled = building || (s.state !== "done" && !back);
+      const b = h(
+        "button",
+        { type: "button", class: `jm-st ${s.state}`, "data-act": "trail-step", "data-step": s.id, disabled, ...(s.state === "todo" ? { "data-tip": t("journey.trail.todo") } : {}) },
+        h("span", { class: "jm-st-n" }, s.state === "done" ? inlineIcon("check", 11) : String(n)),
+        h("span", { class: "jm-st-name" }, t(`journey.step.${s.id}` as "journey.step.text")),
+      );
+      if ("why" in s && s.why) {
+        const m = sourceMark({ field: s.why.id, ctx: this.ctx, size: 12 });
+        if (m) b.append(m);
+      }
+      b.onclick = () => {
+        if (!disabled) this.go(s.id);
+      };
+      els.push(b);
+    });
+    this.trailEl.replaceChildren(...els);
+  }
+
+  /** 18.1: a step again after the build, with a copy of the draft to put back. */
+  reopen(screen: JourneyScreenId, beat?: string): void {
+    this.reopenCopy ??= this.draft();
+    this.focusBeat = beat ?? null;
+    this.go(screen);
+  }
+
+  /** Nothing changed since `reopen` (the trail may go back to the review). */
+  private unchangedSinceReopen(): boolean {
+    const c = this.reopenCopy;
+    if (!c) return false;
+    const strip = (d: JourneyDraft) => JSON.stringify({ ...d, screen: "", at: 0, visited: {} });
+    return strip(c) === strip(this.draft());
+  }
+
+  /** "Redo this stretch" (18.2). */
+  redoStretch(s: Stretch): void {
+    const p = this.env.store.project;
+    const resolved = resolveTimeline(p, this.sources(), { skipMissing: true }).clips;
+    const tl = stretchSpan({ ...s, undone: undefined }, resolved.map((c) => ({ id: c.clip.id, start: c.start, end: c.end }))) ?? undefined;
+    const material = [...new Set(p.clips.filter((c) => s.clips.includes(c.id)).map((c) => c.asset))];
+    this.stretch_ = null;
+    const d = newDraft(this.file, { scope: "stretch", at: tl?.start ?? 0, material, ...(tl && tl.end > tl.start ? { range: tl } : {}) });
+    d.request.text = s.request;
+    this.drafts[this.file] = d;
+    this.past = [];
+    this.future = [];
+    this.go("request");
+  }
+
+  private addMenu(anchor: HTMLElement): void {
+    const r = anchor.getBoundingClientRect();
+    const items: MenuItem[] = leftOut(this.draft()).map((l) => ({
+      label: `${t(`journey.step.${l.id}` as "journey.step.text")}${l.applicable ? (l.mode === "auto" ? ` — ${t("journey.add.auto")}` : l.why ? ` — ${l.why}` : "") : ` — ${t(`journey.cannot.${l.reason ?? "piece"}` as "journey.cannot.piece")}`}`,
+      icon: l.applicable ? "plus" : "lock",
+      disabled: !l.applicable,
+      run: () => this.addStep(l.id),
+    }));
+    openMenu(r.left, r.bottom + 4, items);
+  }
+
+  /** "+": a step left out comes in, filled, and opens (6.3). */
+  addStep(id: StepId): void {
+    this.update((d) => addStep(d, id));
+    this.go(id);
+  }
+
+  /** "Without …" (6.4). */
+  removeStep(id: StepId): void {
+    this.update((d) => removeStep(d, id));
+  }
+
+  private paintBars(): void {
+    if (!this.open_) return;
+    const d = this.draft();
+    const bars: HTMLElement[] = [];
+    const id = this.current?.id;
+    if (id && id !== "request" && !this.stretch_ && stale(d, this.env.store.project) && this.staleClosed !== d.baseKey) {
+      const again = h("button", { type: "button", class: "btn sm", "data-act": "stale-replan" }, t("journey.stale.replan"));
+      again.onclick = () => {
+        this.update((x) => ({ ...x, plan: null, script: null, baseKey: null }));
+        this.go("waiting");
+      };
+      const close = iconButton("close", t("journey.close"), () => {
+        this.staleClosed = d.baseKey;
+        this.paintBars();
+      }, { cls: "sm flat" });
+      bars.push(h("div", { class: "jm-bar warn", "data-bar": "stale" }, inlineIcon("warning", 14), h("span", {}, t("journey.stale")), again, close));
+    }
+    if (d.build?.state === "done" && id && id !== "review" && id !== "building" && !this.stretch_) {
+      bars.push(h("div", { class: "jm-bar", "data-bar": "reopen" }, inlineIcon("info", 14), h("span", {}, t("journey.reopen"))));
+    }
+    this.bars.replaceChildren(...bars);
+  }
+
+  private setFooter(f: JourneyFooter | null): void {
+    this.footer = f;
+    this.paintFooter();
+  }
+
+  private paintFooter(): void {
+    const f = this.footer;
+    this.foot.hidden = !f;
+    if (!f) return;
+    const ids = stations(this.draft());
+    const i = ids.indexOf(this.current?.id ?? "request");
+    const prev = f.back === null ? null : (f.back ?? (i > 0 ? { label: t(`journey.step.${ids[i - 1]}` as "journey.step.text"), onClick: () => this.back() } : null));
+    this.footBack.hidden = !prev;
+    if (prev) this.footBack.replaceChildren(inlineIcon("arrowLeft", 14), h("span", {}, prev.label));
+    this.footRemove.hidden = !f.remove;
+    if (f.remove) {
+      this.footRemove.textContent = f.remove.label;
+      this.footRemove.dataset.tip = f.remove.tip;
+    }
+    this.footExtra.replaceChildren(...(f.extra ? [f.extra] : []));
+    const d = this.draft();
+    const count = f.count ?? (d.script ? `${tn("journey.count.beats", d.script.beats.length)} · ${fmtClock(d.script.seconds)}` : "");
+    this.footCount.textContent = count;
+    this.footCount.hidden = !count || !d.plan;
+    const reopened = !!this.reopenCopy && !!d.build && this.current?.id !== "review" && this.current?.id !== "building";
+    this.footCancel.hidden = !reopened || this.unchangedSinceReopen();
+    const n = f.next;
+    this.footNext.className = `btn jm-next${n.build ? " build" : ""}`;
+    this.footNext.dataset.act = n.act ?? "jm-next";
+    this.footNext.disabled = !!n.disabled;
+    this.footNext.setAttribute("aria-busy", String(!!n.busy));
+    if (n.tip) this.footNext.dataset.tip = n.tip;
+    else delete this.footNext.dataset.tip;
+    this.footNext.replaceChildren(...(n.busy ? [spinner(14)] : n.icon ? [inlineIcon(n.icon, 14)] : []), h("span", {}, n.label), ...(n.build || n.busy || n.icon ? [] : [inlineIcon("arrowRight", 14)]));
+  }
+
+  private flash(els: Iterable<Element | null | undefined>): void {
+    for (const el of els) {
+      if (!el) continue;
+      el.classList.remove("jm-changed");
+      void (el as HTMLElement).offsetWidth;
+      el.classList.add("jm-changed");
+      window.setTimeout(() => el.classList.remove("jm-changed"), 2500);
+    }
+  }
+
+  // ------------------------------------------------------------ the context
+
+  private makeCtx(): JourneyCtx {
+    const self = this;
+    const env = this.env;
+    return {
+      store: env.store,
+      draft: () => this.draft(),
+      update: (fn, key) => this.update(fn, key),
+      go: (s) => this.go(s),
+      next: () => this.next(),
+      back: () => this.back(),
+      setFooter: (f) => this.setFooter(f),
+      scripts: (): ScriptSources => this.cache.scripts,
+      loadScripts: () => this.loadScripts(),
+      sources: () => this.sources(),
+      doc: () => this.doc(),
+      project: () => (this.draft().build || this.stretch_ ? env.store.project : this.draftProject(env.store.project, !!this.previewing?.captions)),
+      playback: {
+        ...env.playback,
+        onTime: (fn) => {
+          let raf = 0;
+          let last = -1;
+          const tick = () => {
+            const tt = env.playback.time();
+            if (tt !== last) fn((last = tt));
+            raf = requestAnimationFrame(tick);
+          };
+          raf = requestAnimationFrame(tick);
+          return () => cancelAnimationFrame(raf);
+        },
+      },
+      message: (text, kind) => env.message(text, kind),
+      onEvent: (fn) => {
+        this.eventFns.add(fn);
+        return () => this.eventFns.delete(fn);
+      },
+      start: () => this.start_,
+      refreshStart: () => this.refreshStart(),
+      openSettings: (s) => env.openSettings(s),
+      canAsk: () => !!self.start_?.assistant && !env.chat.busy() && self.draft().build?.state !== "running",
+      showPreview: (host, o) => this.showPreview(host, o),
+      build: () => this.build(),
+      selection: () => this.selected,
+      leave: (how) => this.leave(how),
+      flash: (els) => this.flash(els),
+      chat: env.chat,
+      stretch: () => this.stretch_,
+      addStep: (id) => this.addStep(id),
+      removeStep: (id) => this.removeStep(id),
+      setAssistant: (on) => this.setAssistant(on),
+      reopen: (screen, beat) => this.reopen(screen, beat),
+      takeFocus: () => {
+        const b = this.focusBeat;
+        this.focusBeat = null;
+        return b;
+      },
+      openText: (params) => {
+        this.leave("keep");
+        env.openText(params);
+      },
+      redoStretch: (s) => this.redoStretch(s),
+    };
+  }
+
+  /** The env's chat, for the building and review screens. */
+  get chat(): JourneyModeEnv["chat"] {
+    return this.env.chat;
+  }
+
+  /** The content key of the project now (the build's base). */
+  baseKey(): string {
+    return contentKey(this.env.store.project);
+  }
+}

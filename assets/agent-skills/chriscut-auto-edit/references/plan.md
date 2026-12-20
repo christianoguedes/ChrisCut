@@ -1,0 +1,10 @@
+# Building from a plan (Edit with AI)
+
+The **Edit with AI** journey sends a `<journey-plan>` block in the place of `<auto-edit>`: the person went through the steps on screen and approved every value. The checkpoint exists already (do not call `begin_auto_edit`; report with `auto_edit_progress` as usual) and the project already holds what code applied (the `done in code` line: do not redo it, do not undo it).
+
+- `steps:` which features are part of this edit. A step that is off is not done, at any level: there is no creativity level here, the plan is the person's.
+- `fields:` one line per value, with where it came from: `(asked)` is the person's own words and `(chosen)` was set by hand on the step; never trade either for a default. `(habit)`, `(memory)`, `(last edit)` are the person's past; `(suggested)` and `(default)` are proposals they accepted.
+- `left to you:` what remains, step by step. `decisions:` what the person decided on the steps' screens: framing targets per line (`auto_reframe` with that person), the narration's exact text per line (`generate_narration` with the voice, model and speed of the fields; nothing else is said), the music track (an own file by path, or a catalog id to download first), what to caption and the lines. The caption look is already in `subtitles.style`: create the items, never change the look.
+- `script:` the lines in order, each with its type, time, what is shown, how, and the words it keeps (`words: [asset] from–to`, the file's own seconds). Build it as written: the order of the lines is the order on the timeline. With the `order:` line the person set that order by hand: keep it exactly, also where it is not the order of the recording.
+- Where the plan is silent, follow this skill's defaults for its kind. Do not add what is off; at most three ideas you did not do go in the report as suggestions.
+- The report says what was built and every place where you could not follow the plan, with the reason ("line 3: the file has no speech after 1:20").

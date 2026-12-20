@@ -3,7 +3,7 @@
  *
  * The caption style panel of S3.1 to S3.4 (`captionStylePanel`, wired to the store by
  * `captionStyleView`) under the title and the Everything / Key words only (AI) / No
- * captions control, with the journey footer. The look starts from the last one used
+ * captions control: a tool of the editor (More actions, the Captions tab). The look starts from the last one used
  * (D2) when the project has no captions yet: pending (shown by the panel, never in
  * the project) until a change or Next applies it. Next creates the captions for every
  * speech clip in one undo step, together with the pending look (key words: after the
@@ -30,15 +30,13 @@ import {
 import { stableJson } from "../../../../src/core/content-key.js";
 import { captionShowTime } from "../../../../src/core/captions.js";
 import { h } from "../dom.js";
-import { registerTextScreen, type FooterSpec, type TextCtx, type TextScreenModule } from "../text-mode.js";
+import { registerTextScreen, type TextCtx, type TextScreenModule } from "../text-mode.js";
 import { aloneBack, aloneOf, toEditor } from "./alone.js";
 import { watchDoc } from "./sources.js";
 
 /** What the captions show (S3 header). */
 export type CaptionWhat = "all" | "keywords" | "none";
 
-/** The choice of this journey (in memory, like the rest of the journey: not in the project). */
-const whatOf = new WeakMap<JourneyState, CaptionWhat>();
 /** The starting look (D2) of this journey, not applied yet (`{}` once applied, or when there is none). */
 const lookOf = new WeakMap<JourneyState, Partial<SubtitleStyle>>();
 /** The project's `subtitles.style` (stableJson) when the pending look was set. */
@@ -59,19 +57,14 @@ function countNew(before: { id?: string }[], after: { id?: string }[]): number {
 function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>): () => void {
   const store = ctx.store;
   const journey = ctx.journey;
-  // Opened alone (More actions "Style and animation", the Captions tab's button): the panel, no step bar,
+  // A tool of the editor (More actions "Style and animation", the Captions tab's button): the panel,
   // "Back to the text" (or "to the captions"); what to caption is asked only while there are no captions.
-  const alone = aloneOf(params);
-  // The look was shown: "Finish and go to the timeline" leaves at once from now on.
-  journey.styleSeen = true;
+  const alone = aloneOf(params) ?? {};
   const hasCaptions = () => store.project.subtitles.items.length > 0;
-  let what: CaptionWhat = alone ? "all" : (whatOf.get(journey) ?? "all");
+  let what: CaptionWhat = "all";
   const setWhat = (w: CaptionWhat) => {
     what = w;
-    if (!alone) whatOf.set(journey, w);
   };
-  /** The step bar (none when alone). */
-  const step = (note?: string) => ctx.setStep(alone ? null : 4, alone ? undefined : note);
   let run: KeywordRun | { cancel(): void } | null = null;
   let alive = true;
 
@@ -109,7 +102,6 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
     );
   }
 
-  step();
   ctx.setChips(
     [
       { title: t("textCaptions.chipReels"), prompt: t("textCaptions.chipReelsPrompt") },
@@ -161,39 +153,21 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
   };
 
   const footer = () => {
-    if (alone) {
-      const make = !hasCaptions();
-      return ctx.setFooter({
-        back: aloneBack(ctx, alone, () => run?.cancel()),
-        next: {
-          // Shown by "Finish and go to the timeline": the last step, its button finishes.
-          step: alone.finish ? t("textShell.finish") : t("textCaptions.editor"),
-          what: !make ? undefined : what === "none" ? t("textCaptions.noCaptions") : t("textCaptions.creates"),
-          busy: !!run,
-          // With captions already, the panel changed them live: nothing more to create.
-          onClick: () => {
-            const then = alone.finish ? () => ctx.finish() : () => toEditor(ctx, alone);
-            if (make) create(then);
-            else then();
-          },
-        },
-      });
-    }
-    const review = () => ctx.go("editor", { tab: "captions" });
-    const f: FooterSpec = {
-      back: {
-        label: t("textShell.back"),
+    const make = !hasCaptions();
+    ctx.setFooter({
+      back: aloneBack(ctx, alone, () => run?.cancel()),
+      next: {
+        step: t("textCaptions.editor"),
+        what: !make ? undefined : what === "none" ? t("textCaptions.noCaptions") : t("textCaptions.creates"),
+        busy: !!run,
+        // With captions already, the panel changed them live: nothing more to create.
         onClick: () => {
-          run?.cancel();
-          ctx.go("editor");
+          const then = () => toEditor(ctx, alone);
+          if (make) create(then);
+          else then();
         },
       },
-      next:
-        what === "none" && !hasCaptions()
-          ? { step: t("textShell.finishEdit"), what: t("textCaptions.noCaptions"), finish: true, onClick: () => ctx.finish() }
-          : { step: t("textShell.step5"), what: hasCaptions() ? undefined : t("textCaptions.creates"), busy: !!run, onClick: () => (hasCaptions() ? review() : create(review)) },
-    };
-    ctx.setFooter(f);
+    });
   };
 
   /** Next (or "Create captions and go to the timeline"): the captions in one undo step, then `then`. */
@@ -223,7 +197,6 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
       rowsHost.hidden = true;
       rowsHost.replaceChildren();
       body.hidden = false;
-      step();
       paint();
     };
     rowsHost.hidden = false;
@@ -233,7 +206,6 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
       store,
       rows,
       header: busy,
-      onProgress: (f) => step(`${Math.round(f * 100)}%`),
       onWords: (words) => {
         const before = store.project;
         const look = pending.get();
@@ -288,7 +260,6 @@ function mount(host: HTMLElement, ctx: TextCtx, params?: Record<string, unknown>
         rowsHost.hidden = true;
         rowsHost.replaceChildren();
         body.hidden = false;
-        step();
         paint();
         then();
       },

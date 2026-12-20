@@ -13,6 +13,7 @@ import type { JobSummary, RenderDefaults, RenderPerformance } from "../../../src
 import { api } from "../api.js";
 import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
+import { digestBlock } from "./digest-block.js";
 import { pickFolder } from "./filebrowser.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { t } from "../../../src/i18n/index.js";
@@ -102,6 +103,9 @@ export class RenderDialog {
   private defaults: RenderDefaults | null = null;
   private jobId = "";
   private running = false;
+  /** This render is a final one of the whole timeline: its done state shows the digest (19.1). */
+  private whole = false;
+  private digest: { el: HTMLElement; destroy(): void } | null = null;
   /** The file name was typed by the user: changing the quality keeps it. */
   private nameEdited = false;
 
@@ -247,6 +251,12 @@ export class RenderDialog {
         h("div", { class: "set-field" }, open, where),
         ...(r.warnings ?? []).map((w) => h("p", { class: "tr-warn" }, inlineIcon("warning", 13), w)),
       );
+      this.digest?.destroy();
+      this.digest = null;
+      if (this.whole) {
+        this.digest = digestBlock((text, kind) => this.env.message(text, kind));
+        this.result.append(this.digest.el);
+      }
     } else {
       this.jobId = "";
       this.go.disabled = false;
@@ -454,6 +464,7 @@ export class RenderDialog {
       const draft = this.choices.quality === "draft";
       const advanced = draft || !Object.keys(this.choices.advanced).length ? undefined : this.choices.advanced;
       const job = await api.render({ draft, output, range, performance: this.choices.performance, advanced });
+      this.whole = !draft && !range;
       this.jobId = job.id;
       this.running = true;
       this.result.hidden = true;
