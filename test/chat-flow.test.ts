@@ -64,8 +64,9 @@ describe("the base skill and the trimmed prompt", () => {
     // 3,000 characters shorter. (With the base skill it is longer: the skill has about 14,800.)
     const BEFORE = 78_454;
     // Features documented since then add their manual lines and catalog entry to every prompt, named here so the
-    // guard still catches the skills' text coming back: flip and freeze frame, about 1,100 characters; reverse, about 600.
-    const GROWN = 1_700;
+    // guard still catches the skills' text coming back: flip and freeze frame, about 1,100 characters; reverse, about 600;
+    // search by meaning (the footage search's third way and its catalog requirement), about 350.
+    const GROWN = 2_050;
     const rest = prompt.split(dir).join("<dir>").length - base.length;
     expect(rest).toBeLessThan(BEFORE - 3000 + GROWN);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).
