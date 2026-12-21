@@ -1,6 +1,6 @@
 /** S8. Captions: how they look and what they say, on the draft (docs/AI-JOURNEY.md 16). Text mode's caption panel, unchanged. */
-import { setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
-import { lookKey } from "../../../../../src/core/journey.js";
+import { fieldStyle, setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
+import { captionPosition, lookKey } from "../../../../../src/core/journey.js";
 import { buildScript, type ScriptDoc } from "../../../../../src/core/script.js";
 import { frameSize, type SubtitleStyle } from "../../../../../src/schema/project.js";
 import { t, tn } from "../../../../../src/i18n/index.js";
@@ -17,9 +17,12 @@ import type { JourneyCtx } from "../types.js";
 
 /** Fields a patch of the look sets (16, control 5). */
 const COVERED: [keyof SubtitleStyle, string, (v: unknown) => string | undefined][] = [
-  ["lines", "captions.lines", (v) => (v === 1 ? "one" : v === 2 ? "two" : v === "word" || v === 0 ? "word" : undefined)],
+  ["lines", "captions.lines", (v) => (v === 1 || v === "one" ? "one" : v === 2 || v === "two" ? "two" : v === "word" || v === 0 ? "word" : undefined)],
   ["animation", "captions.animation", (v) => (typeof v === "string" ? v : undefined)],
   ["uppercase", "captions.uppercase", (v) => (typeof v === "boolean" ? (v ? "yes" : "no") : undefined)],
+  ["color", "captions.color", (v) => (typeof v === "string" && /^#[0-9A-Fa-f]{6}$/.test(v) ? v.toUpperCase() : undefined)],
+  ["highlightColor", "captions.highlight", (v) => (typeof v === "string" && /^#[0-9A-Fa-f]{6}$/.test(v) ? v.toUpperCase() : undefined)],
+  ["fontFamily", "captions.font", (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 40) : undefined)],
 ];
 
 function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx): () => void {
@@ -39,7 +42,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   ctx.showPreview(preview, { captions: true });
 
   const frame = () => frameSize(ctx.store.project);
-  const look = (): SubtitleStyle => ({ ...ctx.store.project.subtitles.style, ...start, ...ctx.draft().captions.style });
+  const look = (): SubtitleStyle => ({ ...ctx.store.project.subtitles.style, ...start, ...ctx.draft().captions.style, ...fieldStyle(ctx.draft(), ctx.store.project) });
 
   const change = (patch: Partial<SubtitleStyle>) => {
     ctx.update((d) => {
@@ -50,6 +53,10 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         if (!(k in patch)) continue;
         const v = conv(patch[k]);
         if (v) x = setField(x, f, v, "chose");
+      }
+      if (typeof patch.y === "number") {
+        const pos = captionPosition(patch.y / frame().height);
+        if (pos) x = setField(x, "captions.position", pos, "chose");
       }
       return x;
     }, "caption-look");

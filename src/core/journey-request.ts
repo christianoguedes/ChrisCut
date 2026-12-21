@@ -67,12 +67,84 @@ const ZH_LANGS: [string, string][] = [
   ["中文", "zh-CN"],
 ];
 
+/** The kinds of cut the Text step makes, by the words that name them. */
+const KIND_NOUNS: [field: string, nouns: string][] = [
+  ["text.cut.fillers", String.raw`vicios(?: de linguagem)?|ehs?|ees?|ahns?|hesitac\w*|filler(?: words)?|fillers|ums|uhs|muletillas`],
+  ["text.cut.repeats", String.raw`repetic\w*|repeti\w*|repeats|repetitions|repeated (?:words|lines)`],
+  ["text.cut.mistakes", String.raw`erros|mistakes|errores|tropecos|gaffes|flubs`],
+  ["text.cut.offtopic", String.raw`(?:as )?partes fora do (?:assunto|tema)|fora do (?:assunto|tema)|off[- ]topic(?: parts)?|fuera de tema`],
+  ["text.cut.sounds", String.raw`risos|risadas|respirac\w*|respiros|barulhos|laughs?|laughter|breaths|breathing|risas|ruidos`],
+  ["text.cut.pauses", String.raw`pausas|pauses|silencios|silences`],
+];
+const ART = String.raw`(?: (?:as|os|a|o|the|las|los|el|la|todas as|todos os|all the|all))?`;
+const kindRules = (): Rule[] =>
+  KIND_NOUNS.flatMap(([field, nouns]): Rule[] => [
+    [field, "no", new RegExp(String.raw`\b(?:nao (?:cort\w*|tir\w*|remov\w*|elimin\w*)|sem cortar|mant\w*|deix\w*|keep|leave|don'?t (?:cut|remove)|do not (?:cut|remove)|no (?:cort\w*|quit\w*|elimin\w*)|dej\w*)${ART} (?:${nouns})\b`)],
+    [field, "yes", new RegExp(String.raw`\b(?:cort\w*|tir\w*|remov\w*|limp\w*|cut\w*|quit\w*|elimin\w*|sem|without|sin|no more|get rid of)${ART} (?:${nouns})\b`)],
+  ]);
+
+const COLORS: [RegExp, string][] = [
+  [/^(?:branc[oa]s?|white|blanc[oa]s?)\b/, "#FFFFFF"],
+  [/^(?:amarel[oa]s?|yellow|amarill[oa]s?)\b/, "#FFD400"],
+  [/^(?:pret[oa]s?|black|negr[oa]s?)\b/, "#000000"],
+  [/^(?:vermelh[oa]s?|red|roj[oa]s?)\b/, "#FF3B30"],
+  [/^(?:azul|azuis|blue|azules)\b/, "#2F80ED"],
+  [/^(?:verde|verdes|green)\b/, "#27C46B"],
+  [/^(?:laranja|laranjas|orange|naranja)\b/, "#FC831E"],
+  [/^(?:rosa|rosas|pink)\b/, "#FF5FA2"],
+  [/^(?:rox[oa]s?|lilas|purple|morad[oa]s?|violeta)\b/, "#8B5CF6"],
+  [/^(?:ciano|cyan|turquesa)\b/, "#22D3EE"],
+  [/^#([0-9a-f]{6})\b/, "hex"],
+];
+const COLOR_WORD = String.raw`(?:branc[oa]s?|white|blanc[oa]s?|amarel[oa]s?|yellow|amarill[oa]s?|pret[oa]s?|black|negr[oa]s?|vermelh[oa]s?|red|roj[oa]s?|azul|azuis|blue|azules|verde|verdes|green|laranja|laranjas|orange|naranja|rosa|rosas|pink|rox[oa]s?|lilas|purple|morad[oa]s?|violeta|ciano|cyan|turquesa|#[0-9a-f]{6})`;
+function colorAt(f: string, i: number): string | undefined {
+  const rest = f.slice(i);
+  for (const [re, hex] of COLORS) {
+    const m = re.exec(rest);
+    if (m) return hex === "hex" ? `#${m[1].toUpperCase()}` : hex;
+  }
+  return undefined;
+}
+
+/** The caption colours: the highlight ("destaque amarelo") and the text ("legenda branca"). */
+function captionColors(f: string): { field: string; value: string; at: number; end: number }[] {
+  const out: { field: string; value: string; at: number; end: number }[] = [];
+  const hl = new RegExp(String.raw`\b(?:destaque|destacad[oa]|highlight\w*|realce|resalt\w*|palavra (?:falada|atual|em destaque))(?: (?:em|de|na cor|in|en|color|cor))? (${COLOR_WORD})|\b(${COLOR_WORD}) (?:highlights?|destaque)\b`).exec(f);
+  if (hl) {
+    const word = hl[1] ?? hl[2];
+    const v = colorAt(f, hl.index + hl[0].lastIndexOf(word));
+    if (v) out.push({ field: "captions.highlight", value: v, at: hl.index, end: hl.index + hl[0].length });
+  }
+  const re = new RegExp(String.raw`\b(?:legend\w*|captions?|subtitles?|subtitul\w*|letras? (?:da|das) legendas?|texto da legenda)(?: (?:em|de|na cor|com letra|com letras|in|en|color|cor|on|with))? (${COLOR_WORD})|\b(${COLOR_WORD}) (?:captions?|subtitles?)\b`, "g");
+  for (let m = re.exec(f); m; m = re.exec(f)) {
+    if (hl && m.index < hl.index + hl[0].length && hl.index < m.index + m[0].length) continue;
+    const word = m[1] ?? m[2];
+    const v = colorAt(f, m.index + m[0].lastIndexOf(word));
+    if (v) {
+      out.push({ field: "captions.color", value: v, at: m.index, end: m.index + m[0].length });
+      break;
+    }
+  }
+  return out;
+}
+
+/** "legenda em cima", "captions at the bottom", "subtítulos en el centro". */
+const CAP = String.raw`(?:legend\w*|captions?|subtitles?|subtitul\w*)(?: \w+){0,2}?`;
+const WHERE = String.raw`(?: (?:fica\w*|stay\w*|go|ficam|vai|van|posicionad\w*|placed))?(?: (?:no|na|em|at|on|in|en|a|pra|para|to))?(?: (?:the|el|la|o|a|parte de|parte))?`;
+const POSITION_RULES: Rule[] = [
+  ["captions.position", "top", new RegExp(String.raw`\b${CAP}${WHERE} (?:topo|cima|alto|top|arriba|superior)\b`)],
+  ["captions.position", "middle", new RegExp(String.raw`\b${CAP}${WHERE} (?:meio|centro|middle|center|centre|medio)\b`)],
+  ["captions.position", "bottom", new RegExp(String.raw`\b${CAP}${WHERE} (?:baixo|embaixo|rodape|bottom|abajo|inferior)\b`)],
+];
+
 /** A simple option: the first match of `re` sets `field` to `value`. */
 type Rule = [field: string, value: string, re: RegExp];
 
 const NO = String.raw`(?:sem|nada de|nao (?:quero|coloque|ponha|use|bote|precisa)(?: de)?|no|without|sin|without any|nenhuma?)`;
 
 const RULES: Rule[] = [
+  // The kinds of cut (before the levels: "não corte as repetições" is not "no cuts").
+  ...kindRules(),
   // Cuts by the text.
   ["text.level", "summary", /\b(?:resum[oi]\w*|sintetiz\w*|summar(?:y|ise|ize|ised|ized)|recap|resumen\w*|condens\w*)\b/],
   ["text.on", "no", new RegExp(String.raw`\b(?:${NO} cortes?|sem cortar|nao cort\w+ nada|no cuts|without cutting|don'?t cut|sin cortar)\b`)],
@@ -101,6 +173,7 @@ const RULES: Rule[] = [
   ["music.level", "high", /\b(?:musica (?:mais )?(?:alta|forte)|loud(?:er)? music|music (?:loud(?:er)?|up)|musica fuerte)\b/],
   ["music.duck", "no", /\b(?:sem abaixar a musica|nao abaix\w* a musica|no ducking|don'?t duck)\b/],
   // Captions.
+  ...POSITION_RULES,
   ["captions.on", "no", new RegExp(String.raw`\b(?:${NO} (?:legendas?|captions?|subtitles?|subtitulos?))\b`)],
   ["captions.what", "keywords", /\b(?:palavras?[- ]chaves?|key ?words?|palabras? clave)\b/],
   ["captions.lines", "word", /\b(?:palavra (?:por|a) palavra|uma palavra (?:por vez|de cada vez)|word by word|one word at a time|palabra (?:por|a) palabra)\b/],
@@ -193,7 +266,7 @@ function captionLanguage(f: string, raw: string): { code: string; at: number; en
  * first that matches: negatives are written before positives so "sem música" wins over
  * "música"). Values are always allowed ones (`allowedValue`).
  */
-export function readRequest(text: string): RequestField[] {
+export function readRequest(text: string, o: { voices?: readonly { id: string; name: string }[] } = {}): RequestField[] {
   const raw = text.slice(0, 4000);
   if (!raw.trim()) return [];
   const f = fold(raw);
@@ -214,6 +287,21 @@ export function readRequest(text: string): RequestField[] {
   if (lang) {
     put("captions.on", "yes", lang.at, lang.end);
     put("captions.language", lang.code, lang.at, lang.end);
+  }
+  for (const c of captionColors(f)) put(c.field, c.value, c.at, c.end);
+  // The font: a name written with capitals after "fonte"/"font" ("fonte Montserrat", "font Bebas Neue").
+  const font = /\b(?:fonte|font|tipografia|typeface|fuente)\s+(?:a |the |la )?["“']?((?:[A-Z][\w-]*)(?:\s+[A-Z][\w-]*){0,2})/.exec(raw);
+  if (font && font[1].length >= 2 && font[1].length <= 40) put("captions.font", font[1], font.index, font.index + font[0].length);
+  // A narrator's voice by its name ("com a voz da Ana", "narrated by Liam"): only voices the person has.
+  for (const v of o.voices ?? []) {
+    const name = fold(v.name.trim()).split(/[\s(-]/)[0];
+    if (name.length < 3 || !/^[a-z0-9]+$/.test(name)) continue;
+    const m = new RegExp(String.raw`\b(?:voz|voice|narrad\w*|narrated|narration|locuc\w*|locut\w*|narrador\w*)(?: \w+){0,2}? (?:da|do|de|of|by|por|com|with)?\s*${name}\b|\b${name}(?:'s)? (?:voice|narrando|narrating|narra)\b`).exec(f);
+    if (m) {
+      put("narration.voice", v.id, m.index, m.index + m[0].length);
+      put("narration.on", "yes", m.index, m.index + m[0].length);
+      break;
+    }
   }
   const rules = (list: Rule[], over: string) => {
     for (const [field, value, re] of list) {

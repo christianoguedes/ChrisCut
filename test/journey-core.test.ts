@@ -305,6 +305,16 @@ describe("the request's own words, without a model (9.5b)", () => {
     expect(plan.fields["text.target"].value).toBe("45");
   });
 
+  it("a voice named in the request turns narration on with that voice; the cut kinds and caption look fields too", () => {
+    const plan = resolvePlan(ctxOf({ request: "narração com a voz da Ana, não corte as repetições, legenda amarela embaixo" }), null);
+    expect(plan.fields["narration.voice"]).toMatchObject({ value: "v1", source: "request" });
+    expect(plan.steps.find((s) => s.id === "narration")!.on).toBe(true);
+    expect(plan.fields["text.cut.repeats"]).toMatchObject({ value: "no", source: "request" });
+    expect(plan.fields["text.cut.fillers"]).toMatchObject({ value: "yes", source: "default" });
+    expect(plan.fields["captions.color"]).toMatchObject({ value: "#FFD400", source: "request" });
+    expect(plan.fields["captions.position"]).toMatchObject({ value: "bottom", source: "request" });
+  });
+
   it("captions in the language spoken are the spoken language: nothing to translate", () => {
     const plan = resolvePlan(ctxOf({ request: "legenda em português", material: [{ ...interview, language: "pt-BR" }] }), null);
     expect(plan.fields["captions.language"].value).toBe("spoken");

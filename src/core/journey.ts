@@ -221,6 +221,25 @@ const mat = (value: string, why: string): Fallback => ({ value, source: "materia
 const kindDefault = (want: EditKind) => (_ctx: JourneyContext, kind: EditKind) => def(yn(kind === want), kind === want ? `journey.why.kind.${kind}.yes` : `journey.why.kind.${kind}.no`);
 const hasSpeech = (ctx: JourneyContext) => ctx.material.some((m) => m.speech === "yes" || m.transcript);
 
+/** The Text step's cut kinds (`CutKind` of src/core/script.ts) and the field of each. */
+export const CUT_KIND_FIELD = {
+  pausa: "text.cut.pauses",
+  hesitacao: "text.cut.fillers",
+  som: "text.cut.sounds",
+  repeticao: "text.cut.repeats",
+  erro: "text.cut.mistakes",
+  fora: "text.cut.offtopic",
+} as const;
+const CUT_KIND_FIELDS = Object.values(CUT_KIND_FIELD);
+
+/** Where the captions sit, as a share of the frame's height (their baseline: `SubtitleStyle.y`). */
+export const CAPTION_POSITIONS = { top: 0.22, middle: 0.55, bottom: 0.8 } as const;
+export function captionPosition(yShare: number | null | undefined): "top" | "middle" | "bottom" | undefined {
+  if (yShare === null || yShare === undefined || !Number.isFinite(yShare)) return undefined;
+  return yShare < 0.4 ? "top" : yShare < 0.68 ? "middle" : "bottom";
+}
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+
 export const DURATION_BUCKETS = ["≤30", "31-60", "61-90", "91-180", ">180"] as const;
 export function durationBucket(s: number): string {
   return s <= 30.5 ? "≤30" : s <= 60.5 ? "31-60" : s <= 90.5 ? "61-90" : s <= 180.5 ? "91-180" : ">180";
@@ -248,6 +267,8 @@ export const JOURNEY_FIELDS: readonly FieldDef[] = [
   { id: "text.pause", step: "text", type: { kind: "number", min: 0.1, max: 60 }, crossKind: true, fallback: () => def("10") },
   /** The length the person wants for the edit, in seconds (the Text step's "Target"); "0": none ("Free"); unset: the duration bucket's top. */
   { id: "text.target", step: "text", type: { kind: "number", min: 0, max: 7200 }, crossKind: false, fallback: () => undefined },
+  // What kinds of cut the Text step makes (its kind switches): "no" keeps every cut of that kind in the video.
+  ...CUT_KIND_FIELDS.map((id): FieldDef => ({ id, step: "text", type: YESNO, crossKind: true, fallback: () => def("yes") })),
   { id: "text.jumpZoom", step: "text", type: YESNO, crossKind: true, fromFacts: (f) => yn(f.zooms.jump > 0), fallback: (ctx) => def(yn(ctx.hints?.jumpZoom ?? true)) },
   { id: "framing.on", step: "framing", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.framing !== null), fallback: kindDefault("talk") },
   { id: "framing.review", step: "framing", type: YESNO, crossKind: false, journeyOnly: true, fallback: kindDefault("talk") },
@@ -331,11 +352,15 @@ export const JOURNEY_FIELDS: readonly FieldDef[] = [
     crossKind: true,
     fromReuse: (r) => (r.captions ? lookKey(r.captions) : undefined),
     fallback: () => undefined,
-    covers: ["captions.lines", "captions.animation", "captions.uppercase"],
+    covers: ["captions.lines", "captions.animation", "captions.uppercase", "captions.color", "captions.highlight", "captions.font"],
   },
   { id: "captions.lines", step: "captions", type: { kind: "enum", values: ["one", "two", "word"] }, crossKind: true, fromFacts: (f) => f.captions?.lines, fallback: () => undefined },
   { id: "captions.animation", step: "captions", type: { kind: "enum", values: CAPTION_ANIMATIONS }, crossKind: true, fromFacts: (f) => f.captions?.animation, fallback: () => undefined },
   { id: "captions.uppercase", step: "captions", type: YESNO, crossKind: true, fromFacts: (f) => (f.captions ? yn(f.captions.uppercase) : undefined), fallback: () => undefined },
+  { id: "captions.position", step: "captions", type: { kind: "enum", values: ["top", "middle", "bottom"] }, crossKind: true, fromFacts: (f) => captionPosition(f.captions?.y), fallback: () => undefined },
+  { id: "captions.color", step: "captions", type: { kind: "tag" }, crossKind: true, fromFacts: (f) => f.captions?.color?.toUpperCase(), fallback: () => undefined, valid: (v) => HEX.test(v) },
+  { id: "captions.highlight", step: "captions", type: { kind: "tag" }, crossKind: true, fromFacts: (f) => f.captions?.highlight?.toUpperCase(), fallback: () => undefined, valid: (v) => HEX.test(v) },
+  { id: "captions.font", step: "captions", type: { kind: "tag" }, crossKind: true, fromFacts: (f) => f.captions?.font, fallback: () => undefined, valid: (v) => v.length >= 2 && v.length <= 40 && /^[\p{L}\p{N} ._-]+$/u.test(v) },
   {
     id: "captions.language",
     step: "captions",
@@ -628,7 +653,7 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
     fields[id] = { id, value: c.value, source: c.source, ...(c.ref ? { ref: c.ref } : {}), because: cleanLine(c.because, 300), confidence: CONFIDENCE[c.source] };
   };
   const allCands = new Map<string, Candidate[]>();
-  const read = readRequest(ctx.request);
+  const read = readRequest(ctx.request, { voices: ctx.ready.voices.filter((v) => v.usable) });
   for (const f of JOURNEY_FIELDS) {
     const cands = candidates(f, ctx, kind, proposal, read);
     allCands.set(f.id, cands);
@@ -647,7 +672,8 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
       const own = winner(cf, ctx, kind, allCands.get(cid)!, { only: STRONG_SOURCES });
       if (own) set(cid, own);
       else if (look) {
-        const v = cid === "captions.lines" ? look.lines : cid === "captions.animation" ? look.animation : look.uppercase ? "yes" : "no";
+        const v = lookFields(look)[cid];
+        if (v === undefined) continue;
         const src = fields[f.id];
         fields[cid] = { id: cid, value: v, source: src.source, ...(src.ref ? { ref: src.ref } : {}), because: src.because, confidence: src.confidence };
       }
@@ -1151,7 +1177,14 @@ export function orderCheck(script: DirectorScript, project: Project): { field: "
 /** The style a covered look gives (used by the draft when the person picks a look). */
 export function lookFields(look: Partial<SubtitleStyle>): Record<string, string> {
   const s = SubtitleStyleSchema.parse(look);
-  return { "captions.lines": s.lines, "captions.animation": s.animation, "captions.uppercase": s.uppercase ? "yes" : "no" };
+  return {
+    "captions.lines": s.lines,
+    "captions.animation": s.animation,
+    "captions.uppercase": s.uppercase ? "yes" : "no",
+    "captions.color": s.color.toUpperCase(),
+    "captions.highlight": s.highlightColor.toUpperCase(),
+    "captions.font": s.fontFamily,
+  };
 }
 
 /** The i18n key of a value's label: "one" and "other" would read as plural forms, so they take "Value". */

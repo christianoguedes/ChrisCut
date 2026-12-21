@@ -478,7 +478,7 @@ export class Journey {
     }
     const asked = answer.fields.filter((f) => fieldDef(f.field) && usableValue(f.field, f.value, ctx));
     // What the instruction's own words fix (journey-request.ts) and the model left out.
-    const read = readRequest(body.data.text).filter((r) => !asked.some((a) => a.field === r.field) && k.plan.fields[r.field]?.value !== r.value && usableValue(r.field, r.value, ctx));
+    const read = readRequest(body.data.text, { voices: ctx.ready.voices.filter((v) => v.usable) }).filter((r) => !asked.some((a) => a.field === r.field) && k.plan.fields[r.field]?.value !== r.value && usableValue(r.field, r.value, ctx));
     const changes = [...asked, ...read.map((r) => ({ field: r.field, value: r.value }))];
     const plan = applyRevision(ctx, { ...k.plan, script: working }, changes, body.data.text, script);
     this.keep({ ...k, plan });
@@ -999,6 +999,12 @@ export const FIELD_MEANING: Record<string, string> = {
   "text.pause": "the shortest pause that is cut, in seconds",
   "text.target": "the length the person wants, in seconds, when they give one (\"45 s\", \"one minute\" → 45, 60); also set duration; 0 = no target",
   "text.jumpZoom": "a slight zoom that alternates at each cut so a jump cut does not jump",
+  "text.cut.pauses": "cut long pauses (no: keep every pause)",
+  "text.cut.fillers": "cut filler words and hesitations (\"um\", \"éé\") (no: keep them)",
+  "text.cut.sounds": "cut non-speech sounds: breaths, laughs (no: keep them)",
+  "text.cut.repeats": "cut repetitions (no: keep them)",
+  "text.cut.mistakes": "cut fluffed lines said again (no: keep them)",
+  "text.cut.offtopic": "cut parts off the topic (no: keep them)",
   "framing.on": "reframe the footage to the video's frame, following a person",
   "framing.review": "show the Framing step",
   "framing.follow": "follow one person, or whoever is speaking",
@@ -1025,6 +1031,10 @@ export const FIELD_MEANING: Record<string, string> = {
   "captions.lines": "one line, two lines, or one word at a time",
   "captions.animation": "how the caption words appear",
   "captions.uppercase": "captions in capital letters",
+  "captions.position": "where the captions sit in the frame",
+  "captions.color": "the captions' text color",
+  "captions.highlight": "the color of the word being said (animated captions)",
+  "captions.font": "the captions' font family",
   "captions.language": "the captions' language: spoken (as said), or a language code to translate them into (\"captions in English\" → en)",
   "cuts.pace": "how fast the edit cuts",
   "animations.on": "animations (motion graphics) in the edit",
@@ -1046,7 +1056,7 @@ function allowedText(id: string): string {
     case "ref":
       return id === "narration.voice" ? "a voice id of READY" : id === "music.track" ? "own:<path> or catalog:<id>" : id === "captions.look" ? "a look key of an edit" : "ref";
     case "tag":
-      return id === "captions.language" ? "spoken or a language code" : "a short label (≤ 40)";
+      return id === "captions.language" ? "spoken or a language code" : id === "captions.color" || id === "captions.highlight" ? "#RRGGBB" : id === "captions.font" ? "a font family name" : "a short label (≤ 40)";
     case "number":
       return `${d.type.min}–${d.type.max}`;
   }

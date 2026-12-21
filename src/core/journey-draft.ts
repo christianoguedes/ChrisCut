@@ -9,6 +9,9 @@
 import { contentKey } from "./content-key.js";
 import type { Sources } from "./edit.js";
 import {
+  CAPTION_POSITIONS,
+  CUT_KIND_FIELD,
+  captionPosition,
   STEP_ORDER,
   fieldDef,
   hasReview,
@@ -25,7 +28,7 @@ import {
 } from "./journey.js";
 import { buildScript, correctWords, deleteTokens, setCaptionBreak, type ScriptDoc, type ScriptSources, type ScriptToken } from "./script.js";
 import { applyJumpZoom, applySources, PAUSE_CUT_DEFAULT, reviewCuts, sourceRows, type CutKind, type CutLevel, type ReviewCut, type SourceRow } from "./text-journey.js";
-import type { Project, SubtitleStyle } from "../schema/project.js";
+import { frameSize, type Project, type SubtitleStyle } from "../schema/project.js";
 
 export type JourneyScreenId = "request" | "waiting" | StepId | "script" | "building" | "review";
 
@@ -340,7 +343,45 @@ export function draftCuts(d: JourneyDraft, doc: ScriptDoc, scripts: ScriptSource
   if (level === "manual") return [];
   const cuts = level === "summary" ? summaryCuts(doc, d.script, scripts, pauseMin) : reviewCuts(doc, scripts, { level, pauseMin });
   const keep = new Set(d.text.keep);
-  return cuts.map((c) => ({ ...c, enabled: c.enabled && d.text.kinds[c.kind] !== false && !keep.has(c.id) }));
+  // A summary's own cuts (what is outside its lines) are not "off topic" cuts: the kind's switch leaves them.
+  return cuts.map((c) => ({ ...c, enabled: c.enabled && (c.id.startsWith("summary:") || kindOn(d, c.kind)) && !keep.has(c.id) }));
+}
+
+/** Is a kind of cut on? Its switch (`text.kinds`) and its field (`text.cut.*`, filled from the request or a habit). */
+export function kindOn(d: JourneyDraft, kind: CutKind): boolean {
+  const f = CUT_KIND_FIELD[kind as keyof typeof CUT_KIND_FIELD];
+  return d.text.kinds[kind] ?? (f ? value(d, f) !== "no" : true);
+}
+
+/**
+ * The caption look the fields give (lines, animation, capitals, position, colours, font),
+ * whatever filled them: the request, a habit, a look picked. The build applies it over the
+ * look the Captions screen keeps (`captions.style`), so an option asked in words holds even
+ * when that screen is never opened. A custom animation needs its file: never from a field.
+ */
+export function fieldStyle(d: JourneyDraft, p: Pick<Project, "format">): Partial<SubtitleStyle> {
+  const out: Partial<SubtitleStyle> = {};
+  const v = (id: string) => value(d, id);
+  const lines = v("captions.lines");
+  if (lines === "one" || lines === "two" || lines === "word") out.lines = lines;
+  const anim = v("captions.animation");
+  if (anim && anim !== "custom") out.animation = anim as SubtitleStyle["animation"];
+  const up = v("captions.uppercase");
+  if (up === "yes" || up === "no") out.uppercase = up === "yes";
+  const pos = v("captions.position") as keyof typeof CAPTION_POSITIONS | undefined;
+  if (pos && CAPTION_POSITIONS[pos]) {
+    // A caption placed by hand in that same band stays where it was put.
+    const h = frameSize(p).height;
+    const own = d.captions.style.y;
+    if (!(typeof own === "number" && captionPosition(own / h) === pos)) out.y = Math.round(h * CAPTION_POSITIONS[pos]);
+  }
+  const color = v("captions.color");
+  if (color && /^#[0-9A-Fa-f]{6}$/.test(color)) out.color = color.toUpperCase();
+  const hl = v("captions.highlight");
+  if (hl && /^#[0-9A-Fa-f]{6}$/.test(hl)) out.highlightColor = hl.toUpperCase();
+  const font = v("captions.font");
+  if (font) out.fontFamily = font;
+  return out;
 }
 
 /** Every token key the draft cuts: the cuts that are on plus the hand cuts that still exist. */
@@ -563,7 +604,8 @@ export function prebuild(p: Project, d: JourneyDraft, s: DraftSources): Project 
     next = deleteTokens(next, s.sources, doc, keys, s.scripts);
     if (yes(d, "text.jumpZoom")) next = applyJumpZoom(next, s.sources);
   }
-  if (Object.keys(d.captions.style).length && (yes(d, "captions.on") || p.subtitles.items.length)) next = { ...next, subtitles: { ...next.subtitles, style: { ...next.subtitles.style, ...d.captions.style } } };
+  const look = yes(d, "captions.on") || p.subtitles.items.length ? { ...d.captions.style, ...fieldStyle(d, p) } : {};
+  if (Object.keys(look).length) next = { ...next, subtitles: { ...next.subtitles, style: { ...next.subtitles.style, ...look } } };
   return next;
 }
 

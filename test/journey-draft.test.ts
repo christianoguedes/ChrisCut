@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { contentKey } from "../src/core/content-key.js";
 import { lengthOf } from "../src/core/edit.js";
 import {
-  addStep, beatStarts, buildTranslation, canReorder, cutKeys, fixTranslation, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
+  addStep, beatStarts, buildTranslation, canReorder, cutKeys, fieldStyle, fixTranslation, kindOn, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
   stale, summaryCuts, summaryInstruction, syncScriptToText, targetSeconds, textDoc, textPhrases, trail, untranslated, value, withPlan, withRevision, withTranslation, type JourneyDraft,
 } from "../src/core/journey-draft.js";
 import { resolvePlan, type DirectorScript, type JourneyContext, type JourneyPlan, type MaterialFile } from "../src/core/journey.js";
@@ -390,5 +390,37 @@ describe("the Text step's target and translation", () => {
     // A phrase partly cut stays; one fully cut goes.
     expect(buildTranslation(d, phrases, new Set([phrases[0].keys[0]]))!.lines.length).toBe(2);
     expect(buildTranslation(d, phrases, new Set(phrases[0].keys))!.lines.map((l) => l.text)).toEqual(["Editing is easy"]);
+  });
+});
+
+describe("fields that reach the edit without their screen", () => {
+  it("fieldStyle: lines, capitals, position, colours and font from the fields; a hand-placed caption in the same band stays", () => {
+    let d = draft();
+    d = setField(d, "captions.lines", "one", "asked");
+    d = setField(d, "captions.uppercase", "yes", "asked");
+    d = setField(d, "captions.position", "top", "asked");
+    d = setField(d, "captions.color", "#FFD400", "asked");
+    d = setField(d, "captions.highlight", "#FF3B30", "asked");
+    d = setField(d, "captions.font", "Montserrat", "asked");
+    expect(fieldStyle(d, empty())).toEqual({ lines: "one", uppercase: true, y: Math.round(1920 * 0.22), color: "#FFD400", highlightColor: "#FF3B30", fontFamily: "Montserrat" });
+    expect(fieldStyle({ ...d, captions: { ...d.captions, style: { y: 300 } } }, empty()).y).toBeUndefined();
+    // The build applies it with captions on, even when the Captions screen was never opened.
+    d = setField(d, "captions.on", "yes", "asked");
+    const st = prebuild(empty(), d, S).subtitles.style;
+    expect(st).toMatchObject({ lines: "one", uppercase: true, color: "#FFD400", highlightColor: "#FF3B30", fontFamily: "Montserrat" });
+  });
+
+  it("a kind of cut switched off by its field keeps its cuts; a summary's own cuts stay", () => {
+    let d = draft(talkPlan(), { material: ["fala"] });
+    d = setField(d, "text.pause", "1", "chose");
+    const { doc } = textDoc(empty(), d, sources, scripts);
+    expect(draftCuts(d, doc, scripts).some((c) => c.kind === "pausa" && c.enabled)).toBe(true);
+    d = setField(d, "text.cut.pauses", "no", "asked");
+    expect(kindOn(d, "pausa")).toBe(false);
+    expect(draftCuts(d, doc, scripts).some((c) => c.kind === "pausa" && c.enabled)).toBe(false);
+    // The switch of the old drafts still wins.
+    expect(kindOn({ ...d, text: { ...d.text, kinds: { pausa: true } } }, "pausa")).toBe(true);
+    const sum = { ...setField(setField(d, "text.level", "summary", "asked"), "text.cut.offtopic", "no", "asked"), script: { ...script2(), beats: [script2().beats[0]] } };
+    expect(draftCuts(sum, doc, scripts).filter((c) => c.id.startsWith("summary:")).every((c) => c.enabled)).toBe(true);
   });
 });

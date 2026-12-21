@@ -2,6 +2,7 @@
 import {
   draftCuts,
   fixTranslation,
+  kindOn,
   setField,
   summaryInstruction,
   summaryTarget,
@@ -14,7 +15,7 @@ import {
   type JourneyDraft,
   type TextPhrase,
 } from "../../../../../src/core/journey-draft.js";
-import { reviewField } from "../../../../../src/core/journey.js";
+import { CUT_KIND_FIELD, reviewField } from "../../../../../src/core/journey.js";
 import type { ScriptDoc, ScriptToken } from "../../../../../src/core/script.js";
 import { PAUSE_CUT_DEFAULT, reviewSavings, type CutKind, type ReviewCut } from "../../../../../src/core/text-journey.js";
 import { t, tn } from "../../../../../src/i18n/index.js";
@@ -299,10 +300,26 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       const of = cuts.filter((c) => c.kind === k);
       if (!of.length && k !== "pausa") continue;
       if (k === "pausa" && !of.length && value(d, "text.level") === "manual") continue;
-      const on = d.text.kinds[k] !== false;
-      const sw = switchEl(on, (v) => change((x) => ({ ...x, text: { ...x.text, kinds: { ...x.text.kinds, [k]: v } } })), { label: t(`journey.kind.cut.${k}` as "journey.kind.cut.pausa") });
+      const on = kindOn(d, k);
+      const field = CUT_KIND_FIELD[k as keyof typeof CUT_KIND_FIELD];
+      // The switch is the kind's field (asked in the request, or a habit, it shows here already set).
+      const sw = switchEl(
+        on,
+        (v) =>
+          change((x) => {
+            const { [k]: _old, ...kinds } = x.text.kinds;
+            const y = setField(x, field, v ? "yes" : "no", "chose");
+            return { ...y, text: { ...y.text, kinds } };
+          }),
+        { label: t(`journey.kind.cut.${k}` as "journey.kind.cut.pausa") },
+      );
       const count = analysing && k !== "pausa" && !of.length ? spinner(12) : h("span", { class: "jm-kind-n" }, String(of.filter((c) => c.enabled).length));
       const chip = h("div", { class: "jm-kind", "data-act": "kind", "data-kind": k }, h("span", { class: "jm-dot", style: `background:${kindColor(k)}` }), h("span", {}, t(`journey.kind.cut.${k}` as "journey.kind.cut.pausa")), count, sw);
+      chip.dataset.field = field;
+      if (k !== "pausa") {
+        const km = sourceMark({ field, ctx, size: 12, control: sw });
+        if (km) chip.append(km);
+      }
       if (k === "pausa") {
         const pause = Number(value(d, "text.pause") ?? PAUSE_CUT_DEFAULT) || PAUSE_CUT_DEFAULT;
         const combo = pauseCombo(pause, (v) => change((x) => setField(x, "text.pause", String(v), "chose")), { act: "pause" });

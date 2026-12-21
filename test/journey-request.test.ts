@@ -77,9 +77,33 @@ describe("readRequest", () => {
     expect(read("música leve")["text.level"]).toBeUndefined();
   });
 
+  it("the kinds of cut: kept or cut, by name", () => {
+    expect(read("não corte as repetições e deixe os éé")).toMatchObject({ "text.cut.repeats": "no", "text.cut.fillers": "no" });
+    expect(read("tire os vícios de linguagem, corte as repetições")).toMatchObject({ "text.cut.fillers": "yes", "text.cut.repeats": "yes" });
+    expect(read("keep the pauses, remove the filler words")).toMatchObject({ "text.cut.pauses": "no", "text.cut.fillers": "yes" });
+    // "não corte as repetições" is not "sem cortes".
+    expect(read("não corte as repetições")["text.on"]).toBeUndefined();
+  });
+
+  it("the captions' look: position, text and highlight colours, font", () => {
+    expect(read("legenda amarela com destaque vermelho, legenda em cima")).toMatchObject({ "captions.color": "#FFD400", "captions.highlight": "#FF3B30", "captions.position": "top" });
+    expect(read("captions at the bottom, highlight yellow, font Bebas Neue")).toMatchObject({ "captions.position": "bottom", "captions.highlight": "#FFD400", "captions.font": "Bebas Neue" });
+    expect(read("subtítulos en el centro, fuente Montserrat")).toMatchObject({ "captions.position": "middle", "captions.font": "Montserrat" });
+    expect(read("legenda com destaque amarelo")).toEqual({ "captions.highlight": "#FFD400", "captions.on": "yes" });
+  });
+
+  it("a narrator's voice by its name, only a voice the person has; never a name on screen", () => {
+    const voices = [{ id: "v1", name: "Ana" }, { id: "v9", name: "Liam - calm narrator" }];
+    const r = (text: string) => Object.fromEntries(readRequest(text, { voices }).map((x) => [x.field, x.value]));
+    expect(r("com narração na voz da Ana")).toMatchObject({ "narration.voice": "v1", "narration.on": "yes" });
+    expect(r("narrated by Liam")["narration.voice"]).toBe("v9");
+    expect(r("tarja com o nome Ana")["narration.voice"]).toBeUndefined();
+    expect(r("voz da Bia")["narration.voice"]).toBeUndefined();
+  });
+
   it("every value is one the registry allows", () => {
     const all = readRequest(
-      "resumo de 45 s vertical com legenda em inglês, uma linha, karaokê, maiúsculas, sem música, narração, seguir quem fala, tarja, imagens de apoio, melhore o áudio, ritmo rápido, efeitos sonoros, zoom nos cortes, cortando pausas",
+      "resumo de 45 s vertical com legenda em inglês, legenda amarela em cima, destaque azul, fonte Inter, uma linha, karaokê, maiúsculas, sem música, narração, seguir quem fala, tarja, imagens de apoio, melhore o áudio, ritmo rápido, efeitos sonoros, zoom nos cortes, cortando pausas, deixe as repetições",
     );
     expect(all.length).toBeGreaterThan(12);
     for (const r of all) expect(allowedValue(fieldDef(r.field)!, r.value), `${r.field}=${r.value}`).toBe(true);
