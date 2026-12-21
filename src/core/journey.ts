@@ -218,6 +218,8 @@ export interface FieldDef {
   covers?: string[];
   /** Learned from journeys only (no facts). */
   journeyOnly?: boolean;
+  /** Only what the person asks: the request, a choice, a memory, else the default. Never carried from another edit, the project or a habit. */
+  askedOnly?: boolean;
 }
 
 const yn = (b: boolean) => (b ? "yes" : "no");
@@ -372,6 +374,8 @@ export const JOURNEY_FIELDS: readonly FieldDef[] = [
     step: "captions",
     type: { kind: "tag" },
     crossKind: false,
+    // A translation is asked each time: a summary that names no language keeps the one spoken.
+    askedOnly: true,
     fromFacts: (f) => (f.captions ? (f.captions.language ?? "spoken") : undefined),
     fallback: () => def("spoken"),
     valid: (v) => v === "spoken" || /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}$/.test(v),
@@ -597,11 +601,11 @@ function candidates(f: FieldDef, ctx: JourneyContext, kind: EditKind, p: ValidPr
   // The words of the request read without the model (journey-request.ts): an option the
   // person wrote is kept even when the model missed it, failed or is not there.
   for (const a of read) if (a.field === f.id) out.push({ value: a.value, source: "request", ref: a.quote, because: t("journey.because.request", { quote: a.quote }) });
-  if (ctx.example) {
+  if (ctx.example && !f.askedOnly) {
     const v = fromEdit(f, ctx.example.digest?.facts, ctx.example.reuse);
     if (v !== undefined) out.push({ value: v, source: "example", ref: ctx.example.id, because: t("journey.because.example", { title: ctx.example.title }) });
   }
-  if (ctx.facts) {
+  if (ctx.facts && !f.askedOnly) {
     const v = fromEdit(f, ctx.facts, ctx.reuse);
     const isOn = f.id.endsWith(".on");
     if (v !== undefined && (!isOn || ((ctx.scope === "stretch" || ctx.scope === "piece") && v === "yes"))) out.push({ value: v, source: "project", because: t("journey.because.project") });
@@ -616,15 +620,15 @@ function candidates(f: FieldDef, ctx: JourneyContext, kind: EditKind, p: ValidPr
   // Memories come in the order project, then global (4 before 5).
   out.sort((a, b) => order(a.source) - order(b.source));
   const po = { crossKind: f.crossKind, now: ctx.now, forgotten: ctx.learning.forgotten };
-  const d = styleDefault(ctx.learning.obs, kind, f.id, po);
-  const last = lastValue(ctx.learning.obs, kind, f.id, po);
+  const d = f.askedOnly ? null : styleDefault(ctx.learning.obs, kind, f.id, po);
+  const last = f.askedOnly ? null : lastValue(ctx.learning.obs, kind, f.id, po);
   const lastC: Candidate | null = last && { value: last.value, source: "last-edit", ref: last.edit, because: t("journey.because.lastEdit", { kind: kindName(kind), title: editTitle(ctx, last.edit) }) };
   // A change of mind: the last edit's value was changed by hand against the habit, so the
   // last edit leads until the new value becomes the habit (or the old one comes back).
   if (lastC && last!.how === "chose" && d && d.value !== last!.value) out.push(lastC);
   if (d) out.push({ value: d.value, source: "profile", ref: d.edit, because: t("journey.because.profile", { support: d.support, of: d.of, kind: kindName(kind) }) });
   if (lastC) out.push(lastC);
-  for (const s of p?.suggested ?? []) if (s.field === f.id) out.push({ value: s.value, source: "suggested", because: s.because });
+  for (const s of p?.suggested ?? []) if (s.field === f.id && !f.askedOnly) out.push({ value: s.value, source: "suggested", because: s.because });
   const fb = f.fallback(ctx, kind);
   if (fb) out.push({ value: fb.value, source: fb.source, because: t(fb.why as "journey.why.default") });
   return out;

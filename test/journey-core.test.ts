@@ -326,6 +326,27 @@ describe("the request's own words, without a model (9.5b)", () => {
   });
 });
 
+describe("the captions' language is asked each time", () => {
+  const translated = { edits: [], obs: obs("captions.language", ["en", "en", "en"]), runs: [], forgotten: [] };
+  it("a summary that names no language keeps the one spoken, whatever earlier edits did", () => {
+    const c = ctxOf({ request: "resumo de 45s", learning: translated, facts: facts({ captions: { ...facts().captions!, language: "en" } }) });
+    const plan = resolvePlan(c, validateProposal(c, proposal({ suggested: [{ field: "captions.language", value: "en", because: "x" }] })));
+    expect(plan.fields["captions.language"]).toMatchObject({ value: "spoken", source: "default" });
+  });
+  it("a translation asked without the language is into the language the request is written in", () => {
+    const material = [{ ...interview, language: "eng" }];
+    expect(resolvePlan(ctxOf({ request: "resumo de 45s traduzido", material }), null).fields["captions.language"]).toMatchObject({ value: "pt-BR", source: "request" });
+    expect(resolvePlan(ctxOf({ request: "resumen traducido", material }), null).fields["captions.language"].value).toBe("es");
+    // Written in the language spoken: nothing to translate.
+    expect(resolvePlan(ctxOf({ request: "translate it", material }), null).fields["captions.language"].value).toBe("spoken");
+  });
+  it("a memory is a standing request: it still applies", () => {
+    const c = ctxOf({ request: "resumo de 45s", learning: translated, memories: [{ id: "g1", text: "Legendas sempre em inglês." }] });
+    const plan = resolvePlan(c, validateProposal(c, proposal({ memory: [{ id: "g1", field: "captions.language", value: "en" }] })));
+    expect(plan.fields["captions.language"]).toMatchObject({ value: "en", source: "global-memory" });
+  });
+});
+
 describe("the build's block", () => {
   it("has the steps, fields with their sources, done, decisions, order; never because", () => {
     const c = ctxOf({ request: "two lines" });

@@ -273,6 +273,36 @@ function captionLanguage(f: string, raw: string): { code: string; at: number; en
 }
 
 /**
+ * A translation asked without naming the language ("faça um resumo traduzido", "translate
+ * it"): the language the person wrote in, told by the word itself. "sem tradução" keeps the
+ * language spoken.
+ */
+function translationAsked(f: string, raw: string): { code: string; at: number; end: number } | null {
+  const no = /\b(?:sem|nao|without|no|not|sin|don't|dont)\s+(?:\w+\s+)?(?:traduz\w*|traduc\w*|translat\w*)/.exec(f);
+  if (no) return { code: "spoken", at: no.index, end: no.index + no[0].length };
+  const zhNo = /(?:不要|不用|无需|不)(?:翻译|翻譯)/.exec(raw);
+  if (zhNo) return { code: "spoken", at: zhNo.index, end: zhNo.index + zhNo[0].length };
+  const words: [RegExp, string][] = [
+    [/\btraduzca\w*|\btradujo\b/, "es"],
+    [/\btraduz\w*|\btraduca?o\b|\btraducoes\b/, "pt-BR"],
+    [/\btraduc\w*/, "es"],
+    [/\btranslat\w*/, "en"],
+  ];
+  for (const [re, code] of words) {
+    const m = re.exec(f);
+    if (m) return { code, at: m.index, end: m.index + m[0].length };
+  }
+  const zh = /翻译|翻譯|译成/.exec(raw);
+  if (zh) {
+    // "翻译成英文": the language after it, else Chinese (the language written).
+    const after = raw.slice(zh.index);
+    const named = ZH_LANGS.find(([w]) => after.includes(w));
+    return { code: named?.[1] ?? "zh-CN", at: zh.index, end: zh.index + zh[0].length };
+  }
+  return null;
+}
+
+/**
  * The options the request fixes, in the registry's terms. At most one value per field (the
  * first that matches: negatives are written before positives so "sem música" wins over
  * "música"). Values are always allowed ones (`allowedValue`).
@@ -294,9 +324,11 @@ export function readRequest(text: string, o: { voices?: readonly { id: string; n
     put("text.target", String(len.seconds), len.at, len.end);
     put("duration", durationBucket(len.seconds), len.at, len.end);
   }
-  const lang = captionLanguage(f, raw);
+  // The captions' language: a language named, else a translation asked (in the language the
+  // person wrote), else nothing (the language spoken stays, 9.5b).
+  const lang = captionLanguage(f, raw) ?? translationAsked(f, raw);
   if (lang) {
-    put("captions.on", "yes", lang.at, lang.end);
+    if (lang.code !== "spoken") put("captions.on", "yes", lang.at, lang.end);
     put("captions.language", lang.code, lang.at, lang.end);
   }
   for (const c of captionColors(f)) put(c.field, c.value, c.at, c.end);

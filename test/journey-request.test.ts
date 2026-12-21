@@ -45,6 +45,20 @@ describe("readRequest", () => {
     expect(read("legendas em todo o vídeo")).toEqual({ "captions.on": "yes" });
   });
 
+  it("a translation asked without a language: the language the request is written in; 'without' keeps the spoken one", () => {
+    expect(read("resumo de 45s traduzido")).toMatchObject({ "text.target": "45", "captions.language": "pt-BR", "captions.on": "yes" });
+    expect(read("faça um resumo e traduza")["captions.language"]).toBe("pt-BR");
+    expect(read("resumen de 45s traducido")["captions.language"]).toBe("es");
+    expect(read("translate it, 45s summary")["captions.language"]).toBe("en");
+    expect(read("做一个45秒的摘要并翻译")["captions.language"]).toBe("zh-CN");
+    expect(read("翻译成英文")["captions.language"]).toBe("en");
+    expect(read("resumo de 45s sem tradução")).toEqual({ "text.level": "summary", "text.target": "45", duration: "31-60", "captions.language": "spoken" });
+    expect(read("summary without translation")["captions.language"]).toBe("spoken");
+    expect(read("不要翻译")["captions.language"]).toBe("spoken");
+    // A summary that says nothing of the language fixes none.
+    expect(read("resumo de 45s")["captions.language"]).toBeUndefined();
+  });
+
   it("a language alone after em/in/para is the video's language: its captions are in it", () => {
     expect(read("quero um resumo de 45 segundos em inglês")).toMatchObject({ "text.target": "45", "captions.language": "en", "captions.on": "yes" });
     expect(read("faça uma versão em espanhol")["captions.language"]).toBe("es");

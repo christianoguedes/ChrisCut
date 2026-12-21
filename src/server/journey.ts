@@ -1080,7 +1080,7 @@ export const FIELD_MEANING: Record<string, string> = {
   "captions.color": "the captions' text color",
   "captions.highlight": "the color of the word being said (animated captions)",
   "captions.font": "the captions' font family",
-  "captions.language": "the captions' language: spoken (as said), or a language code to translate them into (\"captions in English\" → en)",
+  "captions.language": "the captions' language: spoken (as said: the default; a summary or any request that names no language keeps it), or a language code to translate them into (\"captions in English\" → en; a translation asked without naming the language → the language the request is written in)",
   "cuts.pace": "how fast the edit cuts",
   "animations.on": "animations (motion graphics) in the edit",
   "animations.style": "the animations' style",
