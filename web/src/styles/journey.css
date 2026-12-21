@@ -204,7 +204,11 @@ textarea.jm-request:focus { outline: 1.5px solid var(--accent); outline-offset: 
 .jm-text { display: flex; flex-direction: column; gap: 12px; }
 /* The toolbar: what the edit becomes, the level, the target, the language; the kinds of cut under it. Stays on top. */
 .jm-tbar { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; gap: 10px; margin: 0 -4px; padding: 14px 4px 10px; border-bottom: 1px solid var(--line); background: var(--bg); }
-.jm-tbar .jm-counters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: var(--text); }
+.jm-tbar .jm-counters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; font-size: 13px; color: var(--text); }
+/* A control's source mark sits against it, never halfway to the next control. */
+.jm-level-wrap > .jm-src-wrap, .jm-target-wrap > .jm-src-wrap, .jm-translate-wrap > .jm-src-wrap,
+.jm-level-wrap > .jm-restore, .jm-target-wrap > .jm-restore, .jm-translate-wrap > .jm-restore { margin-left: -3px; }
+.jm-tbar .btn.jm-translate { display: inline-flex; align-items: center; gap: 6px; }
 .jm-tbar .jm-kinds { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .jm-tbar .jm-kind { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 6px 0 10px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); color: var(--text); font-size: 12px; }
 .jm-stat { display: inline-flex; align-items: baseline; gap: 8px; }
@@ -245,28 +249,47 @@ textarea.jm-request:focus { outline: 1.5px solid var(--accent); outline-offset: 
 .jm-counters { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
 
 /* ---------- S4 script: band, rows, sketch, whole video ---------- */
-.jm-script-title { flex: 1; }
+/* The head: the title with its length and the pills on one line, the idea under it (04-script-talk.png). */
+.jm-script-head { flex-direction: column; align-items: stretch; gap: 10px; }
+.jm-script-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
+.jm-script-title > .jm-h1 { min-width: 0; overflow-wrap: anywhere; }
+.jm-script-head > .jm-idea { align-items: flex-start; }
 .jm-script-tools { display: flex; align-items: center; gap: 6px; }
 .jm-band { display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: var(--panel-2); cursor: pointer; }
 .jm-band-seg { min-width: 4px; border-right: 1px solid var(--bg); opacity: .85; }
 .jm-band-seg:hover, .jm-band-seg.on { opacity: 1; }
 .jm-band-bg { background: var(--panel-2); }
 .jm-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); }
-.jm-script-cols { display: grid; grid-template-columns: 28px 64px minmax(0, 1fr) 90px 28px; gap: 10px; padding: 0 10px; font-size: 11px; color: var(--muted); }
+/* The column titles and every line share one grid (12.1): shot · what is seen · heard · on screen · ✕. */
+.jm-script-cols, .jm-beat { display: grid; grid-template-columns: 150px minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, .9fr) 28px; column-gap: 14px; }
+.jm-script-cols { padding: 0 12px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .jm-beats { display: flex; flex-direction: column; gap: 6px; position: relative; }
-.jm-beat { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+.jm-beat { align-items: start; row-gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); cursor: pointer; }
 .jm-beat:focus-visible { outline: 1.5px solid var(--accent); }
-.jm-beat.open { border-color: var(--accent); }
-.jm-beat > .jm-row { flex-wrap: nowrap; }
-.jm-beat-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
-.jm-beat-open, .jm-beat-edit { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
-.jm-beat-bg { position: absolute; inset: 0; }
+.jm-beat.open { border-color: var(--audio); box-shadow: 0 0 0 1px var(--audio); cursor: default; }
+.jm-beat.jm-beat-bg { background: var(--panel-2); cursor: default; }
+.jm-beat > .jm-beat-open { grid-column: 1 / -1; }
+.jm-c1 { display: flex; align-items: flex-start; gap: 8px; }
+.jm-c1 > .jm-grip { align-self: center; }
+.jm-c1-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 12px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.jm-c1-meta > .jm-num { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 700; color: var(--text); }
+.jm-c2 { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.jm-c2 > .jm-muted { font-size: 12px; line-height: 1.35; }
+.jm-c3 { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; }
+.jm-c4 { font-size: 13px; line-height: 1.4; }
+.jm-screen { color: #e0b040; }
+.jm-beat-title { min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.35; }
+.jm-beat-open, .jm-beat-edit { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.jm-basis { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.jm-legend .jm-basis { align-self: center; }
 .jm-grip { flex: none; width: 20px; height: 28px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: grab; touch-action: none; }
 .jm-grip.off { cursor: help; opacity: .45; }
 .jm-beat-rm { flex: none; }
 .jm-thumb { position: relative; flex: none; width: 64px; height: 36px; border-radius: 5px; object-fit: cover; background: var(--panel-2); overflow: hidden; }
 .jm-thumb-icon { display: grid; place-items: center; color: var(--muted); }
-.jm-says { font-size: 12px; color: var(--muted); font-style: italic; }
+.jm-says { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; color: var(--text); }
+.jm-beat.open .jm-says { display: block; }
+.jm-from { font-size: 11px; }
 .jm-why { font-size: 12px; color: var(--muted); }
 .jm-c1, .jm-c2, .jm-c3, .jm-c4 { min-width: 0; }
 .jm-dragging { opacity: .85; box-shadow: 0 8px 24px #0006; z-index: 5; position: relative; cursor: grabbing; }
@@ -274,25 +297,52 @@ textarea.jm-request:focus { outline: 1.5px solid var(--accent); outline-offset: 
 .jm-reordering .jm-beat:not(.jm-dragging) { transition: transform .1s; }
 .jm-drop { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); border-radius: 1px; pointer-events: none; }
 .jm-restore { font-size: 12px; }
-.jm-sketch { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
-.jm-sketch-box { position: relative; flex: none; width: 120px; display: flex; flex-direction: column; gap: 4px; }
-.jm-sketch-img { width: 120px; height: 68px; border-radius: 6px; object-fit: cover; background: var(--panel-2); }
-.jm-sketch-text { font-size: 11px; color: var(--muted); line-height: 1.3; }
+/* The sketch (12.2, 12): the open line in the frame's shape, its picture covering it, the words on screen over it. */
+.jm-sketch { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.jm-sketch > .jm-small-caps { align-self: flex-start; }
+.jm-sketch-box { position: relative; flex: none; width: 150px; display: grid; place-items: center; overflow: hidden; border-radius: 8px; }
+.jm-sketch-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--panel-2); }
+.jm-sketch-text { position: relative; padding: 4px 8px; text-align: center; font-size: 14px; font-weight: 700; color: #fff; line-height: 1.25; text-shadow: 0 1px 3px #000c; }
 .jm-sketch-tag { position: absolute; top: 4px; left: 4px; padding: 0 5px; border-radius: 4px; background: #000a; color: #fff; font-size: 10px; }
-.jm-whole-row, .jm-whole-line { display: flex; align-items: center; gap: 10px; min-height: 30px; font-size: 13px; }
-.jm-whole-v { flex: 1; min-width: 0; color: var(--muted); }
+/* A row of "The whole video": icon, the label over its value, a chevron (12.2, 13). */
+.jm-whole-line { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line); padding-top: 4px; }
+.jm-card-head + .jm-whole-line { border-top: 0; padding-top: 0; }
+.jm-whole-row {
+  flex: 1; min-width: 0; display: grid; grid-template-columns: 18px minmax(0, 1fr) 14px; column-gap: 10px; align-items: center;
+  padding: 5px 6px; border: 0; border-radius: 7px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.jm-whole-row:hover { background: var(--panel-2); }
+.jm-whole-row > .ii:first-child { grid-row: 1 / 3; color: var(--muted); }
+.jm-whole-row > .jm-small-caps, .jm-whole-row > .jm-whole-v { grid-column: 2; }
+.jm-whole-row > .ii:last-child { grid-column: 3; grid-row: 1 / 3; color: var(--muted); }
+.jm-whole-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.jm-adds { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* ---------- S5 framing ---------- */
-.jm-shots { display: flex; flex-direction: column; gap: 12px; }
-.jm-shot { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
-.jm-shot-title { flex: 1; font-size: 13px; font-weight: 600; }
-.jm-shot-frame { position: relative; border-radius: 7px; overflow: hidden; background: #000; }
-.jm-shot-img { display: block; width: 100%; height: auto; }
-.jm-shot-frame .rf-box { position: absolute; border: 2px solid #fff9; border-radius: 4px; background: none; cursor: pointer; }
-.jm-shot-frame .rf-box:hover { border-color: #fff; }
-.jm-shot-frame .rf-box.on { border-color: var(--audio); box-shadow: 0 0 0 2px #0006; }
-.jm-crop { position: relative; overflow: hidden; border-radius: 7px; background: #000; }
-.jm-result, .jm-result-box { display: flex; flex-direction: column; gap: 6px; }
+/* Cards in a grid (05-framing.png): the frame as recorded with the window that will be seen lit and the
+   rest dimmed, the people as numbered boxes, the line's number and title under it. */
+.jm-step-head { flex-wrap: wrap; }
+.jm-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; align-items: start; }
+.jm-shots > .jm-link, .jm-shots > .jm-empty { grid-column: 1 / -1; justify-self: start; }
+.jm-shot { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); cursor: pointer; }
+.jm-shot:hover { border-color: var(--muted); }
+.jm-shot.on { border-color: var(--audio); box-shadow: 0 0 0 1px var(--audio); }
+.jm-shot > .jm-shot-head { order: 2; min-width: 0; padding: 0 2px; }
+.jm-shot-head > .jm-num { font-size: 13px; font-weight: 700; }
+.jm-shot-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.jm-shot-frame { order: 1; position: relative; display: grid; place-items: center; overflow: hidden; border-radius: 7px; background: #000; }
+.jm-shot-img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.jm-crop { position: absolute; z-index: 1; border: 2px solid var(--audio); border-radius: 3px; box-shadow: 0 0 0 999px #000a; pointer-events: none; }
+.jm-shot-frame .rf-box { position: absolute; z-index: 2; padding: 0; border: 1.5px dashed #fffa; border-radius: 4px; background: none; cursor: pointer; }
+.jm-shot-frame .rf-box:hover { border-color: #fff; border-style: solid; }
+.jm-shot-frame .rf-box.sel { border: 2px solid var(--audio); }
+.jm-shot-frame .rf-tag { top: 3px; left: 3px; padding: 0 5px; font-size: 11px; line-height: 16px; border-radius: 4px; }
+.jm-shot-frame .rf-box.sel .rf-tag { background: var(--audio); }
+.jm-shot > .jm-shot-error { position: absolute; top: 14px; right: 14px; z-index: 3; }
+/* How it looks: the chosen shot cropped to its window, in the frame's shape, never wider than the column
+   nor taller than about half the window (--ar = width / height of the frame). */
+.jm-result { display: flex; justify-content: center; }
+.jm-result-box { position: relative; overflow: hidden; width: min(100%, calc(min(36vh, 320px) * var(--ar, .5625))); border-radius: 8px; background: #000; }
 
 /* ---------- S6 narration ---------- */
 .jm-lines, .jm-review-lines { display: flex; flex-direction: column; gap: 6px; }

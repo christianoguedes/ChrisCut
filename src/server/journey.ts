@@ -172,7 +172,8 @@ function fieldLine(id: string, value: string | undefined): string {
 export function planNote(plan: JourneyPlan): string {
   const steps = plan.steps.filter((s) => s.applicable && s.on).map((s) => t(`journey.step.${s.id}` as "journey.title"));
   const asked = Object.values(plan.fields)
-    .filter((f) => f.source === "request")
+    // The length's bucket says less than a target the request named ("45" is not "up to 60 s").
+    .filter((f) => f.source === "request" && !(f.id === "duration" && plan.fields["text.target"]?.value !== undefined))
     .map((f) => fieldLine(f.id, f.value));
   return [t("journeySrv.notePlan", { steps: steps.join(", ") }), asked.length ? t("journeySrv.noteAsked", { fields: asked.join("; ") }) : ""].filter(Boolean).join(" ");
 }

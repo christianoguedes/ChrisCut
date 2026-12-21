@@ -166,10 +166,13 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       { class: "jm-c1" },
       grip,
       beatThumb(ctx, b),
-      h("span", { class: "jm-num" }, String(i + 1)),
-      ...(b.basis ? [h("span", { class: "jm-basis", style: `background:${BASIS_COLOR[b.basis]}`, "data-tip": t(`journey.script.basis.${b.basis}` as "journey.script.basis.memory") })] : []),
-      h("span", { class: "jm-muted" }, `${fmtClock(starts[i])}`),
-      h("span", { class: "jm-len" }, `${Math.round(b.seconds * 10) / 10} s`),
+      h(
+        "span",
+        { class: "jm-c1-meta" },
+        h("span", { class: "jm-num" }, String(i + 1), ...(b.basis ? [h("span", { class: "jm-basis", style: `background:${BASIS_COLOR[b.basis]}`, "data-tip": t(`journey.script.basis.${b.basis}` as "journey.script.basis.memory") })] : [])),
+        h("span", { class: "jm-muted" }, `${fmtClock(starts[i])}`),
+        h("span", { class: "jm-len jm-muted" }, `${Math.round(b.seconds * 10) / 10} s`),
+      ),
     );
     const second = h("div", { class: "jm-c2" }, typeTag(b), h("b", { class: "jm-beat-title" }, b.title), ...(b.how ? [h("div", { class: "jm-muted" }, b.how)] : []));
     let third: HTMLElement;
@@ -423,7 +426,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       ],
     },
     { id: "pace", field: "cuts.pace", icon: "film", listed: (d) => value(d, "cuts.pace") !== undefined && d.plan?.kind !== "talk", menu: () => ["slow", "medium", "fast"].map((v) => ({ label: valueLabel("cuts.pace", v), run: () => pick("cuts.pace", v) })) },
-    { id: "duration", field: "duration", icon: "history", listed: (d) => value(d, "duration") !== undefined, menu: () => DURATION_BUCKETS.map((v) => ({ label: valueLabel("duration", v), run: () => pick("duration", v) })) },
+    { id: "duration", field: "duration", icon: "history", listed: (d) => value(d, "duration") !== undefined, shown: (d) => (Number(value(d, "text.target")) > 0 ? fmtClock(Number(value(d, "text.target"))) : valueLabel("duration", value(d, "duration"))), menu: () => DURATION_BUCKETS.map((v) => ({ label: valueLabel("duration", v), run: () => pick("duration", v) })) },
   ];
   const yesNo = (field: string) => [
     { label: t("journey.value.yes"), run: () => pick(field, "yes") },

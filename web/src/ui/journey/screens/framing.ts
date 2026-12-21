@@ -179,7 +179,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const w = windowOf(s);
     // The picture cropped to the window with CSS: the image scaled so the window fills the box.
     const img = h("img", { src: api.reframeAssetFrameUrl(s.asset, s.at), alt: "", draggable: "false", style: `position:absolute;width:${100 / w.width}%;height:${100 / w.height}%;left:${(-w.left / w.width) * 100}%;top:${(-w.top / w.height) * 100}%;max-width:none` });
-    result.replaceChildren(h("div", { class: "jm-result-box", style: `aspect-ratio:${frame.width}/${frame.height}` }, img));
+    result.replaceChildren(h("div", { class: "jm-result-box", "data-act": "framing-result", style: `aspect-ratio:${frame.width}/${frame.height};--ar:${frame.width / frame.height}` }, img));
   };
 
   const marked = (label: string, field: string, control: HTMLElement) => {
