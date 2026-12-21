@@ -254,6 +254,17 @@ function captionLanguage(f: string, raw: string): { code: string; at: number; en
     const code = LANGS.find(([lre]) => lre.test(before[1]))?.[1];
     if (code) return { code, at: before.index, end: before.index + before[0].length };
   }
+  // A language alone after "em/in/para": "um resumo de 45 s em inglês", "versão em inglês",
+  // "45s summary in Spanish". The video is said in that language, so its captions are; when it
+  // is the language spoken already, the resolver makes it "spoken" (no translation).
+  const bare = /\b(?:em|in|en|para|pra|pro|into)\s+(?:o |a |el |the )?/g;
+  for (let m = bare.exec(f); m; m = bare.exec(f)) {
+    const rest = f.slice(m.index + m[0].length);
+    for (const [lre, code] of LANGS) {
+      const l = lre.exec(rest);
+      if (l) return { code, at: m.index, end: m.index + m[0].length + l[0].length };
+    }
+  }
   for (const [word, code] of ZH_LANGS) {
     const i = raw.indexOf(`${word}字幕`);
     if (i >= 0) return { code, at: i, end: i + word.length + 2 };

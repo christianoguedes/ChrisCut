@@ -318,6 +318,10 @@ describe("the request's own words, without a model (9.5b)", () => {
   it("captions in the language spoken are the spoken language: nothing to translate", () => {
     const plan = resolvePlan(ctxOf({ request: "legenda em português", material: [{ ...interview, language: "pt-BR" }] }), null);
     expect(plan.fields["captions.language"].value).toBe("spoken");
+    // The transcription's three-letter code ("por", from ElevenLabs) is the same language.
+    const scribe = resolvePlan(ctxOf({ request: "legenda em português", material: [{ ...interview, language: "por" }] }), null);
+    expect(scribe.fields["captions.language"].value).toBe("spoken");
+    expect(resolvePlan(ctxOf({ request: "legenda em inglês", material: [{ ...interview, language: "por" }] }), null).fields["captions.language"].value).toBe("en");
     expect(plan.fields["captions.on"].value).toBe("yes");
   });
 });

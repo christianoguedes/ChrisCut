@@ -180,7 +180,13 @@ export interface JourneyContext {
 
 /** The language spoken in the material ("pt"), from its first transcript; "" when unknown. */
 export function spokenOf(ctx: Pick<JourneyContext, "material">): string {
-  return ctx.material.find((m) => m.language)?.language?.split("-")[0].toLowerCase() ?? "";
+  const tag = ctx.material.find((m) => m.language)?.language?.split("-")[0].toLowerCase() ?? "";
+  // ElevenLabs answers ISO 639-3 ("por", "eng"): the canonical form is the two-letter code.
+  try {
+    return tag ? (Intl.getCanonicalLocales(tag)[0] ?? tag) : "";
+  } catch {
+    return tag;
+  }
 }
 
 /** The kind the material suggests (9.3). */

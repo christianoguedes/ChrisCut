@@ -45,6 +45,16 @@ describe("readRequest", () => {
     expect(read("legendas em todo o vídeo")).toEqual({ "captions.on": "yes" });
   });
 
+  it("a language alone after em/in/para is the video's language: its captions are in it", () => {
+    expect(read("quero um resumo de 45 segundos em inglês")).toMatchObject({ "text.target": "45", "captions.language": "en", "captions.on": "yes" });
+    expect(read("faça uma versão em espanhol")["captions.language"]).toBe("es");
+    expect(read("um resumo de 45s e tradução pro inglês")["captions.language"]).toBe("en");
+    expect(read("45s summary in Spanish")["captions.language"]).toBe("es");
+    expect(read("o vídeo em português")["captions.language"]).toBe("pt-BR");
+    // A word that only starts like a language is not one.
+    expect(read("um vídeo em inglesa")["captions.language"]).toBeUndefined();
+  });
+
   it("a negative wins over the positive it contains", () => {
     expect(read("sem música")["music.on"]).toBe("no");
     expect(read("sin subtítulos")["captions.on"]).toBe("no");

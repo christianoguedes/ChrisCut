@@ -444,13 +444,33 @@ describe("POST /api/text-ai/translate", () => {
     expect((await api("POST", "/api/text-ai/translate", { language: "es", items: [] })).status).toBe(404);
   });
 
-  it("an answer with a caption missing is sent back once, then refused", async () => {
+  it("a caption the answer skips is asked again alone; what came right is kept", async () => {
+    // The model always leaves out caption 2 when it gets the whole list, and wrongly numbers one.
+    model = answering((prompt) => {
+      const body = /<captions>\n([\s\S]*?)\n<\/captions>/.exec(prompt)![1].split("\n");
+      const items = body.map((l) => {
+        const m = /^(\d+): (.*)$/.exec(l)!;
+        return { i: Number(m[1]), text: `ES ${m[2]}` };
+      });
+      return { structured: { items: body.length > 1 ? [...items.filter((x) => x.i !== 2), { i: 99, text: "?" }] : items } };
+    });
+    const r = await api<{ texts: string[] }>("POST", "/api/text-ai/translate", { language: "es" });
+    expect(r.status).toBe(200);
+    expect(r.json.texts).toEqual(project.subtitles.items.map((it) => `ES ${it.text}`));
+    expect(calls).toHaveLength(3);
+    expect(calls[1].prompt).toContain("expected exactly one item for each caption given (3 items, with their own i), got 2");
+    expect(calls[2].prompt).toContain("These are only some captions of the video (1 of 3): translate each of them.");
+    expect(calls[2].prompt).toMatch(/<captions>\n2: [^\n]*\n<\/captions>/);
+  });
+
+  it("a caption never translated after the rounds is refused, with how many", async () => {
     model = answering(() => ({ structured: { items: [{ i: 0, text: "a" }, { i: 1, text: "b" }] } }));
     const r = await api<{ code: string; error: string }>("POST", "/api/text-ai/translate", { language: "es" });
     expect(r.status).toBe(502);
     expect(r.json.code).toBe("bad_answer");
-    expect(calls).toHaveLength(2);
-    expect(calls[1].prompt).toContain("expected exactly one item for each caption 0 to 2");
+    expect(r.json.error).toBe(t("textAi.badAnswer", { detail: "1 captions were not translated" }));
+    // The whole list (sent back once), then caption 2 alone twice (each sent back once).
+    expect(calls).toHaveLength(6);
   });
 
   it("refuses an unknown language and a project without captions", async () => {

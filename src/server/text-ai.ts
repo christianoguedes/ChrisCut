@@ -81,7 +81,9 @@ export interface TextAiHost {
 /** Script entries per keywords request. */
 export const KEYWORD_CHUNK = 1500;
 /** Captions per translate request. */
-export const TRANSLATE_CHUNK = 150;
+export const TRANSLATE_CHUNK = 60;
+/** Requests per chunk: the whole chunk, then what is still missing. */
+const TRANSLATE_ROUNDS = 3;
 /** Length of a highlight (s). */
 export const HIGHLIGHT_MIN = 15;
 export const HIGHLIGHT_MAX = 60;
@@ -682,21 +684,32 @@ async function translate(host: TextAiHost, rt: Runtime, body: Record<string, unk
   const texts = items.map((it) => it.text);
   const flat = (s: string) => s.replace(/\r?\n/g, "\\n");
   const chunks = Math.ceil(items.length / TRANSLATE_CHUNK);
+  const line = (i: number) => `${i}: ${flat(items[i].text)}${items[i].context ? `  «in: ${flat(items[i].context!)}»` : ""}`;
+  const schema = z.object({ items: z.array(z.object({ i: z.number().int(), text: z.string() })) });
   for (let c = 0; c < chunks; c++) {
     const lo = c * TRANSLATE_CHUNK;
     const hi = Math.min(items.length - 1, lo + TRANSLATE_CHUNK - 1);
-    const lines = items.slice(lo, hi + 1).map((it, k) => `${lo + k}: ${flat(it.text)}${it.context ? `  «in: ${flat(it.context)}»` : ""}`);
-    const part = chunks > 1 ? `These are captions ${lo} to ${hi} of ${items.length}.\n` : "";
-    const prompt = `${part}Target language: ${languageName(language)}.\n<captions>\n${lines.join("\n")}\n</captions>`;
-    const schema = z.object({ items: z.array(z.object({ i: intIn(lo, hi), text: z.string() })) });
-    const check = (a: { items: { i: number }[] }) => {
-      const seen = new Set(a.items.map((x) => x.i));
-      const problems: string[] = [];
-      if (a.items.length !== hi - lo + 1 || seen.size !== hi - lo + 1) problems.push(`items: expected exactly one item for each caption ${lo} to ${hi} (${hi - lo + 1} items), got ${a.items.length}`);
-      return problems;
-    };
-    const a = await askValid(rt, TRANSLATE_SYSTEM, TRANSLATE_SCHEMA, schema, prompt, signal, { check });
-    for (const x of a.items) texts[x.i] = x.text.replace(/\\n/g, "\n").trim() || items[x.i].text;
+    // What the model answered for this chunk; an entry it skipped, merged or numbered wrong is
+    // asked again alone (a long list rarely comes back whole, and one miss must not lose the rest).
+    let todo = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
+    for (let round = 0; todo.length && round < TRANSLATE_ROUNDS; round++) {
+      const all = todo.length === hi - lo + 1;
+      const part = all ? (chunks > 1 ? `These are captions ${lo} to ${hi} of ${items.length}.\n` : "") : `These are only some captions of the video (${todo.length} of ${items.length}): translate each of them.\n`;
+      const prompt = `${part}Target language: ${languageName(language)}.\n<captions>\n${todo.map(line).join("\n")}\n</captions>`;
+      const want = new Set(todo);
+      const check = (a: { items: { i: number }[] }) => {
+        const got = new Set(a.items.map((x) => x.i).filter((i) => want.has(i)));
+        return got.size === want.size ? [] : [`items: expected exactly one item for each caption given (${want.size} items, with their own i), got ${got.size}`];
+      };
+      const a = await askValid(rt, TRANSLATE_SYSTEM, TRANSLATE_SCHEMA, schema, prompt, signal, { check, lenient: true });
+      for (const x of a.items) {
+        if (!want.has(x.i)) continue;
+        want.delete(x.i);
+        texts[x.i] = x.text.replace(/\\n/g, "\n").trim() || items[x.i].text;
+      }
+      todo = [...want];
+    }
+    if (todo.length) throw new TextAiError(502, t("textAi.badAnswer", { detail: `${todo.length} captions were not translated` }), "bad_answer");
     progress((c + 1) / chunks);
   }
   return { language, texts };
