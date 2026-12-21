@@ -246,17 +246,37 @@ describe("the text: cuts, prebuild, draftProject", () => {
     const first = new Set(doc.tokens.filter((k) => ["Olá", "pessoal", "hoje", "vamos", "falar"].includes(k.text)).map((k) => k.key));
     const r = syncScriptToText(s, doc, first);
     expect(r.removed.map((b) => b.id)).toEqual(["b1"]);
-    // "de … fácil" (2.4 s) is new, after nothing of fala: at the end.
-    expect(r.script.beats.map((b) => b.id)).toEqual(["b9", "b10"]);
-    expect(r.script.beats[1].words).toMatchObject({ asset: "fala" });
-    expect(r.script.beats[0]).toBe(anim);
-    expect(r.script.seconds).toBeCloseTo(3 + r.script.beats[1].seconds, 6);
+    // "de … fácil" (2.4 s) is new, after nothing of fala: before the animation that closed the script.
+    expect(r.script.beats.map((b) => b.id)).toEqual(["b10", "b9"]);
+    expect(r.script.beats[0].words).toMatchObject({ asset: "fala" });
+    expect(r.script.beats[1]).toBe(anim);
+    expect(r.script.seconds).toBeCloseTo(3 + r.script.beats[0].seconds, 6);
     // Nothing cut: b1 keeps its place, the rest comes right after it.
     const r2 = syncScriptToText(s, doc, new Set());
     expect(r2.script.beats.map((b) => b.id)).toEqual(["b1", "b10", "b9"]);
     // A move then a sync keeps the person's order.
     const moved = moveBeat({ ...d, script: s }, "b9", 0);
     expect(syncScriptToText(moved.script!, doc, new Set()).script.beats.map((b) => b.id)).toEqual(["b9", "b1", "b10"]);
+  });
+
+  it("syncScriptToText: a camera line with no words stands for the speech, and a closing animation stays last (bug of 21/12)", () => {
+    const d = draft();
+    const { doc } = textDoc(empty(), d, sources, scripts);
+    const anim = { id: "b2", title: "Animação final", seconds: 7, shows: "", how: "", uses: ["animation" as const], type: "animation" as const };
+    const summary = { id: "b1", title: "Resumo da fala", seconds: 38, shows: "fala", how: "Enquadramento fechado em quem fala", uses: ["footage" as const], type: "camera" as const };
+    const r = syncScriptToText({ ...script2(), beats: [summary, anim] }, doc, new Set());
+    // The speech takes the summary line's place, with its treatment; the animation is still last.
+    expect(r.script.beats.at(-1)).toBe(anim);
+    expect(r.script.beats.some((b) => b.id === "b1")).toBe(false);
+    const speech = r.script.beats.slice(0, -1);
+    expect(speech.length).toBeGreaterThan(0);
+    for (const b of speech) expect(b).toMatchObject({ type: "camera", words: { asset: "fala" }, how: "Enquadramento fechado em quem fala" });
+    expect(r.removed).toEqual([]);
+    // With a camera line that has words, new speech goes after the last camera line, before the ending.
+    const intro = { ...anim, id: "b8", title: "Abertura" };
+    const r2 = syncScriptToText({ ...script2(), beats: [intro, script2().beats[0], anim] }, doc, new Set());
+    expect(r2.script.beats[0]).toBe(intro);
+    expect(r2.script.beats.at(-1)).toBe(anim);
   });
 });
 

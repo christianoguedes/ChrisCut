@@ -882,6 +882,24 @@ const SOURCE_LABEL: Record<PrefillSource, string> = {
 
 const fmtT = (s: number) => (Math.round(s * 10) / 10).toString();
 
+/**
+ * The steps a build reports, in the order the chriscut-auto-edit skill builds (17.2): what the
+ * screen shows while the assistant works. The Text step's cuts are done in code, so they are
+ * a step only when that step is off and the script keeps speech.
+ */
+export function buildProgress(steps: { id: StepId; on: boolean }[], script: DirectorScript, fields: FinalField[] = []): string[] {
+  const on = (s: StepId) => !!steps.find((x) => x.id === s)?.on;
+  const yes = (id: string) => fields.find((f) => f.id === id)?.final === "yes";
+  const out: string[] = [];
+  if (!on("text") && script.beats.some((b) => b.words)) out.push("cuts");
+  if (yes("broll.on") || script.beats.some((b) => b.type === "broll" || b.uses.includes("broll"))) out.push("broll");
+  for (const s of ["framing", "narration", "captions"] as const) if (on(s)) out.push(s);
+  if (script.beats.some((b) => b.type === "animation" || b.type === "overlay" || b.type === "scene" || b.type === "moment")) out.push("animations");
+  if (on("music")) out.push("music");
+  out.push("check");
+  return out;
+}
+
 /** The `<journey-plan>` block (9.9, 7.4). Never carries `because`, `why` or `alt`: they are for the person. */
 export function journeyPlanBlock(
   plan: JourneyPlan,
@@ -921,13 +939,15 @@ export function journeyPlanBlock(
   for (const s of STEP_ORDER) {
     const st = stepOn.get(s);
     if (!st?.on) continue;
-    if (s === "text") left.push("text (cuts already applied)");
-    else if (s === "framing") left.push(b.decisions?.framing.length ? "framing: decided by the person" : "framing: follow the fields");
+    if (s === "text") continue; // its cuts are on the timeline: done in code
+    if (s === "framing") left.push(b.decisions?.framing.length ? "framing: decided by the person" : "framing: follow the fields");
     else if (s === "narration") left.push("narration: generate the lines below");
     else if (s === "music") left.push(b.decisions?.music ? "music: the track below" : "music: yours to choose within the fields");
     else if (s === "captions") left.push("captions: create the items");
   }
   if (left.length) out.push(`left to you: ${left.join(" · ")}`);
+  const progress = buildProgress(b.steps, b.script, b.fields);
+  out.push(`progress: report these steps with auto_edit_progress, in this order (short labels in the interface language): ${progress.join(" · ")}. Mark a step running when you start it and done when it is finished, before you start the next one; no step for what was done in code.`);
   const d = b.decisions;
   if (d && (d.framing.length || d.narration.length || d.music || d.captions)) {
     out.push("decisions:");

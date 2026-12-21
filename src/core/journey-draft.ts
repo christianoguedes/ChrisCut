@@ -402,7 +402,10 @@ export function beatKeys(b: ScriptBeat, doc: ScriptDoc): string[] {
   return doc.tokens.filter((k) => !k.cut && inside(r, k)).map((k) => k.key);
 }
 
-/** The script kept true to the Text step (7.3), in code. Never moves the lines that exist. */
+/**
+ * The script kept true to the Text step (7.3), in code. Never moves the lines that exist; a camera
+ * line that names no words of a file with speech is replaced by that speech (its treatment kept).
+ */
 export function syncScriptToText(script: DirectorScript, doc: ScriptDoc, cuts: ReadonlySet<string>): { script: DirectorScript; removed: ScriptBeat[] } {
   const removed: ScriptBeat[] = [];
   const beats: ScriptBeat[] = [];
@@ -451,6 +454,8 @@ export function syncScriptToText(script: DirectorScript, doc: ScriptDoc, cuts: R
     }
   }
   if (cur) runs.push(cur);
+  /** The treatment of a camera line the speech of a file replaced, for every new line of that file. */
+  const heldHow = new Map<string, string>();
   let nextId = Math.max(0, ...[...script.beats, ...beats].map((b) => Number(b.id.slice(1)) || 0)) + 1;
   for (const run of runs) {
     const from = run.toks[0].srcStart;
@@ -469,11 +474,26 @@ export function syncScriptToText(script: DirectorScript, doc: ScriptDoc, cuts: R
       words: { asset: run.asset, from, to },
       basis: "material",
     };
+    const how = heldHow.get(run.asset);
+    if (how) nb.how = how;
     const same = beats.map((b, i) => ({ b, i })).filter(({ b }) => b.type === "camera" && b.words?.asset === run.asset);
     const before = same.filter(({ b }) => b.words!.to <= from + EPS).sort((a, b) => b.b.words!.to - a.b.words!.to)[0];
     if (before) beats.splice(before.i + 1, 0, nb);
     else if (same.length) beats.splice(same[0].i, 0, nb);
-    else beats.push(nb);
+    else {
+      // A camera line of this file that names no words ("the summary of the speech") stands for
+      // its speech: the speech takes its place, with its treatment. Else the speech goes after
+      // the last camera line, never after a closing line (an ending animation stays last).
+      const holder = beats.findIndex((b) => b.type === "camera" && !b.words && (!b.source || b.source === run.asset));
+      if (holder >= 0) {
+        const h = beats[holder];
+        if (h.how) heldHow.set(run.asset, (nb.how = h.how));
+        beats.splice(holder, 1, nb);
+      } else {
+        const lastCamera = beats.map((b) => b.type).lastIndexOf("camera");
+        beats.splice(lastCamera >= 0 ? lastCamera + 1 : beats.length > 1 ? beats.length - 1 : 0, 0, nb);
+      }
+    }
   }
   const changed = removed.length > 0 || beats.length !== script.beats.length || beats.some((b, i) => b !== script.beats[i]);
   if (!changed) return { script, removed };

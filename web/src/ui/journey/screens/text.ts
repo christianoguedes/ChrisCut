@@ -643,12 +643,14 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     });
   };
 
+  // A summary asked on the first screen whose script keeps no speech (the planner did not
+  // write one, or was not there): asked now, once, with the target. Read before the script
+  // follows the text, which turns the speech no line covers into lines of its own (all of it).
+  const first = ctx.draft();
+  const noSummary = value(first, "text.level") === "summary" && ctx.scripts().size > 0 && !first.script?.beats.some((b) => b.words) && ctx.canAsk();
   // The script follows the text once on entry (the plan's lines against what is cut now).
   change((d) => d);
-  // A summary asked on the first screen whose script keeps no speech (the planner did not
-  // write one, or was not there): asked now, once, with the target.
-  const first = ctx.draft();
-  if (value(first, "text.level") === "summary" && ctx.scripts().size && !first.script?.beats.some((b) => b.words) && ctx.canAsk()) void makeSummary();
+  if (noSummary) void makeSummary();
   drops.push(
     ctx.onEvent((ev) => {
       if (ev.type === "transcript" || (ev as { type: string }).type === "journey-start") {

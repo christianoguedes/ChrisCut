@@ -1,6 +1,7 @@
 /** S9. Building: the only moment something is made (docs/AI-JOURNEY.md 17). */
 import type { AutoEditRun } from "../../../../../src/core/auto-edit.js";
 import { contentKey } from "../../../../../src/core/content-key.js";
+import { buildProgress } from "../../../../../src/core/journey.js";
 import { buildTranslation, cutKeys, draftFinals, prebuild, textPhrases, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
 import { t } from "../../../../../src/i18n/index.js";
 import { api, withEnvelope, type ApiFailure, type JourneyBuild } from "../../../api.js";
@@ -94,21 +95,26 @@ async function startBuild(ctx: JourneyCtx): Promise<void> {
 }
 registerBuilder(startBuild);
 
-/** The lines expected before the assistant reports its own steps (17.2, control 2). */
+/**
+ * The lines expected before the assistant reports its own steps (17.2, control 2): the steps of
+ * `buildProgress`, in the order the block asks the assistant to report them.
+ */
 export function expectedLines(d: JourneyDraft): BusyStage[] {
-  const on = (f: string) => value(d, f) === "yes";
+  const { fields, steps } = draftFinals(d);
   const out: BusyStage[] = [{ id: "cut", label: t("journey.building.cut"), state: "done" }];
   const anims = (d.script?.beats ?? []).filter((b) => b.type === "animation" || b.type === "scene" || b.type === "moment" || b.type === "overlay");
-  for (const b of anims.slice(0, 4)) out.push({ id: `a-${b.id}`, label: t("journey.building.animation", { title: b.title }), state: "waiting" });
-  if (anims.length > 4) out.push({ id: "a-more", label: `+${anims.length - 4}`, state: "waiting" });
-  if (on("broll.on")) out.push({ id: "broll", label: t("journey.building.broll"), state: "waiting" });
-  if (on("narration.on")) out.push({ id: "narration", label: t("journey.step.narration"), state: "waiting" });
-  if (on("framing.on")) out.push({ id: "framing", label: t("journey.step.framing"), state: "waiting" });
-  if (on("music.on")) out.push({ id: "music", label: t("journey.step.music"), state: "waiting" });
-  if (on("captions.on")) out.push({ id: "captions", label: t("journey.step.captions"), state: "waiting" });
   const lang = value(d, "captions.language");
-  if (on("captions.on") && lang && lang !== "spoken") out.push({ id: "translate", label: t("journey.building.translate"), state: "waiting" });
-  out.push({ id: "check", label: t("journey.building.check"), state: "waiting" });
+  for (const id of d.script ? buildProgress(steps, d.script, fields) : ["check"]) {
+    if (id === "cuts") continue;
+    if (id === "animations") {
+      for (const b of anims.slice(0, 4)) out.push({ id: `a-${b.id}`, label: t("journey.building.animation", { title: b.title }), state: "waiting" });
+      if (anims.length > 4) out.push({ id: "a-more", label: `+${anims.length - 4}`, state: "waiting" });
+      continue;
+    }
+    const label = id === "broll" ? t("journey.building.broll") : id === "check" ? t("journey.building.check") : t(`journey.step.${id}` as "journey.step.music");
+    out.push({ id, label, state: "waiting" });
+    if (id === "captions" && lang && lang !== "spoken") out.push({ id: "translate", label: t("journey.building.translate"), state: "waiting" });
+  }
   return out;
 }
 

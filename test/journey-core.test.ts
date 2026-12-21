@@ -8,6 +8,7 @@ import {
   fieldHow,
   journeyCheck,
   journeyPlanBlock,
+  buildProgress,
   JOURNEY_FIELDS,
   lookKey,
   observationsFor,
@@ -17,6 +18,7 @@ import {
   routineReady,
   stepApplies,
   validateProposal,
+  type DirectorScript,
   type JourneyContext,
   type MaterialFile,
   type Proposal,
@@ -358,6 +360,18 @@ describe("the captions' language is asked each time", () => {
 });
 
 describe("the build's block", () => {
+  it("progress: the steps in the order the skill builds, the speech cut only when the Text step is off (bug of 21/12)", () => {
+    const beats = [
+      { id: "b1", title: "Fala", seconds: 30, shows: "", how: "", uses: [], type: "camera", words: { asset: "a", from: 0, to: 30 } },
+      { id: "b2", title: "Fim", seconds: 5, shows: "", how: "", uses: ["animation"], type: "animation" },
+    ] as DirectorScript["beats"];
+    const script = { title: "x", idea: "", seconds: 35, layout: "sequence", beats } as DirectorScript;
+    const all = (["text", "framing", "narration", "music", "captions"] as const).map((id) => ({ id, on: true }));
+    expect(buildProgress(all, script)).toEqual(["framing", "narration", "captions", "animations", "music", "check"]);
+    expect(buildProgress(all.map((s) => (s.id === "text" ? { ...s, on: false } : s)), script)).toEqual(["cuts", "framing", "narration", "captions", "animations", "music", "check"]);
+    expect(buildProgress([], { ...script, beats: [] })).toEqual(["check"]);
+  });
+
   it("has the steps, fields with their sources, done, decisions, order; never because", () => {
     const c = ctxOf({ request: "two lines" });
     const plan = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "captions.lines", value: "two", quote: "two lines" }] })), { id: "j4c81kq0z" });
@@ -376,6 +390,9 @@ describe("the build's block", () => {
     expect(block).toContain("done in code before your turn (do not redo, do not undo): 19 cuts by the text");
     expect(block).toContain("- framing [b1]: follow the person at t=12.4 box=[0.21,0.1,0.48,0.92]");
     expect(block).toContain("order: set by the person by hand.");
+    // The Text step's cuts are done in code: not left to the assistant, no progress step for them.
+    expect(block).not.toContain("cuts already applied");
+    expect(block).toMatch(/progress: report these steps with auto_edit_progress, in this order[^\n]*: framing · captions · animations · check\. Mark a step running when you start it and done when it is finished/);
     expect(block).not.toContain("You asked");
     expect(journeyPlanBlock(plan, { fields: [], steps: [], script: plan.script })).not.toContain("order:");
   });
