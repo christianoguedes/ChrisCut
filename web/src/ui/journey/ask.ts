@@ -33,42 +33,67 @@ export async function revise(ctx: JourneyCtx, where: { step?: string; beat?: str
 
 export function askInput(o: { placeholder: string; where: { step?: string; beat?: string }; ctx: JourneyCtx; onDone?(plan: JourneyPlan): void; autofocus?: boolean }): HTMLElement {
   const { ctx } = o;
-  const input = h("input", { type: "text", "data-act": "ask-input", maxlength: String(ASK_MAX), placeholder: o.placeholder, "aria-label": o.placeholder }) as HTMLInputElement;
-  const send = h("button", { type: "submit", class: "ib sm flat", "data-act": "ask-send", "aria-label": t("journey.ask.send"), "data-tip": t("journey.ask.send") }) as HTMLButtonElement;
+  // A box to write in (several lines), not a one-line field: Enter sends, Shift+Enter breaks the line.
+  const input = h("textarea", { "data-act": "ask-input", rows: 2, maxlength: String(ASK_MAX), placeholder: o.placeholder, "aria-label": o.placeholder }) as HTMLTextAreaElement;
+  const send = h("button", { type: "submit", class: "ib sm jm-ask-send", "data-act": "ask-send", "aria-label": t("journey.ask.send"), "data-tip": t("journey.ask.send") }) as HTMLButtonElement;
   send.innerHTML = icon("send", 15);
-  const form = h("form", { class: "jm-ask" }, inlineIcon("sparkle", 14), input, send);
+  const open = h("button", { type: "button", class: "btn sm flat jm-ask-open", "data-act": "ask-open", "data-tip": t("journey.ask.open") }, inlineIcon("expand", 13), h("span", {}, t("journey.ask.open"))) as HTMLButtonElement;
+  open.onclick = () => ctx.setAssistant(true);
+  const error = h("div", { class: "jm-ask-error", role: "alert", hidden: true });
+  const form = h("form", { class: "jm-ask" }, input, h("div", { class: "jm-ask-bar" }, inlineIcon("sparkle", 14), open, h("span", { class: "jm-gap" }), send), error);
+  const grow = () => {
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
+  };
+  input.oninput = grow;
+  input.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  };
   const off = !ctx.canAsk();
   if (off) {
     form.classList.add("off");
     form.dataset.tip = t("journey.ask.off");
     input.readOnly = true;
     send.disabled = true;
+    open.hidden = true;
     input.onclick = () => ctx.openSettings("assistentes");
   }
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const text = input.value.trim();
-    if (!text || off || form.classList.contains("busy")) return;
+  let last = "";
+  const run = async (text: string) => {
     form.classList.add("busy");
     form.classList.remove("failed");
+    error.hidden = true;
     input.disabled = true;
     send.disabled = true;
     send.replaceChildren(spinner(14));
     try {
       const r = await revise(ctx, o.where, text);
       input.value = "";
-      send.innerHTML = icon("send", 15);
-      send.dataset.tip = t("journey.ask.send");
+      grow();
       o.onDone?.(r.plan);
     } catch (err) {
+      // Said where it can be read, with a way to try again (never only a tooltip).
+      last = text;
       form.classList.add("failed");
-      send.innerHTML = icon("warning", 15);
-      send.dataset.tip = t("journey.ask.failed", { error: (err as Error).message || "?" });
+      const again = h("button", { type: "button", class: "btn sm", "data-act": "ask-retry" }, t("journey.ask.retry"));
+      again.onclick = () => void run(last);
+      error.replaceChildren(inlineIcon("warning", 13), h("span", {}, t("journey.ask.failed", { error: (err as Error).message || "?" })), again);
+      error.hidden = false;
     } finally {
+      send.innerHTML = icon("send", 15);
       form.classList.remove("busy");
       input.disabled = false;
       send.disabled = false;
     }
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text || off || form.classList.contains("busy")) return;
+    void run(text);
   };
   if (o.autofocus) window.setTimeout(() => input.focus(), 0);
   return form;

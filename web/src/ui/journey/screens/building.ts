@@ -1,7 +1,7 @@
 /** S9. Building: the only moment something is made (docs/AI-JOURNEY.md 17). */
 import type { AutoEditRun } from "../../../../../src/core/auto-edit.js";
 import { contentKey } from "../../../../../src/core/content-key.js";
-import { draftFinals, prebuild, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
+import { buildTranslation, cutKeys, draftFinals, prebuild, textPhrases, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
 import { t } from "../../../../../src/i18n/index.js";
 import { api, withEnvelope, type ApiFailure, type JourneyBuild } from "../../../api.js";
 import { busyCard, type BusyStage } from "../../ai-busy.js";
@@ -19,6 +19,12 @@ export function buildBody(ctx: JourneyCtx, d: JourneyDraft, base: string, prebui
     .map(([beat, s]) => ({ beat, target: s.target! }));
   const narration = value(d, "narration.on") === "yes" ? narratedLines(d).map((l) => ({ beat: l.beat.id, text: l.text, ...(l.tone ? { tone: l.tone } : {}) })) : [];
   const tr = d.music.track;
+  // The translation checked in the Text step (11.4) goes with the captions, for the phrases the edit keeps.
+  let translation: ReturnType<typeof buildTranslation>;
+  if (value(d, "captions.on") === "yes" && d.text.translation) {
+    const doc = ctx.doc();
+    translation = buildTranslation(d, textPhrases(doc, new Map(d.text.fixes)), cutKeys(d, doc, ctx.scripts()));
+  }
   return {
     plan: d.plan!.id,
     base,
@@ -31,7 +37,7 @@ export function buildBody(ctx: JourneyCtx, d: JourneyDraft, base: string, prebui
       framing,
       narration,
       ...(tr && value(d, "music.on") === "yes" ? { music: { from: tr.from, id: tr.id } } : {}),
-      captions: { what: d.captions.what },
+      captions: { what: d.captions.what, ...(translation ? { translation } : {}) },
     },
   };
 }

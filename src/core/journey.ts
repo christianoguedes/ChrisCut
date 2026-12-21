@@ -238,6 +238,8 @@ export const JOURNEY_FIELDS: readonly FieldDef[] = [
     fallback: (ctx) => (ctx.hints?.textLevel ? mat(ctx.hints.textLevel, `journey.why.level.${ctx.hints.textLevel}`) : def("standard")),
   },
   { id: "text.pause", step: "text", type: { kind: "number", min: 0.1, max: 60 }, crossKind: true, fallback: () => def("10") },
+  /** The length the person wants for the edit, in seconds (the Text step's "Target"); "0": none ("Free"); unset: the duration bucket's top. */
+  { id: "text.target", step: "text", type: { kind: "number", min: 0, max: 7200 }, crossKind: false, fallback: () => undefined },
   { id: "text.jumpZoom", step: "text", type: YESNO, crossKind: true, fromFacts: (f) => yn(f.zooms.jump > 0), fallback: (ctx) => def(yn(ctx.hints?.jumpZoom ?? true)) },
   { id: "framing.on", step: "framing", type: YESNO, crossKind: false, fromFacts: (f) => yn(f.framing !== null), fallback: kindDefault("talk") },
   { id: "framing.review", step: "framing", type: YESNO, crossKind: false, journeyOnly: true, fallback: kindDefault("talk") },
@@ -800,8 +802,15 @@ export interface BuildDecisions {
   framing: { beat: string; target?: { t: number; box: [number, number, number, number] } }[];
   narration: { beat: string; text: string; tone?: string }[];
   music?: { from: "own" | "catalog"; id: string };
-  captions: { what: "all" | "keywords" };
+  captions: {
+    what: "all" | "keywords";
+    /** The speech translated in the Text step (one entry per phrase that is not cut), checked by the person. */
+    translation?: { language: string; lines: { said: string; text: string }[] };
+  };
 }
+
+/** Most translated phrases one build carries. */
+export const MAX_TRANSLATED_LINES = 600;
 
 const SOURCE_LABEL: Record<PrefillSource, string> = {
   request: "asked",
@@ -873,7 +882,12 @@ export function journeyPlanBlock(
     if (stepOn.get("captions")?.on) {
       const lines = b.fields.find((f) => f.id === "captions.lines")?.final;
       const lang = b.fields.find((f) => f.id === "captions.language")?.final;
-      out.push(`- captions: ${d.captions.what === "keywords" ? "key words only" : "all the speech"}${lines ? ` · lines: ${lines}` : ""}${lang && lang !== "spoken" ? ` · language: ${lang} (translate after creating)` : ""}`);
+      const tr = lang && lang !== "spoken" && d.captions.translation?.language === lang ? d.captions.translation : undefined;
+      out.push(`- captions: ${d.captions.what === "keywords" ? "key words only" : "all the speech"}${lines ? ` · lines: ${lines}` : ""}${lang && lang !== "spoken" ? ` · language: ${lang} (${tr ? "use the translation below" : "translate after creating"})` : ""}`);
+      if (tr?.lines.length) {
+        out.push(`  translation the person checked in the Text step (said → caption text, in the order spoken; write the captions in ${lang} from these texts, split by time like any caption; set /subtitles/language):`);
+        for (const l of tr.lines.slice(0, MAX_TRANSLATED_LINES)) out.push(`  - "${cleanLine(l.said, 400)}" → "${cleanLine(l.text, 400)}"`);
+      }
     }
   }
   if (b.ordered) out.push("order: set by the person by hand. Keep the lines in exactly this order, also where it is not the order of the recording.");

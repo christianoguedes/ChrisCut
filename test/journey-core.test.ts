@@ -307,6 +307,23 @@ describe("the build's block", () => {
     expect(block).not.toContain("You asked");
     expect(journeyPlanBlock(plan, { fields: [], steps: [], script: plan.script })).not.toContain("order:");
   });
+
+  it("captions translated in the Text step: the lines go in the block, only for the captions' language", () => {
+    const c = ctxOf();
+    const plan = resolvePlan(c, null, { id: "jtr" });
+    const steps = plan.steps.map((s) => ({ id: s.id, on: s.id === "captions" ? true : s.on, visited: true }));
+    const translation = { language: "pt-BR", lines: [{ said: "good morning", text: "bom dia" }, { said: 'a "quote"\nnext', text: "uma citação" }] };
+    const block = (lang: string) =>
+      journeyPlanBlock(plan, { fields: [{ id: "captions.language", final: lang, how: "chose" }], steps, script: plan.script, decisions: { framing: [], narration: [], captions: { what: "all", translation } } });
+    const pt = block("pt-BR");
+    expect(pt).toContain("language: pt-BR (use the translation below)");
+    expect(pt).toContain('  - "good morning" → "bom dia"');
+    expect(pt).not.toMatch(/quote"\n/);
+    // Another language than the one translated: the assistant translates after creating.
+    const es = block("es");
+    expect(es).toContain("language: es (translate after creating)");
+    expect(es).not.toContain("bom dia");
+  });
 });
 
 describe("checks after a build", () => {

@@ -72,6 +72,7 @@ import {
   type Stretch,
   type ValidProposal,
   valueKey,
+  MAX_TRANSLATED_LINES,
 } from "../core/journey.js";
 import { addJourneyRun, memoryKey, updateJourneyRun, type JourneyRun, type Learning } from "../core/learning.js";
 import type { AutoEditOptions, AutoEditRun } from "../core/auto-edit.js";
@@ -183,7 +184,17 @@ const DecisionsSchema = z.object({
   framing: z.array(z.object({ beat: z.string().max(8), target: z.object({ t: z.number().finite().min(0), box: z.tuple([z.number(), z.number(), z.number(), z.number()]) }).optional() })).max(48).default([]),
   narration: z.array(z.object({ beat: z.string().max(8), text: z.string().min(1).max(2000), tone: z.string().max(40).optional() })).max(48).default([]),
   music: z.object({ from: z.enum(["own", "catalog"]), id: z.string().min(1).max(400) }).optional(),
-  captions: z.object({ what: z.enum(["all", "keywords"]) }).default({ what: "all" }),
+  captions: z
+    .object({
+      what: z.enum(["all", "keywords"]),
+      translation: z
+        .object({
+          language: z.string().regex(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8}){0,2}$/),
+          lines: z.array(z.object({ said: z.string().max(2000), text: z.string().max(2000) })).max(MAX_TRANSLATED_LINES),
+        })
+        .optional(),
+    })
+    .default({ what: "all" }),
 });
 
 /** The build's body (POST /api/chat `journey`, POST /api/journey/apply). */

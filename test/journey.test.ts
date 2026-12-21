@@ -237,7 +237,8 @@ describe("Edit with AI on the server", () => {
         steps: [{ id: "music", on: true, visited: true }],
         script: p.script,
         ordered: true,
-        decisions: { music: { from: "catalog", id: "inc:42" } },
+        // A translation from the Text step rides along (the schema takes it; the block uses it only with captions on).
+        decisions: { music: { from: "catalog", id: "inc:42" }, captions: { what: "all", translation: { language: "pt-BR", lines: [{ said: "hello", text: "olá" }] } } },
       },
     });
   };

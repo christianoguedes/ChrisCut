@@ -76,6 +76,10 @@ export interface JourneyDraft {
     cut: string[];
     fixes: [string, string][];
     kinds: Partial<Record<CutKind, boolean>>;
+    /** The speech translated in the Text step (11.4): per phrase (`textPhrases`, keyed by its first token). */
+    translation?: TextTranslation;
+    /** How the Text step shows the speech when translated. */
+    view?: "original" | "both" | "translation";
   };
   framing: { shots: Record<string, { target?: { t: number; box: [number, number, number, number] }; checked?: true }> };
   narration: { lines: Record<string, { text: string; tone?: string }> };
@@ -605,10 +609,131 @@ export function storable(d: JourneyDraft): JourneyDraft {
   return { ...d, plan: { ...d.plan, fields } };
 }
 
-/** "Summary · up to n s" (11, control 5): the duration bucket's top, else the script's length rounded up to 15. */
-export function summaryTarget(d: JourneyDraft): number {
+/** The length the person wants, in seconds: the Text step's target, else the duration bucket's top; undefined: none. */
+export function targetSeconds(d: JourneyDraft): number | undefined {
+  const raw = value(d, "text.target");
+  const own = Number(raw);
+  if (raw !== undefined && Number.isFinite(own)) return own > 0 ? Math.round(own) : undefined;
   const b = value(d, "duration");
   const top: Record<string, number> = { "≤30": 30, "31-60": 60, "61-90": 90, "91-180": 180 };
-  if (b && top[b]) return top[b];
-  return Math.max(15, Math.ceil((d.script?.seconds ?? 15) / 15) * 15);
+  return b && top[b] ? top[b] : undefined;
+}
+
+/** "Summary · up to n s" (11, control 5): the target, else the script's length rounded up to 15. */
+export function summaryTarget(d: JourneyDraft): number {
+  return targetSeconds(d) ?? Math.max(15, Math.ceil((d.script?.seconds ?? 15) / 15) * 15);
+}
+
+/** The instruction a summary sends to the planner (never empty: the revise route refuses an empty one). */
+export function summaryInstruction(d: JourneyDraft): string {
+  return `Make this a summary: keep only the essential lines of the speech, at most ${summaryTarget(d)} seconds in all.`;
+}
+
+
+// ------------------------------------------------------------------ the Text step's translation (11.4)
+
+/** One phrase of the speech: what is translated as one piece. */
+export interface TextPhrase {
+  /** The key of its first word (stable while the material does not change). */
+  key: string;
+  keys: string[];
+  assetId: string;
+  /** Timeline time of its first word. */
+  start: number;
+  /** Its words as the person sees them (with the fixes). */
+  text: string;
+}
+
+export interface TextTranslation {
+  /** BCP 47 ("pt-BR", "es"). */
+  language: string;
+  /** Per phrase key: the text it was translated from (a phrase whose words changed is translated again) and the translation; `fixed`: written by the person. */
+  phrases: Record<string, { from: string; text: string; fixed?: true }>;
+}
+
+const PHRASE_END = /[.?!…;:]["'”’)\]]*$/;
+const PHRASE_SOFT = /[,]["'”’)\]]*$/;
+/** A pause at least this long ends a phrase (seconds). */
+export const PHRASE_PAUSE = 0.7;
+const PHRASE_WORDS = 14;
+const PHRASE_MAX = 22;
+
+/**
+ * The speech of `doc` in phrases: a phrase ends at a sentence's end, at a pause of
+ * `PHRASE_PAUSE` or more, at a new file, or near `PHRASE_WORDS` words (at a comma when it
+ * can, never past `PHRASE_MAX`). Cut tokens (`cut`) are not speech of the edit and are skipped.
+ */
+export function textPhrases(doc: ScriptDoc, fixes: ReadonlyMap<string, string> = new Map()): TextPhrase[] {
+  const out: TextPhrase[] = [];
+  let cur: { keys: string[]; words: string[]; assetId: string; start: number } | null = null;
+  const flush = () => {
+    if (cur?.keys.length) out.push({ key: cur.keys[0], keys: cur.keys, assetId: cur.assetId, start: cur.start, text: cur.words.join(" ") });
+    cur = null;
+  };
+  for (const k of doc.tokens) {
+    if (k.cut) continue;
+    if (k.kind === "pause") {
+      if (k.srcEnd - k.srcStart >= PHRASE_PAUSE) flush();
+      continue;
+    }
+    if (k.kind !== "word") continue;
+    const text = (fixes.get(k.key) ?? k.text).trim();
+    if (!text) continue;
+    if (cur && cur.assetId !== k.assetId) flush();
+    if (!cur) cur = { keys: [], words: [], assetId: k.assetId, start: k.start };
+    cur.keys.push(k.key);
+    cur.words.push(text);
+    const n = cur.words.length;
+    if (PHRASE_END.test(text) || n >= PHRASE_MAX || (n >= PHRASE_WORDS && PHRASE_SOFT.test(text))) flush();
+  }
+  flush();
+  return out;
+}
+
+/** The phrases still to translate into `t.language`: never translated, or their words changed since. */
+export function untranslated(phrases: TextPhrase[], t: TextTranslation | undefined): TextPhrase[] {
+  return phrases.filter((p) => {
+    const e = t?.phrases[p.key];
+    return !e || (!e.fixed && e.from !== p.text);
+  });
+}
+
+/** Keeps the translations of `texts` (one per phrase of `phrases`, same order) in the draft. */
+export function withTranslation(d: JourneyDraft, language: string, phrases: TextPhrase[], texts: string[]): JourneyDraft {
+  const prev = d.text.translation?.language === language ? d.text.translation.phrases : {};
+  const next = { ...prev };
+  phrases.forEach((p, i) => {
+    const text = (texts[i] ?? "").trim();
+    if (text && !prev[p.key]?.fixed) next[p.key] = { from: p.text, text };
+  });
+  return { ...d, text: { ...d.text, translation: { language, phrases: next } }, at: Date.now() };
+}
+
+/** The person's own translation of one phrase (empty: back to the machine's, translated again). */
+export function fixTranslation(d: JourneyDraft, p: TextPhrase, text: string): JourneyDraft {
+  const tr = d.text.translation;
+  if (!tr) return d;
+  const phrases = { ...tr.phrases };
+  const v = text.trim();
+  if (v) phrases[p.key] = { from: p.text, text: v, fixed: true };
+  else delete phrases[p.key];
+  return { ...d, text: { ...d.text, translation: { ...tr, phrases } }, at: Date.now() };
+}
+
+/**
+ * The translation the build carries (`BuildDecisions.captions.translation`): the phrases with
+ * at least one word not cut by the draft, said → translated, in the order spoken. Undefined
+ * when the captions are not translated or nothing is translated into their language.
+ */
+export function buildTranslation(d: JourneyDraft, phrases: TextPhrase[], cuts: ReadonlySet<string>): { language: string; lines: { said: string; text: string }[] } | undefined {
+  const lang = value(d, "captions.language");
+  const tr = d.text.translation;
+  if (!lang || lang === "spoken" || !tr || tr.language !== lang) return undefined;
+  const lines: { said: string; text: string }[] = [];
+  for (const p of phrases) {
+    if (p.keys.every((k) => cuts.has(k))) continue;
+    const e = tr.phrases[p.key];
+    if (e) lines.push({ said: p.text, text: e.text });
+  }
+  return lines.length ? { language: lang, lines } : undefined;
 }

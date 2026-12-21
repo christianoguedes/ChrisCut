@@ -4,10 +4,10 @@
     {
       "title": { "en": "Edit with AI", "pt": "Editar com IA", "es": "Editar con IA", "zh": "AI 剪辑" },
       "text": {
-        "en": "Say the video you want: the assistant plans it with you, screen by screen, and builds the edit. Undo it all in one click.",
-        "pt": "Diga o vídeo que você quer: o assistente planeja com você, tela a tela, e monta a edição. Desfaça tudo com um clique.",
-        "es": "Di el video que quieres: el asistente lo planea contigo, pantalla a pantalla, y arma la edición. Deshaz todo con un clic.",
-        "zh": "说出你想要的视频：助手与你逐步规划，并完成剪辑。一键即可全部撤销。"
+        "en": "Say the video you want: the assistant plans it with you, screen by screen, and builds it. Set the length, check the captions' translation beside the speech, undo it all in one click.",
+        "pt": "Diga o vídeo que quer: o assistente planeja com você, tela a tela, e monta. Defina a duração, confira a tradução das legendas ao lado da fala e desfaça tudo com um clique.",
+        "es": "Di el video que quieres: el asistente lo planea contigo, pantalla a pantalla, y lo arma. Elige la duración, revisa la traducción de los subtítulos junto al habla y deshaz todo con un clic.",
+        "zh": "说出你想要的视频：助手与你逐步规划，并完成剪辑。可设定目标时长，并将字幕译文与原话并排核对。一键即可全部撤销。"
       }
     },
     {

@@ -106,6 +106,7 @@ The journey is a second full-screen workspace built exactly like Text mode (`web
 - Opening it closes Text mode first (`textMode.close()`), as `openAutoEdit()` does today (`web/src/main.ts`). Opening Text mode closes the journey (`journeyMode.leave("keep")`, 6.1).
 - It moves the same nodes `TextMode.enter()` moves (`#stage`, `#captionBar`, `.center > .transport`), with the same `move()`/`homes` technique. Copy that code into a small shared helper `web/src/ui/move-nodes.ts` and make `TextMode` use it too; do not import `TextMode` into the journey.
 - The draft is shown in the preview without touching the store: `env.previewProject((p) => draftProject(p, draft, scripts))` (`setPreviewProject` in `web/src/main.ts`, already used by Text mode). `null` puts the real project back.
+- Layout: `.jm` is a flex column (head, bars, body, footer), never a grid with fixed rows: a bar that is empty or hidden must not move the footer, which always stays at the bottom of the window with its next button. Each screen mounts into a centred column `div.jm-page.jm-page-<screen>` (at most 920 px; the Text step 1080 px) inside the scrolling `.jm-main`; only that column scrolls. `[hidden]` always wins over a block's own `display` (`.jm [hidden]`).
 - Keyboard: while `body.journey`, the timeline's shortcuts are off except Space (play/pause), `Esc` (closes an open menu or popover; never leaves the journey), `Ctrl/Cmd+Z` (6.7). Add the journey's keys to `web/src/ui/shortcuts.ts` and their dispatch to `web/src/main.ts` (they must stay the same, `CLAUDE.md`).
 
 ### 3.2 Files to create
@@ -222,6 +223,9 @@ export interface JourneyDraft {
     /** Word corrections: [token key, new text]. */
     fixes: [string, string][];
     kinds: Partial<Record<CutKind, boolean>>; // a kind switched off keeps all its cuts in the video
+    /** The captions' translation made in this step (11.4): per phrase key, the text it came from and the translation; `fixed`: the person's own. */
+    translation?: { language: string; phrases: Record<string, { from: string; text: string; fixed?: true }> };
+    view?: "original" | "both" | "translation";
   };
   framing: { shots: Record<string, { target?: { t: number; box: [number, number, number, number] }; checked?: true }> };  // by beat id
   narration: { lines: Record<string, { text: string; tone?: string }> };                                                  // by beat id; overrides beat.says
@@ -506,10 +510,10 @@ One component used by every step and inside an open script line.
 export function askInput(o: { placeholder: string; where: { step?: StepId; beat?: string }; ctx: JourneyCtx; onDone?(plan: JourneyPlan): void }): HTMLElement
 ```
 
-- Markup: `form.jm-ask` with a spark icon, `input[data-act="ask-input"]` (max 500 characters), `button[data-act="ask-send"]` (icon `send`). Enter sends.
+- Markup: `form.jm-ask`, a box: `textarea[data-act="ask-input"]` (max 500 characters, grows with the text up to a few lines), then a bar with a spark icon, `button[data-act="ask-open"]` ("Abrir conversa", icon `expand`: opens the assistant drawer, 17.3) and `button[data-act="ask-send"]` (icon `send`). Enter sends, Shift+Enter breaks the line. In the side column it sits at the bottom.
 - Send: disable both, show the spinner in the button, `POST /api/journey/revise` with `{ plan: draft.plan, where, text, script: draft.script, ordered: !!draft.ordered }` (the working copy travels, 5.2). On the answer: `ctx.update((d) => withRevision(d, plan))`, where `withRevision` sets every changed field with `setField(…, "asked")`, replaces `script` when the answer brought one (keeping `removedBeats`, `removedAfter` and `ordered`; the lines are taken in the order the answer gives them: the model was told to keep the person's order unless the instruction asked for another, and `Ctrl/Cmd+Z` brings the previous script back), and stores the new plan. Then `onDone`. The input empties.
 - What changed is shown where it changed, never in a list: each changed control and each changed script line gets the class `jm-changed` for 2.5 s (a soft green outline that fades).
-- Failure: the input keeps the text, the button becomes a warning icon whose tooltip is the error (`textAiFailure` classes of `web/src/api.ts`), and `ctx.message` is **not** used (it is not an error the person must read: they can retry or use the controls).
+- Failure: the input keeps the text and the error shows under it (`.jm-ask-error`, the `textAiFailure` classes of `web/src/api.ts`) with a "Tentar de novo" button (`ask-retry`); `ctx.message` is **not** used.
 - Disabled when `!ctx.canAsk()`: placeholder unchanged, tooltip `journey.ask.off` ("Conecte um assistente para pedir com palavras. Os controles funcionam à mão."), and a click on it opens Settings › AI assistants.
 - A change asked this way is `how: "asked"`: for learning it counts as the person's own words (AI plan 9.7, 10.2).
 
@@ -840,15 +844,17 @@ Pictures: `03-text.png`; `01d-request-states.png` (panel 5).
 
 A cut is **on** when its kind's switch is on and its id is not in `draft.text.keep`. Hand cuts are `draft.text.cut`.
 
-**Layout.** Main: the idea line; the counters card; the text. Side: "Becomes in the script"; the ask input. No preview on this screen.
+**Layout.** Main: the idea line; a toolbar that stays on top while the text scrolls (`.jm-tbar`: the counters row, then the kinds row); the text. Side: "Becomes in the script"; the ask input at the bottom. No preview on this screen. When the assistant drawer is open on a window up to 1600 px wide, the side column is hidden so the text keeps its width.
 
 | # | Control | `data-act` | Shows · source | Action · what it writes |
 |---|---|---|---|---|
 | 1 | Idea line | — | `sparkle` icon + `script.idea`. Hidden when empty. | — |
 | 2 | Cut count | — | `tn("journey.text.cuts", n)` ("19 cortes"): the cuts that are on | — |
-| 3 | Length | — | "4:12 → 1:00": the doc's length, and the length minus `reviewSavings(doc, cutsOn)` | — |
+| 3 | Length | `length-after` | "4:12 → 1:00": the doc's length, and the length minus `reviewSavings(doc, cutsOn)` and the hand cuts. Over the target (5b) by more than half a second: amber (`over`), tooltip `journey.text.overTarget`. The cut count (2) counts each run of hand-cut words as one cut too. | — |
 | 4 | Fix a word | `fix-word` | button, icon `pencil`, `journey.text.fix` ("Corrigir palavra"); pressed = fix mode | In fix mode a click on a word opens an inline input on it; Enter stores `[token key, text]` in `draft.text.fixes` (replacing an earlier fix of the same key; an empty text removes the fix); Esc cancels. Fixes change the text and the captions, never the cut (`correctWords`). |
-| 5 | Level | `level` | button showing `journey.level.<level>`; for `summary`: "Resumo · até {n} s" where n comes from the `duration` field's bucket (`≤30` → 30, `31-60` → 60, `61-90` → 90, `91-180` → 180; none → the script's length rounded up to 15). Source mark for `text.level`. | Opens a menu (`openMenu`): Resumo, Enxuto (`tight`), Padrão (`standard`), Leve (`light`), À mão (`manual`: no proposed cut). Picking one: `setField("text.level", v, "chose")`, `text.keep` and `text.kinds` reset. **To `summary` from another level** needs the model (the script must say which sentences stay): `POST /api/journey/revise` with `{ where: { step: "text" }, text: "" }` and the field already set; while it runs the text shows the busy line `journey.text.summarising`. Without an assistant the Resumo item is disabled (tooltip `journey.ask.off`). |
+| 5 | Level | `level` | A segmented control (`seg`), À mão · Leve · Padrão · Enxuto · Resumo. Source mark for `text.level`. | Picking one: `setField("text.level", v, "chose")`, `text.keep` and `text.kinds` reset. **To `summary` from another level** needs the model (the script must say which sentences stay): `POST /api/journey/revise` with `{ where: { step: "text" }, text: summaryInstruction(draft) }` ("Make this a summary: … at most n seconds", never empty: the route refuses an empty text) and the field already set; while it runs the text shows the busy line `journey.text.summarising`; a failure shows `journey.text.summaryFailed`. Without an assistant Resumo is disabled (tooltip `journey.ask.off`). |
+| 5b | Target length | `target` (`data-field="text.target"`) | "Alvo 1:00": `targetSeconds(draft)` = `text.target` (seconds; `0` = free, no target), else the `duration` field's bucket (`≤30` → 30, `31-60` → 60, `61-90` → 90, `91-180` → 180). The summary's n is this target, else the script's length rounded up to 15 (`summaryTarget`). | A popover: presets 0:30, 1:00, 1:30, 3:00 and Livre (`target-preset`, `data-value`), and a field (`target-input`, "1:30", "90" or "1m30"; `target-ok` or Enter). `setField("text.target", String(s), "chose")`. In Resumo, a new target asks the summary again. |
+| 5c | Translate | `jm-translate` (`data-field="captions.language"`) | "Traduzir", or "Traduzido: Português" when the captions' language is not the spoken one. Disabled without an assistant unless already translated. | The caption language menu (`openTranslateMenu` of `web/src/ui/caption-lines.ts`): sets `captions.language` (`chose`); the spoken language puts it back to `spoken`. The view becomes side by side (11.4). |
 | 6 | A kind | `kind` (`data-kind`) | One chip per kind that has at least one cut at this level, in this order: Pausas (`pausa`), Vícios (`hesitacao`), Sons (`som`), Repetições (`repeticao`), Erros (`erro`), Fora do assunto (`fora`): colour dot (`kindColor` of `web/src/ui/text-steps/cuts.ts`), name, count, a switch. While the analysis of a file is still running, the kinds other than Pausas show a spinner in place of the count. | Switch: `draft.text.kinds[kind] = on`. Off = every cut of that kind stays in the video. |
 | 7 | Shortest pause | `pause` | Inside the Pausas chip: `pauseCombo(value, set)` (`web/src/ui/pause-combo.ts`). Source mark for `text.pause`. | `setField("text.pause", String(v), "chose")`; the cuts are recomputed. |
 | 8 | Zoom at the cuts | `jump-zoom` | A switch chip, `journey.text.jumpZoom` ("Zoom nos cortes"), tooltip: "Um leve zoom alterna a cada corte, para o corte não pular." Source mark for `text.jumpZoom`. | `setField("text.jumpZoom", "yes" \| "no", "chose")` (applied at the build by `applyReview`'s `jumpZoom`). |
@@ -867,6 +873,15 @@ A cut is **on** when its kind's switch is on and its id is not in `draft.text.ke
 **What this step sends to the build.** Nothing by itself: `prebuild` applies the cuts that are on (`applyReview(p, sources, doc, cutsOn, { jumpZoom }, scripts)`), the hand cuts (`deleteTokens`) and the fixes (`correctWords`), with the envelope, so every edge lands in silence.
 
 **Differs from the picture.** The jump-zoom chip (8) is not drawn.
+
+### 11.4 Translation side by side
+
+The captions' language is chosen here, where the person reads the speech, so the translation is checked against what is said before anything is built. The Captions step (S8 · 3) shows and changes the same field.
+
+- **Phrases.** `textPhrases(doc, fixes)` (pure, `src/core/journey-draft.ts`) splits the speech that is not cut into phrases: at a sentence's end (`.?!…;:`), at a pause of `PHRASE_PAUSE` (0.7 s) or more, at a new file, at a comma from 14 words, never past 22 words. A phrase's key is its first word's key.
+- **Translating.** The phrases not yet translated (`untranslated`: never translated, or their words changed since, a fix included) go to `POST /api/text-ai/translate` (`{ language, items: [{ text }] }`) in batches of 200; the answers are kept in `draft.text.translation` (`withTranslation`: `{ language, phrases: { [key]: { from, text, fixed? } } }`). A failure shows `journey.text.translateFailed` with a retry (`translate-retry`).
+- **The view** (`draft.text.view`, the `text-view` segmented control in the kinds row, only while translated): Original (the ScriptView of 9), Lado a lado (one row per phrase: time, what is said, the translation; the default), Tradução (time and translation only). A click on a word of a phrase cuts the whole phrase (or brings it back); a struck phrase is struck in both columns. A click on a translation (`translation`) opens a text box on it: Enter keeps the person's own translation (`fixTranslation`, `fixed`: never replaced by the machine; dashed underline, tooltip `journey.text.fixedTranslation`), Esc cancels, an empty text gives it back to the machine.
+- **At the build** (`building.ts`): `buildTranslation(draft, phrases, cutKeys)` sends `decisions.captions.translation = { language, lines: [{ said, text }] }` (the phrases with at least one word kept, in the order spoken, at most `MAX_TRANSLATED_LINES`), only when it is the captions' language. The `<journey-plan>` block then says `language: pt-BR (use the translation below)` and lists `- "said" → "text"`; the assistant writes the captions from those texts, timed like any caption. Without it, the block says `translate after creating`, as before.
 
 ---
 
@@ -1214,7 +1229,7 @@ Pictures: `02-waiting.png` (the same layout), `01d-request-states.png` (panel 6,
 
 ### 17.3 The assistant drawer
 
-The header's `button[data-act="assistant"]` (icon `sparkle`, `journey.assistant` "Assistente") exists only from the build on (D12). It toggles `aside.jm-assist` (380 px, over the side column) and docks the chat there: `chat.dock(host, { context: "journey" })`; closing docks it back (`chat.dock(null)`), as `AssistantDock.enter/leave` do for Text mode. The chat shows the build's conversation: the steps as tool items, the memories used, questions.
+The header's `button[data-act="assistant"]` (icon `sparkle`, `journey.assistant` "Assistente") shows whenever an assistant is signed in (`start.assistant`), and always after a build; the ask box's "Abrir conversa" opens the same drawer. It toggles `aside.jm-assist` (`min(420px, 38vw)`, beside the page; on windows up to 1600 px the step's side column hides while it is open) and docks the chat there: `chat.dock(host, { context: "journey" })`; closing docks it back (`chat.dock(null)`), as `AssistantDock.enter/leave` do for Text mode. The chat shows the build's conversation: the steps as tool items, the memories used, questions.
 
 ---
 
@@ -1428,6 +1443,7 @@ Walk the AI plan's scenarios (its section 1 and 14.6) through the screens, with 
 | `text.review` | trail; "+"; S3 footer; S4 · 13 | `music.source` | follows S7 · 4 |
 | `text.level` | S3 · 5; S4 · 13 | `music.track` | S7 · 4 |
 | `text.pause` | S3 · 7 | `music.level` | S7 · 7 |
+| `text.target` | S3 · 5b | | |
 | `text.jumpZoom` | S3 · 8 | `music.duck` | S7 · 8 |
 | `framing.on` | trail; S4 · 13 (Sem enquadrar) | `music.beatCuts` | S7 · 9 |
 | `framing.review` | trail; "+"; S5 footer; S4 · 13 | `music.fadeOut` | S7 · 10 |
@@ -1437,7 +1453,7 @@ Walk the AI plan's scenarios (its section 1 and 14.6) through the screens, with 
 | `framing.transition` | S5 · 9 | `captions.lines` | S8 · 5, 6 |
 | `framing.position` | S5 · 10 | `captions.animation` | S8 · 5, 6 |
 | `narration.on` | trail; "+"; S6 footer | `captions.uppercase` | S8 · 5, 6 |
-| `narration.voice` | S6 · 8 | `captions.language` | S8 · 3 |
+| `narration.voice` | S6 · 8 | `captions.language` | S8 · 3; S3 · 5c |
 | `narration.model` | S6 · 10 | `cuts.pace` | S4 · 13 (Ritmo) |
 | `narration.speed` | S6 · 11 | `animations.on`, `animations.style` | S4 · 13 (Animações) |
 | `voice.improve` | S4 · 13 (Voz) | `animations.lowerThird` | S4 · 13 (Tarjas) |

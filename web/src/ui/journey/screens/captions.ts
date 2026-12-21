@@ -149,9 +149,10 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       style: () => look(),
       sample: () => ctx.project().subtitles.items[0]?.text ?? "",
     });
-    const top = main.scrollTop;
+    const scroller = main.closest(".jm-main") ?? main;
+    const top = scroller.scrollTop;
     body.replaceChildren(panel);
-    main.scrollTop = top;
+    scroller.scrollTop = top;
     chips.replaceChildren(captionLookChips(st, frame(), change));
   };
 

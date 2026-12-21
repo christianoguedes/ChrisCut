@@ -764,7 +764,7 @@ export function runTranslate(o: TranslateRunOptions): { cancel(): void } {
 
 // ------------------------------------------------------------------ small popover (language menu, back to full captions)
 
-function popover(anchor: HTMLElement, items: HTMLElement[]): () => void {
+export function popover(anchor: HTMLElement, items: HTMLElement[]): () => void {
   document.querySelector(".capl-pop")?.remove();
   const el = h("div", { class: "ctx-menu capl-pop", role: "menu" }, ...items);
   document.body.append(el);
@@ -795,7 +795,7 @@ function popover(anchor: HTMLElement, items: HTMLElement[]): () => void {
 /** Languages the captions can be translated into (E2 translate menu). */
 const CAPTION_LANGUAGES = ["pt-BR", "en", "es", "fr", "de", "it", "zh-CN", "ja", "ko", "ru", "ar", "hi"];
 
-function languageName(code: string): string {
+export function languageName(code: string): string {
   try {
     return new Intl.DisplayNames([getLocale()], { type: "language" }).of(code) ?? code;
   } catch {

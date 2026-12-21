@@ -78,7 +78,7 @@ export interface JourneyBuild {
     framing: { beat: string; target?: { t: number; box: [number, number, number, number] } }[];
     narration: { beat: string; text: string; tone?: string }[];
     music?: { from: "own" | "catalog"; id: string };
-    captions: { what: "all" | "keywords" };
+    captions: { what: "all" | "keywords"; translation?: { language: string; lines: { said: string; text: string }[] } };
   };
 }
 export interface TtsVoiceView {

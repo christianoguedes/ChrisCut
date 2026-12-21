@@ -63,6 +63,7 @@ export default {
   "journey.field.text.review": { en: "Review the text", pt: "Rever o texto", es: "Revisar el texto", zh: "检查文本" },
   "journey.field.text.level": { en: "Cuts", pt: "Cortes", es: "Cortes", zh: "剪切" },
   "journey.field.text.pause": { en: "Shortest pause cut", pt: "Menor pausa cortada", es: "Pausa más corta que se corta", zh: "剪掉的最短停顿" },
+  "journey.field.text.target": { en: "Target length", pt: "Duração-alvo", es: "Duración objetivo", zh: "目标时长" },
   "journey.field.text.jumpZoom": { en: "Hide the jumps", pt: "Esconder os pulos", es: "Ocultar los saltos", zh: "隐藏跳切" },
   "journey.field.framing.on": { en: "Framing", pt: "Enquadramento", es: "Encuadre", zh: "构图" },
   "journey.field.framing.review": { en: "Check the framing", pt: "Conferir o enquadramento", es: "Revisar el encuadre", zh: "检查构图" },

@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { contentKey } from "../src/core/content-key.js";
 import { lengthOf } from "../src/core/edit.js";
 import {
-  addStep, beatStarts, canReorder, cutKeys, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
-  stale, summaryCuts, syncScriptToText, textDoc, trail, value, withPlan, withRevision, type JourneyDraft,
+  addStep, beatStarts, buildTranslation, canReorder, cutKeys, fixTranslation, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
+  stale, summaryCuts, summaryInstruction, syncScriptToText, targetSeconds, textDoc, textPhrases, trail, untranslated, value, withPlan, withRevision, withTranslation, type JourneyDraft,
 } from "../src/core/journey-draft.js";
 import { resolvePlan, type DirectorScript, type JourneyContext, type JourneyPlan, type MaterialFile } from "../src/core/journey.js";
 import { buildScript, type ScriptSources } from "../src/core/script.js";
@@ -336,5 +336,59 @@ describe("stale and draftFinals", () => {
     expect(f.steps.find((s) => s.id === "framing")).toEqual({ id: "framing", on: true, visited: false });
     expect(f.fields.find((x) => x.id === "framing.framing")).toEqual({ id: "framing.framing", final: "wide", how: "chose" });
     expect(f.fields.find((x) => x.id === "text.on")?.how).toBe("kept");
+  });
+});
+
+describe("the Text step's target and translation", () => {
+  it("targetSeconds: the person's target, 0 = free, else the duration's bucket; the summary asks with it", () => {
+    let d = draft();
+    d = setField(d, "duration", "31-60", "chose");
+    expect(targetSeconds(d)).toBe(60);
+    d = setField(d, "text.target", "90", "chose");
+    expect(targetSeconds(d)).toBe(90);
+    expect(summaryInstruction(d)).toContain("at most 90 seconds");
+    d = setField(d, "text.target", "0", "chose");
+    expect(targetSeconds(d)).toBeUndefined();
+    // Never empty: the revise route refuses an empty text.
+    expect(summaryInstruction(d).length).toBeGreaterThan(10);
+  });
+
+  it("textPhrases: split at a long pause, cut words left out; translations follow the words", () => {
+    let d = draft(talkPlan(), { material: ["fala"] });
+    const { doc } = textDoc(empty(), d, sources, scripts);
+    const phrases = textPhrases(doc);
+    // The 2 s silence after "falar" ends the first phrase.
+    expect(phrases.map((p) => p.text)).toEqual(["Olá pessoal hoje vamos falar", "de edição é muito fácil"]);
+    expect(phrases[1].start).toBeGreaterThan(phrases[0].start);
+    // A fix changes the phrase's text: it is translated again.
+    d = withTranslation(d, "en-US", phrases, ["Hi folks today let's talk", "editing is very easy"]);
+    expect(untranslated(phrases, d.text.translation)).toEqual([]);
+    const fixed = textPhrases(doc, new Map([[phrases[1].keys[1], "montagem"]]));
+    expect(fixed[1].text).toBe("de montagem é muito fácil");
+    expect(untranslated(fixed, d.text.translation).map((p) => p.key)).toEqual([phrases[1].key]);
+    // The person's own translation stays, also when the machine translates again; empty gives it back.
+    d = fixTranslation(d, phrases[0], "Hello everyone");
+    d = withTranslation(d, "en-US", phrases, ["machine again", "machine again"]);
+    expect(d.text.translation!.phrases[phrases[0].key]).toMatchObject({ text: "Hello everyone", fixed: true });
+    expect(untranslated(fixed, d.text.translation).map((p) => p.key)).toEqual([phrases[1].key]);
+    expect(fixTranslation(d, phrases[0], " ").text.translation!.phrases[phrases[0].key]).toBeUndefined();
+  });
+
+  it("buildTranslation: only for the captions' language, phrases fully cut left out", () => {
+    let d = draft(talkPlan(), { material: ["fala"] });
+    const { doc } = textDoc(empty(), d, sources, scripts);
+    const phrases = textPhrases(doc);
+    d = withTranslation(d, "en-US", phrases, ["Hi folks", "Editing is easy"]);
+    expect(buildTranslation(d, phrases, new Set())).toBeUndefined();
+    d = setField(d, "captions.language", "es", "chose");
+    expect(buildTranslation(d, phrases, new Set())).toBeUndefined();
+    d = setField(d, "captions.language", "en-US", "chose");
+    expect(buildTranslation(d, phrases, new Set())).toEqual({
+      language: "en-US",
+      lines: [{ said: "Olá pessoal hoje vamos falar", text: "Hi folks" }, { said: "de edição é muito fácil", text: "Editing is easy" }],
+    });
+    // A phrase partly cut stays; one fully cut goes.
+    expect(buildTranslation(d, phrases, new Set([phrases[0].keys[0]]))!.lines.length).toBe(2);
+    expect(buildTranslation(d, phrases, new Set(phrases[0].keys))!.lines.map((l) => l.text)).toEqual(["Editing is easy"]);
   });
 });

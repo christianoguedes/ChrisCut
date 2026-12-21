@@ -315,7 +315,9 @@ export class JourneyMode {
       this.scheduleSave();
     }
     this.root.dataset.screen = id;
-    this.main.replaceChildren();
+    // Every screen sits in one centred column (.jm-page) inside the scrolling main.
+    const screenEl = h("div", { class: `jm-page jm-page-${id}` });
+    this.main.replaceChildren(screenEl);
     this.side.replaceChildren();
     this.main.scrollTop = 0;
     const drop: (() => void)[] = [];
@@ -323,7 +325,7 @@ export class JourneyMode {
     this.paintHead();
     this.paintBars();
     try {
-      this.current.unmount = m.mount({ main: this.main, side: this.side }, this.ctx);
+      this.current.unmount = m.mount({ main: screenEl, side: this.side }, this.ctx);
     } catch (e) {
       console.error(e);
       this.env.message((e as Error).message, "error");
@@ -559,10 +561,10 @@ export class JourneyMode {
     const d = this.draft();
     const file = this.env.store.snapshot?.file ?? "";
     const name = file.split(/[\\/]/).pop()?.replace(/\.(chris|json)$/i, "") ?? "";
-    this.titleEl.replaceChildren(h("b", {}, d.newVideo ? t("journey.title.new") : t("journey.title")), name ? h("span", { class: "jm-proj" }, ` · ${name}`) : "");
+    this.titleEl.replaceChildren(h("b", {}, d.newVideo ? t("journey.title.new") : t("journey.title")), name ? h("span", { class: "jm-title-proj" }, `· ${name}`) : "");
     const building = this.current?.id === "building";
     const built = !!d.build || !!this.stretch_;
-    this.assistBtn.hidden = !built;
+    this.assistBtn.hidden = !built && !this.start_?.assistant;
     const list = this.stretch_ ? [{ id: "review" as const, state: "current" as const }] : trail(d);
     const els: HTMLElement[] = [];
     let n = 0;

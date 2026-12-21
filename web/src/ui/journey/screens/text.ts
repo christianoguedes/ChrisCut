@@ -1,5 +1,19 @@
 /** S3. Text: cuts by the text (docs/AI-JOURNEY.md 11), on the draft: nothing is cut in the project yet. */
-import { draftCuts, setField, summaryTarget, syncScriptToText, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
+import {
+  draftCuts,
+  fixTranslation,
+  setField,
+  summaryInstruction,
+  summaryTarget,
+  syncScriptToText,
+  targetSeconds,
+  textPhrases,
+  untranslated,
+  value,
+  withTranslation,
+  type JourneyDraft,
+  type TextPhrase,
+} from "../../../../../src/core/journey-draft.js";
 import { reviewField } from "../../../../../src/core/journey.js";
 import type { ScriptDoc, ScriptToken } from "../../../../../src/core/script.js";
 import { PAUSE_CUT_DEFAULT, reviewSavings, type CutKind, type ReviewCut } from "../../../../../src/core/text-journey.js";
@@ -8,14 +22,14 @@ import { api } from "../../../api.js";
 import { spinner } from "../../ai-busy.js";
 import { h } from "../../dom.js";
 import { inlineIcon } from "../../icons.js";
-import { openMenu } from "../../menu.js";
 import { pauseCombo } from "../../pause-combo.js";
+import { languageName as translateLabelName, openTranslateMenu, popover, spokenLanguage, translateLabel } from "../../caption-lines.js";
 import { fmtClock, ScriptView, type ScriptMark } from "../../script-view.js";
 import { kindColor } from "../../text-steps/cuts.js";
 import { chooseEngine, preferredEngine } from "../../transcribe-engine.js";
 import { askInput, revise } from "../ask.js";
 import { nextSpec } from "../step-footer.js";
-import { switchEl } from "../controls.js";
+import { seg, switchEl } from "../controls.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import { sourceMark, valueLabel } from "../source-mark.js";
 import type { JourneyCtx } from "../types.js";
@@ -24,6 +38,21 @@ const KINDS: CutKind[] = ["pausa", "hesitacao", "som", "repeticao", "erro", "for
 const LEVELS = ["summary", "tight", "standard", "light", "manual"] as const;
 const SENTENCE_END = /[.?!…]["'”’)\]]*$/;
 const HAND = "#8a8f98";
+/** The target's presets (seconds). */
+const TARGETS = [30, 60, 90, 180];
+/** Most phrases one translate request sends. */
+const TRANSLATE_BATCH = 200;
+
+/** "1:30" / "90" / "1m30" → seconds; NaN when it is not a length. */
+export function parseLength(v: string): number {
+  const s = v.trim().toLowerCase().replace(",", ".");
+  let m = /^(\d+):([0-5]?\d)$/.exec(s);
+  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  m = /^(\d+)\s*m(?:in)?\s*(?:(\d+)\s*s?)?$/.exec(s);
+  if (m) return Number(m[1]) * 60 + Number(m[2] ?? 0);
+  m = /^(\d+(?:\.\d+)?)\s*s?$/.exec(s);
+  return m ? Math.round(Number(m[1])) : NaN;
+}
 
 /** The keys of the sentence around a token (kept words only). */
 function sentenceKeys(doc: ScriptDoc, key: string): string[] {
@@ -64,12 +93,18 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   let view: ScriptView | null = null;
   let fixMode = false;
   let summarising = false;
+  let translating: { error?: string } | null = null;
+  let translateTry = 0;
+  let closed = false;
   const idea = h("div", { class: "jm-idea" });
   const counters = h("div", { class: "jm-counters" });
   const kinds = h("div", { class: "jm-kinds" });
+  // The toolbar stays on top while the text scrolls under it.
+  const tbar = h("div", { class: "jm-tbar" }, counters, kinds);
   const textHost = h("div", { class: "jm-text" });
+  const both = h("div", { class: "jm-both", hidden: true });
   const becomes = h("div", { class: "jm-becomes" });
-  main.append(idea, counters, kinds, textHost);
+  main.append(idea, tbar, textHost, both);
   side.append(h("h3", { class: "jm-h3" }, t("journey.text.becomes")), becomes, askInput({ placeholder: t("journey.text.ask"), where: { step: "text" }, ctx }));
 
   const cutsNow = (): { doc: ScriptDoc; cuts: ReviewCut[] } => {
@@ -86,42 +121,138 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     paint();
   };
 
-  const levelButton = (): HTMLElement => {
+  const levelControl = (): HTMLElement => {
     const d = ctx.draft();
     const lv = value(d, "text.level") ?? "standard";
-    const label = lv === "summary" ? t("journey.text.summaryUpTo", { n: summaryTarget(d) }) : valueLabel("text.level", lv);
-    const b = h("button", { type: "button", class: "btn sm jm-level", "data-act": "level", "data-field": "text.level" }, h("span", {}, label), inlineIcon("down", 12));
-    b.onclick = () => {
-      const r = b.getBoundingClientRect();
-      openMenu(
-        r.left,
-        r.bottom + 4,
-        LEVELS.map((l) => ({
-          label: valueLabel("text.level", l),
-          disabled: l === "summary" && !ctx.canAsk(),
-          run: () => void pickLevel(l),
-        })),
-      );
-    };
-    const wrap = h("span", { class: "jm-level-wrap" }, b);
-    const m = sourceMark({ field: "text.level", ctx, control: b });
+    const control = seg(
+      [...LEVELS].reverse().map((l) => ({
+        value: l,
+        label: valueLabel("text.level", l),
+        ...(l === "summary" ? (ctx.canAsk() ? { tip: t("journey.text.summaryUpTo", { n: summaryTarget(d) }) } : { disabled: true, tip: t("journey.ask.off") }) : {}),
+      })),
+      lv,
+      (l) => void pickLevel(l as (typeof LEVELS)[number]),
+      { act: "level", label: t("journey.field.text.level") },
+    );
+    const wrap = h("span", { class: "jm-level-wrap", "data-field": "text.level" }, h("span", { class: "jm-muted" }, t("journey.field.text.level")), control);
+    const m = sourceMark({ field: "text.level", ctx, control });
     if (m) wrap.append(m);
     return wrap;
+  };
+
+  /** The target length (11, control 5b): presets, free, or typed as m:ss. */
+  const targetControl = (): HTMLElement => {
+    const d = ctx.draft();
+    const n = targetSeconds(d);
+    const b = h(
+      "button",
+      { type: "button", class: `btn sm jm-target${n ? " set" : ""}`, "data-act": "target", "data-field": "text.target", "data-tip": t("journey.text.targetTip") },
+      h("span", { class: "jm-muted" }, t("journey.text.target")),
+      h("b", { class: "jm-num" }, n ? fmtClock(n) : t("journey.text.targetFree")),
+      inlineIcon("down", 12),
+    );
+    b.onclick = () => openTarget(b);
+    const wrap = h("span", { class: "jm-target-wrap" }, b);
+    const m = sourceMark({ field: "text.target", ctx, control: b });
+    if (m) wrap.append(m);
+    return wrap;
+  };
+  const setTarget = (sec: number) => {
+    const before = targetSeconds(ctx.draft());
+    change((d) => setField(d, "text.target", String(Math.max(0, Math.round(sec))), "chose"));
+    // A summary follows its target: made again for the new length.
+    if (value(ctx.draft(), "text.level") === "summary" && targetSeconds(ctx.draft()) !== before) void makeSummary();
+  };
+  const openTarget = (anchor: HTMLElement) => {
+    const cur = targetSeconds(ctx.draft());
+    const preset = (sec: number, label: string) => {
+      const on = sec ? cur === sec : !cur;
+      const p = h("button", { type: "button", class: `jm-preset${on ? " on" : ""}`, "data-act": "target-preset", "data-value": String(sec), "aria-pressed": String(on) }, label);
+      p.onclick = () => {
+        close();
+        setTarget(sec);
+      };
+      return p;
+    };
+    const input = h("input", { type: "text", class: "jm-input jm-target-input", "data-act": "target-input", value: cur ? fmtClock(cur) : "", placeholder: "m:ss", "aria-label": t("journey.text.targetTitle") }) as HTMLInputElement;
+    const bad = h("span", { class: "jm-error", hidden: true }, t("journey.text.targetBad"));
+    const commit = () => {
+      const v = parseLength(input.value);
+      if (!Number.isFinite(v) || v < 5 || v > 7200) {
+        bad.hidden = false;
+        return;
+      }
+      close();
+      setTarget(v);
+    };
+    input.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") commit();
+    };
+    const ok = h("button", { type: "button", class: "btn sm", "data-act": "target-ok" }, t("journey.text.targetOk"));
+    ok.onclick = commit;
+    const close = popover(anchor, [
+      h(
+        "div",
+        { class: "jm-target-pop" },
+        h("div", { class: "jm-small-caps" }, t("journey.text.targetTitle")),
+        h("div", { class: "jm-presets" }, ...TARGETS.map((x) => preset(x, fmtClock(x))), preset(0, t("journey.text.targetFree"))),
+        h("div", { class: "jm-row" }, h("span", { class: "jm-muted" }, t("journey.text.targetType")), input, ok),
+        bad,
+        h("p", { class: "jm-muted" }, t("journey.text.targetTip")),
+      ),
+    ]);
+    window.setTimeout(() => input.focus(), 0);
+  };
+
+  /** The language of the translation (11.4): the captions' language, picked here. */
+  const translateControl = (): HTMLElement => {
+    const d = ctx.draft();
+    const spoken = spokenLanguage(ctx.scripts());
+    const lang = value(d, "captions.language") ?? "spoken";
+    const on = lang !== "spoken";
+    const b = h(
+      "button",
+      { type: "button", class: `btn sm jm-translate${on ? " on" : ""}`, "data-act": "jm-translate", "data-field": "captions.language", ...(ctx.canAsk() || on ? {} : { "data-tip": t("journey.ask.off") }) },
+      translating && !translating.error ? spinner(13) : inlineIcon("globe", 13),
+      h("span", {}, translateLabel(on ? lang : undefined)),
+    ) as HTMLButtonElement;
+    b.disabled = !ctx.canAsk() && !on;
+    b.onclick = () =>
+      openTranslateMenu(b, {
+        spoken,
+        current: on ? lang : "",
+        pick: (code) => {
+          const next = !code || code.split("-")[0] === spoken ? "spoken" : code;
+          translateTry = 0;
+          change((x) => {
+            const y = setField(x, "captions.language", next, "chose");
+            return { ...y, text: { ...y.text, view: next === "spoken" ? "original" : y.text.view && y.text.view !== "original" ? y.text.view : "both" } };
+          });
+        },
+      });
+    const wrap = h("span", { class: "jm-translate-wrap" }, b);
+    const m = sourceMark({ field: "captions.language", ctx, size: 12, control: b });
+    if (m) wrap.append(m);
+    return wrap;
+  };
+
+  const makeSummary = async () => {
+    summarising = true;
+    paint();
+    try {
+      // Never an empty instruction: the revise route refuses one (it was the "schema" error).
+      await revise(ctx, { step: "text" }, summaryInstruction(ctx.draft()));
+    } catch (e) {
+      ctx.message(t("journey.text.summaryFailed", { error: (e as Error).message || "?" }), "error");
+    }
+    summarising = false;
+    change((d) => d);
   };
   const pickLevel = async (l: (typeof LEVELS)[number]) => {
     const from = value(ctx.draft(), "text.level");
     change((d) => ({ ...setField(d, "text.level", l, "chose"), text: { ...d.text, keep: [], kinds: {} } }));
-    if (l === "summary" && from !== "summary") {
-      summarising = true;
-      paint();
-      try {
-        await revise(ctx, { step: "text" }, "");
-      } catch (e) {
-        ctx.message((e as Error).message, "error");
-      }
-      summarising = false;
-      change((d) => d);
-    }
+    if (l === "summary" && from !== "summary") await makeSummary();
   };
 
   const paintCounters = (doc: ScriptDoc, cuts: ReviewCut[]) => {
@@ -131,15 +262,31 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const handSec = doc.tokens.filter((k) => handKeys.has(k.key) && !k.cut).reduce((s, k) => s + Math.max(0, k.end - k.start), 0);
     const total = doc.tokens.length ? Math.max(...doc.tokens.map((k) => k.end)) - Math.min(...doc.tokens.map((k) => k.start)) : 0;
     const after = Math.max(0, total - reviewSavings(doc, on) - handSec);
+    // Each run of words struck by hand counts as one cut, like a proposed one.
+    let handRuns = 0;
+    doc.tokens.forEach((k, i) => {
+      if (handKeys.has(k.key) && !k.cut && !(i > 0 && handKeys.has(doc.tokens[i - 1].key))) handRuns++;
+    });
+    const target = targetSeconds(d);
+    const over = !!target && after > target + 0.5;
     const fix = h("button", { type: "button", class: `btn sm${fixMode ? " on" : ""}`, "data-act": "fix-word", "aria-pressed": String(fixMode) }, inlineIcon("pencil", 13), t("journey.text.fix"));
     fix.onclick = () => {
       fixMode = !fixMode;
       paint();
     };
     counters.replaceChildren(
-      h("span", { class: "jm-cut-count" }, tn("journey.text.cuts", on.length)),
-      h("span", { class: "jm-length" }, `${fmtClock(total)} → ${fmtClock(after)}`),
-      levelButton(),
+      h(
+        "span",
+        { class: "jm-stat" },
+        h("b", { class: "jm-length" }, fmtClock(total)),
+        h("span", { class: "jm-muted" }, "→"),
+        h("b", { class: `jm-length jm-after${over ? " over" : ""}`, "data-act": "length-after", ...(over ? { "data-tip": t("journey.text.overTarget", { target: fmtClock(target!) }) } : {}) }, fmtClock(after)),
+        h("span", { class: "jm-cut-count jm-muted" }, `· ${tn("journey.text.cuts", on.length + handRuns)}`),
+      ),
+      h("span", { class: "jm-gap" }),
+      levelControl(),
+      targetControl(),
+      translateControl(),
       fix,
     );
   };
@@ -176,16 +323,186 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const zm = sourceMark({ field: "text.jumpZoom", ctx });
     if (zm) zoom.append(zm);
     chips.push(zoom);
+    if (translated(d)) {
+      chips.push(h("span", { class: "jm-gap" }));
+      chips.push(
+        seg(
+          (["original", "both", "translation"] as const).map((v) => ({ value: v, label: t(`journey.text.view.${v}` as "journey.text.view.both") })),
+          viewOf(d),
+          (v) => change((x) => ({ ...x, text: { ...x.text, view: v as "original" | "both" | "translation" } })),
+          { act: "text-view", label: t("journey.text.view") },
+        ),
+      );
+    }
     kinds.replaceChildren(...chips);
   };
+
+  const translated = (d: JourneyDraft) => (value(d, "captions.language") ?? "spoken") !== "spoken";
+  const viewOf = (d: JourneyDraft) => (translated(d) ? (d.text.view ?? "both") : "original");
+
+  /** Translates the phrases not yet translated into the captions' language (one request per batch). */
+  const ensureTranslation = (phrases: TextPhrase[]) => {
+    const d = ctx.draft();
+    const lang = value(d, "captions.language");
+    if (!lang || lang === "spoken" || translating || !ctx.canAsk()) return;
+    const tr = d.text.translation?.language === lang ? d.text.translation : undefined;
+    const todo = untranslated(phrases, tr);
+    if (!todo.length || translateTry > 2) return;
+    translating = {};
+    translateTry++;
+    void (async () => {
+      try {
+        for (let i = 0; i < todo.length; i += TRANSLATE_BATCH) {
+          const part = todo.slice(i, i + TRANSLATE_BATCH);
+          const a = await api.textAiTranslate({ language: lang, items: part.map((p) => ({ text: p.text })) });
+          if (closed || value(ctx.draft(), "captions.language") !== lang) return;
+          ctx.update((x) => withTranslation(x, lang, part, a.texts));
+          translateTry = 0;
+          paint();
+        }
+        translating = null;
+      } catch (e) {
+        translating = { error: (e as Error).message || "?" };
+      }
+      if (!closed) paint();
+    })();
+  };
+
+  /** The speech in phrases next to its translation (11.4); a cut phrase is struck on both sides. */
+  const paintBoth = (doc: ScriptDoc, cuts: ReviewCut[]) => {
+    const d = ctx.draft();
+    const lang = value(d, "captions.language")!;
+    const fixes = new Map(d.text.fixes);
+    const phrases = textPhrases(doc, fixes);
+    ensureTranslation(phrases);
+    const cutBy = new Map<string, string>();
+    for (const c of cuts) if (c.enabled) for (const k of c.keys) cutBy.set(k, c.id);
+    const hand = new Set(d.text.cut);
+    const isCut = (k: string) => cutBy.has(k) || hand.has(k);
+    const kindOf = new Map(cuts.map((c) => [c.id, c.kind]));
+    const tr = d.text.translation?.language === lang ? d.text.translation : undefined;
+    const showSaid = viewOf(d) === "both";
+    const spoken = spokenLanguage(ctx.scripts());
+    const head = h(
+      "div",
+      { class: `jm-both-row jm-both-head${showSaid ? "" : " one"}` },
+      h("span", {}),
+      ...(showSaid ? [h("span", {}, t("journey.text.col.said", { language: spoken ? translateLabelName(spoken) : "—" }))] : []),
+      h("span", {}, t("journey.text.col.translation", { language: translateLabelName(lang) })),
+    );
+    const rows = phrases.map((p) => {
+      const allCut = p.keys.every(isCut);
+      const words = p.keys.map((k) => {
+        const tok = doc.tokens.find((x) => x.key === k)!;
+        const id = cutBy.get(k);
+        const w = h("span", { class: `jm-w${isCut(k) ? " cut" : ""}`, "data-key": k, ...(id ? { style: `--cut:${kindColor(kindOf.get(id)!)}` } : hand.has(k) ? { style: `--cut:${HAND}` } : {}) }, fixes.get(k) ?? tok.text);
+        // Here a click cuts the phrase (what is translated as one piece), not the whole sentence.
+        w.onclick = (ev) =>
+          id
+            ? marks.onMark(id)
+            : hand.has(k)
+              ? change((x) => ({ ...x, text: { ...x.text, cut: x.text.cut.filter((c) => !p.keys.includes(c)) } }))
+              : fixMode
+                ? marks.onWord(k, ev)
+                : change((x) => ({ ...x, text: { ...x.text, cut: [...x.text.cut, ...p.keys.filter((c) => !x.text.cut.includes(c))] } }));
+        return w;
+      });
+      const e = tr?.phrases[p.key];
+      const stale = !e || (!e.fixed && e.from !== p.text);
+      const out = h(
+        "span",
+        { class: `jm-tr${allCut ? " cut" : ""}${e?.fixed ? " fixed" : ""}${stale ? " pending" : ""}`, "data-act": "translation", "data-key": p.key, tabindex: "0", "data-tip": e?.fixed ? t("journey.text.fixedTranslation") : t("journey.text.fixTranslation") },
+        e && !stale ? e.text : translating && !translating.error ? spinner(12) : e?.text ?? "…",
+      );
+      out.onclick = () => editTranslation(out, p);
+      out.onkeydown = (ev) => {
+        if (ev.key === "Enter") editTranslation(out, p);
+      };
+      return h(
+        "div",
+        { class: `jm-both-row${showSaid ? "" : " one"}${allCut ? " all-cut" : ""}`, "data-phrase": p.key },
+        h("span", { class: "jm-both-t" }, fmtClock(p.start)),
+        ...(showSaid ? [h("span", { class: "jm-said", "data-act": "sentence" }, ...words.flatMap((w, i) => (i ? [" ", w] : [w])))] : []),
+        out,
+      );
+    });
+    const fail = translating?.error
+      ? (() => {
+          const again = h("button", { type: "button", class: "btn sm", "data-act": "translate-retry" }, t("journey.ask.retry"));
+          again.onclick = () => {
+            translating = null;
+            translateTry = 0;
+            paint();
+          };
+          return [h("div", { class: "jm-error jm-tr-error", role: "alert" }, inlineIcon("warning", 13), h("span", {}, t("journey.text.translateFailed", { error: translating.error })), again)];
+        })()
+      : [];
+    both.replaceChildren(...fail, head, ...rows);
+  };
+
+  const editTranslation = (el: HTMLElement, p: TextPhrase) => {
+    if (el.querySelector("textarea")) return;
+    const cur = ctx.draft().text.translation?.phrases[p.key]?.text ?? "";
+    const area = h("textarea", { class: "jm-input jm-tr-input", rows: 2, "aria-label": t("journey.text.fixTranslation") }) as HTMLTextAreaElement;
+    area.value = cur;
+    el.replaceChildren(area);
+    area.focus();
+    area.select();
+    let done = false;
+    const finish = (save: boolean) => {
+      if (done) return;
+      done = true;
+      if (save && area.value.trim() !== cur) ctx.update((x) => fixTranslation(x, p, area.value));
+      paint();
+    };
+    area.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === "Escape") finish(false);
+    };
+    area.onblur = () => finish(true);
+  };
+
+  /** A click on a struck word brings its cut back; on a word, cuts its sentence (both views). */
+  const actions = {
+    onMark: (id: string) => {
+      if (fixMode) return;
+      const doc = ctx.doc();
+      if (id.startsWith("hand:")) {
+        const keys = new Set(sentenceKeys(doc, id.slice(5)));
+        keys.add(id.slice(5));
+        change((x) => ({ ...x, text: { ...x.text, cut: x.text.cut.filter((k) => !keys.has(k)) } }));
+      } else change((x) => ({ ...x, text: { ...x.text, keep: x.text.keep.includes(id) ? x.text.keep.filter((k) => k !== id) : [...x.text.keep, id] } }));
+    },
+    onWord: (key: string, ev: MouseEvent) => {
+      if (fixMode) return fixWord(key, ev.target as HTMLElement);
+      const keys = sentenceKeys(ctx.doc(), key);
+      change((x) => ({ ...x, text: { ...x.text, cut: [...x.text.cut, ...keys.filter((k) => !x.text.cut.includes(k))] } }));
+    },
+  };
+  const marks = actions;
 
   const paintText = (doc: ScriptDoc, cuts: ReviewCut[]) => {
     const d = ctx.draft();
     if (summarising) {
       textHost.replaceChildren(h("div", { class: "jm-busy-line" }, spinner(14), t("journey.text.summarising")));
+      textHost.hidden = false;
+      both.hidden = true;
+      view?.destroy();
       view = null;
       return;
     }
+    if (viewOf(d) !== "original") {
+      textHost.hidden = true;
+      both.hidden = false;
+      paintBoth(doc, cuts);
+      return;
+    }
+    textHost.hidden = false;
+    both.hidden = true;
+    if (translated(d)) ensureTranslation(textPhrases(doc, new Map(d.text.fixes)));
     const marks = new Map<string, ScriptMark>();
     for (const c of cuts) if (c.enabled) for (const k of c.keys) marks.set(k, { look: "struck", color: kindColor(c.kind), id: c.id });
     for (const k of d.text.cut) if (!marks.has(k)) marks.set(k, { look: "struck", color: HAND, id: `hand:${k}` });
@@ -196,19 +513,8 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       doc: shown,
       marks,
       asset: (id: string) => ({ name: names.get(id) ?? id }),
-      onMark: (id: string) => {
-        if (fixMode) return;
-        if (id.startsWith("hand:")) {
-          const keys = new Set(sentenceKeys(doc, id.slice(5)));
-          keys.add(id.slice(5));
-          change((x) => ({ ...x, text: { ...x.text, cut: x.text.cut.filter((k) => !keys.has(k)) } }));
-        } else change((x) => ({ ...x, text: { ...x.text, keep: x.text.keep.includes(id) ? x.text.keep.filter((k) => k !== id) : [...x.text.keep, id] } }));
-      },
-      onWord: (key: string, ev: MouseEvent) => {
-        if (fixMode) return fixWord(key, ev.target as HTMLElement);
-        const keys = sentenceKeys(doc, key);
-        change((x) => ({ ...x, text: { ...x.text, cut: [...x.text.cut, ...keys.filter((k) => !x.text.cut.includes(k))] } }));
-      },
+      onMark: actions.onMark,
+      onWord: actions.onWord,
     };
     if (view) view.update(opts);
     else {
@@ -297,6 +603,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     if (paintTranscribe()) {
       counters.replaceChildren();
       kinds.replaceChildren();
+      both.hidden = true;
       view = null;
     } else {
       const { doc, cuts } = cutsNow();
@@ -321,6 +628,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     }),
   );
   return () => {
+    closed = true;
     for (const fn of drops) fn();
     view?.destroy();
   };
