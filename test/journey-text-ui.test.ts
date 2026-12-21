@@ -73,7 +73,7 @@ beforeAll(async () => {
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
   await page.locator('.tl-toolbar [data-act="auto-edit"]').click();
-  await page.locator('[data-act="request-text"]').fill("Um vídeo curto cortando as pausas, com legenda");
+  await page.locator('[data-act="request-text"]').fill("Um vídeo de 45 s cortando as pausas, com legenda em português");
   await page.locator('.jm-foot [data-act="propose"]').click();
   await page.waitForFunction(() => !/^(request|waiting)$/.test(window.chrisCut.journey.screen ?? ""), null, { timeout: 60_000 });
   await page.evaluate(() => window.chrisCut.journey.go("text"));
@@ -87,6 +87,16 @@ afterAll(async () => {
 });
 
 describe("Edit with AI: the Text step", () => {
+  it("what the request says is already filled in: the target, and the captions translated side by side", async () => {
+    // Read from the request's own words (journey-request.ts), whatever the planner answered.
+    expect(await field("text.target")).toBe("45");
+    expect(await page.locator('.jm-main [data-act="target"]').textContent()).toContain("0:45");
+    expect(await field("captions.language")).toBe("pt-BR");
+    expect(await field("text.pause")).toBe("1");
+    await expect.poll(() => page.locator(".jm-both .jm-tr").first().textContent(), { timeout: 30_000 }).toBe("[pt] good morning what a lovely day it is out there.");
+    expect(errors).toEqual([]);
+  });
+
   it("the footer and its next button stay inside the window over a long text", async () => {
     const vh = page.viewportSize()!.height;
     const foot = (await page.locator(".jm-foot").boundingBox())!;

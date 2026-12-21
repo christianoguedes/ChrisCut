@@ -1,0 +1,239 @@
+/**
+ * What the person's own words fix in Edit with AI (docs/AI-JOURNEY.md 9.5b), read without a
+ * model: "um resumo de 45 s com legenda em inglês" → text.level = summary, text.target = 45,
+ * duration = 31-60, captions.on = yes, captions.language = en. Pure (also in the browser).
+ *
+ * The planner (the model) reads the request too and may find more; this reader is the floor:
+ * an option the person wrote is never lost because the model missed it, failed or is not
+ * there. Each answer carries `quote`, the exact words of the request that fix it, as the
+ * model's `asked` entries do. Portuguese, English and Spanish, with a few Chinese words.
+ * Patterns run over the request lower-cased with accents removed; the quote is cut from
+ * the original text.
+ */
+import { durationBucket } from "./journey.js";
+
+export interface RequestField {
+  field: string;
+  value: string;
+  quote: string;
+}
+
+/** Lower case, accents removed, one character per character of `s` (so positions map back). */
+function fold(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const f = ch.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+    // Keep one unit per original unit, so an index in `out` is an index in `s`.
+    out += f.length === ch.length ? f : f.length > ch.length ? f.slice(0, ch.length) : f.padEnd(ch.length, " ");
+  }
+  return out;
+}
+
+const NUM = String.raw`(\d+(?:[.,]\d+)?)`;
+/** Words that make a number a moment of the material, not a length: "aos 45 s", "at 0:45". */
+const MOMENT_BEFORE = /(?:\baos?|\bno|\bna|\bat|\bfrom|\bdesde|\ba partir d[eo]|\bentre|\bbetween|\bdepois d[eo]|\bafter|\bantes d[eo]|\bbefore|\bminuto|\bsegundo|\bminute|\bsecond)\s*$/;
+const SEC = String.raw`(?:s|seg|segs|segundos?|sec|secs|seconds?|")`;
+const MIN = String.raw`(?:min|mins|minutos?|minutes?|')`;
+const WORD_MINUTES: [RegExp, number][] = [
+  [/\b(?:meio minuto|half a minute|medio minuto)\b/, 30],
+  [/\b(?:um minuto e meio|one and a half minutes?|a minute and a half|un minuto y medio)\b/, 90],
+  [/\b(?:um minuto|one minute|a minute|un minuto)\b/, 60],
+  [/\b(?:dois minutos|two minutes|dos minutos)\b/, 120],
+  [/\b(?:tres minutos|three minutes)\b/, 180],
+];
+
+const LANGS: [RegExp, string][] = [
+  [/^(?:ingles|english)\b/, "en"],
+  [/^(?:portugues|portuguese)\b/, "pt-BR"],
+  [/^(?:espanhol|castelhano|spanish|espanol|castellano)\b/, "es"],
+  [/^(?:frances|french)\b/, "fr"],
+  [/^(?:alemao|german|aleman)\b/, "de"],
+  [/^(?:italiano|italian)\b/, "it"],
+  [/^(?:chines|mandarim|chinese|mandarin|chino)\b/, "zh-CN"],
+  [/^(?:japones|japanese)\b/, "ja"],
+  [/^(?:coreano|korean)\b/, "ko"],
+  [/^(?:russo|russian|ruso)\b/, "ru"],
+  [/^(?:arabe|arabic)\b/, "ar"],
+  [/^(?:hindi)\b/, "hi"],
+];
+const ZH_LANGS: [string, string][] = [
+  ["英文", "en"],
+  ["英语", "en"],
+  ["葡萄牙语", "pt-BR"],
+  ["西班牙语", "es"],
+  ["法语", "fr"],
+  ["德语", "de"],
+  ["日语", "ja"],
+  ["中文", "zh-CN"],
+];
+
+/** A simple option: the first match of `re` sets `field` to `value`. */
+type Rule = [field: string, value: string, re: RegExp];
+
+const NO = String.raw`(?:sem|nada de|nao (?:quero|coloque|ponha|use|bote|precisa)(?: de)?|no|without|sin|without any|nenhuma?)`;
+
+const RULES: Rule[] = [
+  // Cuts by the text.
+  ["text.level", "summary", /\b(?:resum[oi]\w*|sintetiz\w*|summar(?:y|ise|ize|ised|ized)|recap|resumen\w*|condens\w*)\b/],
+  ["text.on", "no", new RegExp(String.raw`\b(?:${NO} cortes?|sem cortar|nao cort\w+ nada|no cuts|without cutting|don'?t cut|sin cortar)\b`)],
+  ["text.level", "tight", /\b(?:cortes? (?:enxut\w*|agressiv\w*|apertad\w*)|(?:enxut\w*|bem cortad\w*|tight(?:ly)? (?:cut|edit)\w*)|tight cuts?|edicion ajustada|cortes? agresiv\w*)\b/],
+  ["text.level", "light", /\b(?:cortes? leves?|poucos cortes|corte pouco|light (?:cut|edit)\w*|edicao leve|cortes? suaves?|pocos cortes)\b/],
+  ["text.pause", "0.5", /\b(?:todas as pausas|all (?:the )?pauses|todas las pausas|every pause)\b/],
+  ["text.pause", "1", /\b(?:cort\w* (?:as |os |de )?(?:pausas|silencios)|tir\w* (?:as )?(?:pausas|silencios)|remov\w* (?:as )?(?:pausas|silencios)|sem (?:pausas|silencios)|cut\w* (?:the |out )?(?:pauses|silences)|remov\w* (?:the )?(?:pauses|silences)|no pauses|sin pausas|quit\w* (?:las )?pausas)\b/],
+  ["text.jumpZoom", "no", /\b(?:sem zoom|no zoom|without zoom|sin zoom)\b/],
+  ["text.jumpZoom", "yes", /\b(?:zoom (?:(?:nos|em cada|a cada|en los|en cada) )?cortes?|zoom (?:on|at) (?:the |each )?cuts?|jump ?zoom|punch[- ]?ins?)\b/],
+  // Framing.
+  ["framing.on", "no", new RegExp(String.raw`\b(?:${NO} (?:reenquadr\w*|enquadr\w*)|no reframe|don'?t reframe|sin reencuadr\w*)\b`)],
+  ["framing.follow", "speaker", /\b(?:(?:segu\w*|acompanh\w*|sig\w*) (?:quem|a quien|o que|a pessoa que) (?:esta |estiver )?fal\w*|follow\w* (?:the |whoever is |who is )?(?:speaker|talking|speaking)|quem (?:esta|estiver) falando|who(?:ever)? (?:is )?(?:speaking|talking)|quien habla)\b/],
+  ["framing.on", "yes", /\b(?:reenquadr\w*|reframe\w*|auto ?reframe|reencuadr\w*)\b/],
+  ["framing.framing", "tight", /\b(?:enquadramento fechado|close(?:-| )?up|plano fechado|primer plano|bem fechado)\b/],
+  ["framing.framing", "wide", /\b(?:enquadramento aberto|plano aberto|wide shot|plano abierto)\b/],
+  // Narration.
+  ["narration.on", "no", new RegExp(String.raw`\b(?:${NO} (?:narracao|narrador|locucao|voz off|voice ?over|narration|narracion|locucion))\b`)],
+  ["narration.on", "yes", /\b(?:narra(?:cao|do|da|r|ção|cion)|narration|narrated|narrator|narrador\w*|locu(?:cao|tor|tora|cion)|voz off|voice ?over)\b/],
+  // Music.
+  ["music.on", "no", new RegExp(String.raw`\b(?:${NO} (?:musica|trilha)|no music|without music|sin musica)\b`)],
+  ["music.mood", "calm", /\b(?:musica (?:calma|tranquila|suave|leve|relaxante|lenta)|calm music|chill|lo-?fi|soft music|relaxing music|musica (?:tranquila|relajante))\b/],
+  ["music.mood", "upbeat", /\b(?:musica (?:animada|agitada|alegre|energetica|empolgante|rapida)|upbeat|energetic music|happy music|musica (?:movida|energica))\b/],
+  ["music.beatCuts", "yes", /\b(?:(?:cortes?|corte) no (?:ritmo|beat|compasso)|no ritmo da musica|on (?:the )?beats?|to the beat|al ritmo|al compas|cut\w* (?:to|on) (?:the )?(?:beat|music))\b/],
+  ["music.on", "yes", /\b(?:musica|trilha(?: sonora)?|music|soundtrack|cancion|song)\b/],
+  ["music.level", "low", /\b(?:musica (?:mais )?(?:baixa|baixinha|bem baixa|de fundo baixa)|low music|quiet(?:er)? music|music (?:low|quiet)|musica (?:bajita|baja))\b/],
+  ["music.level", "high", /\b(?:musica (?:mais )?(?:alta|forte)|loud(?:er)? music|music (?:loud(?:er)?|up)|musica fuerte)\b/],
+  ["music.duck", "no", /\b(?:sem abaixar a musica|nao abaix\w* a musica|no ducking|don'?t duck)\b/],
+  // Captions.
+  ["captions.on", "no", new RegExp(String.raw`\b(?:${NO} (?:legendas?|captions?|subtitles?|subtitulos?))\b`)],
+  ["captions.what", "keywords", /\b(?:palavras?[- ]chaves?|key ?words?|palabras? clave)\b/],
+  ["captions.lines", "word", /\b(?:palavra (?:por|a) palavra|uma palavra (?:por vez|de cada vez)|word by word|one word at a time|palabra (?:por|a) palabra)\b/],
+  ["captions.lines", "one", /\b(?:(?:em )?uma (?:so )?linha|one line|single line|una (?:sola )?linea)\b/],
+  ["captions.lines", "two", /\b(?:duas linhas|two lines|dos lineas)\b/],
+  ["captions.uppercase", "yes", /\b(?:maiusculas?|caixa alta|upper ?case|all caps|capital letters|mayusculas?)\b/],
+  ["captions.uppercase", "no", /\b(?:minusculas?|caixa baixa|lower ?case|sem maiusculas)\b/],
+  ["captions.animation", "karaoke", /\bkaraoke\b/],
+  ["captions.animation", "maquina", /\b(?:maquina de escrever|typewriter|maquina de escribir)\b/],
+  ["captions.on", "yes", /\b(?:legend\w*|captions?|captioned|subtitles?|subtitled|subtitul\w*)\b/],
+  // The format.
+  ["format.aspect", "9:16", /(?:\b9 ?[:x/] ?16\b|\b(?:vertical|reels?|tik ?tok|shorts|stories)\b)/],
+  ["format.aspect", "16:9", /(?:\b16 ?[:x/] ?9\b|\b(?:horizontal|paisagem|landscape|widescreen)\b)/],
+  ["format.aspect", "1:1", /(?:\b1 ?[:x/] ?1\b|\b(?:quadrad[oa]|square|cuadrad[oa])\b)/],
+  ["format.aspect", "4:5", /\b4 ?[:x/] ?5\b/],
+  // What the script may use.
+  ["animations.lowerThird", "yes", /\b(?:tarjas?|lower ?thirds?|nome na tela|nome e cargo|rotulos?|zocalos?|cintillos?|name on screen)\b/],
+  ["animations.on", "no", new RegExp(String.raw`\b(?:${NO} (?:animac\w*|animations?|grafismos?|motion))\b`)],
+  ["animations.on", "yes", /\b(?:animac(?:ao|oes|ion|iones)|animations?|animated (?:text|titles?|graphics?)|motion graphics?|grafismos?)\b/],
+  ["broll.on", "yes", /\b(?:imagens? de apoio|b-? ?roll|cobertura|cutaways?|imagenes de apoyo|tomas de recurso)\b/],
+  ["voice.improve", "yes", /\b(?:melhor\w* (?:a |o )?(?:voz|audio|som)|limp\w* (?:o |a )?(?:audio|voz|som)|tir\w* (?:o )?(?:ruido|chiado)|remov\w* (?:o )?(?:ruido|chiado)|remove (?:the )?noise|reduce (?:the )?noise|clean\w* (?:up )?(?:the )?(?:audio|voice|sound)|improve (?:the )?(?:voice|audio|sound)|mejor\w* (?:la |el )?(?:voz|audio|sonido)|quit\w* (?:el )?ruido)\b/],
+  ["sounds.on", "yes", /\b(?:efeitos? sonoros?|sound effects?|sfx|efectos? de sonido)\b/],
+  ["cuts.pace", "fast", /\b(?:ritmo (?:rapido|acelerado|dinamico|agil)|fast[- ]paced|fast pace|quick pace|dinamic[oa]|dynamic)\b/],
+  ["cuts.pace", "slow", /\b(?:ritmo (?:lento|calmo|tranquilo)|slow[- ]paced|slow pace|ritmo pausado)\b/],
+];
+
+/** The same over the original text (Chinese has no accents to fold and no word boundaries). */
+const ZH: Rule[] = [
+  ["text.level", "summary", /(?:摘要|总结|精华)/],
+  ["captions.on", "no", /(?:不要字幕|无字幕|没有字幕)/],
+  ["captions.on", "yes", /字幕/],
+  ["music.on", "no", /(?:不要音乐|无音乐|不要配乐)/],
+  ["music.on", "yes", /(?:配乐|背景音乐|音乐)/],
+  ["format.aspect", "9:16", /竖屏/],
+  ["format.aspect", "16:9", /横屏/],
+  ["narration.on", "yes", /(?:旁白|配音)/],
+];
+
+/** A length the person gave for the whole video, in seconds, with the words that give it. */
+function lengthAsked(f: string): { seconds: number; at: number; end: number } | null {
+  const tries: { seconds: number; at: number; end: number }[] = [];
+  const take = (re: RegExp, sec: (m: RegExpExecArray) => number) => {
+    re.lastIndex = 0;
+    for (let m = re.exec(f); m; m = re.exec(f)) {
+      if (MOMENT_BEFORE.test(f.slice(Math.max(0, m.index - 14), m.index))) continue;
+      const s = sec(m);
+      if (Number.isFinite(s) && s >= 3 && s <= 7200) tries.push({ seconds: Math.round(s), at: m.index, end: m.index + m[0].length });
+    }
+  };
+  const n = (x: string) => Number(x.replace(",", "."));
+  take(new RegExp(String.raw`\b${NUM}\s*${MIN}\s*(?:e\s*|and\s*|y\s*)?(\d+)\s*${SEC}(?![a-z])`, "g"), (m) => n(m[1]) * 60 + n(m[2]));
+  take(new RegExp(String.raw`\b(\d+)\s*min(\d{1,2})\b`, "g"), (m) => n(m[1]) * 60 + n(m[2]));
+  take(new RegExp(String.raw`\b${NUM}\s*${MIN}(?![a-z])`, "g"), (m) => n(m[1]) * 60);
+  take(new RegExp(String.raw`\b${NUM}\s*${SEC}(?![a-z])`, "g"), (m) => n(m[1]));
+  // m:ss only after words that say "a length": "de 1:30", "até 0:45", "up to 1:00", "in 0:45".
+  take(/(?:\bde|\bcom|\bate|\bup to|\bunder|\bin|\bof|\bmax(?:imo)?|\bmenos de|\bless than|\bhasta|\bcon)\s+(\d{1,2}):([0-5]\d)\b/g, (m) => (m[1] === "9" && m[2] === "16" ? NaN : n(m[1]) * 60 + n(m[2])));
+  for (const [re, s] of WORD_MINUTES) {
+    const m = re.exec(f);
+    if (m && !MOMENT_BEFORE.test(f.slice(Math.max(0, m.index - 14), m.index))) tries.push({ seconds: s, at: m.index, end: m.index + m[0].length });
+  }
+  tries.sort((a, b) => a.at - b.at || b.end - a.end);
+  return tries[0] ?? null;
+}
+
+/** "legenda em inglês", "subtitles in Spanish", "traduzir para o francês", "英文字幕". */
+function captionLanguage(f: string, raw: string): { code: string; at: number; end: number } | null {
+  const re = /\b(?:legend\w*|captions?|subtitles?|subtitul\w*|traduz\w*|tradu[cç]\w*|translat\w*|traduc\w*)\b(?:\s+\w+){0,2}?\s+(?:em|in|en|para|pra|pro|to|into|al|a)\s+(?:o |a |el |the )?/g;
+  for (let m = re.exec(f); m; m = re.exec(f)) {
+    const rest = f.slice(m.index + m[0].length);
+    for (const [lre, code] of LANGS) {
+      const l = lre.exec(rest);
+      if (l) return { code, at: m.index, end: m.index + m[0].length + l[0].length };
+    }
+  }
+  // "legenda inglesa", "english captions", "subtítulos en inglés" handled above; "captions: English".
+  const before = /\b(english|portuguese|spanish|french|german|italian|japanese|chinese|korean)\s+(?:captions?|subtitles?)\b/.exec(f);
+  if (before) {
+    const code = LANGS.find(([lre]) => lre.test(before[1]))?.[1];
+    if (code) return { code, at: before.index, end: before.index + before[0].length };
+  }
+  for (const [word, code] of ZH_LANGS) {
+    const i = raw.indexOf(`${word}字幕`);
+    if (i >= 0) return { code, at: i, end: i + word.length + 2 };
+  }
+  return null;
+}
+
+/**
+ * The options the request fixes, in the registry's terms. At most one value per field (the
+ * first that matches: negatives are written before positives so "sem música" wins over
+ * "música"). Values are always allowed ones (`allowedValue`).
+ */
+export function readRequest(text: string): RequestField[] {
+  const raw = text.slice(0, 4000);
+  if (!raw.trim()) return [];
+  const f = fold(raw);
+  const out = new Map<string, RequestField>();
+  const quote = (at: number, end: number) => raw.slice(at, end).trim();
+  const put = (field: string, value: string, at: number, end: number) => {
+    if (out.has(field)) return;
+    const q = quote(at, end);
+    if (q.length >= 2) out.set(field, { field, value, quote: q });
+  };
+
+  const len = lengthAsked(f);
+  if (len) {
+    put("text.target", String(len.seconds), len.at, len.end);
+    put("duration", durationBucket(len.seconds), len.at, len.end);
+  }
+  const lang = captionLanguage(f, raw);
+  if (lang) {
+    put("captions.on", "yes", lang.at, lang.end);
+    put("captions.language", lang.code, lang.at, lang.end);
+  }
+  const rules = (list: Rule[], over: string) => {
+    for (const [field, value, re] of list) {
+      if (out.has(field)) continue;
+      const m = re.exec(over);
+      if (m) put(field, value, m.index, m.index + m[0].length);
+    }
+  };
+  rules(RULES, f);
+  rules(ZH, raw);
+  // Chinese lengths: "45秒", "1分钟".
+  if (!out.has("text.target")) {
+    const zs = /(\d+)\s*秒/.exec(raw) ?? null;
+    const zm = /(\d+)\s*分钟/.exec(raw) ?? null;
+    const s = zm ? Number(zm[1]) * 60 + (zs && zs.index > zm.index ? Number(zs[1]) : 0) : zs ? Number(zs[1]) : 0;
+    const m = zm ?? zs;
+    if (m && s >= 3 && s <= 7200) {
+      put("text.target", String(s), m.index, m.index + m[0].length);
+      put("duration", durationBucket(s), m.index, m.index + m[0].length);
+    }
+  }
+  return [...out.values()];
+}

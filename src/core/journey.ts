@@ -22,6 +22,7 @@ import { lastValue, styleDefault } from "./style-profile.js";
 import { SubtitleStyleSchema, type Project, type SubtitleStyle } from "../schema/project.js";
 
 export type { EditKind, PrefillSource } from "./edit-digest.js";
+import { readRequest, type RequestField } from "./journey-request.js";
 
 // ------------------------------------------------------------------ steps
 
@@ -144,6 +145,8 @@ export interface MaterialFile {
   transcript: boolean;
   people?: number;
   seen?: string;
+  /** The language of its transcript ("pt", "en"), when there is one. */
+  language?: string;
 }
 
 export interface JourneyContext {
@@ -173,6 +176,11 @@ export interface JourneyContext {
   };
   /** What the server worked out from the material (the Text screen's recommended level, the jump zoom preference). */
   hints?: { textLevel?: "light" | "standard" | "tight"; jumpZoom?: boolean };
+}
+
+/** The language spoken in the material ("pt"), from its first transcript; "" when unknown. */
+export function spokenOf(ctx: Pick<JourneyContext, "material">): string {
+  return ctx.material.find((m) => m.language)?.language?.split("-")[0].toLowerCase() ?? "";
 }
 
 /** The kind the material suggests (9.3). */
@@ -550,11 +558,14 @@ function fromEdit(f: FieldDef, facts: EditFacts | null | undefined, reuse: EditR
 }
 
 /** The candidates of sources 1 to 9 for one field, in order. */
-function candidates(f: FieldDef, ctx: JourneyContext, kind: EditKind, p: ValidProposal | null): Candidate[] {
+function candidates(f: FieldDef, ctx: JourneyContext, kind: EditKind, p: ValidProposal | null, read: readonly RequestField[] = []): Candidate[] {
   const out: Candidate[] = [];
   const chosen = ctx.chosen[f.id];
   if (chosen !== undefined) out.push({ value: chosen, source: "request", because: t("journey.because.chosen") });
   for (const a of p?.asked ?? []) if (a.field === f.id) out.push({ value: a.value, source: "request", ref: a.quote, because: t("journey.because.request", { quote: a.quote }) });
+  // The words of the request read without the model (journey-request.ts): an option the
+  // person wrote is kept even when the model missed it, failed or is not there.
+  for (const a of read) if (a.field === f.id) out.push({ value: a.value, source: "request", ref: a.quote, because: t("journey.because.request", { quote: a.quote }) });
   if (ctx.example) {
     const v = fromEdit(f, ctx.example.digest?.facts, ctx.example.reuse);
     if (v !== undefined) out.push({ value: v, source: "example", ref: ctx.example.id, because: t("journey.because.example", { title: ctx.example.title }) });
@@ -617,8 +628,9 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
     fields[id] = { id, value: c.value, source: c.source, ...(c.ref ? { ref: c.ref } : {}), because: cleanLine(c.because, 300), confidence: CONFIDENCE[c.source] };
   };
   const allCands = new Map<string, Candidate[]>();
+  const read = readRequest(ctx.request);
   for (const f of JOURNEY_FIELDS) {
-    const cands = candidates(f, ctx, kind, proposal);
+    const cands = candidates(f, ctx, kind, proposal, read);
     allCands.set(f.id, cands);
     let w = winner(f, ctx, kind, cands);
     // A suggestion never turns narration on by itself (only sources 1 to 7 may).
@@ -641,6 +653,11 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
       }
     }
   }
+
+  // Captions "in Portuguese" of a speech in Portuguese are the spoken language: nothing to translate.
+  const lang = fields["captions.language"];
+  const spoken = spokenOf(ctx);
+  if (lang?.value && lang.value !== "spoken" && spoken && lang.value.split("-")[0].toLowerCase() === spoken) lang.value = "spoken";
 
   // Asked fields pull their step in.
   const on: Partial<Record<StepId, boolean>> = {};
@@ -776,7 +793,9 @@ export function validateProposal(ctx: JourneyContext, answer: Proposal): ValidPr
 /** A plan changed with words (9.7): each field becomes `request` with the instruction as its quote. */
 export function applyRevision(ctx: JourneyContext, plan: JourneyPlan, changes: { field: string; value: string }[], instruction: string, script?: DirectorScript): JourneyPlan {
   const next: JourneyPlan = { ...plan, fields: { ...plan.fields }, ...(script ? { script } : {}) };
-  for (const c of changes) {
+  const spoken = spokenOf(ctx);
+  for (const c0 of changes) {
+    const c = c0.field === "captions.language" && spoken && c0.value.split("-")[0].toLowerCase() === spoken ? { ...c0, value: "spoken" } : c0;
     if (!usableValue(c.field, c.value, ctx)) continue;
     const quote = cleanLine(instruction, 140);
     next.fields[c.field] = { id: c.field, value: c.value, source: "request", ref: quote, because: t("journey.because.request", { quote }), confidence: "sure", ...refData(ctx, c.field, c.value, "request") };

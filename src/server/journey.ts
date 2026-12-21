@@ -74,6 +74,7 @@ import {
   valueKey,
   MAX_TRANSLATED_LINES,
 } from "../core/journey.js";
+import { readRequest } from "../core/journey-request.js";
 import { addJourneyRun, memoryKey, updateJourneyRun, type JourneyRun, type Learning } from "../core/learning.js";
 import type { AutoEditOptions, AutoEditRun } from "../core/auto-edit.js";
 import type { MediaInfo } from "../core/probe.js";
@@ -287,6 +288,7 @@ export class Journey {
       ...(info?.width && info.height ? { width: info.width, height: info.height } : {}),
       speech,
       transcript: !!bundle,
+      ...(bundle?.transcript.language ? { language: bundle.transcript.language.slice(0, 12) } : {}),
       ...(seen ? { seen: cleanLine(seen, 300) } : {}),
     };
   }
@@ -474,7 +476,10 @@ export class Journey {
       const v = validateProposal(ctx, { kind: k.plan.kind, asked: [], memory: [], suggested: [], script: answer.script, ask: null });
       if (v.script) script = await this.snapScript(v.script, ctx.material);
     }
-    const changes = answer.fields.filter((f) => fieldDef(f.field) && usableValue(f.field, f.value, ctx));
+    const asked = answer.fields.filter((f) => fieldDef(f.field) && usableValue(f.field, f.value, ctx));
+    // What the instruction's own words fix (journey-request.ts) and the model left out.
+    const read = readRequest(body.data.text).filter((r) => !asked.some((a) => a.field === r.field) && k.plan.fields[r.field]?.value !== r.value && usableValue(r.field, r.value, ctx));
+    const changes = [...asked, ...read.map((r) => ({ field: r.field, value: r.value }))];
     const plan = applyRevision(ctx, { ...k.plan, script: working }, changes, body.data.text, script);
     this.keep({ ...k, plan });
     return { plan, changed: changes.map((c) => c.field), ...(answer.because ? { because: cleanLine(answer.because, 200) } : {}) };
@@ -984,6 +989,52 @@ function valueLabel(field: string, value: string): string {
   return value;
 }
 
+/** What each field means, for the model (the ids alone do not say it). */
+export const FIELD_MEANING: Record<string, string> = {
+  "format.aspect": "the frame of the video",
+  duration: "how long the finished video is, as a range of seconds",
+  "text.on": "cut the speech by its text (pauses, filler words, repetitions)",
+  "text.review": "show the Text step so the person reviews those cuts",
+  "text.level": "how much speech is cut: manual (nothing proposed), light, standard, tight, summary (only the essential lines)",
+  "text.pause": "the shortest pause that is cut, in seconds",
+  "text.target": "the length the person wants, in seconds, when they give one (\"45 s\", \"one minute\" → 45, 60); also set duration; 0 = no target",
+  "text.jumpZoom": "a slight zoom that alternates at each cut so a jump cut does not jump",
+  "framing.on": "reframe the footage to the video's frame, following a person",
+  "framing.review": "show the Framing step",
+  "framing.follow": "follow one person, or whoever is speaking",
+  "framing.framing": "how close the framing is",
+  "framing.smoothness": "how smoothly the camera moves",
+  "framing.transition": "between two people: a cut or a smooth move",
+  "framing.position": "where the person sits in the frame",
+  "narration.on": "a voice-over generated from text (paid)",
+  "narration.voice": "the narrator's voice",
+  "narration.model": "the voice model",
+  "narration.speed": "the voice's speed",
+  "music.on": "background music",
+  "music.review": "show the Music step so the person picks the track",
+  "music.mood": "the music's mood",
+  "music.source": "the person's own music files or the catalog",
+  "music.track": "the track",
+  "music.duck": "lower the music while someone speaks",
+  "music.level": "the music's volume",
+  "music.beatCuts": "put the cuts on the music's beats",
+  "music.fadeOut": "fade the music out at the end",
+  "captions.on": "captions (subtitles) of the speech",
+  "captions.what": "all the speech, or key words only",
+  "captions.look": "a caption look of an earlier edit",
+  "captions.lines": "one line, two lines, or one word at a time",
+  "captions.animation": "how the caption words appear",
+  "captions.uppercase": "captions in capital letters",
+  "captions.language": "the captions' language: spoken (as said), or a language code to translate them into (\"captions in English\" → en)",
+  "cuts.pace": "how fast the edit cuts",
+  "animations.on": "animations (motion graphics) in the edit",
+  "animations.style": "the animations' style",
+  "animations.lowerThird": "a lower third with a name on screen",
+  "broll.on": "b-roll: other footage or images over the speech",
+  "voice.improve": "clean the recorded voice (noise removal)",
+  "sounds.on": "sound effects",
+};
+
 function allowedText(id: string): string {
   const d = fieldDef(id)!;
   switch (d.type.kind) {
@@ -1011,7 +1062,7 @@ You get: the REQUEST (the person's words), the MATERIAL they selected, the PROJE
 
 What to answer
 - kind: "talk" (led by speech recorded in the footage), "footage" (video and images without a speech that leads), or "animated" (made of animations).
-- asked: every field the REQUEST fixes. Each needs \`quote\`: the exact words of the REQUEST that fix it, copied character by character. No quote, no entry. Asking for a step ("with captions", "no music") is its \`<step>.on\` field. Wanting to decide a step yourself is its \`<step>.review\`: "I want to choose the music" → music.on yes and music.review yes; "you can choose the music" → music.review no.
+- asked: every field the REQUEST fixes. Each needs \`quote\`: the exact words of the REQUEST that fix it, copied character by character. No quote, no entry. Asking for a step ("with captions", "no music") is its \`<step>.on\` field. Wanting to decide a step yourself is its \`<step>.review\`: "I want to choose the music" → music.on yes and music.review yes; "you can choose the music" → music.review no. Every option the request names goes in a field, never only in the script: "a 45 s summary" → text.level summary, text.target 45 and duration 31-60; "captions in English" → captions.on yes and captions.language en; "vertical" → format.aspect 9:16; "follow who speaks" → framing.follow speaker.
 - memory: every field a memory item fixes, with the item's id. Only when the item clearly speaks about that field.
 - suggested: your proposal for fields that have no value yet or whose value is only the editor's default, when the request or the material gives a reason. Each with \`because\`: one short sentence in ${lang} that the person will read in a tooltip. Do not suggest against a habit or a memory: the person's past wins over your taste. Never suggest anything listed in FORGOTTEN.
 - script: the director's script of this edit: the lines in order, each with how long it lasts, what is on screen, how it is treated (framing, animation style, text on screen, transition) and, when there is narration, the text said. Concrete and specific to this material: name the files, the moments and the words you would use. It must add up to the length asked for, when one was asked. Use only features whose step is on or that need no step (animations, zooms, b-roll, lower thirds). Each line has a \`type\` (camera: footage of the material; animation; broll; overlay: a piece on top of a background; moment: one moment of a single animation; scene: a scene of an animated video) and the script a \`layout\` (sequence: lines one after the other; layers: \`background\` plays whole and the lines are pieces on top; single: one animation whose lines are its moments). For a line that keeps speech, give \`words\` with the file and the range of the sentences you keep, copied from SPEECH. Never invent a time. Write it in ${lang}.
@@ -1053,7 +1104,7 @@ export function planPrompt(ctx: JourneyContext, base: JourneyPlan, o: { speech: 
       return `${s}: ${a.ok ? `applies · on ${pf?.value ?? "no"} (${pf?.source ?? "default"})` : `does not apply (${a.why})`}${base.fields[reviewField(s)] ? ` · review ${base.fields[reviewField(s)].value ?? "-"}` : ""}`;
     }).join("\n")}\n</steps>`,
   );
-  out.push(`<fields>\n${JOURNEY_FIELDS.map((f) => `${f.id} | ${allowedText(f.id)} | ${base.fields[f.id]?.value ?? "-"} | ${base.fields[f.id]?.source ?? "-"}`).join("\n")}\n</fields>`);
+  out.push(`<fields>\nfield | what it is | values | the editor's value | its source\n${JOURNEY_FIELDS.map((f) => `${f.id} | ${FIELD_MEANING[f.id] ?? "-"} | ${allowedText(f.id)} | ${base.fields[f.id]?.value ?? "-"} | ${base.fields[f.id]?.source ?? "-"}`).join("\n")}\n</fields>`);
   if (ctx.ready.voices.length) out.push(`<ready>\nvoices: ${ctx.ready.voices.filter((v) => v.usable).slice(0, 20).map((v) => `${v.id} (${cleanLine(v.name, 40)})`).join(", ")}\n</ready>`);
   if (o.speech.length) out.push(`<speech>\n${o.speech.join("\n")}\n</speech>`);
   if (o.recent) out.push(o.recent);
@@ -1069,7 +1120,7 @@ export function reviseSystem(): string {
 }
 
 export function revisePrompt(plan: JourneyPlan, script: DirectorScript, where: { step?: StepId; beat?: string }, text: string, ordered: boolean): string {
-  const fields = JOURNEY_FIELDS.map((f) => `${f.id} | ${allowedText(f.id)} | ${plan.fields[f.id]?.value ?? "-"}`).join("\n");
+  const fields = JOURNEY_FIELDS.map((f) => `${f.id} | ${FIELD_MEANING[f.id] ?? "-"} | ${allowedText(f.id)} | ${plan.fields[f.id]?.value ?? "-"}`).join("\n");
   const lines = script.beats.map((b, i) => `${i + 1}. [${b.id}] ${b.type} · ${b.seconds} s · ${b.title}${b.shows ? ` · shows: ${b.shows}` : ""}${b.how ? ` · how: ${b.how}` : ""}${b.says ? ` · says: "${b.says}"` : ""}`).join("\n");
   return [
     `<plan kind="${plan.kind}" scope="${plan.scope}">\nsteps: ${plan.steps.map((s) => `${s.id} ${s.on ? "on" : "off"}`).join(" · ")}\n${fields}\n</plan>`,

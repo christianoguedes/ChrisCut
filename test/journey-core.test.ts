@@ -200,7 +200,7 @@ describe("resolver rules", () => {
     const key = lookKey(look);
     const learning = { edits: [{ id: "e00000000", file: "/a.chris", title: "A", kind: "talk" as const, rendered: NOW, renders: 1, aspect: "9:16", duration: 45, line: "", reuse: { captions: look } }], obs: [...obs("captions.look", [key, key]), ...obs("captions.lines", ["one", "one"])], runs: [], forgotten: [] };
     const c = ctxOf({ learning, request: "one line this time" });
-    let p = resolvePlan(c, null);
+    let p = resolvePlan({ ...c, request: "" }, null);
     expect(p.fields["captions.look"]).toMatchObject({ value: key, source: "profile", note: "custom-animation" });
     expect((p.fields["captions.look"].data as { animation: string }).animation).toBe("none");
     // Covered: from the look, not from the lines' own habit.
@@ -208,6 +208,8 @@ describe("resolver rules", () => {
     expect(p.fields["captions.uppercase"].value).toBe("yes");
     p = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "captions.lines", value: "one", quote: "one line this time" }] })));
     expect(p.fields["captions.lines"]).toMatchObject({ value: "one", source: "request" });
+    // The request's own words, also without the model.
+    expect(resolvePlan(c, null).fields["captions.lines"]).toMatchObject({ value: "one", source: "request", ref: "one line" });
   });
   it("an invalid voice falls to the next source", () => {
     const c = ctxOf({ learning: { edits: [], obs: obs("narration.voice", ["v2", "v2"]), runs: [], forgotten: [] } });
@@ -282,6 +284,31 @@ describe("learning from runs", () => {
     expect(o2.find((x) => x.field === "captions.lines")!.how).toBe("chose");
     expect(o2.find((x) => x.field === "music.mood")).toEqual({ field: "music.mood", value: "upbeat", how: "chose" });
     expect(o2.find((x) => x.field === "framing.framing")!.how).toBe("asked");
+  });
+});
+
+describe("the request's own words, without a model (9.5b)", () => {
+  it("a 45 s summary with captions in English is pre-filled from the request, its steps on", () => {
+    const plan = resolvePlan(ctxOf({ request: "Um resumo de 45s com legenda em inglês", material: [{ ...interview, language: "pt" }] }), null);
+    expect(plan.fields["text.level"]).toMatchObject({ value: "summary", source: "request", ref: "resumo" });
+    expect(plan.fields["text.target"]).toMatchObject({ value: "45", source: "request" });
+    expect(plan.fields.duration.value).toBe("31-60");
+    expect(plan.fields["captions.language"]).toMatchObject({ value: "en", source: "request", ref: "legenda em inglês" });
+    expect(plan.steps.find((s) => s.id === "captions")!.on).toBe(true);
+    expect(plan.steps.find((s) => s.id === "text")!.on).toBe(true);
+  });
+
+  it("the model's answer wins for a field it asked; the reader fills what it left out", () => {
+    const c = ctxOf({ request: "resumo de 45 s, vertical" });
+    const plan = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "format.aspect", value: "4:5", quote: "vertical" }] })));
+    expect(plan.fields["format.aspect"].value).toBe("4:5");
+    expect(plan.fields["text.target"].value).toBe("45");
+  });
+
+  it("captions in the language spoken are the spoken language: nothing to translate", () => {
+    const plan = resolvePlan(ctxOf({ request: "legenda em português", material: [{ ...interview, language: "pt-BR" }] }), null);
+    expect(plan.fields["captions.language"].value).toBe("spoken");
+    expect(plan.fields["captions.on"].value).toBe("yes");
   });
 });
 

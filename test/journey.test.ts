@@ -11,11 +11,11 @@ import path from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { makeSample } from "../examples/make-sample.js";
 import { contentKey } from "../src/core/content-key.js";
-import type { JourneyPlan, Stretch } from "../src/core/journey.js";
+import { JOURNEY_FIELDS, type JourneyPlan, type Stretch } from "../src/core/journey.js";
 import type { Learning } from "../src/core/learning.js";
 import type { AutoEditRun } from "../src/core/auto-edit.js";
 import type { Project } from "../src/schema/project.js";
-import { sampleLines, sentencesOf, snapToPauses, type JourneyStart } from "../src/server/journey.js";
+import { FIELD_MEANING, sampleLines, sentencesOf, snapToPauses, type JourneyStart } from "../src/server/journey.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import type { ChatItem, ChatState, ProjectSnapshot } from "../src/server/types.js";
@@ -201,7 +201,9 @@ describe("Edit with AI on the server", () => {
     for (const tag of ["<request>", "<material>", "<project>", "<steps>", "<fields>", "<memories>", "<forgotten>"]) expect(calls[0].text).toContain(tag);
     expect(calls[0].text).toContain("[bruto] video");
     expect(calls[0].text).toContain("[g1] Música sempre calma.");
-    expect(calls[0].text).toMatch(/music\.mood \| calm\|upbeat \|/);
+    expect(calls[0].text).toMatch(/music\.mood \| the music's mood \| calm\|upbeat \|/);
+    // Every field says what it is (the ids alone do not).
+    for (const f of JOURNEY_FIELDS) expect(FIELD_MEANING[f.id], f.id).toBeTruthy();
   });
 
   it("revise: a change asked with words becomes the person's own value", async () => {
