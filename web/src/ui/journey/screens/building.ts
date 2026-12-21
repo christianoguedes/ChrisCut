@@ -33,6 +33,7 @@ export function buildBody(ctx: JourneyCtx, d: JourneyDraft, base: string, prebui
     steps,
     script: d.script!,
     ...(d.ordered ? { ordered: true } : {}),
+    ...(d.text.edited ? { textEdited: true } : {}),
     decisions: {
       framing,
       narration,

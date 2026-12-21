@@ -146,9 +146,15 @@ describe.skipIf(!canRun)("desktop app", () => {
     expect(await w.isDisabled("#np-create")).toBe(true);
     await w.click("[data-aspect='16:9']");
     expect(await w.isVisible("#np-size")).toBe(false);
+    // "Start with": Edit with AI unless the empty timeline is chosen.
+    expect(await w.getAttribute("[data-start='journey']", "aria-pressed")).toBe("true");
+    await w.click("[data-start='timeline']");
+    expect(await w.getAttribute("[data-start='timeline']", "aria-pressed")).toBe("true");
     await w.click("#np-create");
     await w.waitForFunction(() => !!window.chrisCut, null, { timeout: 30000 });
     await w.evaluate(() => (window.chrisCut as unknown as { booted: Promise<void> }).booted);
+    expect(w.url()).not.toContain("journey=new");
+    expect(await w.evaluate(() => document.body.classList.contains("journey"))).toBe(false);
     const made = path.join(parent, "Minha Série", "Minha Série.chris");
     expect(existsSync(made)).toBe(true);
     expect(JSON.parse(await readFile(made, "utf8")).format.aspect).toBe("16:9");
@@ -165,6 +171,7 @@ describe.skipIf(!canRun)("desktop app", () => {
     await w.waitForSelector("dialog#np[open]");
     expect(await w.getAttribute("[data-aspect='16:9']", "aria-pressed")).toBe("true");
     expect(await w.getAttribute("[data-aspect='9:16']", "aria-pressed")).toBe("false");
+    expect(await w.getAttribute("[data-start='timeline']", "aria-pressed")).toBe("true");
     await w.click("#np-cancel");
     // A custom resolution: the size asked for, with the layout of the nearest preset.
     type NewProject = { newProject(o: object): Promise<{ error?: string; existing?: string }> };
@@ -174,6 +181,8 @@ describe.skipIf(!canRun)("desktop app", () => {
     await expect.poll(() => existsSync(wide), { timeout: 15000 }).toBe(true);
     expect(JSON.parse(await readFile(wide, "utf8")).format).toMatchObject({ aspect: "16:9", width: 2560, height: 1080 });
     await w.waitForFunction(() => !!window.chrisCut, null, { timeout: 30000 });
+    // Without "start", a new project opens in Edit with AI.
+    await w.waitForFunction(() => document.body.classList.contains("journey"), null, { timeout: 30000 });
     await w.evaluate(() => void (window.chrisDesktop as unknown as { showStart(): Promise<void> }).showStart()).catch(() => {});
     await w.waitForSelector("#recent li button");
     await w.waitForFunction(() => document.querySelector("#recent li .name")?.textContent === "Larga");

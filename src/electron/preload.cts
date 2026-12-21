@@ -33,7 +33,7 @@ contextBridge.exposeInMainWorld("chrisDesktop", {
   pickFiles: (o: { title?: string; filters?: { name: string; extensions: string[] }[]; multi?: boolean }): Promise<string[]> =>
     ipcRenderer.invoke("pick-files", o),
   openProject: (): Promise<void> => ipcRenderer.invoke("open-project"),
-  newProject: (o?: { name: string; parent: string; aspect?: string; width?: number; height?: number }): Promise<{ error?: string; existing?: string }> =>
+  newProject: (o?: { name: string; parent: string; aspect?: string; width?: number; height?: number; start?: "journey" | "timeline" }): Promise<{ error?: string; existing?: string }> =>
     ipcRenderer.invoke("new-project", o),
   projectsDir: (): Promise<string> => ipcRenderer.invoke("projects-dir"),
   recentInfo: (): Promise<{ file: string; name: string; dir: string; aspect: string; mtimeMs: number }[]> => ipcRenderer.invoke("recent-info"),

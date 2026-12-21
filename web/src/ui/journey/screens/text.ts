@@ -275,6 +275,10 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       fixMode = !fixMode;
       paint();
     };
+    // "Edit the text" (11.5): the full text editor, with this step's cuts as its proposals.
+    const edit = h("button", { type: "button", class: "btn sm jm-edit-text", "data-act": "edit-text", "data-tip": t("journey.text.editTip") }, inlineIcon("textTool", 13), t("journey.text.edit")) as HTMLButtonElement;
+    edit.disabled = !d.plan || !!d.build || !!ctx.stretch();
+    edit.onclick = () => void ctx.editText();
     counters.replaceChildren(
       h(
         "span",
@@ -282,13 +286,15 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         h("b", { class: "jm-length" }, fmtClock(total)),
         h("span", { class: "jm-muted" }, "→"),
         h("b", { class: `jm-length jm-after${over ? " over" : ""}`, "data-act": "length-after", ...(over ? { "data-tip": t("journey.text.overTarget", { target: fmtClock(target!) }) } : {}) }, fmtClock(after)),
-        h("span", { class: "jm-cut-count jm-muted" }, `· ${tn("journey.text.cuts", on.length + handRuns)}`),
+        on.length + handRuns || !d.text.edited ? h("span", { class: "jm-cut-count jm-muted" }, `· ${tn("journey.text.cuts", on.length + handRuns)}`) : null,
+        d.text.edited ? h("span", { class: "jm-edited", "data-act": "text-edited", "data-tip": t("journey.text.editedTip") }, inlineIcon("pencil", 12), t("journey.text.edited")) : null,
       ),
       h("span", { class: "jm-gap" }),
       levelControl(),
       targetControl(),
       translateControl(),
       fix,
+      edit,
     );
   };
 
@@ -524,7 +530,9 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     for (const c of cuts) if (c.enabled) for (const k of c.keys) marks.set(k, { look: "struck", color: kindColor(c.kind), id: c.id });
     for (const k of d.text.cut) if (!marks.has(k)) marks.set(k, { look: "struck", color: HAND, id: `hand:${k}` });
     const fixes = new Map(d.text.fixes);
-    const shown: ScriptDoc = fixes.size ? { ...doc, tokens: doc.tokens.map((k) => (fixes.has(k.key) ? { ...k, text: fixes.get(k.key)! } : k)), blocks: doc.blocks.map((b) => ({ ...b, tokens: b.tokens.map((k) => (fixes.has(k.key) ? { ...k, text: fixes.get(k.key)! } : k)) })) } : doc;
+    const fixed: ScriptDoc = fixes.size ? { ...doc, tokens: doc.tokens.map((k) => (fixes.has(k.key) ? { ...k, text: fixes.get(k.key)! } : k)), blocks: doc.blocks.map((b) => ({ ...b, tokens: b.tokens.map((k) => (fixes.has(k.key) ? { ...k, text: fixes.get(k.key)! } : k)) })) } : doc;
+    // Edited in the text editor (11.5): what it removed is gone from the edit, not shown struck here.
+    const shown: ScriptDoc = d.text.edited ? { ...fixed, tokens: fixed.tokens.filter((k) => !k.cut), blocks: fixed.blocks.map((b) => ({ ...b, tokens: b.tokens.filter((k) => !k.cut) })).filter((b) => b.tokens.length) } : fixed;
     const names = new Map(ctx.store.project.assets.map((a) => [a.id, a.path.split(/[\\/]/).pop() ?? a.id]));
     const opts = {
       doc: shown,

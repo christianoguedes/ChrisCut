@@ -83,6 +83,8 @@ export interface JourneyDraft {
     translation?: TextTranslation;
     /** How the Text step shows the speech when translated. */
     view?: "original" | "both" | "translation";
+    /** The text was edited in the Text editor (11.5): its cuts and order are on the timeline already. */
+    edited?: true;
   };
   framing: { shots: Record<string, { target?: { t: number; box: [number, number, number, number] }; checked?: true }> };
   narration: { lines: Record<string, { text: string; tone?: string }> };
@@ -613,6 +615,104 @@ export function prebuild(p: Project, d: JourneyDraft, s: DraftSources): Project 
 export function draftProject(p: Project, d: JourneyDraft, s: DraftSources, o: { captions?: (q: Project) => Project } = {}): Project {
   const next = prebuild(p, d, s);
   return o.captions ? o.captions(next) : next;
+}
+
+// ------------------------------------------------------------------ "Edit the text" (11.5)
+
+/** A stretch of one file's speech by its source times: stays true while clips split and keys change. */
+export interface SourceRange {
+  asset: string;
+  from: number;
+  to: number;
+}
+
+/** The project the Text editor opens on from the journey: the material placed, the word fixes and caption breaks applied; nothing cut. */
+export function editorBase(p: Project, d: JourneyDraft, s: DraftSources): Project {
+  const { base, doc } = textDoc(p, d, s.sources, s.scripts);
+  let next = base;
+  if (d.text.fixes.length) next = correctWords(next, doc, s.scripts, d.text.fixes);
+  for (const [key, on] of d.captions.breaks) next = setCaptionBreak(next, doc, key, on);
+  return next;
+}
+
+/** The words struck by hand in the Text step, as runs of source time (one per stretch of one file). */
+export function handRanges(d: JourneyDraft, doc: ScriptDoc): SourceRange[] {
+  const hand = new Set(d.text.cut);
+  const out: SourceRange[] = [];
+  let cur: SourceRange | null = null;
+  for (const k of doc.tokens) {
+    const on = hand.has(k.key) && !k.cut;
+    if (!on || (cur && (cur.asset !== k.assetId || k.srcStart < cur.to - EPS))) {
+      if (cur) out.push(cur);
+      cur = null;
+    }
+    if (!on) continue;
+    if (cur) cur.to = Math.max(cur.to, k.srcEnd);
+    else cur = { asset: k.assetId, from: k.srcStart, to: k.srcEnd };
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
+ * The journey's cuts as the Text editor's proposals, on the doc as it is now: the level's cuts
+ * with the Text step's switches (`draftCuts`), and the words struck by hand (`hand`, from
+ * `handRanges`). Built again after every edit there: the keys follow the clips, the ids stay
+ * (but a pause's, which is the editor's own and follows its clip).
+ */
+export function editorProposals(d: JourneyDraft, doc: ScriptDoc, scripts: ScriptSources, hand: readonly SourceRange[]): ReviewCut[] {
+  const byKey = new Map(doc.tokens.map((k) => [k.key, k]));
+  // A summary's cuts are numbered in order: by where they start in the file, so a run removed there does not renumber the rest.
+  // (A pause keeps the editor's own id, by clip, so its switch and the editor's are one.)
+  const cuts = draftCuts(d, doc, scripts).map((c) => {
+    const k = c.id.startsWith("summary:") ? byKey.get(c.keys[0]) : undefined;
+    return k ? { ...c, id: `summary:${k.assetId}:${Math.round(k.srcStart * 1000)}` } : c;
+  });
+  for (const r of hand) {
+    const keys = doc.tokens.filter((k) => !k.cut && k.assetId === r.asset && mid(k) >= r.from - EPS && mid(k) <= r.to + EPS).map((k) => k.key);
+    if (keys.length) cuts.push({ id: `hand:${r.asset}:${Math.round(r.from * 1000)}`, kind: "fora", keys, seconds: tokSeconds(doc, keys), confident: true, enabled: true });
+  }
+  const pos = new Map(doc.tokens.map((k, i) => [k.key, i]));
+  return cuts.sort((a, b) => (pos.get(a.keys[0]) ?? 0) - (pos.get(b.keys[0]) ?? 0));
+}
+
+/**
+ * Back from the Text editor (11.5): what was struck there is on the timeline, so the step
+ * starts again from the edited text: no cut of its own, the level "by hand" (a level picked
+ * again proposes cuts over the edited text), the script's lines in the text's new order.
+ * `baseKey`: the project's content key now (the plan is not stale for it).
+ */
+export function afterTextEditor(d: JourneyDraft, doc: ScriptDoc, baseKey: string): JourneyDraft {
+  const n0 = setField(d, "text.level", "manual", "chose");
+  const n: JourneyDraft = { ...n0, baseKey, text: { ...n0.text, cut: [], keep: [], kinds: {}, fixes: [], edited: true }, captions: { ...n0.captions, breaks: [] } };
+  const s = n.script;
+  if (!s) return n;
+  // The camera lines go in the order their speech now plays; the other lines keep their places.
+  const pos = new Map(doc.tokens.map((k, i) => [k.key, i]));
+  const at = (b: ScriptBeat): number | undefined => {
+    if (b.type !== "camera" || !b.words) return undefined;
+    const r = [{ asset: b.words.asset, from: b.words.from, to: b.words.to }];
+    const toks = doc.tokens.filter((k) => !k.cut && k.assetId === b.words!.asset && inside(r, k));
+    return toks.length ? Math.min(...toks.map((k) => pos.get(k.key)!)) : undefined;
+  };
+  const placed = s.beats.map((b, i) => ({ b, i, at: at(b) })).filter((x) => x.at !== undefined);
+  const sorted = [...placed].sort((a, b) => a.at! - b.at!);
+  const beats = [...s.beats];
+  placed.forEach((x, j) => (beats[x.i] = sorted[j].b));
+  const moved = beats.some((b, i) => b !== s.beats[i]);
+  const r = syncScriptToText(moved ? { ...s, beats } : s, doc, new Set());
+  const removedAfter = { ...n.removedAfter };
+  for (const b of r.removed) {
+    const i = beats.findIndex((x) => x.id === b.id);
+    removedAfter[b.id] = i > 0 ? beats[i - 1].id : null;
+  }
+  return {
+    ...n,
+    script: r.script,
+    removedBeats: [...n.removedBeats.filter((x) => !r.removed.some((y) => y.id === x.id)), ...r.removed],
+    removedAfter,
+    ...(moved && s.layout === "sequence" ? { ordered: true as const } : {}),
+  };
 }
 
 // ------------------------------------------------------------------ the build

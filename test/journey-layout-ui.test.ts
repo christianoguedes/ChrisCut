@@ -122,8 +122,8 @@ describe("Edit with AI: the screens' layout", () => {
     // The number, start and length stay apart, one per line.
     const meta = await page.locator(".jm-beat .jm-c1-meta").first().evaluate((el) => [...el.children].map((c) => (c as HTMLElement).getBoundingClientRect().top));
     expect(meta[1]).toBeGreaterThan(meta[0]);
-    // The side column fits: the conversation's box is in view, not pushed under the footer.
-    expect(inside(await box(".jm-side .jm-ask"), await box(".jm-side"))).toBe(true);
+    // The side column fits: the assistant's box is in view at its bottom, not pushed under the footer.
+    expect(inside(await box(".jm-side .chat-composer"), await box(".jm-side"))).toBe(true);
     expect(errors).toEqual([]);
   });
 
@@ -141,7 +141,7 @@ describe("Edit with AI: the screens' layout", () => {
     const result = await box('[data-act="framing-result"]');
     expect(inside(result, side)).toBe(true);
     expect(result.width / result.height).toBeCloseTo(320 / 400, 1);
-    expect(inside(await box(".jm-side .jm-ask"), side)).toBe(true);
+    expect(inside(await box(".jm-side .chat-composer"), side)).toBe(true);
     // Nothing covers the footer: the point at the middle of the next button is the button.
     const next = page.locator(".jm-foot .jm-next, .jm-foot [data-act='jm-next']").first();
     const n = (await next.boundingBox())!;

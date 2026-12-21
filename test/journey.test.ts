@@ -372,6 +372,35 @@ describe("Edit with AI on the server", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("11.5 hold: the project before the Text editor is the build's checkpoint, so Undo all goes back past the hand edits", async () => {
+    await send("/api/auto-edit/undo", {});
+    answers.push("throw");
+    const p4 = (await (await send("/api/journey/plan", { request: "Editar o texto", material: ["bruto"] })).json()) as JourneyPlan;
+    const before = await project();
+    expect((await send(`/api/journey/${p4.id}/hold`, {})).status).toBe(200);
+    // The Text editor cuts by hand: an ordinary project change.
+    const edited = { ...before, name: "Cortado à mão" };
+    expect((await send("/api/project", edited, "PUT")).status).toBe(200);
+    // A second hold for the same plan (the editor opened again) keeps the first.
+    expect((await send(`/api/journey/${p4.id}/hold`, {})).status).toBe(200);
+    const now = await project();
+    const r = await send("/api/journey/apply", {
+      plan: p4.id,
+      base: contentKey(now),
+      prebuilt: { ...now, clips: now.clips.map((c) => (c.id === "c1" ? { ...c, audio: { ...c.audio, volume: 0.4 } } : c)) },
+      fields: [{ id: "music.on", final: "no", how: "kept" }],
+      steps: [{ id: "music", on: false, visited: false }],
+      script: p4.script,
+      textEdited: true,
+    });
+    expect(r.status).toBe(200);
+    expect((await project()).name).toBe("Cortado à mão");
+    expect((await send("/api/auto-edit/undo", {})).status).toBe(200);
+    expect((await project()).name).toBe(before.name);
+    // A malformed id is refused.
+    expect((await send("/api/journey/..%2Fx/hold", {})).status).toBe(400);
+  });
+
   it("the small routes: the voices without a key, an estimate that spends nothing", async () => {
     expect(await get("/api/tts/voices")).toMatchObject({ hasKey: false, voices: [] });
     const est = (await (await send("/api/tts/estimate", { text: "Uma frase curta para narrar.", model: "fast" })).json()) as { seconds: number; credits: number };

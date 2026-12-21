@@ -99,6 +99,20 @@ const CONFIGURE = "__configurar";
 /** Docked on the Text screen: "1" collapsed, "0" expanded (expanded the first time). */
 const TEXT_COLLAPSED = "chrisCut.textAssistantCollapsed";
 
+/**
+ * How another screen docks the panel (Edit with AI's side column and its overlay, docs/AI-JOURNEY.md 17.3):
+ * `compact` draws it smaller in a narrow place; `expand` adds the button that moves it to the
+ * bigger place and back; `intercept` takes a message written in the box before it goes to the
+ * assistant (the journey's change to its plan before the build), or null to send it as usual;
+ * `placeholder` replaces the box's hint.
+ */
+export interface DockOptions {
+  compact?: boolean;
+  expand?: { on: boolean; toggle(): void };
+  intercept?: () => ((text: string) => Promise<void>) | null;
+  placeholder?: string;
+}
+
 export class ChatPanel {
   private root = h("div", { class: "chat" });
   private list = h("div", { class: "chat-list" });
@@ -143,10 +157,15 @@ export class ChatPanel {
   });
   private guideBtn = iconButton("motion", t("animGuide.options"), () => this.setGuideOpen(this.guide.panel.hidden), { cls: "sm flat chat-guide-btn", data: { act: "guide" } });
   private collapseBtn = iconButton("right", t("chat.collapse"), () => this.setCollapsed(!this.root.classList.contains("collapsed")), { cls: "sm flat chat-collapse", data: { act: "collapse" } });
+  private expandBtn = iconButton("expand", t("journey.ask.open"), () => this.dockOpts.expand?.toggle(), { cls: "sm flat chat-expand", data: { act: "chat-expand" } });
+  private dockOpts: DockOptions = {};
+  /** A message taken by `DockOptions.intercept` is on its way. */
+  private intercepting = false;
 
   constructor(host: HTMLElement, private readonly env: ChatEnv) {
     this.home = host;
     this.collapseBtn.hidden = true;
+    this.expandBtn.hidden = true;
     const head = h(
       "div",
       { class: "chat-head" },
@@ -156,6 +175,7 @@ export class ChatPanel {
       (this.historyBtn = iconButton("history", t("chat.history"), () => void this.toggleHistory(), { cls: "sm flat chat-history-btn" })),
       iconButton("newChat", t("chat.newChat"), () => void this.reset(), { cls: "sm flat" }),
       this.collapseBtn,
+      this.expandBtn,
     );
     this.agent.addEventListener("change", () => void this.switchAgent(this.agent.value));
     this.model.addEventListener("change", () => void this.configure({ model: this.model.value }));
@@ -255,7 +275,7 @@ export class ChatPanel {
    * switches to that screen's last conversation (an empty one the first time in
    * the Text screen), and every message carries the screen.
    */
-  async dock(host: HTMLElement | null, o: { context?: Exclude<ChatScreen, "timeline"> } = {}): Promise<void> {
+  async dock(host: HTMLElement | null, o: { context?: Exclude<ChatScreen, "timeline"> } & DockOptions = {}): Promise<void> {
     const screen: ChatScreen = host ? (o.context ?? "text") : "timeline";
     if (this.dockHost && this.dockHost !== host) this.dockHost.classList.remove("assistant-collapsed");
     this.dockHost = host;
@@ -263,9 +283,22 @@ export class ChatPanel {
     this.root.classList.toggle("docked", !!host);
     document.body.classList.toggle("assistant-docked", !!host);
     this.screenChip.hidden = screen !== "text";
-    this.collapseBtn.hidden = !host;
+    // Collapsing to a strip is the Text screen's; another screen may give a bigger place instead.
+    this.collapseBtn.hidden = screen !== "text";
+    this.dockOpts = host ? { compact: o.compact, expand: o.expand, intercept: o.intercept, placeholder: o.placeholder } : {};
+    this.root.classList.toggle("compact", !!this.dockOpts.compact);
+    this.expandBtn.hidden = !this.dockOpts.expand;
+    if (this.dockOpts.expand) {
+      const on = this.dockOpts.expand.on;
+      setIcon(this.expandBtn, on ? "shrink" : "expand");
+      const tip = on ? t("journey.ask.shrink") : t("journey.ask.open");
+      this.expandBtn.dataset.tip = tip;
+      this.expandBtn.setAttribute("aria-label", tip);
+      this.expandBtn.setAttribute("aria-expanded", String(on));
+    }
+    this.input.placeholder = this.dockOpts.placeholder ?? t("chat.placeholder");
     // Expanded the first time; then as the person left it.
-    this.setCollapsed(!!host && localStorage.getItem(TEXT_COLLAPSED) === "1", false);
+    this.setCollapsed(screen === "text" && localStorage.getItem(TEXT_COLLAPSED) === "1", false);
     if (screen === this.screen) return;
     this.screen = screen;
     try {
@@ -966,6 +999,8 @@ export class ChatPanel {
     this.histPos = -1;
     const text = this.input.value.trim();
     const guide = this.guide.picks;
+    const take = this.dockOpts.intercept?.() ?? null;
+    if (take && !this.attached.length && guideIsEmpty(guide)) return this.submitTaken(text, take);
     if ((!text && !this.attached.length && guideIsEmpty(guide)) || this.state?.busy || this.uploading) return;
     const files = this.attached.map((f) => f.path);
     const frameMarks = this.attached.flatMap((f) => (f.markup ? [{ file: f.path, original: f.markup.original, ...(typeof f.markup.time === "number" ? { time: f.markup.time } : {}), size: f.markup.size, marks: f.markup.marks }] : []));
@@ -985,6 +1020,34 @@ export class ChatPanel {
       this.renderChips();
       this.guide.picks = guide;
       this.env.message(t("chat.error", { message: (e as Error).message }), "error");
+    }
+  }
+
+  /**
+   * A message the docking screen takes (`DockOptions.intercept`): shown at once, kept in the box
+   * until it is done (the screen writes it in the conversation), said when it fails.
+   */
+  private async submitTaken(text: string, take: (text: string) => Promise<void>): Promise<void> {
+    if (!text || this.intercepting || this.state?.busy) return;
+    this.intercepting = true;
+    const shown = h("div", { class: "msg user pending" }, text);
+    this.list.append(shown);
+    this.list.scrollTop = this.list.scrollHeight;
+    this.root.classList.add("busy", "taking");
+    this.list.dataset.working = t("journey.ask.working");
+    this.input.readOnly = true;
+    try {
+      await take(text);
+      if (this.input.value.trim() === text) this.input.value = "";
+      this.autosize();
+    } catch (e) {
+      this.env.message(t("journey.ask.failed", { error: (e as Error).message || "?" }), "error");
+    } finally {
+      shown.remove();
+      this.intercepting = false;
+      this.input.readOnly = false;
+      this.root.classList.remove("taking");
+      this.updateBusy();
     }
   }
 

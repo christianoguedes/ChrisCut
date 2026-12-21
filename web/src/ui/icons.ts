@@ -184,6 +184,7 @@ const PATHS: Record<string, string> = {
   // ----- frame markup (web/src/ui/markup/)
   markFrame: `<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M7.5 14.5c1.8-4.5 3-.5 4.6-3.6s2.2.8 4.4-.4"/>`,
   expand: `<path d="M14 4.5h5.5V10"/><path d="m19.5 4.5-6.5 6.5"/><path d="M10 19.5H4.5V14"/><path d="m4.5 19.5 6.5-6.5"/>`,
+  shrink: `<path d="M19.5 10H14V4.5"/><path d="m14 10 6.5-6.5"/><path d="M4.5 14H10v5.5"/><path d="m10 14-6.5 6.5"/>`,
   shapeArrow: `<path d="M5 19 19 5"/><path d="M10 5h9v9"/>`,
   shapeLine: `<path d="M5 19 19 5"/>`,
   shapeRect: `<rect x="4" y="6" width="16" height="12" rx="1"/>`,

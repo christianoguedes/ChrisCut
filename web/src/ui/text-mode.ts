@@ -5,7 +5,7 @@
  * timeline; every screen is a module that registers itself here and draws only
  * inside the content column. Screens never touch web/src/main.ts.
  */
-import type { JourneyState, StepSuggestion, TextScreenId } from "../../../src/core/text-journey.js";
+import type { JourneyState, ReviewCut, StepSuggestion, TextScreenId } from "../../../src/core/text-journey.js";
 import type { ScriptDoc, ScriptSources } from "../../../src/core/script.js";
 import type { ServerEvent } from "../../../src/server/types.js";
 import type { Project } from "../../../src/schema/project.js";
@@ -21,6 +21,7 @@ import { askAssistant, type AssistantDock } from "./chat.js";
 import { h } from "./dom.js";
 import { inlineIcon } from "./icons.js";
 import { NodeMover } from "./move-nodes.js";
+import { fmtClock } from "./script-view.js";
 
 export type { TextScreenId } from "../../../src/core/text-journey.js";
 
@@ -51,8 +52,31 @@ export interface SidePanel {
   mount(host: HTMLElement): () => void;
 }
 
+/**
+ * The editor opened from Edit with AI's Text step ("Edit the text", docs/AI-JOURNEY.md 11.5):
+ * the journey's cuts are its proposals, and its one way out goes back to the journey.
+ */
+export interface AiTextLink {
+  /** The edit's title (the strip at the top). */
+  title: string;
+  /** The length the person wants (s), if any. */
+  target?: number;
+  /** "Hide the jumps" of the journey, for the cuts applied on the way back. */
+  jumpZoom: boolean;
+  /** The journey's cuts on the doc as it is now (the same ids after every edit). */
+  proposals(doc: ScriptDoc, scripts: ScriptSources): ReviewCut[];
+  /** Back to the journey's Text step (Text mode is already closed). */
+  back(): void;
+}
+
 export interface TextCtx {
   store: EditorStore;
+  /** Opened from Edit with AI (11.5), or null. */
+  ai(): AiTextLink | null;
+  /** What the way back to Edit with AI does first (the editor applies its struck cuts); null clears it. */
+  setAiBack(fn: (() => void) | null): void;
+  /** The edit's length once the struck cuts go, for the strip. */
+  setAiLength(seconds: number): void;
   journey: JourneyState; // 6.3, mutable
   scripts(): ScriptSources; // cached bundles, kept fresh by the "transcript" events
   doc(): ScriptDoc; // buildScript of the current project
@@ -259,6 +283,10 @@ export class TextMode {
   private readonly mover = new NodeMover();
   private readonly root = $("textMode");
   private readonly bar = h("div", { class: "tm-bar", hidden: true });
+  /** Opened from Edit with AI (11.5): the strip at the top, and what the way back does first. */
+  private readonly aiStrip = h("div", { class: "tm-ai-strip", "data-act": "ai-strip", hidden: true });
+  private aiLink: AiTextLink | null = null;
+  private aiBack: (() => void) | null = null;
   private readonly cols = h("div", { class: "tm-cols" });
   private readonly content = h("div", { class: "tm-content" });
   private readonly preview = h("aside", { class: "tm-preview", "aria-label": t("textShell.preview") });
@@ -326,10 +354,11 @@ export class TextMode {
     this.cols.append(this.content, this.preview, this.assist);
     // The compact timeline's controls row stays above the full timeline when "all tracks" shows.
     this.tlRow.append(this.tlHost, this.tlFull);
-    this.root.append(this.bar, this.cols, this.foot, this.tlRow);
+    this.root.append(this.aiStrip, this.bar, this.cols, this.foot, this.tlRow);
 
     // The top bar: the mode switch and the green Finish button.
-    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="mode-timeline"]')) b.onclick = () => this.close();
+    // From Edit with AI, the one way out goes back to it (11.5).
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="mode-timeline"]')) b.onclick = () => (this.aiLink ? this.backToJourney() : this.close());
     for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="text-finish"]')) b.onclick = () => this.finishStep();
     document.querySelector<HTMLButtonElement>('[data-act="mode-text"]')!.onclick = () => this.open();
 
@@ -395,8 +424,12 @@ export class TextMode {
    * Enters Text mode (or, already in it, goes to `o.screen`). Without a screen: the
    * editor (Text mode is the editor; the guided path is Edit with AI, docs/AI-JOURNEY.md 24).
    */
-  open(o: { screen?: TextScreenId; params?: Record<string, unknown> } = {}): void {
-    if (!this.open_) this.enter();
+  open(o: { screen?: TextScreenId; params?: Record<string, unknown>; ai?: AiTextLink } = {}): void {
+    if (!this.open_) {
+      this.aiLink = o.ai ?? null;
+      this.paintAiStrip();
+      this.enter();
+    }
     const seq = ++this.entering;
     const pick = () => {
       if (seq !== this.entering || !this.open_) return;
@@ -431,15 +464,60 @@ export class TextMode {
     this.env.fit();
   }
 
-  /** The green "Finish and go to the timeline" of the top bar: leaves Text mode. */
+  /** The green "Finish and go to the timeline" of the top bar: leaves Text mode (from Edit with AI: back to it). */
   finishStep(): void {
+    if (this.aiLink) this.backToJourney();
+    else this.close();
+  }
+
+  /** From Edit with AI (11.5): what is struck is applied (one undo), and the journey opens again on its Text step. */
+  backToJourney(): void {
+    const link = this.aiLink;
+    if (!link) return this.close();
+    try {
+      this.aiBack?.();
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+      return;
+    }
+    this.aiLink = null;
+    this.aiBack = null;
+    // The journey's proposals belong to that visit only.
+    this.journey.review = null;
     this.close();
+    link.back();
+  }
+
+  /** The strip of an editor opened from Edit with AI: the edit, the length against the target, the way back. */
+  private paintAiStrip(seconds?: number): void {
+    const link = this.aiLink;
+    this.aiStrip.hidden = !link;
+    if (!link) return this.aiStrip.replaceChildren();
+    const back = h("button", { type: "button", class: "tm-ai-back", "data-act": "ai-back", "data-tip": t("journey.textEditor.backTip") }, h("span", {}, t("journey.textEditor.back")), inlineIcon("arrowRight", 15));
+    back.onclick = () => this.backToJourney();
+    const over = seconds !== undefined && !!link.target && seconds > link.target + 0.5;
+    this.aiStrip.replaceChildren(
+      h("span", { class: "tm-ai-title" }, inlineIcon("sparkle", 15), t("journey.title"), link.title ? h("span", {}, `· ${link.title}`) : ""),
+      h("span", { class: "tm-ai-what jm-muted" }, t("journey.textEditor.what")),
+      seconds === undefined
+        ? h("span", { class: "tm-ai-len" })
+        : h(
+            "span",
+            { class: "tm-ai-len", "data-act": "ai-length" },
+            h("b", { class: over ? "over" : "" }, fmtClock(seconds)),
+            link.target ? ` ${t("journey.textEditor.of", { target: fmtClock(link.target) })}` : "",
+          ),
+      back,
+    );
   }
 
   /** Leaves Text mode (E4): everything done stays; the Timeline layout comes back as it was. */
   close(): void {
     if (!this.open_) return;
     this.entering++;
+    this.aiLink = null;
+    this.aiBack = null;
+    this.paintAiStrip();
     this.unmount();
     this.showFullTimeline(false);
     this.env.assistant.leave();
@@ -456,7 +534,7 @@ export class TextMode {
   }
 
   toggle(): void {
-    if (this.open_) this.close();
+    if (this.open_) this.finishStep();
     else this.open();
   }
 
@@ -520,6 +598,7 @@ export class TextMode {
     this.setToolbar(null);
     this.setSidePanel(null);
     this.setPreview(null);
+    this.aiBack = null;
     this.chipState = { fixed: [] };
     this.renderChips();
     this.ttCall((tt) => (tt.setScan(null), tt.clearSelection()));
@@ -538,7 +617,12 @@ export class TextMode {
       scripts: () => this.cache.scripts,
       doc: () => this.doc(),
       go: (screen, params) => this.go(screen, params),
-      finish: () => this.close(),
+      finish: () => this.finishStep(),
+      ai: () => this.aiLink,
+      setAiBack: (fn) => {
+        if (live()) this.aiBack = fn;
+      },
+      setAiLength: (sec) => live() && this.aiLink && this.paintAiStrip(sec),
       message: (text, kind) => env.message(text, kind),
       setFooter: (f) => live() && this.setFooter(f),
       setChips: (fixed, step, opts) => {

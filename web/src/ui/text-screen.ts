@@ -60,7 +60,7 @@ import { CaptionLines, openTranslateMenu, setCaptionsLanguage, spokenLanguage, s
 import { applyLastOrDefaultCaptionStyle } from "../caption-defaults.js";
 import { filePassages } from "./text-steps/sources.js";
 import { foundHighlights, onHighlights, playStretch, TextMore } from "./text-more.js";
-import { cutsHidden, registerTextScreen, setTextPrefs, textPrefs, textScreen, type TextCtx } from "./text-mode.js";
+import { cutsHidden, registerTextScreen, setTextPrefs, textPrefs, textScreen, type AiTextLink, type TextCtx } from "./text-mode.js";
 
 /**
  * The assistant docked in this screen: the editor's own chat, moved into `host`
@@ -338,9 +338,11 @@ export class TextScreen {
       closed: () => this.moreClosed(),
       viewChanged: () => this.paintChips(),
     });
+    // From Edit with AI (11.5): the way back applies what is struck first.
+    if (ctx.ai()) ctx.setAiBack(() => this.applySugs());
     // show(true) ran before this context existed, so its suggestions could not read the
     // journey's review (S2c's cuts left pending, X8): draw them again now that they can.
-    if (this.dirty || ctx.journey.review) this.render();
+    if (this.dirty || ctx.journey.review || ctx.ai()) this.render();
     this.setTab(params?.tab === "captions" ? "captions" : "cut", typeof params?.caption === "number" ? { index: params.caption } : undefined);
     this.paintSide();
     this.paintOffers();
@@ -1969,6 +1971,13 @@ export class TextScreen {
     const ctx = this.ctx;
     if (!ctx) return;
     const n = this.tab === "cut" ? this.sugList.filter((c) => c.enabled).length : 0;
+    // From Edit with AI (11.5) the one way out goes back to it, applying what is struck (ctx.finish does both).
+    if (ctx.ai()) {
+      ctx.setFooter({
+        next: { step: t("journey.textEditor.back"), what: n ? tn("textCuts.applies", n) : "", finish: true, onClick: () => ctx.finish() },
+      });
+      return;
+    }
     ctx.setFooter({
       next: {
         step: t("textShell.finishEdit"),
@@ -2093,9 +2102,30 @@ export class TextScreen {
    * the analysis, each proposal keeping the state the person left it in (by its id).
    */
   private reviewFor: unknown = null;
+  /** The Edit with AI link the review was made for (11.5). */
+  private aiFor: AiTextLink | null = null;
+  private reviewSig = "";
   private rekeyReview(): void {
     const ctx = this.ctx;
     const p = this.store.project;
+    const ai = ctx?.ai() ?? null;
+    if (ctx && p && ai) {
+      // Opened from Edit with AI: its cuts are the proposals, made again on the doc after every edit; on/off kept by id.
+      // The doc too: the transcripts arrive after the editor opens (the project unchanged).
+      const sig = `${this.scripts.size}:${this.doc.tokens.length}`;
+      if (this.reviewFor === p && this.aiFor === ai && this.reviewSig === sig) return;
+      this.reviewSig = sig;
+      const was = this.aiFor === ai ? new Map((ctx.journey.review ?? []).map((c) => [c.id, c.enabled])) : new Map<string, boolean>();
+      if (this.aiFor !== ai) this.dismissed.clear();
+      this.aiFor = ai;
+      this.reviewFor = p;
+      try {
+        ctx.journey.review = ai.proposals(this.doc, this.scripts).map((c) => (was.has(c.id) ? { ...c, enabled: was.get(c.id)! } : c));
+      } catch {
+        /* the review stays as it was */
+      }
+      return;
+    }
     if (!ctx?.journey.review || !p || this.reviewFor === p) return;
     const level = cutsSession(ctx.journey).reviewLevel;
     if (!level) return;
@@ -2117,6 +2147,7 @@ export class TextScreen {
     const show = !!this.ctx && this.tab === "cut" && this.doc.tokens.length > 0;
     this.sugTop.hidden = !show;
     if (show) this.paintSugPanel(this.sugTop);
+    if (this.ctx?.ai()) this.ctx.setAiLength(Math.max(0, this.length() - this.savings(this.sugList.filter((c) => c.enabled))));
     if (this.ctx && this.tab === "cut") this.paintFooter();
   }
 
@@ -2202,7 +2233,8 @@ export class TextScreen {
     if (!cuts.length) return;
     // An edit with "Hide the jumps" on keeps it in step with the new cuts; the journey's cuts follow its own choice (S2).
     const j = this.ctx?.journey;
-    const zoom = (this.store.project?.clips.some((c) => c.autoZoom) ?? false) || (!!j?.review && j.jumpZoom);
+    const ai = this.ctx?.ai();
+    const zoom = (this.store.project?.clips.some((c) => c.autoZoom) ?? false) || (ai ? ai.jumpZoom : !!j?.review && j.jumpZoom);
     const before = this.store.project;
     this.edit((p, s) => applyReview(p, s, this.doc, cuts, { jumpZoom: zoom }, this.scripts));
     if (j && this.store.project !== before) {

@@ -310,7 +310,7 @@ async function openProject(file: string, o: { journey?: boolean } = {}): Promise
   await saveState();
   app.addRecentDocument(file);
   buildMenu();
-  // A project just made starts in Edit with AI (docs/AI-JOURNEY.md, 8.3).
+  // A project just made starts in Edit with AI when the person chose it (docs/AI-JOURNEY.md, 8.3).
   await win?.loadURL(o.journey ? `${server.url}/?journey=new` : server.url).catch(ignoreAbort);
 }
 
@@ -346,7 +346,7 @@ const ASPECT_RATIO: Record<(typeof ASPECTS)[number], number> = { "9:16": 9 / 16,
  * `parent` becomes its place. A folder that already holds a project is not
  * touched: the answer names it so the page can offer to open it.
  */
-async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?: unknown; width?: unknown; height?: unknown }): Promise<{ error?: string; existing?: string }> {
+async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?: unknown; width?: unknown; height?: unknown; start?: unknown }): Promise<{ error?: string; existing?: string }> {
   const name = typeof o.name === "string" ? o.name.trim() : "";
   const parent = typeof o.parent === "string" ? o.parent.trim() : "";
   let aspect: (typeof ASPECTS)[number] = ASPECTS.find((a) => a === o.aspect) ?? "9:16";
@@ -368,7 +368,8 @@ async function createNamedProject(o: { name?: unknown; parent?: unknown; aspect?
     if ("existing" in r) return { existing: r.existing, error: t("start.npExists", { name }) };
     state.projectsDir = parent;
     await saveState();
-    await openProject(r.file, { journey: true });
+    // "Start with": Edit with AI unless the person chose the empty timeline.
+    await openProject(r.file, { journey: o.start !== "timeline" });
     return {};
   } catch (e) {
     return { error: (e as Error).message };
@@ -622,7 +623,7 @@ function registerIpc(): void {
     else if (op === "cut") e.sender.cut();
   });
   ipcMain.handle("open-project", () => chooseProject());
-  ipcMain.handle("new-project", (_e, o?: { name?: unknown; parent?: unknown; aspect?: unknown; width?: unknown; height?: unknown }) =>
+  ipcMain.handle("new-project", (_e, o?: { name?: unknown; parent?: unknown; aspect?: unknown; width?: unknown; height?: unknown; start?: unknown }) =>
     o ? createNamedProject(o) : showStart({ newProject: true }),
   );
   ipcMain.handle("projects-dir", () => (state.projectsDir && existsSync(state.projectsDir) ? state.projectsDir : app.getPath("documents")));

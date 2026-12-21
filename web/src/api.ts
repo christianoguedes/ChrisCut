@@ -74,6 +74,7 @@ export interface JourneyBuild {
   steps: { id: StepId; on: boolean; visited: boolean }[];
   script: DirectorScript;
   ordered?: boolean;
+  textEdited?: boolean;
   decisions: {
     framing: { beat: string; target?: { t: number; box: [number, number, number, number] } }[];
     narration: { beat: string; text: string; tone?: string }[];
@@ -449,6 +450,7 @@ export const api = {
     req<{ plan: JourneyPlan; changed: string[]; because?: string }>("POST", "/api/journey/revise", body),
   journeyResolve: (id: string) => req<JourneyPlan>("POST", `/api/journey/${encodeURIComponent(id)}/resolve`, {}),
   journeyLeft: (id: string) => req<{ ok: true }>("POST", `/api/journey/${encodeURIComponent(id)}/left`, {}),
+  journeyHold: (id: string) => req<{ ok: true }>("POST", `/api/journey/${encodeURIComponent(id)}/hold`, {}),
   journeyApply: (body: JourneyBuild) => req<{ run: AutoEditRun }>("POST", "/api/journey/apply", body),
   journeyStretches: () => req<{ stretches: Stretch[] }>("GET", "/api/journey/stretches"),
   journeyKeepMemory: (id: string) => req<{ ok: true }>("POST", `/api/journey/memory/${encodeURIComponent(id)}/keep`, {}),

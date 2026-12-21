@@ -6,7 +6,6 @@ import { api } from "../../api.js";
 import { spinner } from "../ai-busy.js";
 import { h } from "../dom.js";
 import { icon, inlineIcon } from "../icons.js";
-import { markdown } from "../markdown.js";
 import type { JourneyCtx } from "./types.js";
 
 export const ASK_MAX = 500;
@@ -33,46 +32,17 @@ export async function revise(ctx: JourneyCtx, where: { step?: string; beat?: str
 }
 
 /**
- * The conversation, whole and scrolled to its end, above the ask box (17.3): the request, the
- * editor's plan, each change asked and, after the build, the build. Read only: the box below
- * writes; the drawer (the expand icon) gives it more room. Hidden while it is empty.
+ * The ask box of a step (17.3). In the side column it is the assistant itself, the same chat
+ * panel as everywhere, docked small by the shell at the column's bottom (`ctx.talk`): its box
+ * asks for a change to the plan before the build. On one line of the script it is a small box that asks about that line only.
  */
-function conversation(ctx: JourneyCtx): HTMLElement {
-  const log = h("div", { class: "jm-log", "data-act": "journey-log", hidden: true, "aria-live": "polite" });
-  let timer = 0;
-  const load = async () => {
-    const st = await api.chat().catch(() => null);
-    if (!st || !log.isConnected) return;
-    const msgs = st.items.filter((it): it is Extract<typeof it, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text.trim());
-    const end = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
-    log.replaceChildren(
-      ...msgs.map((m) => {
-        const el = h("div", { class: `jm-log-msg ${m.kind}` });
-        if (m.kind === "assistant") el.innerHTML = markdown(m.text);
-        else el.textContent = m.text;
-        return el;
-      }),
-    );
-    log.hidden = !msgs.length;
-    // Follows the end unless the person scrolled up to read.
-    if (end || !log.dataset.seen) log.scrollTop = log.scrollHeight;
-    log.dataset.seen = "1";
-  };
-  const off = ctx.onEvent((ev) => {
-    if (!log.isConnected) {
-      if (log.dataset.seen) off();
-      return;
-    }
-    if (ev.type !== "chat") return;
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => void load(), 120);
-  });
-  window.setTimeout(() => void load(), 0);
-  return log;
-}
-
 export function askInput(o: { placeholder: string; where: { step?: string; beat?: string }; ctx: JourneyCtx; onDone?(plan: JourneyPlan): void; autofocus?: boolean }): HTMLElement {
   const { ctx } = o;
+  if (!o.where.beat) {
+    ctx.talk({ where: o.where, placeholder: o.placeholder });
+    // The panel itself sits below the screen's part of the column (the shell's), not here.
+    return h("span", { class: "jm-talk-mark", hidden: true });
+  }
   // A box to write in (several lines), not a one-line field: Enter sends, Shift+Enter breaks the line.
   const input = h("textarea", { "data-act": "ask-input", rows: 2, maxlength: String(ASK_MAX), placeholder: o.placeholder, "aria-label": o.placeholder }) as HTMLTextAreaElement;
   const send = h("button", { type: "submit", class: "ib sm jm-ask-send", "data-act": "ask-send", "aria-label": t("journey.ask.send"), "data-tip": t("journey.ask.send") }) as HTMLButtonElement;
@@ -136,7 +106,5 @@ export function askInput(o: { placeholder: string; where: { step?: string; beat?
     void run(text);
   };
   if (o.autofocus) window.setTimeout(() => input.focus(), 0);
-  // A box on one line of the script asks about that line only: no conversation above it.
-  if (o.where.beat) return form;
-  return h("div", { class: "jm-talk" }, conversation(ctx), form);
+  return form;
 }

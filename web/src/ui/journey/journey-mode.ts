@@ -6,8 +6,10 @@
  */
 import { contentKey } from "../../../../src/core/content-key.js";
 import {
-  addStep, draftProject, leftOut, newDraft, removeStep, stale, stations, storable, textDoc, trail, type JourneyDraft, type JourneyScreenId,
+  addStep, afterTextEditor, draftProject, editorBase, editorProposals, handRanges, leftOut, newDraft, removeStep, stale, stations, storable, targetSeconds, textDoc, trail, value,
+  type JourneyDraft, type JourneyScreenId,
 } from "../../../../src/core/journey-draft.js";
+import { PAUSE_CUT_DEFAULT } from "../../../../src/core/text-journey.js";
 import { STEP_ORDER, stretchSpan, type JourneyStart, type StepId, type Stretch } from "../../../../src/core/journey.js";
 import { resolveTimeline } from "../../../../src/core/timeline.js";
 import { buildScript, type ScriptDoc, type ScriptSources } from "../../../../src/core/script.js";
@@ -25,7 +27,9 @@ import { openMenu, type MenuItem } from "../menu.js";
 import { NodeMover } from "../move-nodes.js";
 import { player } from "../player.js";
 import { fmtClock } from "../script-view.js";
-import { ScriptCache, type PreviewMap, type TextPlayback } from "../text-mode.js";
+import { ScriptCache, setTextPrefs, type AiTextLink, type PreviewMap, type TextPlayback } from "../text-mode.js";
+import type { DockOptions } from "../chat.js";
+import { revise } from "./ask.js";
 import { sourceMark } from "./source-mark.js";
 import type { JourneyCtx, JourneyFooter, JourneyScreenModule, SettingsSection } from "./types.js";
 
@@ -45,8 +49,8 @@ export interface JourneyModeEnv {
   message(text: string, kind?: "error" | "warn" | "info"): void;
   fit(): void;
   previewProject(map: PreviewMap | null): void;
-  /** Docks the assistant in `host` (the journey's drawer), or back with null. */
-  dockAssistant(host: HTMLElement | null): void;
+  /** Docks the assistant in `host` (a step's side column, or the overlay), or back with null. */
+  dockAssistant(host: HTMLElement | null, o?: DockOptions): void;
   openSettings(section: SettingsSection): void;
   /** The selected clips (ids). */
   selection(): string[];
@@ -54,6 +58,8 @@ export interface JourneyModeEnv {
   closeText(): void;
   /** Opens the Text editor (after the journey left), e.g. `{ tab: "captions" }`. */
   openText(params: Record<string, unknown>): void;
+  /** Opens the Text editor from the Text step with the journey's cuts as its proposals (11.5). */
+  editText(link: AiTextLink): void;
   /** Opened or closed (the timeline's button repaints). */
   changed?(open: boolean): void;
   /** Left for the timeline after a build (8.4): the stretch of `run`. */
@@ -103,6 +109,10 @@ export class JourneyMode {
   private readonly bars = h("div", { class: "jm-bars" });
   private readonly main = h("main", { class: "jm-main" });
   private readonly side = h("aside", { class: "jm-side" });
+  /** The screen's part of the side column; it scrolls, the assistant below it stays (17.3). */
+  private readonly sideScroll = h("div", { class: "jm-side-scroll" });
+  /** The assistant's place at the bottom of the side column, when the step has one. */
+  private readonly talkSlot = h("div", { class: "jm-talk", "data-act": "journey-talk", hidden: true });
   private readonly assist = h("aside", { class: "jm-assist", hidden: true });
   private readonly foot = h("footer", { class: "jm-foot", hidden: true });
   private readonly footBack = h("button", { type: "button", class: "btn jm-back", "data-act": "jm-back" }) as HTMLButtonElement;
@@ -129,6 +139,8 @@ export class JourneyMode {
   private stretch_: Stretch | null = null;
   private staleClosed: string | null = null;
   private assistOpen = false;
+  /** The step's place for the assistant in the side column (`ctx.talk`), or null on a screen without one. */
+  private talkPlace: { where: { step?: string }; placeholder: string } | null = null;
   /** The draft as it was when the person went back to a step after the build (18.1). */
   private reopenCopy: JourneyDraft | null = null;
   private focusBeat: string | null = null;
@@ -146,6 +158,7 @@ export class JourneyMode {
     this.assistBtn.onclick = () => this.toggleAssistant();
     const leave = iconButton("close", t("journey.leave"), () => this.leaveClick(leave), { cls: "flat", data: { act: "jm-leave" } });
     this.head.append(leave, this.titleEl, this.trailEl, this.assistBtn);
+    this.side.append(this.sideScroll, this.talkSlot);
     const body = h("div", { class: "jm-body" }, this.main, this.side, this.assist);
     this.footBack.onclick = () => (this.footer?.back ? this.footer.back.onClick() : this.back());
     this.footRemove.onclick = () => this.footer?.remove?.onClick();
@@ -214,7 +227,7 @@ export class JourneyMode {
 
   // ------------------------------------------------------------ open / leave
 
-  async open(o: { newVideo?: boolean; stretch?: string } = {}): Promise<void> {
+  async open(o: { newVideo?: boolean; stretch?: string; fromText?: boolean } = {}): Promise<void> {
     const store = this.env.store;
     if (!store.project) return;
     this.env.closeText();
@@ -232,6 +245,13 @@ export class JourneyMode {
     }
     let d = this.drafts[this.file];
     if (d && d.screen === "waiting") d = this.drafts[this.file] = { ...d, screen: "request" };
+    if (o.fromText && d?.plan && !d.build) {
+      // Back from the Text editor (11.5): the step starts again from the text as it was left there.
+      const { doc } = textDoc(store.project, d, this.sources(), this.cache.scripts);
+      d = this.drafts[this.file] = { ...afterTextEditor(d, doc, contentKey(store.project)), screen: "text", at: Date.now() };
+      this.docMemo = null;
+      this.saveNow();
+    }
     if (d?.screen === "building") {
       const run = await api.autoEdit().then((r) => r.run, () => null);
       const done = run && run.id === d.build?.run && run.state !== "running";
@@ -249,7 +269,7 @@ export class JourneyMode {
     this.past = [];
     this.future = [];
     // A kept draft reopens on the request with the "continue" bar (S1, control 16), unless it is building or reviewing.
-    const to = d.screen === "building" || d.screen === "review" ? d.screen : "request";
+    const to = d.screen === "building" || d.screen === "review" ? d.screen : o.fromText && d.plan ? "text" : "request";
     this.go(to);
   }
 
@@ -280,6 +300,8 @@ export class JourneyMode {
     this.root.hidden = true;
     document.body.classList.remove("journey");
     this.open_ = false;
+    this.talkPlace = null;
+    this.placeChat();
     this.stretch_ = null;
     this.env.changed?.(false);
     this.env.fit();
@@ -318,18 +340,20 @@ export class JourneyMode {
     // Every screen sits in one centred column (.jm-page) inside the scrolling main.
     const screenEl = h("div", { class: `jm-page jm-page-${id}` });
     this.main.replaceChildren(screenEl);
-    this.side.replaceChildren();
+    this.sideScroll.replaceChildren();
     this.main.scrollTop = 0;
     const drop: (() => void)[] = [];
     this.current = { id, unmount: () => {}, drop };
+    this.talkPlace = null;
     this.paintHead();
     this.paintBars();
     try {
-      this.current.unmount = m.mount({ main: screenEl, side: this.side }, this.ctx);
+      this.current.unmount = m.mount({ main: screenEl, side: this.sideScroll }, this.ctx);
     } catch (e) {
       console.error(e);
       this.env.message((e as Error).message, "error");
     }
+    this.placeChat();
   }
 
   private unmount(): void {
@@ -511,10 +535,38 @@ export class JourneyMode {
   setAssistant(on: boolean): void {
     if (on === this.assistOpen) return;
     this.assistOpen = on;
-    this.assist.hidden = !on;
     this.assistBtn.classList.toggle("on", on);
     this.assistBtn.classList.remove("dot");
-    this.env.dockAssistant(on ? this.assist : null);
+    this.placeChat();
+  }
+
+  /**
+   * Where the assistant is (17.3): the same chat panel as everywhere, small in the step's side
+   * column; bigger over the screen when expanded (or on a screen with no place for it, hidden
+   * until the header's button opens it); back in its own column when the journey closes.
+   */
+  private placeChat(): void {
+    this.assist.hidden = !this.assistOpen;
+    const place = this.talkPlace;
+    this.talkSlot.hidden = !place || this.assistOpen;
+    if (!this.open_) return this.env.dockAssistant(null);
+    const host = this.assistOpen || !place ? this.assist : this.talkSlot;
+    this.env.dockAssistant(host, {
+      compact: host !== this.assist,
+      expand: { on: this.assistOpen, toggle: () => this.setAssistant(!this.assistOpen) },
+      intercept: () => this.askChange(),
+      placeholder: place && this.draft().plan && !this.draft().build ? place.placeholder : undefined,
+    });
+  }
+
+  /** Before the build, a message in the assistant's box is a change to the plan (6.5); after it, an ordinary message. */
+  private askChange(): ((text: string) => Promise<void>) | null {
+    const d = this.draft();
+    if (!this.open_ || !d.plan || d.build || this.stretch_) return null;
+    const where = this.talkPlace?.where ?? {};
+    return async (text) => {
+      await revise(this.ctx, where, text);
+    };
   }
 
   // ------------------------------------------------------------ events
@@ -556,11 +608,16 @@ export class JourneyMode {
 
   // ------------------------------------------------------------ painting
 
+  /** The project file's name, as the header shows it. */
+  private projectName(): string {
+    const file = this.env.store.snapshot?.file ?? "";
+    return file.split(/[\\/]/).pop()?.replace(/\.(chris|json)$/i, "") ?? "";
+  }
+
   private paintHead(): void {
     if (!this.open_) return;
     const d = this.draft();
-    const file = this.env.store.snapshot?.file ?? "";
-    const name = file.split(/[\\/]/).pop()?.replace(/\.(chris|json)$/i, "") ?? "";
+    const name = this.projectName();
     this.titleEl.replaceChildren(h("b", {}, d.newVideo ? t("journey.title.new") : t("journey.title")), name ? h("span", { class: "jm-title-proj" }, `· ${name}`) : "");
     const building = this.current?.id === "building";
     const built = !!d.build || !!this.stretch_;
@@ -587,6 +644,7 @@ export class JourneyMode {
         h("span", { class: "jm-st-n" }, s.state === "done" ? inlineIcon("check", 11) : String(n)),
         h("span", { class: "jm-st-name" }, t(`journey.step.${s.id}` as "journey.step.text")),
       );
+      if (s.id === "text" && d.text.edited) b.append(h("span", { class: "jm-st-edited", "data-tip": t("journey.text.editedTip"), "aria-label": t("journey.text.editedTip") }, inlineIcon("pencil", 11)));
       if ("why" in s && s.why) {
         const m = sourceMark({ field: s.why.id, ctx: this.ctx, size: 12 });
         if (m) b.append(m);
@@ -597,6 +655,47 @@ export class JourneyMode {
       els.push(b);
     });
     this.trailEl.replaceChildren(...els);
+  }
+
+  /**
+   * "Edit the text" (11.5): the project as it is now becomes the build's checkpoint ("Undo all"
+   * goes back before the editor too), the material is placed and the word fixes applied (one
+   * undo), and the Text editor opens with this step's cuts as its proposals; its one way out
+   * applies what is struck and comes back here.
+   */
+  async editText(): Promise<void> {
+    const d0 = this.draft();
+    if (!d0.plan || d0.build || this.stretch_) return;
+    const store = this.env.store;
+    await store.flush().catch(() => {});
+    try {
+      await api.journeyHold(d0.plan.id);
+    } catch (e) {
+      this.env.message((e as Error).message, "error");
+      return;
+    }
+    const s = { sources: this.sources(), scripts: this.cache.scripts };
+    const { doc } = textDoc(store.project, d0, s.sources, s.scripts);
+    const hand = handRanges(d0, doc);
+    const base = editorBase(store.project, d0, s);
+    if (base !== store.project && !store.apply(base)) {
+      this.env.message(t("journey.textEditor.failed"), "error");
+      return;
+    }
+    // Applied to the project now: the draft keeps the rest (the cuts become the editor's proposals).
+    this.drafts[this.file] = { ...d0, text: { ...d0.text, fixes: [] }, captions: { ...d0.captions, breaks: [] }, at: Date.now() };
+    const d = this.drafts[this.file];
+    // The editor's pauses follow this step's (the last value chosen anywhere, D1).
+    setTextPrefs({ pauseCut: Number(value(d, "text.pause") ?? PAUSE_CUT_DEFAULT) || PAUSE_CUT_DEFAULT });
+    const link: AiTextLink = {
+      title: this.projectName(),
+      target: targetSeconds(d),
+      jumpZoom: value(d, "text.jumpZoom") === "yes",
+      proposals: (doc, scripts) => editorProposals(d, doc, scripts, hand),
+      back: () => void this.open({ fromText: true }),
+    };
+    this.leave("keep");
+    this.env.editText(link);
   }
 
   /** 18.1: a step again after the build, with a copy of the draft to put back. */
@@ -771,6 +870,10 @@ export class JourneyMode {
       addStep: (id) => this.addStep(id),
       removeStep: (id) => this.removeStep(id),
       setAssistant: (on) => this.setAssistant(on),
+      talk: (o) => {
+        this.talkPlace = o;
+        this.placeChat();
+      },
       reopen: (screen, beat) => this.reopen(screen, beat),
       takeFocus: () => {
         const b = this.focusBeat;
@@ -781,6 +884,7 @@ export class JourneyMode {
         this.leave("keep");
         env.openText(params);
       },
+      editText: () => this.editText(),
       redoStretch: (s) => this.redoStretch(s),
     };
   }

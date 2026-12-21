@@ -367,7 +367,7 @@ journeyMode = new JourneyMode({
   message: showMessage,
   fit: () => fit(),
   previewProject: setPreviewProject,
-  dockAssistant: (host) => void chat.dock(host, host ? { context: "journey" } : {}),
+  dockAssistant: (host, o) => void chat.dock(host, host ? { context: "journey", ...o } : {}),
   openSettings: (section) =>
     void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section, onClose: () => window.dispatchEvent(new Event("chriscut:settings-closed")) }),
   selection: () => (store.selection?.kind === "clip" ? [store.selection.id] : []),
@@ -375,6 +375,7 @@ journeyMode = new JourneyMode({
     if (textMode.isOpen) textMode.close();
   },
   openText: (params) => textMode.open({ screen: "editor", params }),
+  editText: (link) => textMode.open({ screen: "editor", ai: link }),
   changed: () => timeline.paintJourneyButton(),
   landed: (run) => void landStretch(run),
   chat: {

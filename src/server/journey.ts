@@ -29,6 +29,7 @@
  *   POST   /api/journey/revise                { plan, where?, text, script?, ordered? } → { plan, changed }
  *   POST   /api/journey/:id/resolve           → JourneyPlan (the same plan resolved again without the model; 404 when unknown)
  *   POST   /api/journey/:id/left              → { ok }
+ *   POST   /api/journey/:id/hold              the project now becomes the build's checkpoint (before the Text editor, 11.5) → { ok }
  *   POST   /api/journey/apply                 the build without an assistant → { run }
  *   GET    /api/journey/stretches             → { stretches }
  *   POST   /api/journey/memory/:id/keep       a memory that builds went against stays (10.4) → { ok }
@@ -246,6 +247,8 @@ export const BuildBody = z.object({
   steps: BuildSteps,
   script: DirectorScriptSchema,
   ordered: z.boolean().optional(),
+  /** The text was edited in the Text editor before the build (11.5): its cuts and order are on the timeline. */
+  textEdited: z.boolean().optional(),
   decisions: DecisionsSchema.default({ framing: [], narration: [], captions: { what: "all" } }),
 });
 type BuildBodyT = z.output<typeof BuildBody>;
@@ -724,7 +727,7 @@ export class Journey {
       script: normaliseScript(c.body.script),
       ordered: c.body.ordered,
       decisions: c.body.decisions as BuildDecisions,
-      done: this.doneInCode(before, c.prebuilt, c.body.steps),
+      done: [...(c.body.textEdited ? ["the speech, edited by hand in the Text editor before the build (its cuts and the order of its phrases are on the timeline: do not cut or move the speech again)"] : []), ...this.doneInCode(before, c.prebuilt, c.body.steps)],
       refs: this.refs(c.kept, ctx, c.finals),
     });
     const title = run.title ?? t("journey.title");
@@ -732,6 +735,13 @@ export class Journey {
     const message = (going ? "" : text.trim() || c.kept?.body.request.trim()) || t("journeySrv.buildMessage");
     void this.h.chat.send(message.slice(0, REQUEST_MAX), context, { plan: c.body.plan, title, block, flow: this.flow(c.body.steps, normaliseScript(c.body.script)) }).catch((e: Error) => this.h.emit({ type: "error", message: e.message }));
     return { run };
+  }
+
+  /** POST /api/journey/:id/hold: the project as it is now becomes the build's checkpoint, before the Text editor changes it (11.5). */
+  async hold(plan: string): Promise<void> {
+    // The plan may be gone from memory (a restart): its build still goes on from the page's draft.
+    if (!/^[\w-]{1,40}$/.test(plan)) throw new JourneyError(400, t("journeySrv.unknownPlan"), "unknown");
+    await this.h.autoEdit.hold(plan);
   }
 
   /** POST /api/journey/apply: the same build without an assistant turn (one step, done at once). */
@@ -1274,6 +1284,13 @@ export function registerJourneyRoutes(app: Express, j: Journey, h: Pick<JourneyH
   app.post(
     "/api/journey/:id/resolve",
     handle(async (req, res) => res.json(await j.resolve(String(req.params.id)))),
+  );
+  app.post(
+    "/api/journey/:id/hold",
+    handle(async (req, res) => {
+      await j.hold(String(req.params.id));
+      res.json({ ok: true });
+    }),
   );
   app.post(
     "/api/journey/:id/left",

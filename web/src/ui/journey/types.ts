@@ -65,12 +65,16 @@ export interface JourneyCtx {
   addStep(id: StepId): void;
   removeStep(id: StepId): void;
   setAssistant(on: boolean): void;
+  /** The step has the assistant at the bottom of the side column (17.3), small; its box asks `where`. */
+  talk(o: { where: { step?: string }; placeholder: string }): void;
   /** After the build: back to a step (18.1), keeping a copy to put back; `beat` opens that line. */
   reopen(screen: JourneyScreenId, beat?: string): void;
   /** The line to open on mount (set by `reopen`), once. */
   takeFocus(): string | null;
   /** Leaves the journey for the Text editor (Captions tab). */
   openText(params: Record<string, unknown>): void;
+  /** "Edit the text" (11.5): the Text editor with this step's cuts as its proposals; back here after. */
+  editText(): Promise<void>;
   /** "Redo this stretch" (18.2): a new journey on the stretch's range and files with its request. */
   redoStretch(s: Stretch): void;
 }

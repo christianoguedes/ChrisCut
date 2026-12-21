@@ -115,7 +115,7 @@ export function reorderRows(
       height: 0,
       from: rows.indexOf(row),
       to: rows.indexOf(row),
-      line: h("div", { class: "jm-drop" }),
+      line: h("div", { class: "jm-drop-line" }),
       raf: 0,
       lastY: e.clientY,
     };

@@ -38,6 +38,7 @@
  */
 import type { Express, NextFunction, Request, Response } from "express";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
@@ -158,6 +159,10 @@ export class AutoEdit {
   private checkpointFile(id: string): string {
     return path.join(this.folder(), `checkpoint-${id}.json`);
   }
+  /** The project kept for a journey's build before it is made (`hold`). */
+  private heldFile(plan: string): string {
+    return path.join(this.folder(), `held-${plan.replace(/[^\w-]/g, "_")}.json`);
+  }
   private stretchFile(): string {
     return path.join(this.folder(), "stretches.json");
   }
@@ -264,8 +269,31 @@ export class AutoEdit {
   }
 
   /**
+   * Keeps the project file as it is now for the build of the journey `plan` (Edit with AI's
+   * "Edit the text", docs/AI-JOURNEY.md 11.5): the project changes before the build, and the
+   * build's checkpoint must be the project from before that, so "Undo all" undoes both. Kept
+   * once: a second call for the same plan leaves the first; a hold for another plan replaces it.
+   */
+  async hold(plan: string): Promise<void> {
+    await this.ready();
+    const file = this.heldFile(plan);
+    if (existsSync(file)) return;
+    let content: string;
+    try {
+      content = await readFile(this.host.file(), "utf8");
+      JSON.parse(content);
+    } catch {
+      content = JSON.stringify(this.host.project());
+    }
+    await mkdir(this.folder(), { recursive: true });
+    for (const f of await readdir(this.folder()).catch(() => [] as string[])) if (/^held-.*\.json$/.test(f)) await rm(path.join(this.folder(), f), { force: true });
+    await writeFile(file, content, "utf8");
+  }
+
+  /**
    * Starts a run: the project file as it is now becomes the checkpoint (the earlier
-   * one goes away). While a run is running it is returned as it is: one checkpoint per run.
+   * one goes away), or the project kept for its journey (`hold`). While a run is running it
+   * is returned as it is: one checkpoint per run.
    */
   async begin(o: { title?: string; options?: AutoEditOptions; journey?: string } = {}): Promise<AutoEditRun> {
     await this.ready();
@@ -277,16 +305,18 @@ export class AutoEdit {
       return this.current;
     }
     // The file as it is on disk; a file that cannot be read (being written) gives the version in memory.
-    let content: string;
-    try {
-      content = await readFile(this.host.file(), "utf8");
-      JSON.parse(content);
-    } catch {
-      content = JSON.stringify(this.host.project());
+    let content: string | null = o.journey ? await readFile(this.heldFile(o.journey), "utf8").catch(() => null) : null;
+    if (content === null) {
+      try {
+        content = await readFile(this.host.file(), "utf8");
+        JSON.parse(content);
+      } catch {
+        content = JSON.stringify(this.host.project());
+      }
     }
     const id = `${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
     await mkdir(this.folder(), { recursive: true });
-    for (const f of await readdir(this.folder()).catch(() => [] as string[])) if (/^checkpoint-.*\.json$/.test(f)) await rm(path.join(this.folder(), f), { force: true });
+    for (const f of await readdir(this.folder()).catch(() => [] as string[])) if (/^(checkpoint|held)-.*\.json$/.test(f)) await rm(path.join(this.folder(), f), { force: true });
     await writeFile(this.checkpointFile(id), content, "utf8");
     this.turn = new AbortController();
     this.current = { id, at: Date.now(), state: "running", steps: [], ...(o.title ? { title: o.title } : {}), ...(o.options ? { options: o.options } : {}), ...(o.journey ? { journey: o.journey } : {}) };

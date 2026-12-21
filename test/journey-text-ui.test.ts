@@ -27,8 +27,20 @@ const query: typeof fa.query = (params, helpers) => {
     const items = [...prompt.matchAll(/^(\d+): (.*)$/gm)].map((m) => ({ i: Number(m[1]), text: "[pt] " + m[2] }));
     fa.script.unshift([{ structured: { items } }]);
   }
+
   return fa.query(params, helpers);
 };
+
+/** The plan's requests (their prompt is a stream): a change asked with words gets a shorter target. */
+const planQuery = ((params: { prompt: AsyncIterable<{ message: { content: unknown } }> }, helpers: unknown) =>
+  (async function* () {
+    const msgs: { message: { content: unknown } }[] = [];
+    for await (const m of params.prompt) msgs.push(m);
+    const text = JSON.stringify(msgs.map((m) => m.message.content));
+    // A change asked in the assistant's box before the build: the plan's revise.
+    if (text.includes("<instruction>")) fa.script.unshift([{ structured: { fields: [{ field: "text.target", value: "30" }], script: null, because: "Mais curto." } }]);
+    yield* (fa.query as unknown as (p: unknown, h: unknown) => AsyncIterable<unknown>)({ ...params, prompt: (async function* () { yield* msgs; })() }, helpers);
+  })()) as unknown as VisionQuery;
 
 const D = 120;
 const SPEECH =
@@ -64,7 +76,7 @@ beforeAll(async () => {
   const file = path.join(dir, "fala.chris");
   fs.writeFileSync(file, JSON.stringify({ format: { width: 320, height: 400, fps: 30 }, assets: [{ id: "fala", type: "video", path: "media/fala.mp4" }], tracks: [{ id: "v1" }], clips: [{ id: "c1", asset: "fala", track: "v1", start: 0, in: 0, out: D }] }));
   const settings = await new UserSettings(path.join(dir, "user", "settings.json")).load();
-  srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, encoderProbe: async () => false, settings, agentQuery: query, journeyPlan: { query: query as unknown as VisionQuery } });
+  srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, encoderProbe: async () => false, settings, agentQuery: query, journeyPlan: { query: planQuery } });
   browser = await chromium.launch();
   // A short window: the text is longer than the screen.
   page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
@@ -97,14 +109,45 @@ describe("Edit with AI: the Text step", () => {
     expect(errors).toEqual([]);
   });
 
-  it("the conversation is shown whole above the ask box, without opening anything", async () => {
-    const log = page.locator('.jm-side [data-act="journey-log"]');
-    await expect.poll(() => log.locator(".jm-log-msg.user").first().textContent()).toBe("Um vídeo de 45 s cortando as pausas, com legenda em português");
-    await expect.poll(() => log.locator(".jm-log-msg.assistant").first().textContent()).toContain("From your request:");
-    // It scrolls on its own; the expand icon gives it the drawer.
-    expect(await log.evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
-    await expect.poll(() => page.locator('.jm-side [data-act="ask-open"]').isVisible()).toBe(true);
+  it("the side column holds the assistant itself, small: the whole conversation, without opening anything", async () => {
+    const chat = page.locator('.jm-side [data-act="journey-talk"] > .chat.compact');
+    await expect.poll(() => chat.locator(".msg.user").first().textContent()).toContain("Um vídeo de 45 s cortando as pausas, com legenda em português");
+    await expect.poll(() => chat.locator(".msg.assistant").first().textContent()).toContain("From your request:");
+    // The same panel as everywhere: its history, new conversation, attach and model.
+    for (const sel of [".chat-history-btn", ".chat-attach", ".chat-model"]) expect(await chat.locator(sel).count(), sel).toBe(1);
+    expect(await chat.locator(".chat-list").evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
     if (process.env.JOURNEY_SHOT) await page.screenshot({ path: process.env.JOURNEY_SHOT });
+    expect(errors).toEqual([]);
+  });
+
+  it("expanded, the same panel is over the screen (not one more column); shrunk, it is back in the side column", async () => {
+    const sideBox = (await page.locator(".jm-side").boundingBox())!;
+    await page.locator('.jm-side [data-act="chat-expand"]').click();
+    const over = page.locator(".jm-assist > .chat");
+    await expect.poll(() => over.isVisible()).toBe(true);
+    expect(await page.locator(".jm-side .chat").count()).toBe(0);
+    // The side column and the main column keep their places: the panel lies over them.
+    expect((await page.locator(".jm-side").boundingBox())!).toEqual(sideBox);
+    const o = (await over.boundingBox())!;
+    expect(o.x + o.width).toBeCloseTo(page.viewportSize()!.width, 0);
+    expect(o.x).toBeLessThan(sideBox.x);
+    await page.locator('.jm-assist [data-act="chat-expand"]').click();
+    await expect.poll(() => page.locator('.jm-side [data-act="journey-talk"] > .chat').count()).toBe(1);
+    expect(await page.locator(".jm-assist").isHidden()).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  it("before the build, what is written in the side's box changes the plan, and both go in the conversation", async () => {
+    const chat = page.locator('.jm-side [data-act="journey-talk"] > .chat');
+    await chat.locator("textarea").fill("mais curto, 30 s");
+    await chat.locator("textarea").press("Enter");
+    await expect.poll(() => field("text.target"), { timeout: 30_000 }).toBe("30");
+    await expect.poll(() => chat.locator(".msg.user:not(.pending)").last().textContent()).toBe("mais curto, 30 s");
+    await expect.poll(() => chat.locator(".msg.assistant").last().textContent()).toContain("Mais curto.");
+    expect(await chat.locator("textarea").inputValue()).toBe("");
+    // Put back as the request asked, for the tests after this one.
+    await page.evaluate(() => window.chrisCut.journey.undo(false));
+    await expect.poll(() => field("text.target")).toBe("45");
     expect(errors).toEqual([]);
   });
 

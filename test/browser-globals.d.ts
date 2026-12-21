@@ -48,6 +48,7 @@ interface Window {
       go(screen: string): void;
       hasDraft(): boolean;
       building(): boolean;
+      undo(redo?: boolean): void;
       draft(): { request: { text: string; material: string[] }; plan?: { id: string } | null; build?: { run: string; state: string; basic?: boolean } | null; screen: string };
       leave(how: "keep" | "discard" | "timeline"): void;
     };

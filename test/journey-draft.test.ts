@@ -6,11 +6,11 @@ import { describe, expect, it } from "vitest";
 import { contentKey } from "../src/core/content-key.js";
 import { lengthOf } from "../src/core/edit.js";
 import {
-  addStep, beatStarts, buildTranslation, canReorder, cutKeys, fieldStyle, fixTranslation, kindOn, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
+  addStep, afterTextEditor, beatStarts, buildTranslation, canReorder, cutKeys, editorBase, editorProposals, fieldStyle, handRanges, fixTranslation, kindOn, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
   stale, summaryCuts, summaryInstruction, syncScriptToText, targetSeconds, textDoc, textPhrases, trail, untranslated, value, withPlan, withRevision, withTranslation, type JourneyDraft,
 } from "../src/core/journey-draft.js";
 import { resolvePlan, type DirectorScript, type JourneyContext, type JourneyPlan, type MaterialFile } from "../src/core/journey.js";
-import { buildScript, type ScriptSources } from "../src/core/script.js";
+import { buildScript, deleteTokens, moveTokens, type ScriptSources } from "../src/core/script.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import type { Transcript } from "../src/core/transcript.js";
 import { parseProject, type Project } from "../src/schema/project.js";
@@ -422,5 +422,73 @@ describe("fields that reach the edit without their screen", () => {
     expect(kindOn({ ...d, text: { ...d.text, kinds: { pausa: true } } }, "pausa")).toBe(true);
     const sum = { ...setField(setField(d, "text.level", "summary", "asked"), "text.cut.offtopic", "no", "asked"), script: { ...script2(), beats: [script2().beats[0]] } };
     expect(draftCuts(sum, doc, scripts).filter((c) => c.id.startsWith("summary:")).every((c) => c.enabled)).toBe(true);
+  });
+});
+
+describe("Edit the text (11.5): the Text editor with the journey's cuts, and back", () => {
+  it("editorBase places the material and applies word fixes, never a cut", () => {
+    let d = draft(talkPlan(), { material: ["fala"] });
+    const { doc } = textDoc(empty(), d, sources, scripts);
+    const hoje = doc.tokens.find((k) => k.text === "hoje")!.key;
+    d = { ...d, text: { ...d.text, cut: [doc.tokens.find((k) => k.text === "vamos")!.key], fixes: [[hoje, "agora"]] } };
+    const p = editorBase(empty(), d, S);
+    expect(played(p)).toEqual(["Olá", "pessoal", "agora", "vamos", "falar", "de", "edição", "é", "muito", "fácil"]);
+    // On a project with the material already there, nothing changes.
+    const there = placed();
+    expect(editorBase(there, draft(), S)).toBe(there);
+  });
+
+  it("the proposals: the level's cuts and the hand cuts; after an edit splits the clip the ids stay and the keys follow", () => {
+    let d = setField(draft(), "text.pause", "1", "chose");
+    const p0 = placed();
+    const doc0 = textDoc(p0, d, sources, scripts).doc;
+    const key = (doc: typeof doc0, w: string) => doc.tokens.find((k) => k.text === w && !k.cut)!.key;
+    d = { ...d, text: { ...d.text, cut: [key(doc0, "pessoal"), key(doc0, "muito"), key(doc0, "fácil")] } };
+    const hand = handRanges(d, doc0);
+    // One run per stretch of struck words.
+    expect(hand.map((r) => r.asset)).toEqual(["fala", "fala"]);
+    const before = editorProposals(d, doc0, scripts, hand);
+    expect(before.some((c) => c.kind === "pausa" && c.enabled)).toBe(true);
+    expect(before.filter((c) => c.id.startsWith("hand:")).flatMap((c) => c.keys).map((k) => doc0.tokens.find((x) => x.key === k)!.text)).toEqual(["pessoal", "muito", "fácil"]);
+    // The person deletes "hoje" in the editor: the clip splits, the keys after it change.
+    const p1 = deleteTokens(p0, sources, doc0, [key(doc0, "hoje")], scripts);
+    const doc1 = buildScript(p1, sources, scripts);
+    const after = editorProposals(d, doc1, scripts, hand);
+    // The ids stay, but a pause's (the editor's own, by clip).
+    const ids = (l: typeof before) => l.map((c) => (c.kind === "pausa" ? "pause" : c.id));
+    expect(ids(after)).toEqual(ids(before));
+    for (const c of after) for (const k of c.keys) expect(doc1.tokens.some((x) => x.key === k && !x.cut)).toBe(true);
+    expect(after.filter((c) => c.id.startsWith("hand:")).flatMap((c) => c.keys).map((k) => doc1.tokens.find((x) => x.key === k)!.text)).toEqual(["pessoal", "muito", "fácil"]);
+    expect(after.find((c) => c.keys.includes(key(doc1, "muito")))!.keys).not.toEqual(before.find((c) => c.keys.includes(key(doc0, "muito")))!.keys);
+  });
+
+  it("afterTextEditor: no cut of its own, the level by hand, the base of now, the lines in the text's new order", () => {
+    let d: JourneyDraft = { ...draft(), script: script2() };
+    d = setField(d, "text.level", "standard", "chose");
+    const p0 = placed();
+    const doc0 = buildScript(p0, sources, scripts);
+    d = { ...d, text: { ...d.text, cut: [doc0.tokens.find((k) => k.text === "hoje")!.key], keep: ["x"], fixes: [[doc0.tokens[0].key, "Oi"]] } };
+    // The second line's speech ("de … fácil") moved before the first.
+    const second = doc0.tokens.filter((k) => ["de", "edição", "é", "muito", "fácil"].includes(k.text)).map((k) => k.key);
+    const p1 = moveTokens(p0, sources, doc0, second, doc0.tokens.find((k) => k.text === "Olá")!.key, true);
+    const doc1 = buildScript(p1, sources, scripts);
+    expect(doc1.tokens.filter((k) => !k.cut && k.kind === "word")[0].text).toBe("de");
+    const n = afterTextEditor(d, doc1, contentKey(p1));
+    expect(n.text).toMatchObject({ cut: [], keep: [], fixes: [], edited: true });
+    expect(value(n, "text.level")).toBe("manual");
+    expect(n.fields["text.level"].how).toBe("chose");
+    expect(n.baseKey).toBe(contentKey(p1));
+    expect(stale(n, p1)).toBe(false);
+    expect(n.script!.beats.map((b) => b.id)).toEqual(["b2", "b1"]);
+    expect(n.ordered).toBe(true);
+    // Nothing moved: the same order, no "ordered".
+    const same = afterTextEditor(d, doc0, contentKey(p0));
+    expect(same.script!.beats.map((b) => b.id)).toEqual(["b1", "b2"]);
+    expect(same.ordered).toBeUndefined();
+    // A line whose speech was all removed there goes to the removed lines.
+    const p2 = deleteTokens(p0, sources, doc0, doc0.tokens.filter((k) => ["de", "edição", "é", "muito", "fácil"].includes(k.text)).map((k) => k.key), scripts);
+    const gone = afterTextEditor(d, buildScript(p2, sources, scripts), contentKey(p2));
+    expect(gone.script!.beats.map((b) => b.id)).toEqual(["b1"]);
+    expect(gone.removedBeats.map((b) => b.id)).toEqual(["b2"]);
   });
 });
