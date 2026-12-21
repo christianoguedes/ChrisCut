@@ -2,7 +2,7 @@
  * Edit with AI's screens laid out as drawn (docs/AI-JOURNEY.md 11, 12, 13; the pictures in
  * docs/ai-journey): a source mark sits against its own control in the Text step's toolbar; the
  * Script's lines are rows of the same grid as their column titles (what is heard to the right of
- * what is seen, never stacked); on the Framing screen each shot is a card with its window inside
+ * what is seen, never stacked) and the side column's ask box stays in view; on the Framing screen each shot is a card with its window inside
  * the frame, "How it looks" stays inside the side column, and the footer's next button is on top
  * and moves on. The owner's request of 21 Dec, a 16:9 file in a 4:5 frame, the FAKE agent and a
  * fake person detector: never a real assistant or model.
@@ -122,6 +122,8 @@ describe("Edit with AI: the screens' layout", () => {
     // The number, start and length stay apart, one per line.
     const meta = await page.locator(".jm-beat .jm-c1-meta").first().evaluate((el) => [...el.children].map((c) => (c as HTMLElement).getBoundingClientRect().top));
     expect(meta[1]).toBeGreaterThan(meta[0]);
+    // The side column fits: the conversation's box is in view, not pushed under the footer.
+    expect(inside(await box(".jm-side .jm-ask"), await box(".jm-side"))).toBe(true);
     expect(errors).toEqual([]);
   });
 
@@ -139,6 +141,7 @@ describe("Edit with AI: the screens' layout", () => {
     const result = await box('[data-act="framing-result"]');
     expect(inside(result, side)).toBe(true);
     expect(result.width / result.height).toBeCloseTo(320 / 400, 1);
+    expect(inside(await box(".jm-side .jm-ask"), side)).toBe(true);
     // Nothing covers the footer: the point at the middle of the next button is the button.
     const next = page.locator(".jm-foot .jm-next, .jm-foot [data-act='jm-next']").first();
     const n = (await next.boundingBox())!;
