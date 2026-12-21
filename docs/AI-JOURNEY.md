@@ -344,7 +344,7 @@ The server, in this order (any failure before step 4 answers an error and change
 2. Validates `fields` and `steps` against the registry (AI plan 9.9 step 1), `script` with `DirectorScriptSchema`, `prebuilt` with the project schema, `decisions` (beat ids exist in `script`; a catalog id is of the catalog; an own track is a file of the resources folder).
 3. Saves the Auto edit checkpoint of `lp.project` (**before** anything changes) and starts the run with `journey: plan` (`AutoEdit.begin`'s code path).
 4. `setProject(prebuilt, "journey-build")`: the same path as `PUT /api/project`. The page receives a `project` event; it is one undo step.
-5. Starts the assistant's turn in a **new conversation** with the `<journey-plan>` block (AI plan 9.9, extended by 7.4 here) and the `chriscut-auto-edit` skill; answers `202 { ok: true, run }`.
+5. Starts the assistant's turn in the conversation the plan was asked in (it already holds the request and the changes asked, 17.3; a new one when the request was empty) with the `<journey-plan>` block (AI plan 9.9, extended by 7.4 here) and the `chriscut-auto-edit` skill; answers `202 { ok: true, run }`.
 6. When the run reports done or stops: updates the journey run (AI plan 10.2), writes the stretch (5.5), makes the provisional digest (AI plan 6.5).
 
 **Who applies what.** Code applies exactly what the person decided and code can place without judgment; the assistant does what needs judgment, with every decided value written in the block.
@@ -1231,7 +1231,7 @@ Pictures: `02-waiting.png` (the same layout), `01d-request-states.png` (panel 6,
 
 ### 17.3 The assistant drawer
 
-The header's `button[data-act="assistant"]` (icon `sparkle`, `journey.assistant` "Assistente") shows whenever an assistant is signed in (`start.assistant`), and always after a build; the ask box's "Abrir conversa" opens the same drawer. It toggles `aside.jm-assist` (`min(420px, 38vw)`, beside the page; on windows up to 1600 px the step's side column hides while it is open) and docks the chat there: `chat.dock(host, { context: "journey" })`; closing docks it back (`chat.dock(null)`), as `AssistantDock.enter/leave` do for Text mode. The chat shows the build's conversation: the steps as tool items, the memories used, questions.
+The header's `button[data-act="assistant"]` (icon `sparkle`, `journey.assistant` "Assistente") shows whenever an assistant is signed in (`start.assistant`), and always after a build; the ask box's "Abrir conversa" opens the same drawer. It toggles `aside.jm-assist` (`min(420px, 38vw)`, beside the page; on windows up to 1600 px the step's side column hides while it is open) and docks the chat there: `chat.dock(host, { context: "journey" })`; closing docks it back (`chat.dock(null)`), as `AssistantDock.enter/leave` do for Text mode. The chat shows the journey's conversation, the same one on every screen (timeline, Text mode): the request with the editor's plan in one line (`journeySrv.notePlan`/`noteAsked`: the steps on and what the request fixed), each change asked with the ask box (6.5) and what it changed, then the build: the steps as tool items, the memories used, questions. The model did not see the lines said in the journey's screens: they are chat items with `outside: "new"`, sent once in its next turn as an `<outside-the-chat>` block and then marked `told`. A new journey starts a new conversation; the same journey planned again (its last plan still only planned) goes on in it.
 
 ---
 
@@ -1501,7 +1501,7 @@ Text mode was built as a workspace with **two** things in it: a journey of five 
 | A file on the timeline with no transcript | Step 1 offered to transcribe it | The editor already shows it in its place with "Transcribe" and its progress (`script-transcribe`, `offer-transcribe`): unchanged. |
 | An empty timeline | Step 1 Sources | The editor's empty line (`script.empty`) and, under it, one green button `button[data-act="text-open-journey"]` with the icon `wand` and `journey.title` ("Editar com IA"): `openJourney()` of `web/src/main.ts` (it closes Text mode first, 8.1). |
 | Suggest cuts, Fit a length (the toolbar's `cut-suggest`, `cut-fit`); More actions: Sources, Passages, Suggest cuts, Fit a length, Hide the jumps, Caption style, Key words, Highlights | Open a former step **alone**: no step bar, "Back to the text", ends in the editor | **Unchanged.** These are the editor's tools now. Their screens (`sources`, `passages`, `transcribing`, `cuts`, `finding`, `captions`) stay registered and are only ever opened alone. |
-| The assistant column, one conversation per screen | — | Unchanged (`POST /api/chat/screen`, `chat.json` `screens`, `textScreen` in each message). |
+| The assistant column, one conversation across the screens | — | `POST /api/chat/screen` says where the person is, the conversation stays; `textScreen` in each message. |
 | The toast when leaving ("3 cortes · 12 legendas") | — | Unchanged. |
 | Preferences (`localStorage` `chrisCut.textPrefs`) | — | Unchanged. |
 

@@ -48,6 +48,8 @@ import type { Project } from "../schema/project.js";
 import { friendlyError, scriptForModel, scriptRevision, snapRangeToPauses, type AgentQuery } from "./chat.js";
 import type { JobQueue } from "./jobs.js";
 import type { UserSettings } from "./settings.js";
+import type { AgentId, AgentManager } from "./agents.js";
+import { askAcpWithImages, NoJson as AcpNoJson, type AcpVision } from "./visual-log-ai.js";
 import type { ServerEvent, TextAiKind, TextAiState } from "./types.js";
 import { fmtNumber, localeEnglishName, t } from "../i18n/index.js";
 
@@ -64,7 +66,15 @@ export interface TextAiHost {
   transcript(assetId: string): Promise<TranscriptBundle | null>;
   settings: UserSettings;
   jobs: JobQueue;
-  agent: { query?: AgentQuery; executable?: () => string | undefined; env?: () => Record<string, string> };
+  agent: {
+    query?: AgentQuery;
+    executable?: () => string | undefined;
+    env?: () => Record<string, string>;
+    /** The assistant chosen in Settings: Codex, Gemini and OpenCode answer over ACP, as the journey's planner does. */
+    chosen?: () => string;
+    agents?: AgentManager;
+    agentModel?: (agent: AgentId) => string | undefined;
+  };
   emit(ev: ServerEvent): void;
 }
 
@@ -107,6 +117,8 @@ const stale = () => new TextAiError(409, t("textAi.stale"), "stale");
 // ------------------------------------------------------------------ one request to the model
 
 interface Runtime {
+  /** Another assistant than Claude (over ACP); absent: Claude through the Agent SDK. */
+  acp?: AcpVision;
   query?: AgentQuery;
   executable?: () => string | undefined;
   env?: () => Record<string, string>;
@@ -134,6 +146,15 @@ function jsonFromText(s: string): unknown {
 /** One request; returns the raw answer (structured output, or JSON found in the text). */
 async function ask(rt: Runtime, system: string, schema: object, prompt: string, signal: AbortSignal): Promise<unknown> {
   if (signal.aborted) throw canceled();
+  if (rt.acp) {
+    try {
+      return await askAcpWithImages(rt.acp, { system, prompt, images: [], schema, signal });
+    } catch (e) {
+      if (signal.aborted) throw canceled();
+      if (e instanceof AcpNoJson) throw new NoJson(e.message);
+      throw new TextAiError(502, friendlyError(e, ""));
+    }
+  }
   const abortController = new AbortController();
   const onAbort = () => abortController.abort();
   signal.addEventListener("abort", onAbort, { once: true });
@@ -736,7 +757,11 @@ export function registerTextAiRoutes(app: Express, host: TextAiHost): { close():
     jobs.set(id, job);
     emit(job);
     const s = host.settings.value;
-    const rt: Runtime = { ...host.agent, model: s.model, effort: s.effort, cwd: host.dir() };
+    const chosen = host.agent.chosen?.();
+    // Tests script Claude (`query`); the person's choice otherwise, as in the chat.
+    const acp: AcpVision | undefined =
+      chosen && chosen !== "claude" && !host.agent.query && host.agent.agents ? { agents: host.agent.agents, agent: chosen as AgentId, env: host.agent.env?.() ?? {}, cwd: host.dir(), model: host.agent.agentModel?.(chosen as AgentId) } : undefined;
+    const rt: Runtime = { ...host.agent, ...(acp ? { acp } : {}), model: s.model, effort: s.effort, cwd: host.dir() };
     let last = 0;
     const progress = (f: number) => {
       if (job.state !== "running") return;

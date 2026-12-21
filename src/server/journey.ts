@@ -142,8 +142,39 @@ export interface JourneyHost {
     /** A new conversation. */
     reset(): Promise<void>;
     send(text: string, context: Record<string, unknown> | undefined, journey: JourneyMessage): Promise<void>;
+    /** Writes what was said in the journey's screens in the conversation (`Chat.noteOutside`). */
+    note?(o: { user: string; assistant: string; journey?: { plan: string; title: string }; fresh?: boolean }): Promise<void>;
+    /** Is the open conversation the one this plan was asked in? */
+    isJourney?(plan: string): boolean;
+    /** The plan the open conversation's last request was for. */
+    lastJourney?(): string | undefined;
   };
   emit(ev: ServerEvent): void;
+}
+
+/** A field and its value as the person reads them (the page's `valueLabel`). */
+function fieldLine(id: string, value: string | undefined): string {
+  const name = t(`journey.field.${id}` as "journey.title");
+  if (value === undefined) return name;
+  const key = value === "yes" || value === "no" ? `journey.value.${value}` : valueKey(id, value);
+  const v = t(key as "journey.title");
+  return `${name}: ${v === key ? value : v}`;
+}
+
+/** The editor's line in the conversation after a plan: its steps and what the request fixed. */
+export function planNote(plan: JourneyPlan): string {
+  const steps = plan.steps.filter((s) => s.shown && s.on).map((s) => t(`journey.step.${s.id}` as "journey.title"));
+  const asked = Object.values(plan.fields)
+    .filter((f) => f.source === "request")
+    .map((f) => fieldLine(f.id, f.value));
+  return [t("journeySrv.notePlan", { steps: steps.join(", ") }), asked.length ? t("journeySrv.noteAsked", { fields: asked.join("; ") }) : ""].filter(Boolean).join(" ");
+}
+
+/** The editor's line after a change asked in words. */
+export function reviseNote(plan: JourneyPlan, changed: string[], script: boolean, because: string): string {
+  const fields = [...new Set(changed)].map((id) => fieldLine(id, plan.fields[id]?.value));
+  const parts = [because, fields.length ? t("journeySrv.noteChanged", { fields: fields.join("; ") }) : "", script ? t("journeySrv.noteScript") : ""].filter(Boolean);
+  return parts.join(" ") || t("journeySrv.noteSame");
 }
 
 /** An error with the status and code the routes answer with. */
@@ -386,7 +417,16 @@ export class Journey {
     const plan = proposal ? resolvePlan(ctx, proposal, { id: base.id, model: true }) : base;
     if (plan.scope === "piece") plan.pieceAt = body.range?.start ?? body.at ?? 0;
     this.keep({ plan, proposal, body, at: ctx.now });
+    // The request in the conversation: the same journey planned again (its last plan still
+    // only planned) goes on in it; any other starts a new one.
+    const prev = this.h.chat.lastJourney?.();
+    const same = !!prev && (await this.h.learning.read()).journey.runs.find((r) => r.id === prev)?.state === "planned";
     await this.h.learning.update((l) => addJourneyRun(l, runOf(plan, this.h.file(), ctx.request))).catch(() => {});
+    if (ctx.request.trim()) {
+      await this.h.chat
+        .note?.({ user: ctx.request.trim(), assistant: planNote(plan), journey: { plan: plan.id, title: plan.script.title || t("journey.title") }, fresh: !same })
+        .catch(() => {});
+    }
     return plan;
   }
 
@@ -482,7 +522,9 @@ export class Journey {
     const changes = [...asked, ...read.map((r) => ({ field: r.field, value: r.value }))];
     const plan = applyRevision(ctx, { ...k.plan, script: working }, changes, body.data.text, script);
     this.keep({ ...k, plan });
-    return { plan, changed: changes.map((c) => c.field), ...(answer.because ? { because: cleanLine(answer.because, 200) } : {}) };
+    const because = answer.because ? cleanLine(answer.because, 200) : "";
+    await this.h.chat.note?.({ user: body.data.text, assistant: reviseNote(plan, changes.map((c) => c.field), !!script, because) }).catch(() => {});
+    return { plan, changed: changes.map((c) => c.field), ...(because ? { because } : {}) };
   }
 
   /** The same plan resolved again without the model (after something was forgotten). */
@@ -663,7 +705,9 @@ export class Journey {
     const c = await this.check(raw);
     const ctx = c.kept ? await this.context(c.kept.body) : null;
     const before = this.h.project();
-    await this.h.chat.reset();
+    // The build goes on in the conversation the plan was asked in, which holds the request.
+    const going = !!this.h.chat.isJourney?.(c.body.plan);
+    if (!going) await this.h.chat.reset();
     const { run } = await this.begin(c);
     const plan = c.kept?.plan ?? fallbackPlan(c.body);
     const block = journeyPlanBlock(plan, {
@@ -676,7 +720,8 @@ export class Journey {
       refs: this.refs(c.kept, ctx, c.finals),
     });
     const title = run.title ?? t("journey.title");
-    const message = text.trim() || c.kept?.body.request.trim() || t("journeySrv.buildMessage");
+    // In the plan's own conversation the request is already there: the message says to build.
+    const message = (going ? "" : text.trim() || c.kept?.body.request.trim()) || t("journeySrv.buildMessage");
     void this.h.chat.send(message.slice(0, REQUEST_MAX), context, { plan: c.body.plan, title, block, flow: this.flow(c.body.steps, normaliseScript(c.body.script)) }).catch((e: Error) => this.h.emit({ type: "error", message: e.message }));
     return { run };
   }

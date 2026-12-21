@@ -1,6 +1,6 @@
 /**
  * The assistant in the Text screen: the same chat panel docked
- * in another screen (its own conversation per screen, the screen in every
+ * in another screen (one conversation across the screens, the screen in every
  * message, collapsed/expanded remembered) and the script tools of the
  * `editor` MCP (get_script, cut_script_ranges, restore_script_ranges,
  * correct_script_words), driven by the fake agent. Transcripts are written
@@ -178,7 +178,7 @@ describe("core: caption text fixes", () => {
 });
 
 describe("the assistant docked on the Text screen", () => {
-  it("the first visit shows a new empty conversation with text examples, expanded, with the screen chip", async () => {
+  it("the conversation goes along to the Text screen: what was said on the timeline is there, expanded, with the screen chip", async () => {
     // Something in the timeline's conversation first.
     agent.script.push([{ text: "Oi!" }]);
     await page.fill(".chat textarea", "oi");
@@ -188,22 +188,18 @@ describe("the assistant docked on the Text screen", () => {
     const timelineId = JSON.parse(await readFile(path.join(dir, CACHE_DIR, "chat.json"), "utf8")).current as string;
 
     await page.evaluate(() => window.chrisCut.assistant.enter(document.getElementById("textHost")!));
-    await page.waitForSelector("#textHost > .chat.docked .chat-empty");
+    await page.waitForSelector("#textHost > .chat.docked");
     // The very same panel moved: none left in the column.
     expect(await page.locator(".chat").count()).toBe(1);
     expect(await page.locator("#chat .chat").count()).toBe(0);
     await expect.poll(() => page.locator("#textHost .chat-screen-chip").isVisible()).toBe(true);
     expect(await page.locator("#textHost .chat-screen-chip").textContent()).toBe(t("chat.screenText"));
-    expect(await page.locator("#textHost .msg").count()).toBe(0);
-    expect(await page.locator("#textHost .chat-example").allTextContents()).toEqual([1, 2, 3, 4, 5].map((n) => t(`chat.textExample${n}` as never)));
+    // One conversation across the screens (the owner's rule): the timeline's message is in the history here.
+    await expect.poll(() => page.locator("#textHost .msg.user").allTextContents()).toEqual(["oi"]);
     expect(await page.locator("#textHost .chat").evaluate((el) => el.classList.contains("collapsed"))).toBe(false);
-    // An example goes into the box, ready to send.
-    await page.locator("#textHost .chat-example").first().click();
-    expect(await page.inputValue("#textHost textarea")).toBe(t("chat.textExample1"));
     const ptr = JSON.parse(await readFile(path.join(dir, CACHE_DIR, "chat.json"), "utf8"));
     expect(ptr.screen).toBe("text");
-    expect(ptr.screens.timeline).toBe(timelineId);
-    expect(ptr.current).not.toBe(timelineId);
+    expect(ptr.current).toBe(timelineId);
   });
 
   it("a summary request cuts the edit by the script, with ripple; the message says it comes from the Text screen", async () => {
@@ -301,7 +297,7 @@ describe("the assistant docked on the Text screen", () => {
     expect(p.subtitles.items.flatMap((i) => i.words!.map((w) => w.text))).toEqual(TEXTS);
   });
 
-  it("collapsed is remembered; leaving goes back to the timeline's conversation, coming back to the screen's last one", async () => {
+  it("collapsed is remembered; leaving and coming back keep the one conversation", async () => {
     await page.click("#textHost [data-act=collapse]");
     expect(await page.locator("#textHost .chat").evaluate((el) => el.classList.contains("collapsed"))).toBe(true);
     expect(await page.locator("#textHost").evaluate((el) => el.classList.contains("assistant-collapsed"))).toBe(true);
@@ -311,12 +307,13 @@ describe("the assistant docked on the Text screen", () => {
     await page.waitForSelector("#chat > .chat:not(.docked)");
     expect(await page.locator("#chat .chat").evaluate((el) => el.classList.contains("collapsed"))).toBe(false);
     expect(await page.locator("#chat .chat-screen-chip").isVisible()).toBe(false);
-    await expect.poll(() => page.locator("#chat .msg.user").allTextContents()).toEqual(["oi"]);
+    await expect.poll(() => page.locator("#chat .msg.user").count()).toBe(3);
+    expect(await page.locator("#chat .msg.user").first().textContent()).toBe("oi");
+    expect(await page.locator("#chat .msg.user").nth(1).textContent()).toContain("Resume para ~6 s");
 
     await page.evaluate(() => window.chrisCut.assistant.enter(document.getElementById("textHost")!));
     await page.waitForSelector("#textHost > .chat.docked.collapsed");
-    await expect.poll(() => page.locator("#textHost .msg.user").count()).toBe(2);
-    expect(await page.locator("#textHost .msg.user").first().textContent()).toContain("Resume para ~6 s");
+    await expect.poll(() => page.locator("#textHost .msg.user").count()).toBe(3);
     await page.click("#textHost [data-act=collapse]");
     expect(await page.evaluate(() => localStorage.getItem("chrisCut.textAssistantCollapsed"))).toBe("0");
     await page.evaluate(() => window.chrisCut.assistant.leave());

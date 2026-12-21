@@ -1330,7 +1330,7 @@ const TEXT_SCREENS: Record<TextScreenId, string> = {
 export function screenLines(c: ChatContext | undefined): string[] {
   if (c?.screen === "journey")
     return [
-      "screen: Edit with AI (the person is in the Edit with AI journey, after the build: this conversation is the build's; \"the edit\" is what the build made, and the person reviews it there with you beside them)",
+      "screen: Edit with AI (the person is in the Edit with AI journey: this conversation holds their request and the plan's changes, and after the build the build itself; \"the edit\" is what the build made, and the person reviews it there with you beside them)",
     ];
   if (c?.screen !== "text") return [];
   const out = [
@@ -1785,10 +1785,8 @@ export class ChatSession {
       const p = JSON.parse(await readFile(this.pointerFile, "utf8")) as Pointer | Saved | { version: 1; items: ChatItem[]; model: string; effort: ChatEffort };
       if (p.version === 3) {
         this.screenIds = { ...(p.screens ?? {}) };
-        if (p.screen && p.screen !== "timeline") this.screenIds[p.screen] = p.current;
-        // The editor opens on the timeline: its own conversation, when the last one open was another screen's.
-        const id = p.screen && p.screen !== "timeline" && this.screenIds.timeline && existsSync(this.chatFile(this.screenIds.timeline)) ? this.screenIds.timeline : p.current;
-        this.apply(JSON.parse(await readFile(this.chatFile(id), "utf8")) as Saved);
+        // The last conversation, whatever screen it was open on (one conversation across the screens).
+        this.apply(JSON.parse(await readFile(this.chatFile(p.current), "utf8")) as Saved);
       } else {
         // Before the history: chat.json held the one conversation. It becomes the first one in chats/.
         this.apply(p);
@@ -2161,32 +2159,57 @@ export class ChatSession {
   }
 
   /**
-   * The panel moved to another screen (the timeline or the Text screen). Each screen keeps
-   * its last conversation: the first visit to the Text screen in a project starts a new,
-   * empty one; later visits (and the way back to the timeline) reopen the screen's last one.
-   * While a turn runs the conversation stays as it is (it follows the panel).
+   * What was said in Edit with AI's own screens (the request and the editor's plan, a change
+   * asked and what changed), written in the conversation so the history holds it on every
+   * screen. The model did not see it: it is told on its next turn (`<outside-the-chat>`).
+   * `fresh`: a new conversation first (a new journey); without it the words go on in the one
+   * open (the same journey planned again). Nothing while a turn runs.
+   */
+  async noteOutside(o: { user: string; assistant: string; journey?: { plan: string; title: string }; fresh?: boolean }): Promise<void> {
+    if (!this.loaded) await this.load();
+    if (this.abort) return;
+    if (o.fresh && this.items.length) await this.reset();
+    this.push({ kind: "user", text: o.user, at: Date.now(), ...(o.journey ? { journey: o.journey } : {}), outside: "new" });
+    if (o.assistant) this.push({ kind: "assistant", text: o.assistant, outside: "new" });
+    await this.save();
+  }
+
+  /** The Edit with AI plan the open conversation's last request was for, if it was one. */
+  lastJourney(): string | undefined {
+    const last = [...this.items].reverse().find((it) => it.kind === "user");
+    return last?.kind === "user" ? last.journey?.plan : undefined;
+  }
+
+  /** Is the conversation open the one an Edit with AI plan was asked in? */
+  isJourney(plan: string): boolean {
+    return this.items.some((it) => it.kind === "user" && it.journey?.plan === plan);
+  }
+
+  /** The words said outside the model since its last turn, as a block; marked told. */
+  private outsideBlock(): string {
+    const lines: string[] = [];
+    this.items.forEach((it, i) => {
+      if ((it.kind === "user" || it.kind === "assistant") && it.outside === "new") {
+        lines.push(`- ${it.kind === "user" ? "the person" : "the editor"}: ${cleanLine(it.text, 1200)}`);
+        this.update(i, { ...it, outside: "told" });
+      }
+    });
+    return lines.length
+      ? `<outside-the-chat>\nSaid in Edit with AI's screens since your last turn (you did not see it; the editor answered from its plan, not you):\n${lines.join("\n")}\n</outside-the-chat>\n\n`
+      : "";
+  }
+
+  /**
+   * The panel moved to another screen (the timeline, Text mode, Edit with AI). The
+   * conversation goes with it: one conversation across the screens, so what was asked on
+   * one is in the history on the others (the owner's rule). Each message still carries the
+   * screen it was sent from (`ChatContext.screen`), so the assistant knows where the person is.
    */
   async useScreen(screen: ChatScreen): Promise<ChatState> {
     if (!this.loaded) await this.load();
-    if (screen === this.screen || this.abort) return this.state();
+    if (screen === this.screen) return this.state();
     if (screen !== "timeline" && screen !== "text" && screen !== "journey") throw new Error(`unknown screen: ${String(screen)}`);
-    if (this.items.length) await this.save();
-    else this.screenIds[this.screen] = this.id;
-    const keep = { agent: this.agent, model: this.model, effort: this.effort, acp: this.acpSaved };
-    const want = this.screenIds[screen];
-    let saved: Saved | null = null;
-    if (want && want !== this.id) saved = await this.readSession(want).catch(() => null);
     this.screen = screen;
-    if (want === this.id) return this.switched();
-    this.blank();
-    if (saved) this.apply(saved);
-    else {
-      // A new conversation, with the assistant and model the person was using.
-      this.agent = keep.agent;
-      this.model = keep.model;
-      this.effort = keep.effort;
-      for (const [a, v] of Object.entries(keep.acp)) if (v?.model) this.acpSaved[a as AgentId] = { model: v.model };
-    }
     return this.switched();
   }
 
@@ -2384,6 +2407,7 @@ export class ChatSession {
     this.host.turnStarted?.();
     this.host.emit({ op: "busy", busy: true });
     const guide = cleanGuide(context?.guide);
+    const outside = this.outsideBlock();
     const firstItem = this.items.length;
     // A follow-up in the conversation an auto edit was asked in is feedback on that edit.
     const refinement = !auto && this.items.some((it) => it.kind === "user" && !!it.autoEdit);
@@ -2442,7 +2466,7 @@ export class ChatSession {
         const extNow = (this.host.extensions?.() ?? []).map((e) => e.now?.().trim()).filter((x): x is string => !!x).join("\n\n");
         const notesNow = !st.fresh && this.extNowSeen !== null && this.extNowSeen !== extNow && extNow ? `<editor-notes-now>\n${extNow}\n</editor-notes-now>\n\n` : "";
         this.extNowSeen = extNow;
-        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + notesNow + contextBlock(this.host, context) + autoBlock + skills + since + attachedNote + userText, abort.signal);
+        const stop = await runAcpTurn(this.acpHost(), st, intro + handoff + memoriesNow + notesNow + contextBlock(this.host, context) + outside + autoBlock + skills + since + attachedNote + userText, abort.signal);
         this.handoffFrom = undefined;
         if (stop === "max_tokens" || stop === "max_turn_requests") this.push({ kind: "error", text: t("chatSrv.maxTurns") });
         else if (stop === "refusal") this.push({ kind: "error", text: t("chatSrv.refused") });
@@ -2472,7 +2496,7 @@ export class ChatSession {
       const run = this.runtime.query ?? ((p) => sdkQuery(p));
       const attached =
         (noted.length ? `[Files the person attached to this message, in the project folder (read them with the Read tool; images and PDFs too):\n${noted.map((f) => `- ${f}`).join("\n")}]\n\n` : "") + marksBlock;
-      const q = run({ prompt: handoff + contextBlock(this.host, context) + autoBlock + skills + since + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) });
+      const q = run({ prompt: handoff + contextBlock(this.host, context) + outside + autoBlock + skills + since + attached + userText, options }, { callTool: (n, i) => this.callTool(n, i) });
       void this.readModels(q);
       await this.consume(q, abort.signal);
       this.handoffFrom = undefined;

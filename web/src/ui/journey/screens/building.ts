@@ -73,7 +73,7 @@ async function startBuild(ctx: JourneyCtx): Promise<void> {
     let run: string | undefined;
     let basic = false;
     if (ctx.start()?.assistant) {
-      await ctx.chat.newConversation();
+      // The server keeps the conversation the plan was asked in (it holds the request), else opens a new one.
       const text = d.request.text.trim() || t("journey.title");
       run = (await ctx.chat.send(text, { journey: body })).run;
     } else {

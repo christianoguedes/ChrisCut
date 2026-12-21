@@ -97,6 +97,15 @@ describe("Edit with AI: the Text step", () => {
     expect(errors).toEqual([]);
   });
 
+  it("the request is in the assistant's conversation, with what it fixed", async () => {
+    await page.locator('[data-act="assistant"]').click();
+    const user = page.locator(".jm-assist .msg.user").first();
+    await expect.poll(() => user.textContent()).toContain("Um vídeo de 45 s cortando as pausas, com legenda em português");
+    await expect.poll(() => page.locator(".jm-assist .msg.assistant").first().textContent()).toContain("From your request:");
+    await page.locator('[data-act="assistant"]').click();
+    expect(errors).toEqual([]);
+  });
+
   it("the footer and its next button stay inside the window over a long text", async () => {
     const vh = page.viewportSize()!.height;
     const foot = (await page.locator(".jm-foot").boundingBox())!;

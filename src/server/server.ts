@@ -1865,7 +1865,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     transcript: (assetId) => transcripts.read(assetId).catch(() => null),
     settings,
     jobs,
-    agent: { query: opts.agentQuery, executable: claudeExe, env: envFor },
+    agent: { query: opts.agentQuery, executable: claudeExe, env: envFor, chosen: () => settings.value.agent, agents, agentModel: (agent) => settings.value.agentModels[agent] },
     emit: (ev) => broadcast(ev),
   });
 
@@ -2360,6 +2360,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       busy: async () => (await chat.state()).busy,
       reset: () => chat.reset(),
       send: (text, context, j) => chat.send(text, context as ChatContext | undefined, [], undefined, undefined, [], j),
+      note: (o) => chat.noteOutside(o),
+      isJourney: (plan) => chat.isJourney(plan),
+      lastJourney: () => chat.lastJourney(),
     },
     emit: (ev) => broadcast(ev),
   });

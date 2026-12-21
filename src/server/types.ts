@@ -269,8 +269,10 @@ export type ChatItem =
       frameMarks?: { file: string; time?: number; count: number }[];
       /** An Edit with AI build (the model got the `<journey-plan>` block): the plan's id and the script's title. */
       journey?: { plan: string; title: string };
+      /** Said in Edit with AI's own screens (the request, a change asked), not to the model: "new" until the model is told on its next turn. */
+      outside?: "new" | "told";
     }
-  | { kind: "assistant"; text: string }
+  | { kind: "assistant"; text: string; outside?: "new" | "told" }
   | { kind: "thinking"; text: string }
   | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; detail?: string; image?: string }
   /** A sound for the person to hear in the chat (a narration just generated, a voice's sample): `src` is a URL of this server. */

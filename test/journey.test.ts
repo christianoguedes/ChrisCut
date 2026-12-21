@@ -162,6 +162,12 @@ describe("Edit with AI on the server", () => {
     const run = (await learning()).journey.runs.find((x) => x.id === planA.id)!;
     expect(run).toMatchObject({ state: "planned", model: false, text: "Um vídeo curto" });
     expect(run.fields.length).toBeGreaterThan(5);
+    // The request and the editor's plan are in a new conversation, for the model's next turn.
+    const items = (await get<ChatState>("/api/chat")).items;
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ kind: "user", text: "Um vídeo curto", journey: { plan: planA.id }, outside: "new" });
+    expect(items[1]).toMatchObject({ kind: "assistant", outside: "new" });
+    expect((items[1] as { text: string }).text).toContain("Plan ready. Steps: Text, ");
   });
 
   it("left: the run is marked left; an unknown plan cannot be resolved", async () => {
@@ -192,6 +198,11 @@ describe("Edit with AI on the server", () => {
     expect(plan.fields["music.fadeOut"].source).not.toBe("global-memory");
     expect(plan.fields["music.duck"]).toMatchObject({ value: "no", source: "suggested", confidence: "guess" });
     expect(plan.steps.find((s) => s.id === "music")).toMatchObject({ on: true, applicable: true });
+    // The journey before was left: this request starts its own conversation, with what it fixed.
+    const items = (await get<ChatState>("/api/chat")).items;
+    expect(items.map((i) => i.kind)).toEqual(["user", "assistant"]);
+    expect(items[0]).toMatchObject({ text: "Quero um vídeo com música, de 30 segundos", journey: { plan: plan.id } });
+    expect((items[1] as { text: string }).text).toMatch(/From your request: .*Music: Yes/);
     // The script: an unknown file is removed from its line; words of a file without a transcript go.
     expect(plan.script.beats[0].source).toBe("bruto");
     expect(plan.script.beats[0].words).toBeUndefined();
@@ -215,6 +226,13 @@ describe("Edit with AI on the server", () => {
     expect(out.because).toBe("Música mais alta.");
     expect(out.plan.fields["music.level"]).toMatchObject({ value: "high", source: "request", ref: "música mais alta" });
     expect(calls.at(-1)!.text).toContain("<instruction>\nmúsica mais alta\n</instruction>");
+    // The change asked and what changed follow in the same conversation.
+    const items = (await get<ChatState>("/api/chat")).items;
+    expect(items.slice(2)).toMatchObject([
+      { kind: "user", text: "música mais alta", outside: "new" },
+      { kind: "assistant", outside: "new" },
+    ]);
+    expect((items[3] as { text: string }).text).toMatch(/^Música mais alta\. Changed: Level: High\.$/);
     // Resolve: the same plan without the model; the change asked with words is not kept there, the script is.
     const again = (await (await send(`/api/journey/${plan.id}/resolve`, {})).json()) as JourneyPlan;
     expect(again.id).toBe(plan.id);
@@ -270,9 +288,14 @@ describe("Edit with AI on the server", () => {
     expect(prompt).toContain("order: set by the person by hand.");
     expect(prompt).toContain('<skill name="chriscut-auto-edit" file="SKILL.md">');
     expect(prompt).toContain('<skill name="chriscut-auto-edit" file="references/plan.md">');
-    // A new conversation, the person's bubble marked as a build.
+    // The conversation the plan was asked in goes on: the request first, then the build's bubble.
     const items = (await get<ChatState>("/api/chat")).items;
-    expect(items[0]).toMatchObject({ kind: "user", journey: { plan: plan.id } });
+    expect(items[0]).toMatchObject({ kind: "user", text: "Quero um vídeo com música, de 30 segundos", journey: { plan: plan.id }, outside: "told" });
+    expect(items[4]).toMatchObject({ kind: "user", text: "Build the plan I approved", journey: { plan: plan.id } });
+    expect(items[4]).not.toHaveProperty("outside");
+    // The model is told once what was said in the journey's screens.
+    expect(prompt).toMatch(/<outside-the-chat>\nSaid in Edit with AI's screens since your last turn[^\n]*\n- the person: Quero um vídeo com música, de 30 segundos\n- the editor: Plan ready\./);
+    expect(prompt).toContain("- the person: música mais alta\n- the editor: Música mais alta.");
     // The run is built; "kept" for a value that differs from the proposal became "chose".
     const jr = (await learning()).journey.runs.find((x) => x.id === plan.id)!;
     expect(jr.state).toBe("built");
