@@ -326,6 +326,16 @@ describe("the request's own words, without a model (9.5b)", () => {
   });
 });
 
+describe("the owner's request of 21 Dec (an English talk, the planner failing)", () => {
+  it("every option of the request is filled and its step is in the trail", () => {
+    const material = [{ ...interview, language: "eng", width: 1920, height: 1080 }];
+    const plan = resolvePlan(ctxOf({ request: "faça um enquadramento na pessoa que fala, nao deixe muito espaço na cabeá, coloque legendas em pt-br, resuma o video para caber em 45, coloque musica tranquila", material }), null);
+    const asked = Object.fromEntries(Object.values(plan.fields).filter((f) => f.source === "request").map((f) => [f.id, f.value]));
+    expect(asked).toMatchObject({ "text.level": "summary", "text.target": "45", "framing.on": "yes", "framing.follow": "speaker", "framing.framing": "tight", "captions.language": "pt-BR", "music.on": "yes", "music.mood": "calm" });
+    expect(plan.steps.filter((s) => s.on).map((s) => s.id)).toEqual(["text", "framing", "music", "captions"]);
+  });
+});
+
 describe("the captions' language is asked each time", () => {
   const translated = { edits: [], obs: obs("captions.language", ["en", "en", "en"]), runs: [], forgotten: [] };
   it("a summary that names no language keeps the one spoken, whatever earlier edits did", () => {

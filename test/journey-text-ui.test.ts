@@ -97,6 +97,17 @@ describe("Edit with AI: the Text step", () => {
     expect(errors).toEqual([]);
   });
 
+  it("the conversation is shown whole above the ask box, without opening anything", async () => {
+    const log = page.locator('.jm-side [data-act="journey-log"]');
+    await expect.poll(() => log.locator(".jm-log-msg.user").first().textContent()).toBe("Um vídeo de 45 s cortando as pausas, com legenda em português");
+    await expect.poll(() => log.locator(".jm-log-msg.assistant").first().textContent()).toContain("From your request:");
+    // It scrolls on its own; the expand icon gives it the drawer.
+    expect(await log.evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
+    await expect.poll(() => page.locator('.jm-side [data-act="ask-open"]').isVisible()).toBe(true);
+    if (process.env.JOURNEY_SHOT) await page.screenshot({ path: process.env.JOURNEY_SHOT });
+    expect(errors).toEqual([]);
+  });
+
   it("the request is in the assistant's conversation, with what it fixed", async () => {
     await page.locator('[data-act="assistant"]').click();
     const user = page.locator(".jm-assist .msg.user").first();

@@ -6,6 +6,7 @@ import { api } from "../../api.js";
 import { spinner } from "../ai-busy.js";
 import { h } from "../dom.js";
 import { icon, inlineIcon } from "../icons.js";
+import { markdown } from "../markdown.js";
 import type { JourneyCtx } from "./types.js";
 
 export const ASK_MAX = 500;
@@ -31,13 +32,52 @@ export async function revise(ctx: JourneyCtx, where: { step?: string; beat?: str
   return r;
 }
 
+/**
+ * The conversation, whole and scrolled to its end, above the ask box (17.3): the request, the
+ * editor's plan, each change asked and, after the build, the build. Read only: the box below
+ * writes; the drawer (the expand icon) gives it more room. Hidden while it is empty.
+ */
+function conversation(ctx: JourneyCtx): HTMLElement {
+  const log = h("div", { class: "jm-log", "data-act": "journey-log", hidden: true, "aria-live": "polite" });
+  let timer = 0;
+  const load = async () => {
+    const st = await api.chat().catch(() => null);
+    if (!st || !log.isConnected) return;
+    const msgs = st.items.filter((it): it is Extract<typeof it, { kind: "user" | "assistant" }> => (it.kind === "user" || it.kind === "assistant") && !!it.text.trim());
+    const end = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+    log.replaceChildren(
+      ...msgs.map((m) => {
+        const el = h("div", { class: `jm-log-msg ${m.kind}` });
+        if (m.kind === "assistant") el.innerHTML = markdown(m.text);
+        else el.textContent = m.text;
+        return el;
+      }),
+    );
+    log.hidden = !msgs.length;
+    // Follows the end unless the person scrolled up to read.
+    if (end || !log.dataset.seen) log.scrollTop = log.scrollHeight;
+    log.dataset.seen = "1";
+  };
+  const off = ctx.onEvent((ev) => {
+    if (!log.isConnected) {
+      if (log.dataset.seen) off();
+      return;
+    }
+    if (ev.type !== "chat") return;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void load(), 120);
+  });
+  window.setTimeout(() => void load(), 0);
+  return log;
+}
+
 export function askInput(o: { placeholder: string; where: { step?: string; beat?: string }; ctx: JourneyCtx; onDone?(plan: JourneyPlan): void; autofocus?: boolean }): HTMLElement {
   const { ctx } = o;
   // A box to write in (several lines), not a one-line field: Enter sends, Shift+Enter breaks the line.
   const input = h("textarea", { "data-act": "ask-input", rows: 2, maxlength: String(ASK_MAX), placeholder: o.placeholder, "aria-label": o.placeholder }) as HTMLTextAreaElement;
   const send = h("button", { type: "submit", class: "ib sm jm-ask-send", "data-act": "ask-send", "aria-label": t("journey.ask.send"), "data-tip": t("journey.ask.send") }) as HTMLButtonElement;
   send.innerHTML = icon("send", 15);
-  const open = h("button", { type: "button", class: "btn sm flat jm-ask-open", "data-act": "ask-open", "data-tip": t("journey.ask.open") }, inlineIcon("expand", 13), h("span", {}, t("journey.ask.open"))) as HTMLButtonElement;
+  const open = h("button", { type: "button", class: "ib sm jm-ask-open", "data-act": "ask-open", "aria-label": t("journey.ask.open"), "data-tip": t("journey.ask.open") }, inlineIcon("expand", 14)) as HTMLButtonElement;
   open.onclick = () => ctx.setAssistant(true);
   const error = h("div", { class: "jm-ask-error", role: "alert", hidden: true });
   const form = h("form", { class: "jm-ask" }, input, h("div", { class: "jm-ask-bar" }, inlineIcon("sparkle", 14), open, h("span", { class: "jm-gap" }), send), error);
@@ -96,5 +136,7 @@ export function askInput(o: { placeholder: string; where: { step?: string; beat?
     void run(text);
   };
   if (o.autofocus) window.setTimeout(() => input.focus(), 0);
-  return form;
+  // A box on one line of the script asks about that line only: no conversation above it.
+  if (o.where.beat) return form;
+  return h("div", { class: "jm-talk" }, conversation(ctx), form);
 }

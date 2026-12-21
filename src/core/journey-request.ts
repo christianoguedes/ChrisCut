@@ -43,8 +43,8 @@ const WORD_MINUTES: [RegExp, number][] = [
 ];
 
 const LANGS: [RegExp, string][] = [
-  [/^(?:ingles|english)\b/, "en"],
-  [/^(?:portugues|portuguese)\b/, "pt-BR"],
+  [/^(?:ingles|english|en-?us|en-?gb)\b/, "en"],
+  [/^(?:portugues|portuguese|pt-?br|pt)\b/, "pt-BR"],
   [/^(?:espanhol|castelhano|spanish|espanol|castellano)\b/, "es"],
   [/^(?:frances|french)\b/, "fr"],
   [/^(?:alemao|german|aleman)\b/, "de"],
@@ -146,7 +146,7 @@ const RULES: Rule[] = [
   // The kinds of cut (before the levels: "não corte as repetições" is not "no cuts").
   ...kindRules(),
   // Cuts by the text.
-  ["text.level", "summary", /\b(?:resum[oi]\w*|sintetiz\w*|summar(?:y|ise|ize|ised|ized)|recap|resumen\w*|condens\w*)\b/],
+  ["text.level", "summary", /\b(?:resum[oiae]\w*|sintetiz\w*|summar(?:y|ise|ize|ised|ized)|recap|resumen\w*|condens\w*)\b/],
   ["text.on", "no", new RegExp(String.raw`\b(?:${NO} cortes?|sem cortar|nao cort\w+ nada|no cuts|without cutting|don'?t cut|sin cortar)\b`)],
   ["text.level", "tight", /\b(?:cortes? (?:enxut\w*|agressiv\w*|apertad\w*)|(?:enxut\w*|bem cortad\w*|tight(?:ly)? (?:cut|edit)\w*)|tight cuts?|edicion ajustada|cortes? agresiv\w*)\b/],
   ["text.level", "light", /\b(?:cortes? leves?|poucos cortes|corte pouco|light (?:cut|edit)\w*|edicao leve|cortes? suaves?|pocos cortes)\b/],
@@ -156,9 +156,9 @@ const RULES: Rule[] = [
   ["text.jumpZoom", "yes", /\b(?:zoom (?:(?:nos|em cada|a cada|en los|en cada) )?cortes?|zoom (?:on|at) (?:the |each )?cuts?|jump ?zoom|punch[- ]?ins?)\b/],
   // Framing.
   ["framing.on", "no", new RegExp(String.raw`\b(?:${NO} (?:reenquadr\w*|enquadr\w*)|no reframe|don'?t reframe|sin reencuadr\w*)\b`)],
-  ["framing.follow", "speaker", /\b(?:(?:segu\w*|acompanh\w*|sig\w*) (?:quem|a quien|o que|a pessoa que) (?:esta |estiver )?fal\w*|follow\w* (?:the |whoever is |who is )?(?:speaker|talking|speaking)|quem (?:esta|estiver) falando|who(?:ever)? (?:is )?(?:speaking|talking)|quien habla)\b/],
-  ["framing.on", "yes", /\b(?:reenquadr\w*|reframe\w*|auto ?reframe|reencuadr\w*)\b/],
-  ["framing.framing", "tight", /\b(?:enquadramento fechado|close(?:-| )?up|plano fechado|primer plano|bem fechado)\b/],
+  ["framing.follow", "speaker", /\b(?:(?:segu\w*|acompanh\w*|sig\w*) (?:quem|a quien|o que|a pessoa que) (?:esta |estiver )?fal\w*|follow\w* (?:the |whoever is |who is )?(?:speaker|talking|speaking)|quem (?:esta|estiver) falando|(?:na|a|em|on|en la) (?:pessoa|person|persona) (?:que|who|who's|que esta) (?:esta |is )?(?:fal\w*|speak\w*|talk\w*|habl\w*)|who(?:ever)? (?:is )?(?:speaking|talking)|quien habla)\b/],
+  ["framing.on", "yes", /\b(?:reenquadr\w*|reframe\w*|auto ?reframe|reencuadr\w*|enquadr\w* (?:n[ao]|em) (?:pessoa|quem|rosto|apresentador)|frame (?:the|on the) (?:speaker|person|face))\b/],
+  ["framing.framing", "tight", /\b(?:enquadramento fechado|close(?:-| )?up|plano fechado|primer plano|bem fechado|(?:pouco|menos|sem muito|nao deixe muito|nao deixa muito|not much|less|little) (?:espaco|headroom|room|space) (?:n[ao] |sobre a |above the |acima da )?(?:cabeca|head)?|pouco espaco|less headroom)\b/],
   ["framing.framing", "wide", /\b(?:enquadramento aberto|plano aberto|wide shot|plano abierto)\b/],
   // Narration.
   ["narration.on", "no", new RegExp(String.raw`\b(?:${NO} (?:narracao|narrador|locucao|voz off|voice ?over|narration|narracion|locucion))\b`)],
@@ -230,6 +230,8 @@ function lengthAsked(f: string): { seconds: number; at: number; end: number } | 
   take(new RegExp(String.raw`\b${NUM}\s*${SEC}(?![a-z])`, "g"), (m) => n(m[1]));
   // m:ss only after words that say "a length": "de 1:30", "até 0:45", "up to 1:00", "in 0:45".
   take(/(?:\bde|\bcom|\bate|\bup to|\bunder|\bin|\bof|\bmax(?:imo)?|\bmenos de|\bless than|\bhasta|\bcon)\s+(\d{1,2}):([0-5]\d)\b/g, (m) => (m[1] === "9" && m[2] === "16" ? NaN : n(m[1]) * 60 + n(m[2])));
+  // A bare number after words that say "fit in": "para caber em 45", "fit it in 45", "en 45".
+  take(/(?:\bcaber em|\bcabe em|\bfit(?: it)? (?:in|into)|\bquepa en|\bcaiba em|\bem ate|\bno maximo|\bat most|\bmax(?:imo)?)\s+(\d{1,3})\b(?!\s*(?:[a-z]|:|%|\d))/g, (m) => n(m[1]));
   for (const [re, s] of WORD_MINUTES) {
     const m = re.exec(f);
     if (m && !MOMENT_BEFORE.test(f.slice(Math.max(0, m.index - 14), m.index))) tries.push({ seconds: s, at: m.index, end: m.index + m[0].length });

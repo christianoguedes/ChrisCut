@@ -35,6 +35,7 @@
  * default `PAUSE_CUT_DEFAULT`; fillers, sounds, repeats, mistakes) also shorten
  * what stays, so the model is asked for a longer stretch, discounted by them.
  */
+import { structuredSchema } from "./structured-schema.js";
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Express, Request, Response } from "express";
 import { randomUUID } from "node:crypto";
@@ -171,7 +172,7 @@ async function ask(rt: Runtime, system: string, schema: object, prompt: string, 
     permissionMode: "default",
     canUseTool: async () => ({ behavior: "deny", message: "No tools in this task: answer only with the JSON." }),
     systemPrompt: system,
-    outputFormat: { type: "json_schema", schema: schema as Record<string, unknown> },
+    outputFormat: { type: "json_schema", schema: structuredSchema(schema) },
     maxTurns: 6,
     persistSession: false,
     settingSources: [],

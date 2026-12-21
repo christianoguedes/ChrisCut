@@ -14,6 +14,7 @@
  * `visualLogDescriber` decides which one answers now: the assistant chosen in
  * Settings, only when it is installed and signed in.
  */
+import { structuredSchema } from "./structured-schema.js";
 import { query as sdkQuery, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentId, AgentManager } from "./agents.js";
 import { openAcpSession, type AcpTurnHost } from "./chat-acp.js";
@@ -92,7 +93,7 @@ export async function askClaudeWithImages(rt: ClaudeVision, req: VisionRequest):
     permissionMode: "default",
     canUseTool: async () => ({ behavior: "deny", message: "No tools in this task: answer only with the JSON." }),
     systemPrompt: req.system,
-    outputFormat: { type: "json_schema", schema: req.schema as Record<string, unknown> },
+    outputFormat: { type: "json_schema", schema: structuredSchema(req.schema) },
     maxTurns: 6,
     persistSession: false,
     settingSources: [],

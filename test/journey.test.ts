@@ -60,14 +60,15 @@ describe("Edit with AI on the server", () => {
   let dir: string;
   let settings: UserSettings;
   const agent = fakeAgent();
-  const calls: { system: string; text: string }[] = [];
+  const calls: { system: string; text: string; schema: unknown }[] = [];
   /** What the scripted plan request answers next: an object, or "throw". */
   const answers: unknown[] = [];
   const query: VisionQuery = ({ prompt, options }) =>
     (async function* () {
       let content: { type: string; text?: string }[] = [];
       for await (const m of prompt) content = m.message.content as typeof content;
-      calls.push({ text: content.find((b) => b.type === "text")?.text ?? "", system: String(options.systemPrompt) });
+      const of = options.outputFormat as { schema?: unknown } | undefined;
+      calls.push({ text: content.find((b) => b.type === "text")?.text ?? "", system: String(options.systemPrompt), schema: of?.schema });
       const a = answers.shift() ?? "throw";
       if (a === "throw") throw new Error("no assistant");
       yield msg({ type: "system", subtype: "init", session_id: "j1" });
@@ -209,6 +210,9 @@ describe("Edit with AI on the server", () => {
     expect(plan.script.beats[1].source).toBeUndefined();
     expect(calls).toHaveLength(1);
     expect(calls[0].system).toContain("You plan one edit in a video editor (ChrisCut)");
+    // The schema the structured output gets has none of the constraints the API refuses (it failed every request before).
+    expect(JSON.stringify(calls[0].schema)).not.toMatch(/"(maxLength|minLength|maxItems|minimum|maximum|exclusiveMinimum|pattern|\$schema)"/);
+    expect(calls[0].schema).toMatchObject({ type: "object", additionalProperties: false });
     for (const tag of ["<request>", "<material>", "<project>", "<steps>", "<fields>", "<memories>", "<forgotten>"]) expect(calls[0].text).toContain(tag);
     expect(calls[0].text).toContain("[bruto] video");
     expect(calls[0].text).toContain("[g1] Música sempre calma.");

@@ -15,6 +15,7 @@
  * other files (so it only adds what is new), reports the cuts found so far
  * after each chunk and stops when its signal is aborted.
  */
+import { structuredSchema } from "./structured-schema.js";
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { CutReason, CutSuggestion, StepSuggestion, Transcript, TranscriptAnalysis } from "../core/transcript.js";
@@ -232,7 +233,7 @@ async function ask(rt: AnalysisRuntime, prompt: string, signal?: AbortSignal): P
     permissionMode: "default",
     canUseTool: async () => ({ behavior: "deny", message: "No tools in this task: answer only with the JSON." }),
     systemPrompt: SYSTEM_PROMPT,
-    outputFormat: { type: "json_schema", schema: ANSWER_SCHEMA as unknown as Record<string, unknown> },
+    outputFormat: { type: "json_schema", schema: structuredSchema(ANSWER_SCHEMA) },
     maxTurns: 6,
     persistSession: false,
     settingSources: [],

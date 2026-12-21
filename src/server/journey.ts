@@ -158,12 +158,19 @@ function fieldLine(id: string, value: string | undefined): string {
   if (value === undefined) return name;
   const key = value === "yes" || value === "no" ? `journey.value.${value}` : valueKey(id, value);
   const v = t(key as "journey.title");
+  if (v === key && id === "captions.language") {
+    try {
+      return `${name}: ${new Intl.DisplayNames([getLocale()], { type: "language" }).of(value) ?? value}`;
+    } catch {
+      return `${name}: ${value}`;
+    }
+  }
   return `${name}: ${v === key ? value : v}`;
 }
 
 /** The editor's line in the conversation after a plan: its steps and what the request fixed. */
 export function planNote(plan: JourneyPlan): string {
-  const steps = plan.steps.filter((s) => s.shown && s.on).map((s) => t(`journey.step.${s.id}` as "journey.title"));
+  const steps = plan.steps.filter((s) => s.applicable && s.on).map((s) => t(`journey.step.${s.id}` as "journey.title"));
   const asked = Object.values(plan.fields)
     .filter((f) => f.source === "request")
     .map((f) => fieldLine(f.id, f.value));
