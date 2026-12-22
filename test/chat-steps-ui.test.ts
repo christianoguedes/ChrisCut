@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { makeSample } from "../examples/make-sample.js";
 import type { AgentQuery } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
+import type { ChatEvent, ChatState } from "../src/server/types.js";
 import { thinkingPeek } from "../web/src/ui/chat-steps.js";
 import { freshDir } from "./helpers.js";
 
@@ -124,6 +125,85 @@ describe("the assistant's steps", () => {
     release();
     await expect.poll(busy).toBe(0);
     expect(await last.locator("p").count()).toBe(60);
+  });
+});
+
+describe("the conversation and its events", () => {
+  it("a conversation written before events the page already received neither loses nor repeats their text", async () => {
+    // The page's first conversation is written in the middle of an answer and handed over after the rest of it.
+    let next: () => void = () => {};
+    const step = () => new Promise<void>((r) => (next = r));
+    const first = step();
+    script = async function* () {
+      yield* grow("mid", "text", ["One, "]);
+      await first;
+      yield ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "two, " } });
+      yield ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "three." } });
+      await new Promise<void>((r) => (release = r));
+      yield stop();
+    };
+    const state = async () => (await (await fetch(srv.url + "/api/chat")).json()) as ChatState;
+    const lastText = async () => (await state()).items.flatMap((i) => (i.kind === "assistant" ? [i.text] : [])).at(-1);
+    const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await p2.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "1"));
+    let heard = "";
+    p2.on("websocket", (ws) => ws.on("framereceived", (f) => (heard += String(f.payload))));
+    let handOver: () => void = () => {};
+    const handed = new Promise<void>((r) => (handOver = r));
+    let held = 0;
+    let fetchedAgain = 0;
+    p2.on("request", (r) => void (r.method() === "GET" && new URL(r.url()).pathname === "/api/chat" && fetchedAgain++));
+    await p2.route("**/api/chat/screen", async (route) => {
+      const r = await route.fetch();
+      const body = await r.text();
+      held++;
+      await handed;
+      await route.fulfill({ status: 200, contentType: "application/json", body });
+    });
+    try {
+      await send();
+      await expect.poll(lastText).toBe("One, ");
+      await p2.goto(srv.url);
+      await expect.poll(() => held).toBeGreaterThan(0);
+      next();
+      await expect.poll(() => heard.includes('"three."')).toBe(true);
+      handOver();
+      await expect.poll(() => p2.locator(".msg.assistant").last().textContent()).toBe("One, two, three.");
+      // Still in the middle of the turn: nothing sent the whole conversation meanwhile, and the page knows the assistant works.
+      expect(await p2.locator(".chat.busy").count()).toBe(1);
+      expect(fetchedAgain).toBe(0);
+    } finally {
+      next();
+      release();
+      await p2.close();
+    }
+    await expect.poll(async () => (await state()).busy).toBe(false);
+  });
+
+  it("the server says a turn ended only once the pages were told", async () => {
+    const ends: number[] = [];
+    const ws = new WebSocket(`${srv.url.replace(/^http/, "ws").replace(/\/$/, "")}/api/events`);
+    ws.onmessage = (m) => {
+      const e = JSON.parse(String(m.data)) as { type: string; event?: ChatEvent };
+      if (e.type === "chat" && e.event?.op === "busy" && !e.event.busy) ends.push(e.event.seq!);
+    };
+    await new Promise<void>((r, no) => ((ws.onopen = () => r()), (ws.onerror = () => no(new Error("no event socket")))));
+    script = async function* () {
+      yield* grow("short", "text", ["ok"]);
+      yield stop();
+    };
+    try {
+      for (let i = 1; i <= 8; i++) {
+        await send();
+        let s: ChatState;
+        do s = (await (await fetch(srv.url + "/api/chat")).json()) as ChatState;
+        while (s.busy);
+        await expect.poll(() => ends.length).toBe(i);
+        expect(s.seq).toBeGreaterThanOrEqual(ends[i - 1]!);
+      }
+    } finally {
+      ws.close();
+    }
   });
 });
 

@@ -98,6 +98,8 @@ export interface AssistantDock {
 }
 
 const CONFIGURE = "__configurar";
+/** Events kept to apply over a conversation that arrives older than them. */
+const HEARD_MAX = 2000;
 /** Docked on the Text screen: "1" collapsed, "0" expanded (expanded the first time). */
 const TEXT_COLLAPSED = "chrisCut.textAssistantCollapsed";
 
@@ -729,7 +731,28 @@ export class ChatPanel {
   /** A chat event from the server (WebSocket). */
   onEvent(ev: ChatEvent): void {
     if (ev.op === "state") return this.setState(ev.state);
-    if (!this.state) return;
+    if (ev.seq !== undefined) {
+      this.heard.push(ev);
+      if (this.heard.length > HEARD_MAX) this.heard.splice(0, HEARD_MAX / 2);
+    }
+    if (this.state) this.apply(ev);
+  }
+
+  /**
+   * The last events: a conversation asked for by HTTP can arrive after events sent later than it
+   * was written, which are then applied over it (`setState`).
+   */
+  private heard: ChatEvent[] = [];
+
+  private apply(ev: ChatEvent): void {
+    if (!this.state || ev.op === "state") return;
+    if (ev.seq !== undefined && this.state.seq !== undefined) {
+      // Already in the conversation we have.
+      if (ev.seq <= this.state.seq) return;
+      // One is missing in between.
+      if (ev.seq > this.state.seq + 1) return this.resync();
+      this.state.seq = ev.seq;
+    }
     if (ev.op === "busy") {
       this.state.busy = ev.busy;
       this.updateBusy();
@@ -737,7 +760,8 @@ export class ChatPanel {
       // Past the end: the conversation we have is older than this event (its answer came after
       // events it did not hold yet): fetch it again rather than leave a gap in the list.
       if (ev.index > this.state.items.length) return this.resync();
-      this.state.items[ev.index] = ev.item;
+      // (a copy: its text grows here, and the event may be applied again over another conversation)
+      this.state.items[ev.index] = { ...ev.item };
       this.grown.delete(ev.index);
       this.renderItem(ev.index);
     } else if (ev.op === "append") {
@@ -883,6 +907,8 @@ export class ChatPanel {
   }
 
   private setState(s: ChatState): void {
+    // Older than what is on screen: the events after it are already applied.
+    if (this.state?.seq !== undefined && s.seq !== undefined && s.seq < this.state.seq) return;
     this.state = s;
     this.renderAgents();
     this.model.replaceChildren(...s.models.map((m) => h("option", { value: m.id, selected: m.id === s.model, title: m.note }, m.label)));
@@ -892,6 +918,9 @@ export class ChatPanel {
     this.model.title = s.models.find((m) => m.id === s.model)?.note ?? "";
     this.showItems(s.items);
     this.updateBusy();
+    const later = this.heard.filter((ev) => s.seq !== undefined && ev.seq! > s.seq);
+    this.heard = later;
+    for (const ev of later) this.apply(ev);
     this.onState?.();
   }
 

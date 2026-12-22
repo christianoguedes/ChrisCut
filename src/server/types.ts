@@ -322,6 +322,8 @@ export interface ChatModelOption {
 export type ChatEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ChatState {
+  /** The last event it already holds (`ChatEvent.seq`). */
+  seq?: number;
   items: ChatItem[];
   busy: boolean;
   model: string;
@@ -385,11 +387,13 @@ export interface ChatSequenceContext {
   };
 }
 
-export type ChatEvent =
+/** `seq` counts one by one: with the state's own it says which events a conversation already holds, and shows a lost one. */
+export type ChatEvent = { seq?: number } & (
   | { op: "state"; state: ChatState }
   | { op: "set"; index: number; item: ChatItem }
   | { op: "append"; index: number; text: string }
-  | { op: "busy"; busy: boolean };
+  | { op: "busy"; busy: boolean }
+);
 
 /** Claude Code sign-in (Settings). */
 export interface AgentStatus {

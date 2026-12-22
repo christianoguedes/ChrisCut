@@ -1940,7 +1940,7 @@ export class ChatSession {
   private async switched(): Promise<ChatState> {
     await this.save();
     const st = await this.state();
-    this.host.emit({ op: "state", state: st });
+    this.emit({ op: "state", state: st });
     return st;
   }
 
@@ -2015,23 +2015,47 @@ export class ChatSession {
       const ids = matchModels(CHAT_MODELS, infos);
       const before = this.runtime.claudeModels?.()?.join(",");
       this.runtime.setClaudeModels(ids);
-      if (before !== ids.join(",")) this.host.emit({ op: "state", state: await this.state() });
+      if (before !== ids.join(",")) this.emit({ op: "state", state: await this.state() });
     } catch {
       /* an older Claude Code: the full list stays */
     }
   }
 
+  /** The number of the last event sent: starts past any number of an earlier server, so a page never mixes the two. */
+  private seq = Date.now() * 1000;
+  private emit(ev: ChatEvent): void {
+    this.seq++;
+    this.host.emit({ ...ev, seq: this.seq });
+  }
+
+  /**
+   * The conversation now. `items`, `busy` and `seq` are read when it is written out, not when it is
+   * made: an event sent in between is in the items and counted in `seq`, or in neither.
+   */
   async state(): Promise<ChatState> {
+    const chat = this;
+    const live = {
+      get items() {
+        return chat.items;
+      },
+      get busy() {
+        return !!chat.abort;
+      },
+      get seq() {
+        return chat.seq;
+      },
+    };
+    const withLive = (o: Omit<ChatState, "items" | "busy" | "seq">): ChatState => Object.defineProperties(o, Object.getOwnPropertyDescriptors(live)) as ChatState;
     if (!this.loaded) await this.load();
     const agents = this.runtime.agents
       ? (await this.runtime.agents.list()).map((a) => ({ id: a.id, name: a.name, vendor: a.vendor, ready: a.ready }))
       : [{ id: "claude" as const, name: "Claude", vendor: "Anthropic", ready: true }];
     if (this.agent === "claude")
-      return { items: this.items, busy: !!this.abort, model: this.model, effort: this.effort, models: this.claudeModels(), efforts: CHAT_EFFORTS, agent: this.agent, agents };
+      return withLive({ model: this.model, effort: this.effort, models: this.claudeModels(), efforts: CHAT_EFFORTS, agent: this.agent, agents });
     const acp = this.acp?.agent === this.agent ? this.acp : null;
     const model = this.acpSaved[this.agent]?.model ?? acp?.currentModel ?? "";
     const models = acp?.models.length ? acp.models : model ? [{ id: model, label: model, note: "" }] : [];
-    return { items: this.items, busy: !!this.abort, model, effort: this.effort, models, efforts: [], agent: this.agent, agents };
+    return withLive({ model, effort: this.effort, models, efforts: [], agent: this.agent, agents });
   }
 
   /** Starts the ACP agent ahead of the first message (to learn its models). */
@@ -2138,7 +2162,7 @@ export class ChatSession {
     }
     await this.save();
     const st = await this.state();
-    this.host.emit({ op: "state", state: st });
+    this.emit({ op: "state", state: st });
     return st;
   }
 
@@ -2155,7 +2179,7 @@ export class ChatSession {
     this.effort = keep.effort;
     for (const [a, v] of Object.entries(keep.acp)) if (v?.model) this.acpSaved[a as AgentId] = { model: v.model };
     await this.save();
-    this.host.emit({ op: "state", state: await this.state() });
+    this.emit({ op: "state", state: await this.state() });
   }
 
   /**
@@ -2230,7 +2254,7 @@ export class ChatSession {
     this.closeAcp();
     this.forgetFlow();
     await this.load();
-    this.host.emit({ op: "state", state: await this.state() });
+    this.emit({ op: "state", state: await this.state() });
   }
 
   /**
@@ -2282,17 +2306,17 @@ export class ChatSession {
   private push(item: ChatItem): number {
     this.items.push(item);
     const index = this.items.length - 1;
-    this.host.emit({ op: "set", index, item });
+    this.emit({ op: "set", index, item });
     return index;
   }
   private update(index: number, item: ChatItem): void {
     this.items[index] = item;
-    this.host.emit({ op: "set", index, item });
+    this.emit({ op: "set", index, item });
   }
   private append(index: number, delta: string): void {
     const it = this.items[index] as { text: string };
     it.text += delta;
-    this.host.emit({ op: "append", index, text: delta });
+    this.emit({ op: "append", index, text: delta });
   }
 
   /**
@@ -2405,7 +2429,7 @@ export class ChatSession {
     const abort = (this.abort = new AbortController());
     const seq = ++this.turnSeq;
     this.host.turnStarted?.();
-    this.host.emit({ op: "busy", busy: true });
+    this.emit({ op: "busy", busy: true });
     const guide = cleanGuide(context?.guide);
     const outside = this.outsideBlock();
     const firstItem = this.items.length;
@@ -2506,17 +2530,19 @@ export class ChatSession {
       if (abort.signal.aborted) this.push({ kind: "error", text: t("chatSrv.interrupted") });
       else this.push({ kind: "error", text: friendlyError(e, this.stderr) });
     } finally {
-      this.abort = null;
       for (const it of this.items) if (it.kind === "tool" && it.status === "running") it.status = abort.signal.aborted ? "error" : "ok";
       // What the assistant left: the next message is compared against it.
       this.afterTurn = { project: structuredClone(this.host.project()), at: Date.now() };
-      // This turn's items, taken now: from here on another message may arrive and add its own.
       const turn = this.items.slice(firstItem);
       // What it changed in the animations' files: one undo step each (before "busy" ends, so the step is there when the person looks).
       await this.host.animationsAfter?.(userText).catch(() => {});
       await this.save().catch(() => {});
-      this.host.emit({ op: "state", state: await this.state() });
-      this.host.emit({ op: "busy", busy: false });
+      const end = await this.state().catch(() => null);
+      // Free only now, in the same step that tells the pages: whoever asks the server and whoever looks at
+      // the page get the same answer (a message sent while the two differed was lost).
+      this.abort = null;
+      if (end) this.emit({ op: "state", state: end });
+      this.emit({ op: "busy", busy: false });
       const answer = ([...turn].reverse().find((it) => it.kind === "assistant" && it.text.trim()) as { text: string } | undefined)?.text ?? "";
       // The person already sent another message: that turn is the one to look at.
       if (seq === this.turnSeq) this.host.turnEnded?.({ ok: !abort.signal.aborted && !turn.some((it) => it.kind === "error"), agent: this.agent, text: userText, answer, changes, refinement });
