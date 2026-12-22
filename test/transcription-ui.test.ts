@@ -92,20 +92,25 @@ const textScreenOn = () => page.evaluate(() => window.chrisCut.textMode.screen);
 const project = (): Promise<Project> => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
+let typedSecond = () => {};
+const secondTyped = new Promise<void>((r) => (typedSecond = r));
+
 async function mockRoutes(p: Page): Promise<void> {
   // Settings: the real view plus the mocked key list.
   await p.route("**/api/settings", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const r = await route.fetch();
+    const r = await route.fetch({ maxRetries: 2 });
     return json(route, { ...(await r.json()), elevenLabsKeys: keys });
   });
   await p.route("**/api/settings/elevenlabs-keys**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const parts = url.pathname.split("/").slice(4); // after /api/settings/elevenlabs-keys
-    const settings = async () => ({ ...(await (await route.fetch({ url: url.origin + "/api/settings", method: "GET" })).json()), elevenLabsKeys: keys });
+    const settings = async () => ({ ...(await (await route.fetch({ maxRetries: 2, url: url.origin + "/api/settings", method: "GET" })).json()), elevenLabsKeys: keys });
     if (req.method() === "POST" && parts.length === 0) {
       const { key, label } = req.postDataJSON() as { key: string; label?: string };
+      // The first one's answer comes after the second was typed: it must not clear it.
+      if (!keys.length) await secondTyped;
       keys = [...keys, { id: `k${++keySeq}`, hint: `…${key.slice(-4)}`, label, ...(key.includes("broke") ? { lastError: "sem créditos" } : {}) }];
       return json(route, await settings());
     }
@@ -187,7 +192,11 @@ describe("ElevenLabs keys and starting a transcription", () => {
     await keyInput.fill("sk_live_aaaa1111");
     await set.locator(".set-eleven-label").fill("conta 1");
     await set.getByRole("button", { name: t("recursos.add") }).click();
+    await expect.poll(() => keyInput.inputValue()).toBe("");
     await keyInput.fill("sk_broke_bbbb2222");
+    typedSecond();
+    await expect.poll(() => set.locator(".set-eleven-key").count()).toBe(1);
+    expect(await keyInput.inputValue()).toBe("sk_broke_bbbb2222");
     await set.getByRole("button", { name: t("recursos.add") }).click();
     await expect.poll(() => set.locator(".set-eleven-key").count()).toBe(2);
     // The key itself never comes back: only its hint.

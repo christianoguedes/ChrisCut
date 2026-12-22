@@ -280,12 +280,19 @@ export async function openSettings(
   elAdd.onclick = async () => {
     const k = elKey.value.trim();
     if (!k) return showStatus(t("settings.elPaste"), "error");
+    // Free for the next key at once: what is typed while this one is saved is never cleared.
+    const label = elLabel.value.trim();
+    elKey.value = "";
+    elLabel.value = "";
     try {
-      elUpdate(await api.addElevenLabsKey(k, elLabel.value.trim() || undefined));
-      elKey.value = "";
-      elLabel.value = "";
+      elUpdate(await api.addElevenLabsKey(k, label || undefined));
       showStatus(t("settings.elAdded"), "ok");
     } catch (e) {
+      // Not saved: back in its place, unless another is being typed.
+      if (!elKey.value && !elLabel.value) {
+        elKey.value = k;
+        elLabel.value = label;
+      }
       showStatus((e as Error).message, "error");
     }
   };

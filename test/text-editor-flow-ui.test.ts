@@ -798,7 +798,7 @@ describe("(f) the text follows the AI pass even when the transcript's fetch answ
     await openPage(srv.url);
     await page.route(/\/api\/transcripts\/fala$/, async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
-      const res = await route.fetch();
+      const res = await route.fetch({ maxRetries: 2 });
       const body = (await res.json()) as { analysis?: unknown };
       if (!body.analysis) {
         // The transcript without its analysis: answered once the AI pass has stored it (a slow answer under load).

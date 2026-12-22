@@ -131,7 +131,7 @@ const runningJob = (assetId: string, progress = 0.7): JobSummary => ({ id: `job-
 async function mockRoutes(p: Page): Promise<void> {
   await p.route("**/api/jobs", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
-    const real = (await (await route.fetch()).json()) as JobSummary[];
+    const real = (await (await route.fetch({ maxRetries: 2 })).json()) as JobSummary[];
     return json(route, [...real, ...mock.jobs]);
   });
   await p.route("**/api/transcripts/**", async (route) => {

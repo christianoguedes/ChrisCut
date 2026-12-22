@@ -36,7 +36,8 @@ function fakeApp(ms: number): ChildProcess {
   return c;
 }
 
-async function readyUpdate(name: string) {
+/** `real`: the helper is started as the app starts it (detached), not as a child the test can wait for. */
+async function readyUpdate(name: string, o: { real?: boolean } = {}) {
   const base = await freshDir(`app-update-apply-${name}`);
   const installed = path.join(base, "apps", "ChrisCut");
   const newApp = path.join(base, "new-app");
@@ -64,7 +65,7 @@ async function readyUpdate(name: string) {
       relaunch: process.platform === "darwin" ? undefined : path.join(installed, run),
       pid,
       quit: () => {},
-      runHelper: (command, args, cwd) => {
+      runHelper: o.real ? undefined : (command, args, cwd) => {
         const c = spawn(command, args, { cwd, stdio: "ignore", windowsHide: true });
         children.push(c);
         helpers.push(new Promise((r) => c.on("exit", (code) => r(code))));
@@ -103,6 +104,23 @@ describe("the install helper", () => {
     expect(after.view().error).toBeUndefined();
     expect(after.view().phase).toBe("idle");
     expect(existsSync(path.join(s.base, "settings", "update", "result.txt"))).toBe(false);
+  });
+
+  it("started as the app starts it, on its own: the swap is made, in a folder whose name a shell would misread", { timeout: 120_000 }, async () => {
+    const s = await readyUpdate("own A&B 100% (x)", { real: true });
+    const app = fakeApp(1000);
+    const u = s.make("0.5.0", app.pid);
+    await u.start();
+    await u.check();
+    await expect.poll(() => u.view().phase).toBe("ready");
+    expect(u.restartAndInstall()).toBe(true);
+    expect(u.installAtQuit()).toBe(true);
+    const result = path.join(s.base, "settings", "update", "result.txt");
+    await expect.poll(() => readFile(result, "utf8").then((x) => x.trim(), () => "no result yet"), { timeout: 60_000 }).toBe("ok");
+    expect(await readFile(path.join(s.installed, "resources", "app.asar"), "utf8")).toBe("new");
+    // It ends by itself: the old app is removed, the new one is opened.
+    await expect.poll(() => existsSync(sidePaths(s.installed).old), { timeout: 30_000 }).toBe(false);
+    if (process.platform !== "darwin") await expect.poll(() => existsSync(path.join(s.installed, `${s.run}.ran`)), { timeout: 30_000 }).toBe(true);
   });
 
   it("puts the old app back when the new one cannot be moved in", { timeout: 120_000 }, async () => {

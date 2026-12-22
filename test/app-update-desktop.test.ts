@@ -10,7 +10,7 @@
  * updater code is itself inside app.asar.
  */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createPackage } from "@electron/asar";
 import { _electron as electron, type ElectronApplication } from "playwright";
@@ -89,11 +89,17 @@ describe.skipIf(!canRun)("the desktop app updating itself", () => {
     await exited;
     app = undefined;
     const asar = path.join(installed, "resources", "app.asar");
-    await expect.poll(async () => (await readFile(asar, "utf8").catch(() => "")).includes("// new"), { timeout: 30_000 }).toBe(true);
+    const result = path.join(dir, "settings", "update", "result.txt");
+    /** What the swap got to: a failure says whether the helper ran at all. */
+    const swap = async () => {
+      if ((await readFile(asar, "utf8").catch(() => "")).includes("// new")) return "new app in place";
+      const files = async (d: string) => (await readdir(d).catch(() => [])).join(", ");
+      return `not swapped; helper's result: ${await readFile(result, "utf8").catch(() => "none")}; update folder: ${await files(path.dirname(result))}; apps: ${await files(path.dirname(installed))}`;
+    };
+    await expect.poll(swap, { timeout: 60_000 }).toBe("new app in place");
     expect(await readFile(path.join(installed, "locales", "en.pak"), "utf8")).toBe("en, better");
     // The helper (its own process: nothing here can wait for it to end) writes the result once the new app is in
     // place, then removes the old one: wait for each rather than read them right after the swap.
-    const result = path.join(dir, "settings", "update", "result.txt");
     await expect.poll(async () => (await readFile(result, "utf8").catch(() => "")).trim(), { timeout: 30_000 }).toBe("ok");
     await expect.poll(() => existsSync(path.join(dir, "installed", ".ChrisCut-old")), { timeout: 30_000 }).toBe(false);
   });

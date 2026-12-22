@@ -680,8 +680,26 @@ export class AppUpdater {
 }
 
 /** Starts the helper on its own: it outlives the app. */
+/**
+ * Starts the helper so that it outlives this app. On Windows a detached process has no console, and
+ * PowerShell started that way ends at once without running its script (the update was downloaded and
+ * never installed): `start` gives it a console of its own, minimised and then hidden by -WindowStyle.
+ * The arguments go in variables, so nothing in a path ("A&B", "100%") is read by cmd as a command.
+ */
 function runDetached(command: string, args: string[], cwd: string): void {
-  const child = spawn(command, args, { cwd, detached: true, stdio: "ignore", windowsHide: true });
+  const win = process.platform === "win32";
+  const all = [command, ...args];
+  const child = win
+    ? spawn("cmd.exe", ["/d", "/v:off", "/c", `start "" /min ${all.map((_, i) => `"%CHRISCUT_HELPER_${i}%"`).join(" ")}`], {
+        cwd,
+        env: { ...process.env, ...Object.fromEntries(all.map((a, i) => [`CHRISCUT_HELPER_${i}`, a])) },
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      })
+    : spawn(command, args, { cwd, detached: true, stdio: "ignore" });
+  child.on("error", (e) => console.error("update helper:", e));
   child.unref();
 }
 

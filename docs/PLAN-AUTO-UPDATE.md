@@ -61,7 +61,8 @@ second rename fails, the old app is put back. The same path keeps working for sh
 associations. On Windows the helper also updates the version shown in "Installed apps".
 
 The helper scripts are written by the app into its update folder when needed (no file to unpack from
-`app.asar`): `sh` on macOS, PowerShell on Windows.
+`app.asar`): `sh` on macOS, PowerShell on Windows. On Windows it is started through `cmd /c start`: a
+detached PowerShell has no console and ends without running the script (`runDetached`).
 
 ### When the updater is off
 
