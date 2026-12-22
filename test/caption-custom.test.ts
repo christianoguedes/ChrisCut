@@ -376,6 +376,10 @@ describe("in the editor: the assistant's tool, the inspector, export == preview"
     await page.selectOption(".insp select.insp-anim", "cor");
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.subtitles.style.animation)).toBe("cor");
     expect(await page.locator('.insp select.insp-anim option[value="custom"]').count()).toBe(1);
+    // Saved like that: the ✦ animation's code stays with the page, or coming back to it would show (and save) nothing.
+    await expect.poll(async () => (await snap()).project.subtitles.style.animation).toBe("cor");
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.saveState)).toBe("saved");
+    expect(await page.evaluate(() => (window.chrisCut.store as unknown as { snapshot: { captionAnimation?: { code?: string } } }).snapshot.captionAnimation?.code)).toBe(LIFT);
     expect(await page.locator(".insp .cs-lines").count()).toBe(1);
     await page.selectOption(".insp select.insp-anim", "custom");
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.subtitles.style.animation)).toBe("custom");

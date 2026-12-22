@@ -111,7 +111,9 @@ export class SeqCrop {
     this.state = { e, c0, crop: { ...c0 }, node: null, mask: "", at: null };
     this.layer.classList.add("on");
     this.host.changed(true);
-    this.loop();
+    // Now, not a frame later: the box is where it was last time and the picture still cropped until then.
+    this.draw();
+    if (this.state) this.loop();
     return true;
   }
 

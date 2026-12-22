@@ -244,6 +244,8 @@ export class TimelineView {
     this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
     this.render();
     this.scroll.scrollLeft = tAtAnchor * this.pps - anchor;
+    // Now, not at the scroll's event a frame later: until then the bar showed the old place at the new zoom.
+    this.updateZoomBar();
   }
 
   /** Split / delete / duplicate the selection (also used by keyboard shortcuts). */
@@ -563,6 +565,7 @@ export class TimelineView {
     this.store.setView({ zoom: undefined });
     this.render();
     this.scroll.scrollLeft = 0;
+    this.updateZoomBar();
   }
 
   /** Visible time range of the lanes (s), as the zoom bar shows it. */

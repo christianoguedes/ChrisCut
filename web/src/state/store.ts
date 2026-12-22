@@ -49,7 +49,7 @@ const HISTORY_LIMIT = 200;
 
 /** What of a snapshot, besides the project, the views draw. */
 function mediaKey(s: ProjectSnapshot): string {
-  return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout, s.reframe]);
+  return stableJson([s.media, s.missing, s.mediaErrors, s.error, s.timeline?.warnings, s.voice, s.speech, s.speechPending, s.cutout, s.reframe, s.captionAnimation]);
 }
 
 /** True when the server made `a` before `b` (ProjectSnapshot.seq; unknown order counts as newer). */

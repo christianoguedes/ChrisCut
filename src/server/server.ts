@@ -889,7 +889,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         /* no watch here: the next snapshot still reads the file */
       }
     }
-    if (st.animation !== "custom") return {};
+    // Also while another animation is in use: going back to the custom one is a change of the interface
+    // alone, and its preview (and saving it as a default) needs the code at once.
+    if (st.animation !== "custom" && !st.custom) return {};
     const r = readCustomCaption(lp.dir, st.custom);
     return { captionAnimation: { ...(st.custom ? { path: st.custom.path } : {}), ...r } };
   }
