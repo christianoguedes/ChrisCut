@@ -8,6 +8,8 @@
  *  - Text mode's S3 shows captions that exist only in the preview (`shown`, TextCtx.previewProject):
  *    the one on screen has the frame, and a drag or a corner changes the real project's
  *    `subtitles.style` (the look the preview shows, with the change: one undo step)
+ *  - a preview of a draft (Edit with AI, `draft`): the picture is only looked at; a drag or a corner
+ *    of the caption goes to the draft (its own undo), never to the project
  *  - double click a subtitle to edit its text in place
  *  - eyedropper mode: the next click picks the source color of the selected clip
  *  - crop mode (double click a clip, or Crop in the inspector), as in Canva: the
@@ -34,6 +36,11 @@ type Drag =
   | { kind: "cropEdge"; id: string; base: Project; edges: string; full: ClipPlacement; crop: CropRect }
   | { kind: "cropPan"; id: string; base: Project; px0: number; py0: number; full: ClipPlacement; crop: CropRect; x0: number; y0: number };
 
+/** What the handles may change while the preview shows a draft: the caption's look, live and then once at the end. */
+export interface DraftHandles {
+  caption?(patch: Partial<SubtitleStyle>, done: boolean): void;
+}
+
 const NO_CROP: CropRect = { left: 0, top: 0, right: 0, bottom: 0 };
 
 export class PreviewHandles {
@@ -52,14 +59,19 @@ export class PreviewHandles {
 
   /** The project the preview draws: the store's, or (S3) a preview of it with captions of its own. */
   private readonly shown: () => Project;
+  /** A draft is on the preview (Edit with AI): nothing here may touch the project. */
+  private readonly draft: () => DraftHandles | null;
+  /** The caption change a drag made on the draft so far. */
+  private pending: Partial<SubtitleStyle> | null = null;
 
   constructor(
     private readonly overlay: HTMLElement,
     private readonly engine: PreviewEngine,
     private readonly store: EditorStore,
-    opts: { shown?(): Project } = {},
+    opts: { shown?(): Project; draft?(): DraftHandles | null } = {},
   ) {
     this.shown = opts.shown ?? (() => store.project);
+    this.draft = opts.draft ?? (() => null);
     this.layer.className = "handles";
     this.box.className = "sel-box";
     this.box.innerHTML = `<i data-h="scale" class="h tl"></i><i data-h="scale" class="h tr"></i><i data-h="scale" class="h bl"></i><i data-h="scale" class="h br"></i><i data-h="rotate" class="h rot"></i>`;
@@ -82,6 +94,7 @@ export class PreviewHandles {
     this.layer.addEventListener("pointercancel", () => this.up());
     this.layer.addEventListener("dblclick", (e) => {
       if (this.cropping) return this.endCrop(true);
+      if (this.draft()) return;
       const i = this.subtitleAt(e.clientX, e.clientY);
       if (i !== null) return this.editSubtitleInline(i);
       const f = this.toFrame(e.clientX, e.clientY);
@@ -222,9 +235,11 @@ export class PreviewHandles {
 
   /** The caption with the frame: the selected one; while the preview has captions of its own, else the one on screen. */
   private framedIndex(): number | null {
-    const sel = this.store.selection;
+    const draft = this.draft();
+    if (draft && !draft.caption) return null;
+    const sel = draft ? null : this.store.selection;
     if (sel?.kind === "subtitle") return sel.index;
-    if (!this.previewing()) return null;
+    if (!draft && !this.previewing()) return null;
     const n = [...this.overlay.querySelectorAll<HTMLElement>(".subtitle")].find((x) => x.style.visibility !== "hidden");
     return n ? Number(n.dataset.index) : null;
   }
@@ -234,6 +249,14 @@ export class PreviewHandles {
     const next = structuredClone(base);
     next.subtitles.style = { ...structuredClone(look), ...patch };
     return next;
+  }
+
+  /** A change of the caption's look while dragging: to the draft on the preview, else to the project. */
+  private styleTo(base: Project, look: SubtitleStyle, patch: Partial<SubtitleStyle>): void {
+    const draft = this.draft();
+    if (!draft) return this.store.transient(this.styled(base, look, patch));
+    this.pending = patch;
+    draft.caption?.(patch, false);
   }
 
   private subtitleAt(clientX: number, clientY: number): number | null {
@@ -250,7 +273,8 @@ export class PreviewHandles {
   private down(e: PointerEvent): void {
     if (e.button !== 0 || this.editor) return;
     const f = this.toFrame(e.clientX, e.clientY);
-    const sel = this.store.selection;
+    const draft = this.draft();
+    const sel = draft ? null : this.store.selection;
     const p = this.store.project;
 
     if (this.picking) {
@@ -310,11 +334,11 @@ export class PreviewHandles {
             : { kind: "rotate", id: sel.id, base: p, cx, cy, a0: Math.atan2(f.y - cy, f.x - cx), r0: t.rotation };
       }
     } else {
-      const si = this.subtitleAt(e.clientX, e.clientY);
+      const si = draft && !draft.caption ? null : this.subtitleAt(e.clientX, e.clientY);
       const shown = this.shown();
       if (si !== null && shown.subtitles.items[si]) {
         // A caption only the preview has (S3) is not selected: the inspector knows only the project's.
-        const real = p.subtitles.items[si];
+        const real = draft ? undefined : p.subtitles.items[si];
         if (real) this.store.select({ kind: "subtitle", index: si });
         const it = shown.subtitles.items[si];
         const st = look;
@@ -326,6 +350,8 @@ export class PreviewHandles {
           x0: (own ? it.x : undefined) ?? st.x ?? W / 2,
           y0: (own ? it.y : undefined) ?? st.y ?? H * 0.8,
         };
+      } else if (draft) {
+        return;
       } else {
         // Prefer the selected clip when the pointer is inside it, else the topmost one.
         const id = sel?.kind === "clip" && this.local(sel.id, f.x, f.y) ? sel.id : this.clipAt(f.x, f.y);
@@ -386,12 +412,11 @@ export class PreviewHandles {
     }
 
     if (d.kind === "subSize" || d.kind === "subWidth") {
-      const next =
+      const st =
         d.kind === "subSize"
-          ? this.styled(d.base, d.look, { fontSize: Math.max(8, Math.min(600, Math.round(d.s0 * (Math.hypot(f.x - d.cx, f.y - d.cy) / d.d0)))) })
-          : this.styled(d.base, d.look, { maxWidth: Math.max(80, Math.min(W * 2, Math.round(Math.abs(f.x - d.cx) * 2))) });
-      this.store.transient(next);
-      const st = next.subtitles.style;
+          ? { fontSize: Math.max(8, Math.min(600, Math.round(d.s0 * (Math.hypot(f.x - d.cx, f.y - d.cy) / d.d0)))) }
+          : { maxWidth: Math.max(80, Math.min(W * 2, Math.round(Math.abs(f.x - d.cx) * 2))) };
+      this.styleTo(d.base, d.look, st);
       this.subSize.textContent = d.kind === "subSize" ? `${st.fontSize} px` : `↔ ${st.maxWidth} px`;
       return;
     }
@@ -410,7 +435,7 @@ export class PreviewHandles {
       } else if (d.own) {
         this.store.transient(updateSubtitle(d.base, d.index, { x, y }));
       } else {
-        this.store.transient(this.styled(d.base, d.look, { x, y }));
+        this.styleTo(d.base, d.look, { x, y });
       }
     } else if (d.kind === "scale") {
       const dist = Math.hypot(f.x - d.cx, f.y - d.cy);
@@ -436,6 +461,12 @@ export class PreviewHandles {
     if (!this.drag) return;
     this.drag = null;
     this.guideV.style.display = this.guideH.style.display = "none";
+    const patch = this.pending;
+    this.pending = null;
+    if (this.draft()) {
+      if (patch) this.draft()!.caption?.(patch, true);
+      return;
+    }
     this.store.commit();
   }
 
@@ -449,7 +480,7 @@ export class PreviewHandles {
   // ------------------------------------------------------------ drawing
 
   private draw(): void {
-    const sel = this.store.selection;
+    const sel = this.draft() ? null : this.store.selection;
     const k = this.engine.displayScale;
     const hit = sel?.kind === "clip" ? this.engine.clipsAtNow().find((c) => c.clip.clip.id === sel.id) : undefined;
     // Crop mode ends when its clip is no longer selected or on screen.

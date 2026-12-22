@@ -63,6 +63,7 @@ import "./ui/journey/screens/framing.js";
 import "./ui/journey/screens/narration.js";
 import "./ui/journey/screens/music.js";
 import "./ui/journey/screens/captions.js";
+import "./ui/journey/screens/summary.js";
 import "./ui/journey/screens/building.js";
 import "./ui/journey/screens/review.js";
 
@@ -148,7 +149,7 @@ function setPreviewProject(map: PreviewMap | null): void {
   if (store.project) engine.setSnapshot({ ...store.snapshot, project: shownProject() });
 }
 
-const handles = new PreviewHandles($("overlay"), engine, store, { shown: shownProject });
+const handles = new PreviewHandles($("overlay"), engine, store, { shown: shownProject, draft: () => journeyMode?.previewHandles() ?? null });
 function applySettings(v: SettingsView): void {
   // The caption font and "my default" look ("Default style" and new projects use them).
   setCaptionDefaults(v);

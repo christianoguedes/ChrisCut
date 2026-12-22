@@ -6,11 +6,11 @@ import { t } from "../../../../../src/i18n/index.js";
 import { api, type BeatsView } from "../../../api.js";
 import { spinner } from "../../ai-busy.js";
 import { h } from "../../dom.js";
-import { icon, inlineIcon } from "../../icons.js";
+import { icon, iconButton, inlineIcon } from "../../icons.js";
 import { player } from "../../player.js";
 import { fmtClock } from "../../script-view.js";
 import { askInput } from "../ask.js";
-import { seg, switchEl } from "../controls.js";
+import { chosenMark, seg, switchEl } from "../controls.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import { sourceMark } from "../source-mark.js";
 import { nextSpec } from "../step-footer.js";
@@ -33,11 +33,14 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   let pages = 1;
   let searchTimer = 0;
   const beats = new Map<string, BeatsView>();
+  /** The list on screen: the person's own files, or the catalog's calm or upbeat tracks. */
+  let tab: "own" | "calm" | "upbeat" | null = null;
   const head = h("div", { class: "jm-step-head" });
   const bar = h("div", { class: "jm-controls" });
   const lists = h("div", { class: "jm-tracks" });
   const strip = h("div", { class: "jm-inedit" });
-  main.append(head, bar, lists, strip);
+  const picked = h("div", { class: "jm-picked" });
+  main.append(head, bar, picked, lists, strip);
   const mix = h("div", { class: "jm-card" });
   side.append(mix, h("div", { class: "jm-gap" }), askInput({ placeholder: t("journey.music.ask"), where: { step: "music" }, ctx }));
 
@@ -46,6 +49,13 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   const scriptSeconds = () => ctx.draft().script?.seconds ?? 0;
   const voiced = () => (ctx.draft().script?.beats ?? []).some((b) => !!b.says);
 
+  /** Opens on what is decided: the chosen track's list, the person's files when the plan prefers them, else the mood. */
+  const shownTab = (): "own" | "calm" | "upbeat" => {
+    if (tab) return tab;
+    const tr = chosen();
+    if (tr ? tr.from === "own" : value(ctx.draft(), "music.source") === "own" && own?.length !== 0) return "own";
+    return mood();
+  };
   const loadOwn = async () => {
     try {
       const r = await api.recursos();
@@ -114,27 +124,49 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     if (tr.seconds && tr.seconds < scriptSeconds()) marks.push(h("span", { class: "jm-mark", "data-tip": t("journey.music.repeats") }, inlineIcon("refresh", 12)));
     const b = beats.get(k);
     if (b && !firm(b)) marks.push(h("span", { class: "jm-tag" }, t("journey.music.noBeat")));
-    const el = h("div", { class: `jm-track${on ? " on" : ""}`, role: "button", tabindex: "0", "data-act": "track", "data-from": tr.from, "data-id": tr.id }, play, h("span", { class: "jm-track-title" }, tr.title), h("span", { class: "jm-muted" }, meta), ...marks, ...extra);
+    const el = h("div", { class: `jm-track${on ? " on" : ""}`, role: "button", tabindex: "0", "data-act": "track", "data-from": tr.from, "data-id": tr.id }, play, h("span", { class: "jm-track-title" }, tr.title), h("span", { class: "jm-muted" }, meta), ...marks, ...extra, chosenMark(!!on, "track-choose"));
     el.onclick = () => {
-      if (!on && musicOn()) choose(tr);
+      if (!on) choose(tr);
     };
     return el;
   };
 
+  /** The track in use, whatever list is open; without one, who picks it. */
+  const paintPicked = () => {
+    picked.hidden = !musicOn();
+    const tr = chosen();
+    picked.classList.toggle("none", !tr);
+    if (!tr) return picked.replaceChildren(inlineIcon("sparkle", 14), h("span", {}, t("journey.music.unpicked")));
+    const k = trackKey(tr);
+    const play = iconButton(player.playing(k) ? "pause" : "play", t("journey.music.listen"), () => player.toggle(k, tr.from === "own" ? api.recursoUrl(tr.id) : api.catalogPreviewUrl(tr.id), tr.title), { cls: "sm", data: { act: "picked-play" } });
+    const drop = iconButton("close", t("journey.music.unpick"), () => {
+      ctx.update((d) => {
+        const { "music.track": _t, ...fields } = d.fields;
+        return { ...d, fields, music: {} };
+      });
+      paint();
+    }, { cls: "sm flat", data: { act: "track-unpick" } });
+    picked.replaceChildren(play, h("span", { class: "jm-chosen" }, inlineIcon("check", 12), t("journey.chosen")), h("b", {}, tr.title), h("span", { class: "jm-muted" }, tr.seconds ? fmtClock(tr.seconds) : ""), h("span", { class: "jm-gap" }), drop);
+  };
+
   const paintLists = () => {
+    paintPicked();
+    const at = shownTab();
+    lists.hidden = !musicOn();
+    if (!musicOn()) return lists.replaceChildren();
     const q = search.trim().toLowerCase();
     const els: HTMLElement[] = [];
     const mine = (own ?? []).filter((i) => !q || i.name.toLowerCase().includes(q));
-    if (own === null) els.push(h("div", { class: "jm-busy-line" }, spinner(14)));
-    else if (mine.length) {
-      els.push(h("div", { class: "jm-group-title" }, t("journey.music.own")));
+    if (at === "own") {
+      if (own === null) els.push(h("div", { class: "jm-busy-line" }, spinner(14)));
+      else if (!mine.length) els.push(h("div", { class: "jm-empty" }, own.length ? t("common.nothingFound") : t("journey.music.ownEmpty")));
       for (const i of mine) {
         const tr: MusicTrack = { from: "own", id: i.path, title: i.name, seconds: i.duration ?? 0, ...(i.credit ? { credit: i.credit } : {}) };
         const extra = i.license ? [h("span", { class: "jm-tag", ...(i.credit ? { "data-tip": i.credit } : {}) }, i.license)] : [];
         els.push(row(tr, api.recursoUrl(i.path), i.duration ? fmtClock(i.duration) : "", extra));
       }
+      return lists.replaceChildren(...els);
     }
-    els.push(h("div", { class: "jm-group-title" }, t("journey.music.catalog")));
     if (catalogError) {
       const retry = h("button", { type: "button", class: "btn sm", "data-act": "catalog-retry" }, t("journey.retry"));
       retry.onclick = () => void loadCatalog();
@@ -158,7 +190,6 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       }
     }
     lists.replaceChildren(...els);
-    lists.classList.toggle("dim", !musicOn());
   };
 
   /** "In the edit" (6): voice blocks, the music band (level, ducking, fade) and the cuts, over the script's length. */
@@ -253,7 +284,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   const paint = () => {
     const d = ctx.draft();
     head.replaceChildren(h("h1", { class: "jm-h1" }, t("journey.music.title")));
-    const input = bar.querySelector<HTMLInputElement>("[data-act=music-search]") ?? (h("input", { type: "search", class: "jm-input", "data-act": "music-search", placeholder: t("journey.music.search"), "aria-label": t("journey.music.search") }) as HTMLInputElement);
+    const input = bar.querySelector<HTMLInputElement>("[data-act=music-search]") ?? (h("input", { type: "search", "data-act": "music-search", placeholder: t("journey.music.search"), "aria-label": t("journey.music.search") }) as HTMLInputElement);
     input.oninput = () => {
       search = input.value;
       clearTimeout(searchTimer);
@@ -265,16 +296,25 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     input.onkeydown = (e) => e.stopPropagation();
     const moodSeg = seg(
       [
+        { value: "own", label: t("journey.music.own") },
         { value: "calm", label: t("journey.value.music.mood.calm") },
         { value: "upbeat", label: t("journey.value.music.mood.upbeat") },
         { value: "none", label: t("journey.music.none") },
       ],
-      musicOn() ? mood() : "none",
+      musicOn() ? shownTab() : "none",
       (v) => {
         if (v === "none") ctx.update((x) => setField(x, "music.on", "no", "chose"));
         else {
-          ctx.update((x) => setField(musicOn() ? x : setField(x, "music.on", "yes", "chose"), "music.mood", v, "chose"));
-          void loadCatalog();
+          tab = v as "own" | "calm" | "upbeat";
+          const was = mood();
+          ctx.update((x) => {
+            const on = musicOn() ? x : setField(x, "music.on", "yes", "chose");
+            return v === "own" ? on : setField(on, "music.mood", v, "chose");
+          });
+          if (v !== "own" && (v !== was || !catalog)) {
+            catalog = null;
+            void loadCatalog();
+          }
         }
         paint();
       },
@@ -283,8 +323,9 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const moodRow = h("div", { class: "jm-row", "data-field": "music.mood" }, moodSeg);
     const m = sourceMark({ field: "music.mood", ctx, control: moodSeg });
     if (m) moodRow.append(m);
-    if (!input.isConnected) bar.replaceChildren(h("span", { class: "jm-search" }, inlineIcon("search", 14), input), moodRow);
-    else bar.replaceChild(moodRow, bar.children[1]);
+    if (!input.isConnected) bar.replaceChildren(moodRow, h("span", { class: "jm-search" }, inlineIcon("search", 14), input));
+    else bar.replaceChild(moodRow, bar.children[0]);
+    (bar.children[1] as HTMLElement).hidden = !musicOn();
     paintLists();
     paintStrip();
     paintMix();

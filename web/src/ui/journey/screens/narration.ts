@@ -7,12 +7,12 @@ import { t, tn } from "../../../../../src/i18n/index.js";
 import { api, type TtsVoiceListView, type TtsVoiceView } from "../../../api.js";
 import { spinner } from "../../ai-busy.js";
 import { h } from "../../dom.js";
-import { icon, inlineIcon } from "../../icons.js";
+import { icon, iconButton, inlineIcon } from "../../icons.js";
 import { openMenu } from "../../menu.js";
 import { player } from "../../player.js";
 import { fmtClock } from "../../script-view.js";
-import { askInput } from "../ask.js";
-import { seg } from "../controls.js";
+import { askInput, revise } from "../ask.js";
+import { chosenMark, seg } from "../controls.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import { sourceMark } from "../source-mark.js";
 import { nextSpec } from "../step-footer.js";
@@ -34,11 +34,42 @@ export function narratedLines(d: JourneyDraft): { beat: ScriptBeat; text: string
   const starts = beatStarts(s);
   return s.beats
     .map((b, i) => ({ b, i }))
-    .filter(({ b }) => b.uses.includes("narration") && !!b.says)
+    .filter(({ b }) => b.uses.includes("narration") && !!(b.says || d.narration.lines[b.id]?.text))
     .map(({ b, i }) => {
       const l = d.narration.lines[b.id];
-      return { beat: b, text: l?.text ?? b.says!, ...(l?.tone ? { tone: l.tone } : {}), start: starts[i] };
+      return { beat: b, text: l?.text ?? b.says ?? "", ...(l?.tone ? { tone: l.tone } : {}), start: starts[i] };
     });
+}
+
+/**
+ * A shot gets a narrated line, or its text changes. A shot with speech of the recording keeps its
+ * words (`says`, tied to the Text step): only the narration's own text is written there.
+ */
+export function narrate(d: JourneyDraft, id: string, text: string): JourneyDraft {
+  const s = d.script;
+  const b = s?.beats.find((x) => x.id === id);
+  if (!s || !b || !text) return d;
+  const beat: ScriptBeat = { ...b, uses: b.uses.includes("narration") ? b.uses : [...b.uses, "narration"], ...(b.words ? {} : { says: text }) };
+  return { ...d, script: { ...s, beats: s.beats.map((x) => (x.id === id ? beat : x)) }, narration: { lines: { ...d.narration.lines, [id]: { ...d.narration.lines[id], text } } } };
+}
+
+/** Takes a shot's narrated line out. */
+export function unnarrate(d: JourneyDraft, id: string): JourneyDraft {
+  const s = d.script;
+  if (!s) return d;
+  const { [id]: _gone, ...lines } = d.narration.lines;
+  return {
+    ...d,
+    script: {
+      ...s,
+      beats: s.beats.map((b) => {
+        if (b.id !== id) return b;
+        const { says, ...rest } = b;
+        return { ...rest, ...(b.words && says ? { says } : {}), uses: b.uses.filter((u) => u !== "narration") };
+      }),
+    },
+    narration: { lines },
+  };
 }
 
 function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx): () => void {
@@ -52,7 +83,10 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   let estTimer = 0;
   const head = h("div", { class: "jm-step-head" });
   const lines = h("div", { class: "jm-lines" });
-  main.append(head, lines, askInput({ placeholder: t("journey.narration.ask"), where: { step: "narration" }, ctx }));
+  const adds = h("div", { class: "jm-sec" });
+  let adding: string | null = null;
+  let writing = false;
+  main.append(head, lines, adds, askInput({ placeholder: t("journey.narration.ask"), where: { step: "narration" }, ctx }));
   const voiceSide = h("div", { class: "jm-voices" });
   const settings = h("div", { class: "jm-controls" });
   side.append(voiceSide, settings);
@@ -139,7 +173,11 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     }
     const pencil = h("button", { type: "button", class: "ib sm flat", "aria-label": t("journey.narration.edit"), "data-tip": t("journey.narration.edit") });
     pencil.innerHTML = icon("pencil", 13);
-    const row = h("div", { class: "jm-nline", "data-act": "line", "data-beat": b.id }, h("span", { class: "jm-num" }, String(n)), h("span", { class: "jm-muted" }, fmtClock(l.start)), tone, text, fit, pencil);
+    const rm = iconButton("close", t("journey.narration.removeLine"), () => {
+      ctx.update((d) => unnarrate(d, b.id));
+      paint();
+    }, { cls: "sm flat", data: { act: "line-remove", beat: b.id } });
+    const row = h("div", { class: "jm-nline", "data-act": "line", "data-beat": b.id }, h("span", { class: "jm-num" }, String(n)), h("span", { class: "jm-muted" }, fmtClock(l.start)), tone, text, fit, pencil, rm);
     const edit = () => {
       if (editing === b.id) return;
       editing = b.id;
@@ -148,6 +186,73 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     text.onclick = edit;
     pencil.onclick = edit;
     return row;
+  };
+
+  /** The shots with no narrated line: a click opens the box to write one. */
+  const paintAdds = () => {
+    const d = ctx.draft();
+    const s = d.script;
+    const told = new Set(narratedLines(d).map((l) => l.beat.id));
+    const free = (s?.beats ?? []).filter((b) => !told.has(b.id));
+    adds.hidden = !free.length;
+    if (!s || !free.length) return adds.replaceChildren();
+    // Being written: the box is left alone.
+    if (adding && free.some((b) => b.id === adding) && adds.querySelector("[data-act=narrate-text]")) return;
+    const starts = beatStarts(s);
+    const els: HTMLElement[] = [];
+    const title = h("div", { class: "jm-card-head" }, h("span", { class: "jm-small-caps" }, t("journey.narration.add")));
+    if (ctx.start()?.assistant) {
+      const write = h("button", { type: "button", class: "btn sm", "data-act": "narration-write", "data-tip": t("journey.narration.writeTip"), disabled: writing || !ctx.canAsk() }, writing ? spinner(13) : inlineIcon("sparkle", 13), t("journey.narration.write"));
+      write.onclick = async () => {
+        writing = true;
+        paintAdds();
+        try {
+          await revise(ctx, { step: "narration" }, t("journey.narration.writeAsk"));
+        } catch (e) {
+          ctx.message((e as Error).message, "error");
+        }
+        writing = false;
+        if (!closed) paint();
+      };
+      title.append(h("span", { class: "jm-gap" }), write);
+    }
+    els.push(title);
+    for (const b of free) {
+      const i = s.beats.indexOf(b);
+      if (adding === b.id) {
+        const ta = h("textarea", { class: "jm-input", maxlength: String(MAX_LINE), rows: "3", "data-act": "narrate-text", "data-beat": b.id, placeholder: t("journey.narration.addPlaceholder"), "aria-label": t("journey.narration.addPlaceholder") }) as HTMLTextAreaElement;
+        const close = () => {
+          adding = null;
+          adds.replaceChildren();
+        };
+        const save = () => {
+          const text = ta.value.trim();
+          close();
+          if (text) ctx.update((x) => narrate(x, b.id, text));
+          paint();
+        };
+        const ok = h("button", { type: "button", class: "btn sm jm-choose", "data-act": "narrate-save" }, inlineIcon("check", 13), t("journey.narration.addSave"));
+        ok.onclick = save;
+        const no = h("button", { type: "button", class: "btn sm flat" }, t("common.cancel"));
+        no.onclick = () => (close(), paint());
+        ta.onkeydown = (e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") no.click();
+          else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save();
+        };
+        requestAnimationFrame(() => ta.focus());
+        els.push(h("div", { class: "jm-nadd open" }, h("div", { class: "jm-card-head" }, h("span", { class: "jm-num" }, String(i + 1)), h("b", {}, b.title)), ta, h("div", { class: "jm-row" }, ok, no)));
+        continue;
+      }
+      const row = h("button", { type: "button", class: "jm-nadd", "data-act": "narrate-add", "data-beat": b.id }, inlineIcon("plus", 14), h("span", { class: "jm-num" }, String(i + 1)), h("span", { class: "jm-muted" }, fmtClock(starts[i])), h("span", { class: "jm-nadd-t" }, b.title), h("span", { class: "jm-muted" }, `${Math.round(b.seconds * 10) / 10} s`));
+      row.onclick = () => {
+        adding = b.id;
+        adds.replaceChildren();
+        paintAdds();
+      };
+      els.push(row);
+    }
+    adds.replaceChildren(...els);
   };
 
   const voiceRow = (v: TtsVoiceView): HTMLElement => {
@@ -166,8 +271,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       play,
       h("span", { class: "jm-voice-name" }, v.name),
       h("span", { class: "jm-muted" }, meta),
-      ...(v.usable ? [] : [inlineIcon("lock", 12)]),
-      ...(chosen ? [inlineIcon("check", 13)] : []),
+      ...(v.usable ? [chosenMark(chosen, "voice-choose")] : [inlineIcon("lock", 12)]),
     );
     if (chosen) {
       const m = sourceMark({ field: "narration.voice", ctx, size: 12 });
@@ -198,7 +302,8 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       voiceSide.replaceChildren(h("div", { class: "jm-nokey" }, h("b", {}, t("journey.narration.noKey")), add));
       return;
     }
-    const els: HTMLElement[] = [h("div", { class: "jm-small-caps" }, t("journey.narration.voice"))];
+    const now = list.voices.find((v) => v.id === value(ctx.draft(), "narration.voice"));
+    const els: HTMLElement[] = [h("div", { class: "jm-card-head jm-voice-now", "data-act": "voice-now" }, h("span", { class: "jm-small-caps" }, t("journey.narration.voice")), h("b", {}, now?.name ?? t("journey.narration.pickVoice")))];
     const a = list.account;
     if (a && a.plan !== "unknown") els.push(h("span", { class: `jm-badge ${a.plan === "paid" ? "ok" : ""}` }, t(`journey.narration.plan.${a.plan}` as "journey.narration.plan.paid")));
     if (a && a.used !== null && a.limit) {
@@ -239,7 +344,8 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const ls = narratedLines(d);
     const total = ls.reduce((s, l) => s + speechSeconds(l.text, speed()), 0);
     head.replaceChildren(h("h1", { class: "jm-h1" }, t("journey.narration.title")), h("span", { class: "jm-muted" }, `${tn("journey.narration.lines", ls.length)} · ${fmtClock(total)}`));
-    lines.replaceChildren(...(ls.length ? ls.map((l, i) => lineRow(l, i + 1)) : [h("div", { class: "jm-empty" }, t("journey.narration.empty"))]));
+    lines.replaceChildren(...(ls.length ? ls.map((l, i) => lineRow(l, i + 1)) : []));
+    paintAdds();
     paintSide();
     const sp = value(d, "narration.speed") ?? "1.00";
     const speeds = ["0.90", "1.00", "1.10"];
@@ -291,6 +397,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   });
   const offEv = ctx.onEvent((ev) => {
     if ((ev as { type: string }).type === "journey-draft" && !editing) paint();
+    if ((ev as { type: string }).type === "journey-start") paintAdds();
     if ((ev as { type: string }).type === "settings") void loadVoices(true);
   });
   // Settings closing brings the voices again (the key may be new).

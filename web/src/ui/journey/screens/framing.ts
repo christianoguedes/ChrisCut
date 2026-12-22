@@ -1,5 +1,5 @@
 /** S5. Framing: who the camera follows, shot by shot, before the build (docs/AI-JOURNEY.md 13). */
-import { setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
+import { beatMoment, setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
 import type { ScriptBeat } from "../../../../../src/core/journey.js";
 import { cropFor, isFraming, type ReframeFraming } from "../../../../../src/core/reframe.js";
 import { ASPECT_SIZES } from "../../../../../src/schema/project.js";
@@ -9,6 +9,7 @@ import { h } from "../../dom.js";
 import { iconButton, inlineIcon } from "../../icons.js";
 import { reframeModelPanel } from "../../reframe-model-panel.js";
 import { askInput } from "../ask.js";
+import { openFramingDialog } from "../framing-dialog.js";
 import { seg } from "../controls.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import { sourceMark } from "../source-mark.js";
@@ -49,7 +50,7 @@ export function framingShots(ctx: JourneyCtx): Shot[] {
     const info = asset ? ctx.sources().get(asset) : undefined;
     if (!asset || !info || info.kind !== "video" || !info.width || !info.height) return;
     if (Math.abs(info.width / info.height - frame.width / frame.height) / (frame.width / frame.height) <= 0.02) return;
-    out.push({ beat: b, n: i + 1, asset, at: b.words ? b.words.from + 1 : info.duration / 2, source: { width: info.width, height: info.height } });
+    out.push({ beat: b, n: i + 1, asset, at: beatMoment(d.script, b, info.duration), source: { width: info.width, height: info.height } });
   });
   return out;
 }
@@ -88,7 +89,42 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const f = found.get(key(s.asset, s.at));
     return !!f && "people" in f && f.people.length >= 2 && !ctx.draft().framing.shots[s.beat.id]?.checked;
   };
-  const windowOf = (s: Shot) => cropFor(chosen(s), framing(), s.source, frameOf(ctx.draft(), s.source), position());
+  const windowOf = (s: Shot) => cropFor(chosen(s), framing(), s.source, frameOf(ctx.draft(), s.source), position(), aimOf(s));
+  /** Where the person put the frame of this shot, if they did. */
+  function aimOf(s: Shot): { center?: true; offset?: { x: number; y: number } } {
+    const f = ctx.draft().framing.shots[s.beat.id];
+    return f?.center ? { center: true } : f?.offset ? { offset: f.offset } : {};
+  }
+  let closeDialog: (() => void) | null = null;
+  /** The shot opens in its own window: the frame dragged up, down or sideways, how close, how still. */
+  const adjust = (s: Shot) => {
+    const f = found.get(key(s.asset, s.at));
+    const d = ctx.draft();
+    closeDialog?.();
+    closeDialog = openFramingDialog({
+      n: s.n,
+      title: s.beat.title,
+      asset: s.asset,
+      at: s.at,
+      source: s.source,
+      frame: frameOf(d, s.source),
+      people: f && "people" in f ? f.people.map((p) => p.box) : [],
+      box: chosen(s),
+      value: { shot: d.framing.shots[s.beat.id] ?? {}, framing: framing(), smoothness: value(d, "framing.smoothness") ?? "mid", position: position() },
+      many: shots().length > 1,
+      apply: (v, all) => {
+        ctx.update((x) => {
+          let n = x;
+          for (const [id, val] of [["framing.framing", v.framing], ["framing.smoothness", v.smoothness], ["framing.position", v.position]] as const) if (val !== (value(n, id) ?? (id === "framing.position" ? "center" : id === "framing.smoothness" ? "mid" : "medium"))) n = setField(n, id, val, "chose");
+          const next = { ...n.framing.shots, [s.beat.id]: v.shot };
+          // Every shot: the same place in the frame; each keeps the person it follows.
+          if (all) for (const o of framingShots(ctx)) if (o.beat.id !== s.beat.id) next[o.beat.id] = { ...(next[o.beat.id]?.target ? { target: next[o.beat.id].target } : {}), ...(next[o.beat.id]?.checked ? { checked: true as const } : {}), ...(v.shot.center ? { center: true as const } : v.shot.offset ? { offset: v.shot.offset } : {}) };
+          return { ...n, framing: { shots: next } };
+        });
+        paint();
+      },
+    });
+  };
 
   // ------------------------------------------------------------ detection, three at a time
   const queue: Shot[] = [];
@@ -132,7 +168,8 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     img.onerror = () => frameBox.replaceChildren(h("span", { class: "jm-shot-error", "data-tip": t("journey.framing.frameError") }, inlineIcon("warning", 18)));
     frameBox.append(h("div", { class: "jm-crop", style: `left:${w.left * 100}%;top:${w.top * 100}%;width:${w.width * 100}%;height:${w.height * 100}%` }));
     const pick = d.framing.shots[s.beat.id]?.target?.box;
-    if (f && "people" in f) {
+    // Boxes only where there is someone to choose.
+    if (f && "people" in f && f.people.length > 1) {
       f.people.forEach((p, i) => {
         const [x1, y1, x2, y2] = p.box;
         const sel = pick ? pick.join() === p.box.join() : chosen(s)?.join() === p.box.join();
@@ -143,7 +180,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         );
         b.onclick = (e) => {
           e.stopPropagation();
-          ctx.update((x) => ({ ...x, framing: { shots: { ...x.framing.shots, [s.beat.id]: { target: { t: s.at, box: p.box }, checked: true } } } }));
+          ctx.update((x) => ({ ...x, framing: { shots: { ...x.framing.shots, [s.beat.id]: { ...x.framing.shots[s.beat.id], target: { t: s.at, box: p.box }, checked: true } } } }));
           selected = s.beat.id;
           paint();
         };
@@ -160,10 +197,21 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         }, { cls: "sm flat", data: { act: "shot-ok", beat: s.beat.id } }),
       );
     }
+    const set_ = d.framing.shots[s.beat.id];
+    if (set_?.offset || set_?.center) top.append(h("span", { class: "jm-mark", "data-tip": t("journey.framing.adjusted") }, inlineIcon("move", 13)));
+    top.append(
+      iconButton("sliders", t("journey.framing.adjust"), () => {
+        selected = s.beat.id;
+        paint();
+        adjust(s);
+      }, { cls: "sm flat", data: { act: "shot-adjust", beat: s.beat.id } }),
+    );
     const el = h("div", { class: `jm-shot${selected === s.beat.id ? " on" : ""}`, "data-act": "shot", "data-beat": s.beat.id }, top, frameBox);
-    el.onclick = () => {
+    el.onclick = (e) => {
+      if ((e.target as HTMLElement).closest("button")) return;
       selected = s.beat.id;
       paint();
+      adjust(s);
     };
     if (f && "error" in f && !f.model) el.append(h("span", { class: "jm-shot-error", "data-tip": f.error }, inlineIcon("warning", 14)));
     return el;
@@ -193,8 +241,14 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const d = ctx.draft();
     const list = shots();
     const toCheck = list.filter(needsCheck).length;
+    const people = (s: Shot) => {
+      const f = found.get(key(s.asset, s.at));
+      return f && "people" in f ? f.people.length : null;
+    };
+    // One person at most in every shot: there is nobody to choose, only how each one is framed.
+    const oneOnly = list.length > 0 && list.every((s) => people(s) !== null && people(s)! <= 1);
     head.replaceChildren(
-      h("h1", { class: "jm-h1" }, t("journey.framing.title")),
+      h("h1", { class: "jm-h1" }, oneOnly ? t("journey.framing.titleOne") : t("journey.framing.title")),
       toCheck ? h("span", { class: "jm-badge warn" }, tn("journey.framing.toCheck", toCheck)) : h("span", { class: "jm-badge ok" }, inlineIcon("check", 12), t("journey.framing.allChecked")),
     );
     const anyone = list.some((s) => {
@@ -206,9 +260,10 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const ctl: HTMLElement[] = [];
     if (allKnown && !anyone && list.length) {
       ctl.push(marked(t("journey.framing.position"), "framing.position", seg(["center", "left", "right"].map((v) => ({ value: v, label: t(`journey.value.framing.position.${v}` as "journey.value.framing.position.center") })), position(), (v) => set("framing.position", v), { act: "position" })));
-    } else {
+    } else if (!oneOnly) {
       ctl.push(marked(t("journey.framing.follow"), "framing.follow", seg(["speaker", "person"].map((v) => ({ value: v, label: t(`journey.value.framing.follow.${v}` as "journey.value.framing.follow.speaker") })), follow, (v) => set("framing.follow", v), { act: "follow" })));
     }
+    controls.hidden = !ctl.length;
     controls.replaceChildren(...ctl);
     const modelMissing = list.some((s) => {
       const f = found.get(key(s.asset, s.at));
@@ -253,7 +308,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         seg(["low", "mid", "high"].map((v) => ({ value: v, label: t(`journey.value.framing.smoothness.${v}` as "journey.value.framing.smoothness.low"), tip: t(`journey.framing.smoothTip.${v}` as "journey.framing.smoothTip.low") })), value(d, "framing.smoothness") ?? "mid", (v) => set("framing.smoothness", v), { act: "smoothness" }),
       ),
     ];
-    if (follow === "speaker") sc.push(marked(t("journey.framing.transition"), "framing.transition", seg(["cut", "smooth"].map((v) => ({ value: v, label: t(`journey.value.framing.transition.${v}` as "journey.value.framing.transition.cut") })), value(d, "framing.transition") ?? "cut", (v) => set("framing.transition", v), { act: "transition" })));
+    if (follow === "speaker" && !oneOnly) sc.push(marked(t("journey.framing.transition"), "framing.transition", seg(["cut", "smooth"].map((v) => ({ value: v, label: t(`journey.value.framing.transition.${v}` as "journey.value.framing.transition.cut") })), value(d, "framing.transition") ?? "cut", (v) => set("framing.transition", v), { act: "transition" })));
     sideControls.replaceChildren(...sc);
     ctx.setFooter({ remove: { label: t("journey.remove.framing"), tip: t("journey.remove.tip"), onClick: () => (ctx.removeStep("framing"), ctx.next()) }, next: nextSpec(ctx) });
   };
@@ -267,6 +322,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   );
   return () => {
     closed = true;
+    closeDialog?.();
     queue.length = 0;
     modelPanel?.dispose();
     for (const fn of drops) fn();

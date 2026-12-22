@@ -5,7 +5,7 @@ import type { JourneyBuild } from "../../api.js";
 import type { ScriptDoc, ScriptSources } from "../../../../src/core/script.js";
 import type { SourceInfo } from "../../../../src/core/timeline.js";
 import type { ServerEvent } from "../../../../src/server/types.js";
-import type { Project } from "../../../../src/schema/project.js";
+import type { Project, SubtitleStyle } from "../../../../src/schema/project.js";
 import type { EditorStore } from "../../state/store.js";
 import type { TextPlayback } from "../text-mode.js";
 
@@ -45,7 +45,8 @@ export interface JourneyCtx {
   openSettings(section: SettingsSection): void;
   canAsk(): boolean;
   /** Moves the preview (stage and transport) into `host`; `captions` makes the captions on the fly (Captions screen). */
-  showPreview(host: HTMLElement, o?: { captions?: boolean }): void;
+  /** `onCaption`: the caption moved or resized on the preview (one change at the end of the drag); without it the preview is only looked at. */
+  showPreview(host: HTMLElement, o?: { captions?: boolean; onCaption?(patch: Partial<SubtitleStyle>): void }): void;
   /** Builds the edit (S9). */
   build(): Promise<void>;
   /** The selected clips when the journey opened. */

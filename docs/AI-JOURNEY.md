@@ -65,13 +65,13 @@ You implement one **work package** of section 20. Read sections 1 to 7 whatever 
                        S1 Request ──► S2 Waiting ──► [S3 Text] ► S4 Script ► [S5 Framing] ► [S6 Narration] ► [S7 Music] ► [S8 Captions]
                             ▲         (the plan)                                                                             │
                             │                                                                                                ▼
-                            └──────────── "Redo in the script" (undoes the build) ◄── S10 Review ◄── S9 Building ◄── [Build]
+                            └──────────── "Redo in the script" (undoes the build) ◄── S10 Result ◄── S9 Building ◄── [Build] ◄── Summary
                                                                                            │
                                                                                            ▼
                                                                                  timeline (toast, Stretches lane) ──► Render ──► S11 Render done
 ```
 
-Steps in brackets are optional. `request`, `script` and `review` always exist. The order never changes: `request · text · script · framing · narration · music · captions · review` (AI plan 9.1).
+Steps in brackets are optional. `request`, `script`, `summary` and `review` always exist. The order never changes: `request · text · script · framing · narration · music · captions · summary · review` (AI plan 9.1). The summary (section 17.0) is where the edit is built; `review` is what came out, called **Result** on screen.
 
 | Id | Screen | Picture (`docs/ai-journey/`) | Section |
 |---|---|---|---|
@@ -84,8 +84,9 @@ Steps in brackets are optional. `request`, `script` and `review` always exist. T
 | S6 | Narration | `06-narration-paid.png`, `06b-narration-free.png` | 14 |
 | S7 | Music | `07-music.png` | 15 |
 | S8 | Captions | `08-captions-look.png`, `08b-captions-lines.png` | 16 |
+| — | Summary, before the build | — | 17.0 |
 | S9 | Building | `02-waiting.png` (same layout), `01d-request-states.png` (6) | 17 |
-| S10 | Review | `11-review.png` | 18 |
+| S10 | Review ("Result") | `11-review.png` | 18 |
 | S11 | Render done, and Settings › Memories | `12-render-done.png`, `13-settings-memories.png` | 19 |
 | — | The shell: header, trail, "+", footer, source marks | `09b-add-step-menu.png`, `10-source-marks.png` | 6 |
 
@@ -177,7 +178,7 @@ The journey is a second full-screen workspace built exactly like Text mode (`web
 ### 4.1 Shape (`src/core/journey-draft.ts`)
 
 ```ts
-export type JourneyScreenId = "request" | "waiting" | StepId | "script" | "building" | "review";
+export type JourneyScreenId = "request" | "waiting" | StepId | "script" | "summary" | "building" | "review";
 
 export interface FieldState { final: string; how: "kept" | "chose" | "asked" }
 
@@ -244,7 +245,7 @@ export interface JourneyDraft {
 | `withPlan(d, plan): JourneyDraft` | Stores the plan; `fields[id] = { final: plan.fields[id].value, how: "kept" }` for every field with a value **that the draft does not already hold as `chose` or `asked`** (a second plan never overwrites the person); `script = plan.script`; `screen` = the first screen of `trail(d)` after `request`. |
 | `value(d, id): string \| undefined` | `d.fields[id]?.final`. Every screen reads values through it. |
 | `setField(d, id, final, how: "chose" \| "asked"): JourneyDraft` | Sets the value. When `final` equals the plan's proposed value, `how` becomes `"kept"` again (the person came back to the suggestion: the mark returns). Also applies the registry's `covers` (AI plan 9.2): choosing a caption look sets the covered fields that are not `chose`/`asked`. |
-| `trail(d): { id: JourneyScreenId; state: "done" \| "current" \| "todo"; why?: PlanField }[]` | The stations in order: `request`, then each step of `STEP_ORDER` that is **shown** (7.1) with `script` inserted after `text`, then `review`. `why` is the plan field that put the step there (`<step>.on`, or `<step>.review`). Before a plan exists: `request`, `review`. |
+| `trail(d): { id: JourneyScreenId; state: "done" \| "current" \| "todo"; why?: PlanField }[]` | The stations in order: `request`, then each step of `STEP_ORDER` that is **shown** (7.1) with `script` inserted after `text`, then `summary` and `review`. A station already seen (`draft.visited`) is `done` even when it comes after the current one. `why` is the plan field that put the step there (`<step>.on`, or `<step>.review`). Before a plan exists: `request`, `review`. |
 | `leftOut(d): { id: StepId; applicable: boolean; why: string; mode: "feature-off" \| "auto" }[]` | The steps not shown, for the "+" menu (6.3). |
 | `addStep(d, id)`, `removeStep(d, id)` | 6.3, 6.4. |
 | `draftProject(p, d, scripts): Project` | The project as the preview shows it while the person decides: `p` → material placed (`placeMaterial`) → the Text step's cuts (`applyReview` with the cuts that are on, plus `deleteTokens` for `text.cut`, `correctWords` for `text.fixes`) → `setCaptionBreak` for `captions.breaks` → the caption look (`subtitles.style` merged with `captions.style`) and, only while the Captions step is the current screen, captions made on the fly with `captionDraft`. Pure; never stored. |
@@ -454,13 +455,13 @@ Leaving always calls `env.previewProject(null)`, moves the nodes back, removes `
 
 ### 6.2 The trail (`nav.jm-trail`, in the header)
 
-Data: `trail(draft)` (4.2). One station per entry: `button.jm-st.{done|current|todo}` with `data-act="trail-step"` and `data-step="<id>"`, holding a round mark (a check when `done`, else its number), the name (`journey.step.<id>`: Request/Pedido, Text/Texto, Script/Roteiro, Framing/Enquadramento, Narration/Narração, Music/Música, Captions/Legenda, Review/Revisão) and, when `why` has a source, the source mark of 6.6 (small, 12 px) whose tooltip is `why.because`: **why this step is here** (`10-source-marks.png`, H). Stations are joined by `span.jm-st-line`.
+Data: `trail(draft)` (4.2). One station per entry: `button.jm-st.{done|current|todo}` with `data-act="trail-step"` and `data-step="<id>"`, holding a round mark (a check when `done`, else its number), the name (`journey.step.<id>`: Request/Pedido, Text/Texto, Script/Roteiro, Framing/Enquadramento, Narration/Narração, Music/Música, Captions/Legenda, Summary/Resumo, Review shown as Result/Resultado) and, when `why` has a source, the source mark of 6.6 (small, 12 px) whose tooltip is `why.because`: **why this step is here** (`10-source-marks.png`, H). Stations are joined by `span.jm-st-line`.
 
 | State | When | Click |
 |---|---|---|
-| `done` | the station is before the current one | `go(id)`. Going back never loses anything. |
+| `done` | the station is before the current one, or was already seen | `go(id)`. Going back or forward never loses anything. |
 | `current` | `draft.screen` | nothing (disabled) |
-| `todo` | after the current one | disabled; tooltip `journey.trail.todo` ("Chega aqui pelo botão do rodapé") |
+| `todo` | after the current one and never seen | disabled; tooltip `journey.trail.todo` ("Chega aqui pelo botão do rodapé") |
 
 - Before a plan exists the trail is `① Request ─ (the steps come from the request) ─ ② Review`: the middle is one dashed, non-clickable pill `span.jm-st-pending` with the text `journey.trail.pending` ("os passos vêm do pedido").
 - `review` shows the number that follows the last step. While `building`, every station is disabled.
@@ -499,9 +500,11 @@ export interface JourneyFooter {
 | Back | `journey-back` | arrow + the previous station's name | `ctx.back()` |
 | Without … | `journey-remove` | a text link (underlined, muted). Only on the five optional steps. Texts `journey.remove.<step>`: "Sem rever o texto", "Sem conferir o enquadramento", "Sem narração", "Sem escolher a música", "Sem legenda". Tooltip `journey.remove.tip`: "Tira este passo desta edição. Ele volta pelo “+” da trilha." | `removeStep(d, id)` then `next()`. For `text`, `framing`, `music`: `setField(<step>.review, "no", "chose")` (the feature stays, ChrisCut decides it with the values the step had). For `narration`, `captions`: `setField(<step>.on, "no", "chose")` (the feature leaves the edit). |
 | Count | — | `tn("journey.count.beats", n)` + " · " + the script's length (`fmtClock`). Hidden before a plan. | — |
-| Next | `journey-next` | the next station's name + arrow. On the last step before `review`: `journey.build` ("Montar") for a video or stretch, `journey.build.piece` ("Fazer a animação") for a piece or an `animated` plan; green, larger (`build: true`). | `next()`; with `build`: the build (S9). `busy` shows the spinner of `web/src/ui/ai-busy.ts` and blocks clicks. |
+| Next | `journey-next` | the next station's name + arrow. On the summary: `journey.build` ("Montar") for a video or stretch, `journey.build.piece` ("Fazer a animação") for a piece or an `animated` plan; green, larger (`build: true`). | `next()`; with `build`: the build (S9). `busy` shows the spinner of `web/src/ui/ai-busy.ts` and blocks clicks. |
 
-`Ctrl/Cmd+Enter` presses Next. The footer's buttons are created once and repainted in place, as `TextMode.setFooter` does.
+| Back to the summary | `to-summary` | Once the summary was seen, on every step before it: the green button of the footer (`journey.toSummary`), and Next turns quiet beside it. A person who came back to change one thing does not walk every step again. | `go("summary")` |
+
+`Ctrl/Cmd+Enter` presses the green button of the footer (Next, or "Back to the summary" when it shows). The footer's buttons are created once and repainted in place, as `TextMode.setFooter` does.
 
 ### 6.5 The "ask for a change" input (`web/src/ui/journey/ask.ts`)
 
@@ -563,15 +566,19 @@ Rules for whoever builds a step:
 
 ### 6.7 Undo inside the journey
 
-`JourneyMode` keeps `past: JourneyDraft[]` and `future: JourneyDraft[]` (at most 50 each, in memory only). `ctx.update` pushes the previous draft unless the last push was under 800 ms ago for the same control (typing, dragging). `Ctrl/Cmd+Z` → the previous draft; `Ctrl/Cmd+Shift+Z` → forward. Changing screens is not an entry. While the journey is open these keys never reach the editor's own undo. After the build, undo is the Review's "Undo all" only.
+`JourneyMode` keeps `past: JourneyDraft[]` and `future: JourneyDraft[]` (at most 50 each, in memory only). `ctx.update` pushes the previous draft unless the last push was under 800 ms ago for the same control (typing, dragging). `Ctrl/Cmd+Z` → the previous draft; `Ctrl/Cmd+Shift+Z` → forward. Changing screens is not an entry. While the journey is open these keys never reach the editor's own undo. A caption dragged or resized on the preview (6.9) is an entry like any other. After the build, undo is the Result's "Undo all" only.
 
 ### 6.8 The timeline changed under the plan
 
-When `stale(draft, store.project)` (4.2) becomes true (the page listens to `project` events), a bar appears under the header on every screen but Request: `journey.stale` ("A timeline mudou desde este roteiro.") with **Propose again** (`data-act="stale-replan"`: `go("request")` and presses Propose with the same request) and a close ✕ (keeps going; the build will be refused with `stale` only if the content differs at that moment, and then this bar returns). It is an error the person must read, so it is text.
+`stale` compares `timelineKey(project)` (the timeline, never the library: a file imported by the journey itself does not count). When `stale(draft, store.project)` (4.2) becomes true (the page listens to `project` events), a bar appears under the header on every screen but Request: `journey.stale` ("A timeline mudou desde este roteiro.") with **Propose again** (`data-act="stale-replan"`: `go("request")` and presses Propose with the same request) and a close ✕ (keeps going; the build will be refused with `stale` only if the content differs at that moment, and then this bar returns). It is an error the person must read, so it is text.
 
 ### 6.9 The preview in the side column
 
-Screens that show the preview (`text`, `framing`, `captions`, `review`) put the moved `#stage` in their side column inside `div.jm-stage` and the transport under it. What it shows is `ctx.project()` (the draft) before the build and the real project from the build on. Screens that show a **sketch** instead (`script`, `narration`, `music`) do not move the stage: the sketch is plain DOM (12.2, control 12).
+Screens that show the preview (`text`, `captions`, `summary`, `review`) put the moved `#stage` in their side column inside `div.jm-stage` and the transport under it. What it shows is `ctx.project()` (the draft) before the build and the real project from the build on. Screens that show a **sketch** instead (`script`, `narration`, `music`) do not move the stage: the sketch is plain DOM (12.2, control 12).
+
+Before the build **nothing on the preview reaches the project**: clips cannot be selected, scaled or cropped there (`DraftHandles`, the `draft` option of `web/src/ui/handles.ts`). On the Captions step the caption can be dragged and resized, and that goes into the draft (`onCaption`), so `Ctrl/Cmd+Z` takes it back.
+
+**The side column's shape is the person's.** Two dividers: `side-resize` between the screen and the side column, `talk-resize` between the preview and the assistant (drag, arrow keys, double click for the usual size); the docked chat's `chat-min` folds it into its header. The three are kept in `localStorage` `chrisCut.journeyLayout`.
 
 ### 6.10 Server events the shell routes
 
@@ -936,6 +943,7 @@ Pictures: `04-script-talk.png` (a sequence led by speech), `04b-script-layers.pn
 | 9 | Another idea | `beat-alt` (`data-i`) | One button per `alt` label, icon `refresh` (two arrows) | `POST /api/journey/revise` `{ where: { beat }, text: <the label> }` (6.5). |
 | 10 | Ask here | `ask-input` | `askInput({ where: { beat }, placeholder: journey.script.askHere })` ("Peça uma mudança aqui…") | 6.5. |
 | 11 | Remove | `beat-remove` | ✕, tooltip `journey.script.remove` ("Tirar do roteiro") | `removeBeat(d, id)` (4.2): moves the line to `removedBeats` and remembers the line above it. A `camera` line with `words`: its speech becomes a cut (`text.cut` gains its token keys), so Text and Script stay true to each other; putting it back removes those keys. |
+| 12b | Empty columns | — | "What is heard" and "On screen" are drawn only when at least one line has something there; a camera line with no words, next to lines that have, says "the recording's own sound". Each line's picture is taken at its own moment (`beatMoment`): lines with no `words` share their file evenly. | — |
 | 12 | The sketch | — | Side column, top: `journey.script.sketch` ("PLANO {n} · {start}") and a box in the frame's aspect: the line's thumbnail (covering), or a flat colour by type, with `screen` drawn in the middle. A sketch, labelled as one (`journey.script.sketchTag` "esboço" as the tooltip of a corner mark). Plain DOM, not the preview. | — |
 | 13 | The whole video | `whole` (`data-field`) | Side card `journey.script.whole` ("O vídeo todo") with a legend of the dots in its header (memória · material). One row per entry of 12.3: icon, the label in small caps, the value, the source mark (6.6), a chevron. | Click: a menu of that row's values (12.3). Picking one: `setField(…, "chose")`. |
 | 14 | Add to the whole video | `whole-add` (`data-field` or `data-step`) | Under the rows, dashed chips with a plus: one per step of `leftOut(draft)` that is applicable, and one per row of 12.3 that has no value | A step: exactly "+" (6.3). A field: sets it to `yes`. |
@@ -1036,7 +1044,7 @@ Picture: `05-framing.png`.
 | What | From |
 |---|---|
 | The shots | The `camera` lines of `draft.script` whose `source` is a video that needs framing, in order. At most 12 cards; more: the rest behind `journey.framing.all` ("ver todos os {n}"). |
-| A shot's picture | `GET /api/reframe/asset/:assetId/frame?t=` (new, 5.3 addition below) at `words.from + 1` (or the file's middle without `words`) |
+| A shot's picture | `GET /api/reframe/asset/:assetId/frame?t=` (new, 5.3 addition below) at `beatMoment(script, beat, duration)`: `words.from + 1`, or, without `words`, the line's own share of the file (four lines of one file show four different moments) |
 | The people in it | `POST /api/reframe/asset/:assetId/detect` `{ t }` → `{ width, height, people: [{ box, score }] }`. One request per shot, at most 3 at a time; results kept in memory for the journey's life. |
 | Follow, framing, smoothness, transition, position | `value("framing.follow")`, `value("framing.framing")`, `value("framing.smoothness")`, `value("framing.transition")`, `value("framing.position")` |
 | What the person fixed | `draft.framing.shots[beatId]` |
@@ -1049,16 +1057,17 @@ Two of this screen's fields are additions to the registry (7.2): `framing.transi
 
 | # | Control | `data-act` | Shows · source | Action · what it writes |
 |---|---|---|---|---|
-| 1 | Title and badge | — | `journey.framing.title` ("Quem a câmera segue?") and a badge: `tn("journey.framing.toCheck", n)` ("2 para conferir", amber) or `journey.framing.allChecked` ("tudo conferido", green check) | — |
+| 1 | Title and badge | — | `journey.framing.title` ("Quem a câmera segue?"), or `journey.framing.titleOne` when every shot shows one person (then there is nobody to choose: Follow and the numbered boxes are not drawn) and a badge: `tn("journey.framing.toCheck", n)` ("2 para conferir", amber) or `journey.framing.allChecked` ("tudo conferido", green check) | — |
 | 2 | Follow | `follow` | `.seg`: Quem fala (`speaker`) · Uma pessoa (`person`). Source mark for `framing.follow`. | `setField("framing.follow", v, "chose")`. |
 | 3 | A shot card | `shot` (`data-beat`) | The line's number and title; the frame as recorded; on it, one numbered `button.rf-box` per person (the markup of `web/src/ui/reframe-dialog.ts`), and the crop window: a bright rectangle of the frame's shape with the outside dimmed. The window comes from the chosen box and `framing.framing` through the same geometry the reframe uses for one frame (`src/core/reframe-math.ts`; if it exports no function for one box, add `cropFor(box, framing, source, frame)` there and use it in `reframe.ts` too, so the picture cannot disagree with the result). A shot that needs checking has the "?" mark (`span.jm-src-guess`) on its corner. | — |
 | 4 | A person | `shot-person` (`data-beat`, `data-i`) | the box | Click: `framing.shots[beat] = { target: { t, box }, checked: true }`; the window moves; the "?" goes. With `follow = speaker`, a pick fixes this shot to that person (the block says so, 7.4). |
 | 5 | Shot is right | `shot-ok` (`data-beat`) | On a card that needs checking: a small check button, tooltip `journey.framing.ok` ("Está certo") | `framing.shots[beat].checked = true` with no `target` (ChrisCut's choice stands). |
-| 6 | How it looks | — | Side column: the selected shot cropped to the window, in the frame's aspect, large (the same picture with CSS, `src/core/crop-css.ts`). Title `journey.framing.result` ("Como fica"). | Clicking a card selects it. |
+| 6 | How it looks | — | Side column: the selected shot cropped to the window, in the frame's aspect, large (the same picture with CSS, `src/core/crop-css.ts`). Title `journey.framing.result` ("Como fica"). | Clicking a card selects it and opens the adjuster (12). |
 | 7 | Framing | `framing` | `.seg`: Fechado (`tight`) · Médio (`medium`) · Aberto (`wide`). Source mark. | `setField("framing.framing", …)`; every window is recomputed. |
 | 8 | Smoothness | `smoothness` | `.seg`: Gruda (`low`) · Suave (`mid`) · Parada (`high`). Source mark. Tooltips say what each does. | `setField("framing.smoothness", …)`. |
 | 9 | Change of person | `transition` | Only with `follow = speaker`: `.seg` Corte (`cut`) · Suave (`smooth`). Source mark. | `setField("framing.transition", …)`. |
 | 10 | Position | `position` | Only when **no** shot has a person: `.seg` Centro · Esquerda · Direita, in the place of 2 | `setField("framing.position", …)`; the windows move. |
+| 12 | Adjust a shot | `shot-adjust` (`data-beat`), or the card | The dialog `web/src/ui/journey/framing-dialog.ts` (`dialog.jm-frame-dlg`), as Auto reframe's: the frame as recorded with the window on it, dragged by its grip (`frame-grip`, arrow keys too), the result beside it, `frame-person` when there are several, Center, Framing, Camera, back to the usual (`frame-reset`). | **Apply** (`frame-apply`) stores `framing.shots[beat]` with `offset` / `center`; framing and camera count for every shot; **Apply to every shot** (`frame-apply-all`) copies the offset and centring too. One undo. |
 | 11 | Ask | `ask-input` | `askInput({ where: { step: "framing" }, placeholder: journey.framing.ask })` ("Peça: “no plano 3, siga a paciente”") | 6.5. |
 
 **Footer.** Remove: "Sem conferir o enquadramento" (`framing.review = no`). Next is never blocked by unchecked shots: the badge is information.
@@ -1068,7 +1077,7 @@ Two of this screen's fields are additions to the registry (7.2): `framing.transi
 - **The person-detection model is not installed** (`409 model-missing`): the cards show the frames without boxes; above them one line with `reframeModelPanel` (`web/src/ui/reframe-model-panel.ts`: the download line of Settings, as it is); once installed the detection runs. The controls 7 to 10 work meanwhile.
 - A frame fails to load: the card shows the icon `warning` with the error as its tooltip; the other cards go on.
 
-**What this step sends to the build.** The fields, and `decisions.framing` = one entry per shot with a `target`. The assistant runs `auto_reframe` on each clip (5.4).
+**What this step sends to the build.** The fields, and `decisions.framing` = one entry per shot with a `target`, an `offset` or `center` (the block prints them; the assistant passes them to `auto_reframe`). The assistant runs `auto_reframe` on each clip (5.4).
 
 ---
 
@@ -1096,10 +1105,12 @@ Pictures: `06-narration-paid.png`, `06b-narration-free.png`.
 | 2 | A line | `line` (`data-beat`) | number, start, the tone chip (3), the text, the fit (4), a pencil | Click on the text or the pencil: the text becomes a `textarea` (max 600); blur or `Ctrl/Cmd+Enter` stores `narration.lines[id].text`; Esc cancels. |
 | 3 | Tone | `tone` (`data-beat`) | a small chip: `journey.tone.<tone>` (neutral, calm, lively, serious, warm) or `journey.tone.none` ("tom") dimmed | Menu of the tones + none → `narration.lines[id].tone`. Only the expressive reading uses it (tooltip says so when `narration.model = fast`). |
 | 4 | Fit | `fit` (`data-beat`) | "≈ 5 s de 6 s". Amber when the speech is longer than the line; the tooltip `journey.narration.tooLong` ("Não cabe: encurte o texto ou aumente o plano") | When amber, a click sets the line's `seconds` in the script to the speech's length rounded up to 0.5 (the script's total changes). |
+| 2b | Narrate a shot | `narrate-add` (`data-beat`), `narrate-text`, `narrate-save`; `line-remove` on a line | Under the lines, `journey.narration.add`: the shots with no narration, so a step added by "+" on an edit that did not foresee it is never empty. | Opens a text box in the row; saving gives the line `uses: narration` and `says`. Removing a line takes both away. |
+| 2c | Write it for me | `narration-write` | a button, with an assistant only | A revise (6.5) that asks for the text of every shot. |
 | 5 | Ask | `ask-input` | `askInput({ where: { step: "narration" }, placeholder: journey.narration.ask })` ("Peça: “mais curto e direto”") | 6.5 (the answer changes `says` of the lines; texts the person edited by hand are replaced only for lines the answer touched). |
 | 6 | Plan and credits | — | Side column `journey.narration.voice` ("Voz"): a badge `journey.narration.plan.paid` / `.free` (from `account.plan`; `unknown` shows none); a meter of `account.used` / `account.limit` with a second, lighter segment for this narration's `credits`; the tooltip gives the numbers. Hidden when the account's numbers are `null`. | — |
 | 7 | Voice filter | `voice-filter` | Chips: Todas + one per distinct `use` of the voices (add `use?: string` to `TtsVoice`, read from the voice's `labels.use_case`); at most 4, the most frequent. Without any `use`: Todas · Femininas · Masculinas (`gender`). | Filters the list. Page state only. |
-| 8 | A voice | `voice` (`data-voice`) | Groups in this order, each with its title: Recomendadas (`recommended`), Suas vozes (`category: "own"`), Prontas (`premade`), Biblioteca (`library`). Row: a play button, the name, "{gender} · {accent}", a check when chosen. `usable: false` (a Library voice on the free plan): a lock and the tooltip `journey.narration.paidOnly` ("Só no plano pago da ElevenLabs"); the row cannot be chosen. The chosen row carries the source mark for `narration.voice`. | Choose: `setField("narration.voice", id, "chose")`. |
+| 8 | A voice | `voice` (`data-voice`) | Groups in this order, each with its title: Recomendadas (`recommended`), Suas vozes (`category: "own"`), Prontas (`premade`), Biblioteca (`library`). Row: a play button, the name, "{gender} · {accent}", and a button **Choose** (`voice-choose`) that reads **Chosen** on the chosen one, whose name is also at the top of the column (`voice-now`): listening and choosing are two buttons. `usable: false` (a Library voice on the free plan): a lock and the tooltip `journey.narration.paidOnly` ("Só no plano pago da ElevenLabs"); the row cannot be chosen. The chosen row carries the source mark for `narration.voice`. | Choose: `setField("narration.voice", id, "chose")`. |
 | 9 | Listen | `voice-play` (`data-voice`) | play / pause | `player.toggle("tts:" + id, "/api/tts/sample/" + id, name)`. The sample is ElevenLabs' own preview: free, also for locked voices. `hasSample: false`: the button is disabled. |
 | 10 | Reading | `model` | `.seg`: Expressiva (`expressive`) · Rápida (`fast`); tooltips: "Lê as marcas de tom" / "Gasta metade dos créditos". Source mark. | `setField("narration.model", …)`. |
 | 11 | Speed | `speed` | `.seg`: 0,9× · 1× · 1,1×. Source mark. Another value coming from the plan (say 0.95) shows as a fourth, selected option. | `setField("narration.speed", "0.90" \| "1.00" \| "1.10", "chose")`. |
@@ -1142,8 +1153,8 @@ Two of this screen's fields are additions to the registry (7.2): `music.track` a
 |---|---|---|---|---|
 | 1 | Title | — | `journey.music.title` ("Qual música?") | — |
 | 2 | Search | `music-search` | input with the icon `search` | Filters the own list by name and asks the catalog again (debounced 400 ms). |
-| 3 | Mood | `mood` | `.seg`: Calma (`calm`) · Animada (`upbeat`) · Sem música. Source mark for `music.mood`. | A mood: `setField("music.mood", …)` and the catalog is asked again. Sem música: `setField("music.on", "no", "chose")`: the lists dim and Next goes on; the step leaves the trail when the person moves on (it comes back by "+"). |
-| 4 | A track | `track` (`data-from`, `data-id`) | Two groups: `journey.music.own` ("Seus recursos"), `journey.music.catalog` ("Catálogo livre"). Row: play, the title, "{length} · {bpm} bpm · {genre}", and marks: the source mark when it is the plan's `music.track`; the icon `refresh` with tooltip `journey.music.repeats` when it is shorter than the script; `journey.music.noBeat` ("sem batida") once its beats were measured and none is firm; the licence as a small tag ("CC BY") with the credit as its tooltip; a red tag when `commercial` is false. The chosen row is outlined. | Choose: `setField("music.track", …, "chose")`, `draft.music.track` = its details, `music.source` follows. Then its beats are fetched. |
+| 3 | Where from | `mood` | `.seg`, four tabs: Seus recursos (`own`) · Calma (`calm`) · Animada (`upbeat`) · Sem música (`none`). Source mark for `music.mood`. One list is on screen, the marked tab's. | Seus recursos: the own list (page state only). A mood: `setField("music.mood", …)` and the catalog is asked again. Sem música: `setField("music.on", "no", "chose")`: the lists dim and Next goes on; the step leaves the trail when the person moves on (it comes back by "+"). |
+| 4 | A track | `track` (`data-from`, `data-id`), `track-choose` | The list of the tab. The chosen track is also a strip over the list, whatever the tab (`.jm-picked`: `picked-play`, `track-unpick`). Row, with the button **Choose** / **Chosen** at its end: play, the title, "{length} · {bpm} bpm · {genre}", and marks: the source mark when it is the plan's `music.track`; the icon `refresh` with tooltip `journey.music.repeats` when it is shorter than the script; `journey.music.noBeat` ("sem batida") once its beats were measured and none is firm; the licence as a small tag ("CC BY") with the credit as its tooltip; a red tag when `commercial` is false. The chosen row is outlined. | Choose: `setField("music.track", …, "chose")`, `draft.music.track` = its details, `music.source` follows. Then its beats are fetched. |
 | 5 | Listen | `track-play` | play / pause | `player.toggle(key, url, title)`. |
 | 6 | In the edit | — | A strip under the lists, `journey.music.inEdit` ("Na edição"), three bands over the script's length: the voice (blocks where a line has `says`), the music (a band whose height is the level; it dips over the voice when `music.duck = yes`, with the curve of `src/core/ducking.ts`; it fades at the end when `music.fadeOut = yes`), and the cuts (a tick at each line's start; with beats known, the beats as lighter ticks). Drawn in SVG from the draft; no audio analysis. | — |
 | 7 | Level | `level` | Side card `journey.music.mix` ("Mixagem"): `.seg` Baixa · Média · Alta. Source mark. | `setField("music.level", "low" \| "medium" \| "high", …)`. |
@@ -1155,7 +1166,7 @@ Two of this screen's fields are additions to the registry (7.2): `music.track` a
 
 **Footer.** Remove: "Sem escolher a música" (`music.review = no`: ChrisCut picks within the mood and the mix as they are).
 
-**States.** The catalog cannot be reached: its group shows one line with the error and `journey.retry`; the own list works. No own music: that group is not drawn. No track chosen when the person presses Next: allowed; the build chooses within the mood (the same as `review = no` for the track only).
+**States.** The catalog cannot be reached: its group shows one line with the error and `journey.retry`; the own list works. No own music: its tab is not drawn. No track chosen when the person presses Next: allowed; the build chooses within the mood (the same as `review = no` for the track only).
 
 **What this step sends to the build.** The fields and `decisions.music` (the chosen track). The assistant imports or downloads it, places it, sets the level, `audio.duck` and the fade (5.4).
 
@@ -1208,7 +1219,7 @@ A field of type `ref` cannot be shown from its key alone. `PlanField` gains `dat
 
 **What this step sends to the build.** `prebuild` writes the look to `subtitles.style` and the breaks to the files' `transcriptEdits`. The fields and `decisions.captions.what` go in the block; the assistant creates the caption items and, with a language other than the spoken one, the translation (5.4).
 
-**Differs from the picture.** The caption is not dragged on the preview here (its position is set by the panel's Height and alignment controls). The Lines tab shows the spoken lines only; the translated lines are read and corrected after the build, in the editor's Captions tab (S10, control 5). The owner confirmed this (D17): the translation is made by the build, so it cannot be read before the person approves the edit.
+**Differs from the picture.** The caption can be dragged and resized on the preview (6.9). The Lines tab shows the spoken lines only; the translated lines are read and corrected after the build, in the editor's Captions tab (S10, control 5). The owner confirmed this (D17): the translation is made by the build, so it cannot be read before the person approves the edit.
 
 ---
 
@@ -1217,6 +1228,15 @@ A field of type `ref` cannot be shown from its key alone. `PlanField` gains `dat
 Pictures: `02-waiting.png` (the same layout), `01d-request-states.png` (panel 6, lower card).
 
 **Purpose.** The only moment something is made: the cuts are applied, the animations are created, the narration is generated. One checkpoint; one "Undo all".
+
+### 17.0 The summary (`web/src/ui/journey/screens/summary.ts`)
+
+The last station before the build, and the only one with **Build**: everything that was decided, on one page, while it can still be changed (the owner: a summary after the build makes no sense).
+
+- Tiles (length, format, shots), one block per step and per "whole video" row with its values (`editBlocks`, `web/src/ui/journey/edit-parts.ts`, shared with the Result), the steps left out as dashed chips, the script's lines. The side column has the preview of the draft and the assistant.
+- A block or a line (`done-block`, `line-edit`) opens its step; the footer there has **Back to the summary** (6.4).
+- "The usual" (D18) still builds at once.
+- "Undo all" after a build comes back here.
 
 ### 17.1 What the build button does (`web/src/ui/journey/screens/building.ts`, `startBuild(ctx)`)
 
@@ -1246,7 +1266,7 @@ There is one chat, the real `ChatPanel`, and the shell decides where it is (`pla
 
 ---
 
-## 18. S10. Review
+## 18. S10. Review (on screen: "Result")
 
 Picture: `11-review.png`.
 
@@ -1271,7 +1291,7 @@ Picture: `11-review.png`.
 | 4 | Fix a mismatch | `mismatch-fix` (`data-field`) | On a block with a mismatch: a small button `journey.review.fix` ("Corrigir") | Sends, in the build's conversation, `chat.sendMessage(t("journey.review.fixMessage", { field, wanted }), { refine: "fix" })` ("Ajuste: {field} deve ser {wanted}."). For `script.order` the message is `journey.review.fixOrder` ("Ponha os planos na ordem do roteiro: {wanted}."). |
 | 5 | Read the caption lines | `captions-lines` | On the Captions block: a second, small button, icon `textLines`, tooltip `journey.review.lines` ("Ler e corrigir as linhas") | Leaves the journey (as control 9) and opens the editor's Captions tab: `textMode.open({ screen: "editor", params: { tab: "captions" } })`: where translated lines are read and fixed. |
 | 6 | Left out | `left-out` (`data-step`) | Dashed chips, one per applicable step of `leftOut(draft)` ("+ Música") | `reopen(step)` after `addStep`. |
-| 7 | Undo all | `undo-all` | Footer, left: icon `undo`, `journey.undoAll` | When `contentKey(store.project) !== draft.build.builtKey` (the person or the assistant changed things since the build), first `confirm(t("journey.undoAll.confirm"))` ("Você mexeu depois da montagem. Desfazer tudo apaga também essas mudanças."). Then `api.autoEditUndo()`: the server restores the checkpoint through `setProject` (reason `auto-edit-undo`), the run and the journey run become `undone` (teaches nothing, AI plan A6), the stretch is marked. The page: `draft.build = undefined`, `go` to the last station before `review`, toast `journey.undone` ("Tudo desfeito. O roteiro continua aqui."). |
+| 7 | Undo all | `undo-all` | Footer, left: icon `undo`, `journey.undoAll` | When `contentKey(store.project) !== draft.build.builtKey` (the person or the assistant changed things since the build), first `confirm(t("journey.undoAll.confirm"))` ("Você mexeu depois da montagem. Desfazer tudo apaga também essas mudanças."). Then `api.autoEditUndo()`: the server restores the checkpoint through `setProject` (reason `auto-edit-undo`), the run and the journey run become `undone` (teaches nothing, AI plan A6), the stretch is marked. The page: `draft.build = undefined`, `go("summary")`, toast `journey.undone` ("Tudo desfeito. O roteiro continua aqui."). |
 | 8 | Redo in the script | `redo-script` | Footer: icon `textLines`, `journey.review.redo` ("Rever no roteiro") | `reopen("script")`. |
 | 9 | Open on the timeline | `open-timeline` | Footer, right, green: `journey.review.open` ("Abrir na timeline") | Leaves the journey; deletes the draft; 8.4 (toast, playhead, selection). |
 | 10 | Watch | `watch` | Side column: the moved stage on the real project; under it a button: play icon, `journey.review.watch` ("Assistir") · the stretch's length | Seeks to the stretch's start and plays; pauses at its end (`engine.on("time")`: there is no play-range API). Pressed again while playing: pause. |
@@ -1418,7 +1438,9 @@ Rules: the harness of `test/text-mode-ui.test.ts` (a project folder from `freshD
 13. A content change behind the journey shows the stale bar.
 14. The "Stretches" lane draws a stretch over its clips and opens its read-only Review.
 
-### 21.3 `test/journey-steps-ui.test.ts` (Playwright: one `describe` per step)
+### 21.3 The steps (Playwright)
+
+`test/journey-steps-ui.test.ts` covers the owner's report of 2026-12-22 on one silent file in four shots: the script's pictures and columns, the framing dialog, the caption dragged on the preview with `Ctrl+Z`, the side column, a narration nobody foresaw, the music tabs, the summary and the way back to it. The list per step:
 
 - **Text:** the proposed cuts are struck by kind; a click on a struck run restores it and the length changes; a click on a kept sentence cuts it and the side list loses or shortens the beat; a kind switch off restores all its cuts; the pause combo recomputes; a word fix shows in the text and in the Captions step's lines; without a transcript the engine chooser shows and "go on without the text" turns the step off.
 - **Script:** the four layouts draw their columns; opening a line shows why, alternatives and the ask input; removing a `camera` line cuts its speech and "put back" restores both; **dragging:** `Alt+ArrowDown` on the first line makes it the second (numbers, band and starts follow; `draft().ordered` is true; `Ctrl+Z` puts it back); one real pointer drag of the third line's grip above the first (`page.mouse` down on the grip, move in steps, up) gives the order 3 · 1 · 2; `Esc` during a drag changes nothing; in a `layers` script the dragged piece takes the earlier time; an ask sent afterwards carries `script` in the dragged order and `ordered: true` (assert on the scripted revise's request); without an assistant, on a project whose clips are already on the timeline, the grips are disabled with the tooltip; a "whole video" row's menu sets its field and its mark goes; the dashed chips add a step; the "written without the assistant" pill shows with the deterministic plan.

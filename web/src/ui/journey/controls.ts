@@ -1,5 +1,7 @@
 /** Small controls of the journey: the segmented control and the switch (docs/AI-JOURNEY.md 3.3). */
+import { t } from "../../../../src/i18n/index.js";
 import { h } from "../dom.js";
+import { inlineIcon } from "../icons.js";
 
 /** A `.seg` radio group: one button per option, `on` marks the value. */
 export function seg(options: { value: string; label: string; tip?: string; disabled?: boolean }[], value: string | undefined, pick: (v: string) => void, o: { act?: string; label?: string } = {}): HTMLElement {
@@ -46,4 +48,9 @@ export function switchEl(on: boolean, set: (on: boolean) => void, o: { act?: str
     set(!on);
   };
   return b;
+}
+
+/** What says a row of a list is picked by a click: "Choose", or "Chosen" on the one in use. The row itself takes the click. */
+export function chosenMark(on: boolean, act: string): HTMLElement {
+  return on ? h("span", { class: "jm-chosen", "data-act": `${act}n` }, inlineIcon("check", 12), t("journey.chosen")) : h("span", { class: "btn sm jm-choose", "data-act": act }, t("journey.choose"));
 }

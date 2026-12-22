@@ -2050,7 +2050,7 @@ export class SequenceEditor {
   }
 
   private elementPanel(e: SequenceElement): HTMLElement[] {
-    const kindLabel = { visual: "elemento", audio: t("inspector.kindAudio"), video: t("inspector.kindVideo"), composition: t("sequence.kindNested") }[e.kind];
+    const kindLabel = { visual: t("sequence.kindElement"), audio: t("inspector.kindAudio"), video: t("inspector.kindVideo"), composition: t("sequence.kindNested") }[e.kind];
     const head = h(
       "div",
       { class: "insp-head" },

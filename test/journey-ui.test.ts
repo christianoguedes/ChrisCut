@@ -157,9 +157,13 @@ describe("Edit with AI: the build, the Review, the timeline", () => {
     await page.locator('.jm-foot [data-act="propose"]').click();
     await expect.poll(screen, { timeout: 60_000 }).not.toMatch(/^(request|waiting)$/);
     agent.script.push([{ tools: [{ name: "auto_edit_progress", input: { steps: [{ id: "cap", label: "Legenda", state: "done" }], report: "Feito." } }] }, { text: "Pronto." }]);
+    let summed = false;
     for (let i = 0; i < 12; i++) {
       const s = await screen();
       if (s === "building" || s === "review") break;
+      // The build starts on the summary, never before it: no other step's button builds.
+      expect(await page.locator(".jm-foot .jm-next.build").count()).toBe(s === "summary" ? 1 : 0);
+      if (s === "summary") summed = true;
       await expect.poll(() => next().isDisabled()).toBe(false);
       await next().click();
       // A rebuild or a big change asks first: say yes.
@@ -167,6 +171,7 @@ describe("Edit with AI: the build, the Review, the timeline", () => {
       if (await ok.count()) await ok.first().click();
       await expect.poll(screen).not.toBe(s);
     }
+    expect(summed).toBe(true);
     await expect.poll(screen, { timeout: 60_000 }).toBe("review");
     await expect.poll(async () => (await get<ChatState>("/api/chat")).busy, { timeout: 60_000 }).toBe(false);
     expect((await draft())!.build?.run).toBeTruthy();

@@ -53,7 +53,8 @@ export default {
   "journey.step.narration": { en: "Narration", pt: "Narração", es: "Narración", zh: "旁白" },
   "journey.step.music": { en: "Music", pt: "Música", es: "Música", zh: "音乐" },
   "journey.step.captions": { en: "Captions", pt: "Legenda", es: "Subtítulos", zh: "字幕" },
-  "journey.step.review": { en: "Review", pt: "Revisão", es: "Revisión", zh: "检查" },
+  "journey.step.summary": { en: "Summary", pt: "Resumo", es: "Resumen", zh: "摘要" },
+  "journey.step.review": { en: "Result", pt: "Resultado", es: "Resultado", zh: "结果" },
   "journey.step.waiting": { en: "Plan", pt: "Plano", es: "Plan", zh: "计划" },
   "journey.step.building": { en: "Building", pt: "Montando", es: "Montando", zh: "剪辑中" },
   // ----- fields

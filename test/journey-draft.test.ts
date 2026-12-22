@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { contentKey } from "../src/core/content-key.js";
 import { lengthOf } from "../src/core/edit.js";
 import {
-  addStep, afterTextEditor, beatStarts, buildTranslation, canReorder, cutKeys, editorBase, editorProposals, fieldStyle, handRanges, fixTranslation, kindOn, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
-  stale, summaryCuts, summaryInstruction, syncScriptToText, targetSeconds, textDoc, textPhrases, trail, untranslated, value, withPlan, withRevision, withTranslation, type JourneyDraft,
+  addStep, afterTextEditor, beatMoment, beatStarts, buildTranslation, canReorder, cutKeys, editorBase, editorProposals, fieldStyle, handRanges, fixTranslation, kindOn, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
+  stale, summaryCuts, summaryInstruction, syncScriptToText, targetSeconds, textDoc, textPhrases, timelineKey, trail, untranslated, value, withPlan, withRevision, withTranslation, type JourneyDraft,
 } from "../src/core/journey-draft.js";
 import { resolvePlan, type DirectorScript, type JourneyContext, type JourneyPlan, type MaterialFile } from "../src/core/journey.js";
 import { buildScript, deleteTokens, moveTokens, type ScriptSources } from "../src/core/script.js";
@@ -134,14 +134,19 @@ describe("trail, leftOut, addStep, removeStep", () => {
 
   it("a talk plan, then text.review = no and narration off", () => {
     const d = draft();
-    expect(trail(d).map((s) => s.id)).toEqual(["request", "text", "script", "framing", "captions", "review"]);
-    expect(trail(d).map((s) => s.state)).toEqual(["done", "current", "todo", "todo", "todo", "todo"]);
+    expect(trail(d).map((s) => s.id)).toEqual(["request", "text", "script", "framing", "captions", "summary", "review"]);
+    expect(trail(d).map((s) => s.state)).toEqual(["done", "current", "todo", "todo", "todo", "todo", "todo"]);
     const noText = removeStep(d, "text");
     expect(trail(noText).map((s) => s.id)).not.toContain("text");
     expect(leftOut(noText).find((l) => l.id === "text")).toMatchObject({ applicable: true, mode: "auto" });
     expect(leftOut(d).find((l) => l.id === "narration")).toMatchObject({ applicable: true, mode: "feature-off" });
     const noSpeech = draft(talkPlan({ material: [mat("fala", { speech: "no", transcript: false })] }));
     expect(leftOut(noSpeech).find((l) => l.id === "text")).toMatchObject({ applicable: false, reason: "no-speech" });
+  });
+
+  it("a station already opened stays reachable when the person goes back", () => {
+    const d: JourneyDraft = { ...draft(), screen: "script", visited: { text: true, script: true, framing: true, captions: true, summary: true } };
+    expect(Object.fromEntries(trail(d).map((s) => [s.id, s.state]))).toEqual({ request: "done", text: "done", script: "current", framing: "done", captions: "done", summary: "done", review: "todo" });
   });
 
   it("addStep and removeStep write the fields of 6.3 and 6.4", () => {
@@ -345,6 +350,25 @@ describe("stale and draftFinals", () => {
     const q = { ...p, clips: [{ ...p.clips[0], out: 8 }] };
     expect(stale(d, q)).toBe(true);
     expect(stale({ ...d, request: { ...d.request, scope: "stretch" } }, q)).toBe(false);
+  });
+
+  it("stale: a file that only joins the library is not a change of the timeline", () => {
+    const p = placed();
+    const d = withPlan(newDraft("p", { material: ["fala"] }), talkPlan(), timelineKey(p));
+    const more = parseProject({ ...p, assets: [...p.assets, { id: "musica", type: "audio", path: "musica.mp3" }] });
+    expect(stale(d, more)).toBe(false);
+    expect(stale(d, { ...more, clips: [{ ...more.clips[0], out: 8 }] })).toBe(true);
+  });
+
+  it("beatMoment: lines of one file with no words get a picture each, and keep it when moved", () => {
+    const line = (id: string) => ({ id, title: id, seconds: 3, shows: "", how: "", uses: [], type: "camera" as const, source: "fala" });
+    const s: DirectorScript = { title: "", seconds: 9, layout: "sequence", beats: [line("b1"), line("b2"), line("b3")] };
+    const at = s.beats.map((b) => beatMoment(s, b, 30));
+    expect(at).toEqual([5, 15, 25]);
+    const moved = { ...s, beats: [s.beats[2], s.beats[0], s.beats[1]] };
+    expect(moved.beats.map((b) => beatMoment(moved, b, 30))).toEqual([25, 5, 15]);
+    // With words: inside them.
+    expect(beatMoment(s, { ...line("b1"), words: { asset: "fala", from: 4, to: 5 } }, 30)).toBe(4.5);
   });
 
   it("draftFinals: visited only for opened steps, how per field", () => {

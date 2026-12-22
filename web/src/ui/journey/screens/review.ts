@@ -1,8 +1,8 @@
 /** S10. Review: what was done, on the real result, with a way back to any decision (docs/AI-JOURNEY.md 18). */
 import type { AutoEditRun } from "../../../../../src/core/auto-edit.js";
 import { contentKey } from "../../../../../src/core/content-key.js";
-import { beatStarts, leftOut, stations, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
-import { fieldDef, stretchSpan, type DirectorScript, type StepId, type Stretch } from "../../../../../src/core/journey.js";
+import { leftOut, stations, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
+import { stretchSpan, type DirectorScript, type StepId, type Stretch } from "../../../../../src/core/journey.js";
 import { resolveTimeline } from "../../../../../src/core/timeline.js";
 import { t, tn } from "../../../../../src/i18n/index.js";
 import { api } from "../../../api.js";
@@ -12,30 +12,10 @@ import { iconButton, inlineIcon } from "../../icons.js";
 import { markdown } from "../../markdown.js";
 import { memoryTags } from "../../memory-tags.js";
 import { fmtClock } from "../../script-view.js";
+import { blockRow, editBlocks, scriptRows, tile } from "../edit-parts.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import { valueLabel } from "../source-mark.js";
 import type { JourneyCtx } from "../types.js";
-import { typeTag } from "./script.js";
-
-const STEP_ICON: Record<StepId, string> = { text: "textLines", framing: "video", narration: "audio", music: "audio", captions: "textLines" };
-
-/** The decided values of a step, as labels ("19 cuts · Summary · up to 60 s"). */
-function stepValues(step: StepId, fields: Map<string, string>, cuts?: number): string {
-  const v = (f: string) => fields.get(f);
-  const lab = (f: string) => valueLabel(f, v(f));
-  switch (step) {
-    case "text":
-      return [cuts !== undefined ? tn("journey.text.cuts", cuts) : "", lab("text.level"), v("duration") ? lab("duration") : ""].filter(Boolean).join(" · ");
-    case "framing":
-      return [lab("framing.follow"), lab("framing.framing")].filter(Boolean).join(" · ");
-    case "narration":
-      return [lab("narration.model"), v("narration.speed") ? `${Number(v("narration.speed"))}×` : ""].filter(Boolean).join(" · ");
-    case "music":
-      return [lab("music.mood"), lab("music.level"), v("music.duck") === "yes" ? t("journey.whole.ducked") : ""].filter(Boolean).join(", ");
-    case "captions":
-      return [lab("captions.what"), v("captions.lines") ? lab("captions.lines") : "", v("captions.language") && v("captions.language") !== "spoken" ? v("captions.language")! : ""].filter(Boolean).join(" · ");
-  }
-}
 
 function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx): () => void {
   const { main, side } = host;
@@ -51,7 +31,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   const blocks = h("div", { class: "jm-blocks" });
   const mems = h("div", { class: "jm-mems" });
   const left = h("div", { class: "jm-adds" });
-  main.append(h("h1", { class: "jm-h1" }, readOnly ? t("journey.review.stretch", { n: old!.n }) : t("journey.review.title")), tiles, warn, linesEl, blocks, mems, left);
+  main.append(h("h1", { class: "jm-h1" }, readOnly ? t("journey.review.stretch", { n: old!.n }) : t("journey.review.title")), tiles, warn, h("div", { class: "jm-sec" }, blocks, left), h("div", { class: "jm-sec" }, h("div", { class: "jm-small-caps" }, t("journey.step.script")), linesEl), mems);
   const preview = h("div", { class: "jm-preview" });
   const watchHost = h("div", { class: "jm-watch" });
   const refineHost = h("div", { class: "jm-chips" });
@@ -81,12 +61,12 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const s = script();
     const out: HTMLElement[] = [];
     if (st) {
-      if (st.from && Math.abs(st.from - st.to) > 0.5) out.push(h("div", { class: "jm-tile" }, h("b", {}, `${fmtClock(st.from)} → ${fmtClock(st.to)}`), h("span", {}, t("journey.review.length"))));
-      else out.push(h("div", { class: "jm-tile" }, h("b", {}, fmtClock(st.to)), h("span", {}, t("journey.review.length"))));
-      if (st.aspect) out.push(h("div", { class: "jm-tile" }, h("b", {}, st.aspect), h("span", {}, t("journey.review.format"))));
-      if (st.beats) out.push(h("div", { class: "jm-tile" }, h("b", {}, String(st.beats)), h("span", {}, tn("journey.review.beats", st.beats))));
-      if (st.animations) out.push(h("div", { class: "jm-tile" }, h("b", {}, String(st.animations)), h("span", {}, tn("journey.review.animations", st.animations))));
-    } else if (s) out.push(h("div", { class: "jm-tile" }, h("b", {}, fmtClock(s.seconds)), h("span", {}, t("journey.review.length"))));
+      if (st.from && Math.abs(st.from - st.to) > 0.5) out.push(tile(`${fmtClock(st.from)} → ${fmtClock(st.to)}`, t("journey.review.length")));
+      else out.push(tile(fmtClock(st.to), t("journey.review.length")));
+      if (st.aspect) out.push(tile(st.aspect, t("journey.review.format")));
+      if (st.beats) out.push(tile(String(st.beats), tn("journey.review.beats", st.beats)));
+      if (st.animations) out.push(tile(String(st.animations), tn("journey.review.animations", st.animations)));
+    } else if (s) out.push(tile(fmtClock(s.seconds), t("journey.review.length")));
     const report = run?.report ?? stretch?.review.report;
     if (report) {
       const b = iconButton("info", t("journey.review.report"), () => {
@@ -101,7 +81,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         Object.assign(pop.style, { position: "fixed", top: `${r.bottom + 4}px`, right: `${Math.max(8, window.innerWidth - r.right)}px` });
         setTimeout(() => document.addEventListener("pointerdown", away, true));
       }, { cls: "sm flat", data: { act: "report" } });
-      out.push(h("span", { class: "jm-gap" }), b);
+      out.push(b);
     }
     tiles.replaceChildren(...out);
   };
@@ -111,7 +91,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     if (d().build?.basic && !readOnly) {
       const c = h("button", { type: "button", class: "btn sm", "data-act": "connect" }, t("journey.connect"));
       c.onclick = () => ctx.openSettings("assistentes");
-      els.push(h("div", { class: "jm-bar warn" }, inlineIcon("warning", 14), h("span", {}, t("journey.review.basic")), c));
+      els.push(h("div", { class: "jm-bar warn" }, inlineIcon("warning", 14), h("span", { class: "jm-bar-text" }, t("journey.review.basic")), c));
     }
     for (const m of stretch?.review.stillValid ?? []) {
       const keep = h("button", { type: "button", class: "btn sm", "data-act": "memory-keep", "data-memory": m.id }, t("journey.review.keepMemory"));
@@ -126,7 +106,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         if (stretch) stretch = { ...stretch, review: { ...stretch.review, stillValid: (stretch.review.stillValid ?? []).filter((x) => x.id !== m.id) } };
         paintWarn();
       };
-      els.push(h("div", { class: "jm-bar" }, inlineIcon("bookmark", 14), h("span", {}, t("journey.review.stillValid", { text: m.text })), keep, forget));
+      els.push(h("div", { class: "jm-bar" }, inlineIcon("bookmark", 14), h("span", { class: "jm-bar-text" }, t("journey.review.stillValid", { text: m.text })), keep, forget));
     }
     warn.replaceChildren(...els);
   };
@@ -139,7 +119,6 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   const paintLines = () => {
     const s = script();
     if (!s) return linesEl.replaceChildren();
-    const starts = beatStarts(s);
     const order = mismatch().find((m) => m.field === "script.order");
     const els: HTMLElement[] = [];
     if (order) {
@@ -147,57 +126,37 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       f.onclick = () => fix("script.order", order.wanted);
       els.push(h("div", { class: "jm-mismatch" }, h("span", { "data-tip": t("journey.review.orderMismatch", { got: order.got }) }, inlineIcon("warning", 14)), h("span", {}, t("journey.review.orderMismatch", { got: order.got })), ...(readOnly ? [] : [f])));
     }
-    s.beats.forEach((b, i) => {
-      const row = h("div", { class: "jm-rline", "data-beat": b.id }, h("span", { class: "jm-num" }, String(i + 1)), h("span", { class: "jm-muted" }, fmtClock(starts[i])), typeTag(b), h("b", {}, b.title), h("span", { class: "jm-screen" }, b.screen ?? ""), inlineIcon("check", 13));
-      if (!readOnly) row.append(iconButton("pencil", t("journey.review.change"), () => reopen("script", b.id), { cls: "sm flat", data: { act: "line-edit", beat: b.id } }));
-      els.push(row);
-    });
+    els.push(...scriptRows(s, { done: true, ...(readOnly ? {} : { edit: (beat: string) => reopen("script", beat) }) }));
     linesEl.replaceChildren(...els);
   };
 
   const paintBlocks = () => {
     const f = fields();
     const mm = new Map(mismatch().map((m) => [m.field, m]));
-    const els: HTMLElement[] = [];
-    const block = (id: string, icon: string, name: string, values: string, fieldsOf: string[], open: () => void, extra: HTMLElement[] = []) => {
-      const miss = fieldsOf.map((x) => mm.get(x)).find(Boolean);
-      const el = h(
-        readOnly ? "div" : "button",
-        { ...(readOnly ? {} : { type: "button" }), class: `jm-done${miss ? " warn" : ""}`, "data-act": "done-block", ...(id.includes(".") ? { "data-field": id } : { "data-step": id }) },
-        inlineIcon(icon, 14),
-        h("span", { class: "jm-small-caps" }, name),
-        h("span", { class: "jm-done-v" }, values),
-        ...(miss ? [h("span", { "data-tip": t("journey.review.mismatch", { wanted: valueLabel(miss.field, miss.wanted), got: valueLabel(miss.field, miss.got) }) }, inlineIcon("warning", 13))] : []),
-      );
-      if (!readOnly) el.onclick = open;
-      const wrap = h("div", { class: "jm-done-wrap" }, el);
+    const track = readOnly ? undefined : d().music.track?.title;
+    const facts = { ...(!readOnly && d().text.cut.length ? { cuts: d().text.cut.length } : {}), ...(track ? { track } : {}) };
+    const els = editBlocks(stepsOn(), f, facts).map((b) => {
+      const miss = b.fields.map((x) => mm.get(x)).find(Boolean);
+      const extra: HTMLElement[] = [];
       if (miss && !readOnly) {
         const fx = h("button", { type: "button", class: "btn sm", "data-act": "mismatch-fix", "data-field": miss.field }, t("journey.review.fix"));
         fx.onclick = () => fix(miss.field, miss.wanted);
-        wrap.append(fx);
+        extra.push(fx);
       }
-      wrap.append(...extra);
-      els.push(wrap);
-    };
-    const cuts = readOnly ? undefined : d().text.cut.length || undefined;
-    for (const step of stepsOn()) {
-      const extra: HTMLElement[] = [];
-      if (step === "captions") extra.push(iconButton("textLines", t("journey.review.lines"), () => ctx.openText({ tab: "captions" }), { cls: "sm flat", data: { act: "captions-lines" } }));
-      block(step, STEP_ICON[step], t(`journey.step.${step}` as "journey.step.text"), stepValues(step, f, cuts), [...f.keys()].filter((x) => x.startsWith(`${step}.`)), () => reopen(step), extra);
-    }
-    for (const [id, icon] of [["animations.on", "motion"], ["broll.on", "image"], ["voice.improve", "audio"], ["sounds.on", "audio"], ["cuts.pace", "film"]] as const) {
-      const v = f.get(id);
-      if (v === undefined || !fieldDef(id)) continue;
-      const shown = id === "animations.on" && v === "yes" && f.get("animations.style") ? f.get("animations.style")! : valueLabel(id, v);
-      block(id, icon, t(`journey.whole.${id === "animations.on" ? "animations" : id === "broll.on" ? "broll" : id === "voice.improve" ? "voice" : id === "sounds.on" ? "sounds" : "pace"}` as "journey.whole.cuts"), shown, [id], () => reopen("script"));
-    }
+      if (b.id === "captions") extra.push(iconButton("textLines", t("journey.review.lines"), () => ctx.openText({ tab: "captions" }), { cls: "sm flat", data: { act: "captions-lines" } }));
+      return blockRow(b, {
+        extra,
+        ...(readOnly ? {} : { open: () => reopen(b.screen) }),
+        ...(miss ? { warn: t("journey.review.mismatch", { wanted: valueLabel(miss.field, miss.wanted), got: valueLabel(miss.field, miss.got) }) } : {}),
+      });
+    });
     blocks.replaceChildren(...els);
     mems.replaceChildren(...(run?.memories?.length ? [memoryTags(run.memories, () => ctx.openSettings("memorias"), { label: true })] : []));
     left.replaceChildren(
       ...(readOnly
         ? []
         : leftOut(d())
-            .filter((l) => l.applicable)
+            .filter((l) => l.applicable && !stepsOn().includes(l.id))
             .map((l) => {
               const c = h("button", { type: "button", class: "jm-chip dashed", "data-act": "left-out", "data-step": l.id }, inlineIcon("plus", 12), t(`journey.step.${l.id}` as "journey.step.text"));
               c.onclick = () => {
@@ -215,7 +174,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const sp = span();
     const len = sp ? sp.end - sp.start : (stretch?.review.stats.to ?? 0);
     const playing = !!stopWatch && ctx.playback.playing();
-    const b = h("button", { type: "button", class: "btn", "data-act": "watch" }, inlineIcon(playing ? "pause" : "play", 14), h("span", {}, t("journey.review.watch")), h("span", { class: "jm-muted" }, ` · ${fmtClock(len)}`));
+    const b = h("button", { type: "button", class: "btn jm-watch-btn", "data-act": "watch" }, inlineIcon(playing ? "pause" : "play", 14), h("span", {}, t("journey.review.watch")), h("span", { class: "jm-muted" }, ` · ${fmtClock(len)}`));
     b.onclick = () => {
       if (stopWatch && ctx.playback.playing()) {
         ctx.playback.pause();
@@ -271,15 +230,24 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         return c;
       }),
     );
-    const input = h("input", { type: "text", "data-act": "adjust-input", maxlength: "500", placeholder: t("journey.review.ask"), "aria-label": t("journey.review.ask"), disabled: working || d().build?.basic === true }) as HTMLInputElement;
-    const go = h("button", { type: "submit", class: "ib sm flat", "aria-label": t("journey.ask.send") }, working ? spinner(14) : inlineIcon("send", 15));
-    const form = h("form", { class: "jm-ask" }, inlineIcon("sparkle", 14), input, go);
+    // The same box as the assistant's: Enter sends, Shift+Enter breaks the line. What was typed stays while the screen is drawn again.
+    const kept = adjust.querySelector<HTMLTextAreaElement>("[data-act=adjust-input]")?.value ?? "";
+    const input = h("textarea", { rows: 2, "data-act": "adjust-input", maxlength: "500", placeholder: t("journey.review.ask"), "aria-label": t("journey.review.ask"), disabled: working || d().build?.basic === true }) as HTMLTextAreaElement;
+    input.value = working ? "" : kept;
+    const go = h("button", { type: "submit", class: "ib sm jm-ask-send", "aria-label": t("journey.ask.send"), "data-tip": t("journey.ask.send"), disabled: input.disabled }, working ? spinner(14) : inlineIcon("send", 15));
+    const form = h("form", { class: "jm-ask" }, input, h("div", { class: "jm-ask-bar" }, inlineIcon("sparkle", 14), h("span", { class: "jm-gap" }), go));
     form.onsubmit = (e) => {
       e.preventDefault();
       const v = input.value.trim();
       if (v) void send(v, v.slice(0, 40));
     };
-    input.onkeydown = (e) => e.stopPropagation();
+    input.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    };
     adjust.replaceChildren(form);
   };
 

@@ -1,5 +1,5 @@
 /** S4. Script: the idea of the video, line by line (docs/AI-JOURNEY.md 12). */
-import { beatStarts, canReorder, cutKeys, leftOut, moveBeat, removeBeat, restoreBeat, setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
+import { beatMoment, beatStarts, canReorder, cutKeys, leftOut, moveBeat, removeBeat, restoreBeat, setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
 import { DURATION_BUCKETS, type ScriptBeat } from "../../../../../src/core/journey.js";
 import { t, tn } from "../../../../../src/i18n/index.js";
 import { api } from "../../../api.js";
@@ -36,7 +36,7 @@ export function beatThumb(ctx: JourneyCtx, b: ScriptBeat, cls = "jm-thumb"): HTM
   const a = id ? ctx.store.project.assets.find((x) => x.id === id) : undefined;
   if (a && (a.type === "video" || a.type === "image")) {
     const len = ctx.sources().get(a.id)?.duration ?? 0;
-    const at = b.words ? b.words.from : len * 0.1;
+    const at = beatMoment(ctx.draft().script, b, len);
     return h("img", { class: cls, src: api.footageThumbUrl(a.id, at), alt: "", loading: "lazy", draggable: "false" });
   }
   return h("span", { class: `${cls} jm-thumb-icon`, style: `background:${TYPE_COLOR[b.type]}22;color:${TYPE_COLOR[b.type]}` }, inlineIcon(TYPE_ICON[b.type], 16));
@@ -150,7 +150,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   };
 
   // ------------------------------------------------------------ the lines (7 to 11, 16)
-  const cells = (b: ScriptBeat, i: number, starts: number[], lay: Layout, prev: ScriptBeat | undefined): HTMLElement[] => {
+  const cells = (b: ScriptBeat, i: number, starts: number[], lay: Layout, prev: ScriptBeat | undefined, has: { third: boolean; fourth: boolean }): HTMLElement[] => {
     const d = ctx.draft();
     const s = d.script!;
     const grip = h("button", { type: "button", class: "jm-grip", "data-act": "beat-drag", "data-beat": b.id, "aria-label": t("journey.script.drag"), "data-tip": canReorder(d, ctx.store.project, assistant()) ? t("journey.script.drag") : t("journey.script.dragOff"), disabled: !reorderable() && canReorder(d, ctx.store.project, assistant()) }, inlineIcon("grip", 14));
@@ -192,7 +192,9 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         ...(b.says ? [h("q", { class: "jm-says" }, b.says)] : []),
         ...(b.says || narrated
           ? [h("div", { class: "jm-muted jm-from" }, narrated ? t("journey.script.narration") : moved ? t("journey.script.moved", { time: fmtClock(b.words!.from) }) : b.words ? t("journey.script.fromSpeech") : "")]
-          : []),
+          : b.type === "camera"
+            ? [h("div", { class: "jm-muted" }, t("journey.script.ownSound"))]
+            : []),
       );
       fourth = h("div", { class: "jm-c4 jm-screen" }, b.screen ?? "");
     }
@@ -202,7 +204,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       paint();
     }, { cls: "sm flat jm-beat-rm", data: { act: "beat-remove", beat: b.id }, disabled: revising });
     void s;
-    return [first, second, third, fourth, rm];
+    return [first, second, ...(has.third ? [third] : []), ...(has.fourth ? [fourth] : []), rm];
   };
 
   /** Keeps the text true to a script change (removing a camera line cuts its words). */
@@ -261,7 +263,16 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const lay = layoutOf(d);
     const starts = beatStarts(s);
     const colKeys = lay === "layers" ? ["when", "over", "where", "sound"] : lay === "single" ? ["time", "happens", "screen", "sound"] : lay === "scenes" ? ["scene", "sees", "hears", "screen"] : ["shot", "sees", "hears", "screen"];
-    cols.replaceChildren(...colKeys.map((k) => h("span", {}, t(`journey.script.col.${k}` as "journey.script.col.shot"))), h("span", {}));
+    // A column with nothing in any line is not drawn: the others take its room.
+    const has = {
+      third: s.beats.some((b) => (lay === "layers" ? !!b.place : lay === "single" ? !!b.screen : !!b.says || b.uses.includes("narration"))),
+      fourth: s.beats.some((b) => (lay === "layers" || lay === "single" ? !!b.sound : !!b.screen)),
+    };
+    for (const el of [cols, list]) {
+      el.classList.toggle("no-third", !has.third);
+      el.classList.toggle("no-fourth", !has.fourth);
+    }
+    cols.replaceChildren(...colKeys.filter((_, i) => (i !== 2 || has.third) && (i !== 3 || has.fourth)).map((k) => h("span", {}, t(`journey.script.col.${k}` as "journey.script.col.shot"))), h("span", {}));
     list.classList.toggle("dim", revising);
     const rows: HTMLElement[] = [];
     if (lay === "layers" && s.background) {
@@ -273,7 +284,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       rows.push(h("div", { class: "jm-empty" }, t("journey.script.empty")));
     }
     s.beats.forEach((b, i) => {
-      const row = h("div", { class: `jm-beat t-${b.type}${open === b.id ? " open" : ""}`, role: "listitem", tabindex: "0", "data-act": "beat", "data-beat": b.id }, ...cells(b, i, starts, lay, s.beats[i - 1]));
+      const row = h("div", { class: `jm-beat t-${b.type}${open === b.id ? " open" : ""}`, role: "listitem", tabindex: "0", "data-act": "beat", "data-beat": b.id }, ...cells(b, i, starts, lay, s.beats[i - 1], has));
       row.onclick = (e) => {
         if (revising) return;
         if ((e.target as HTMLElement).closest("button, input, textarea, form")) return;

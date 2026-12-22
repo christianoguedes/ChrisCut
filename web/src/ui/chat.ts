@@ -17,6 +17,7 @@
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
 import { api, type JourneyBuild } from "../api.js";
+import { splitError } from "./error-text.js";
 import { h } from "./dom.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 import type { AutoEditOptions } from "../../../src/core/auto-edit.js";
@@ -102,13 +103,14 @@ const TEXT_COLLAPSED = "chrisCut.textAssistantCollapsed";
 /**
  * How another screen docks the panel (Edit with AI's side column and its overlay, docs/AI-JOURNEY.md 17.3):
  * `compact` draws it smaller in a narrow place; `expand` adds the button that moves it to the
- * bigger place and back; `intercept` takes a message written in the box before it goes to the
+ * bigger place and back; `minimise` adds the one that leaves only the panel's head; `intercept` takes a message written in the box before it goes to the
  * assistant (the journey's change to its plan before the build), or null to send it as usual;
  * `placeholder` replaces the box's hint.
  */
 export interface DockOptions {
   compact?: boolean;
   expand?: { on: boolean; toggle(): void };
+  minimise?: { on: boolean; toggle(): void };
   intercept?: () => ((text: string) => Promise<void>) | null;
   placeholder?: string;
 }
@@ -157,6 +159,7 @@ export class ChatPanel {
   });
   private guideBtn = iconButton("motion", t("animGuide.options"), () => this.setGuideOpen(this.guide.panel.hidden), { cls: "sm flat chat-guide-btn", data: { act: "guide" } });
   private collapseBtn = iconButton("right", t("chat.collapse"), () => this.setCollapsed(!this.root.classList.contains("collapsed")), { cls: "sm flat chat-collapse", data: { act: "collapse" } });
+  private minBtn = iconButton("down", t("journey.chat.minimise"), () => this.dockOpts.minimise?.toggle(), { cls: "sm flat chat-min", data: { act: "chat-min" } });
   private expandBtn = iconButton("expand", t("journey.ask.open"), () => this.dockOpts.expand?.toggle(), { cls: "sm flat chat-expand", data: { act: "chat-expand" } });
   private dockOpts: DockOptions = {};
   /** A message taken by `DockOptions.intercept` is on its way. */
@@ -166,6 +169,7 @@ export class ChatPanel {
     this.home = host;
     this.collapseBtn.hidden = true;
     this.expandBtn.hidden = true;
+    this.minBtn.hidden = true;
     const head = h(
       "div",
       { class: "chat-head" },
@@ -175,6 +179,7 @@ export class ChatPanel {
       (this.historyBtn = iconButton("history", t("chat.history"), () => void this.toggleHistory(), { cls: "sm flat chat-history-btn" })),
       iconButton("newChat", t("chat.newChat"), () => void this.reset(), { cls: "sm flat" }),
       this.collapseBtn,
+      this.minBtn,
       this.expandBtn,
     );
     this.agent.addEventListener("change", () => void this.switchAgent(this.agent.value));
@@ -285,8 +290,18 @@ export class ChatPanel {
     this.screenChip.hidden = screen !== "text";
     // Collapsing to a strip is the Text screen's; another screen may give a bigger place instead.
     this.collapseBtn.hidden = screen !== "text";
-    this.dockOpts = host ? { compact: o.compact, expand: o.expand, intercept: o.intercept, placeholder: o.placeholder } : {};
+    this.dockOpts = host ? { compact: o.compact, expand: o.expand, minimise: o.minimise, intercept: o.intercept, placeholder: o.placeholder } : {};
     this.root.classList.toggle("compact", !!this.dockOpts.compact);
+    const min = this.dockOpts.minimise;
+    this.minBtn.hidden = !min;
+    this.root.classList.toggle("minimised", !!min?.on);
+    if (min) {
+      setIcon(this.minBtn, min.on ? "up" : "down");
+      const tip = min.on ? t("journey.chat.restore") : t("journey.chat.minimise");
+      this.minBtn.dataset.tip = tip;
+      this.minBtn.setAttribute("aria-label", tip);
+      this.minBtn.setAttribute("aria-expanded", String(!min.on));
+    }
     this.expandBtn.hidden = !this.dockOpts.expand;
     if (this.dockOpts.expand) {
       const on = this.dockOpts.expand.on;
@@ -1323,13 +1338,21 @@ function itemEl(item: ChatItem): HTMLElement {
         ...item.recent.map((r) => h("p", { class: `sum-${r.who}` }, h("b", {}, r.who === "user" ? t("chat.summaryYou") : t("chat.summaryAssistant")), " ", r.text)),
         h("p", { class: "sum-note" }, t("chat.summaryNote")),
       );
-    case "error":
+    case "error": {
+      const { head, detail } = splitError(item.text);
       return h(
         "div",
-        { class: "msg error" },
-        item.text,
-        /⚙|Settings|Configurações|Configuración|设置/.test(item.text) ? h("div", {}, h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, t("chat.openSettings"))) : null,
+        { class: "msg error", role: "alert" },
+        inlineIcon("warning", 15),
+        h(
+          "div",
+          { class: "err-body" },
+          h("div", {}, head),
+          detail ? h("details", {}, h("summary", {}, t("chat.errorDetail")), h("pre", {}, detail)) : null,
+          /⚙|Settings|Configurações|Configuración|设置/.test(item.text) ? h("button", { class: "btn sm primary", onclick: () => openSettingsHook?.() }, t("chat.openSettings")) : null,
+        ),
       );
+    }
   }
 }
 

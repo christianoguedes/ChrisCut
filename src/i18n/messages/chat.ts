@@ -75,6 +75,7 @@ export default {
   "chat.permDenied": { en: "Not allowed:", pt: "Não permitido:", es: "No permitido:", zh: "未允许：" },
   "chat.allow": { en: "Allow", pt: "Permitir", es: "Permitir", zh: "允许" },
   "chat.deny": { en: "Deny", pt: "Negar", es: "Denegar", zh: "拒绝" },
+  "chat.errorDetail": { en: "Details", pt: "Detalhes", es: "Detalles", zh: "详情" },
   "chat.openSettings": { en: "Open Settings", pt: "Abrir Configurações", es: "Abrir Configuración", zh: "打开设置" },
   "chat.newChat": { en: "New conversation (this one stays in the history)", pt: "Nova conversa (esta fica no histórico)", es: "Nueva conversación (esta queda en el historial)", zh: "新对话（当前对话保留在历史中）" },
   "chat.attach": { en: "Attach files (or drag them here)", pt: "Anexar arquivos (ou arraste para cá)", es: "Adjuntar archivos (o arrástralos aquí)", zh: "添加附件（或拖到这里）" },

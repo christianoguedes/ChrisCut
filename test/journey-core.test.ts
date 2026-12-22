@@ -380,7 +380,7 @@ describe("the build's block", () => {
       steps: plan.steps.map((s) => ({ id: s.id, on: s.on, visited: true })),
       script: plan.script,
       ordered: true,
-      decisions: { framing: [{ beat: "b1", target: { t: 12.4, box: [0.21, 0.1, 0.48, 0.92] } }], narration: [], captions: { what: "all" } },
+      decisions: { framing: [{ beat: "b1", target: { t: 12.4, box: [0.21, 0.1, 0.48, 0.92] } }, { beat: "b2", offset: { x: 0, y: -0.125 } }, { beat: "b3", center: true }], narration: [], captions: { what: "all" } },
       done: ["19 cuts by the text"],
     });
     expect(block).toContain('<journey-plan id="j4c81kq0z" kind="talk" scope="video">');
@@ -388,7 +388,10 @@ describe("the build's block", () => {
     expect(block).toContain("- captions.lines = two (asked)");
     expect(block).toContain("- text.level = standard (default)");
     expect(block).toContain("done in code before your turn (do not redo, do not undo): 19 cuts by the text");
-    expect(block).toContain("- framing [b1]: follow the person at t=12.4 box=[0.21,0.1,0.48,0.92]");
+    expect(block).toContain("- framing [b1]: follow the person at t=12.4 box=[0.21,0.1,0.48,0.92]\n");
+    // The frame put by hand goes with the words auto_reframe takes.
+    expect(block).toMatch(/- framing \[b2\]: the person the camera finds · offset: \{x: 0, y: -0\.1[23]\} \(set by the person/);
+    expect(block).toContain("- framing [b3]: the person the camera finds · center: true (set by the person");
     expect(block).toContain("order: set by the person by hand.");
     // The Text step's cuts are done in code: not left to the assistant, no progress step for them.
     expect(block).not.toContain("cuts already applied");

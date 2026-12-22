@@ -1,4 +1,4 @@
-/** The footer of a step screen (docs/AI-JOURNEY.md 6.4): Next is the next station, or the build on the last step. */
+/** The footer of a step screen (docs/AI-JOURNEY.md 6.4): Next is the next station; the build is on the summary, the last one. */
 import { stations, type JourneyDraft } from "../../../../src/core/journey-draft.js";
 import { t } from "../../../../src/i18n/index.js";
 import type { JourneyCtx } from "./types.js";
@@ -11,7 +11,8 @@ function after(d: JourneyDraft, screen: string): string[] {
 
 export function nextSpec(ctx: JourneyCtx): { label: string; onClick(): void; build?: boolean; disabled?: boolean; act?: string } {
   const d = ctx.draft();
-  const to = d.plan ? after(d, d.screen)[0] : undefined;
+  // A step opened though it is out of the trail goes on to the summary: only the summary builds.
+  const to = d.plan ? (after(d, d.screen)[0] ?? "summary") : undefined;
   if (!to || to === "review") {
     const piece = d.plan?.scope === "piece" || d.plan?.kind === "animated";
     const again = d.build?.state === "done";

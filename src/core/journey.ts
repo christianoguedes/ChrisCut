@@ -854,7 +854,7 @@ export interface FinalField {
 }
 
 export interface BuildDecisions {
-  framing: { beat: string; target?: { t: number; box: [number, number, number, number] } }[];
+  framing: { beat: string; target?: { t: number; box: [number, number, number, number] }; offset?: { x: number; y: number }; center?: boolean }[];
   narration: { beat: string; text: string; tone?: string }[];
   music?: { from: "own" | "catalog"; id: string };
   captions: {
@@ -951,7 +951,12 @@ export function journeyPlanBlock(
   const d = b.decisions;
   if (d && (d.framing.length || d.narration.length || d.music || d.captions)) {
     out.push("decisions:");
-    for (const f of d.framing) out.push(`- framing [${f.beat}]: ${f.target ? `follow the person at t=${fmtT(f.target.t)} box=[${f.target.box.map((x) => Math.round(x * 100) / 100).join(",")}]` : "the person the camera finds"}`);
+    const r2 = (x: number) => Math.round(x * 100) / 100;
+    for (const f of d.framing) {
+      // Where the frame was put by hand: the same words auto_reframe takes.
+      const aim = f.center ? " · center: true" : f.offset ? ` · offset: {x: ${r2(f.offset.x)}, y: ${r2(f.offset.y)}}` : "";
+      out.push(`- framing [${f.beat}]: ${f.target ? `follow the person at t=${fmtT(f.target.t)} box=[${f.target.box.map(r2).join(",")}]` : "the person the camera finds"}${aim ? `${aim} (set by the person; pass it to auto_reframe)` : ""}`);
+    }
     for (const n of d.narration) out.push(`- narration [${n.beat}]${n.tone ? ` (tone: ${cleanLine(n.tone, 40)})` : ""}: "${cleanLine(n.text, 600)}"`);
     if (d.music) out.push(d.music.from === "own" ? `- music: own track "${cleanLine(d.music.id, 260)}"` : `- music: catalog track id "${cleanLine(d.music.id, 120)}" (download it first)`);
     if (stepOn.get("captions")?.on) {

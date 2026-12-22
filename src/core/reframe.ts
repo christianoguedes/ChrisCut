@@ -664,11 +664,11 @@ export function offsetFor(box: readonly number[], g: ReframeGeometry, u: number,
  * one moment (the Edit with AI journey's Framing step draws it). No box: the window sits at
  * `position` sideways, in the middle vertically.
  */
-export function cropFor(box: readonly number[] | null, framing: ReframeFraming, source: Size, frame: Size, position: "center" | "left" | "right" = "center"): { left: number; top: number; width: number; height: number } {
+export function cropFor(box: readonly number[] | null, framing: ReframeFraming, source: Size, frame: Size, position: "center" | "left" | "right" = "center", aim: ReframeAim = {}): { left: number; top: number; width: number; height: number } {
   const g = reframeGeometry(source, frame, framing);
   let u: number;
   let v: number;
-  if (box) ({ u, v } = aimPoint(box, g));
+  if (box) ({ u, v } = aimPoint(box, g, aim));
   else {
     u = position === "left" ? g.u[0] : position === "right" ? g.u[1] : (g.u[0] + g.u[1]) / 2;
     v = (g.v[0] + g.v[1]) / 2;

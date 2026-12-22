@@ -651,11 +651,19 @@ body.assistant-docked .panel.chatcol { display: none; }
 .tool-run-toggle:hover { background: var(--panel-2); color: var(--text); }
 .msg.tool { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
 .msg.tool.ok .ico { color: #4caf7a; }
-.msg.tool.error .ico, .msg.tool.error .detail { color: var(--danger); }
-.msg.tool .detail { width: 100%; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 160px; overflow: auto; }
-.msg.tool > span:not(.ico) { min-width: 0; }
+.msg.tool.error .ico { color: var(--danger); }
+.msg.tool > span:not(.ico) { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.msg.tool > .ico { flex: none; }
 .msg.tool img { width: 100%; max-height: 220px; object-fit: contain; background: #000; border-radius: 4px; border: 1px solid var(--line); }
-.msg.error { color: var(--danger); font-size: 12px; background: #e5534b14; padding: 6px 8px; border-radius: 6px; }
+/* What a tool answered, errors and code: a quiet box in the code font, an accent on its edge when it failed. */
+.msg.tool .detail { width: 100%; min-width: 0; max-height: 180px; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #0f1114; color: #c9ced5; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.tool.error .detail { border-left: 3px solid var(--danger); }
+.msg.error { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 9px; background: color-mix(in srgb, var(--danger) 9%, var(--panel)); color: var(--text); font-size: 12.5px; line-height: 1.5; }
+.msg.error > .ii { flex: none; margin: 2px 0 0; color: var(--danger); }
+.msg.error > .err-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.error details { width: 100%; }
+.msg.error summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.msg.error pre { max-height: 220px; margin: 6px 0 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #0f1114; color: #c9ced5; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-composer { margin: 8px 10px 10px; border: 1px solid #333a44; border-radius: 12px; background: #16191d; display: flex; flex-direction: column; }
 .chat-composer:focus-within { border-color: #4a525e; }
 .chat-composer textarea { border: 0; background: none; resize: none; font-size: 13px; line-height: 1.45; padding: 10px 12px 4px; min-height: 44px; max-height: 200px; outline: none; box-shadow: none; }

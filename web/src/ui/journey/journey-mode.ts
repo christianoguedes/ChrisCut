@@ -4,9 +4,8 @@
  * (history, persistence), the preview it moves in and out, and the server events; every screen
  * is a module that registers itself here and draws inside the main and side columns.
  */
-import { contentKey } from "../../../../src/core/content-key.js";
 import {
-  addStep, afterTextEditor, draftProject, editorBase, editorProposals, handRanges, leftOut, newDraft, removeStep, stale, stations, storable, targetSeconds, textDoc, trail, value,
+  addStep, afterTextEditor, draftProject, editorBase, editorProposals, handRanges, leftOut, newDraft, removeStep, stale, stations, storable, targetSeconds, textDoc, timelineKey, trail, value,
   type JourneyDraft, type JourneyScreenId,
 } from "../../../../src/core/journey-draft.js";
 import { PAUSE_CUT_DEFAULT } from "../../../../src/core/text-journey.js";
@@ -16,7 +15,7 @@ import { buildScript, type ScriptDoc, type ScriptSources } from "../../../../src
 import type { SourceInfo } from "../../../../src/core/timeline.js";
 import { t, tn } from "../../../../src/i18n/index.js";
 import type { ServerEvent } from "../../../../src/server/types.js";
-import type { Project } from "../../../../src/schema/project.js";
+import { ASPECT_SIZES, frameSize, type Project, type SubtitleStyle } from "../../../../src/schema/project.js";
 import type { EditorStore } from "../../state/store.js";
 import { api } from "../../api.js";
 import { spinner } from "../ai-busy.js";
@@ -29,6 +28,7 @@ import { player } from "../player.js";
 import { fmtClock } from "../script-view.js";
 import { ScriptCache, setTextPrefs, type AiTextLink, type PreviewMap, type TextPlayback } from "../text-mode.js";
 import type { DockOptions } from "../chat.js";
+import type { DraftHandles } from "../handles.js";
 import { revise } from "./ask.js";
 import { sourceMark } from "./source-mark.js";
 import type { JourneyCtx, JourneyFooter, JourneyScreenModule, SettingsSection } from "./types.js";
@@ -41,6 +41,27 @@ const HISTORY = 50;
 const JOIN_MS = 800;
 const SAVE_MS = 400;
 const STORE_MAX = 300_000;
+/** How the person left the side column: its width, the assistant's height in it, the assistant minimised. */
+const LAYOUT_KEY = "chrisCut.journeyLayout";
+interface Layout {
+  side?: number;
+  talk?: number;
+  min?: boolean;
+}
+function readLayout(): Layout {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") as Layout;
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+    return { side: num(raw?.side), talk: num(raw?.talk), min: raw?.min === true };
+  } catch {
+    return {};
+  }
+}
+/** The side column's limits (px), and what the main column always keeps. */
+const SIDE_MIN = 260;
+const MAIN_MIN = 420;
+const TALK_MIN = 150;
+const SCREEN_MIN = 120;
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 export interface JourneyModeEnv {
@@ -113,12 +134,18 @@ export class JourneyMode {
   private readonly sideScroll = h("div", { class: "jm-side-scroll" });
   /** The assistant's place at the bottom of the side column, when the step has one. */
   private readonly talkSlot = h("div", { class: "jm-talk", "data-act": "journey-talk", hidden: true });
+  /** The dividers: the side column's width, and the assistant's height inside it. */
+  private readonly sideGrip = h("div", { class: "jm-divider side", role: "separator", tabindex: "0", "aria-orientation": "vertical", "data-act": "side-resize", "aria-label": t("journey.side.resize"), "data-tip": t("journey.side.resize") });
+  private readonly talkGrip = h("div", { class: "jm-divider talk", role: "separator", tabindex: "0", "aria-orientation": "horizontal", "data-act": "talk-resize", "aria-label": t("journey.chat.resize"), "data-tip": t("journey.chat.resize"), hidden: true });
+  private layout: Layout = readLayout();
   private readonly assist = h("aside", { class: "jm-assist", hidden: true });
   private readonly foot = h("footer", { class: "jm-foot", hidden: true });
   private readonly footBack = h("button", { type: "button", class: "btn jm-back", "data-act": "jm-back" }) as HTMLButtonElement;
   private readonly footRemove = h("button", { type: "button", class: "jm-remove", "data-act": "jm-remove" }) as HTMLButtonElement;
   private readonly footExtra = h("div", { class: "jm-foot-extra" });
   private readonly footCount = h("span", { class: "jm-count" });
+  /** Back to the summary from a step opened from it: one click, not every step again (6.4). */
+  private readonly footSummary = h("button", { type: "button", class: "btn jm-next", "data-act": "to-summary", hidden: true }) as HTMLButtonElement;
   private readonly footNext = h("button", { type: "button", class: "btn jm-next", "data-act": "jm-next" }) as HTMLButtonElement;
   private footer: JourneyFooter | null = null;
 
@@ -133,7 +160,9 @@ export class JourneyMode {
   private docMemo: { project: unknown; media: unknown; req: unknown; v: number; doc: ScriptDoc } | null = null;
   private current: { id: JourneyScreenId; unmount: () => void; drop: (() => void)[] } | null = null;
   private eventFns = new Set<(ev: ServerEvent) => void>();
-  private previewing: { captions: boolean } | null = null;
+  private previewing: { captions: boolean; draft: boolean; onCaption?(patch: Partial<SubtitleStyle>): void } | null = null;
+  /** The caption as it is being dragged on the preview: shown at once, in the draft when the drag ends. */
+  private captionLive: Partial<SubtitleStyle> | null = null;
   private selected: string[] = [];
   /** Read-only review of an older stretch (18.2). */
   private stretch_: Stretch | null = null;
@@ -158,7 +187,14 @@ export class JourneyMode {
     this.assistBtn.onclick = () => this.toggleAssistant();
     const leave = iconButton("close", t("journey.leave"), () => this.leaveClick(leave), { cls: "flat", data: { act: "jm-leave" } });
     this.head.append(leave, this.titleEl, this.trailEl, this.assistBtn);
-    this.side.append(this.sideScroll, this.talkSlot);
+    this.side.append(this.sideGrip, this.sideScroll, this.talkGrip, this.talkSlot);
+    this.bindDivider(this.sideGrip, "side");
+    this.bindDivider(this.talkGrip, "talk");
+    this.applyLayout();
+    window.addEventListener("resize", () => {
+      if (this.open_) this.applyLayout();
+    });
+    this.footSummary.onclick = () => this.go("summary");
     const body = h("div", { class: "jm-body" }, this.main, this.side, this.assist);
     this.footBack.onclick = () => (this.footer?.back ? this.footer.back.onClick() : this.back());
     this.footRemove.onclick = () => this.footer?.remove?.onClick();
@@ -175,7 +211,7 @@ export class JourneyMode {
       this.afterChange();
       this.go("review");
     };
-    this.foot.append(this.footBack, this.footRemove, h("span", { class: "jm-foot-gap" }), this.footExtra, this.footCount, this.footCancel, this.footNext);
+    this.foot.append(this.footBack, this.footRemove, h("span", { class: "jm-foot-gap" }), this.footExtra, this.footCount, this.footCancel, this.footNext, this.footSummary);
     this.root.append(this.head, this.bars, body, this.foot);
     this.ctx = this.makeCtx();
     env.store.on((reason) => {
@@ -248,7 +284,7 @@ export class JourneyMode {
     if (o.fromText && d?.plan && !d.build) {
       // Back from the Text editor (11.5): the step starts again from the text as it was left there.
       const { doc } = textDoc(store.project, d, this.sources(), this.cache.scripts);
-      d = this.drafts[this.file] = { ...afterTextEditor(d, doc, contentKey(store.project)), screen: "text", at: Date.now() };
+      d = this.drafts[this.file] = { ...afterTextEditor(d, doc, timelineKey(store.project)), screen: "text", at: Date.now() };
       this.docMemo = null;
       this.saveNow();
     }
@@ -332,7 +368,7 @@ export class JourneyMode {
     if (id === "review" || id === "building" || id === "request") this.reopenCopy = null;
     if (!this.stretch_) {
       const d = this.draft();
-      const visited = (STEP_ORDER as readonly string[]).includes(id) ? { ...d.visited, [id]: true as const } : d.visited;
+      const visited = (STEP_ORDER as readonly string[]).includes(id) || id === "script" || id === "summary" ? { ...d.visited, [id]: true as const } : d.visited;
       this.drafts[this.file] = { ...d, screen: id, visited };
       this.scheduleSave();
     }
@@ -373,8 +409,10 @@ export class JourneyMode {
 
   next(): void {
     const ids = stations(this.draft());
-    const i = ids.indexOf(this.current?.id ?? "request");
-    const to = ids[i + 1];
+    const at = this.current?.id ?? "request";
+    // "Without …" takes the step being left out of the trail: the next one is the first after its place.
+    const all = [...STEP_ORDER.filter((s) => s !== "text"), "summary"] as JourneyScreenId[];
+    const to = ids.includes(at) ? ids[ids.indexOf(at) + 1] : at === "text" ? "script" : ids.find((x) => all.indexOf(x) > all.indexOf(at));
     if (to === "review" && !this.draft().build) {
       void this.build();
       return;
@@ -423,6 +461,7 @@ export class JourneyMode {
     this.paintHead();
     this.paintBars();
     this.paintFooter();
+    this.refreshPreview();
     for (const fn of this.eventFns) fn({ type: "journey-draft" } as unknown as ServerEvent);
   }
 
@@ -504,7 +543,7 @@ export class JourneyMode {
 
   // ------------------------------------------------------------ preview
 
-  private showPreview(host: HTMLElement, o: { captions?: boolean } = {}): void {
+  private showPreview(host: HTMLElement, o: { captions?: boolean; onCaption?(patch: Partial<SubtitleStyle>): void } = {}): void {
     if (this.previewing) this.closePreview();
     const stage = h("div", { class: "jm-stage" });
     const play = h("div", { class: "jm-play" });
@@ -512,15 +551,131 @@ export class JourneyMode {
     this.mover.move($("stage"), stage);
     this.mover.move($("captionBar"), stage);
     this.mover.move(document.querySelector<HTMLElement>(".center > .transport")!, play);
-    this.previewing = { captions: !!o.captions };
+    const size = this.frame();
+    stage.style.setProperty("--ar", String(size.width / size.height));
     const built = !!this.draft().build || !!this.stretch_;
-    this.env.previewProject(built ? null : (p) => this.draftProject(p, !!o.captions));
+    this.previewing = { captions: !!o.captions, draft: !built, ...(o.onCaption ? { onCaption: o.onCaption } : {}) };
+    this.refreshPreview();
     this.env.fit();
+  }
+
+  /** The frame's size the preview shows: the draft's format, else the project's. */
+  private frame(): { width: number; height: number } {
+    const a = this.stretch_ || this.draft().build ? undefined : (value(this.draft(), "format.aspect") as keyof typeof ASPECT_SIZES | undefined);
+    return (a && ASPECT_SIZES[a]) || frameSize(this.env.store.project);
+  }
+
+  /** The draft on the preview, drawn again after every change of it (a new map: the old one's picture is kept). */
+  private refreshPreview(): void {
+    const v = this.previewing;
+    if (!v) return;
+    const live = this.captionLive;
+    this.env.previewProject(
+      !v.draft
+        ? null
+        : (p) => {
+            const q = this.draftProject(p, v.captions);
+            return live ? { ...q, subtitles: { ...q.subtitles, style: { ...q.subtitles.style, ...live } } } : q;
+          },
+    );
+  }
+
+  /**
+   * What the preview's handles may do while the journey shows it: before the build only the
+   * caption moves, in the draft (Ctrl+Z here takes it back); nothing touches the project. Null: not ours.
+   */
+  previewHandles(): DraftHandles | null {
+    const v = this.previewing;
+    if (!this.open_ || !v) return null;
+    const take = v.onCaption;
+    if (!v.draft || !take) return {};
+    return {
+      caption: (patch, done) => {
+        this.captionLive = done ? null : patch;
+        if (done) take(patch);
+        else this.refreshPreview();
+      },
+    };
+  }
+
+  // ------------------------------------------------------------ the side column's sizes
+
+  private saveLayout(): void {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(this.layout));
+    } catch {
+      /* the sizes last this session */
+    }
+  }
+
+  /** The kept sizes, inside what the window allows now (the kept value stays for a bigger window). */
+  private applyLayout(): void {
+    const { side, talk, min } = this.layout;
+    const room = window.innerWidth - MAIN_MIN;
+    if (side) this.side.style.width = `${Math.round(Math.max(SIDE_MIN, Math.min(side, room)))}px`;
+    else this.side.style.removeProperty("width");
+    const high = this.side.clientHeight - SCREEN_MIN;
+    if (talk && !min) this.talkSlot.style.flex = `0 0 ${Math.round(high > TALK_MIN ? Math.min(talk, high) : talk)}px`;
+    else this.talkSlot.style.removeProperty("flex");
+    this.talkSlot.classList.toggle("min", !!min);
+    this.talkGrip.hidden = this.talkSlot.hidden || !!min;
+  }
+
+  /** A divider dragged, or moved with the arrows; a double click puts the size back. */
+  private bindDivider(el: HTMLElement, which: "side" | "talk"): void {
+    const size = () => (which === "side" ? this.side.offsetWidth : this.talkSlot.offsetHeight);
+    const set = (v: number) => {
+      const most = which === "side" ? window.innerWidth - MAIN_MIN : this.side.clientHeight - SCREEN_MIN;
+      this.layout = { ...this.layout, [which]: Math.max(which === "side" ? SIDE_MIN : TALK_MIN, Math.min(v, most)) };
+      this.applyLayout();
+      this.env.fit();
+    };
+    let from: { at: number; size: number } | null = null;
+    const pos = (e: PointerEvent) => (which === "side" ? e.clientX : e.clientY);
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      from = { at: pos(e), size: size() };
+      el.setPointerCapture(e.pointerId);
+      el.classList.add("on");
+      e.preventDefault();
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (from) set(from.size + from.at - pos(e));
+    });
+    const end = () => {
+      if (!from) return;
+      from = null;
+      el.classList.remove("on");
+      this.saveLayout();
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("dblclick", () => {
+      this.layout = { ...this.layout, [which]: undefined };
+      this.applyLayout();
+      this.env.fit();
+      this.saveLayout();
+    });
+    el.addEventListener("keydown", (e) => {
+      const by = { ArrowLeft: 24, ArrowUp: 24, ArrowRight: -24, ArrowDown: -24 }[e.key];
+      if (!by || (which === "side") !== /Left|Right/.test(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      set(size() + by);
+      this.saveLayout();
+    });
+  }
+
+  private toggleTalk(): void {
+    this.layout = { ...this.layout, min: !this.layout.min };
+    this.saveLayout();
+    this.placeChat();
   }
 
   private closePreview(): void {
     if (!this.previewing) return;
     this.previewing = null;
+    this.captionLive = null;
     this.env.previewProject(null);
     this.mover.restore();
     this.env.fit();
@@ -554,9 +709,11 @@ export class JourneyMode {
     this.env.dockAssistant(host, {
       compact: host !== this.assist,
       expand: { on: this.assistOpen, toggle: () => this.setAssistant(!this.assistOpen) },
+      ...(host === this.talkSlot ? { minimise: { on: !!this.layout.min, toggle: () => this.toggleTalk() } } : {}),
       intercept: () => this.askChange(),
       placeholder: place && this.draft().plan && !this.draft().build ? place.placeholder : undefined,
     });
+    this.applyLayout();
   }
 
   /** Before the build, a message in the assistant's box is a change to the plan (6.5); after it, an ordinary message. */
@@ -595,7 +752,7 @@ export class JourneyMode {
     const typing = !!el.closest?.("input, textarea, [contenteditable=true]");
     if (mod && e.key === "Enter") {
       e.preventDefault();
-      this.footNext.click();
+      (this.footSummary.hidden ? this.footNext : this.footSummary).click();
       return true;
     }
     if (mod && !typing && (e.code === "KeyZ" || e.code === "KeyY")) {
@@ -631,7 +788,7 @@ export class JourneyMode {
         els.push(h("span", { class: "jm-st-pending" }, t("journey.trail.pending")), h("span", { class: "jm-st-line" }));
       }
       n++;
-      if (s.id === "review" && d.plan && !building && !built && !this.stretch_ && leftOut(d).length) {
+      if (s.id === "summary" && d.plan && !building && !built && !this.stretch_ && leftOut(d).length) {
         const add = h("button", { type: "button", class: "jm-st-add", "data-act": "trail-add", "aria-label": t("journey.add.tip"), "data-tip": t("journey.add.tip") }, inlineIcon("plus", 13));
         add.onclick = () => this.addMenu(add);
         els.push(add, h("span", { class: "jm-st-line" }));
@@ -700,7 +857,7 @@ export class JourneyMode {
 
   /** 18.1: a step again after the build, with a copy of the draft to put back. */
   reopen(screen: JourneyScreenId, beat?: string): void {
-    this.reopenCopy ??= this.draft();
+    if (this.draft().build) this.reopenCopy ??= this.draft();
     this.focusBeat = beat ?? null;
     this.go(screen);
   }
@@ -765,10 +922,10 @@ export class JourneyMode {
         this.staleClosed = d.baseKey;
         this.paintBars();
       }, { cls: "sm flat" });
-      bars.push(h("div", { class: "jm-bar warn", "data-bar": "stale" }, inlineIcon("warning", 14), h("span", {}, t("journey.stale")), again, close));
+      bars.push(h("div", { class: "jm-bar warn", "data-bar": "stale" }, inlineIcon("warning", 14), h("span", { class: "jm-bar-text" }, t("journey.stale")), again, close));
     }
     if (d.build?.state === "done" && id && id !== "review" && id !== "building" && !this.stretch_) {
-      bars.push(h("div", { class: "jm-bar", "data-bar": "reopen" }, inlineIcon("info", 14), h("span", {}, t("journey.reopen"))));
+      bars.push(h("div", { class: "jm-bar", "data-bar": "reopen" }, inlineIcon("info", 14), h("span", { class: "jm-bar-text" }, t("journey.reopen"))));
     }
     this.bars.replaceChildren(...bars);
   }
@@ -800,7 +957,14 @@ export class JourneyMode {
     const reopened = !!this.reopenCopy && !!d.build && this.current?.id !== "review" && this.current?.id !== "building";
     this.footCancel.hidden = !reopened || this.unchangedSinceReopen();
     const n = f.next;
-    this.footNext.className = `btn jm-next${n.build ? " build" : ""}`;
+    // The summary was seen: a step opened from it (or again) goes straight back; Next stays beside it, quieter.
+    const at = this.current?.id;
+    const toSummary = !!d.visited.summary && !!d.plan && !!at && at !== "summary" && ids.includes("summary") && i > 0 && i < ids.indexOf("summary") && !this.stretch_;
+    const nextIsSummary = ids[i + 1] === "summary";
+    this.footSummary.hidden = !toSummary || nextIsSummary;
+    this.footSummary.disabled = !!n.disabled || !!n.busy;
+    this.footSummary.replaceChildren(h("span", {}, t("journey.toSummary")), inlineIcon("arrowRight", 14));
+    this.footNext.className = `btn jm-next${n.build ? " build" : ""}${this.footSummary.hidden ? "" : " quiet"}`;
     this.footNext.dataset.act = n.act ?? "jm-next";
     this.footNext.disabled = !!n.disabled;
     this.footNext.setAttribute("aria-busy", String(!!n.busy));
@@ -896,6 +1060,6 @@ export class JourneyMode {
 
   /** The content key of the project now (the build's base). */
   baseKey(): string {
-    return contentKey(this.env.store.project);
+    return timelineKey(this.env.store.project);
   }
 }

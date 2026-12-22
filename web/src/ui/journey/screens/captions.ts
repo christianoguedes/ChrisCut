@@ -39,7 +39,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   const preview = h("div", { class: "jm-preview" });
   const chips = h("div", { class: "jm-chips" });
   side.append(preview, chips, h("div", { class: "jm-gap" }), askInput({ placeholder: t("journey.captions.ask"), where: { step: "captions" }, ctx }));
-  ctx.showPreview(preview, { captions: true });
+  ctx.showPreview(preview, { captions: true, onCaption: (patch) => change(patch) });
 
   const frame = () => frameSize(ctx.store.project);
   const look = (): SubtitleStyle => ({ ...ctx.store.project.subtitles.style, ...start, ...ctx.draft().captions.style, ...fieldStyle(ctx.draft(), ctx.store.project) });

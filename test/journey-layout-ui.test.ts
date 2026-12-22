@@ -70,8 +70,8 @@ beforeAll(async () => {
     agentQuery: fa.query,
     journeyPlan: { query: fa.query as unknown as VisionQuery },
     reframeModel: { override: () => model },
-    // One person in the middle of every frame.
-    reframeDetector: () => async () => [[0.42, 0.1, 0.58, 0.95, 0.9]],
+    // The one who speaks in the middle of every frame, somebody smaller beside: there is someone to choose.
+    reframeDetector: () => async () => [[0.42, 0.1, 0.58, 0.95, 0.9], [0.1, 0.4, 0.18, 0.9, 0.8]],
   });
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1600, height: 900 } });

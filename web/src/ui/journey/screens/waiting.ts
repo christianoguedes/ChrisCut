@@ -1,6 +1,5 @@
 /** S2. Waiting for the plan (docs/AI-JOURNEY.md 10): the stages, the single question. */
-import { contentKey } from "../../../../../src/core/content-key.js";
-import { withPlan } from "../../../../../src/core/journey-draft.js";
+import { timelineKey, withPlan } from "../../../../../src/core/journey-draft.js";
 import type { JourneyPlan } from "../../../../../src/core/journey.js";
 import { t } from "../../../../../src/i18n/index.js";
 import { api } from "../../../api.js";
@@ -114,7 +113,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       done = true;
       card.update({ stages: stages() });
       const { job: _j, ...clean } = plan;
-      const base = contentKey(ctx.store.project);
+      const base = timelineKey(ctx.store.project);
       // Waiting stays the screen until the question is answered; withPlan picks the first station.
       ctx.update((x) => withPlan({ ...x, baseKey: base }, clean as JourneyPlan, base));
       if (clean.ask && ctx.draft().request.answered === undefined && !second) {

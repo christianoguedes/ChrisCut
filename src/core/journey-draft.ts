@@ -30,7 +30,7 @@ import { buildScript, correctWords, deleteTokens, setCaptionBreak, type ScriptDo
 import { applyJumpZoom, applySources, PAUSE_CUT_DEFAULT, reviewCuts, sourceRows, type CutKind, type CutLevel, type ReviewCut, type SourceRow } from "./text-journey.js";
 import { frameSize, type Project, type SubtitleStyle } from "../schema/project.js";
 
-export type JourneyScreenId = "request" | "waiting" | StepId | "script" | "building" | "review";
+export type JourneyScreenId = "request" | "waiting" | StepId | "script" | "summary" | "building" | "review";
 
 export interface FieldState {
   final: string;
@@ -46,6 +46,16 @@ export interface MusicTrack {
   seconds: number;
   bpm?: number;
   credit?: string;
+}
+
+/** What the person decided about the frame of one camera line. */
+export interface ShotFraming {
+  target?: { t: number; box: [number, number, number, number] };
+  /** The frame moved by hand, in fractions of the frame (`ReframeAim`). */
+  offset?: { x: number; y: number };
+  /** The person whole and centred. */
+  center?: true;
+  checked?: true;
 }
 
 export interface JourneyDraft {
@@ -69,7 +79,8 @@ export interface JourneyDraft {
   };
   plan: JourneyPlan | null;
   fields: Record<string, FieldState>;
-  visited: Partial<Record<StepId, true>>;
+  /** The stations opened since the plan was made: they stay reachable from the trail. */
+  visited: Partial<Record<StepId | "script" | "summary", true>>;
   script: DirectorScript | null;
   removedBeats: ScriptBeat[];
   removedAfter: Record<string, string | null>;
@@ -86,7 +97,7 @@ export interface JourneyDraft {
     /** The text was edited in the Text editor (11.5): its cuts and order are on the timeline already. */
     edited?: true;
   };
-  framing: { shots: Record<string, { target?: { t: number; box: [number, number, number, number] }; checked?: true }> };
+  framing: { shots: Record<string, ShotFraming> };
   narration: { lines: Record<string, { text: string; tone?: string }> };
   music: { track?: MusicTrack };
   captions: { style: Partial<SubtitleStyle>; breaks: [string, boolean][]; what: "all" | "keywords" };
@@ -96,6 +107,7 @@ export interface JourneyDraft {
 export const MAX_REQUEST = 2000;
 const EPS = 1e-6;
 const round1 = (x: number) => Math.round(x * 10) / 10;
+const round2 = (x: number) => Math.round(x * 100) / 100;
 
 // ------------------------------------------------------------------ creating and reading
 
@@ -133,7 +145,7 @@ export function withPlan(d: JourneyDraft, plan: JourneyPlan, baseKey: string | n
   let music = d.music;
   const track = plan.fields["music.track"];
   if (!music.track && track?.value && track.data && typeof track.data === "object") music = { track: track.data as MusicTrack };
-  const next: JourneyDraft = { ...d, plan, fields, script: plan.script, music, baseKey, at: Date.now() };
+  const next: JourneyDraft = { ...d, plan, fields, visited: {}, script: plan.script, music, baseKey, at: Date.now() };
   const t = trail(next);
   const first = t.find((s) => s.id !== "request");
   return { ...next, screen: first?.id ?? "review" };
@@ -188,7 +200,7 @@ export function stepShown(d: JourneyDraft, s: StepId): boolean {
   return hasReview(s) ? value(d, reviewField(s)) !== "no" : true;
 }
 
-/** The stations in order (4.2): request, the shown steps with the script after text, review. */
+/** The stations in order (4.2): request, the shown steps with the script after text, the summary the build starts from, the result. */
 export function stations(d: JourneyDraft): JourneyScreenId[] {
   if (!d.plan) return ["request", "review"];
   const out: JourneyScreenId[] = ["request"];
@@ -196,7 +208,7 @@ export function stations(d: JourneyDraft): JourneyScreenId[] {
   if (shown.includes("text")) out.push("text");
   out.push("script");
   for (const s of shown) if (s !== "text") out.push(s);
-  out.push("review");
+  out.push("summary", "review");
   return out;
 }
 
@@ -208,7 +220,9 @@ export function trail(d: JourneyDraft): TrailStation[] {
   else if (screen === "building") cur = ids.length - 1.5;
   else if (cur < 0) cur = 0;
   return ids.map((id, i) => {
-    const state = i < cur ? "done" : i === cur ? "current" : "todo";
+    // A station already opened stays reachable: going back to change one thing never means walking every step again.
+    const seen = !!d.visited[id as StepId | "script" | "summary"];
+    const state = i === cur ? "current" : i < cur || seen ? "done" : "todo";
     const st: TrailStation = { id, state };
     if (d.plan && (STEP_ORDER as readonly string[]).includes(id)) {
       const s = id as StepId;
@@ -513,6 +527,19 @@ export function beatStarts(script: DirectorScript): number[] {
   });
 }
 
+/**
+ * The moment of its file that shows a line (thumbnails, the Framing step): inside its words, else
+ * its share of the file among the lines of that file that name no words, so each line has a
+ * picture of its own. By id, not by place: a line that is moved keeps its picture.
+ */
+export function beatMoment(script: DirectorScript | null, b: ScriptBeat, duration: number): number {
+  if (b.words) return round2(b.words.from + Math.min(1, Math.max(0, b.words.to - b.words.from) / 2));
+  const same = (script?.beats ?? []).filter((x) => x.source === b.source && !x.words && x.type === b.type).map((x) => x.id);
+  if (!same.includes(b.id)) same.push(b.id);
+  same.sort((x, y) => (Number(x.slice(1)) || 0) - (Number(y.slice(1)) || 0) || x.localeCompare(y));
+  return round2((Math.max(0, duration) * (same.indexOf(b.id) + 0.5)) / same.length);
+}
+
 const fileOf = (b: ScriptBeat) => (b.type === "camera" ? (b.words?.asset ?? b.source) : undefined);
 
 /** Puts the line `id` at position `to` (12.4). Unknown id or the same position: `d` itself. */
@@ -744,10 +771,17 @@ export function draftFinals(d: JourneyDraft): { fields: FinalField[]; steps: { i
   return { fields, steps };
 }
 
+/** The content key of what the timeline holds: a file only added to the library changes nothing the plan was made from. */
+export function timelineKey(p: Project): string {
+  const used = new Set(p.clips.map((c) => c.asset));
+  return contentKey({ ...p, assets: p.assets.filter((a) => used.has(a.id)) });
+}
+
 /** The timeline changed under the plan (6.8). */
 export function stale(d: JourneyDraft, p: Project): boolean {
   if (d.baseKey === null || d.request.scope !== "video" || d.build?.state === "running") return false;
-  return contentKey(p) !== d.baseKey;
+  // The whole project's key too: a draft kept from before the timeline had a key of its own.
+  return timelineKey(p) !== d.baseKey && contentKey(p) !== d.baseKey;
 }
 
 /** The text and token keys of the draft that still exist in a new doc (11, "proposes again"). */
