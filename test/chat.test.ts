@@ -505,7 +505,9 @@ describe("chat in the editor", () => {
     await row.waitFor();
     expect(await page.locator(".chat-history-project", { hasText: "Outro" }).count()).toBe(1);
     await row.click();
-    await expect.poll(() => page.locator(".msg.user").count()).toBe(1);
+    // The conversation brought here, not just "one message": the one that was open may have one too, and
+    // the message below would then go to it, before the other was open.
+    await expect.poll(() => page.locator(".msg.user").allTextContents()).toEqual([expect.stringContaining("legenda amarela no outro projeto")]);
     agent.script.push([{ text: "ok" }]);
     await post("/api/chat", { text: "aqui também" });
     await idle();
