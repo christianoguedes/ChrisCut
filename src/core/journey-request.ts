@@ -157,7 +157,7 @@ const RULES: Rule[] = [
   // Framing.
   ["framing.on", "no", new RegExp(String.raw`\b(?:${NO} (?:reenquadr\w*|enquadr\w*)|no reframe|don'?t reframe|sin reencuadr\w*)\b`)],
   ["framing.follow", "speaker", /\b(?:(?:segu\w*|acompanh\w*|sig\w*) (?:quem|a quien|o que|a pessoa que) (?:esta |estiver )?fal\w*|follow\w* (?:the |whoever is |who is )?(?:speaker|talking|speaking)|quem (?:esta|estiver) falando|(?:na|a|em|on|en la) (?:pessoa|person|persona) (?:que|who|who's|que esta) (?:esta |is )?(?:fal\w*|speak\w*|talk\w*|habl\w*)|who(?:ever)? (?:is )?(?:speaking|talking)|quien habla)\b/],
-  ["framing.on", "yes", /\b(?:reenquadr\w*|reframe\w*|auto ?reframe|reencuadr\w*|enquadr\w* (?:n[ao]|em) (?:pessoa|quem|rosto|apresentador)|frame (?:the|on the) (?:speaker|person|face))\b/],
+  ["framing.on", "yes", /\b(?:reenquadr\w*|reframe\w*|auto ?reframe|reencuadr\w*|enquadr\w*|encuadr\w*|framing|frame (?:the|on the) (?:speaker|person|face))\b/],
   ["framing.framing", "tight", /\b(?:enquadramento fechado|close(?:-| )?up|plano fechado|primer plano|bem fechado|(?:pouco|menos|sem muito|nao deixe muito|nao deixa muito|not much|less|little) (?:espaco|headroom|room|space) (?:n[ao] |sobre a |above the |acima da )?(?:cabeca|head)?|pouco espaco|less headroom)\b/],
   ["framing.framing", "wide", /\b(?:enquadramento aberto|plano aberto|wide shot|plano abierto)\b/],
   // Narration.
@@ -302,6 +302,17 @@ function translationAsked(f: string, raw: string): { code: string; at: number; e
     return { code: named?.[1] ?? "zh-CN", at: zh.index, end: zh.index + zh[0].length };
   }
   return null;
+}
+
+const USUAL = /\b(?:(?:como|igual a?o?) (?:de |o |a )?(?:sempre|siempre|costume|costumbre)|(?:do|no|de|ao) (?:meu )?(?:jeito|estilo|padrao) (?:de sempre|de costume|usual)|(?:meu|mi) (?:padrao|estilo|jeito) (?:de sempre|usual|habitual)|o de sempre|lo de siempre|como de costumbre|(?:as|like) (?:usual|always)|(?:my|the) usual)\b/;
+
+/** "No jeito do último", "mesma pegada do último vídeo", "like the last one": the last edit, not a last scene of this one. */
+const LIKE_LAST = /\b(?:(?:jeito|estilo|pegada|padrao|manera|style|way) (?:do|da|del|de la|of the|of my|as the|as my|que o)(?: meu| minha| mi)?|(?:como|igual)(?: ao| a| o| el| la| al)?(?: meu| minha| mi)?|(?:like|same as)(?: the| my)?) (?:ultim[oa]|last)(?= ?(?:$|[.,;!?)]|video|edicao|edicion|projeto|proyecto|vez|one|edit|time))/;
+
+/** Did the person ask for "the usual", or for it to be like the last one? Then their habits count as asked (`resolvePlan`). */
+export function asksUsual(text: string): boolean {
+  const f = fold(text.slice(0, 4000));
+  return USUAL.test(f) || LIKE_LAST.test(f) || /(?:照旧|老样子|跟平时一样|和平时一样|像往常一样)/.test(text);
 }
 
 /**

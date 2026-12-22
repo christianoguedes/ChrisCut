@@ -98,7 +98,7 @@ class Sim {
       }),
       fields: Object.entries(p).map(([f, final]) => {
         const pf = plan.fields[f];
-        return { id: f, proposed: pf?.value, source: pf?.source, final, how: fieldHow(pf?.value, final, askedIds.has(f) ? "asked" : "kept") };
+        return { id: f, proposed: pf?.value, usual: pf?.alternatives?.[0]?.value, source: pf?.source, final, how: fieldHow(pf?.value, final, askedIds.has(f) ? "asked" : "kept") };
       }),
     };
     addJourneyRun(this.l, run);
@@ -124,12 +124,15 @@ describe("the journey learns (simulated person)", () => {
     expect(shares.slice(2)).toEqual([1, 1, 1]);
   });
 
-  it("music added by hand in edit 1: last edit, then the profile", () => {
+  it("music added by hand in edit 1: offered from the next one on, never put in unasked", () => {
     const s = new Sim();
     const A2 = { ...A, "music.on": "yes" };
     expect(s.edit(A2, "talk").fields["music.on"].value).toBe("no");
-    expect(s.edit(A2, "talk").fields["music.on"]).toMatchObject({ value: "yes", source: "last-edit" });
-    expect(s.edit(A2, "talk").fields["music.on"]).toMatchObject({ value: "yes", source: "profile" });
+    expect(s.edit(A2, "talk").fields["music.on"]).toMatchObject({ value: "no", alternatives: [{ value: "yes", source: "last-edit" }] });
+    expect(s.edit(A2, "talk").fields["music.on"]).toMatchObject({ value: "no", alternatives: [{ value: "yes", source: "profile" }] });
+    // Taking the offer up every time is the usual: the shortcut is still earned.
+    s.edit(A2, "talk");
+    expect(routineReady(s.l.journey.runs, "talk")).toBe(true);
   });
 
   it("a change of habit: last edit at once, the profile later; the routine follows", () => {
@@ -156,7 +159,7 @@ describe("the journey learns (simulated person)", () => {
     const A2 = { ...A, "music.on": "yes" };
     for (let i = 0; i < 3; i++) s.edit(A2, "talk");
     s.edit({ ...A2, "music.on": "no" }, "talk", [{ field: "music.on", value: "no", quote: "no music this time" }]);
-    expect(s.plan("talk").fields["music.on"]).toMatchObject({ value: "yes", source: "profile" });
+    expect(s.plan("talk").fields["music.on"]).toMatchObject({ value: "no", alternatives: [{ value: "yes", source: "profile" }] });
   });
 
   it("a forgotten value is never proposed until chosen by hand twice", () => {

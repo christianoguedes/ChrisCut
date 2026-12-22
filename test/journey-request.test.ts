@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { allowedValue, fieldDef } from "../src/core/journey.js";
-import { readRequest } from "../src/core/journey-request.js";
+import { asksUsual, readRequest } from "../src/core/journey-request.js";
 
 const read = (text: string) => Object.fromEntries(readRequest(text).map((r) => [r.field, r.value]));
 
@@ -131,5 +131,12 @@ describe("readRequest", () => {
     );
     expect(all.length).toBeGreaterThan(12);
     for (const r of all) expect(allowedValue(fieldDef(r.field)!, r.value), `${r.field}=${r.value}`).toBe(true);
+  });
+});
+
+describe('"the usual" in the request\'s own words', () => {
+  it("asks for the habits; other uses of the words do not", () => {
+    for (const x of ["Um Reels da entrevista, no jeito do último", "mesma pegada do último", "edite como sempre", "do jeito de sempre", "igual ao último vídeo", "Edit it like the last one", "the usual, please", "as usual", "lo de siempre", "como el último video", "和平时一样"]) expect(asksUsual(x), x).toBe(true);
+    for (const x of ["corte a última frase", "coloque legendas e arrume o enquadramento", "música como na última cena", "deixe o último trecho mais lento", "add captions", ""]) expect(asksUsual(x), x).toBe(false);
   });
 });

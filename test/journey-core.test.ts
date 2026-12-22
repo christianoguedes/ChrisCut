@@ -167,6 +167,46 @@ describe("the sources, pairwise", () => {
     const f = value(ctxOf(), proposal({ suggested: [{ field: F, value: "tight", because: "a close interview" }] }));
     expect(f).toMatchObject({ value: "tight", source: "suggested", confidence: "guess", because: "a close interview" });
   });
+  it("a habit says how, never that: nothing is added or shortened unless asked (e-mail of 22/12)", () => {
+    const yes = (f: string, v = "yes") => obs(f, [v, v, v]);
+    const learning = { ...learned, obs: [...yes("music.on"), ...yes("text.level", "summary"), ...yes("text.target", "45"), ...yes("duration", "31-60"), ...yes("animations.on"), ...yes("framing.framing", "wide"), ...yes("music.level", "high"), ...yes("captions.lines", "one")] };
+    const on = (p: ReturnType<typeof resolvePlan>) => p.steps.filter((s) => s.on).map((s) => s.id);
+    // What the person wrote: captions and framing. No cuts, no music.
+    const c = ctxOf({ request: "coloque legendas e arrume o enquadramento, deixo pouco espaço cabeça acima", learning });
+    const p = resolvePlan(c, validateProposal(c, proposal({ suggested: [{ field: "music.on", value: "yes", because: "it would be nice" }] })));
+    expect(on(p)).toEqual(["framing", "captions"]);
+    expect(p.fields["text.on"]).toMatchObject({ value: "no", source: "default" });
+    expect(p.fields["framing.framing"]).toMatchObject({ value: "tight", source: "request" });
+    // How it is done still comes from the habit.
+    expect(p.fields["captions.lines"]).toMatchObject({ value: "one", source: "profile" });
+    // What they usually do is offered, with the reason.
+    expect(p.fields["music.on"].alternatives?.[0]).toMatchObject({ value: "yes", source: "profile" });
+    expect(p.fields["music.on"].because).toContain("Not in your request");
+    expect(p.fields["music.on"].because).toContain("3 of your last 3");
+    expect(p.fields["text.target"].value).toBeUndefined();
+    expect(p.fields["text.target"].alternatives?.[0].value).toBe("45");
+    expect(p.fields["text.level"]).toMatchObject({ value: "standard", source: "default" });
+    expect(p.fields["text.level"].alternatives?.[0].value).toBe("summary");
+    // A request that names nothing: the usual of its kind, still no music and no summary.
+    const g = resolvePlan(ctxOf({ request: "edite este vídeo", learning }), null);
+    expect(on(g)).toEqual(["text", "framing", "captions"]);
+    expect(g.fields["text.level"].value).toBe("standard");
+    expect(g.fields["animations.on"].value).not.toBe("yes");
+    // "The usual", by its button or in words: the habits are asked for.
+    for (const u of [resolvePlan(ctxOf({ usual: true, learning }), null), resolvePlan(ctxOf({ request: "edite do jeito de sempre", learning }), null)]) {
+      expect(on(u)).toEqual(["text", "framing", "music", "captions"]);
+      expect(u.fields["text.target"]).toMatchObject({ value: "45", source: "profile" });
+      expect(u.fields["text.level"].value).toBe("summary");
+    }
+  });
+  it("what the request needs to be possible stays: cuts for a length, framing for a new shape", () => {
+    const on = (request: string, o: Partial<JourneyContext> = {}) => resolvePlan(ctxOf({ request, ...o }), null).steps.filter((s) => s.on).map((s) => s.id);
+    expect(on("45 segundos com legenda")).toEqual(["text", "captions"]);
+    expect(on("vertical com legenda")).toEqual(["framing", "captions"]);
+    expect(on("com legenda", { newVideo: true })).toEqual(["framing", "captions"]);
+    expect(on("com legenda")).toEqual(["captions"]);
+    expect(on("sem música")).toEqual(["text", "framing", "captions"]);
+  });
   it("9: the default", () => {
     expect(value(ctxOf())).toMatchObject({ value: "medium", source: "default", confidence: "default" });
   });
@@ -368,12 +408,15 @@ describe("the build's block", () => {
     const script = { title: "x", idea: "", seconds: 35, layout: "sequence", beats } as DirectorScript;
     const all = (["text", "framing", "narration", "music", "captions"] as const).map((id) => ({ id, on: true }));
     expect(buildProgress(all, script)).toEqual(["framing", "narration", "captions", "animations", "music", "check"]);
-    expect(buildProgress(all.map((s) => (s.id === "text" ? { ...s, on: false } : s)), script)).toEqual(["cuts", "framing", "narration", "captions", "animations", "music", "check"]);
+    // Without the Text step nothing is cut; the speech is only put in the order set by hand.
+    const noText = all.map((s) => (s.id === "text" ? { ...s, on: false } : s));
+    expect(buildProgress(noText, script)).toEqual(["framing", "narration", "captions", "animations", "music", "check"]);
+    expect(buildProgress(noText, script, [], true)).toEqual(["cuts", "framing", "narration", "captions", "animations", "music", "check"]);
     expect(buildProgress([], { ...script, beats: [] })).toEqual(["check"]);
   });
 
   it("has the steps, fields with their sources, done, decisions, order; never because", () => {
-    const c = ctxOf({ request: "two lines" });
+    const c = ctxOf({ request: "two lines", usual: true });
     const plan = resolvePlan(c, validateProposal(c, proposal({ asked: [{ field: "captions.lines", value: "two", quote: "two lines" }] })), { id: "j4c81kq0z" });
     const block = journeyPlanBlock(plan, {
       fields: [{ id: "captions.lines", final: "two", how: "asked" }, { id: "text.level", final: "standard", how: "kept" }],
@@ -391,6 +434,7 @@ describe("the build's block", () => {
     expect(block).toContain("- framing [b1]: follow the person at t=12.4 box=[0.21,0.1,0.48,0.92]\n");
     // The frame put by hand goes with the words auto_reframe takes.
     expect(block).toMatch(/- framing \[b2\]: the person the camera finds · offset: \{x: 0, y: -0\.1[23]\} \(set by the person/);
+    expect(journeyPlanBlock(plan, { fields: [], steps: plan.steps.map((s) => ({ id: s.id, on: s.on, visited: true })), script: plan.script, decisions: { framing: [{ beat: "b2", framing: "wide", smoothness: "high" }], narration: [], captions: { what: "all" } } })).toContain("- framing [b2]: the person the camera finds · framing: wide · smoothness: high (set by the person for this line only");
     expect(block).toContain("- framing [b3]: the person the camera finds · center: true (set by the person");
     expect(block).toContain("order: set by the person by hand.");
     // The Text step's cuts are done in code: not left to the assistant, no progress step for them.

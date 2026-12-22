@@ -1,5 +1,5 @@
 /** S2. Waiting for the plan (docs/AI-JOURNEY.md 10): the stages, the single question. */
-import { timelineKey, withPlan } from "../../../../../src/core/journey-draft.js";
+import { timelineKey, value, withPlan } from "../../../../../src/core/journey-draft.js";
 import type { JourneyPlan } from "../../../../../src/core/journey.js";
 import { t } from "../../../../../src/i18n/index.js";
 import { api } from "../../../api.js";
@@ -8,6 +8,7 @@ import { h } from "../../dom.js";
 import { inlineIcon } from "../../icons.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import type { JourneyCtx } from "../types.js";
+import { syncDraft } from "./text.js";
 
 type Stage = "listen" | "look" | "recall" | "write" | "steps";
 const ORDER: Stage[] = ["listen", "look", "recall", "write", "steps"];
@@ -107,6 +108,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         ...(d.request.example ? { example: d.request.example } : {}),
         newVideo: d.newVideo,
         ...(second ? { noAsk: true } : {}),
+        ...(d.request.routine ? { usual: true } : {}),
         job,
       });
       if (gone) return;
@@ -115,7 +117,11 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       const { job: _j, ...clean } = plan;
       const base = timelineKey(ctx.store.project);
       // Waiting stays the screen until the question is answered; withPlan picks the first station.
+      // Without the Text step nothing is cut: the script keeps all the speech, whatever it was written with.
+      if (clean.fields["text.on"]?.value !== "yes" && clean.script.beats.some((b) => b.words)) await ctx.loadScripts().catch(() => {});
+      if (gone) return;
       ctx.update((x) => withPlan({ ...x, baseKey: base }, clean as JourneyPlan, base));
+      if (value(ctx.draft(), "text.on") !== "yes" && clean.script.beats.some((b) => b.words)) ctx.update((x) => syncDraft(x, ctx.doc(), new Set()), "plan");
       if (clean.ask && ctx.draft().request.answered === undefined && !second) {
         // withPlan moved the draft's screen; keep showing the question here.
         question(clean as JourneyPlan);

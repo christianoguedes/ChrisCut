@@ -166,6 +166,7 @@ textarea.jm-input { resize: vertical; min-height: 64px; line-height: 1.45; }
 
 /* Where a value came from (source-mark.ts). */
 .jm-src-wrap { position: relative; display: inline-flex; }
+.jm-src.offer { opacity: .75; }
 .jm-src { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
 .jm-src.jm-src-guess { color: var(--accent); }
 .jm-src-pop-name { font-weight: 700; }
@@ -421,7 +422,11 @@ textarea.jm-request:focus { outline: 1.5px solid var(--accent); outline-offset: 
 
 /* ---------- S7 music ---------- */
 .jm-picked { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--audio); border-radius: 9px; background: var(--panel); font-size: 13px; }
-.jm-picked.none { border-color: var(--line); color: var(--muted); }
+.jm-picked.none { border: 1.5px dashed var(--line); background: none; color: var(--muted); }
+.jm-picked.none > b { color: var(--text); }
+/* The track in use on top, the ones to pick from under a line. */
+.jm-music-now, .jm-music-list { display: flex; flex-direction: column; gap: 10px; }
+.jm-music-list { margin-top: 10px; padding-top: 18px; border-top: 1px solid var(--line); }
 .jm-picked > .ii { flex: none; margin: 0; }
 .jm-picked > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jm-tracks { display: flex; flex-direction: column; gap: 4px; }
@@ -452,7 +457,7 @@ textarea.jm-request:focus { outline: 1.5px solid var(--accent); outline-offset: 
 
 /* ---------- S9 building ---------- */
 .jm-building { align-items: stretch; }
-.jm-build-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.jm-build-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 
 /* ---------- S10 review ---------- */
 .jm-tiles { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

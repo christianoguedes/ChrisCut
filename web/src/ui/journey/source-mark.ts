@@ -9,6 +9,7 @@ import { t } from "../../../../src/i18n/index.js";
 import { api } from "../../api.js";
 import { h } from "../dom.js";
 import { iconButton, inlineIcon } from "../icons.js";
+import { fmtClock } from "../script-view.js";
 import type { JourneyCtx } from "./types.js";
 
 export type SourceGroup = "request" | "project" | "memory" | "habit" | "suggested" | "material";
@@ -31,6 +32,7 @@ const GROUP_ICON: Record<SourceGroup, string> = { request: "ask", project: "film
 export function valueLabel(field: string, v: string | undefined): string {
   if (v === undefined) return "";
   if (v === "yes" || v === "no") return t(`journey.value.${v}` as "journey.value.yes");
+  if (field === "text.target") return Number(v) > 0 ? fmtClock(Number(v)) : t("journey.text.targetFree");
   const key = valueKey(field, v);
   const s = t(key as "journey.value.yes");
   return s === key ? v : s;
@@ -101,8 +103,12 @@ function openPop(anchor: HTMLElement, f: PlanField, ctx: JourneyCtx): void {
   closePop();
   const group = f.source ? SOURCE_GROUP[f.source] : null;
   const el = h("div", { class: "jm-src-pop", role: "dialog" });
-  el.append(h("div", { class: "jm-src-pop-name" }, inlineIcon(group ? GROUP_ICON[group] : "info", 13), h("b", {}, group ? t(`journey.source.${group}` as "journey.source.request") : "")));
-  if (f.because) el.append(h("p", { class: "jm-src-because" }, f.because));
+  // Only an offer (the person's usual, not applied): its own reason, not the value's.
+  const offer = group || !f.alternatives?.length ? null : f.alternatives[0];
+  const named = offer ? "habit" : group;
+  el.append(h("div", { class: "jm-src-pop-name" }, inlineIcon(named ? GROUP_ICON[named] : "info", 13), h("b", {}, named ? t(`journey.source.${named}` as "journey.source.request") : "")));
+  if (offer) el.append(h("p", { class: "jm-src-because" }, offer.because));
+  else if (f.because) el.append(h("p", { class: "jm-src-because" }, f.because));
   if (group === "memory" || group === "habit") {
     const b = h("button", { type: "button", class: "btn sm", "data-act": "source-forget" }, inlineIcon("trash", 13), t("journey.source.forget"));
     b.onclick = () => {
@@ -169,7 +175,18 @@ export function sourceMark(o: { field: string; ctx: JourneyCtx; size?: 12 | 14; 
     return b;
   }
   const group = f.source ? SOURCE_GROUP[f.source] : null;
-  if (!group || f.value === undefined) return null;
+  if (!group || f.value === undefined) {
+    // The person's usual, offered and not applied: one click away.
+    const alt = f.alternatives?.[0];
+    if (!alt) return null;
+    const tip = t("journey.source.usual", { value: valueLabel(o.field, alt.value) });
+    const a = h("button", { type: "button", class: "jm-src src-habit offer", "data-act": "source", "data-field": o.field, "data-tip": tip, "aria-label": tip }, inlineIcon("history", size === 12 ? 11 : 13));
+    a.onclick = (e) => {
+      e.stopPropagation();
+      openPop(a, f, o.ctx);
+    };
+    return h("span", { class: "jm-src-wrap" }, a);
+  }
   const wrap = h("span", { class: "jm-src-wrap" });
   const b = h("button", { type: "button", class: `jm-src src-${group}`, "data-act": "source", "data-field": o.field, "data-tip": f.because ?? "", "aria-label": `${t(`journey.source.${group}` as "journey.source.request")}: ${f.because ?? ""}` });
   b.innerHTML = "";

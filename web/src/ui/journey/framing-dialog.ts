@@ -2,6 +2,7 @@
  * The frame of one shot adjusted by hand before the build (docs/AI-JOURNEY.md 13): the auto
  * reframe window's own look and geometry, over the draft: drag the frame (height and side),
  * centre the person, choose who is followed, how close and how much the camera moves.
+ * Everything set here is this shot's ("Apply to every shot" makes it everyone's).
  * Nothing touches the project: `apply` gives the values back.
  */
 import { cropFor, offsetFor, reframeGeometry, type ReframeFraming } from "../../../../src/core/reframe.js";
@@ -19,7 +20,7 @@ type Position = "center" | "left" | "right";
 export interface FramingAdjust {
   shot: ShotFraming;
   framing: ReframeFraming;
-  smoothness: string;
+  smoothness: NonNullable<ShotFraming["smoothness"]>;
   position: Position;
 }
 
@@ -92,7 +93,7 @@ export function openFramingDialog(o: { n: number; title: string; asset: string; 
           })),
     );
   };
-  const row = (k: string, el: HTMLElement, tip?: string) => [h("span", { class: "rf-k", ...(tip ? { "data-tip": tip } : {}) }, k), el];
+  const row = (k: string, el: HTMLElement) => [h("span", { class: "rf-k" }, k), el];
   const paint = () => {
     const centerIn = h("input", { type: "checkbox", checked: center, "data-act": "frame-center", "aria-label": t("reframe.centerTip") });
     centerIn.onchange = () => {
@@ -103,8 +104,8 @@ export function openFramingDialog(o: { n: number; title: string; asset: string; 
       ...(box
         ? row(t("reframe.center"), h("div", { class: "rf-pos" }, h("label", { class: "sw", "data-tip": t("reframe.centerTip") }, centerIn, h("i", {})), reset))
         : row(t("journey.framing.position"), seg((["left", "center", "right"] as const).map((v) => ({ value: v, label: t(`journey.value.framing.position.${v}` as "journey.value.framing.position.center") })), position, (v) => ((position = v as Position), paint()), { act: "frame-position" }))),
-      ...row(t("journey.framing.framing"), seg((["tight", "medium", "wide"] as const).map((v) => ({ value: v, label: t(`journey.value.framing.framing.${v}` as "journey.value.framing.framing.tight") })), framing, (v) => ((framing = v as ReframeFraming), paint()), { act: "frame-framing" }), t("journey.framing.everyShot")),
-      ...row(t("journey.framing.smoothness"), seg(["low", "mid", "high"].map((v) => ({ value: v, label: t(`journey.value.framing.smoothness.${v}` as "journey.value.framing.smoothness.low"), tip: t(`journey.framing.smoothTip.${v}` as "journey.framing.smoothTip.low") })), smoothness, (v) => ((smoothness = v), paint()), { act: "frame-smoothness" }), t("journey.framing.everyShot")),
+      ...row(t("journey.framing.framing"), seg((["tight", "medium", "wide"] as const).map((v) => ({ value: v, label: t(`journey.value.framing.framing.${v}` as "journey.value.framing.framing.tight") })), framing, (v) => ((framing = v as ReframeFraming), paint()), { act: "frame-framing" })),
+      ...row(t("journey.framing.smoothness"), seg(["low", "mid", "high"].map((v) => ({ value: v, label: t(`journey.value.framing.smoothness.${v}` as "journey.value.framing.smoothness.low"), tip: t(`journey.framing.smoothTip.${v}` as "journey.framing.smoothTip.low") })), smoothness, (v) => ((smoothness = v as FramingAdjust["smoothness"]), paint()), { act: "frame-smoothness" })),
     );
     paintBoxes();
     draw();

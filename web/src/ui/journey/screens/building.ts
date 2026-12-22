@@ -16,8 +16,8 @@ import type { JourneyCtx } from "../types.js";
 export function buildBody(ctx: JourneyCtx, d: JourneyDraft, base: string, prebuilt: JourneyBuild["prebuilt"]): JourneyBuild {
   const { fields, steps } = draftFinals(d);
   const framing = Object.entries(d.framing.shots)
-    .filter(([, s]) => s.target || s.offset || s.center)
-    .map(([beat, s]) => ({ beat, ...(s.target ? { target: s.target } : {}), ...(s.offset ? { offset: s.offset } : {}), ...(s.center ? { center: true } : {}) }));
+    .filter(([, s]) => s.target || s.offset || s.center || s.framing || s.smoothness || s.position)
+    .map(([beat, s]) => ({ beat, ...(s.target ? { target: s.target } : {}), ...(s.offset ? { offset: s.offset } : {}), ...(s.center ? { center: true } : {}), ...(s.framing ? { framing: s.framing } : {}), ...(s.smoothness ? { smoothness: s.smoothness } : {}), ...(s.position ? { position: s.position } : {}) }));
   const narration = value(d, "narration.on") === "yes" ? narratedLines(d).map((l) => ({ beat: l.beat.id, text: l.text, ...(l.tone ? { tone: l.tone } : {}) })) : [];
   const tr = d.music.track;
   // The translation checked in the Text step (11.4) goes with the captions, for the phrases the edit keeps.

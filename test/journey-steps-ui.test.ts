@@ -4,7 +4,7 @@
  * columns nobody fills are not drawn and each shot has its own picture; the framing opens its
  * window and keeps the height it was given; the caption moves on the preview in the draft
  * (Ctrl+Z takes it back) and the project never changes; a narrated line is added by hand and
- * the voice is chosen by its button; the music is chosen the same way, and a file of the
+ * the voice is chosen by its button; the music by its row, and a file of the
  * person's own never makes the script out of date; the summary comes before the build and is
  * one click away from every step. Scripted plan, FAKE agent, ElevenLabs, catalog and person
  * detector: never the real ones.
@@ -173,11 +173,16 @@ describe("Edit with AI: the steps of a recording with one person and no speech",
     const d = await draft();
     expect(d.framing.shots.b2.offset!.y).toBeGreaterThan(0.02);
     expect(d.framing.shots.b1?.offset).toBeUndefined();
-    expect(d.fields["framing.framing"].final).toBe("tight");
+    // Closer only here: the other shots keep the step's framing.
+    expect(d.framing.shots.b2.framing).toBe("tight");
+    expect(d.fields["framing.framing"].final).not.toBe("tight");
+    expect(d.framing.shots.b1?.framing).toBeUndefined();
     // To every shot, from the card's own button; then the default back for one.
     await page.locator('[data-act="shot-adjust"][data-beat="b2"]').click();
     await page.locator('[data-act="frame-apply-all"]').click();
+    expect((await draft()).fields["framing.framing"].final).toBe("tight");
     const all = (await draft()).framing.shots;
+    expect(Object.values(all).some((s) => s.framing)).toBe(false);
     expect(["b1", "b2", "b3", "b4"].map((b) => all[b].offset)).toEqual(Array(4).fill(d.framing.shots.b2.offset));
     expect(errors).toEqual([]);
   });
@@ -254,14 +259,18 @@ describe("Edit with AI: the steps of a recording with one person and no speech",
     expect(errors).toEqual([]);
   });
 
-  it("Music: the tabs change the list, a track is chosen by its button, and an own file never makes the script out of date", async () => {
+  it("Music: the tabs change the list, a click on its row chooses a track, the strip on top says which (or that there is none), and an own file never makes the script out of date", async () => {
     await go("music");
     const tab = (v: string) => page.locator(`[data-act="mood"][data-value="${v}"]`);
     await tab("upbeat").click();
     await expect.poll(() => page.locator(".jm-track .jm-track-title").allTextContents()).toEqual(["Bright Day"]);
     await tab("own").click();
     await expect.poll(() => page.locator(".jm-track .jm-track-title").allTextContents()).toEqual(["Minha trilha"]);
-    await page.locator('[data-act="track-choose"]').click();
+    // With none chosen the strip says so; the rows have no button of their own.
+    expect(await page.locator(".jm-picked b").textContent()).toBe(t("journey.music.unpicked"));
+    expect(await page.locator(".jm-track .jm-choose, .jm-track .jm-chosen").count()).toBe(0);
+    await page.locator('.jm-track[data-act="track"]').click();
+    await expect.poll(() => page.locator('.jm-track[aria-pressed="true"]').count()).toBe(1);
     await expect.poll(async () => (await draft()).music.track?.title).toBe("Minha trilha");
     expect(await page.locator(".jm-picked b").textContent()).toBe("Minha trilha");
     // Its beat is read from the project's library: the file joins it.
@@ -269,6 +278,7 @@ describe("Edit with AI: the steps of a recording with one person and no speech",
     expect(await page.locator('[data-bar="stale"]').count()).toBe(0);
     await tab("none").click();
     await expect.poll(() => page.locator(".jm-tracks").isVisible()).toBe(false);
+    expect(await page.locator(".jm-picked b").textContent()).toBe(t("journey.music.off"));
     await tab("own").click();
     await expect.poll(async () => (await draft()).fields["music.on"].final).toBe("yes");
     expect(errors).toEqual([]);

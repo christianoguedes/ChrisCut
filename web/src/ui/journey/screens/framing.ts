@@ -1,5 +1,5 @@
 /** S5. Framing: who the camera follows, shot by shot, before the build (docs/AI-JOURNEY.md 13). */
-import { beatMoment, setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
+import { beatMoment, setField, value, type JourneyDraft, type ShotFraming } from "../../../../../src/core/journey-draft.js";
 import type { ScriptBeat } from "../../../../../src/core/journey.js";
 import { cropFor, isFraming, type ReframeFraming } from "../../../../../src/core/reframe.js";
 import { ASPECT_SIZES } from "../../../../../src/schema/project.js";
@@ -17,6 +17,8 @@ import { nextSpec } from "../step-footer.js";
 import type { JourneyCtx } from "../types.js";
 
 const MAX_CARDS = 12;
+/** What a shot can have for itself (`ShotFraming`); each is also a field of the step. */
+const LOOKS = ["framing", "smoothness", "position"] as const;
 const PARALLEL = 3;
 type Person = { box: [number, number, number, number]; score: number };
 type Found = { people: Person[] } | { error: string; model?: boolean };
@@ -76,6 +78,12 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     return isFraming(v) ? v : "medium";
   };
   const position = () => (value(ctx.draft(), "framing.position") as "center" | "left" | "right" | undefined) ?? "center";
+  const smoothness = () => (value(ctx.draft(), "framing.smoothness") as ShotFraming["smoothness"]) ?? "mid";
+  /** How this shot is framed: what was set for it alone, else what counts for every shot. */
+  const looks = (s: Shot) => {
+    const own = ctx.draft().framing.shots[s.beat.id];
+    return { framing: own?.framing ?? framing(), smoothness: own?.smoothness ?? smoothness(), position: own?.position ?? position() };
+  };
 
   /** The chosen person of a shot: the person's pick, else the largest box. */
   const chosen = (s: Shot): Person["box"] | null => {
@@ -89,7 +97,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const f = found.get(key(s.asset, s.at));
     return !!f && "people" in f && f.people.length >= 2 && !ctx.draft().framing.shots[s.beat.id]?.checked;
   };
-  const windowOf = (s: Shot) => cropFor(chosen(s), framing(), s.source, frameOf(ctx.draft(), s.source), position(), aimOf(s));
+  const windowOf = (s: Shot) => cropFor(chosen(s), looks(s).framing, s.source, frameOf(ctx.draft(), s.source), looks(s).position, aimOf(s));
   /** Where the person put the frame of this shot, if they did. */
   function aimOf(s: Shot): { center?: true; offset?: { x: number; y: number } } {
     const f = ctx.draft().framing.shots[s.beat.id];
@@ -110,14 +118,17 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       frame: frameOf(d, s.source),
       people: f && "people" in f ? f.people.map((p) => p.box) : [],
       box: chosen(s),
-      value: { shot: d.framing.shots[s.beat.id] ?? {}, framing: framing(), smoothness: value(d, "framing.smoothness") ?? "mid", position: position() },
+      value: { shot: d.framing.shots[s.beat.id] ?? {}, ...looks(s) },
       many: shots().length > 1,
       apply: (v, all) => {
         ctx.update((x) => {
           let n = x;
-          for (const [id, val] of [["framing.framing", v.framing], ["framing.smoothness", v.smoothness], ["framing.position", v.position]] as const) if (val !== (value(n, id) ?? (id === "framing.position" ? "center" : id === "framing.smoothness" ? "mid" : "medium"))) n = setField(n, id, val, "chose");
-          const next = { ...n.framing.shots, [s.beat.id]: v.shot };
-          // Every shot: the same place in the frame; each keeps the person it follows.
+          const every = { framing: framing(), smoothness: smoothness(), position: position() };
+          if (all) for (const k of LOOKS) if (v[k] !== every[k]) n = setField(n, `framing.${k}`, v[k], "chose");
+          // Only this shot: what is not what every shot has stays with it.
+          const own = all ? {} : Object.fromEntries(LOOKS.filter((k) => v[k] !== every[k]).map((k) => [k, v[k]]));
+          const next: Record<string, ShotFraming> = { ...n.framing.shots, [s.beat.id]: { ...v.shot, ...own } };
+          // Every shot: the same look and place in the frame; each keeps the person it follows.
           if (all) for (const o of framingShots(ctx)) if (o.beat.id !== s.beat.id) next[o.beat.id] = { ...(next[o.beat.id]?.target ? { target: next[o.beat.id].target } : {}), ...(next[o.beat.id]?.checked ? { checked: true as const } : {}), ...(v.shot.center ? { center: true as const } : v.shot.offset ? { offset: v.shot.offset } : {}) };
           return { ...n, framing: { shots: next } };
         });
@@ -154,8 +165,13 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     }
   };
 
+  /** The step's own controls count for every shot: what one shot had for itself gives way. */
   const set = (field: string, v: string) => {
-    ctx.update((d) => setField(d, field, v, "chose"));
+    ctx.update((d) => {
+      const n = setField(d, field, v, "chose");
+      const k = LOOKS.find((x) => field === `framing.${x}`);
+      return k ? { ...n, framing: { shots: Object.fromEntries(Object.entries(n.framing.shots).map(([id, s]) => [id, { ...s, [k]: undefined }])) } } : n;
+    });
     paint();
   };
 
@@ -198,7 +214,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       );
     }
     const set_ = d.framing.shots[s.beat.id];
-    if (set_?.offset || set_?.center) top.append(h("span", { class: "jm-mark", "data-tip": t("journey.framing.adjusted") }, inlineIcon("move", 13)));
+    if (set_?.offset || set_?.center || LOOKS.some((k) => set_?.[k])) top.append(h("span", { class: "jm-mark", "data-tip": t("journey.framing.adjusted") }, inlineIcon("move", 13)));
     top.append(
       iconButton("sliders", t("journey.framing.adjust"), () => {
         selected = s.beat.id;
@@ -305,11 +321,11 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       marked(
         t("journey.framing.smoothness"),
         "framing.smoothness",
-        seg(["low", "mid", "high"].map((v) => ({ value: v, label: t(`journey.value.framing.smoothness.${v}` as "journey.value.framing.smoothness.low"), tip: t(`journey.framing.smoothTip.${v}` as "journey.framing.smoothTip.low") })), value(d, "framing.smoothness") ?? "mid", (v) => set("framing.smoothness", v), { act: "smoothness" }),
+        seg(["low", "mid", "high"].map((v) => ({ value: v, label: t(`journey.value.framing.smoothness.${v}` as "journey.value.framing.smoothness.low"), tip: t(`journey.framing.smoothTip.${v}` as "journey.framing.smoothTip.low") })), smoothness(), (v) => set("framing.smoothness", v), { act: "smoothness" }),
       ),
     ];
     if (follow === "speaker" && !oneOnly) sc.push(marked(t("journey.framing.transition"), "framing.transition", seg(["cut", "smooth"].map((v) => ({ value: v, label: t(`journey.value.framing.transition.${v}` as "journey.value.framing.transition.cut") })), value(d, "framing.transition") ?? "cut", (v) => set("framing.transition", v), { act: "transition" })));
-    sideControls.replaceChildren(...sc);
+    sideControls.replaceChildren(...(list.length > 1 ? [h("div", { class: "jm-small-caps" }, t("journey.framing.everyShot"))] : []), ...sc);
     ctx.setFooter({ remove: { label: t("journey.remove.framing"), tip: t("journey.remove.tip"), onClick: () => (ctx.removeStep("framing"), ctx.next()) }, next: nextSpec(ctx) });
   };
 

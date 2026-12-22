@@ -10,7 +10,7 @@ import { icon, iconButton, inlineIcon } from "../../icons.js";
 import { player } from "../../player.js";
 import { fmtClock } from "../../script-view.js";
 import { askInput } from "../ask.js";
-import { chosenMark, seg, switchEl } from "../controls.js";
+import { seg, switchEl } from "../controls.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import { sourceMark } from "../source-mark.js";
 import { nextSpec } from "../step-footer.js";
@@ -40,7 +40,9 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   const lists = h("div", { class: "jm-tracks" });
   const strip = h("div", { class: "jm-inedit" });
   const picked = h("div", { class: "jm-picked" });
-  main.append(head, bar, picked, lists, strip);
+  const current = h("section", { class: "jm-music-now" }, h("div", { class: "jm-small-caps" }, t("journey.music.current")), picked);
+  const options = h("section", { class: "jm-music-list" }, h("div", { class: "jm-small-caps" }, t("journey.music.options")), bar, lists);
+  main.append(head, current, options, strip);
   const mix = h("div", { class: "jm-card" });
   side.append(mix, h("div", { class: "jm-gap" }), askInput({ placeholder: t("journey.music.ask"), where: { step: "music" }, ctx }));
 
@@ -124,19 +126,25 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     if (tr.seconds && tr.seconds < scriptSeconds()) marks.push(h("span", { class: "jm-mark", "data-tip": t("journey.music.repeats") }, inlineIcon("refresh", 12)));
     const b = beats.get(k);
     if (b && !firm(b)) marks.push(h("span", { class: "jm-tag" }, t("journey.music.noBeat")));
-    const el = h("div", { class: `jm-track${on ? " on" : ""}`, role: "button", tabindex: "0", "data-act": "track", "data-from": tr.from, "data-id": tr.id }, play, h("span", { class: "jm-track-title" }, tr.title), h("span", { class: "jm-muted" }, meta), ...marks, ...extra, chosenMark(!!on, "track-choose"));
+    const el = h("div", { class: `jm-track${on ? " on" : ""}`, role: "button", tabindex: "0", "aria-pressed": String(!!on), "data-act": "track", "data-from": tr.from, "data-id": tr.id }, play, h("span", { class: "jm-track-title" }, tr.title), h("span", { class: "jm-muted" }, meta), ...marks, ...extra);
+    // The whole row picks the track: it shows in the strip above the list.
     el.onclick = () => {
+      if (!on) choose(tr);
+    };
+    el.onkeydown = (e) => {
+      if (e.target !== el || (e.key !== "Enter" && e.key !== " ") || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
       if (!on) choose(tr);
     };
     return el;
   };
 
-  /** The track in use, whatever list is open; without one, who picks it. */
+  /** The track in use, whatever list is open; without one it says so, and who picks it. */
   const paintPicked = () => {
-    picked.hidden = !musicOn();
-    const tr = chosen();
+    const tr = musicOn() ? chosen() : undefined;
     picked.classList.toggle("none", !tr);
-    if (!tr) return picked.replaceChildren(inlineIcon("sparkle", 14), h("span", {}, t("journey.music.unpicked")));
+    if (!musicOn()) return picked.replaceChildren(inlineIcon("mute", 16), h("b", {}, t("journey.music.off")));
+    if (!tr) return picked.replaceChildren(inlineIcon("mute", 16), h("b", {}, t("journey.music.unpicked")), h("span", { class: "jm-muted" }, t("journey.music.unpickedSub")));
     const k = trackKey(tr);
     const play = iconButton(player.playing(k) ? "pause" : "play", t("journey.music.listen"), () => player.toggle(k, tr.from === "own" ? api.recursoUrl(tr.id) : api.catalogPreviewUrl(tr.id), tr.title), { cls: "sm", data: { act: "picked-play" } });
     const drop = iconButton("close", t("journey.music.unpick"), () => {
@@ -146,7 +154,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       });
       paint();
     }, { cls: "sm flat", data: { act: "track-unpick" } });
-    picked.replaceChildren(play, h("span", { class: "jm-chosen" }, inlineIcon("check", 12), t("journey.chosen")), h("b", {}, tr.title), h("span", { class: "jm-muted" }, tr.seconds ? fmtClock(tr.seconds) : ""), h("span", { class: "jm-gap" }), drop);
+    picked.replaceChildren(play, h("b", {}, tr.title), h("span", { class: "jm-muted" }, tr.seconds ? fmtClock(tr.seconds) : ""), h("span", { class: "jm-gap" }), drop);
   };
 
   const paintLists = () => {

@@ -158,7 +158,7 @@ export interface JourneyRun {
   model: boolean;
   steps: { id: string; proposed: boolean; final: boolean; visited: boolean; applicable?: boolean }[];
   /** Learnable fields only, ≤ 60. */
-  fields: { id: string; proposed?: string; source?: PrefillSource; ref?: string; final?: string; how: "asked" | "chose" | "kept" }[];
+  fields: { id: string; proposed?: string; source?: PrefillSource; ref?: string; final?: string; /** The person's usual, offered and not applied. */ usual?: string; how: "asked" | "chose" | "kept" }[];
   state: "planned" | "built" | "left" | "undone";
 }
 
@@ -302,6 +302,7 @@ const JourneyRunSchema = z.object({
         source: z.enum(SOURCES).optional(),
         ref: z.string().max(300).optional(),
         final: z.string().max(400).optional(),
+        usual: z.string().max(400).optional(),
         how: z.enum(["asked", "chose", "kept"]),
       }),
     )

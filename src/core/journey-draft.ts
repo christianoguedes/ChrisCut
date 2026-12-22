@@ -55,6 +55,10 @@ export interface ShotFraming {
   offset?: { x: number; y: number };
   /** The person whole and centred. */
   center?: true;
+  /** How close, how still and which side, only for this shot (else the step's fields, which count for every shot). */
+  framing?: "tight" | "medium" | "wide";
+  smoothness?: "low" | "mid" | "high";
+  position?: "center" | "left" | "right";
   checked?: true;
 }
 

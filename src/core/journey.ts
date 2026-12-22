@@ -22,7 +22,7 @@ import { lastValue, styleDefault } from "./style-profile.js";
 import { SubtitleStyleSchema, type Project, type SubtitleStyle } from "../schema/project.js";
 
 export type { EditKind, PrefillSource } from "./edit-digest.js";
-import { readRequest, type RequestField } from "./journey-request.js";
+import { asksUsual, readRequest, type RequestField } from "./journey-request.js";
 
 // ------------------------------------------------------------------ steps
 
@@ -154,6 +154,8 @@ export interface JourneyContext {
   lang: string;
   scope: Scope;
   newVideo: boolean;
+  /** "The usual" was asked for: the habits count as part of the request. */
+  usual?: boolean;
   request: string;
   chosen: Record<string, string>;
   material: MaterialFile[];
@@ -542,6 +544,13 @@ const CONFIDENCE: Record<PrefillSource, PlanField["confidence"]> = {
   material: "guess",
   default: "default",
 };
+/** What a step or an extra the person did not ask for has as its value: it stays out until they add it. */
+const ADDS: ReadonlySet<string> = new Set([...STEP_ORDER.map((s) => `${s}.on`), "animations.on", "animations.lowerThird", "broll.on", "voice.improve", "sounds.on"]);
+/** How long the video ends up. */
+const LENGTHS: ReadonlySet<string> = new Set(["duration", "text.target"]);
+/** Does this value put something in the video, or take part of it out, that the person has to ask for? */
+const mustAsk = (id: string, value: string) => (ADDS.has(id) && value === "yes") || LENGTHS.has(id) || (id === "text.level" && value === "summary");
+
 /** Sources 1 to 5: the person's words, an example, this project, a memory. */
 const STRONG_SOURCES: readonly PrefillSource[] = ["request", "example", "project", "project-memory", "global-memory"];
 
@@ -651,6 +660,12 @@ function newPlanId(): string {
  * The resolver (9.4): for every field of the registry, the first source that gives a usable
  * value wins; then applicability, covered fields, asked fields pulling their step in, and the
  * alternatives. `proposal` null = the deterministic plan.
+ *
+ * Habits say HOW a thing is done, never THAT it is done: a habit (or the model) does not add
+ * music, a summary or a length nobody asked for. It is kept in `alternatives`, one click away.
+ * And a request that names what it wants ("captions and framing") gets that and nothing else;
+ * one that names nothing ("edit this video") gets what is usual for its kind. "The usual"
+ * (`ctx.usual`, or the request's own words) is asking for the habits.
  */
 export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null, o: { id?: string; model?: boolean } = {}): JourneyPlan {
   const kind = ctx.scope === "piece" ? kindGuess(ctx) : (proposal?.kind ?? kindGuess(ctx));
@@ -664,8 +679,17 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
   };
   const allCands = new Map<string, Candidate[]>();
   const read = readRequest(ctx.request, { voices: ctx.ready.voices.filter((v) => v.usable) });
+  const usual = !!ctx.usual || asksUsual(ctx.request);
+  /** Per field, the habit that was not applied because nobody asked for it. */
+  const habits = new Map<string, Candidate>();
   for (const f of JOURNEY_FIELDS) {
-    const cands = candidates(f, ctx, kind, proposal, read);
+    const all = candidates(f, ctx, kind, proposal, read);
+    const standard = f.fallback(ctx, kind)?.value;
+    const isHabit = (c: Candidate) => c.source === "profile" || c.source === "last-edit";
+    const habit = all.find((c) => isHabit(c) && usableValue(f.id, c.value, ctx));
+    if (habit) habits.set(f.id, habit);
+    const unasked = (c: Candidate) => !usual && c.value !== standard && mustAsk(f.id, c.value);
+    const cands = all.filter((c) => (isHabit(c) ? !habit || !unasked(habit) : c.source !== "suggested" || ADDS.has(f.id) || !unasked(c)));
     allCands.set(f.id, cands);
     let w = winner(f, ctx, kind, cands);
     // A suggestion never turns narration on by itself (only sources 1 to 7 may).
@@ -713,6 +737,25 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
     }
   }
 
+  // A request that names what it wants gets that, and nothing else by itself.
+  const named = (f: FieldDef) => fields[f.id].source === "request" && fields[f.id].value !== "no" && (STEP_ORDER.includes(f.step as StepId) || ADDS.has(f.id)) && !LENGTHS.has(f.id);
+  const namedSteps = new Set(JOURNEY_FIELDS.filter(named).map((f) => f.step));
+  if (!usual && namedSteps.size) {
+    const asks = (id: string) => fields[id].source === "request";
+    for (const id of ADDS) {
+      const pf = fields[id];
+      if (pf.value !== "yes" || (pf.source && STRONG_SOURCES.includes(pf.source))) continue;
+      if (STEP_ORDER.some((s) => onField(s) === id && namedSteps.has(s))) continue;
+      // What the request needs to be possible stays: cuts for a length, framing for a new shape.
+      if (id === "text.on" && (asks("duration") || asks("text.target"))) continue;
+      if (id === "framing.on" && (ctx.newVideo || asks("format.aspect"))) continue;
+      const tip = habits.get(id)?.value === "yes" ? habits.get(id)!.because : pf.source === "suggested" ? pf.because : undefined;
+      fields[id] = { id, value: "no", source: "default", because: [t("journey.why.notAsked"), tip].filter(Boolean).join(" · "), confidence: "default" };
+      const s = STEP_ORDER.find((x) => onField(x) === id);
+      if (s) on[s] = false;
+    }
+  }
+
   // Applicability (in order: captions depends on narration).
   const steps: PlanStep[] = [];
   const cannot: JourneyPlan["cannot"] = [];
@@ -728,9 +771,18 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
     steps.push({ id: s, on: !!on[s], applicable: a.ok, ...(a.ok ? {} : { why: a.why }), shown: a.ok && !!on[s] && review });
   }
 
-  // Alternatives: "your usual" when a strong source chose something else.
+  // Alternatives: "your usual" when a strong source chose something else, or when it was not asked for.
   for (const f of JOURNEY_FIELDS) {
     const pf = fields[f.id];
+    const habit = habits.get(f.id);
+    if (habit && habit.value !== pf.value && mustAsk(f.id, habit.value)) {
+      const s = STEP_ORDER.find((x) => onField(x) === f.id);
+      if (s && !steps.find((x) => x.id === s)!.applicable) continue;
+      pf.alternatives = [{ value: habit.value, source: habit.source, because: cleanLine(habit.because, 300) }];
+      // Why the step is not there says that it is the person's usual (the "+" menu shows it).
+      if (pf.source === "default" && ADDS.has(f.id) && !pf.because?.includes(habit.because)) pf.because = `${t("journey.why.notAsked")} · ${habit.because}`;
+      continue;
+    }
     if (!pf.source || !STRONG_SOURCES.includes(pf.source)) continue;
     const d = styleDefault(ctx.learning.obs, kind, f.id, { crossKind: f.crossKind, now: ctx.now, forgotten: ctx.learning.forgotten });
     if (d && d.value !== pf.value && usableValue(f.id, d.value, ctx)) pf.alternatives = [{ value: d.value, source: "profile" as PrefillSource, because: t("journey.because.profile", { support: d.support, of: d.of, kind: kindName(kind) }) }].slice(0, MAX_ALTERNATIVES);
@@ -854,7 +906,7 @@ export interface FinalField {
 }
 
 export interface BuildDecisions {
-  framing: { beat: string; target?: { t: number; box: [number, number, number, number] }; offset?: { x: number; y: number }; center?: boolean }[];
+  framing: { beat: string; target?: { t: number; box: [number, number, number, number] }; offset?: { x: number; y: number }; center?: boolean; framing?: string; smoothness?: string; position?: string }[];
   narration: { beat: string; text: string; tone?: string }[];
   music?: { from: "own" | "catalog"; id: string };
   captions: {
@@ -884,14 +936,14 @@ const fmtT = (s: number) => (Math.round(s * 10) / 10).toString();
 
 /**
  * The steps a build reports, in the order the chriscut-auto-edit skill builds (17.2): what the
- * screen shows while the assistant works. The Text step's cuts are done in code, so they are
- * a step only when that step is off and the script keeps speech.
+ * screen shows while the assistant works. The Text step's cuts are done in code, and without
+ * that step nothing is cut: "cuts" is a step only to put the speech in the order the person set.
  */
-export function buildProgress(steps: { id: StepId; on: boolean }[], script: DirectorScript, fields: FinalField[] = []): string[] {
+export function buildProgress(steps: { id: StepId; on: boolean }[], script: DirectorScript, fields: FinalField[] = [], ordered = false): string[] {
   const on = (s: StepId) => !!steps.find((x) => x.id === s)?.on;
   const yes = (id: string) => fields.find((f) => f.id === id)?.final === "yes";
   const out: string[] = [];
-  if (!on("text") && script.beats.some((b) => b.words)) out.push("cuts");
+  if (!on("text") && ordered && script.beats.some((b) => b.words)) out.push("cuts");
   if (yes("broll.on") || script.beats.some((b) => b.type === "broll" || b.uses.includes("broll"))) out.push("broll");
   for (const s of ["framing", "narration", "captions"] as const) if (on(s)) out.push(s);
   if (script.beats.some((b) => b.type === "animation" || b.type === "overlay" || b.type === "scene" || b.type === "moment")) out.push("animations");
@@ -945,8 +997,9 @@ export function journeyPlanBlock(
     else if (s === "music") left.push(b.decisions?.music ? "music: the track below" : "music: yours to choose within the fields");
     else if (s === "captions") left.push("captions: create the items");
   }
+  if (!stepOn.get("text")?.on && b.script.beats.some((x) => x.words)) out.push("text off: cut nothing out of the speech. The `words` of a line say where it is, not what to keep.");
   if (left.length) out.push(`left to you: ${left.join(" · ")}`);
-  const progress = buildProgress(b.steps, b.script, b.fields);
+  const progress = buildProgress(b.steps, b.script, b.fields, b.ordered);
   out.push(`progress: report these steps with auto_edit_progress, in this order (short labels in the interface language): ${progress.join(" · ")}. Mark a step running when you start it and done when it is finished, before you start the next one; no step for what was done in code.`);
   const d = b.decisions;
   if (d && (d.framing.length || d.narration.length || d.music || d.captions)) {
@@ -954,8 +1007,8 @@ export function journeyPlanBlock(
     const r2 = (x: number) => Math.round(x * 100) / 100;
     for (const f of d.framing) {
       // Where the frame was put by hand: the same words auto_reframe takes.
-      const aim = f.center ? " · center: true" : f.offset ? ` · offset: {x: ${r2(f.offset.x)}, y: ${r2(f.offset.y)}}` : "";
-      out.push(`- framing [${f.beat}]: ${f.target ? `follow the person at t=${fmtT(f.target.t)} box=[${f.target.box.map(r2).join(",")}]` : "the person the camera finds"}${aim ? `${aim} (set by the person; pass it to auto_reframe)` : ""}`);
+      const aim = [f.center ? "center: true" : f.offset ? `offset: {x: ${r2(f.offset.x)}, y: ${r2(f.offset.y)}}` : "", f.framing ? `framing: ${f.framing}` : "", f.smoothness ? `smoothness: ${f.smoothness}` : "", f.position ? `position: ${f.position}` : ""].filter(Boolean).map((x) => ` · ${x}`).join("");
+      out.push(`- framing [${f.beat}]: ${f.target ? `follow the person at t=${fmtT(f.target.t)} box=[${f.target.box.map(r2).join(",")}]` : "the person the camera finds"}${aim ? `${aim} (set by the person for this line only; pass it to auto_reframe)` : ""}`);
     }
     for (const n of d.narration) out.push(`- narration [${n.beat}]${n.tone ? ` (tone: ${cleanLine(n.tone, 40)})` : ""}: "${cleanLine(n.text, 600)}"`);
     if (d.music) out.push(d.music.from === "own" ? `- music: own track "${cleanLine(d.music.id, 260)}"` : `- music: catalog track id "${cleanLine(d.music.id, 120)}" (download it first)`);
@@ -1085,10 +1138,12 @@ export function routineReady(runs: readonly JourneyRun[], kind: EditKind, _now =
     .slice(-ROUTINE_RUNS);
   if (last.length < ROUTINE_RUNS) return false;
   return last.every((r) => {
-    if (r.steps.some((s) => s.final !== s.proposed)) return false;
-    if (r.fields.some((f) => (f.id.endsWith(".review") || f.id.endsWith(".on")) && f.final !== undefined && f.proposed !== undefined && f.final !== f.proposed)) return false;
+    // Taking up the habit that was offered is the usual too: only a change against both counts.
+    const habit = (id: string, final: string | undefined) => final !== undefined && r.fields.some((f) => f.id === id && f.usual === final);
+    if (r.steps.some((s) => s.final !== s.proposed && !habit(`${s.id}.on`, s.final ? "yes" : "no"))) return false;
+    if (r.fields.some((f) => (f.id.endsWith(".review") || f.id.endsWith(".on")) && f.final !== undefined && f.proposed !== undefined && f.final !== f.proposed && f.final !== f.usual)) return false;
     const n = r.fields.length;
-    return n === 0 || r.fields.filter((f) => f.how === "kept").length / n >= ROUTINE_KEPT;
+    return n === 0 || r.fields.filter((f) => f.how === "kept" || (f.usual !== undefined && f.final === f.usual)).length / n >= ROUTINE_KEPT;
   });
 }
 

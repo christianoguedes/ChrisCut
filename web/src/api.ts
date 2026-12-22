@@ -63,6 +63,8 @@ export interface JourneyPlanBody {
   example?: string;
   newVideo?: boolean;
   noAsk?: boolean;
+  /** "The usual": the person's habits count as asked. */
+  usual?: boolean;
   job: string;
 }
 /** The build's body (POST /api/chat with `journey`, POST /api/journey/apply). */
@@ -76,7 +78,7 @@ export interface JourneyBuild {
   ordered?: boolean;
   textEdited?: boolean;
   decisions: {
-    framing: { beat: string; target?: { t: number; box: [number, number, number, number] } }[];
+    framing: { beat: string; target?: { t: number; box: [number, number, number, number] }; offset?: { x: number; y: number }; center?: boolean; framing?: string; smoothness?: string; position?: string }[];
     narration: { beat: string; text: string; tone?: string }[];
     music?: { from: "own" | "catalog"; id: string };
     captions: { what: "all" | "keywords"; translation?: { language: string; lines: { said: string; text: string }[] } };

@@ -23,6 +23,7 @@ export default {
   "journey.because.profile": { en: "You use this in {support} of your last {of} {kind} edits", pt: "Você usa isto em {support} das suas últimas {of} edições {kind}", es: "Usas esto en {support} de tus últimas {of} ediciones {kind}", zh: "你最近 {of} 个{kind}剪辑中有 {support} 个这样用" },
   "journey.because.lastEdit": { en: "Like your last {kind} edit, \u201c{title}\u201d", pt: "Como a sua última edição {kind}, \u201c{title}\u201d", es: "Como tu última edición {kind}, \u201c{title}\u201d", zh: "和你上一个{kind}剪辑\u201c{title}\u201d一样" },
   "journey.why.default": { en: "ChrisCut's default", pt: "O padrão do ChrisCut", es: "El valor por defecto de ChrisCut", zh: "ChrisCut 的默认值" },
+  "journey.why.notAsked": { en: "Not in your request", pt: "Não está no seu pedido", es: "No está en tu pedido", zh: "你的要求里没有" },
   "journey.why.kind.talk.yes": { en: "The usual for a video led by speech", pt: "O usual num vídeo conduzido pela fala", es: "Lo usual en un video guiado por el habla", zh: "以讲话为主的视频通常如此" },
   "journey.why.kind.talk.no": { en: "Not usual for this kind of video", pt: "Não é o usual neste tipo de vídeo", es: "No es lo usual en este tipo de video", zh: "这类视频通常不这样" },
   "journey.why.kind.footage.yes": { en: "The usual for a video of images", pt: "O usual num vídeo de imagens", es: "Lo usual en un video de imágenes", zh: "以画面为主的视频通常如此" },
