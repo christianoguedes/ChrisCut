@@ -86,6 +86,26 @@ const layout = () =>
     }
     return out;
   });
+/**
+ * The layout with nothing passing in the top bar. The "preparing" mark comes and goes with the
+ * background work, at any time after the page opened, and while it shows at 1360 px the
+ * project's name shrinks and what follows it (undo) moves: a layout noted then never comes back.
+ */
+const calmLayout = async () => {
+  for (;;) {
+    await page.waitForFunction(() => document.getElementById("prep")!.hidden && document.getElementById("save")!.classList.contains("saved"), null, { timeout: 30_000 });
+    const now = await layout();
+    if (await page.evaluate(() => document.getElementById("prep")!.hidden && document.getElementById("save")!.classList.contains("saved"))) return now;
+  }
+};
+/** What is not where it was, in words ("" = everything is): the failure names it. */
+const moved = async (before: Awaited<ReturnType<typeof layout>>) => {
+  const now = await layout();
+  return Object.keys(before)
+    .filter((k) => JSON.stringify(before[k]) !== JSON.stringify(now[k]))
+    .map((k) => `${k}: ${JSON.stringify(before[k])} -> ${JSON.stringify(now[k])}`)
+    .join("; ");
+};
 
 beforeAll(async () => {
   dir = await freshDir("text-mode-ui");
@@ -159,7 +179,7 @@ describe("Text mode: the shell", () => {
 
   it("the switch enters: full screen, three columns (text, preview, assistant), Render hidden; Finish leaves and the Timeline layout is back exactly", async () => {
     await page.mouse.move(700, 450);
-    const before = await layout();
+    const before = await calmLayout();
     const shotBefore = await page.screenshot();
     await openTextMode(page);
     expect(await page.evaluate(() => document.body.classList.contains("texto"))).toBe(true);
@@ -207,7 +227,7 @@ describe("Text mode: the shell", () => {
     expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-pressed")).toBe("true");
     expect(await visible("#render")).toBe(true);
     await page.mouse.move(700, 450);
-    await expect.poll(layout).toEqual(before);
+    await expect.poll(() => moved(before)).toBe("");
     // The same picture (the preview is fitted back to its place): no pixel off by more than anti-aliasing.
     await expect.poll(async () => changedPixels(await page.screenshot(), shotBefore)).toBe(0);
   });
@@ -348,7 +368,7 @@ describe("Text mode: the shell", () => {
 
   it("the switch's Timeline button leaves too; Finish is green; the Assistant button is filled while the column shows, outline while collapsed", async () => {
     await page.mouse.move(700, 450);
-    const before = await layout();
+    const before = await calmLayout();
     // (polled: the button eases its colour)
     const bg = (sel: string) => page.evaluate((s) => getComputedStyle(document.querySelector(s)!).backgroundColor, sel);
     const color = (v: string) =>
@@ -376,7 +396,7 @@ describe("Text mode: the shell", () => {
     expect(await page.locator("[data-act=mode-text]").getAttribute("aria-pressed")).toBe("false");
     expect(await page.locator(toggle).getAttribute("aria-pressed")).toBeNull();
     await page.mouse.move(700, 450);
-    await expect.poll(layout).toEqual(before);
+    await expect.poll(() => moved(before)).toBe("");
   });
 
   it("T toggles the mode (not while typing); Esc does not leave", async () => {

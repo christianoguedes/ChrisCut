@@ -77,7 +77,8 @@ describe("after the render", () => {
     expect(await row.locator('[data-where="global"]').getAttribute("aria-checked")).toBe("true");
     await row.locator('[data-where="project"]').click();
     await expect.poll(async () => (await get<MemoryView>("/api/memory")).project).toContain("Legendas sempre amarelas.");
-    expect((await get<MemoryView>("/api/memory")).global).not.toContain("Legendas sempre amarelas.");
+    // (a move writes the new place first, then empties the old one, so nothing is ever lost between the two)
+    await expect.poll(async () => (await get<MemoryView>("/api/memory")).global).not.toContain("Legendas sempre amarelas.");
     await row.locator('[data-act="memory-undo"]').click();
     await expect.poll(async () => (await get<MemoryView>("/api/memory")).project).not.toContain("Legendas sempre amarelas.");
     await expect.poll(async () => (await get<Learning>("/api/learning")).forgotten.some((f) => f.what === "memory")).toBe(true);
