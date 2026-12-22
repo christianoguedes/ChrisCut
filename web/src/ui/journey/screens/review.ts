@@ -51,7 +51,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     return stretchSpan(stretch, tl.clips.map((c) => ({ id: c.clip.id, start: c.start, end: c.end })));
   };
 
-  const reopen = (screen: "script" | StepId, beat?: string) => {
+  const reopen = (screen: "script" | "request" | StepId, beat?: string) => {
     if (readOnly) return;
     ctx.reopen(screen, beat);
   };
@@ -135,7 +135,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const mm = new Map(mismatch().map((m) => [m.field, m]));
     const track = readOnly ? undefined : d().music.track?.title;
     const facts = { ...(!readOnly && d().text.cut.length ? { cuts: d().text.cut.length } : {}), ...(track ? { track } : {}) };
-    const els = editBlocks(stepsOn(), f, facts).map((b) => {
+    const els = editBlocks(stepsOn(), f, facts, readOnly ? [] : d().plan?.asks).map((b) => {
       const miss = b.fields.map((x) => mm.get(x)).find(Boolean);
       const extra: HTMLElement[] = [];
       if (miss && !readOnly) {

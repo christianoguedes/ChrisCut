@@ -8,6 +8,7 @@ import { h } from "../../dom.js";
 import { inlineIcon } from "../../icons.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import type { JourneyCtx } from "../types.js";
+import { chipsPlan } from "../chips.js";
 import { syncDraft } from "./text.js";
 
 type Stage = "listen" | "look" | "recall" | "write" | "steps";
@@ -104,7 +105,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
         ...(d.request.range ? { range: d.request.range } : {}),
         at: d.request.at,
         material: d.request.material,
-        chosen: d.request.chosen,
+        ...chipsPlan(ctx),
         ...(d.request.example ? { example: d.request.example } : {}),
         newVideo: d.newVideo,
         ...(second ? { noAsk: true } : {}),

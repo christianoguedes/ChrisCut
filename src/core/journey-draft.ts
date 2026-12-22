@@ -6,6 +6,7 @@
  *
  * Browser-safe: no Node imports.
  */
+import type { ChipChoice } from "./journey-chips.js";
 import { contentKey } from "./content-key.js";
 import type { Sources } from "./edit.js";
 import {
@@ -77,6 +78,8 @@ export interface JourneyDraft {
     material: string[];
     example?: string;
     chosen: Record<string, string>;
+    /** The chips set by hand (journey-chips.ts); the plan gets them through `chipsRequest`. */
+    chips?: ChipChoice;
     answered?: string;
     /** "The usual" (S1 control 17): build at once when the plan is routine. */
     routine?: true;
@@ -114,6 +117,12 @@ const round1 = (x: number) => Math.round(x * 10) / 10;
 const round2 = (x: number) => Math.round(x * 100) / 100;
 
 // ------------------------------------------------------------------ creating and reading
+
+/** Was anything asked yet (words, a chip, a past edit) or planned? An untouched draft is not kept. */
+export function draftBegun(d: JourneyDraft): boolean {
+  const c = d.request.chips;
+  return !!d.plan || !!d.request.text.trim() || !!d.request.example || c?.usual !== undefined || !!c?.added?.length || Object.keys(c?.marks ?? {}).length > 0;
+}
 
 export function newDraft(file: string, o: { newVideo?: boolean; at?: number; scope?: "video" | "stretch"; material?: string[]; range?: { start: number; end: number }; now?: number } = {}): JourneyDraft {
   return {

@@ -22,6 +22,7 @@ import { lastValue, styleDefault } from "./style-profile.js";
 import { SubtitleStyleSchema, type Project, type SubtitleStyle } from "../schema/project.js";
 
 export type { EditKind, PrefillSource } from "./edit-digest.js";
+import type { StartChip } from "./journey-chips.js";
 import { asksUsual, readRequest, type RequestField } from "./journey-request.js";
 
 // ------------------------------------------------------------------ steps
@@ -149,6 +150,16 @@ export interface MaterialFile {
   language?: string;
 }
 
+/** Something the person asked for that is not a field ("logo in the corner"). */
+export interface PlanAsk {
+  /** `learning.asks` (or the assistant's saved options); absent when it is new. */
+  id?: string;
+  label: string;
+  meaning: string;
+  /** The file it uses, as the assistant is told: a project asset, or a file still outside the project. */
+  file?: { asset?: string; path?: string; name: string };
+}
+
 export interface JourneyContext {
   now: number;
   lang: string;
@@ -156,6 +167,12 @@ export interface JourneyContext {
   newVideo: boolean;
   /** "The usual" was asked for: the habits count as part of the request. */
   usual?: boolean;
+  /** Only what was marked or written goes in: the kind's standards add nothing (the Request screen's chips). */
+  only?: boolean;
+  /** Requests marked on the Request screen that are not fields. */
+  asks?: PlanAsk[];
+  /** What the person said they do not want (labels). */
+  not?: string[];
   request: string;
   chosen: Record<string, string>;
   material: MaterialFile[];
@@ -495,6 +512,9 @@ export interface JourneyPlan {
   ask?: { question: string; options: string[]; field?: string };
   model: boolean;
   routine: boolean;
+  /** The requests that are not fields, and what to leave out (labels). */
+  asks?: PlanAsk[];
+  not?: string[];
   /** Where a piece lands (7.5): the range's start, else the playhead when the journey opened. */
   pieceAt?: number;
 }
@@ -727,6 +747,8 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
     if (pf.source !== "request" || f.step === "request" || f.step === "script" || f.id === onField(f.step)) continue;
     const s = f.step;
     if (f.id === reviewField(s) && pf.value === "no") continue;
+    // A length also fits a video with no speech: there is no text to cut for it.
+    if (LENGTHS.has(f.id) && !stepApplies(s, ctx, {}, kind).ok) continue;
     if (!on[s] && fields[onField(s)].source !== "request") {
       on[s] = true;
       fields[onField(s)] = { id: onField(s), value: "yes", source: "request", ...(pf.ref ? { ref: pf.ref } : {}), because: pf.because, confidence: "sure" };
@@ -740,7 +762,7 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
   // A request that names what it wants gets that, and nothing else by itself.
   const named = (f: FieldDef) => fields[f.id].source === "request" && fields[f.id].value !== "no" && (STEP_ORDER.includes(f.step as StepId) || ADDS.has(f.id)) && !LENGTHS.has(f.id);
   const namedSteps = new Set(JOURNEY_FIELDS.filter(named).map((f) => f.step));
-  if (!usual && namedSteps.size) {
+  if (!usual && (namedSteps.size || ctx.only)) {
     const asks = (id: string) => fields[id].source === "request";
     for (const id of ADDS) {
       const pf = fields[id];
@@ -811,6 +833,8 @@ export function resolvePlan(ctx: JourneyContext, proposal: ValidProposal | null,
     cannot,
     model: o.model ?? proposal !== null,
     routine: routineReady(ctx.learning.runs, kind, ctx.now),
+    ...(ctx.asks?.length ? { asks: ctx.asks } : {}),
+    ...(ctx.not?.length ? { not: ctx.not } : {}),
   };
   const ask = proposal?.ask;
   if (ask && !(ask.field && fields[ask.field]?.source && ORDER.indexOf(fields[ask.field].source!) <= ORDER.indexOf("last-edit"))) plan.ask = ask;
@@ -952,6 +976,12 @@ export function buildProgress(steps: { id: StepId; on: boolean }[], script: Dire
   return out;
 }
 
+/** Which file a request uses, for the models. */
+export function askFileText(a: PlanAsk): string {
+  if (!a.file) return "";
+  return a.file.asset ? ` · file: [${a.file.asset}] ${cleanLine(a.file.name, 80)}` : a.file.path ? ` · file: ${cleanLine(a.file.path, 400)} (add it with import_media)` : "";
+}
+
 /** The `<journey-plan>` block (9.9, 7.4). Never carries `because`, `why` or `alt`: they are for the person. */
 export function journeyPlanBlock(
   plan: JourneyPlan,
@@ -986,6 +1016,11 @@ export function journeyPlanBlock(
     } else if (f.id === "narration.voice" && b.refs?.voice) value = `${cleanLine(b.refs.voice.id, 80)} ("${cleanLine(b.refs.voice.name, 80)}")`;
     out.push(`- ${f.id} = ${value} (${label})`);
   }
+  if (plan.asks?.length) {
+    out.push("asked too (the person's own requests; each one is in the video when you finish):");
+    for (const a of plan.asks) out.push(`- ${cleanLine(a.label, 60)}${a.meaning && a.meaning !== a.label ? `: ${cleanLine(a.meaning, 300)}` : ""}${askFileText(a)}`);
+  }
+  if (plan.not?.length) out.push(`not wanted: ${plan.not.map((x) => cleanLine(x, 60)).join(" · ")}`);
   if (b.done?.length) out.push(`done in code before your turn (do not redo, do not undo): ${b.done.map((x) => cleanLine(x, 120)).join(" · ")}`);
   const left: string[] = [];
   for (const s of STEP_ORDER) {
@@ -1109,7 +1144,10 @@ export function stretchSpan(s: Stretch, clips: readonly { id: string; start: num
 /** Everything the Request screen shows (docs/AI-JOURNEY.md 5.2). */
 export interface JourneyStart {
   assistant: boolean;
-  edits: { id: string; title: string; at: number; kind: EditKind; seconds: number; summary: string }[];
+  /** The latest edits of other projects; `chips`: what picking one as a model turns on (chip id → value). */
+  edits: { id: string; title: string; at: number; kind: EditKind; seconds: number; aspect: string; summary: string; thumb: string; chips: Record<string, string> }[];
+  /** The chips of the Request screen, by kind of video. */
+  chips: Record<EditKind, StartChip[]>;
   memories: { id: string; text: string; scope: "project" | "global" }[];
   habits: { kind: EditKind; field: string; value: string; text: string; support: number; of: number }[];
   material: (MaterialFile & { onTimeline: boolean; thumb: string })[];

@@ -24,7 +24,8 @@
  *
  * HTTP API (registerJourneyRoutes):
  *   GET    /api/journey/start                 JourneyStart: everything the Request screen shows
- *   POST   /api/journey/plan                  { request, scope?, material?, range?, chosen?, example?, at?, newVideo?, noAsk?, job? } → JourneyPlan
+ *   GET    /api/journey/edits/:id/thumb       image/jpeg: a frame of a finished edit (404: its project is gone, or shows none)
+ *   POST   /api/journey/plan                  { request, scope?, material?, range?, chosen?, asks?, not?, only?, example?, at?, newVideo?, noAsk?, job? } → JourneyPlan
  *   DELETE /api/journey/plan/:job             cancels a plan being made → { canceled }
  *   POST   /api/journey/revise                { plan, where?, text, script?, ordered? } → { plan, changed }
  *   POST   /api/journey/:id/resolve           → JourneyPlan (the same plan resolved again without the model; 404 when unknown)
@@ -35,6 +36,7 @@
  *   POST   /api/journey/memory/:id/keep       a memory that builds went against stays (10.4) → { ok }
  */
 import type { Express, Request, Response } from "express";
+import { existsSync } from "node:fs";
 import { z } from "zod";
 import { cleanLine } from "../core/clean-line.js";
 import { contentKey } from "../core/content-key.js";
@@ -63,11 +65,13 @@ import {
   usableValue,
   validateProposal,
   applyRevision,
+  askFileText,
   type BuildDecisions,
   type DirectorScript,
   type FinalField,
   type JourneyContext,
   type JourneyPlan,
+  type PlanAsk,
   type MaterialFile,
   type StepId,
   type Stretch,
@@ -75,10 +79,12 @@ import {
   valueKey,
   MAX_TRANSLATED_LINES,
 } from "../core/journey.js";
+import { chipLabel, editChips, startChips, type AskBody } from "../core/journey-chips.js";
 import { readRequest } from "../core/journey-request.js";
-import { addJourneyRun, memoryKey, updateJourneyRun, type JourneyRun, type Learning } from "../core/learning.js";
+import { addJourneyRun, askById, ASK_LABEL_MAX, memoryKey, updateJourneyRun, type JourneyRun, type Learning } from "../core/learning.js";
 import type { AutoEditOptions, AutoEditRun } from "../core/auto-edit.js";
 import type { MediaInfo } from "../core/probe.js";
+import { assetPath } from "../core/project-io.js";
 import { profileLines, styleDefault } from "../core/style-profile.js";
 import type { TranscriptBundle, TranscriptWord } from "../core/transcript.js";
 import { localeEnglishName, getLocale, t } from "../i18n/index.js";
@@ -86,6 +92,7 @@ import { frameSize, parseProject, type Project } from "../schema/project.js";
 import type { AgentId, AgentManager } from "./agents.js";
 import type { AutoEdit } from "./auto-edit.js";
 import type { JourneyMessage } from "./chat.js";
+import { EditThumbs } from "./edit-thumb.js";
 import type { LearningStore } from "./learning.js";
 import type { Memories } from "./memory-tools.js";
 import type { ServerEvent } from "./types.js";
@@ -211,6 +218,10 @@ const PlanBody = z.object({
   newVideo: z.boolean().optional(),
   /** "The usual": the person asked for their habits. */
   usual: z.boolean().optional(),
+  /** The chips of the Request screen (`chipsRequest`): requests that are not fields, what to leave out, nothing else added. */
+  asks: z.array(z.object({ id: z.string().max(12).optional(), label: z.string().max(80).optional(), file: z.string().max(80).optional() })).max(24).optional(),
+  not: z.array(z.string().max(80)).max(24).optional(),
+  only: z.boolean().optional(),
   /** The second plan, after the person answered the question: it never asks again (9.10). */
   noAsk: z.boolean().optional(),
   job: z
@@ -285,6 +296,7 @@ export class Journey {
   private kept: Kept[] = [];
   private jobs = new Map<string, AbortController>();
   private building = new Map<string, Building>();
+  private thumbs = new EditThumbs();
 
   constructor(private readonly h: JourneyHost) {}
 
@@ -358,6 +370,9 @@ export class Journey {
       scope: body.scope,
       newVideo: !!body.newVideo,
       ...(body.usual ? { usual: true } : {}),
+      ...(body.only ? { only: true } : {}),
+      ...(body.asks?.length ? { asks: this.asksOf(body.asks, l) } : {}),
+      ...(body.not?.length ? { not: body.not.map((x) => cleanLine(x, ASK_LABEL_MAX)).filter(Boolean) } : {}),
       request: body.request.trim().slice(0, REQUEST_MAX),
       chosen,
       material,
@@ -373,6 +388,27 @@ export class Journey {
     // A value chosen on the Request screen that this machine cannot use is not "chosen".
     for (const [k, v] of Object.entries(ctx.chosen)) if (!usableValue(k, v, ctx)) delete ctx.chosen[k];
     return ctx;
+  }
+
+  /** The marked requests: a known one by its id (what the page says of it is not read), a new one by the person's words. */
+  private asksOf(list: AskBody[], l: Learning): PlanAsk[] {
+    const p = this.h.project();
+    const out: PlanAsk[] = [];
+    for (const a of list) {
+      const known = a.id ? askById(l, a.id) : undefined;
+      const label = cleanLine(known?.label ?? (a.id ? "" : (a.label ?? "")), ASK_LABEL_MAX);
+      if (label.length < 2 || out.some((x) => x.label === label)) continue;
+      let file: PlanAsk["file"];
+      if (a.file === "own" && known?.file && existsSync(known.file)) {
+        const here = p.assets.find((x) => assetPath(this.h.dir(), x.path) === known.file);
+        file = { ...(here ? { asset: here.id } : { path: known.file }), name: known.file.split(/[\\/]/).pop()! };
+      } else if (a.file && a.file !== "own") {
+        const asset = p.assets.find((x) => x.id === a.file);
+        if (asset) file = { asset: asset.id, name: asset.path.split(/[\\/]/).pop()! };
+      }
+      out.push({ ...(known ? { id: known.id } : {}), label, meaning: cleanLine(known?.meaning ?? label, 300), ...(file ? { file } : {}) });
+    }
+    return out;
   }
 
   /** The `<speech>` block's lines: one per sentence, `[asset] mm:ss–mm:ss  text`, within SPEECH_MAX. */
@@ -436,9 +472,12 @@ export class Journey {
     const prev = this.h.chat.lastJourney?.();
     const same = !!prev && (await this.h.learning.read()).journey.runs.find((r) => r.id === prev)?.state === "planned";
     await this.h.learning.update((l) => addJourneyRun(l, runOf(plan, this.h.file(), ctx.request))).catch(() => {});
-    if (ctx.request.trim()) {
+    // What the person marked is part of what they asked: the digest reads it there.
+    const marked = [...(ctx.request.trim() ? [] : Object.keys(ctx.chosen).filter((k) => k.endsWith(".on") && ctx.chosen[k] === "yes").map((k) => fieldLine(k, undefined))), ...(ctx.asks ?? []).filter((a) => !ctx.request.toLowerCase().includes(a.label.toLowerCase())).map((a) => a.label)];
+    const said = [ctx.request.trim(), marked.join(", ")].filter(Boolean).join("\n+ ");
+    if (said) {
       await this.h.chat
-        .note?.({ user: ctx.request.trim(), assistant: planNote(plan), journey: { plan: plan.id, title: plan.script.title || t("journey.title") }, fresh: !same })
+        .note?.({ user: said, assistant: planNote(plan), journey: { plan: plan.id, title: plan.script.title || t("journey.title") }, fresh: !same })
         .catch(() => {});
     }
     return plan;
@@ -570,7 +609,8 @@ export class Journey {
     const now = Date.now();
     const file = this.h.file();
     const others = l.edits.filter((e) => e.file !== file);
-    const edits = others.slice(0, 6).map((e) => ({ id: e.id, title: e.title, at: e.rendered, kind: e.kind, seconds: e.duration, summary: e.digest?.summary || e.line || "" }));
+    const edits = others.slice(0, 6).map((e) => ({ id: e.id, title: e.title, at: e.rendered, kind: e.kind, seconds: e.duration, aspect: e.aspect, summary: e.digest?.summary || e.line || "", thumb: `/api/journey/edits/${e.id}/thumb?v=${e.rendered}`, chips: editChips(l, e.id) }));
+    const chips = Object.fromEntries(EDIT_KINDS.map((k) => [k, startChips(l, k, { now, project: file, fileExists: existsSync })])) as JourneyStart["chips"];
     const habits: JourneyStart["habits"] = [];
     for (const kind of EDIT_KINDS) {
       if (!l.style.obs.some((o) => o.kind === kind)) continue;
@@ -602,6 +642,7 @@ export class Journey {
     return {
       assistant: this.canAsk(),
       edits,
+      chips,
       memories: await this.h.memoryItems().catch(() => []),
       habits,
       material,
@@ -609,6 +650,14 @@ export class Journey {
       stretches: await this.h.autoEdit.stretches(),
       ready: await this.h.ready(),
     };
+  }
+
+  /** The picture of a finished edit's card. */
+  async editThumb(id: string): Promise<Buffer> {
+    const e = (await this.h.learning.read()).edits.find((x) => x.id === id);
+    const jpeg = e ? await this.thumbs.get(`${e.id}@${e.rendered}`, e.file) : null;
+    if (!jpeg) throw new JourneyError(404, t("memory.gone"));
+    return jpeg;
   }
 
   // ------------------------------------------------------------------ the build (9.9, 5.4)
@@ -1017,6 +1066,7 @@ function runOf(plan: JourneyPlan, project: string, text: string): JourneyRun {
     kind: plan.kind,
     scope: plan.scope,
     text,
+    ...(plan.asks?.some((a) => a.id) ? { asks: plan.asks.flatMap((a) => (a.id ? [a.id] : [])).slice(0, 20) } : {}),
     model: plan.model,
     steps: plan.steps.map((s) => ({ id: s.id, proposed: s.on, final: s.on, visited: false, applicable: s.applicable })),
     fields: Object.values(plan.fields)
@@ -1134,7 +1184,7 @@ export function planSystem(): string {
   const lang = localeEnglishName();
   return `You plan one edit in a video editor (ChrisCut) as an experienced editor of social media videos would for this client. You do not build anything now: you answer a JSON plan that the person reviews step by step before the editor builds it.
 
-You get: the REQUEST (the person's words), the MATERIAL they selected, the PROJECT as it is, the STEPS the editor can offer and whether each applies, the FIELDS each step has with the value the editor would fill by itself and why, the SPEECH of the selected files, the person's RECENT EDITS, their HABITS, their MEMORIES, and what they asked to be FORGOTTEN.
+You get: the REQUEST (the person's words), the MATERIAL they selected, the PROJECT as it is, the STEPS the editor can offer and whether each applies, the FIELDS each step has with the value the editor would fill by itself and why, the SPEECH of the selected files, the person's RECENT EDITS, their HABITS, their MEMORIES, what they asked to be FORGOTTEN and, when there are any, what they MARKED besides the request and what is NOT WANTED.
 
 What to answer
 - kind: "talk" (led by speech recorded in the footage), "footage" (video and images without a speech that leads), or "animated" (made of animations).
@@ -1147,6 +1197,7 @@ What to answer
 
 Rules
 - The person's words win over everything. Then this project, then their memories, then their habits, then your judgment.
+- MARKED is as much the person's words as the REQUEST: every item has its place in the script. What NOT-WANTED lists is never in the plan, not even as a suggestion.
 - HABITS and RECENT EDITS say how this person likes a thing done, never that it has to be done. Do not put in the plan or in the script something the REQUEST does not ask for because they usually do it (a summary, a length, music, animations): the editor offers it to them by itself.
 - When the REQUEST asks to take something out of the speech, that is text.on yes, in \`asked\`.
 - A step that does not apply cannot be turned on. Say nothing about it.
@@ -1158,6 +1209,8 @@ export function planPrompt(ctx: JourneyContext, base: JourneyPlan, o: { speech: 
   const out: string[] = [];
   out.push(`<request>\n${ctx.request || "(nothing typed)"}\n</request>`);
   if (Object.keys(ctx.chosen).length) out.push(`<chosen>\n${Object.entries(ctx.chosen).map(([k, v]) => `${k} = ${v}`).join("\n")}\n</chosen>`);
+  if (ctx.asks?.length) out.push(`<marked>\nWhat the person marked besides the REQUEST. Each one goes in the edit: give it its place in the script (a line of its own, or the lines it goes over).\n${ctx.asks.map((a) => `- ${a.label}${a.meaning !== a.label ? `: ${a.meaning}` : ""}${askFileText(a)}`).join("\n")}\n</marked>`);
+  if (ctx.not?.length || ctx.only) out.push(`<not-wanted>\n${[...(ctx.not ?? []), ...(ctx.only ? ["anything the person neither wrote nor marked"] : [])].join("\n")}\n</not-wanted>`);
   const mat = ctx.material.map((m) =>
     [
       `[${m.id}] ${m.type}`,
@@ -1188,7 +1241,7 @@ export function planPrompt(ctx: JourneyContext, base: JourneyPlan, o: { speech: 
   if (o.recent) out.push(o.recent);
   if (o.habits.length) out.push(`<habits>\n${o.habits.join("\n")}\n</habits>`);
   out.push(`<memories>\n${ctx.memories.map((m) => `[${m.id}] ${cleanLine(m.text, 300)}`).join("\n") || "(none)"}\n</memories>`);
-  const forgotten = ctx.learning.forgotten.filter((f) => f.what !== "edit").map((f) => (f.what === "memory" ? `memory: ${cleanLine(f.key, 200)}` : `style: ${f.key.replace(/\|/g, " · ")}`));
+  const forgotten = ctx.learning.forgotten.filter((f) => f.what !== "edit").map((f) => (f.what === "memory" ? `memory: ${cleanLine(f.key, 200)}` : f.what === "ask" ? `request: ${cleanLine(f.key, 60)}` : `style: ${f.key.replace(/\|/g, " · ")}`));
   out.push(`<forgotten>\n${forgotten.join("\n") || "(nothing)"}\n</forgotten>`);
   return out.join("\n\n");
 }
@@ -1222,6 +1275,13 @@ export function registerJourneyRoutes(app: Express, j: Journey, h: Pick<JourneyH
   app.get(
     "/api/journey/start",
     handle(async (_req, res) => res.json(await j.start())),
+  );
+  app.get(
+    "/api/journey/edits/:id/thumb",
+    handle(async (req, res) => {
+      const jpeg = await j.editThumb(String(req.params.id));
+      res.set("Cache-Control", "private, max-age=600").type("image/jpeg").send(jpeg);
+    }),
   );
 
   app.post(

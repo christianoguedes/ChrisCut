@@ -4,10 +4,10 @@
     {
       "title": { "en": "Edit with AI", "pt": "Editar com IA", "es": "Editar con IA", "zh": "AI 剪辑" },
       "text": {
-        "en": "Say the video you want: the assistant plans it with you, screen by screen, and builds it. Set the length, edit the speech in the Text editor, check the translation, undo it all in one click.",
-        "pt": "Diga o vídeo que quer: o assistente planeja com você, tela a tela, e monta. Defina a duração, edite a fala no editor de texto, confira a tradução e desfaça tudo com um clique.",
-        "es": "Di el video que quieres: el asistente lo planea contigo, pantalla a pantalla, y lo arma. Elige la duración, edita el habla en el editor de texto, revisa la traducción y deshaz todo con un clic.",
-        "zh": "说出你想要的视频：助手与你逐步规划，并完成剪辑。可设定目标时长，在文本编辑器中亲自修改讲话内容，并将字幕译文与原话并排核对。一键即可全部撤销。"
+        "en": "Say the video you want: the assistant plans it with you and builds it. It learns what you usually ask for and offers it as buttons. Edit the speech, check the translation, undo it all in one click.",
+        "pt": "Diga o vídeo que quer: o assistente planeja com você e monta. Ele aprende o que você costuma pedir e já oferece em botões. Edite a fala, confira a tradução e desfaça tudo com um clique.",
+        "es": "Di el video que quieres: el asistente lo planea contigo y lo arma. Aprende lo que sueles pedir y te lo ofrece en botones. Edita el habla, revisa la traducción y deshaz todo con un clic.",
+        "zh": "说出你想要的视频：助手与你逐步规划，并完成剪辑。它会记住你常提的要求，并以按钮形式提供。还可修改讲话内容，并将字幕译文与原话并排核对。一键即可全部撤销。"
       }
     },
     {

@@ -38,7 +38,7 @@ const run = (o: Partial<LearnedRun> = {}): LearnedRun => ({ at: 1, project: "/p/
 
 describe("learning (pure)", () => {
   it("the default; a broken value starts over; a wrong field falls back alone", () => {
-    expect(learningDefault()).toEqual({ version: 1, autoEdit: { creativity: 2, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [], edits: [], style: { obs: [], summary: null }, journey: { runs: [] }, forgotten: [] });
+    expect(learningDefault()).toEqual({ version: 1, autoEdit: { creativity: 2, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [], edits: [], style: { obs: [], summary: null }, journey: { runs: [] }, asks: [], forgotten: [] });
     expect(parseLearning("nonsense")).toEqual(learningDefault());
     expect(parseLearning(null)).toEqual(learningDefault());
     const l = parseLearning({ version: 1, autoEdit: { creativity: 9, style: "reels", runs: "x", chips: [] }, memory: {}, candidates: [] });

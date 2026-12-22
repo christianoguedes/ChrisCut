@@ -1,6 +1,6 @@
 /** The edit's decisions and lines as rows: the same on the summary, before the build, and on the result, after it (docs/AI-JOURNEY.md 17.0, 18). */
 import { beatStarts } from "../../../../src/core/journey-draft.js";
-import { fieldDef, type DirectorScript, type StepId } from "../../../../src/core/journey.js";
+import { fieldDef, type DirectorScript, type PlanAsk, type StepId } from "../../../../src/core/journey.js";
 import { t, tn } from "../../../../src/i18n/index.js";
 import { h } from "../dom.js";
 import { iconButton, inlineIcon } from "../icons.js";
@@ -41,7 +41,7 @@ export interface EditBlock {
   name: string;
   values: string;
   fields: string[];
-  screen: "script" | StepId;
+  screen: "script" | "request" | StepId;
 }
 
 const WHOLE = [
@@ -53,7 +53,7 @@ const WHOLE = [
 ] as const;
 
 /** One block per step that is on, then one per decision of the whole video. */
-export function editBlocks(steps: readonly StepId[], fields: ReadonlyMap<string, string>, facts: StepFacts = {}): EditBlock[] {
+export function editBlocks(steps: readonly StepId[], fields: ReadonlyMap<string, string>, facts: StepFacts = {}, asks: readonly PlanAsk[] = []): EditBlock[] {
   const out: EditBlock[] = steps.map((s) => ({
     id: s,
     icon: STEP_ICON[s],
@@ -75,6 +75,8 @@ export function editBlocks(steps: readonly StepId[], fields: ReadonlyMap<string,
             : valueLabel(id, v);
     out.push({ id, icon, name: t(`journey.whole.${name}` as "journey.whole.cuts"), values, fields: [id], screen: "script" });
   }
+  // What was asked beyond the editor's own settings ("logo in the corner").
+  if (asks.length) out.push({ id: "asks", icon: "sparkle", name: t("journey.whole.asks"), values: asks.map((a) => a.label).join(" · "), fields: [], screen: "request" });
   return out;
 }
 

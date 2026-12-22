@@ -279,7 +279,9 @@ describe("in the editor: the assistant's tool, the inspector, export == preview"
   const snap = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
   const chat = async (text: string) => {
     const n = agent.results.length;
-    await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+    // The turn before may still be ending (its tools answered first): a message sent then is refused.
+    await expect.poll(async () => ((await (await fetch(srv.url + "/api/chat")).json()) as { busy: boolean }).busy, { timeout: 20000 }).toBe(false);
+    expect((await fetch(srv.url + "/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })).status).toBe(202);
     await expect.poll(() => agent.results.length, { timeout: 20000 }).toBe(n + 1);
     await expect.poll(() => agent.results[n].length, { timeout: 20000 }).toBeGreaterThan(0);
     return agent.results[n];

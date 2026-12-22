@@ -19,8 +19,10 @@ export default {
   "editDigest.narration": { en: "narration", pt: "narração", es: "narración", zh: "旁白" },
   "editDigest.followSpeaker": { en: "camera follows who speaks", pt: "câmera segue quem fala", es: "la cámara sigue a quien habla", zh: "镜头跟随说话的人" },
   "editDigest.followPerson": { en: "camera follows a person", pt: "câmera segue uma pessoa", es: "la cámara sigue a una persona", zh: "镜头跟随一个人" },
-  "editDigest.animations": { en: "{n} animations", pt: "{n} animações", es: "{n} animaciones", zh: "{n} 个动画" },
-  "editDigest.overlays": { en: "{n} overlays", pt: "{n} sobreposições", es: "{n} superposiciones", zh: "{n} 个叠加层" },
+  "editDigest.animations.one": { en: "{n} animation", pt: "{n} animação", es: "{n} animación", zh: "{n} 个动画" },
+  "editDigest.animations.other": { en: "{n} animations", pt: "{n} animações", es: "{n} animaciones", zh: "{n} 个动画" },
+  "editDigest.overlays.one": { en: "{n} overlay", pt: "{n} sobreposição", es: "{n} superposición", zh: "{n} 个叠加层" },
+  "editDigest.overlays.other": { en: "{n} overlays", pt: "{n} sobreposições", es: "{n} superposiciones", zh: "{n} 个叠加层" },
   "editDigest.sentence": { en: "{kind} of {length} in {aspect}.", pt: "{kind} de {length} em {aspect}.", es: "{kind} de {length} en {aspect}.", zh: "{aspect} 的{kind}，时长 {length}。" },
   "editDigest.with": { en: "With {list}.", pt: "Com {list}.", es: "Con {list}.", zh: "包含{list}。" },
 } satisfies Msgs;

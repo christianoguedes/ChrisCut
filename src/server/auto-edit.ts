@@ -629,7 +629,7 @@ export class AutoEdit {
         },
         save_auto_edit_chip: {
           description:
-            'Adds an option to the Auto edit card for next time, by yourself, when the person\'s request repeats something they asked for before (see "recent requests" in the <auto-edit> block) or when they ask for a button. label: two or three words in the interface language ("Logo in the corner"). meaning: what the option asks of the assistant, in English, as precise as a built-in one ("the person\'s logo from the resources in the top right corner for the whole video, 80% opacity"). scope "global": useful in any video; "project": only for this video\'s material. Not for one-off requests.',
+            'Adds an option to the Auto edit card for next time (once used in an exported video it is also a chip of Edit with AI\'s Request screen), by yourself, when the person\'s request repeats something they asked for before (see "recent requests" in the <auto-edit> block) or when they ask for a button. label: two or three words in the interface language ("Logo in the corner"). meaning: what the option asks of the assistant, in English, as precise as a built-in one ("the person\'s logo from the resources in the top right corner for the whole video, 80% opacity"). scope "global": useful in any video; "project": only for this video\'s material. Not for one-off requests.',
           shape: {
             label: z.string().min(2).max(40).describe("Two or three words, interface language"),
             meaning: z.string().min(10).max(300).describe("What the option asks for, in English"),

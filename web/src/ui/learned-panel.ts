@@ -9,7 +9,7 @@ import { EDIT_KINDS, type EditKind } from "../../../src/core/edit-digest.js";
 import { JOURNEY_FIELDS, valueKey } from "../../../src/core/journey.js";
 import type { Learning } from "../../../src/core/learning.js";
 import { styleDefault } from "../../../src/core/style-profile.js";
-import { t } from "../../../src/i18n/index.js";
+import { fmtDate, t, tn } from "../../../src/i18n/index.js";
 import { api, type EditListItem } from "../api.js";
 import { h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
@@ -23,7 +23,7 @@ const label = (key: string, fallback: string): string => {
 const fieldLabel = (id: string) => label(`journey.field.${id}`, id);
 const valueLabel = (field: string, v: string) => (v === "yes" || v === "no" ? t(`journey.value.${v}`) : label(valueKey(field, v), v));
 const kindLabel = (k: EditKind) => t(`journey.kindName.${k}` as "journey.kindName.talk");
-const dateOf = (at: number) => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const dateOf = (at: number) => fmtDate(at, { day: "numeric", month: "short", year: "numeric" });
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
 export function learnedPanel(say: Say): HTMLElement {
@@ -98,6 +98,21 @@ export function learnedPanel(say: Say): HTMLElement {
       if (!rows.length) continue;
       any = true;
       style.append(h("div", { class: "lp-kind" }, kindLabel(kind)), ...rows);
+    }
+    // What was asked beyond the editor's settings: the chips of the Request screen.
+    if (l.asks.length) {
+      any = true;
+      const rows = [...l.asks]
+        .sort((a, b) => b.uses.length - a.uses.length)
+        .map((a) => {
+          const x = iconButton("close", t("journey.source.forget"), () => {
+            row.classList.add("gone");
+            void api.askForget(a.id).then((r) => (toast(r.undo), load()), (err) => say((err as Error).message, "error"));
+          }, { cls: "sm flat lp-x", data: { act: "ask-forget", ask: a.id } });
+          const row = h("div", { class: "lp-row", "data-tip": a.meaning }, h("div", { class: "lp-main" }, h("span", {}, a.label)), h("small", { class: "lp-count" }, tn("journey.settings.askCount", a.uses.length)), x);
+          return row;
+        });
+      style.append(h("div", { class: "lp-kind" }, t("journey.settings.asks")), ...rows);
     }
     if (l.style.summary?.text) style.append(h("p", { class: "hint lp-summary" }, l.style.summary.text));
     if (!any && !l.style.summary?.text) style.append(h("p", { class: "hint" }, t("journey.settings.styleEmpty")));

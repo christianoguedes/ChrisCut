@@ -65,7 +65,9 @@ describe("time links in the chat", () => {
     const fps = project.format.fps;
     const clip = project.clips.find((c) => (c.duration ?? 0) > 1 || c.out !== undefined)!;
     await say(`[frame](#f=${fps}) and [inside](#t=${(clip.in ?? 0) + 0.5}&clip=${clip.id})`);
-    const links = page.locator(".chat .msg.assistant").last().locator("a.time-link");
+    // The page draws the answer after the server is free: until then the last message is the one before.
+    const links = page.locator(".chat .msg.assistant", { hasText: "inside" }).locator("a.time-link");
+    await links.nth(1).waitFor();
     await links.nth(0).click();
     await expect.poll(time).toBeCloseTo(1, 2);
     await links.nth(1).click();

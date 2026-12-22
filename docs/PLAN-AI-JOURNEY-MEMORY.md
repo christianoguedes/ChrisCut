@@ -85,6 +85,7 @@ These are the behaviours the code must produce. Each has a test in section 14.
 | L3 Style profile | Observations per kind and field; a prose summary | `learning.json` › `style` | With L1 | 12 per kind and field | **new** |
 | L4 Memory items | Sentences, global and per project | the memory `.md` files; metadata in `learning.json` › `memory` | The assistant, the reflection pass, the digest | 200 per file | yes (the digest as a writer is new) |
 | L5 Journey runs | What was proposed, what the person did with it | `learning.json` › `journey` | The journey's endpoints | 40 | **new** |
+| L5b Requests | What was asked beyond the editor's settings, and in which edits: the Request screen's chips (`docs/AI-JOURNEY.md` 9.3b) | `learning.json` › `asks` | The digest of an exported edit | 60, 12 uses each | **new** |
 | L6 Tombstones | What was forgotten | `learning.json` › `forgotten` | Every forget action | 200, 365 days | **new** |
 
 ```

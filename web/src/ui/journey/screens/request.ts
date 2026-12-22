@@ -1,45 +1,37 @@
 /** S1. Request (docs/AI-JOURNEY.md 9): what the person wants, in their words, and what goes in. */
 import { changeFormat, lengthOf } from "../../../../../src/core/edit.js";
 import { MAX_REQUEST, newDraft, stations } from "../../../../../src/core/journey-draft.js";
-import { STEP_ORDER, type EditKind } from "../../../../../src/core/journey.js";
-import { t, tn } from "../../../../../src/i18n/index.js";
+import { chipIcon, chipLabel } from "../../../../../src/core/journey-chips.js";
+import { STEP_ORDER } from "../../../../../src/core/journey.js";
+import { fmtDate, t, tn } from "../../../../../src/i18n/index.js";
 import { frameSize, type Aspect } from "../../../../../src/schema/project.js";
 import { api } from "../../../api.js";
 import { spinner } from "../../ai-busy.js";
 import { h } from "../../dom.js";
 import { pickFiles } from "../../filebrowser.js";
-import { iconButton, info, inlineIcon } from "../../icons.js";
+import { info, inlineIcon } from "../../icons.js";
 import { planDrop, readDrop } from "../../import-drop.js";
 import { fmtClock } from "../../script-view.js";
+import { chipsNow, chipsPanel, materialKind } from "../chips.js";
 import { seg } from "../controls.js";
 import { registerJourneyScreen } from "../journey-mode.js";
-import { forgotToast } from "../source-mark.js";
 import type { JourneyCtx } from "../types.js";
 
 const ASPECTS: Aspect[] = ["9:16", "16:9", "1:1", "4:5"];
 const SUGGEST_AFTER = 800;
 const SUGGEST_MIN = 12;
 
-function fmtDate(ms: number): string {
-  try {
-    return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  } catch {
-    return "";
-  }
-}
+/** The chips follow the words a moment after the typing stops. */
+const READ_AFTER = 300;
+const MAX_EDIT_CARDS = 3;
+/** Were there finished edits the last time? Their place is kept while the start loads. */
+const HAD_EDITS = "chrisCut.journeyHadEdits";
+
+const day = (ms: number) => fmtDate(ms, { day: "numeric", month: "short" });
 
 function ago(ms: number): string {
   const m = Math.max(1, Math.round((Date.now() - ms) / 60_000));
   return m < 60 ? tn("journey.ago.minutes", m) : tn("journey.ago.hours", Math.round(m / 60));
-}
-
-/** The kind the marked material points to (S1 control 17). */
-function materialKind(ctx: JourneyCtx): EditKind {
-  const s = ctx.start();
-  const marked = new Set(ctx.draft().request.material);
-  const files = (s?.material ?? []).filter((m) => marked.has(m.id));
-  if (!files.length) return "animated";
-  return files.some((m) => m.speech === "yes" || m.transcript) ? "talk" : "footage";
 }
 
 /** Starts the plan (S2) from the request. */
@@ -49,13 +41,14 @@ export function propose(ctx: JourneyCtx, o: { routine?: boolean } = {}): void {
 }
 
 function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx): () => void {
-  const { main, side } = host;
+  const { main } = host;
   const store = ctx.store;
   const drops: (() => void)[] = [];
   let suggested: string[] = [];
   let suggestTimer = 0;
   let suggestAbort: AbortController | null = null;
   let importing = 0;
+  let readTimer = 0;
 
   const box = h("textarea", { class: "jm-request", "data-act": "request-text", rows: 3, maxlength: String(MAX_REQUEST), placeholder: t("journey.request.placeholder"), "aria-label": t("journey.request.title") }) as HTMLTextAreaElement;
   box.value = ctx.draft().request.text;
@@ -69,17 +62,21 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     grow();
     paintFooter();
     scheduleSuggest();
+    clearTimeout(readTimer);
+    readTimer = window.setTimeout(() => {
+      goes.paint();
+      paintFooter();
+    }, READ_AFTER);
   };
 
   const cont = h("div", { class: "jm-continue" });
   const cannot = h("div", { class: "jm-cannot" });
-  const edits = h("section", { class: "jm-block jm-edits" });
-  const where = h("section", { class: "jm-block jm-where" });
-  const material = h("section", { class: "jm-block jm-material" });
-  const remember = h("section", { class: "jm-remember" });
+  const goes = chipsPanel(ctx, () => paintFooter());
+  const edits = h("section", { class: "jm-edits" });
+  const where = h("div", { class: "jm-where" });
+  const material = h("section", { class: "jm-material" });
   const noAssist = h("div", { class: "jm-noassist", hidden: true });
-  main.append(cont, h("h1", { class: "jm-h1" }, t("journey.request.title")), box, cannot, edits, where, material, noAssist);
-  side.append(remember);
+  main.append(cont, h("h1", { class: "jm-h1" }, t("journey.request.title")), box, cannot, goes.el, edits, material, noAssist);
   window.setTimeout(() => {
     grow();
     box.focus();
@@ -114,26 +111,44 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   // ---------------------------------------------------------- latest edits (2, 3)
   const paintEdits = () => {
     const s = ctx.start();
-    const list = (s?.edits ?? []).slice(0, 4);
-    edits.hidden = !list.length;
-    if (!list.length) return edits.replaceChildren();
+    const kind = s ? materialKind(ctx) : null;
+    // The ones of this kind of video first, each group newest first.
+    const list = s ? [...s.edits.filter((e) => e.kind === kind), ...s.edits.filter((e) => e.kind !== kind)].slice(0, MAX_EDIT_CARDS) : [];
+    if (s) localStorage.setItem(HAD_EDITS, list.length ? "1" : "0");
+    edits.hidden = s ? !list.length : localStorage.getItem(HAD_EDITS) !== "1";
+    if (edits.hidden) return edits.replaceChildren();
+    const head = h("h2", { class: "jm-h3" }, t("journey.request.edits"), info(t("journey.request.editsTip")));
+    if (!s) return edits.replaceChildren(head, h("div", { class: "jm-pasts" }, ...[0, 1, 2].map(() => h("div", { class: "jm-past jm-wait" }))));
     const pick = ctx.draft().request.example;
+    const known = new Map(Object.values(s.chips).flat().map((c) => [c.id, c]));
     edits.replaceChildren(
-      h("h2", { class: "jm-h2" }, t("journey.request.edits"), info(t("journey.request.editsTip"))),
+      head,
       h(
         "div",
-        { class: "jm-edit-cards" },
+        { class: "jm-pasts" },
         ...list.map((e) => {
+          const img = h("img", { src: e.thumb, alt: "", loading: "lazy", draggable: false });
+          img.onerror = () => img.replaceWith(inlineIcon("film", 20));
+          // What it had, one icon each; the words are in the tooltip.
+          const used = Object.entries(e.chips).map(([id, value]) => known.get(id) ?? { id, value, label: undefined }).filter((c) => c.id.startsWith("set:") || c.label);
+          const icons = [...new Map(used.map((c) => [chipIcon(c), c])).entries()].slice(0, 6);
           const b = h(
             "button",
-            { type: "button", class: `jm-edit${pick === e.id ? " on" : ""}`, "data-act": "example", "data-edit": e.id, "aria-pressed": String(pick === e.id), "data-tip": e.summary },
-            h("b", { class: "jm-edit-title" }, e.title),
-            h("span", { class: "jm-edit-meta" }, `${fmtDate(e.at)} · ${t(`journey.kind.${e.kind}` as "journey.kind.talk")}`),
-            h("span", { class: "jm-edit-sum" }, e.summary),
+            { type: "button", class: `jm-past${pick === e.id ? " on" : ""}`, "data-act": "example", "data-edit": e.id, "aria-pressed": String(pick === e.id), ...(e.summary ? { "data-tip": e.summary } : {}) },
+            h("span", { class: "jm-past-pic" }, img),
+            h(
+              "span",
+              { class: "jm-past-main" },
+              h("b", {}, e.title),
+              h("span", { class: "jm-muted" }, [day(e.at), fmtClock(e.seconds), e.aspect].filter(Boolean).join(" · ")),
+              h("span", { class: "jm-past-has" }, ...icons.map(([ic, c]) => inlineIcon(ic, 15, chipLabel(c)))),
+            ),
+            pick === e.id ? h("span", { class: "jm-past-on" }, inlineIcon("check", 12)) : null,
           );
           b.onclick = () => {
             ctx.update((d) => ({ ...d, request: { ...d.request, example: d.request.example === e.id ? undefined : e.id } }));
             paintEdits();
+            goes.paint();
             paintFooter();
           };
           return b;
@@ -151,7 +166,6 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       const fs = frameSize(p);
       const cur = (p.format.aspect as string) ?? (fs.width > fs.height ? "16:9" : "9:16");
       where.replaceChildren(
-        h("h2", { class: "jm-h2" }, t("journey.request.format")),
         seg(
           ASPECTS.map((a) => ({ value: a, label: a })),
           cur,
@@ -171,31 +185,30 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const range = sel.length ? { start: Math.min(...sel.map((c) => c.start)), end: Math.max(...sel.map((c) => c.start + len(c))) } : null;
     const tlEnd = Math.max(0, ...p.clips.map((c) => c.start + len(c)));
     const scope = d.request.scope === "stretch" ? (d.request.range ? "selection" : "stretch") : "video";
-    const opt = (id: "video" | "stretch" | "selection", title: string, sub: string, disabled = false) => {
-      const b = h("button", { type: "button", class: `jm-where-opt${scope === id ? " on" : ""}`, "data-act": "where", "data-scope": id, role: "radio", "aria-checked": String(scope === id), disabled }, h("b", {}, title), h("span", {}, sub));
-      b.onclick = () => {
-        const onTl = [...new Set(p.clips.map((c) => c.asset))];
-        ctx.update((x) => {
-          if (id === "video") return { ...x, request: { ...x.request, scope: "video", range: undefined, material: onTl.filter((a) => (ctx.start()?.material ?? []).some((m) => m.id === a) || true) } };
-          if (id === "stretch") return { ...x, request: { ...x.request, scope: "stretch", range: undefined, material: [] } };
-          return { ...x, request: { ...x.request, scope: "stretch", range: range!, material: [...new Set(sel.map((c) => c.asset))] } };
-        });
-        paintWhere();
-        paintMaterial();
-        paintFooter();
-      };
-      return b;
-    };
     where.replaceChildren(
-      h("h2", { class: "jm-h2" }, t("journey.request.where")),
-      h(
-        "div",
-        { class: "jm-where-opts", role: "radiogroup" },
-        opt("video", t("journey.where.video"), fmtClock(tlEnd)),
-        opt("stretch", t("journey.where.stretch"), t("journey.where.stretchSub")),
-        opt("selection", t("journey.where.selection"), range ? fmtClock(range.end - range.start) : t("journey.where.noSelection"), !range),
+      seg(
+        [
+          { value: "video", label: t("journey.where.video"), tip: fmtClock(tlEnd) },
+          { value: "stretch", label: t("journey.where.stretch"), tip: t("journey.where.stretchSub") },
+          { value: "selection", label: t("journey.where.selection"), tip: range ? fmtClock(range.end - range.start) : t("journey.where.noSelection"), disabled: !range },
+        ],
+        scope,
+        (id) => {
+          const onTl = [...new Set(p.clips.map((c) => c.asset))];
+          ctx.update((x) => {
+            if (id === "video") return { ...x, request: { ...x.request, scope: "video", range: undefined, material: onTl } };
+            if (id === "stretch") return { ...x, request: { ...x.request, scope: "stretch", range: undefined, material: [] } };
+            return { ...x, request: { ...x.request, scope: "stretch", range: range!, material: [...new Set(sel.map((c) => c.asset))] } };
+          });
+          paintWhere();
+          paintMaterial();
+          goes.paint();
+          paintFooter();
+        },
+        { act: "where", label: t("journey.request.where") },
       ),
     );
+    for (const b of where.querySelectorAll<HTMLElement>("[data-value]")) b.dataset.scope = b.dataset.value!;
   };
 
   // ---------------------------------------------------------- material (7–11)
@@ -205,6 +218,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       return { ...d, request: { ...d.request, material: m.includes(id) ? m.filter((x) => x !== id) : [...m, id] } };
     });
     paintMaterial();
+    goes.paint();
     paintFooter();
   };
   const importFiles = async (paths: string[], files: File[]) => {
@@ -221,6 +235,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     await ctx.refreshStart();
     if (ids.length) ctx.update((d) => ({ ...d, request: { ...d.request, material: [...d.request.material, ...ids.filter((i) => !d.request.material.includes(i))] } }));
     paintMaterial();
+    goes.paint();
     paintFooter();
   };
   const addFiles = async () => {
@@ -234,7 +249,11 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const marked = new Set(d.request.material);
     const sug = suggested.filter((id) => !marked.has(id));
     const note = d.request.scope === "video" && !d.newVideo && files.filter((f) => f.onTimeline).every((f) => marked.has(f.id)) && marked.size === files.filter((f) => f.onTimeline).length ? t("journey.request.materialOnTl") : tn("journey.request.materialMarked", marked.size);
-    const head = h("h2", { class: "jm-h2" }, t("journey.request.material"), h("span", { class: "jm-muted" }, `${note}${sug.length ? ` · ${tn("journey.request.suggestedCount", sug.length)}` : ""}`));
+    const head = h("div", { class: "jm-goes-head" }, h("h2", { class: "jm-h3" }, t("journey.request.material")), h("span", { class: "jm-muted" }, s ? `${note}${sug.length ? ` · ${tn("journey.request.suggestedCount", sug.length)}` : ""}` : ""), h("span", { class: "jm-gap" }), where);
+    if (!s) {
+      material.replaceChildren(head, h("div", { class: "jm-files" }, ...d.request.material.slice(0, 6).map(() => h("div", { class: "jm-file jm-wait" }))));
+      return;
+    }
     if (!files.length && !importing) {
       const choose = h("button", { type: "button", class: "btn", "data-act": "material-add" }, inlineIcon("folder", 14), t("journey.request.choose"));
       choose.onclick = () => void addFiles();
@@ -247,10 +266,9 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       const thumb = m.type === "audio" ? h("span", { class: "jm-file-icon" }, inlineIcon("audio", 22)) : h("img", { src: m.thumb, alt: "", loading: "lazy", draggable: false });
       const b = h(
         "button",
-        { type: "button", class: `jm-file${on ? " on" : ""}${isSug ? " suggested" : ""}`, "data-act": "material-toggle", "data-asset": m.id, "aria-pressed": String(on), ...(isSug ? { "data-tip": t("journey.request.suggested") } : {}) },
+        { type: "button", class: `jm-file${on ? " on" : ""}${isSug ? " suggested" : ""}`, "data-act": "material-toggle", "data-asset": m.id, "aria-pressed": String(on), "data-tip": [m.name, m.onTimeline ? t("journey.request.onTimeline") : "", isSug ? t("journey.request.suggested") : ""].filter(Boolean).join(" · ") },
         h("span", { class: "jm-file-thumb" }, thumb, on ? h("span", { class: "jm-file-check" }, inlineIcon("check", 12)) : null, isSug ? h("span", { class: "jm-file-sug" }, inlineIcon("sparkle", 11)) : null),
         h("span", { class: "jm-file-name" }, m.name),
-        m.onTimeline ? h("span", { class: "jm-file-badge" }, t("journey.request.onTimeline")) : null,
       );
       b.onclick = () => toggle(m.id);
       return b;
@@ -298,54 +316,6 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     }
   };
 
-  // ---------------------------------------------------------- what I remember (13, 14)
-  const paintRemember = () => {
-    const s = ctx.start();
-    const mems = [...(s?.memories ?? [])].sort((a, b) => (a.scope === b.scope ? 0 : a.scope === "project" ? -1 : 1));
-    const habits = (s?.habits ?? []).slice(0, 4);
-    remember.replaceChildren(h("h2", { class: "jm-h2" }, inlineIcon("bookmark", 14), t("journey.request.remember")));
-    if (!mems.length && !habits.length) {
-      remember.append(h("p", { class: "jm-muted" }, t("journey.request.nothingRemembered")));
-      return;
-    }
-    for (const m of mems.slice(0, 8)) {
-      const x = iconButton("close", t("journey.source.forget"), () => {
-        line.classList.add("gone");
-        void api.memoryUndo(m.id).then(
-          () => {
-            forgotToast(ctx);
-            void ctx.refreshStart();
-          },
-          (e) => ctx.message((e as Error).message, "error"),
-        );
-      }, { cls: "sm flat jm-x", data: { act: "memory-forget", id: m.id } });
-      const line = h("div", { class: "jm-mem" }, h("span", { class: "jm-tag" }, t(m.scope === "project" ? "journey.scope.project" : "journey.scope.global")), h("span", { class: "jm-mem-text" }, m.text), x);
-      remember.append(line);
-    }
-    if (mems.length > 8) {
-      const all = h("button", { type: "button", class: "jm-link" }, t("journey.request.allMemories"));
-      all.onclick = () => ctx.openSettings("memorias");
-      remember.append(all);
-    }
-    for (const hb of habits) {
-      const x = iconButton("close", t("journey.source.forget"), () => {
-        line.classList.add("gone");
-        void api.styleForget(hb.kind, hb.field, hb.value).then(
-          (r) => {
-            forgotToast(ctx, async () => {
-              await api.learningUndo(r.undo);
-              await ctx.refreshStart();
-            });
-            void ctx.refreshStart();
-          },
-          (e) => ctx.message((e as Error).message, "error"),
-        );
-      }, { cls: "sm flat jm-x", data: { act: "habit-forget", kind: hb.kind, field: hb.field } });
-      const line = h("div", { class: "jm-mem habit", "data-tip": t("journey.request.habitTip", { support: hb.support, of: hb.of, kind: t(`journey.kindName.${hb.kind}` as "journey.kindName.talk") }) }, inlineIcon("history", 13), h("span", { class: "jm-mem-text" }, hb.text), x);
-      remember.append(line);
-    }
-  };
-
   // ---------------------------------------------------------- no assistant, the footer (15, 17, 18)
   const paintNoAssist = () => {
     const s = ctx.start();
@@ -357,8 +327,9 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   };
   const paintFooter = () => {
     const d = ctx.draft();
-    const empty = !d.request.text.trim() && !d.request.example && !d.request.material.length;
-    const noteKey = !d.request.text.trim() && !d.request.example ? "journey.request.note.empty" : d.newVideo && !d.request.material.length ? "journey.request.note.noFiles" : "journey.request.note.approve";
+    const asked = !!d.request.text.trim() || !!d.request.example || !!chipsNow(ctx)?.some((c) => c.on);
+    const empty = !asked && !d.request.material.length;
+    const noteKey = !asked ? "journey.request.note.empty" : d.newVideo && !d.request.material.length ? "journey.request.note.noFiles" : "journey.request.note.approve";
     const extra = h("div", { class: "jm-req-extra" }, h("span", { class: "jm-muted" }, t(noteKey)));
     const kind = materialKind(ctx);
     const routine = ctx.start()?.routine?.[kind];
@@ -379,10 +350,10 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     box.value = ctx.draft().request.text;
     paintContinue();
     paintCannot();
+    goes.paint();
     paintEdits();
     paintWhere();
     paintMaterial();
-    paintRemember();
     paintNoAssist();
     paintFooter();
   };
@@ -391,9 +362,9 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     ctx.onEvent((ev) => {
       const tp = (ev as { type: string }).type;
       if (tp === "journey-start") {
+        goes.paint();
         paintEdits();
         paintMaterial();
-        paintRemember();
         paintNoAssist();
         paintFooter();
       }
@@ -401,6 +372,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   );
   return () => {
     clearTimeout(suggestTimer);
+    clearTimeout(readTimer);
     suggestAbort?.abort();
     for (const d of drops) d();
   };

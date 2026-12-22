@@ -3,7 +3,7 @@ import { setField, value, type JourneyDraft } from "../../../../../src/core/jour
 import { beatStarts } from "../../../../../src/core/journey-draft.js";
 import type { ScriptBeat } from "../../../../../src/core/journey.js";
 import { speechSeconds } from "../../../../../src/core/tts-estimate.js";
-import { t, tn } from "../../../../../src/i18n/index.js";
+import { getLocale, t, tn } from "../../../../../src/i18n/index.js";
 import { api, type TtsVoiceListView, type TtsVoiceView } from "../../../api.js";
 import { spinner } from "../../ai-busy.js";
 import { h } from "../../dom.js";
@@ -370,7 +370,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
           { act: "model" },
         ),
       ),
-      row(t("journey.narration.speed"), "narration.speed", seg(speeds.map((v) => ({ value: v, label: `${Number(v).toLocaleString(undefined, { minimumFractionDigits: v.endsWith("0") ? 1 : 2 })}×` })), sp, (v) => (ctx.update((x) => setField(x, "narration.speed", v, "chose")), paint()), { act: "speed" })),
+      row(t("journey.narration.speed"), "narration.speed", seg(speeds.map((v) => ({ value: v, label: `${Number(v).toLocaleString(getLocale(), { minimumFractionDigits: v.endsWith("0") ? 1 : 2 })}×` })), sp, (v) => (ctx.update((x) => setField(x, "narration.speed", v, "chose")), paint()), { act: "speed" })),
     );
     const voice = value(d, "narration.voice");
     const usable = !!list?.voices.some((v) => v.id === voice && v.usable);

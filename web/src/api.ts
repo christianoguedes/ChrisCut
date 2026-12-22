@@ -1,4 +1,5 @@
 /** Talks to the local server (HTTP + WebSocket). */
+import type { AskBody } from "../../src/core/journey-chips.js";
 import type { Project, ProjectInput, SubtitleStyle } from "../../src/schema/project.js";
 import type { CaptionPreset, SavedCaptionStyle } from "../../src/core/captions.js";
 import type { AutoEditOptions, AutoEditRun } from "../../src/core/auto-edit.js";
@@ -60,6 +61,10 @@ export interface JourneyPlanBody {
   at?: number;
   material: string[];
   chosen?: Record<string, string>;
+  /** The chips of the Request screen (`chipsRequest`). */
+  asks?: AskBody[];
+  not?: string[];
+  only?: boolean;
   example?: string;
   newVideo?: boolean;
   noAsk?: boolean;
@@ -457,6 +462,8 @@ export const api = {
   journeyStretches: () => req<{ stretches: Stretch[] }>("GET", "/api/journey/stretches"),
   journeyKeepMemory: (id: string) => req<{ ok: true }>("POST", `/api/journey/memory/${encodeURIComponent(id)}/keep`, {}),
   styleForget: (kind: string, field: string, value: string) => req<{ undo: string }>("POST", "/api/learning/style/forget", { kind, field, value }),
+  /** Takes a request off the Request screen's chips. */
+  askForget: (id: string) => req<{ undo: string }>("DELETE", `/api/learning/asks/${encodeURIComponent(id)}`),
   learningUndo: (token: string) => req<Learning>("POST", "/api/learning/undo", { token }),
   ttsVoices: (fresh = false) => req<TtsVoiceListView>("GET", `/api/tts/voices?fresh=${fresh ? 1 : 0}`),
   ttsEstimate: (text: string, model: "expressive" | "fast", speed: number) => req<{ seconds: number; credits: number }>("POST", "/api/tts/estimate", { text, model, speed }),
@@ -467,7 +474,7 @@ export const api = {
   editForget: (id: string) => req<{ undo: string }>("DELETE", `/api/edits/${encodeURIComponent(id)}`),
   digest: () => req<DigestStatus>("GET", "/api/digest"),
   digestOff: (off: boolean) => req<{ undo?: string }>("POST", "/api/digest/off", { off }),
-  learningAllow: (what: "memory" | "edit" | "style", key: string) => req<Learning>("POST", "/api/learning/forgotten/allow", { what, key }),
+  learningAllow: (what: "memory" | "edit" | "style" | "ask", key: string) => req<Learning>("POST", "/api/learning/forgotten/allow", { what, key }),
   learningReset: () => req<{ undo: string }>("POST", "/api/learning/reset", {}),
   /** Auto edit: the current or last run (steps, report), whether this editor makes visual logs, and what is ready here. */
   autoEdit: () => req<{ run: AutoEditRun | null; visualLog: boolean; capabilities?: { narration: boolean } }>("GET", "/api/auto-edit"),

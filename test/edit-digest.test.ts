@@ -93,7 +93,16 @@ describe("the edit digest", () => {
     agent.script.push([{ text: "Feito." }]);
     expect((await send("/api/chat", { text: "Deixe as legendas amarelas, sempre" })).status).toBe(202);
     await idle();
-    answers.push(answer({ memories: [{ scope: "global", text: "Legendas sempre amarelas.", kind: "style", evidence: "stated" }] }));
+    answers.push(
+      answer({
+        memories: [{ scope: "global", text: "Legendas sempre amarelas.", kind: "style", evidence: "stated" }],
+        requests: [
+          { known: null, label: "Logo no canto", meaning: "Coloque a logo no canto superior direito", type: "logo", file: "logo" },
+          // A setting of the editor is counted by the editor, never a request.
+          { known: null, label: "Com legendas", meaning: "Legendas no vídeo", type: "text", file: null },
+        ],
+      }),
+    );
     await render({}, { renders: 1 });
     expect(calls).toHaveLength(1);
     expect(calls[0].renderStatus.some((s) => s === "running" || s === "queued")).toBe(true);
@@ -107,6 +116,10 @@ describe("the edit digest", () => {
     const l = await learning();
     expect(l.edits.map((e) => e.id)).toEqual([first.id]);
     expect(l.style.obs.filter((o) => o.edit === first.id).length).toBeGreaterThan(3);
+    // The requests are chips of the next edit, with the file they used.
+    expect(calls[0].text).toMatch(/<files>\n[\s\S]*\[logo\] logo\.png/);
+    expect(l.asks).toHaveLength(1);
+    expect(l.asks[0]).toMatchObject({ label: "Logo no canto", type: "logo", file: path.join(path.dirname(file), "media", "logo.png"), uses: [{ edit: first.id, title: "Exemplo" }] });
     // The memory of the answer: saved with its chat card, and listed for the render's done line.
     const st = await digestState();
     expect(st.saved.map((s) => s.text)).toEqual(["Legendas sempre amarelas."]);
@@ -196,6 +209,19 @@ describe("the edit digest", () => {
     expect((await (await send("/api/learning/undo", { token: r.undo })).json()) as Learning).toMatchObject({ edits: [{ id: first.id }] });
     expect((await onDisk()).digest?.renders).toBe(6);
   }, 120_000);
+
+  it("a request taken off the chips: a tombstone, undo, and allowed again", async () => {
+    const [a] = (await learning()).asks;
+    const { undo } = (await (await send(`/api/learning/asks/${a.id}`, undefined, "DELETE")).json()) as { undo: string };
+    let l = await learning();
+    expect(l.asks).toEqual([]);
+    expect(l.forgotten.some((f) => f.what === "ask" && f.key === a.label)).toBe(true);
+    expect((await send(`/api/learning/asks/${a.id}`, undefined, "DELETE")).status).toBe(404);
+    expect((await send("/api/learning/undo", { token: undo })).status).toBe(200);
+    l = await learning();
+    expect(l.asks.map((x) => x.label)).toEqual([a.label]);
+    expect(l.forgotten.some((f) => f.what === "ask")).toBe(false);
+  });
 
   it("the index, its forget routes and their undo", async () => {
     const edits = await get<{ id: string; here: boolean; missing: boolean; digest?: unknown }[]>("/api/edits");

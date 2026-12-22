@@ -9,7 +9,7 @@
  *
  * Browser-safe: no Node imports.
  */
-import { t, fmtNumber } from "../i18n/index.js";
+import { t, tn, fmtNumber } from "../i18n/index.js";
 import { frameSize, isAnimationAsset, type EditDigest, type EditFacts, type Project, type SubtitleStyle } from "../schema/project.js";
 import { cleanLine } from "./clean-line.js";
 import { hashString, stableJson } from "./content-key.js";
@@ -427,9 +427,9 @@ export function factsSummary(f: EditFacts): { summary: string; line: string } {
   if (f.music) parts.push(t(f.music.ducked ? "editDigest.musicUnder" : "editDigest.music"));
   if (f.narration) parts.push(t("editDigest.narration"));
   if (f.framing) parts.push(t(f.framing.follow === "speaker" ? "editDigest.followSpeaker" : "editDigest.followPerson"));
-  if (f.animations.clips) parts.push(t("editDigest.animations", { n: fmtNumber(f.animations.clips) }));
+  if (f.animations.clips) parts.push(tn("editDigest.animations", f.animations.clips));
   const ov = f.overlays.video + f.overlays.image;
-  if (ov) parts.push(t("editDigest.overlays", { n: fmtNumber(ov) }));
+  if (ov) parts.push(tn("editDigest.overlays", ov));
   const line = cleanLine([...head, ...parts].join(" · "), 120);
   const first = t("editDigest.sentence", { kind, length: fmtSeconds(f.duration), aspect: f.format.aspect });
   const rest = parts.length ? " " + t("editDigest.with", { list: parts.join(", ") }) : "";

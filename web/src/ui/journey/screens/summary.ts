@@ -49,7 +49,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const facts = { ...(d.text.cut.length ? { cuts: d.text.cut.length } : {}), ...(d.music.track ? { track: d.music.track.title } : {}) };
     const hidden = new Set(leftOut(d).map((l) => l.id));
     // A step left to ChrisCut opens too: opening it is deciding it.
-    blocks.replaceChildren(...editBlocks(on, fields, facts).map((b) => blockRow(b, { open: () => (b.screen !== "script" && hidden.has(b.screen) ? ctx.addStep(b.screen) : ctx.go(b.screen)) })));
+    blocks.replaceChildren(...editBlocks(on, fields, facts, d.plan.asks).map((b) => blockRow(b, { open: () => (b.screen !== "script" && b.screen !== "request" && hidden.has(b.screen) ? ctx.addStep(b.screen) : ctx.go(b.screen)) })));
     left.replaceChildren(
       ...leftOut(d)
         .filter((l) => l.applicable && !on.includes(l.id))

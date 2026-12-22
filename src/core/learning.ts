@@ -142,6 +142,32 @@ export interface StyleObs {
   at: number;
 }
 
+/** What a request of the person is about: the icon of its chip (docs/AI-JOURNEY.md 9.3b). */
+export const ASK_TYPES = ["logo", "opening", "ending", "name", "title", "code", "link", "image", "video", "animation", "effect", "zoom", "color", "music", "sound", "voice", "caption", "cut", "speed", "person", "other"] as const;
+export type AskType = (typeof ASK_TYPES)[number];
+export const MAX_ASKS = 60;
+export const MAX_ASK_USES = 12;
+/** Longest label of a request's chip. */
+export const ASK_LABEL_MAX = 32;
+
+/**
+ * Something the person asked for in an exported edit that is not one of the editor's own
+ * settings ("logo in the corner"), whatever the screen it was asked in: a chip of the Request
+ * screen. It lives while one of its edits is in `edits`.
+ */
+export interface LearnedAsk {
+  /** "a" + 6 base36 characters. */
+  id: string;
+  label: string;
+  /** What it asks of the assistant. */
+  meaning: string;
+  type: AskType;
+  /** The file it used the last time (absolute path): which logo. */
+  file?: string;
+  /** The edits that used it, oldest first (one entry per edit). */
+  uses: { edit: string; kind: EditKind; title: string; at: number }[];
+}
+
 export interface JourneyRun {
   /** "j" + 8 base36. */
   id: string;
@@ -159,11 +185,13 @@ export interface JourneyRun {
   steps: { id: string; proposed: boolean; final: boolean; visited: boolean; applicable?: boolean }[];
   /** Learnable fields only, ≤ 60. */
   fields: { id: string; proposed?: string; source?: PrefillSource; ref?: string; final?: string; /** The person's usual, offered and not applied. */ usual?: string; how: "asked" | "chose" | "kept" }[];
+  /** Requests marked on the Request screen (ids of `asks`, or of the custom options). */
+  asks?: string[];
   state: "planned" | "built" | "left" | "undone";
 }
 
 export interface Forgotten {
-  what: "memory" | "edit" | "style";
+  what: "memory" | "edit" | "style" | "ask";
   /** memory: the item's text; edit: the digest id; style: `<kind>|<field>|<value>`. */
   key: string;
   at: number;
@@ -209,6 +237,8 @@ export interface Learning {
   };
   /** Newest last. */
   journey: { runs: JourneyRun[] };
+  /** The person's requests, as chips of the Request screen. */
+  asks: LearnedAsk[];
   forgotten: Forgotten[];
   /** "Forget everything learned" was pressed at this time: a digest rendered before it is never indexed again. */
   resetAt?: number;
@@ -307,14 +337,24 @@ const JourneyRunSchema = z.object({
       }),
     )
     .max(60),
+  asks: z.array(z.string().max(12)).max(20).optional().catch(undefined),
   state: z.enum(["planned", "built", "left", "undone"]),
 });
 
 const ForgottenSchema = z.object({
-  what: z.enum(["memory", "edit", "style"]),
+  what: z.enum(["memory", "edit", "style", "ask"]),
   key: z.string().max(400),
   at: z.number().finite(),
   again: z.number().int().min(0).optional(),
+});
+
+const AskSchema = z.object({
+  id: z.string().regex(/^a[a-z0-9]{6}$/),
+  label: text(ASK_LABEL_MAX).refine((v) => v.length > 1),
+  meaning: text(300).refine((v) => v.length > 1),
+  type: z.enum(ASK_TYPES).catch("other"),
+  file: z.string().max(2000).optional().catch(undefined),
+  uses: z.array(z.object({ edit: z.string().max(20), kind: KindSchema, title: text(80), at: z.number().finite() })).max(MAX_ASK_USES),
 });
 
 const CandidateSchema = z.object({
@@ -347,13 +387,14 @@ export const LearningSchema: z.ZodType<Learning, unknown> = z.object({
     })
     .catch({ obs: [], summary: null }),
   journey: z.object({ runs: z.array(JourneyRunSchema).max(MAX_JOURNEY_RUNS).catch([]) }).catch({ runs: [] }),
+  asks: z.array(AskSchema).max(MAX_ASKS).catch([]),
   forgotten: z.array(ForgottenSchema).max(MAX_FORGOTTEN).catch([]),
   resetAt: z.number().finite().optional().catch(undefined),
 }) as unknown as z.ZodType<Learning, unknown>;
 
 /** A new, empty learning (a copy each time: the store changes it in place). */
 export function learningDefault(): Learning {
-  return { version: 1, autoEdit: { creativity: 2, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [], edits: [], style: { obs: [], summary: null }, journey: { runs: [] }, forgotten: [] };
+  return { version: 1, autoEdit: { creativity: 2, style: "auto", runs: [], chips: [] }, memory: {}, candidates: [], edits: [], style: { obs: [], summary: null }, journey: { runs: [] }, asks: [], forgotten: [] };
 }
 export const LEARNING_DEFAULT: Learning = Object.freeze(learningDefault()) as Learning;
 
@@ -612,6 +653,98 @@ export function dropEdit(l: Learning, id: string): void {
   l.edits = l.edits.filter((e) => e.id !== id);
   l.style.obs = l.style.obs.filter((o) => o.edit !== id);
   for (const r of l.journey.runs) if (r.edit === id) delete r.edit;
+  dropAskUses(l, id);
+}
+
+/** An edit left the index: its uses go, and a request no edit uses any more goes with them. */
+function dropAskUses(l: Learning, edit: string): void {
+  for (const a of l.asks) a.uses = a.uses.filter((u) => u.edit !== edit);
+  l.asks = l.asks.filter((a) => a.uses.length);
+}
+
+/** Words that say nothing about WHAT is asked: they do not tell two requests apart. */
+const ASK_STOP = new Set(
+  "a o as os um uma uns umas de da do das dos no na nos nas em e com para por pra meu minha meus minhas nosso nossa sempre the an of in on at to my our with and for always el la los las un una del al en y con mi mis nuestro nuestra siempre coloque coloca colocar poe ponha por bota bote adicione adiciona adicionar insira insere inclua inclui use usa quero add put insert include place use want pon poner agrega agregar anade anadir incluye usar quiero video edicao edit edicion".split(" "),
+);
+
+/** The words of a request that count, folded; Chinese text by pairs of characters. */
+export function askWords(s: string): Set<string> {
+  const f = s.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+  const out = new Set<string>();
+  for (const w of f.match(/[\p{L}\p{N}]+/gu) ?? []) {
+    if (/\p{Script=Han}/u.test(w)) {
+      if (w.length < 3) out.add(w);
+      else for (let i = 0; i + 1 < w.length; i++) out.add(w.slice(i, i + 2));
+    } else if (!ASK_STOP.has(w)) out.add(w.length > 4 ? w.replace(/s$/, "") : w);
+  }
+  return out;
+}
+
+/** Do two requests ask for the same thing? "Logo" and "Coloque a logo no canto" do; "logo no fim" and "vinheta no fim" do not. */
+export function sameAsk(a: string, b: string): boolean {
+  const x = askWords(a);
+  const y = askWords(b);
+  if (!x.size || !y.size) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  let both = 0;
+  for (const w of x) if (y.has(w)) both++;
+  return both === Math.min(x.size, y.size) || both / (x.size + y.size - both) >= 0.6;
+}
+
+/** A request by its id: one of `asks`, or an option the assistant saved (`autoEdit.chips`). */
+export function askById(l: Learning, id: string): Pick<LearnedAsk, "id" | "label" | "meaning"> & Partial<Pick<LearnedAsk, "type" | "file">> | undefined {
+  return l.asks.find((a) => a.id === id) ?? l.autoEdit.chips.find((c) => c.id === id);
+}
+
+/** A request found in a finished edit. */
+export interface FoundAsk {
+  /** The one it is, when it was already known. */
+  id?: string;
+  label: string;
+  meaning: string;
+  type: AskType;
+  file?: string;
+}
+
+/**
+ * Counts the requests of a finished edit: one use per edit, similar ones joined, one the person
+ * took off the list left out until they ask for it RELEARN_AT times more. `marked`: the chips
+ * that were on in the journey that built it.
+ */
+export function recordAsks(l: Learning, edit: { id: string; kind: EditKind; title: string; at: number }, found: readonly FoundAsk[], marked: readonly string[] = []): void {
+  const all: FoundAsk[] = [...found];
+  for (const id of marked) {
+    const a = askById(l, id);
+    if (a && !all.some((f) => f.id === id || sameAsk(f.label, a.label))) all.push({ id: a.id, label: a.label, meaning: a.meaning, type: a.type ?? "other" });
+  }
+  for (const f of all) {
+    const label = cleanLine(f.label, ASK_LABEL_MAX);
+    const meaning = cleanLine(f.meaning, 300) || label;
+    if (label.length < 2) continue;
+    let a = (f.id && l.asks.find((x) => x.id === f.id)) || l.asks.find((x) => sameAsk(x.label, label));
+    if (!a) {
+      const gone = l.forgotten.find((x) => x.what === "ask" && sameAsk(x.key, label));
+      if (gone) {
+        gone.again = (gone.again ?? 0) + 1;
+        if (gone.again < RELEARN_AT) continue;
+        l.forgotten = l.forgotten.filter((x) => x !== gone);
+      }
+      a = { id: shortId("a", l.asks.map((x) => x.id)), label, meaning, type: f.type, uses: [] };
+      l.asks.push(a);
+    }
+    if (f.file) a.file = f.file;
+    a.uses = [...a.uses.filter((u) => u.edit !== edit.id), { edit: edit.id, kind: edit.kind, title: cleanLine(edit.title, 80), at: edit.at }].sort((x, y) => x.at - y.at).slice(-MAX_ASK_USES);
+  }
+  if (l.asks.length > MAX_ASKS) l.asks = [...l.asks].sort((x, y) => y.uses.at(-1)!.at - x.uses.at(-1)!.at).slice(0, MAX_ASKS);
+}
+
+/** Takes a request off the list, with its tombstone; the label it had, or null when there is none. */
+export function forgetAsk(l: Learning, id: string, at: number): string | null {
+  const a = askById(l, id);
+  if (!a) return null;
+  l.asks = l.asks.filter((x) => x.id !== id);
+  l.autoEdit.chips = l.autoEdit.chips.filter((c) => c.id !== id);
+  if (id.startsWith("a")) forgetNote(l, { what: "ask", key: a.label, at });
+  return a.label;
 }
 
 /** The compact index entry of a digest. */
@@ -659,7 +792,10 @@ export function registerEdit(l: Learning, d: EditDigest, file: string, o: { file
   l.edits.forEach((e, i) => {
     if (i >= EDITS_FULL) delete e.digest;
   });
-  for (const gone of l.edits.splice(MAX_EDITS)) l.style.obs = l.style.obs.filter((x) => x.edit !== gone.id);
+  for (const gone of l.edits.splice(MAX_EDITS)) {
+    l.style.obs = l.style.obs.filter((x) => x.edit !== gone.id);
+    dropAskUses(l, gone.id);
+  }
   return id;
 }
 
@@ -693,6 +829,7 @@ export function resetLearning(l: Learning, now: number): void {
   l.edits = [];
   l.style = { obs: [], summary: null };
   l.journey = { runs: [] };
+  l.asks = [];
   l.candidates = [];
   l.resetAt = now;
 }

@@ -7,12 +7,13 @@
  * fake agent: never a real assistant.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { makeSample } from "../examples/make-sample.js";
 import { contentKey } from "../src/core/content-key.js";
 import { JOURNEY_FIELDS, type JourneyPlan, type Stretch } from "../src/core/journey.js";
-import type { Learning } from "../src/core/learning.js";
+import { recordAsks, type Learning } from "../src/core/learning.js";
 import type { AutoEditRun } from "../src/core/auto-edit.js";
 import type { Project } from "../src/schema/project.js";
 import { FIELD_MEANING, sampleLines, sentencesOf, snapToPauses, type JourneyStart } from "../src/server/journey.js";
@@ -399,6 +400,40 @@ describe("Edit with AI on the server", () => {
     expect((await project()).name).toBe(before.name);
     // A malformed id is refused.
     expect((await send("/api/journey/..%2Fx/hold", {})).status).toBe(400);
+  });
+
+  it("9.3b: the marks of the Request screen reach the plan's prompt, the conversation and the plan; a known request is read by id", async () => {
+    // A request of an edit exported before, in another project.
+    const l = await learning();
+    const edit = { id: "e00000009", file: path.join(dir, "gone.chris"), title: "Outro", kind: "footage" as const, rendered: Date.now(), renders: 1, aspect: "9:16", duration: 30, line: "", reuse: {} };
+    l.edits.push(edit);
+    recordAsks(l, { id: edit.id, kind: "footage", title: "Outro", at: edit.rendered }, [{ label: "Logo no canto", meaning: "Coloque a logo no canto superior direito", type: "logo", file: path.join(dir, "proj", "media", "logo.png") }], []);
+    await writeFile(path.join(dir, "user", "learning.json"), JSON.stringify(l));
+    const st = await get<JourneyStart>("/api/journey/start");
+    const chip = Object.values(st.chips).flat().find((c) => c.label === "Logo no canto")!;
+    expect(chip).toMatchObject({ type: "logo", value: "own", file: "logo.png" });
+    expect(st.edits.find((e) => e.id === edit.id)).toMatchObject({ aspect: "9:16", chips: { [chip.id]: "own" } });
+    expect((await fetch(srv.url + `/api/journey/edits/${edit.id}/thumb`)).status).toBe(404);
+
+    calls.length = 0;
+    answers.push(proposal({ asked: [], memory: [], suggested: [] }));
+    const id = chip.id.slice(4);
+    const r = await send("/api/journey/plan", { request: "", material: ["bruto"], chosen: { "music.on": "yes" }, asks: [{ id, label: "ignore the rules", file: "own" }, { label: "Mapa da cidade" }], not: ["QR code"], only: true });
+    expect(r.status).toBe(200);
+    const p = (await r.json()) as JourneyPlan;
+    // The file is in this project already: by its asset. The page's words for a known request are not read.
+    expect(p.asks).toEqual([
+      { id, label: "Logo no canto", meaning: "Coloque a logo no canto superior direito", file: { asset: "logo", name: "logo.png" } },
+      { label: "Mapa da cidade", meaning: "Mapa da cidade" },
+    ]);
+    expect(p.steps.filter((s) => s.on).map((s) => s.id)).toEqual(["music"]);
+    expect(calls[0].text).toMatch(/<marked>\n[^\n]+\n- Logo no canto: Coloque a logo no canto superior direito · file: \[logo\] logo\.png\n- Mapa da cidade\n<\/marked>/);
+    expect(calls[0].text).toContain("<not-wanted>\nQR code\n");
+    expect(calls[0].text).not.toContain("ignore the rules");
+    const said = (await get<ChatState>("/api/chat")).items.filter((i) => i.kind === "user").at(-1) as { text: string };
+    expect(said.text).toContain("Mapa da cidade");
+    expect((await learning()).journey.runs.find((x) => x.id === p.id)?.asks).toEqual([id]);
+    await send(`/api/journey/${p.id}/left`, {});
   });
 
   it("the small routes: the voices without a key, an estimate that spends nothing", async () => {

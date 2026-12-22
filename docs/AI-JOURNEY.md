@@ -200,6 +200,7 @@ export interface JourneyDraft {
     material: string[];                       // asset ids, in the order marked
     example?: string;                         // LearnedEdit id
     chosen: Record<string, string>;           // field id → value, for controls of the Request screen (format.aspect)
+    chips?: ChipChoice;                       // the chips set by hand (9.3b); chipsRequest makes the plan's body from them
     answered?: string;                        // the answer to plan.ask, appended once
   };
 
@@ -279,7 +280,8 @@ export interface JourneyDraft {
 | Route | Body → answer | Notes |
 |---|---|---|
 | `GET /api/journey/start` | → `JourneyStart` (below) | Everything the Request screen shows, in one request. |
-| `POST /api/journey/plan` | AI plan 9.5, plus `at?: number` → `JourneyPlan` | A cancellable job in the style of `src/server/text-ai.ts`; progress as `text-ai` events with kind `"journey-plan"`. |
+| `GET /api/journey/edits/:id/thumb` | → `image/jpeg` | A frame of a finished edit, read from its project and kept in memory only; `404` when it is gone. |
+| `POST /api/journey/plan` | AI plan 9.5, plus `at?: number`, `asks?`, `not?`, `only?` (9.3b) → `JourneyPlan` | A cancellable job in the style of `src/server/text-ai.ts`; progress as `text-ai` events with kind `"journey-plan"`. |
 | `POST /api/journey/revise` | AI plan 9.7, plus `script?: DirectorScript` (the page's working copy: lines removed, added or moved by hand) and `ordered?: boolean` → `JourneyPlan` | The server validates `script` with `DirectorScriptSchema` and gives **it** to the model in the place of the plan's own script, so a change asked with words never brings back a line the person removed nor loses their order. With `ordered`, the prompt gains: "The lines are in the order the person set by hand. Keep that order unless the instruction asks for another." |
 | `POST /api/journey/:id/resolve` | → `JourneyPlan` | Resolves the same plan again, **without the model**: `resolvePlan(ctx, proposal)` with the context rebuilt (so a memory or a habit forgotten a moment ago no longer fills anything) and the proposal the server kept for this plan id (in memory, the last 5 plans). Used by 6.6 after "don't suggest this again". `404` when the server no longer holds it (after a restart): the page then keeps its plan. |
 | `POST /api/journey/apply` | `{ plan, base, prebuilt, fields, steps, script, textEdited? }` → `{ run }` | The build without an assistant (17.1 step 4): the steps 1 to 4 and 6 of 5.4, no assistant turn. The run is an Auto edit run with one step, done at once. |
@@ -293,7 +295,9 @@ export interface JourneyStart {
   /** Is an assistant signed in (the plan will have the model's part)? */
   assistant: boolean;
   /** The 3 newest edits of other projects, then at most 3 more (AI plan 5.3 LearnedEdit; only id, title, at, kind, seconds, line, summary). */
-  edits: { id: string; title: string; at: number; kind: EditKind; seconds: number; summary: string }[];
+  edits: { id: string; title: string; at: number; kind: EditKind; seconds: number; aspect: string; summary: string; thumb: string; chips: Record<string, string> }[];
+  /** The chips of each kind of video (9.3b). */
+  chips: Record<EditKind, StartChip[]>;
   /** Memory items of both files, in the order of the files. */
   memories: { id: string; text: string; scope: "project" | "global" }[];
   /** Lines of the style profile (AI plan 7.2 profileLines), each forgettable. */
@@ -738,46 +742,44 @@ The Timeline | Text switch (`data-act="mode-timeline"`, `data-act="mode-text"`, 
 
 ## 9. S1. Request
 
-Pictures: `01-request.png` (existing project), `01b-request-suggested-files.png` (files suggested for the request), `01c-request-new-video.png` (new project), `01d-request-states.png` (panels 1, 3, 4, 6).
+**Purpose.** The person says what they want in their own words, or marks it. One column (no side column): the request, what goes in the edit, their past edits, the material. (The pictures `01-*.png` show the first version, with a side column of memories; the screen below replaced it.)
 
-**Purpose.** The person says what they want in their own words and confirms what goes in. Everything else on this screen is there so that they type less: examples of their own past edits, the material already on the timeline, what the app remembers.
+**Layout.** Title `h1` `journey.request.title`, the text box, **What goes in the edit** (9.3b), **Like one of your edits**, **Material** with "Where" (existing project) or "Format" (new video) at the right of its title. Footer: note, "the usual", Propose.
 
-**Data in** (all from `ctx.start()` unless noted):
-
-| What | From |
-|---|---|
-| The request text | `draft.request.text` |
-| "Latest edits" | `start.edits` (AI plan 7: the digests of the person's last edits in other projects). At most 4 cards. |
-| "Where" | `store.project` (has clips? its length), `env.selection()`, `start.stretches` |
-| "Material" | `start.material` joined with `store.snapshot.media` |
-| Suggested files | `GET /api/footage/search` with the request text (8 below) |
-| "Format" | `store.project.format` |
-| "What I remember" | `start.memories`, `start.habits` |
-| "The usual" | `start.routine` |
-
-**Layout.** Main column: title `h1` `journey.request.title` ("O que você quer fazer?"), the text box, "Latest edits", "Where" (existing project) or "Format" (new video), "Material". Side column: "What I remember". Footer: note, "the usual", Propose.
+**Nothing moves.** While `ctx.start()` loads, every block shows placeholders of its final size (`.jm-wait`); the chips keep three rows (`min-height`), so a chip that a word adds has its place already; a click or a word changes marks, never the order. The past edits' place is kept only for who had some the last time (`localStorage` `chrisCut.journeyHadEdits`).
 
 | # | Control | `data-act` | Shows · source | Action · what it writes |
 |---|---|---|---|---|
-| 1 | Request box | `request-text` | `textarea`, 3 rows growing to 8, max 2,000; placeholder `journey.request.placeholder` ("Um Reels da entrevista, no jeito do último…"). Focused when the screen opens. | `update`: `request.text`. `Ctrl/Cmd+Enter` = Propose. |
-| 2 | "Latest edits" title | — | `journey.request.edits` + ⓘ whose tooltip is `journey.request.editsTip` ("O que o ChrisCut guardou das suas últimas edições. Escolha uma para fazer no mesmo jeito."). The whole block is hidden when `start.edits` is empty. | — |
-| 3 | An edit card | `example` (`data-edit`) | title; `fmtDate(at)` · `journey.kind.<kind>` ("vídeo com fala", "clip com inserções", "só animação"); `summary` (4 lines, ellipsis; the full text is the tooltip). Selected: green outline. | Toggle: `request.example = id` or `undefined`. One at most. Picking one does **not** rewrite the text box. The plan then resolves fields from it with source `example` (AI plan 9.4 #2). |
-| 4 | "Where": on the timeline | `where` (`data-scope="video"`) | `journey.where.video` ("O que está na timeline"); second line: the timeline's length, or `journey.where.redo` ("refaz o trecho {n}") when the journey was opened from a stretch. Hidden when the project has no clips or `newVideo`. | `request.scope = "video"`, `range` cleared; material marks reset to the files on the timeline (11). |
-| 5 | "Where": a new stretch | `where` (`data-scope="stretch"`) | `journey.where.stretch` ("Um trecho novo"), second line `journey.where.stretchSub` ("entra no fim da timeline") | `request.scope = "stretch"`, `range` cleared; material marks cleared. |
-| 6 | "Where": the selection | `where` (`data-scope="selection"`) | `journey.where.selection` ("A seleção"); second line: the selection's length, or, disabled, `journey.where.noSelection` ("selecione um trecho antes") | `request.scope = "stretch"`, `range` = from the earliest start to the latest end of the selected clips (the selection as it was when the journey opened); material marks = those clips' files. |
-| 7 | Material title | — | `journey.request.material` + a muted count line built from numbers only: `journey.request.materialNote` ("só o que está na timeline" / "{n} marcados") and, when 8 found some, "· {n} sugerido(s) para este pedido" | — |
-| 8 | A file | `material-toggle` (`data-asset`) | thumbnail `start.material[i].thumb` (`/api/footage/thumb/:id?t=` at a tenth of its length; an image: its own URL; audio: the icon `audio`), the name under it, marks: `journey.request.onTimeline` ("na timeline") badge when `onTimeline`; a green check when marked; a dashed outline + the `sparkle` badge when suggested and not marked (tooltip `journey.request.suggested`: "Parece servir para este pedido"). | Toggle the asset id in `request.material` (order = order marked). A suggested file is never marked by itself (D7). |
+| 1 | Request box | `request-text` | `textarea` growing to 8 rows, max 2,000; placeholder `journey.request.placeholder`. Focused when the screen opens. | `update`: `request.text`; the chips read it again 300 ms after the typing stops. `Ctrl/Cmd+Enter` = Propose. |
+| 2 | My usual | `usual-switch` | A card with a star: in one line, everything the person usually puts in a video of this kind, with **their** values (`usualLine`). On when every usual chip is on. With no habit yet: `journey.chips.usualEmpty`, no switch. | `setUsual`: on turns the usual ones on; off leaves what the text and the other clicks say. |
+| 3 | A chip | `chip` (`data-chip`) | Icon (a green check when on), name, value. Off and usual: a small star. From the text: a ring (`.fresh`). Tooltip: in how many of their videos and the last one. | Toggles `request.chips.marks[id].on`. |
+| 4 | A chip's value | `chip-value`, `chip-option`, `chip-length` | The ▾, only on a chip that is on and has something to choose: the setting's values, a length typed by hand (`parseLength`), or the file of a logo, picture or video. The star marks the usual one. | `request.chips.marks[id].value`. |
+| 5 | Take off the list | `chip-remove` | ✕ on hover, for what was learned and what the text added. | A request: `DELETE /api/learning/asks/:id`; a setting: `POST /api/learning/style/forget`; a toast with Undo. |
+| 6 | Other… | `chip-other`, `chip-new` | The dashed chip at the end; a click makes it a field. | `request.chips.added`. |
+| 7 | Turn all off / memories | `chips-off`, `memories` | At the right of the title. | `allOff`: a word typed later turns its chip on again. The bookmark opens Settings › Memories. |
+| 8 | An edit card | `example` (`data-edit`) | Hidden with no edit. At most 3, the ones of this kind of video first: a frame of the edit (`GET /api/journey/edits/:id/thumb`, an icon when its project is gone), title, date in the app's language · length · format, one icon per thing it had; the summary is the tooltip. | Toggle `request.example`: the chips become what that edit had, with its values. |
+| 8a | "Where" | `where` (`data-scope`) | A segmented control: `video` (what is on the timeline), `stretch` (a new one, at the end), `selection` (disabled without one). Hidden with no clip. | `video`: marks the files on the timeline. `stretch`: clears the marks. `selection`: `range` and the files of the selected clips. |
+| 8b | A file | `material-toggle` (`data-asset`) | A tile with its picture and name; a check when marked; dashed with a spark when suggested (tooltip). | Toggle the asset id in `request.material`. A suggested file is never marked by itself (D7). |
 | 9 | Add files | `material-add` | a dashed tile with a plus; tooltip `journey.request.add` | `pickFiles()` → `api.importPaths(paths)` (desktop path import) or `api.upload(file)` when there is no path (`planDrop` decides, as the library's drop does); the new assets are marked. While a file imports its tile shows the spinner. This changes the library only (rule 3). |
 | 10 | Drop zone | `material-drop` | With no file at all (new video): the block is one large dashed zone, `journey.request.drop` ("Solte os arquivos aqui. Para animação ou narração, não precisa de nenhum.") and a button `journey.request.choose` ("Escolher no computador", `data-act="material-add"`). With files: the whole Material block accepts a drop. | As 9, through `readDrop`/`planDrop`. |
 | 11 | (rule) Default marks | — | New video: every file given. Existing project, scope `video`: exactly the files a clip uses. Scope `stretch`: none. | — |
 | 12 | Format | `format` (`data-aspect`) | Only with `newVideo`. `.seg` with 9:16, 16:9, 1:1, 4:5 (the `FormatMenu` presets); the current one is the project's. | `store.apply(changeFormat(store.project, aspect))` at once (the project is empty: rule 3's exception) and `request.chosen["format.aspect"] = aspect`. |
-| 13 | A memory | `memory-forget` (`data-id`) | In "What I remember" (`journey.request.remember`, icon `bookmark`): a small tag `journey.scope.project` ("PROJETO") or `journey.scope.global` ("VOCÊ"), the item's text, and a ✕ shown on hover. At most 8 items, the project's first; a link `journey.request.allMemories` opens Settings › Memories when there are more. | ✕: `DELETE /api/memory/items/:id`; the line fades; toast with Undo (8 s). A forgotten memory no longer fills any step (try it: `09-step-left-out.png` is the same request after forgetting the caption memory). |
-| 14 | A habit | `habit-forget` (`data-kind`, `data-field`) | Under the memories, the same look with the icon `history` in place of the tag: `habit.text` ("Legenda em 2 linhas"), tooltip "{support} de {of} edições {kind}". At most 4. Hidden when empty. | ✕: `POST /api/learning/style/forget`. |
-| 15 | Footer note | — | One muted line, chosen by state: no text and no example → `journey.request.note.empty` ("escreva o que quer ou escolha uma edição"); new video with no file and a request → `journey.request.note.noFiles` ("sem arquivos: o vídeo será feito de animação"); else `journey.request.note.approve` ("você aprova o roteiro antes de qualquer coisa ser feita"). | — |
+| 15 | Footer note | — | One muted line, chosen by state: no text, no example and no chip on → `journey.request.note.empty` ("escreva ou marque o que quer"); new video with no file and a request → `journey.request.note.noFiles` ("sem arquivos: o vídeo será feito de animação"); else `journey.request.note.approve` ("você aprova o roteiro antes de qualquer coisa ser feita"). | — |
 | 16 | Continue bar | `draft-continue`, `draft-restart` | Only when a kept draft has a plan: above the title, `journey.draft.left` ("Parou no {step} há {time}") with **Continue** (green) and **Start over** (`01d`, panel 6). | Continue: `go(draft.screen)`. Start over: `POST /api/journey/:id/left`, `newDraft` (the request text is kept). |
 | 17 | The usual | `usual` | Only when `start.routine[kind]` exists for the kind the material points to (`talk` when a marked file has speech, `animated` with no file, else `footage`): a button left of Propose, icon `history`, `journey.request.usual` ("Do jeito de sempre"), tooltip: the steps it runs, by name (`01d`, panel 1). | The same as Propose (S2), with `usual: true`: here the habits count as asked for (AI plan 9.4). When the plan comes back with `routine: true`, no `ask` and no `cannot`, the page starts the **build** at once (17.1) with every field `kept` and no step visited; the person lands on the Review, where everything can still be changed or undone (D18: it never stops at the Script). A plan that is not `routine` continues as a normal Propose. |
-| 18 | Propose | `propose` | Green, `journey.request.propose` ("Propor edição"), icon `sparkle`. Disabled when the text is empty **and** no example is picked **and** no file is marked. | `go("waiting")` (S2). |
+| 18 | Propose | `propose` | Green, `journey.request.propose` ("Propor edição"), icon `sparkle`. Disabled when the text is empty **and** no example is picked **and** no chip is on **and** no file is marked. | `go("waiting")` (S2). |
 | 19 | What cannot be done | — | After a plan with `cannot` entries, when the person is back here: one red line per entry under the text box, icon `warning`: `journey.cannot.line` ("{step} não entra: {because}") (`01d`, panel 3). | — |
+
+### 9.3b The chips (`src/core/journey-chips.ts`, pure; `web/src/ui/journey/chips.ts`)
+
+The chips are made from this person's own videos, never a fixed catalog.
+
+- **Two sorts.** A *setting* (`set:…`: summary, length, framing, captions, music, name on screen, narration, voice…) changes the plan's fields. A *request* (`ask:…`: "logo in the corner", "QR code at the end") goes to the assistant as an instruction, with the file it used the last time.
+- **Born.** When an edit is exported, its digest (`src/server/edit-digest.ts`) turns what the person asked for, in any conversation of the project (the chat, Edit with AI), into requests: `learning.asks` (`recordAsks`; the same thing asked in other words joins, `sameAsk`; one use per edit; at most 60). A video never exported makes none; with no assistant only the chips that were on when it was built count.
+- **Shown** (`startChips`): per kind of video, the usual first, then the most used and the most recent, at most 12. Used in 3 of the last 6 edits of the kind: usual. No history: only the basics.
+- **Leave.** Not used in the last 10 edits of the kind: out by itself. Taken off by the person: a tombstone (`forgotten`, `what: "ask"`); it comes back only when asked for in two more videos, or from Settings › Memories.
+- **On** (`chipStates`), the first that applies: a click; the words of the request (`readRequest` for settings, `readAsks` for the rest); the picked edit; the usual, which gives way when the request names settings by itself.
+- **To the plan** (`chipsRequest`): `chosen` (fields), `asks`, `not` (turned off by hand) and `only` (nothing is added by the editor's own standards). A request's words are resolved by id on the server, never taken from the page. The plan carries `asks` to the summary ("Also") and to `<journey-plan>` ("asked too", "not wanted").
 
 **Suggested files (control 8).** 800 ms after the person stops typing, when the text has at least 12 characters and the project's library has files that are not marked: call the footage search the timeline's search field uses (`web/src/ui/footage-search.ts`; reuse its `api` function) with the request text. The first 3 hits whose file is not marked and whose result is not `weak` get the suggestion look. No model, no index, or an error: no suggestions, silently. Never more than one search in flight (abort the previous).
 
@@ -785,8 +787,6 @@ Pictures: `01-request.png` (existing project), `01b-request-suggested-files.png`
 
 - No assistant signed in (`start.assistant === false`): a line above the footer, icon `warning` (amber): `journey.request.noAssistant` ("Roteiro básico, sem sugestões") with the button `journey.connect` ("Conectar", `data-act="connect"`) → Settings › AI assistants (`01d`, panel 4). Propose still works.
 - `GET /api/journey/start` failed: the screen still works with empty lists; `ctx.message(error)`.
-
-**Differs from the picture.** The side column also lists habits (14). "The usual" (17), the continue bar (16) and the no-assistant line are drawn only in `01d-request-states.png`.
 
 **Leaves to.** S2.
 

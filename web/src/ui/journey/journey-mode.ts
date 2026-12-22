@@ -4,7 +4,7 @@
  * (history, persistence), the preview it moves in and out, and the server events; every screen
  * is a module that registers itself here and draws inside the main and side columns.
  */
-import {
+import { draftBegun,
   addStep, afterTextEditor, draftProject, editorBase, editorProposals, handRanges, leftOut, newDraft, removeStep, stale, stations, storable, targetSeconds, textDoc, timelineKey, trail, value,
   type JourneyDraft, type JourneyScreenId,
 } from "../../../../src/core/journey-draft.js";
@@ -178,6 +178,8 @@ export class JourneyMode {
 
   constructor(private readonly env: JourneyModeEnv) {
     this.drafts = readStored();
+    // Closed or reloaded right after a change: the save that was waiting is made now.
+    addEventListener("pagehide", () => this.open_ && this.saveNow());
     this.cache = new ScriptCache(() => {
       this.scriptsVersion++;
       this.docMemo = null;
@@ -253,7 +255,7 @@ export class JourneyMode {
   /** A draft is kept for this project (the timeline's button shows a dot). */
   hasDraft(): boolean {
     const d = this.drafts[this.file];
-    return !!d && (!!d.plan || !!d.request.text.trim());
+    return !!d && draftBegun(d);
   }
 
   /** A build of this project's draft is running. */
@@ -293,7 +295,7 @@ export class JourneyMode {
       const done = run && run.id === d.build?.run && run.state !== "running";
       if (done) d = this.drafts[this.file] = { ...d, screen: "review", build: { ...d.build!, state: run.state === "done" ? "done" : "stopped" } };
     }
-    if (!d || (!d.plan && !d.request.text.trim())) {
+    if (!d || !draftBegun(d)) {
       const p = store.project;
       const media = (type: string) => type === "video" || type === "audio" || type === "image";
       const onTl = [...new Set(p.clips.map((c) => c.asset))].filter((id) => p.assets.some((a) => a.id === id && media(a.type)));
@@ -350,7 +352,7 @@ export class JourneyMode {
     if (this.stretch_) return this.leave("keep");
     if (screen === "building") return this.leave("keep");
     if (screen === "review") return this.leave("timeline");
-    if (!d.plan && !d.request.text.trim()) return this.leave("discard");
+    if (!draftBegun(d)) return this.leave("discard");
     const r = anchor.getBoundingClientRect();
     openMenu(r.left, r.bottom + 4, [
       { label: t("journey.leave.keep"), icon: "bookmark", run: () => this.leave("keep") },
@@ -489,7 +491,7 @@ export class JourneyMode {
     clearTimeout(this.saveTimer);
     const now = Date.now();
     const out: Record<string, JourneyDraft> = {};
-    for (const [file, d] of Object.entries(this.drafts)) if (now - d.at < DAY && (d.plan || d.request.text.trim() || d.build)) out[file] = storable(d);
+    for (const [file, d] of Object.entries(this.drafts)) if (now - d.at < DAY && (draftBegun(d) || d.build)) out[file] = storable(d);
     let json = JSON.stringify(out);
     if (json.length > STORE_MAX) json = JSON.stringify(this.drafts[this.file] ? { [this.file]: storable(this.drafts[this.file]) } : {});
     try {
