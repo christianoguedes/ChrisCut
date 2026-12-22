@@ -163,9 +163,10 @@ describe("live animations in the preview", () => {
     await writeFile(
       path.join(anim, "index.html"),
       `<!doctype html><html><head><meta charset="UTF-8"/><script src="gsap.min.js"></script>
-<style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transparent}#box{position:absolute;left:100px;top:300px;width:300px;height:300px;background:#8040c0;border-radius:40px}</style></head>
+<style>html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transparent}#box{position:absolute;left:100px;top:300px;width:300px;height:300px;background:#8040c0;border-radius:40px}#titulo{position:absolute;left:100px;top:1700px;font-family:"Poppins",sans-serif;font-weight:800;font-size:60px}</style></head>
 <body><div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1080" data-height="1920">
 <div id="box"></div>
+<span id="titulo">Natal na casa</span>
 <canvas id="tela" width="200" height="200" style="position:absolute;left:700px;top:1300px"></canvas>
 <script>(function(){var x=document.getElementById("tela").getContext("2d");[["#ff0000",0,0],["#00aa00",100,0],["#0000ff",0,100],["#ffaa00",100,100]].forEach(function(q){x.fillStyle=q[0];x.fillRect(q[1],q[2],100,100)})})();</script>
 <script>window.__timelines=window.__timelines||{};var tl=gsap.timeline({paused:true});tl.from("#box",{x:-400,rotation:-30,duration:1,ease:"none"});tl.set({},{},2);window.__timelines["main"]=tl;</script>
@@ -202,6 +203,12 @@ describe("live animations in the preview", () => {
     const html = await (await fetch(srv.url + st.live)).text();
     expect(html).toContain('<script data-chris-live src="/hf/_lib/runtime.js"></script>');
     expect((await fetch(srv.url + `/hf/${assetId}/gsap.min.js`)).status).toBe(200);
+    // The fonts of the render, as a stylesheet of its own.
+    expect(html).toContain(`<link data-chris-live rel="stylesheet" href="/hf/_fonts/${assetId}">`);
+    const css = await fetch(srv.url + `/hf/_fonts/${assetId}`);
+    expect(css.headers.get("content-type")).toContain("text/css");
+    expect(await css.text()).toMatch(/@font-face[^}]*"Poppins"/);
+    expect((await fetch(srv.url + "/hf/_fonts/nada")).status).toBe(404);
     expect((await fetch(srv.url + "/hf/_lib/runtime.js")).status).toBe(200);
     expect((await fetch(srv.url + "/hf/_lib/gsap.min.js")).status).toBe(200);
     expect(await rawGet(srv.url, `/hf/${assetId}/../../Exemplo.chris`)).toBe(404);
@@ -229,6 +236,19 @@ describe("live animations in the preview", () => {
     await page.evaluate(() => window.chrisCut.engine.ready());
     expect(near(await previewPixel(page, 110, 450), MAGENTA, 12)).toBe(true);
     expect(near(await previewPixel(page, 330, 450), MAGENTA, 60)).toBe(false);
+    // Its font is the one the render embeds (Poppins ships with HyperFrames; this computer does not have it), not a fallback.
+    const live = page.frames().find((f) => f.url().includes(`/hf/${assetId}/`))!;
+    const font = await live.evaluate(() => {
+      const width = (family: string) => {
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.font = `800 60px ${family}`;
+        return ctx.measureText("Natal na casa").width;
+      };
+      return { loaded: [...document.fonts].some((f) => /Poppins/.test(f.family) && f.status === "loaded"), title: document.getElementById("titulo")!.getBoundingClientRect().width, poppins: width("Poppins"), fallback: width("sans-serif") };
+    });
+    expect(font.loaded).toBe(true);
+    expect(Math.abs(font.title - font.poppins)).toBeLessThan(2);
+    expect(Math.abs(font.title - font.fallback)).toBeGreaterThan(5);
     // Outside the clip (and beyond the lookahead) the iframe is gone.
     await page.evaluate(() => window.chrisCut.seek(4.9));
     await expect.poll(() => page.locator(".live-capture iframe").count()).toBe(0);

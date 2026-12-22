@@ -109,6 +109,17 @@ export const CAPABILITIES: Capability[] = [
     ways: instant,
   },
   {
+    id: "shift",
+    title: "Move everything from a point on",
+    what: "Open room or close a gap: everything from a time on moves together, on every track or chosen ones, captions and words included.",
+    how: {
+      tools: ["shift_timeline"],
+      note: "never move clips or captions one by one for this",
+    },
+    ways: instant,
+    extension: true,
+  },
+  {
     id: "media",
     title: "Media files",
     what: "Bring video, image and audio files of the computer into the project (the file stays where it is; the project points at it).",

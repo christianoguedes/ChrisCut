@@ -10,6 +10,9 @@ export default {
   "narration.toolGenerate": { en: "Narrated “{short}”", pt: "Narrou “{short}”", es: "Narró “{short}”", zh: "生成了旁白“{short}”" },
   // ----- freeze frame (src/server/freeze-frame.ts)
   "freeze.tool": { en: "Froze the frame at {time} s", pt: "Congelou o quadro em {time} s", es: "Congeló el fotograma en {time} s", zh: "在 {time} 秒处定格了画面" },
+  // ----- shift (src/server/shift.ts)
+  "shift.toolLater": { en: "Moved everything from {from} s on {by} s later", pt: "Moveu tudo a partir de {from} s em {by} s para frente", es: "Movió todo desde {from} s {by} s hacia adelante", zh: "将 {from} 秒之后的全部内容后移 {by} 秒" },
+  "shift.toolEarlier": { en: "Moved everything from {from} s on {by} s earlier", pt: "Moveu tudo a partir de {from} s em {by} s para trás", es: "Movió todo desde {from} s {by} s hacia atrás", zh: "将 {from} 秒之后的全部内容前移 {by} 秒" },
   // ----- beats (src/server/beats.ts)
   "beats.toolFind": { en: "Found the beats of {name}", pt: "Achou as batidas de {name}", es: "Encontró los pulsos de {name}", zh: "找出了 {name} 的节拍" },
   // ----- the record of edits (src/server/edit-digest.ts)

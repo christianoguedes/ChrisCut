@@ -45,6 +45,8 @@ export interface LiveInjectOptions {
   runtimeUrl: string;
   /** A clip's values of the composition's variables (`clip.variables`), read by the runtime at start. */
   variables?: Record<string, unknown>;
+  /** URL of the stylesheet with the fonts the render embeds (core/hf-fonts.ts). */
+  fontsUrl?: string;
 }
 
 const MUTE = `<script data-chris-live>(function(){var P=HTMLMediaElement.prototype,p=P.play;P.play=function(){this.muted=true;return p.apply(this,arguments)};
@@ -87,6 +89,8 @@ const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 export function injectLive(html: string, o: LiveInjectOptions): string {
   let head = CANVAS_PLACE + MUTE + SET_VARIABLES;
   if (o.variables && Object.keys(o.variables).length) head += `<script data-chris-live>window.__hfVariables=${json(o.variables)};</script>`;
+  const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  if (o.fontsUrl) head += `<link data-chris-live rel="stylesheet" href="${attr(o.fontsUrl)}">`;
   const runtime = `<script data-chris-live src="${o.runtimeUrl.replace(/"/g, "&quot;")}"></script>`;
   // Already carries a runtime (e.g. a compiled composition): do not add a second one.
   const hasRuntime = /hyperframe[s]?[.-]runtime/i.test(html);

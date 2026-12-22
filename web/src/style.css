@@ -643,27 +643,47 @@ body.assistant-docked .panel.chatcol { display: none; }
 .msg.assistant th { background: var(--panel-2); color: var(--text); font-weight: 600; white-space: nowrap; }
 .msg.assistant tr:last-child td { border-bottom: 0; }
 .msg.assistant tbody tr:nth-child(even) td { background: #ffffff05; }
-.msg.thinking { color: var(--muted); font-size: 12px; }
-.msg.thinking summary { cursor: pointer; }
-.msg.thinking div { white-space: pre-wrap; padding: 4px 0 0 12px; border-left: 2px solid var(--line); margin-top: 4px; }
+/* The assistant's steps: one quiet line each (icon, what it is, an arrow); the rest opens on a click. */
+.msg.thinking, .msg.tool { font-size: 12px; color: var(--muted); }
+.msg.thinking > summary, details.msg.tool > summary { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 -6px; padding: 2px 6px; border-radius: 6px; cursor: pointer; list-style: none; }
+.msg.thinking > summary::-webkit-details-marker, details.msg.tool > summary::-webkit-details-marker { display: none; }
+.msg.thinking > summary:hover, details.msg.tool > summary:hover { background: var(--panel-2); color: var(--text); }
+.msg .chev { flex: none; margin-left: auto; opacity: 0.55; transition: transform 0.12s; }
+.msg .chev .ii { display: block; color: var(--muted); }
+.msg[open] > summary .chev { transform: rotate(90deg); }
+.msg.thinking > summary > .ico { flex: none; color: #b39ddb; }
+.msg.thinking .step-name { flex: none; color: var(--text); }
+.msg.thinking .peek, .msg.tool .step-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg.thinking .peek { opacity: 0.8; }
+.msg.thinking[open] .peek { visibility: hidden; }
+.msg.tool[open] > summary:not(:has(~ .call)) .step-line { white-space: normal; overflow-wrap: anywhere; }
+.msg.thinking .think-body { max-height: 320px; margin: 5px 0 2px 6px; padding: 2px 6px 2px 12px; overflow: auto; border-left: 2px solid var(--line); line-height: 1.5; overflow-wrap: anywhere; }
+.msg.thinking .think-body p { margin: 0 0 7px; }
+.msg.thinking .think-body ul, .msg.thinking .think-body ol { margin: 0 0 7px; padding-left: 18px; }
+.msg.thinking .think-body > :last-child { margin-bottom: 0; }
+/* At work now: only opacity moves, which costs the graphics card nothing. */
+.msg.live > .ico, .msg.live > summary > .ico { animation: step-live 1.4s ease-in-out infinite; }
+@keyframes step-live { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .msg.live > .ico, .msg.live > summary > .ico { animation: none; } }
 .chat .msg.run-hidden { display: none; }
 .tool-run-toggle { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 12px; cursor: pointer; }
 .tool-run-toggle:hover { background: var(--panel-2); color: var(--text); }
-.msg.tool { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
-.msg.tool.ok .ico { color: #4caf7a; }
-.msg.tool.error .ico { color: var(--danger); }
+div.msg.tool { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.msg.tool.ok > .ico, .msg.tool.ok > summary > .ico { color: #4caf7a; }
+.msg.tool.error > .ico, .msg.tool.error > summary > .ico { color: var(--danger); }
 .msg.tool > span:not(.ico) { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
-.msg.tool > .ico { flex: none; }
+.msg.tool .ico { flex: none; }
 .msg.tool img { width: 100%; max-height: 220px; object-fit: contain; background: #000; border-radius: 4px; border: 1px solid var(--line); }
 /* What a tool answered, errors and code: a quiet box in the code font, an accent on its edge when it failed. */
-.msg.tool .detail { width: 100%; min-width: 0; max-height: 180px; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #0f1114; color: #c9ced5; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.tool.error .detail { border-left: 3px solid var(--danger); }
-.msg.error { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 9px; background: color-mix(in srgb, var(--danger) 9%, var(--panel)); color: var(--text); font-size: 12.5px; line-height: 1.5; }
-.msg.error > .ii { flex: none; margin: 2px 0 0; color: var(--danger); }
-.msg.error > .err-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.error details { width: 100%; }
-.msg.error summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-.msg.error pre { max-height: 220px; margin: 6px 0 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #0f1114; color: #c9ced5; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.tool .call, .msg.tool .detail { box-sizing: border-box; width: 100%; min-width: 0; margin-top: 5px; max-height: 180px; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #0f1114; color: #c9ced5; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.tool .call { color: var(--muted); }
+.msg.tool.error .detail { border-left: 3px solid color-mix(in srgb, var(--danger) 70%, var(--line)); }
+.msg.error:not(.tool) { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line)); border-radius: 9px; background: color-mix(in srgb, var(--danger) 9%, var(--panel)); color: var(--text); font-size: 12.5px; line-height: 1.5; }
+.msg.error:not(.tool) > .ii { flex: none; margin: 2px 0 0; color: var(--danger); }
+.msg.error:not(.tool) > .err-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.error:not(.tool) details { width: 100%; }
+.msg.error:not(.tool) summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.msg.error:not(.tool) pre { max-height: 220px; margin: 6px 0 0; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: #0f1114; color: #c9ced5; font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-composer { margin: 8px 10px 10px; border: 1px solid #333a44; border-radius: 12px; background: #16191d; display: flex; flex-direction: column; }
 .chat-composer:focus-within { border-color: #4a525e; }
 .chat-composer textarea { border: 0; background: none; resize: none; font-size: 13px; line-height: 1.45; padding: 10px 12px 4px; min-height: 44px; max-height: 200px; outline: none; box-shadow: none; }
@@ -713,7 +733,9 @@ body.assistant-docked .panel.chatcol { display: none; }
 .msg.audio { display: flex; flex-direction: column; gap: 5px; }
 .msg.audio .audio-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
 .msg.audio audio { width: 100%; height: 32px; }
-.chat.busy .chat-list::after { content: attr(data-working); color: var(--muted); font-size: 12px; font-style: italic; }
+.chat.busy .chat-list::after { content: attr(data-working); color: var(--muted); font-size: 12px; }
+/* The step at work says it already. */
+.chat.busy.step-live .chat-list::after { content: none; }
 
 /* ---------- left tabs, resources, music ---------- */
 .panel.left { display: flex; flex-direction: column; overflow: hidden; }

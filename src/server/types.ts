@@ -274,7 +274,7 @@ export type ChatItem =
     }
   | { kind: "assistant"; text: string; outside?: "new" | "told" }
   | { kind: "thinking"; text: string }
-  | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; detail?: string; image?: string }
+  | { kind: "tool"; name: string; summary: string; status: "running" | "ok" | "error"; /** The whole command or path, when the summary cut it short. */ call?: string; detail?: string; image?: string }
   /** A sound for the person to hear in the chat (a narration just generated, a voice's sample): `src` is a URL of this server. */
   | { kind: "audio"; src: string; label: string }
   /** A memory the assistant saved, changed, removed or applied (src/server/memory-tools.ts). */

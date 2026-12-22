@@ -36,6 +36,7 @@
  * - The iframe is muted (the server injects that); the composition's sound
  *   is the mixer's job.
  */
+import { pictureChanged } from "./compositor.js";
 
 export type HtmlInCanvasForm = "layoutsubtree" | "drawable";
 
@@ -390,6 +391,7 @@ export class LiveLayer {
       }
       if (inst.sized === false) ctx.drawElementImage(inst.iframe, 0, 0);
       inst.captured = t;
+      pictureChanged(inst.canvas);
     } catch (e) {
       console.warn("live animation: capture failed", e);
     }

@@ -309,23 +309,106 @@ export function neighbors(p: Project, sources: Sources, id: string): { prev?: Cl
   };
 }
 
-/** Deletes a clip and pulls the later clips of its track left to close the gap (Shift+Delete). */
+/** Moves a caption and the time of each of its words (they are timeline seconds too). */
+function shiftCaption(s: SubtitleItem, d: number): void {
+  s.start = round(s.start + d);
+  s.end = round(s.end + d);
+  for (const w of s.words ?? []) ((w.start = round(w.start + d)), (w.end = round(w.end + d)));
+}
+
 /**
  * Opens a gap: every clip and subtitle starting at or after `at` moves `d`
- * seconds later (used to put an opening vinheta in front of the edit).
+ * seconds later (used to put an opening vinheta in front of the edit). A
+ * caption linked to a clip goes where its clip goes (syncLinked), so the words
+ * of a clip that spans `at` stay under its sound.
  */
 export function insertGap(p: Project, at: number, d: number): Project {
   const next = clone(p);
   const eps = 1e-6;
   for (const c of next.clips) if (c.start >= at - eps) c.start = round(c.start + d);
-  for (const s of next.subtitles.items) {
-    if (s.start >= at - eps) {
-      s.start = round(s.start + d);
-      s.end = round(s.end + d);
-    }
-  }
+  const ids = new Set(next.clips.map((c) => c.id));
+  for (const s of next.subtitles.items) if (!(s.clip && ids.has(s.clip)) && s.start >= at - eps) shiftCaption(s, d);
   if (next.duration !== undefined) next.duration = round(next.duration + d);
-  return next;
+  return syncLinked(p, next);
+}
+
+export interface ShiftOptions {
+  /** Timeline seconds: what starts at or after it moves. */
+  from: number;
+  /** Seconds, rounded to a frame; negative: earlier. */
+  by: number;
+  /** Track ids; without them, every track. */
+  tracks?: string[];
+  /** The captions layer. Default: with every track, yes; with chosen tracks, only the captions linked to a clip that moves. */
+  captions?: boolean;
+}
+export interface ShiftResult {
+  project: Project;
+  by: number;
+  clips: string[];
+  captions: number;
+  /** Clips that began before `from` and still play there: they stay where they are. */
+  spanning: string[];
+  /** Captions moved away from the clip they were linked to (their clip stayed): independent from now on. */
+  unlinked: number;
+}
+
+/**
+ * Moves everything from a point of the timeline on, in every track or in some:
+ * clips, captions and the time of each word. `blocked`: moving earlier would
+ * go before 0 or over what stays; `room` is how far it can go (s).
+ */
+export function shiftFrom(p: Project, sources: Sources, o: ShiftOptions): ShiftResult | { blocked: string; room: number } {
+  const eps = 1e-6;
+  const by = snapFrame(o.by, p.format.fps);
+  const on = o.tracks ? new Set(o.tracks) : null;
+  const all = !on;
+  const captions = o.captions ?? all;
+  const mine = p.clips.filter((c) => !on || on.has(c.track));
+  const moving = new Set(mine.filter((c) => c.start >= o.from - eps).map((c) => c.id));
+  const spanning = mine.filter((c) => !moving.has(c.id) && c.start + lengthOf(c, sources, p.assets) > o.from + eps).map((c) => c.id);
+  const ids = new Set(p.clips.map((c) => c.id));
+  const linked = (s: SubtitleItem) => !!s.clip && ids.has(s.clip);
+  // With every track, the captions of a clip that stays keep to its sound; a captions layer asked for by name moves whole.
+  const own = (s: SubtitleItem) => captions && s.start >= o.from - eps && (!linked(s) || (!all && !moving.has(s.clip!)));
+
+  if (by < 0) {
+    let room = Infinity;
+    let blocked = "";
+    const limit = (r: number, id: string) => {
+      if (r < room) ((room = Math.max(0, r)), (blocked = id));
+    };
+    for (const c of mine) {
+      if (!moving.has(c.id)) continue;
+      limit(c.start, c.id);
+      for (const x of mine) {
+        if (x.track !== c.track || moving.has(x.id)) continue;
+        const end = x.start + lengthOf(x, sources, p.assets);
+        if (end <= c.start + eps) limit(c.start - end, x.id);
+      }
+    }
+    for (const s of p.subtitles.items) {
+      if (!own(s)) continue;
+      limit(s.start, s.id ?? s.text);
+      for (const x of p.subtitles.items) if (x !== s && !own(x) && !(x.clip && moving.has(x.clip)) && x.end <= s.start + eps) limit(s.start - x.end, x.id ?? x.text);
+    }
+    if (-by > room + eps) return { blocked, room: round(room) };
+  }
+
+  const next = clone(p);
+  for (const c of next.clips) if (moving.has(c.id)) c.start = round(c.start + by);
+  let unlinked = 0;
+  let count = p.subtitles.items.filter((s) => linked(s) && moving.has(s.clip!)).length;
+  p.subtitles.items.forEach((s, i) => {
+    if (!own(s)) return;
+    const it = next.subtitles.items[i];
+    if (linked(s)) (delete it.clip, unlinked++);
+    shiftCaption(it, by);
+    count++;
+  });
+  if (all && next.duration !== undefined) next.duration = round(Math.max(1 / next.format.fps, next.duration + by));
+  next.subtitles.items.sort((a, b) => a.start - b.start);
+  return { project: syncLinked(p, next), by, clips: [...moving], captions: count, spanning, unlinked };
 }
 
 // ---------------------------------------------------------------- freeze frame
@@ -389,7 +472,8 @@ export function freezeFrame(
   const clip = findClip(p, clipId);
   const local = fp.at - clip.start;
   let next = p;
-  if (fp.split) next = splitClip(next, sources, clipId, fp.at).project;
+  // The captions after the cut go with the new piece before anything moves: left linked to the first piece, the next edit would cut them away.
+  if (fp.split) next = syncLinked(p, splitClip(next, sources, clipId, fp.at).project);
   next = insertGap(next, fp.at, round(seconds));
 
   const tr = transformAt(clip, local);
@@ -424,6 +508,7 @@ export function freezeFrame(
 
 const CROP_KEYS = ["cropLeft", "cropTop", "cropRight", "cropBottom"] as const;
 
+/** Deletes a clip and pulls the later clips of its track left to close the gap (Shift+Delete). */
 export function rippleDelete(p: Project, sources: Sources, id: string): Project {
   const c = findClip(p, id);
   const len = lengthOf(c, sources, p.assets);

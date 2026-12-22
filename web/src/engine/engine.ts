@@ -418,14 +418,14 @@ export class PreviewEngine {
     // Live captures arrive in this frame's paint event: draw then, so the
     // animation and the video under it show the same instant.
     if (this.live?.pending) this.drawPending = true;
-    else this.compositor.draw(this.drawList(tl, t));
+    else this.compositor.draw(this.drawList(tl, t), this._playing);
   };
 
   private flushDraw(): void {
     if (!this.drawPending) return;
     this.drawPending = false;
     const tl = this.timeline;
-    if (tl && this.project) this.compositor.draw(this.drawList(tl, this._time));
+    if (tl && this.project) this.compositor.draw(this.drawList(tl, this._time), this._playing);
   }
 
   /** True when the clip is an animation drawn live (no video of its current version, or preferLive). */

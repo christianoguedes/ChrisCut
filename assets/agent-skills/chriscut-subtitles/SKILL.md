@@ -95,7 +95,7 @@ Asked for a level, read the script and the transcripts' suggested cuts, keep onl
 
 - `items[]`: `{ id, start, end, text, words?, clip?, x?, y? }`. `start`/`end` are **timeline** seconds (the edited video, not the source file).
   - `words[]`: `{ text, start, end }` per word, timeline seconds (from the transcription). The animated styles need them; items without words stay still.
-  - `clip`: the clip the caption belongs to (captions of a transcription). A linked caption moves, splits and goes away with its clip; script cuts keep them in step for you. Removing `clip` unlinks it.
+  - `clip`: the clip the caption belongs to (captions of a transcription). A linked caption moves, splits and goes away with its clip; script cuts keep them in step for you. Removing `clip` unlinks it. To move captions in time, all or from a point on, use `shift_timeline`: an item's `words` have timeline times of their own, and a patch of `start`/`end` alone leaves them behind.
   - Word timings without a transcription: `hyperframes transcribe <video>` (in the terminal) gives them; convert them to timeline time and write them in `words`.
   - `text` is what shows; a line break in it starts a new phrase. Editing an item's text keeps its words' timings (matched word by word), so a small text fix does not need the words rewritten; the script tools keep `text` and `words` consistent anyway.
 - `style` (applies to every item; full field list in [references/style.md](references/style.md)). The default look: Work Sans, highlight `#FC831E`, outline `#0D2428`.

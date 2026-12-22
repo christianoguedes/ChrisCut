@@ -72,6 +72,7 @@ const EXTENSION_TOOLS: Record<string, string[]> = {
   memory: ["remember", "forget", "memory_applied"],
   editMemory: ["list_edits", "read_edit"],
   freeze: ["freeze_frame"],
+  shift: ["shift_timeline"],
 };
 
 type Zod = { shape?: Record<string, Zod>; def?: { innerType?: Zod; element?: Zod; in?: Zod } };

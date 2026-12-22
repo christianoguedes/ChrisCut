@@ -17,6 +17,7 @@
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
 import { api, type JourneyBuild } from "../api.js";
+import { thinkingEl, toolEl, updateThinking } from "./chat-steps.js";
 import { splitError } from "./error-text.js";
 import { h } from "./dom.js";
 import { fmtDate, t, tn } from "../../../src/i18n/index.js";
@@ -737,13 +738,35 @@ export class ChatPanel {
       // events it did not hold yet): fetch it again rather than leave a gap in the list.
       if (ev.index > this.state.items.length) return this.resync();
       this.state.items[ev.index] = ev.item;
+      this.grown.delete(ev.index);
       this.renderItem(ev.index);
     } else if (ev.op === "append") {
       if (ev.index >= this.state.items.length) return this.resync();
       const it = this.state.items[ev.index] as { text?: string } | undefined;
       if (it && typeof it.text === "string") it.text += ev.text;
-      this.renderItem(ev.index);
+      this.grow(ev.index);
     }
+  }
+
+  /** Messages whose text grew since they were last drawn. */
+  private grown = new Set<number>();
+  private growTimer = 0;
+  private growCost = 0;
+  /**
+   * An answer arrives a few letters at a time, dozens of times a second: drawing it each time took
+   * the whole page's time (the timeline could not be scrolled while the assistant wrote). It is
+   * drawn a few times a second instead, further apart when drawing it costs more.
+   */
+  private grow(index: number): void {
+    this.grown.add(index);
+    this.growTimer ||= window.setTimeout(() => {
+      this.growTimer = 0;
+      const t0 = performance.now();
+      const all = [...this.grown];
+      this.grown.clear();
+      for (const i of all) this.renderItem(i);
+      this.growCost = performance.now() - t0;
+    }, Math.min(600, Math.max(60, this.growCost * 8)));
   }
 
   private resyncing = false;
@@ -829,6 +852,36 @@ export class ChatPanel {
     if (!this.history.hidden) void this.toggleHistory(false);
   }
 
+  /** The items as they are in the page (`els`), to tell which messages are the same after a whole new state. */
+  private shown: ChatItem[] = [];
+
+  /**
+   * The whole conversation at once (it opened, a turn ended). A message that did not change keeps its
+   * element: what the person opened stays open, and a long conversation is not laid out again.
+   */
+  private showItems(items: ChatItem[]): void {
+    clearTimeout(this.growTimer);
+    this.growTimer = 0;
+    this.grown.clear();
+    const old = this.els;
+    const same = items.map((it, i) => !!old[i] && sameItem(this.shown[i], it));
+    const kept = same.some(Boolean);
+    if (!kept) this.openRuns.clear();
+    const stick = !kept || this.atEnd();
+    const top = this.list.scrollTop;
+    this.els = items.map((it, i) => {
+      if (same[i]) return old[i]!;
+      const el = itemEl(it);
+      if (old[i]?.tagName === "DETAILS" && el.tagName === "DETAILS" && kept) (el as HTMLDetailsElement).open = (old[i] as HTMLDetailsElement).open;
+      return el;
+    });
+    this.shown = items.map((it) => ({ ...it }));
+    if (!items.length) this.list.replaceChildren(this.empty());
+    else if (!kept || this.els.length !== old.length || !same.every(Boolean)) this.list.replaceChildren(...this.els);
+    this.groupRuns();
+    this.list.scrollTop = stick ? this.list.scrollHeight : top;
+  }
+
   private setState(s: ChatState): void {
     this.state = s;
     this.renderAgents();
@@ -837,11 +890,7 @@ export class ChatPanel {
     this.effort.replaceChildren(...s.efforts.map((e) => h("option", { value: e.id, selected: e.id === s.effort }, e.label)));
     this.effort.hidden = !s.efforts.length;
     this.model.title = s.models.find((m) => m.id === s.model)?.note ?? "";
-    this.list.replaceChildren();
-    this.els = [];
-    if (!s.items.length) this.list.append(this.empty());
-    this.openRuns.clear();
-    s.items.forEach((_, i) => this.renderItem(i));
+    this.showItems(s.items);
     this.updateBusy();
     this.onState?.();
   }
@@ -916,16 +965,47 @@ export class ChatPanel {
     const item = this.state!.items[i];
     if (!item) return;
     if (i === 0) this.list.querySelector(".chat-empty")?.remove();
-    const el = itemEl(item);
     const old = this.els[i];
+    const was = this.shown[i];
+    this.shown[i] = { ...item };
+    // A text that grew: only what is new in it goes in the page (a passage selected above stays selected).
+    if (old && was?.kind === item.kind && (item.kind === "assistant" || item.kind === "thinking")) {
+      const stick = this.atEnd();
+      if (item.kind === "thinking") updateThinking(old, item);
+      else patchChildren(old, itemEl(item));
+      if (stick) this.list.scrollTop = this.list.scrollHeight;
+      return;
+    }
+    const el = itemEl(item);
     // Keep a <details> open/closed as the user left it.
     if (old?.tagName === "DETAILS" && el.tagName === "DETAILS") (el as HTMLDetailsElement).open = (old as HTMLDetailsElement).open;
-    const stick = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
+    const stick = this.atEnd();
     if (old) old.replaceWith(el);
     else this.list.append(el);
     this.els[i] = el;
     this.groupRuns();
+    this.markLive();
     if (stick) this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  /** The conversation is scrolled to its end: it follows what arrives. */
+  private atEnd(): boolean {
+    return this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight < 40;
+  }
+
+  /** The step going on now (the last one, while the assistant works): it says itself that it is at work. */
+  private live: HTMLElement | null = null;
+  private markLive(): void {
+    const items = this.state?.items ?? [];
+    const last = items[items.length - 1];
+    const el = this.state?.busy && (last?.kind === "thinking" || (last?.kind === "tool" && last.status === "running")) ? (this.els[items.length - 1] ?? null) : null;
+    this.root.classList.toggle("step-live", !!el);
+    if (el === this.live) return;
+    const before = this.live;
+    this.live = el;
+    before?.classList.remove("live");
+    el?.classList.add("live");
+    for (const x of [before, el]) if (x) updateThinking(x);
   }
 
   /**
@@ -975,6 +1055,7 @@ export class ChatPanel {
   private updateBusy(): void {
     const busy = !!this.state?.busy;
     this.root.classList.toggle("busy", busy);
+    this.markLive();
     if (busy) this.list.dataset.working = t("chat.working", { agentName: this.agentName() });
     this.onBusy?.(busy);
     setIcon(this.send, busy ? "stop" : "send");
@@ -1293,20 +1374,10 @@ function itemEl(item: ChatItem): HTMLElement {
       d.append(msgActions(item.text, false));
       return d;
     }
-    case "thinking": {
-      const d = h("details", { class: "msg thinking" }, h("summary", {}, t("chat.thinking")));
-      d.append(h("div", {}, item.text));
-      return d;
-    }
+    case "thinking":
+      return thinkingEl(item);
     case "tool":
-      return h(
-        "div",
-        { class: `msg tool ${item.status}` },
-        h("span", { class: "ico" }, inlineIcon(item.status === "running" ? "refresh" : item.status === "ok" ? "check" : "close", 14)),
-        h("span", {}, item.summary),
-        item.detail ? h("div", { class: "detail" }, item.detail) : null,
-        item.image ? pictureEl(item.image, { label: item.summary }) : null,
-      );
+      return toolEl(item, item.image ? pictureEl(item.image, { label: item.summary }) : null);
     case "audio":
       return h("div", { class: "msg audio" }, h("span", { class: "audio-label" }, inlineIcon("volume", 13), h("span", {}, item.label)), h("audio", { controls: true, preload: "none", src: item.src, "aria-label": t("chat.audio") }));
     case "permission":
@@ -1362,6 +1433,24 @@ function itemEl(item: ChatItem): HTMLElement {
  */
 function sentNotice(): HTMLElement {
   return h("p", { class: "chat-sent-note" }, t("chat.sentNotice"), " ", h("a", { href: "/api/about/terms", target: "_blank", rel: "noreferrer" }, t("chat.sentTerms")));
+}
+
+/** Two states of a message with the same content. */
+function sameItem(a: ChatItem | undefined, b: ChatItem): boolean {
+  if (!a || a.kind !== b.kind) return false;
+  const x = a as unknown as Record<string, unknown>;
+  const y = b as unknown as Record<string, unknown>;
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => x[k] === y[k] || (typeof x[k] === "object" && JSON.stringify(x[k]) === JSON.stringify(y[k])));
+}
+
+/** Makes `el` hold what `next` holds, keeping the children they have in common at the start. */
+function patchChildren(el: HTMLElement, next: HTMLElement): void {
+  const a = [...el.childNodes];
+  const b = [...next.childNodes];
+  let i = 0;
+  while (i < a.length && i < b.length - 1 && a[i]!.isEqualNode(b[i]!)) i++;
+  for (const n of a.slice(i)) n.remove();
+  el.append(...b.slice(i));
 }
 
 /** A step of the assistant's work (a tool call or its reasoning): runs of them fold. */

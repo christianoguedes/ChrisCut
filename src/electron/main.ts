@@ -223,6 +223,17 @@ function createWindow(): BrowserWindow {
       { role: "selectAll", label: t("desktop.selectAll"), enabled: f.canSelectAll },
     ]).popup({ window: w });
   });
+  // The page's process died (out of memory, a graphics crash): the window would stay blank and dead.
+  // The project lives on the server, so opening the page again loses nothing saved.
+  let died = 0;
+  w.webContents.on("render-process-gone", (_e, d) => {
+    if (d.reason === "clean-exit" || d.reason === "killed" || w.isDestroyed()) return;
+    console.error("page process gone:", d.reason, d.exitCode);
+    // Twice within a minute: opening it again does not help.
+    if (Date.now() - died < 60_000) return;
+    died = Date.now();
+    w.webContents.reload();
+  });
   w.webContents.on("will-navigate", (e, url) => {
     if (url.startsWith("file:") || ownUrl(url)) return;
     e.preventDefault();

@@ -97,6 +97,30 @@ interface TexEntry {
   used: boolean;
 }
 
+/** How many times a canvas or video got a new picture, as far as its events tell. */
+const pictures = new WeakMap<object, number>();
+/** A source has a new picture: the next draw takes it. */
+export function pictureChanged(src: object): void {
+  pictures.set(src, (pictures.get(src) ?? 0) + 1);
+}
+/** Counts a video's new pictures: when the browser says one is shown, and at the end of a load or seek. */
+function watchVideo(v: HTMLVideoElement): void {
+  if (pictures.has(v)) return;
+  pictures.set(v, 0);
+  for (const ev of ["seeked", "loadeddata", "resize", "emptied"]) v.addEventListener(ev, () => pictureChanged(v));
+  if (typeof v.requestVideoFrameCallback !== "function") return;
+  const next = () => {
+    pictureChanged(v);
+    v.requestVideoFrameCallback(next);
+  };
+  v.requestVideoFrameCallback(next);
+}
+
+/** A still picture is drawn on for this long after its last change (a video's frame can reach the page a little after its events)… */
+const SETTLE_MS = 700;
+/** …and then once in this while, whatever the events said. */
+const REFRESH_MS = 1000;
+
 export class Compositor {
   readonly gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
@@ -104,11 +128,35 @@ export class Compositor {
   private textures = new Map<string, TexEntry>();
   private frame = { width: 1080, height: 1920 };
   private background: [number, number, number] = [0, 0, 0];
+  /** What the canvas shows, since when, and when it was last drawn. */
+  private shown = "";
+  private shownSince = 0;
+  private drawnAt = 0;
+  private ids = new WeakMap<object, number>();
+  private nextId = 1;
+  private lost = false;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, alpha: false, preserveDrawingBuffer: true, antialias: true });
     if (!gl) throw new Error(t("engine.noWebgl"));
     this.gl = gl;
+    this.prog = this.setup();
+    // The graphics process went away and came back (a driver reset, the computer waking up): without
+    // this the preview stays frozen until the window is opened again.
+    canvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      this.lost = true;
+    });
+    canvas.addEventListener("webglcontextrestored", () => {
+      this.textures.clear();
+      this.prog = this.setup();
+      this.shown = "";
+      this.lost = false;
+    });
+  }
+
+  private setup(): WebGLProgram {
+    const gl = this.gl;
     this.prog = this.link(VERT, FRAG);
     gl.useProgram(this.prog);
     for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur", "u_uvRect", "u_quad", "u_feather", "u_flip"]) {
@@ -124,10 +172,12 @@ export class Compositor {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    return this.prog;
   }
 
   /** Output frame size and canvas pixel size (preview resolution). */
   configure(frame: { width: number; height: number }, canvasW: number, canvasH: number, background: string): void {
+    this.shown = "";
     this.frame = frame;
     if (this.canvas.width !== canvasW || this.canvas.height !== canvasH) {
       this.canvas.width = canvasW;
@@ -136,7 +186,37 @@ export class Compositor {
     this.background = [1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16) / 255) as [number, number, number];
   }
 
-  draw(items: DrawItem[]): void {
+  /**
+   * True when the canvas already shows these items: paused, nothing moved, no video has a new picture.
+   * Each video drawn is a copy of its frame to the graphics card, up to 120 times a second: with the
+   * preview still, that was the app's heaviest work.
+   */
+  private isShown(items: DrawItem[]): boolean {
+    const now = performance.now();
+    const id = (o: object) => this.ids.get(o) ?? (this.ids.set(o, this.nextId), this.nextId++);
+    const key = JSON.stringify(
+      items.map(({ source, ...it }) => {
+        if (source instanceof HTMLVideoElement) {
+          watchVideo(source);
+          return [id(source), pictures.get(source), source.currentTime, source.readyState >= 2, source.seeking, source.videoWidth, source.videoHeight, it];
+        }
+        return [id(source), pictures.get(source) ?? 0, source.width, source.height, it];
+      }),
+    );
+    if (key !== this.shown) {
+      this.shown = key;
+      this.shownSince = now;
+      return false;
+    }
+    return now - this.shownSince > SETTLE_MS && now - this.drawnAt < REFRESH_MS;
+  }
+
+  /** `playing`: every frame is new. */
+  draw(items: DrawItem[], playing = false): void {
+    if (this.lost) return;
+    if (playing) this.shown = "";
+    else if (this.isShown(items)) return;
+    this.drawnAt = performance.now();
     const gl = this.gl;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(...this.background, 1);

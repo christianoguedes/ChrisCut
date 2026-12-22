@@ -30,6 +30,8 @@ process.env.CHRISCUT_BACKGROUND_IDLE_MS = "0";
 // Cuts follow the word times only: a test that wants cuts placed by the sound gives scripted envelopes (the `envelopeOf`
 // server option) or calls the pure code with one; measuring real fixture files would move every other test's cuts.
 process.env.CHRISCUT_ENVELOPE = "off";
+// The fonts of the live animations (core/hf-fonts.ts): only those that ship with HyperFrames, never Google Fonts.
+process.env.CHRISCUT_HF_FONTS = "offline";
 // Envelopes are of the mix: DeepFilterNet in vendor/ (npm run deepfilter) must not change what a test measures.
 // test/audio-envelope.test.ts turns it on with the fake deep-filter.
 process.env.CHRISCUT_ENVELOPE_VOICE = "off";

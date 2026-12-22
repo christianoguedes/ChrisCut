@@ -67,8 +67,9 @@ describe("the base skill and the trimmed prompt", () => {
     // guard still catches the skills' text coming back: flip and freeze frame, about 1,100 characters; reverse, about 600;
     // the memory of finished edits (its catalog entry, list_edits and read_edit), about 300;
     // search by meaning (the footage search's third way and its catalog requirement), about 350;
-    // the text on screen (its catalog entry, requirement and search way, and the footage search's lines that name it), about 1,250.
-    const GROWN = 3_600;
+    // the text on screen (its catalog entry, requirement and search way, and the footage search's lines that name it), about 1,250;
+    // moving everything from a point on (its catalog entry, shift_timeline), about 300.
+    const GROWN = 3_900;
     const rest = prompt.split(dir).join("<dir>").length - base.length;
     expect(rest).toBeLessThan(BEFORE - 3000 + GROWN);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).

@@ -3,12 +3,12 @@ import {
   addClip, addSubtitle, addTrack, deleteClip, moveClip, moveSubtitle, moveTrack, removeTrack,
   snapPoints, snapTo, splitClip, trimEnd, trimStart, updateClip,
   applyDissolve, defaultDissolveTarget, rippleDelete, rippleTrim, setAnimated, setPropAt, toggleKeyframe, setTransition,
-  shownKeyframes, flipClip, freezeFrame, freezePoint, FREEZE_SECONDS,
+  shownKeyframes, flipClip, insertGap, shiftFrom, freezeFrame, freezePoint, FREEZE_SECONDS,
 } from "../src/core/edit.js";
 import { cropOf, croppedPlacement, placeClip } from "../src/core/layout.js";
 import { syncLinked } from "../src/core/edit.js";
 import type { SourceInfo } from "../src/core/timeline.js";
-import { frameSize, parseProject } from "../src/schema/project.js";
+import { frameSize, parseProject, type Project } from "../src/schema/project.js";
 
 const sources = new Map<string, SourceInfo>([
   ["v", { kind: "video", duration: 10, width: 1080, height: 1920, hasAudio: true }],
@@ -384,6 +384,101 @@ describe("flipClip", () => {
     const c = flipClip(p, "c1", "h", sources).clips[0];
     expect(c.transform.x).toBe(1080 - 300);
     expect(c.keyframes?.x?.map((k) => k.v)).toEqual([780, 380]);
+  });
+});
+
+describe("a gap and a shift take the captions and their words along", () => {
+  const word = (text: string, start: number) => ({ text, start, end: start + 0.4 });
+  const sp = parseProject({
+    format: { fps: 30 },
+    duration: 9,
+    assets: [{ id: "v", type: "video", path: "v.mp4" }, { id: "still", type: "image", path: "s.png" }],
+    tracks: [{ id: "v1" }, { id: "v2" }],
+    clips: [
+      { id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 4 },
+      { id: "c2", asset: "v", track: "v1", start: 5, in: 5, out: 8 },
+      { id: "o1", asset: "v", track: "v2", start: 6, in: 0, out: 2 },
+    ],
+    subtitles: {
+      items: [
+        { id: "s1", clip: "c1", start: 0.5, end: 1.5, text: "um dois", words: [word("um", 0.5), word("dois", 1)] },
+        { id: "s2", clip: "c1", start: 2.5, end: 3.5, text: "tres quatro", words: [word("tres", 2.5), word("quatro", 3)] },
+        { id: "s3", clip: "c2", start: 5.5, end: 6.5, text: "cinco seis", words: [word("cinco", 5.5), word("seis", 6)] },
+        { id: "s4", start: 7, end: 8, text: "solta", words: [word("solta", 7)] },
+      ],
+    },
+  });
+  const srcs = new Map<string, SourceInfo>([
+    ["v", { kind: "video", duration: 20, width: 1920, height: 1080, hasAudio: true }],
+    ["still", { kind: "image", duration: 0, width: 1080, height: 1920, hasAudio: false }],
+  ]);
+  const caps = (p: Project) => p.subtitles.items.map((s) => [s.id, s.clip, s.start, s.words!.map((w) => w.start)]);
+  const starts = (p: Project) => Object.fromEntries(p.clips.map((c) => [c.id, c.start]));
+
+  it("insertGap at 0: every word 5.2 s later, still linked", () => {
+    const p = insertGap(sp, 0, 5.2);
+    expect(caps(p)).toEqual([
+      ["s1", "c1", 5.7, [5.7, 6.2]],
+      ["s2", "c1", 7.7, [7.7, 8.2]],
+      ["s3", "c2", 10.7, [10.7, 11.2]],
+      ["s4", undefined, 12.2, [12.2]],
+    ]);
+    // Nothing is left for a later edit to cut away.
+    expect(syncLinked(sp, p).subtitles.items).toEqual(p.subtitles.items);
+  });
+
+  it("freeze frame in the middle of a clip: what is said after it belongs to the new piece, and stays there after another edit", () => {
+    const p = freezeFrame(sp, srcs, "c1", 2, "still", 3)!.project;
+    const right = p.clips.find((c) => c.asset === "v" && c.in === 2)!;
+    expect(right.start).toBe(5);
+    expect(caps(p)).toEqual([
+      ["s1", "c1", 0.5, [0.5, 1]],
+      ["s2", right.id, 5.5, [5.5, 6]],
+      ["s3", "c2", 8.5, [8.5, 9]],
+      ["s4", undefined, 10, [10]],
+    ]);
+    const q = syncLinked(p, moveClip(p, "c1", 0.1));
+    expect(q.subtitles.items.map((s) => s.id)).toEqual(["s1", "s2", "s3", "s4"]);
+  });
+
+  it("shiftFrom: every track from a point on; a clip that spans it stays with its captions", () => {
+    const r = shiftFrom(sp, srcs, { from: 2, by: 1 });
+    if ("blocked" in r) throw new Error("blocked");
+    expect(starts(r.project)).toEqual({ c1: 0, c2: 6, o1: 7 });
+    expect(r).toMatchObject({ by: 1, clips: ["c2", "o1"], captions: 2, spanning: ["c1"], unlinked: 0 });
+    expect(caps(r.project).map((c) => c[2])).toEqual([0.5, 2.5, 6.5, 8]);
+    expect(r.project.subtitles.items[2].words!.map((w) => w.start)).toEqual([6.5, 7]);
+    expect(r.project.duration).toBe(10);
+  });
+
+  it("shiftFrom on one layer: only its clips and their captions", () => {
+    const r = shiftFrom(sp, srcs, { from: 5, by: 0.5, tracks: ["v1"] });
+    if ("blocked" in r) throw new Error("blocked");
+    expect(starts(r.project)).toEqual({ c1: 0, c2: 5.5, o1: 6 });
+    expect(caps(r.project).map((c) => c[2])).toEqual([0.5, 2.5, 6, 7]);
+    expect(r.project.duration).toBe(9);
+  });
+
+  it("shiftFrom on the captions alone: their clips stay, and the next edit does not drag them", () => {
+    const r = shiftFrom(sp, srcs, { from: 2, by: 0.2, tracks: [], captions: true });
+    if ("blocked" in r) throw new Error("blocked");
+    expect(starts(r.project)).toEqual({ c1: 0, c2: 5, o1: 6 });
+    expect(caps(r.project)).toEqual([
+      ["s1", "c1", 0.5, [0.5, 1]],
+      ["s2", undefined, 2.7, [2.7, 3.2]],
+      ["s3", undefined, 5.7, [5.7, 6.2]],
+      ["s4", undefined, 7.2, [7.2]],
+    ]);
+    expect(r).toMatchObject({ captions: 3, unlinked: 2 });
+  });
+
+  it("earlier: only as far as there is room", () => {
+    expect(shiftFrom(sp, srcs, { from: 5, by: -2 })).toEqual({ blocked: "c1", room: 1 });
+    expect(shiftFrom(sp, srcs, { from: 0, by: -1 })).toMatchObject({ room: 0 });
+    const r = shiftFrom(sp, srcs, { from: 5, by: -1 });
+    if ("blocked" in r) throw new Error("blocked");
+    expect(starts(r.project)).toEqual({ c1: 0, c2: 4, o1: 5 });
+    expect(caps(r.project).map((c) => c[2])).toEqual([0.5, 2.5, 4.5, 6]);
   });
 });
 

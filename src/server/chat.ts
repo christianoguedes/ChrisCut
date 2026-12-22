@@ -2488,6 +2488,8 @@ export class ChatSession {
         // The user's own Claude Code settings and skills (e.g. their video skills) are available; its auto-memory is not (ours is above).
         settingSources: ["user"],
         settings: { autoMemoryEnabled: false },
+        // The way it has always been sent, and the only one an older Claude Code on the computer understands. Nothing secret is in it.
+        settingsDelivery: "argv",
         pathToClaudeCodeExecutable: this.runtime.executable?.(),
         env: this.runtime.env?.(),
         stderr: (d) => (this.stderr = (this.stderr + d).slice(-4000)),
@@ -2557,7 +2559,7 @@ export class ChatSession {
         if (m.error === "authentication_failed" || m.error === "oauth_org_not_allowed") throw new Error("auth: " + m.error);
         for (const b of m.message.content) {
           if (b.type === "text" && !streamed.has(m.message.id) && b.text) this.push({ kind: "assistant", text: b.text });
-          else if (b.type === "tool_use") toolItems.set(b.id, this.push({ kind: "tool", name: b.name, summary: describeCall(b.name, b.input), status: "running" }));
+          else if (b.type === "tool_use") toolItems.set(b.id, this.push({ kind: "tool", name: b.name, summary: describeCall(b.name, b.input), status: "running", ...fullCall(b.name, b.input) }));
         }
         continue;
       }
@@ -2579,7 +2581,8 @@ export class ChatSession {
           this.update(idx, {
             ...prev,
             status: b.is_error ? "error" : "ok",
-            detail: b.is_error ? txt.slice(0, 600) : undefined,
+            // What a command wrote is worth a look when it went well too; the editor's tools answer with data for the model.
+            detail: b.is_error ? txt.slice(0, 600) : prev.name === "Bash" && txt.trim() ? txt.trim().slice(0, 1500) : undefined,
             image: img && img.type === "image" && img.source.type === "base64" ? `data:${img.source.media_type};base64,${img.source.data}` : undefined,
           });
         }
@@ -2600,6 +2603,12 @@ export class ChatSession {
 function short(s: unknown, n = 70): string {
   const t = String(s ?? "").replace(/\s+/g, " ").trim();
   return t.length > n ? t.slice(0, n - 1) + "…" : t;
+}
+/** The whole command, path or search of a built-in tool, for the opened step (`describeCall` shows one short line). */
+function fullCall(name: string, input: unknown): { call?: string } {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const s = name === "Bash" ? i.command : (i.file_path ?? i.pattern ?? i.url ?? i.query);
+  return !name.startsWith("mcp__") && typeof s === "string" && s.trim() ? { call: s.trim().slice(0, 2000) } : {};
 }
 const base = (p: unknown) => String(p ?? "").split(/[\\/]/).pop();
 

@@ -117,6 +117,7 @@ import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, mar
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
 import { RemotionKit, type RemotionKitOptions } from "./remotion-kit.js";
 import { AgentSkills, hyperframesSkillsDir } from "./agent-skills.js";
+import { liveFontCss } from "../core/hf-fonts.js";
 import { injectLive, resolveInside, runtimeFile } from "../core/hf-live.js";
 import { EDITING_TTL_MS, IDLE_RENDER_MS, idleRenderDecision, type IdleRenderItem } from "../core/render-policy.js";
 import { netFetch } from "./net.js";
@@ -151,6 +152,7 @@ import { BEAT_MIN_CONFIDENCE } from "../core/beats.js";
 import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
 import { FreezeError, FreezeFrames } from "./freeze-frame.js";
+import { shiftExtension } from "./shift.js";
 import { JobQueue, type Job } from "./jobs.js";
 import { registerAppUpdateRoutes, type AppUpdater } from "./app-update.js";
 import { APP_VERSION } from "./version.js";
@@ -1016,6 +1018,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.setHeader("Cache-Control", "max-age=3600");
     res.type("text/javascript").sendFile(gsapFile(), { dotfiles: "allow" });
   });
+  // The fonts the render embeds in the animation (core/hf-fonts.ts): the live page loads them before it draws.
+  app.get(
+    "/hf/_fonts/:assetId",
+    wrap(async (req, res) => {
+      const entry = lp.project.assets.some((a) => a.id === req.params.assetId && a.type === "hyperframes") ? media.get(String(req.params.assetId))?.hyperframes?.entry : undefined;
+      if (!entry) throw new HttpError(404, t("server.unknownAnim"));
+      res.setHeader("Cache-Control", "no-cache");
+      res.type("text/css").send(await liveFontCss(entry, path.join(lp.dir, CACHE_DIR, "hyperframes", "fonts"), String(req.query.text ?? "")));
+    }),
+  );
   app.get(
     "/hf/:assetId/*rest",
     wrap(async (req, res) => {
@@ -1039,7 +1051,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             throw new HttpError(400, t("server.badVars"));
           }
         }
-        res.type("html").send(injectLive(await readFile(file, "utf8"), { runtimeUrl: "/hf/_lib/runtime.js", variables }));
+        res.type("html").send(injectLive(await readFile(file, "utf8"), { runtimeUrl: "/hf/_lib/runtime.js", variables, fontsUrl: `/hf/_fonts/${encodeURIComponent(asset.id)}${variables ? `?text=${encodeURIComponent([...new Set(JSON.stringify(variables))].join(""))}` : ""}` }));
         return;
       }
       res.sendFile(file, { dotfiles: "allow" });
@@ -1946,6 +1958,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // Freeze frame: a still of the frame under the playhead put at a cut (freeze-frame.ts).
   const freezes = new FreezeFrames({ loaded: () => lp, probes, media: () => media, addAsset: addAssetWith });
   chatExtensions.push(freezes.extension());
+  // shift_timeline: everything from a point on moves at once (shift.ts).
+  chatExtensions.push(shiftExtension({ media: () => media, update: updateProject }));
   app.post(
     "/api/freeze",
     wrap(async (req, res) => {
