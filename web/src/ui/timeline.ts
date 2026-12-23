@@ -16,9 +16,13 @@
  *    stays put), double click to fit
  *  - drag the Dissolve chip (toolbar or inspector) onto the start or the
  *    end of a clip to put a 1 s dissolve there (Esc cancels)
+ *  - pull an ear of the playhead (the two brackets under the ruler) to mark a range: the left one
+ *    marks from the pointer to the playhead, the right one from the playhead to the pointer; a
+ *    bracket of the marked range in the ruler moves that end (Esc cancels both)
  *  - click a track header to make it the active track; double click its name to rename
  * Snapping (magnet) to 0, playhead, clip and subtitle edges; Alt disables it while dragging.
  */
+import "../styles/marks.css";
 import { htmlInCanvasForm } from "../engine/live-layer.js";
 import { waveformElement } from "./waveform.js";
 import {
@@ -27,6 +31,7 @@ import {
   trimStart, updateSubtitle, updateTrack, DEFAULT_IMAGE_DURATION, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
   freezePoint,
 } from "../../../src/core/edit.js";
+import { earRange, markAt, marksRange, moveMark, type Marks } from "../../../src/core/marks.js";
 import { api } from "../api.js";
 import { openMenu } from "./menu.js";
 import { canReframeClip } from "./reframe-dialog.js";
@@ -49,7 +54,16 @@ export interface TimelineEnv {
   /** The resolved timeline the preview uses (transitions, handles). */
   timeline(): ResolvedTimeline | null;
   /** In/out marks (I / O). */
-  marks(): { in?: number; out?: number };
+  marks(): Marks;
+  /** Sets the marks (saved in project.editor: not an undo step). */
+  setMarks(m: Marks): void;
+  /** The marks drawn right now changed (also while an ear is pulled): the transport's chip follows. */
+  marksShown?(m: Marks): void;
+  /** Stops playback (an ear is pulled from a playhead that stands still). */
+  pause(): void;
+  /** The ruler's menu over the marked range. */
+  playRange(): void;
+  exportRange(): void;
   /** A recurso (from the Recursos tab) dropped on the timeline. */
   dropRecurso(path: string, category: string, trackId: string | undefined, start: number): void;
   /** Reopen the transcription screen of a clip that came from it ("Edit transcript"). */
@@ -79,6 +93,8 @@ export type Tool = "select" | "razor";
 const HEAD_W = 168;
 const EDGE_PX = 7;
 const SNAP_PX = 8;
+/** Room an ear of the playhead takes beside the line. */
+const EAR_PX = 17;
 const TAIL_S = 10; // empty space after the end, so clips can be dragged further
 const LANE_HEIGHTS = [34, 56, 88];
 /** Keyframe diamonds never closer than this (px): zoomed out, a clip shows only some of them (shownKeyframes). */
@@ -91,6 +107,7 @@ type Drag =
   | { kind: "fade"; clipId: string; side: Side; base: Project; anchor: number }
   | { kind: "group"; base: Project; x0: number; t0: number }
   | { kind: "kf"; clipId: string; from: number; start: number; len: number; base: Project; x0: number; cur: number }
+  | { kind: "mark"; side: "in" | "out"; from: "ear" | "edge"; anchor: number; before: Marks; x0: number; moved: boolean; points: number[] }
   | { kind: "scrub" };
 
 /** Zoom bar drag: move the thumb, or one of its ends (zoom keeping the other end). */
@@ -107,6 +124,19 @@ export class TimelineView {
   private content = div("tl-content");
   private playhead = div("tl-playhead");
   private guide = div("tl-guide");
+  /** The marked range: in the ruler (the rail and its two brackets) and over the tracks (the tint). */
+  private markRail = div("tl-marks");
+  private markIn = div("tl-mark-edge in");
+  private markOut = div("tl-mark-edge out");
+  private markShade = div("tl-mark-shade");
+  /** While an ear or a bracket is dragged: where the edge is and the range's length. */
+  private markTip = div("tl-mark-tip");
+  /** The marks drawn while a drag moves (null: the saved ones). */
+  private markDraft: Marks | null = null;
+  private rulerEl: HTMLElement | null = null;
+  /** The playhead's two ears, children of it: they move with its one `left`. */
+  private ears = div("tl-ears");
+  private earShift = 0;
   private pps = 0; // pixels per second; 0 = fit on next render
   private magnet = true;
   /** Height of the track lanes (px): taller lanes show the sound wave bigger. */
@@ -140,6 +170,7 @@ export class TimelineView {
     host.appendChild(this.root);
     this.buildToolbar();
     this.buildZoomBar();
+    this.buildMarks();
     this.heads.addEventListener("dblclick", (e) => {
       const name = (e.target as HTMLElement).closest<HTMLElement>(".name");
       const id = name?.closest<HTMLElement>("[data-track]")?.dataset.track;
@@ -189,6 +220,14 @@ export class TimelineView {
     this.content.addEventListener("drop", (e) => this.onDrop(e));
     window.addEventListener("dragend", () => this.hideGhost());
     window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.drag?.kind === "mark") {
+        // Marks are not the store's: what was marked is drawn again.
+        this.endMarkDrag();
+        this.drag = null;
+        this.showGuide(null);
+        this.drawMarks();
+        return;
+      }
       if (e.key === "Escape" && this.drag && this.drag.kind !== "scrub") {
         this.drag = null;
         this.store.cancel();
@@ -210,7 +249,8 @@ export class TimelineView {
     const width = (duration + TAIL_S) * this.pps;
     this.content.style.width = `${Math.max(width, this.scroll.clientWidth)}px`;
     const stretches = this.stretchLane();
-    this.content.replaceChildren(this.ruler(duration), ...(stretches ? [stretches] : []), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.playhead, this.guide);
+    this.content.replaceChildren(this.ruler(duration), ...(stretches ? [stretches] : []), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.markShade, this.playhead, this.guide);
+    this.drawMarks();
     this.heads.replaceChildren(...this.headRows(p));
     if (this.renaming?.focus) {
       this.renaming.focus = false;
@@ -226,10 +266,21 @@ export class TimelineView {
   setTime(tt: number, follow = false): void {
     const x = tt * this.pps;
     this.playhead.style.left = `${x}px`;
+    // At the very start the left ear would be cut off: the ears move over (written only when it changes).
+    const shift = x < EAR_PX ? EAR_PX - x : 0;
+    if (shift !== this.earShift) {
+      this.earShift = shift;
+      this.ears.style.transform = shift ? `translateX(${shift}px)` : "";
+    }
     if (follow) {
       const { scrollLeft, clientWidth } = this.scroll;
       if (x > scrollLeft + clientWidth - 40 || x < scrollLeft) this.scroll.scrollLeft = Math.max(0, x - 80);
     }
+  }
+
+  /** The marks changed and nothing else did: draws them without rebuilding the timeline. */
+  redrawMarks(): void {
+    this.drawMarks();
   }
 
   fit(): void {
@@ -328,6 +379,7 @@ export class TimelineView {
     const target = e.target as HTMLElement;
     const clipEl = target.closest<HTMLElement>("[data-clip]");
     const subEl = target.closest<HTMLElement>("[data-sub]");
+    if (this.marksMenu(e, target)) return;
     if (!clipEl && !subEl) return;
     e.preventDefault();
     const p = this.store.project;
@@ -694,18 +746,95 @@ export class TimelineView {
       tick.textContent = fmtRuler(tt, step);
       r.appendChild(tick);
     }
-    const m = this.env.marks();
-    if (m.in !== undefined || m.out !== undefined) {
-      const range = div("tl-marks");
-      place(range, m.in ?? 0, m.out ?? duration, this.pps);
-      range.title = t("timeline.range");
-      r.appendChild(range);
-    }
     const end = div("tl-end");
     end.style.left = `${duration * this.pps}px`;
     end.title = t("timeline.videoEnd");
     r.appendChild(end);
+    this.rulerEl = r;
     return r;
+  }
+
+  // ------------------------------------------------------------ the marked range
+
+  /** The playhead's head and ears, and what the brackets are. */
+  private buildMarks(): void {
+    this.markIn.dataset.mark = "in";
+    this.markOut.dataset.mark = "out";
+    const ear = (side: "in" | "out", tip: string, key: string, d: string) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `tl-ear ${side}`;
+      b.dataset.ear = side;
+      b.tabIndex = -1; // for the mouse: the keys are I and O
+      b.dataset.tip = tip;
+      b.dataset.key = key;
+      b.setAttribute("aria-label", tip);
+      b.innerHTML = `<svg width="9" height="11" viewBox="0 0 9 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+      return b;
+    };
+    this.ears.append(ear("in", t("timeline.earIn"), "I", "M6.5 1.5h-3v8h3"), ear("out", t("timeline.earOut"), "O", "M2.5 1.5h3v8h-3"));
+    const top = div("tl-ph-top");
+    top.append(div("tl-ph-head"), this.ears);
+    this.playhead.append(top);
+  }
+
+  /** Draws the marks. Called by render(), when they change and while one is dragged: never per frame. */
+  private drawMarks(): void {
+    if (!this.rulerEl) return;
+    const m = this.markDraft ?? this.env.marks();
+    const r = marksRange(m, this.duration());
+    const pulling = this.drag?.kind === "mark" && this.drag.from === "ear" && this.markDraft !== null;
+    const put = (el: HTMLElement, host: HTMLElement, on: boolean, before: HTMLElement | null = null) => {
+      if (!on) el.remove();
+      else if (el.parentElement !== host) host.insertBefore(el, before);
+    };
+    put(this.markRail, this.rulerEl, !!r);
+    put(this.markShade, this.content, !!r, this.playhead);
+    // While an ear is pulled the range is not set yet: its brackets come at the release.
+    put(this.markIn, this.rulerEl, !!r && !pulling && m.in !== undefined);
+    put(this.markOut, this.rulerEl, !!r && !pulling && m.out !== undefined);
+    if (r) {
+      place(this.markRail, r.start, r.end, this.pps);
+      place(this.markShade, r.start, r.end, this.pps);
+      this.markIn.style.left = `${r.start * this.pps}px`;
+      this.markOut.style.left = `${r.end * this.pps}px`;
+    }
+    this.env.marksShown?.(m);
+  }
+
+  /** Where the dragged edge is and how long the range is, next to the edge. */
+  private showMarkTip(side: "in" | "out"): void {
+    const m = this.markDraft;
+    const r = m && marksRange(m, this.duration());
+    if (!r || !this.rulerEl) return this.markTip.remove();
+    const fps = this.store.project.format.fps;
+    const edge = side === "in" ? r.start : r.end;
+    this.markTip.textContent = `${fmtTime(edge, fps)} · ${fmtTime(r.end - r.start, fps)}`;
+    this.markTip.style.left = `${this.content.getBoundingClientRect().left + edge * this.pps}px`;
+    this.markTip.style.top = `${this.rulerEl.getBoundingClientRect().bottom + 26}px`;
+    if (!this.markTip.isConnected) document.body.append(this.markTip);
+  }
+
+  private endMarkDrag(): void {
+    this.markDraft = null;
+    this.markTip.remove();
+    for (const el of [this.markIn, this.markOut, ...this.ears.children]) el.classList.remove("on");
+  }
+
+  /** The ruler over the marked range: play it, export only it, clear it. False: not there. */
+  private marksMenu(e: MouseEvent, target: HTMLElement): boolean {
+    if (!target.closest(".tl-ruler, [data-ear]")) return false;
+    const r = marksRange(this.env.marks(), this.duration());
+    const at = this.timeAt(e.clientX);
+    if (!r || (!target.closest("[data-mark]") && (at < r.start || at > r.end))) return false;
+    e.preventDefault();
+    openMenu(e.clientX, e.clientY, [
+      { label: t("timeline.playRange"), icon: "play", key: "Ctrl+Shift+Space", run: () => this.env.playRange() },
+      { label: t("timeline.exportRange"), icon: "render", key: "Ctrl+M", run: () => this.env.exportRange() },
+      "-",
+      { label: t("shortcuts.clearInOut"), icon: "close", key: "Ctrl+Shift+X", run: () => this.env.setMarks({}) },
+    ]);
+    return true;
   }
 
   /** The "Stretches" lane (8.2): one block per stretch the journey built; never draggable, never selected. */
@@ -1126,6 +1255,20 @@ export class TimelineView {
   private onPointerDown(e: PointerEvent): void {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
+    const ear = target.closest<HTMLElement>("[data-ear]");
+    const edge = ear ? null : target.closest<HTMLElement>("[data-mark]");
+    if (ear || edge) {
+      if (ear) this.env.pause(); // the playhead is the anchor: it stands still
+      const side = (ear ? ear.dataset.ear : edge!.dataset.mark) as "in" | "out";
+      const anchor = this.env.time();
+      // The places an edge snaps to, worked out once for the whole drag.
+      const points = snapPoints(this.store.project, this.store.media, { playhead: edge ? anchor : undefined });
+      (ear ?? edge)!.classList.add("on");
+      this.drag = { kind: "mark", side, from: ear ? "ear" : "edge", anchor, before: this.env.marks(), x0: e.clientX, moved: false, points };
+      this.content.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
     if (this.tool === "select" && !e.altKey && this.doubleClick(e, target)) {
       e.preventDefault();
       return;
@@ -1270,6 +1413,20 @@ export class TimelineView {
       this.onPointerUp();
       return;
     }
+    if (d.kind === "mark") {
+      if (!d.moved && Math.abs(e.clientX - d.x0) < 3) return;
+      d.moved = true;
+      this.autoScroll(e.clientX);
+      const fps = this.store.project.format.fps;
+      const at = this.timeAt(e.clientX);
+      const s = this.magnet && !e.altKey ? snapTo(at, d.points, SNAP_PX / this.pps) : { t: at, snapped: null };
+      // An ear starts a new range (the old one is gone while it is pulled); a bracket moves its own mark.
+      this.markDraft = d.from === "ear" ? (earRange(d.side, d.anchor, s.t, fps, this.duration()) ?? {}) : moveMark(d.before, d.side, s.t, fps, this.duration());
+      this.showGuide(s.snapped);
+      this.drawMarks();
+      this.showMarkTip(d.side);
+      return;
+    }
     if (d.kind === "scrub") {
       this.env.seek(this.timeAt(e.clientX));
       return;
@@ -1366,6 +1523,17 @@ export class TimelineView {
     const d = this.drag;
     this.drag = null;
     this.showGuide(null);
+    if (d?.kind === "mark") {
+      const draft = this.markDraft;
+      this.endMarkDrag();
+      if (!d.moved) {
+        // A click: the ear marks at the playhead (as I / O do); a bracket takes the playhead to its mark.
+        if (d.from === "ear") this.env.setMarks(markAt(d.before, d.side, d.anchor));
+        else this.env.seek(d.before[d.side]!);
+      } else if (draft && (draft.in !== undefined || draft.out !== undefined)) this.env.setMarks(draft);
+      else this.drawMarks(); // pulled the wrong way or back to nothing: the old range is back
+      return; // never store.commit(): marks are not an undo step
+    }
     if (d && d.kind !== "scrub") this.store.commit();
     if (!d) return;
   }

@@ -25,6 +25,7 @@ interface Window {
       saveState: string;
       flush(): Promise<void>;
       setView(v: { in?: number; out?: number }): void;
+      readonly view: { in?: number; out?: number };
     };
     sequence: {
       isOpen: boolean;
@@ -49,13 +50,13 @@ interface Window {
       hasDraft(): boolean;
       building(): boolean;
       undo(redo?: boolean): void;
-      draft(): { request: { text: string; material: string[] }; plan?: { id: string } | null; build?: { run: string; state: string; basic?: boolean } | null; screen: string };
+      draft(): { newVideo: boolean; request: { text: string; scope: "video" | "stretch"; range?: { start: number; end: number }; rangeFrom?: "marks"; material: string[] }; plan?: { id: string } | null; build?: { run: string; state: string; basic?: boolean } | null; screen: string };
       leave(how: "keep" | "discard" | "timeline"): void;
     };
     /** The assistant panel docked in another screen (the Text screen) and back. */
     assistant: { enter(host: HTMLElement): void; leave(): void };
     seek(t: number): Promise<void>;
-    state(): { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
+    state(): { time: number; duration: number; playing: boolean; rate: number; clips: number; saveState: string; selection: unknown };
     /** Auto reframe: opens the person-choice dialog of a clip. */
     reframe(clipId: string, initial?: Partial<import("../src/core/reframe.js").ReframeSettings>): void;
   };

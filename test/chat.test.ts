@@ -200,6 +200,71 @@ describe("chat in the editor", () => {
     await expect.poll(() => page.locator('[data-trans="c2:in"]').count()).toBe(0);
   });
 
+  it("the marked range goes with the message, and shows above the box and on the bubble", async () => {
+    const blur = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const seek = (time: number) => page.evaluate((x) => window.chrisCut.seek(x), time);
+    const ask = async (text: string) => {
+      agent.script.push([{ text: "ok" }]);
+      await page.fill(".chat textarea", text);
+      await page.press(".chat textarea", "Enter");
+      await expect.poll(async () => (await chatState()).items.some((i) => i.kind === "user" && i.text === text)).toBe(true);
+      await idle();
+      return agent.calls.at(-1)!.prompt;
+    };
+    const chip = page.locator(".chat-range");
+    const bubble = page.locator(".msg.user").last();
+    await blur();
+    expect(await chip.isVisible()).toBe(false);
+    await seek(1);
+    await page.keyboard.press("i");
+    await seek(3);
+    await page.keyboard.press("o");
+    await seek(2);
+    expect(await chip.textContent()).toBe("00:01:00 → 00:03:00");
+    expect(await chip.isVisible()).toBe(true);
+    const marked = await ask("o que é dito aqui?");
+    for (const line of ["time: 00:02.000", "marked range: 00:01.000 → 00:03.000", "the time above is inside the marked range"]) expect(marked).toContain(line);
+    await expect.poll(() => bubble.locator(".range-tag").textContent()).toBe("00:01:00 → 00:03:00");
+
+    // Another range, pulled with the playhead's right ear: the message has what is on the timeline when it is sent.
+    await blur();
+    const ear = await page.locator(".tl-ear.out").boundingBox();
+    const end = await page.locator('[data-clip="c2"]').boundingBox();
+    await page.mouse.move(ear!.x + ear!.width / 2, ear!.y + ear!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end!.x + end!.width, ear!.y + ear!.height / 2, { steps: 6 });
+    await page.mouse.up();
+    expect(await ask("e agora este?")).toContain("marked range: 00:02.000 → 00:04.000");
+
+    await blur();
+    await page.keyboard.press("Control+Shift+x");
+    expect(await chip.isVisible()).toBe(false);
+    expect(await ask("sem marca")).toContain("marked range: none");
+    await expect.poll(() => bubble.textContent()).toContain("sem marca");
+    expect(await bubble.locator(".range-tag").count()).toBe(0);
+
+    // The tag is kept with the conversation.
+    await page.reload();
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+    await expect.poll(() => page.locator(".range-tag").allTextContents()).toEqual(["00:01:00 → 00:03:00", "00:02:00 → 00:04:00"]);
+  });
+
+  it("sent while it plays: the time is where the video is", async () => {
+    agent.script.push([{ text: "ok" }]);
+    await page.fill(".chat textarea", "tocando");
+    await page.evaluate(() => window.chrisCut.seek(0));
+    await page.locator("#play").click();
+    await page.waitForFunction(() => window.chrisCut.state().time > 0.5);
+    await page.press(".chat textarea", "Enter");
+    const now = await page.evaluate(() => window.chrisCut.state().time);
+    await page.evaluate(() => window.chrisCut.engine.pause());
+    await expect.poll(async () => (await chatState()).items.some((i) => i.kind === "user" && i.text === "tocando")).toBe(true);
+    await idle();
+    const sent = Number(agent.calls.at(-1)!.prompt.match(/time: [\d:.]+ \(([\d.]+) s/)![1]);
+    expect(sent).toBeGreaterThan(0.4);
+    expect(Math.abs(sent - now)).toBeLessThan(1);
+  });
+
   it("the next message continues the same Claude Code session", async () => {
     agent.script.push([{ text: "ok" }]);
     await post("/api/chat", { text: "e agora?" });

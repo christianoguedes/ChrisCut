@@ -30,6 +30,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     items: [
       ["I / O", t("shortcuts.markInOut")],
       ["Shift + I / O", t("shortcuts.goInOut")],
+      ["Ctrl + Shift + Space", t("timeline.playRange")],
       ["Ctrl + Shift + X", t("shortcuts.clearInOut")],
     ],
   },

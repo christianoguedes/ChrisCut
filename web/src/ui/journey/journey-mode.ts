@@ -5,7 +5,7 @@
  * is a module that registers itself here and draws inside the main and side columns.
  */
 import { draftBegun,
-  addStep, afterTextEditor, draftProject, editorBase, editorProposals, handRanges, leftOut, newDraft, removeStep, stale, stations, storable, targetSeconds, textDoc, timelineKey, trail, value,
+  addStep, afterTextEditor, draftProject, editorBase, editorProposals, handRanges, leftOut, markedStretch, newDraft, removeStep, stale, stations, storable, targetSeconds, textDoc, timelineKey, trail, value,
   type JourneyDraft, type JourneyScreenId,
 } from "../../../../src/core/journey-draft.js";
 import { PAUSE_CUT_DEFAULT } from "../../../../src/core/text-journey.js";
@@ -75,6 +75,10 @@ export interface JourneyModeEnv {
   openSettings(section: SettingsSection): void;
   /** The selected clips (ids). */
   selection(): string[];
+  /** The timeline's marks (I / O). */
+  marks(): { in?: number; out?: number };
+  /** The range this journey works on changed, or the journey opened or left: the chat's chip follows. */
+  marksChanged(): void;
   /** Closes Text mode first (8.1). */
   closeText(): void;
   /** Opens the Text editor (after the journey left), e.g. `{ tab: "captions" }`. */
@@ -295,13 +299,24 @@ export class JourneyMode {
       const done = run && run.id === d.build?.run && run.state !== "running";
       if (done) d = this.drafts[this.file] = { ...d, screen: "review", build: { ...d.build!, state: run.state === "done" ? "done" : "stopped" } };
     }
+    if (d && !d.plan && d.request.rangeFrom === "marks") {
+      // A kept request on the marked range follows the marks as they are now, until a plan is made for it.
+      const m = markedStretch(store.project, this.sources(), this.env.marks());
+      const request = m
+        ? { ...d.request, range: m.range, material: m.material }
+        : { ...d.request, scope: "video" as const, range: undefined, rangeFrom: undefined, material: [...new Set(store.project.clips.map((c) => c.asset))] };
+      d = this.drafts[this.file] = { ...d, request };
+    }
     if (!d || !draftBegun(d)) {
       const p = store.project;
       const media = (type: string) => type === "video" || type === "audio" || type === "image";
       const onTl = [...new Set(p.clips.map((c) => c.asset))].filter((id) => p.assets.some((a) => a.id === id && media(a.type)));
       const newVideo = !!o.newVideo || !p.clips.length;
       const material = newVideo ? p.assets.filter((a) => media(a.type)).map((a) => a.id) : onTl;
-      d = newDraft(this.file, { newVideo: !!o.newVideo, at: this.env.playback.time(), scope: "video", material });
+      const marked = newVideo ? null : markedStretch(p, this.sources(), this.env.marks());
+      d = marked
+        ? newDraft(this.file, { at: this.env.playback.time(), scope: "stretch", range: marked.range, rangeFrom: "marks", material: marked.material })
+        : newDraft(this.file, { newVideo: !!o.newVideo, at: this.env.playback.time(), scope: "video", material });
       this.drafts[this.file] = d;
     }
     this.past = [];
@@ -342,8 +357,16 @@ export class JourneyMode {
     this.placeChat();
     this.stretch_ = null;
     this.env.changed?.(false);
+    this.env.marksChanged();
     this.env.fit();
     if (landed) this.env.landed?.(landed);
+  }
+
+  /** The marked range this journey works on, as the marks its messages go with (undefined: it works on something else). */
+  marks(): { in: number; out: number } | undefined {
+    if (!this.open_ || this.stretch_) return undefined;
+    const r = this.drafts[this.file]?.request;
+    return r?.rangeFrom === "marks" && r.range ? { in: r.range.start, out: r.range.end } : undefined;
   }
 
   private leaveClick(anchor: HTMLElement): void {
@@ -392,6 +415,8 @@ export class JourneyMode {
       this.env.message((e as Error).message, "error");
     }
     this.placeChat();
+    // Opening, the draft's own undo and "Redo this stretch" end here: the chat's chip follows.
+    this.env.marksChanged();
   }
 
   private unmount(): void {
@@ -454,6 +479,7 @@ export class JourneyMode {
     this.future = [];
     this.drafts[this.file] = { ...after, at: now };
     this.afterChange();
+    if (before.request.range !== after.request.range) this.env.marksChanged();
   }
 
   private afterChange(): void {
@@ -1029,6 +1055,7 @@ export class JourneyMode {
       showPreview: (host, o) => this.showPreview(host, o),
       build: () => this.build(),
       selection: () => this.selected,
+      marks: () => env.marks(),
       leave: (how) => this.leave(how),
       flash: (els) => this.flash(els),
       chat: env.chat,

@@ -354,6 +354,8 @@ describe("sequence editor", () => {
   });
 
   it("double click on a caption does NOT open a sequence (it edits the text)", async () => {
+    // The playhead's ears lie over the captions lane: the playhead out of the way first.
+    await page.evaluate(() => window.chrisCut.seek(window.chrisCut.state().duration));
     const b = await box('[data-sub="0"]');
     await page.mouse.dblclick(b.x + Math.min(20, b.width / 2), b.y + b.height / 2);
     await page.waitForTimeout(300);

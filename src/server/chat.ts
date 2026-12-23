@@ -29,6 +29,7 @@
  * seeded with a summary of another one (conversationSummary).
  */
 import { cleanLine } from "../core/clean-line.js";
+import { cleanMarks, type Marks } from "../core/marks.js";
 import { localizedPath } from "./localized-paths.js";
 import {
   createSdkMcpServer,
@@ -123,6 +124,8 @@ export interface ChatHost {
   describe(): unknown;
   /** Exact time + what is on screen at t (see core/describe-moment.ts). */
   moment(t: number): string[];
+  /** The marked range (I / O) and what is inside it, for the `<editor>` block (core/describe-moment.ts). */
+  range(marks: Marks, t: number): string[];
   /** The `<frame-marks>` block for pictures the person drew on (core/markup-block.ts). */
   frameMarks?(inputs: FrameMarksInput[]): string;
   /** Where a phrase is said (subtitles). */
@@ -298,7 +301,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
   return {
     get_project: {
       description:
-        "Reads the open project file (.chris, JSON, exactly as saved) and a summary: duration, timeline warnings and media information. Read it again before editing if you are not sure of the current state: the user edits in the interface while you talk.",
+        "Reads the open project file (.chris, JSON, exactly as saved) and a summary: duration, timeline warnings and media information. Read it again before editing if you are not sure of the current state: the user edits in the interface while you talk. `project.editor` holds the user's playhead and In / Out marks as last saved (up to a second behind; the playhead is not saved while playing).",
       shape: {},
       run: async () => text({ file: h.projectFile(), project: h.project(), summary: h.describe() }),
     },
@@ -1166,7 +1169,7 @@ You are Claude Code running inside ChrisCut, a video editor on the user's comput
 - Edit file: ${h.projectFile()} (${projectFileNote(h.projectFile())}; format in the manual below).
 - Change the edit through the mcp__${EDITOR_SERVER}__* tools (patch_project, update_project…): they validate, the change shows at once on the user's timeline and preview, and they can undo it with Ctrl+Z. Do not write ${path.basename(h.projectFile())} directly.
 - The user also edits in the interface: read it again (get_project) when you need the current state.
-- Each user message starts with an <editor> block: the EXACT time of the playhead on the timeline and what is on screen at that instant (clips top to bottom, subtitle, audio), plus the selection (the clip, subtitle or transition selected on the timeline, with track and times), the active track (the layer the user is working on) and the marked range (I/O). "Here", "now", "this clip", "on this layer" and "this range" refer to it: what you create without other directions goes on the active track, and "this clip" is the selected one.
+- Each user message starts with an <editor> block: the EXACT time of the playhead on the timeline and what is on screen at that instant (clips top to bottom, subtitle, audio), the selection (the clip, subtitle or transition selected on the timeline, with track and times), the active track (the layer the user is working on) and the marked range: the stretch the user marked with In and Out, with its length and the clips and subtitles inside it, or "marked range: none". "Here", "now", "this clip" and "on this layer" refer to the block: what you create without other directions goes on the active track, and "this clip" is the selected one. With a range marked, "this part", "this stretch", "this range", "the selection" and a request that names no place ("cut this", "caption this", "what is said here?") are about the marked range: not the whole edit, and not only the playhead's instant. With none marked they are about the selected clip, else the playhead's instant.
 - To check something visually, call mcp__${EDITOR_SERVER}__screenshot when you think it is needed: by time (seconds), by frame number, by spoken phrase (subtitle) or at the playhead's current position.
 - Whenever you mention a moment of the video in your answer (a time, a frame, a range's start), write it as a time link, so one click puts the user's playhead there: \`[0:04.4](#t=4.4)\` for seconds on the timeline, \`[frame 132](#f=132)\` for a timeline frame, and \`[4.4 s](#t=4.4&clip=<clipId>)\` for a time inside a clip's own source (an animation's composition time, as in \`hyperframes snapshot\` or the sequence editor; a video file's time). Prefer timeline time; use the clip form only when the number you have is the clip's own. The text of the link is the time as the user reads it (in their language's number format, e.g. "4,4 s" in Portuguese); never a bare time without the link. A range: link its start and its end.
 - Final renders take time: only call render_video with draft=false when the user asks.
@@ -1421,13 +1424,21 @@ async function flowSkills(h: ChatHost, sent: Set<string>, flow: { autoEdit?: Par
   return left.length ? `${out}Read these too with read_skill: ${left.join(", ")}.\n\n` : out;
 }
 
+/**
+ * The marks a message goes with. What the page sent, cleaned (it may send anything); a page that
+ * sent a context without marks has none to show (Edit with AI working on something else than the
+ * marked range); with no context at all, the ones saved in the project.
+ */
+export function marksOf(p: Project, c: ChatContext | undefined): Marks {
+  return cleanMarks(c ? c.marks : { in: p.editor?.in, out: p.editor?.out });
+}
+
 function contextBlock(h: ChatHost, c: ChatContext | undefined): string {
   const p = h.project();
   const t = c?.time ?? h.playhead();
   const lines = h.moment(t);
   lines.push(...selectionLines(p, c));
-  if (c?.marks && (c.marks.in !== undefined || c.marks.out !== undefined))
-    lines.push(`marked range: ${c.marks.in?.toFixed(3) ?? "start"} s → ${c.marks.out?.toFixed(3) ?? "end"} s`);
+  lines.push(...h.range(marksOf(p, c), t));
   lines.push(...screenLines(c));
   return `<editor>\n${lines.join("\n")}\n</editor>\n\n${guideBlock(cleanGuide(c?.guide))}`;
 }
@@ -2436,6 +2447,7 @@ export class ChatSession {
     // A follow-up in the conversation an auto edit was asked in is feedback on that edit.
     const refinement = !auto && this.items.some((it) => it.kind === "user" && !!it.autoEdit);
     let changes: string[] = [];
+    const range = marksOf(this.host.project(), context);
     const marked = frameMarks.length ? { frameMarks: frameMarks.map((f) => ({ file: f.file, ...(typeof f.time === "number" ? { time: f.time } : {}), count: f.marks.length })) } : {};
     this.push({
       kind: "user",
@@ -2446,6 +2458,7 @@ export class ChatSession {
       ...(check ? { speakerCheck: { clips: check.clips } } : {}),
       ...(guideIsEmpty(guide) ? {} : { guide }),
       ...marked,
+      ...(range.in !== undefined || range.out !== undefined ? { range } : {}),
       ...(journey ? { journey: { plan: journey.plan, title: journey.title } } : {}),
     });
     this.cursor = typeof context?.time === "number" ? { time: context.time, savedAtSend: this.host.playhead() } : null;

@@ -38,21 +38,21 @@
       }
     },
     {
-      "title": { "en": "Flip, freeze frame and reverse", "pt": "Espelhar, congelar e inverter", "es": "Voltear, congelar y revertir", "zh": "翻转、定格和倒放" },
+      "title": { "en": "Flip, freeze, reverse and a faster preview", "pt": "Espelhar, congelar, inverter e prévia rápida", "es": "Voltear, congelar, revertir y vista rápida", "zh": "翻转、定格、倒放和快速预览" },
       "text": {
-        "en": "Mirror a clip, hold a frame (Shift+F) or play a clip backwards.",
-        "pt": "Espelhe um clipe, congele um quadro (Shift+F) ou toque um clipe de trás para frente.",
-        "es": "Voltea un clip, congela un fotograma (Shift+F) o reproduce un clip al revés.",
-        "zh": "镜像翻转片段、定格画面（Shift+F）或倒放片段。"
+        "en": "Mirror a clip, hold a frame (Shift+F) or play it backwards. Press L again to watch at 1.5× up to 4×, with sound.",
+        "pt": "Espelhe um clipe, congele um quadro (Shift+F) ou toque de trás para frente. Aperte L de novo para assistir de 1,5× a 4×, com som.",
+        "es": "Voltea un clip, congela un fotograma (Shift+F) o reprodúcelo al revés. Pulsa L otra vez para ver de 1,5× a 4×, con sonido.",
+        "zh": "镜像翻转片段、定格画面（Shift+F）或倒放片段。再次按 L 可以 1.5× 到 4× 的速度观看，并保留声音。"
       }
     },
     {
       "title": { "en": "Show the assistant what you mean", "pt": "Mostre ao assistente o que você quer", "es": "Muestra al asistente lo que quieres", "zh": "给助手看你的意思" },
       "text": {
-        "en": "Press P to mark a frame and send it to the assistant.",
-        "pt": "Aperte P para marcar um quadro e enviar ao assistente.",
-        "es": "Pulsa P para marcar un fotograma y enviarlo al asistente.",
-        "zh": "按 P 在画面上标注，然后发送给助手。"
+        "en": "Press P to mark a frame, or pull the playhead's ears to mark a stretch: the assistant sees it.",
+        "pt": "Aperte P para marcar um quadro, ou puxe as orelhas do cursor para marcar um trecho: o assistente vê.",
+        "es": "Pulsa P para marcar un fotograma, o tira de las orejas del cursor para marcar un fragmento: el asistente lo ve.",
+        "zh": "按 P 标注画面，或拖动播放头两侧的小耳朵标记一段范围：助手都能看到。"
       }
     }
   ],

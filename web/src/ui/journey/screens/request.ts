@@ -1,6 +1,6 @@
 /** S1. Request (docs/AI-JOURNEY.md 9): what the person wants, in their words, and what goes in. */
 import { changeFormat, lengthOf } from "../../../../../src/core/edit.js";
-import { MAX_REQUEST, newDraft, stations } from "../../../../../src/core/journey-draft.js";
+import { MAX_REQUEST, markedStretch, newDraft, stations } from "../../../../../src/core/journey-draft.js";
 import { chipIcon, chipLabel } from "../../../../../src/core/journey-chips.js";
 import { STEP_ORDER } from "../../../../../src/core/journey.js";
 import { fmtDate, t, tn } from "../../../../../src/i18n/index.js";
@@ -96,7 +96,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     restart.onclick = () => {
       const old = ctx.draft();
       if (old.plan) void api.journeyLeft(old.plan.id).catch(() => {});
-      ctx.update((x) => ({ ...newDraft(x.file, { newVideo: x.newVideo, at: x.request.at, scope: x.request.scope, material: x.request.material, range: x.request.range }), request: { ...x.request, answered: undefined } }));
+      ctx.update((x) => ({ ...newDraft(x.file, { newVideo: x.newVideo, at: x.request.at, scope: x.request.scope, material: x.request.material, range: x.request.range, rangeFrom: x.request.rangeFrom }), request: { ...x.request, answered: undefined } }));
       paintAll();
     };
     cont.append(inlineIcon("history", 14), h("span", {}, t("journey.draft.left", { step: t(`journey.step.${step}` as "journey.step.text"), time: ago(d.at) })), go, restart);
@@ -184,21 +184,26 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const len = (c: (typeof sel)[number]) => lengthOf(c, ctx.sources(), p.assets);
     const range = sel.length ? { start: Math.min(...sel.map((c) => c.start)), end: Math.max(...sel.map((c) => c.start + len(c))) } : null;
     const tlEnd = Math.max(0, ...p.clips.map((c) => c.start + len(c)));
-    const scope = d.request.scope === "stretch" ? (d.request.range ? "selection" : "stretch") : "video";
+    const marked = markedStretch(p, ctx.sources(), ctx.marks());
+    const scope = d.request.scope !== "stretch" ? "video" : !d.request.range ? "stretch" : d.request.rangeFrom === "marks" ? "marks" : "selection";
+    // The marked range is offered only when there is one (or this request works on one).
+    const marks = marked ?? (scope === "marks" ? { range: d.request.range!, material: d.request.material } : null);
     where.replaceChildren(
       seg(
         [
           { value: "video", label: t("journey.where.video"), tip: fmtClock(tlEnd) },
           { value: "stretch", label: t("journey.where.stretch"), tip: t("journey.where.stretchSub") },
           { value: "selection", label: t("journey.where.selection"), tip: range ? fmtClock(range.end - range.start) : t("journey.where.noSelection"), disabled: !range },
+          ...(marks ? [{ value: "marks", label: t("journey.where.marks"), tip: `${fmtClock(marks.range.start)} → ${fmtClock(marks.range.end)}` }] : []),
         ],
         scope,
         (id) => {
           const onTl = [...new Set(p.clips.map((c) => c.asset))];
           ctx.update((x) => {
-            if (id === "video") return { ...x, request: { ...x.request, scope: "video", range: undefined, material: onTl } };
-            if (id === "stretch") return { ...x, request: { ...x.request, scope: "stretch", range: undefined, material: [] } };
-            return { ...x, request: { ...x.request, scope: "stretch", range: range!, material: [...new Set(sel.map((c) => c.asset))] } };
+            if (id === "video") return { ...x, request: { ...x.request, scope: "video", range: undefined, rangeFrom: undefined, material: onTl } };
+            if (id === "stretch") return { ...x, request: { ...x.request, scope: "stretch", range: undefined, rangeFrom: undefined, material: [] } };
+            if (id === "marks") return { ...x, request: { ...x.request, scope: "stretch", range: marks!.range, rangeFrom: "marks", material: marks!.material } };
+            return { ...x, request: { ...x.request, scope: "stretch", range: range!, rangeFrom: undefined, material: [...new Set(sel.map((c) => c.asset))] } };
           });
           paintWhere();
           paintMaterial();

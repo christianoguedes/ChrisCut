@@ -68,8 +68,9 @@ describe("the base skill and the trimmed prompt", () => {
     // the memory of finished edits (its catalog entry, list_edits and read_edit), about 300;
     // search by meaning (the footage search's third way and its catalog requirement), about 350;
     // the text on screen (its catalog entry, requirement and search way, and the footage search's lines that name it), about 1,250;
-    // moving everything from a point on (its catalog entry, shift_timeline), about 300.
-    const GROWN = 3_900;
+    // moving everything from a point on (its catalog entry, shift_timeline), about 300;
+    // the marked range in the <editor> block and what "this part" means, about 440.
+    const GROWN = 4_350;
     const rest = prompt.split(dir).join("<dir>").length - base.length;
     expect(rest).toBeLessThan(BEFORE - 3000 + GROWN);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).
@@ -190,5 +191,51 @@ describe("what the person changed by hand", () => {
     const p = await say({ text: "prefiro como estava" });
     expect(p).toContain('<since-last-turn>\nThe person changed these by hand since your last turn (in the interface, not through you):\n- pressed "Undo auto edit": the whole automatic edit was discarded\n');
     expect(p).not.toContain("caption style:");
+  });
+});
+
+describe("the marked range, with every message", () => {
+  const user = async () => (await get<ChatState>("/api/chat")).items.filter((i) => i.kind === "user").at(-1) as { range?: unknown };
+
+  it("F1, F7: both marks: where the range is and what is inside it, before the person's text", async () => {
+    await newConversation();
+    const p = await say({ text: "corte isto", context: { time: 2.5, marks: { in: 1, out: 3 } } });
+    expect(p).toContain("time: 00:02.500");
+    expect(p).toContain("marked range: 00:01.000 → 00:03.000 (1.000 s to 3.000 s, 2.000 s long");
+    expect(p).toContain("the time above is inside the marked range");
+    const inside = p.slice(p.indexOf("in the marked range (top to bottom):"));
+    for (const id of ["c1", "c3"]) expect(inside).toContain(`- clip "${id}"`);
+    expect(p.indexOf("<editor>")).toBeLessThan(p.indexOf("corte isto"));
+    expect((await user()).range).toEqual({ in: 1, out: 3 });
+  });
+
+  it("F2, F3, F7: none, and one mark alone", async () => {
+    const none = await say({ text: "oi", context: { time: 0.5, marks: {} } });
+    expect(none).toContain("marked range: none");
+    expect(none).toContain("time: 00:00.500");
+    expect(await user()).not.toHaveProperty("range");
+    expect(await say({ text: "oi", context: { time: 1, marks: { in: 3 } } })).toContain("only the In is marked");
+  });
+
+  it("F4, F5: with no context, the project's own; a context without marks has none", async () => {
+    const { project } = await get<ProjectSnapshot>("/api/project");
+    expect((await post("/api/project", { ...project, editor: { ...project.editor, playhead: 1.5, in: 0.5, out: 3.5 } }, "PUT")).status).toBe(200);
+    const saved = await say({ text: "oi" });
+    expect(saved).toContain("time: 00:01.500");
+    expect(saved).toContain("marked range: 00:00.500 → 00:03.500");
+    expect(await say({ text: "oi", context: { time: 1 } })).toContain("marked range: none");
+  });
+
+  it("F6: marks that make no sense never break a message", async () => {
+    expect(await say({ text: "oi", context: { time: 1, marks: { in: "x", out: null } } })).toContain("marked range: none");
+    expect(await say({ text: "oi", context: { time: 1, marks: { in: 3, out: 2 } } })).toContain("only the In is marked");
+    expect(await say({ text: "oi", context: { time: 1, marks: "boom" } })).toContain("marked range: none");
+  });
+
+  it("F8: the prompt and the base skill say what it is for", async () => {
+    await say({ text: "oi" });
+    expect(sys()).toContain('"marked range: none"');
+    expect(sys()).toContain("are about the marked range");
+    expect(sys()).toContain("## The marked range");
   });
 });

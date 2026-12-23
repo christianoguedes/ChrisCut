@@ -8,9 +8,10 @@ Shortcuts follow **Premiere Pro**. Press **?** (or the ⌨ button below the prev
 
 | Shortcut | Action |
 |---|---|
-| Space · J / K / L | Play/pause · backwards / stop / forwards (press again for 2× and 4×) |
+| Space · J / K / L | Play/pause · slower, then backwards / stop / forwards. Press L again to watch faster, with sound: 1.5×, 2×, 2.5×, 3× and 4×; J comes back down the same way. The speed is on the button beside the time (click it to choose one), and any pause goes back to 1× |
 | ← / → (Shift: 5 frames) · ↑ / ↓ | Previous/next frame · previous/next edit point |
-| I / O · Ctrl + Shift + X | Mark in/out (the render can use only the marked range) · clear |
+| I / O · Ctrl + Shift + X | Mark the start / end of a range at the cursor · clear it. Or pull one of the two ears under the cursor's head: the range goes from the cursor to where you let go. Drag its brackets to adjust it. The render, the assistant and Edit with AI can use only the marked range |
+| Ctrl + Shift + Space | Play the marked range (or click its chip beside the time) |
 | V · C | Selection tool · razor (click the clip to cut there) |
 | Ctrl + K (Ctrl + Shift + K) | Cut the selected clip at the cursor (all tracks) |
 | Ctrl + D | 1 s dissolve at the in and out of the selected clip (or of every clip in a Ctrl+click / Ctrl+A group); with no clip selected, at the edit point nearest the cursor, on the active track first (locked tracks are skipped) |

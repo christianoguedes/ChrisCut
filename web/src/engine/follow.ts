@@ -16,6 +16,13 @@
 
 /** Drift (clock seconds) corrected by a seek instead of through the rate. */
 export const HARD_DRIFT = 0.15;
+/**
+ * The fastest an element is asked to play (media seconds per second of wall time: the clip's
+ * speed times the preview's rate). Chromium throws on a playbackRate over 16, and over about 12
+ * the sound no longer keeps up (measured, Chromium 159).
+ */
+export const MAX_ELEMENT_RATE = 12;
+export const canFollow = (rate: number): boolean => rate <= MAX_ELEMENT_RATE;
 /** A hair past the frame start so the decoder lands on the intended frame. */
 export const NUDGE = 0.0005;
 /** Longest lead of a catch-up seek (clock seconds): a slower element is left to land late. */
@@ -103,7 +110,7 @@ export function rest(f: Follower, target: number, tolerance: number): void {
   seekTo(f, target, tolerance);
 }
 
-/** Playing along the clock, which asks for `target` now; `rate` is media seconds per clock second. */
+/** Playing along the clock, which asks for `target` now; `rate` is media seconds per second of wall time: the clip's speed times the preview's rate. */
 export function follow(f: Follower, target: number, tolerance: number, rate: number, leads: Leads, now: number): void {
   const el = f.el;
   const jumped = f.at !== null && Math.abs(target - f.at) / rate > JUMP;

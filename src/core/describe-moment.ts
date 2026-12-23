@@ -7,7 +7,8 @@
  * Runs in the browser too: no Node imports.
  */
 import { transformAt } from "./animation.js";
-import { activeClipsAt, opacityAt, sourceTimeAt, type ResolvedTimeline } from "./timeline.js";
+import { cleanMarks, marksRange, type Marks } from "./marks.js";
+import { activeClipsAt, opacityAt, sourceTimeAt, type ResolvedClip, type ResolvedTimeline } from "./timeline.js";
 import type { Project } from "../schema/project.js";
 
 /** 83.4 → "01:23.400" */
@@ -19,6 +20,10 @@ export function timecode(t: number): string {
 }
 
 const n2 = (x: number) => (Math.round(x * 100) / 100).toString();
+
+/** What a clip is, in words. */
+const kindOf = (c: ResolvedClip): string =>
+  c.asset.type === "hyperframes" ? "HyperFrames animation" : c.asset.type === "remotion" ? "Remotion animation" : c.source.kind === "image" ? "image" : c.source.kind === "audio" ? "audio" : "video";
 
 export function describeMoment(project: Project, tl: ResolvedTimeline | null, t: number): string[] {
   const fps = project.format.fps;
@@ -35,10 +40,9 @@ export function describeMoment(project: Project, tl: ResolvedTimeline | null, t:
       const tr = tracks.get(c.clip.track);
       const tf = transformAt(c.clip, t - c.clip.start);
       const op = opacityAt(c, t);
-      const kind = c.asset.type === "hyperframes" ? "HyperFrames animation" : c.asset.type === "remotion" ? "Remotion animation" : c.source.kind === "image" ? "image" : "video";
       const bits = [
         `clip "${c.clip.id}"`,
-        `${kind} "${c.asset.name ?? c.asset.id}"`,
+        `${kindOf(c)} "${c.asset.name ?? c.asset.id}"`,
         `track "${tr?.name ?? c.clip.track}"`,
         `${n2(c.clip.start)}–${n2(c.clip.start + (c.clip.duration ?? c.duration))} s`,
       ];
@@ -62,6 +66,56 @@ export function describeMoment(project: Project, tl: ResolvedTimeline | null, t:
     lines.push(`subtitle ${sub} (${n2(s.start)}–${n2(s.end)} s): "${s.text}"`);
   } else lines.push("subtitle: none at this instant");
   if (audio.length) lines.push(`audio: ${audio.map((c) => `"${c.asset.name ?? c.asset.id}" (clip ${c.clip.id})`).join(", ")}`);
+  return lines;
+}
+
+/** Clips named in the marked range; the rest is a count. */
+const RANGE_CLIPS = 12;
+const cut40 = (s: string) => {
+  const one = s.replace(/\s+/g, " ").trim();
+  return [...one].length > 40 ? `${[...one].slice(0, 39).join("")}…` : one;
+};
+
+/**
+ * The marked range (In / Out, already cleaned) as the `<editor>` block says it: where it is, where
+ * the block's own time `t` is next to it, and the clips and subtitles inside it.
+ */
+export function describeRange(project: Project, tl: ResolvedTimeline | null, marks: Marks, t: number): string[] {
+  const fps = project.format.fps;
+  const duration = tl?.duration ?? project.duration ?? undefined;
+  const m = cleanMarks(marks, duration);
+  const known = duration !== undefined || m.out !== undefined;
+  const r = marksRange(m, duration ?? Infinity);
+  if (!r) return ["marked range: none"];
+  const frame = (x: number) => Math.floor(x * fps + 1e-6);
+  const one = m.out === undefined ? ", only the In is marked: it runs to the end of the edit" : m.in === undefined ? ", only the Out is marked: it runs from the start of the edit" : "";
+  const lines = [
+    known
+      ? `marked range: ${timecode(r.start)} → ${timecode(r.end)} (${r.start.toFixed(3)} s to ${r.end.toFixed(3)} s, ${(r.end - r.start).toFixed(3)} s long, frames ${frame(r.start)} to ${frame(r.end)} at ${fps} fps)${one}`
+      : `marked range: ${timecode(r.start)} → the end of the edit (from ${r.start.toFixed(3)} s, frame ${frame(r.start)} at ${fps} fps)${one}`,
+    `the time above is ${t < r.start ? "before" : t > r.end ? "after" : "inside"} the marked range`,
+  ];
+  if (!tl) return lines;
+
+  const tracks = new Map(project.tracks.map((tr, i) => [tr.id, { name: tr.name ?? tr.id, i }]));
+  const layer = (c: ResolvedClip) => tracks.get(c.clip.track)?.i ?? 0;
+  const inside = tl.clips.filter((c) => c.start < r.end && c.end > r.start).sort((a, b) => layer(b) - layer(a) || a.start - b.start);
+  const sound = (c: ResolvedClip) => c.source.kind === "audio";
+  const clips = [...inside.filter((c) => !sound(c)), ...inside.filter(sound)]; // top first, then the audio
+  if (!clips.length) lines.push("in the marked range: no clip");
+  else {
+    lines.push("in the marked range (top to bottom):");
+    for (const c of clips.slice(0, RANGE_CLIPS))
+      lines.push(`- clip "${c.clip.id}", ${kindOf(c)} "${c.asset.name ?? c.asset.id}", track "${tracks.get(c.clip.track)?.name ?? c.clip.track}", ${n2(c.start)}–${n2(c.end)} s`);
+    if (clips.length > RANGE_CLIPS) lines.push(`- and ${clips.length - RANGE_CLIPS} more`);
+  }
+  if (project.subtitles.hidden) return lines;
+  const subs = project.subtitles.items.flatMap((s, i) => (s.start < r.end && s.end > r.start ? [{ i, text: s.text }] : []));
+  if (!subs.length) lines.push("subtitles in the marked range: none");
+  else {
+    const [a, b] = [subs[0]!, subs.at(-1)!];
+    lines.push(`subtitles in the marked range: ${a.i} to ${b.i} (${subs.length}), from "${cut40(a.text)}" to "${cut40(b.text)}"`);
+  }
   return lines;
 }
 

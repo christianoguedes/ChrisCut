@@ -51,6 +51,8 @@ export interface JourneyCtx {
   build(): Promise<void>;
   /** The selected clips when the journey opened. */
   selection(): string[];
+  /** The timeline's marks (I / O). */
+  marks(): { in?: number; out?: number };
   leave(how: "keep" | "discard" | "timeline"): void;
   /** Marks elements as just changed (6.5): a soft green outline for 2.5 s. */
   flash(els: Iterable<Element | null | undefined>): void;

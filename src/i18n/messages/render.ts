@@ -27,7 +27,7 @@ export default {
   "render.balancedHint": { en: "Half the processor and low priority: you can keep using the computer.", pt: "Metade do processador e prioridade baixa: dá para continuar usando o computador.", es: "La mitad del procesador y prioridad baja: puedes seguir usando la computadora.", zh: "使用一半处理器并降低优先级：你可以继续使用电脑。" },
   "render.all": { en: "The whole timeline", pt: "Toda a timeline", es: "Toda la línea de tiempo", zh: "整条时间线" },
   "render.range": { en: "Between the in and out marks", pt: "Entre as marcas de entrada e saída", es: "Entre las marcas de entrada y salida", zh: "入点与出点之间" },
-  "render.rangeHint": { en: "mark them with I and O on the timeline", pt: "marque com I e O na timeline", es: "márcalas con I y O en la línea de tiempo", zh: "在时间线上用 I 和 O 标记" },
+  "render.rangeHint": { en: "mark them with I and O, or pull the playhead's ears", pt: "marque com I e O, ou puxe as orelhas do cursor", es: "márcalas con I y O, o tira de las orejas del cursor", zh: "用 I 和 O 标记，或拖动播放头两侧的小耳朵" },
   "render.maxLower": { en: "maximum", pt: "máximo", es: "máximo", zh: "最大" },
   "render.whereTitle": { en: "Where to save the video", pt: "Onde salvar o vídeo", es: "Dónde guardar el video", zh: "视频的保存位置" },
   "render.chooseFile": { en: "Choose the folder and the file name.", pt: "Escolha a pasta e o nome do arquivo.", es: "Elige la carpeta y el nombre del archivo.", zh: "请选择文件夹和文件名。" },

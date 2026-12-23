@@ -1,0 +1,15 @@
+/* Preview speed (web/src/ui/preview-speed.ts): the transport's chip, the badge on the picture and the flash of a change. */
+.speed-chip { display: flex; align-items: center; gap: 4px; width: auto; min-width: 48px; height: 26px; flex: none; justify-content: center; padding: 0 9px; border-radius: 13px; border: 1px solid var(--line); background: none; color: var(--muted); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; cursor: pointer; }
+.speed-chip:hover { color: var(--text); }
+.speed-chip.on { background: var(--accent-bg); border-color: var(--accent-line); color: #e9a17a; }
+.speed-hud { position: absolute; right: 12px; top: 12px; display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px 0 8px; border-radius: 13px; background: rgba(18, 20, 23, 0.82); color: var(--text); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; pointer-events: none; z-index: 5; }
+.speed-flash { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px; padding: 14px 24px 14px 20px; border-radius: 16px; background: rgba(18, 20, 23, 0.78); color: var(--text); font-size: 40px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; pointer-events: none; z-index: 5; }
+.speed-hud.rev .dir, .speed-flash.rev .dir { transform: scaleX(-1); }
+.speed-hud[hidden], .speed-flash[hidden] { display: none; }
+/* The sequence editor has its own playback. */
+body.seq-open #speed { display: none; }
+@container (max-width: 250px) { .transport #speed { display: none; } }
+.speed-chip.rev .ii { transform: scaleX(-1); }
+.speed-chip .ii svg { fill: currentColor; }
+.speed-hud .dir svg, .speed-flash .dir svg { stroke-width: 2.6; }
+.speed-flash .ii svg { width: 36px; height: 36px; }

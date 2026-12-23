@@ -20,7 +20,7 @@ import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from 
 import { volumeAt } from "../../../src/core/animation.js";
 import type { VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
-import { follow, follower, Leads, prime, reset, rest, type Follower, type StartGate } from "./follow.js";
+import { canFollow, follow, follower, Leads, prime, reset, rest, type Follower, type StartGate } from "./follow.js";
 
 const LOOKAHEAD = 2.0;
 /** A sound rests this close (seconds) to where it starts. */
@@ -58,8 +58,8 @@ export class SoundPool {
     private readonly leads = new Leads(),
   ) {}
 
-  /** Keeps the elements of the animation clips' sounds in step with the timeline clock. Call once per animation frame. `gate`: see `VideoPool.sync`. */
-  sync(clips: ResolvedClip[], t: number, playing: boolean, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>, gate?: StartGate): void {
+  /** Keeps the elements of the animation clips' sounds in step with the timeline clock. Call once per animation frame. `gate`, `rate`: see `VideoPool.sync`. */
+  sync(clips: ResolvedClip[], t: number, playing: boolean, voice?: Record<string, VoiceStatus>, duck?: Map<string, ClipDuck>, gate?: StartGate, rate = 1): void {
     const list: PoolSound[] = [];
     for (const c of clips) {
       const v = voice?.[c.clip.id];
@@ -73,7 +73,7 @@ export class SoundPool {
           end: c.end,
           gainAt: (x) => {
             const d = duck?.get(c.clip.id);
-            return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x, PREVIEW_SEAM_FADE) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
+            return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x, PREVIEW_SEAM_FADE * rate) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
           },
           sourceTimeAt: (x) => Math.max(0, sourceTimeAt(c, x) - v.start),
         });
@@ -91,24 +91,24 @@ export class SoundPool {
           sound: c.speed !== 1 ? { ...s, rate: s.rate * c.speed } : s,
           start: cs.start,
           end: cs.end,
-          gainAt: (x) => clipSoundGainAt(c, s, x, PREVIEW_SEAM_FADE),
+          gainAt: (x) => clipSoundGainAt(c, s, x, PREVIEW_SEAM_FADE * rate),
           sourceTimeAt: (x) => soundSourceTime(s, compositionTimeAt(c, x)),
         });
       }
     }
-    this.syncSounds(list, t, playing, gate);
+    this.syncSounds(list, t, playing, gate, rate);
   }
 
   /**
    * Keeps one element per sound that plays now (or starts soon) in step with clock time t,
-   * the way the VideoPool does (web/src/engine/follow.ts).
+   * the way the VideoPool does (web/src/engine/follow.ts). `rate`: clock seconds per second of wall time.
    */
-  syncSounds(list: PoolSound[], t: number, playing: boolean, gate?: StartGate): void {
+  syncSounds(list: PoolSound[], t: number, playing: boolean, gate?: StartGate, rate = 1): void {
     const wanted = new Set<string>();
     const now = performance.now();
     for (const ps of list) {
       const active = t >= ps.start && t < ps.end;
-      const upcoming = !active && ps.start > t && ps.start - t <= LOOKAHEAD;
+      const upcoming = !active && ps.start > t && ps.start - t <= LOOKAHEAD * rate;
       if (!active && !upcoming) continue;
       wanted.add(ps.key);
       const slot = this.slotFor(ps.key, ps.url);
@@ -117,10 +117,13 @@ export class SoundPool {
       el.loop = s.loop;
       el.volume = Math.max(0, Math.min(1, ps.gainAt(Math.max(t, ps.start))));
       const target = ps.sourceTimeAt(active ? t : ps.start);
-      // `s.rate`: media seconds per clock second.
+      // Media seconds per second of wall time (`s.rate`: per clock second).
+      const r = s.rate * rate;
       if (!active || !playing) rest(slot, target, TOLERANCE);
-      else if (gate) gate.note(prime(slot, target, TOLERANCE, s.rate, now));
-      else follow(slot, target, TOLERANCE, s.rate, this.leads, now);
+      // Too fast to sound: kept near its place (a seek a second at most), silent.
+      else if (!canFollow(r)) rest(slot, target, 1);
+      else if (gate) gate.note(prime(slot, target, TOLERANCE, r, now));
+      else follow(slot, target, TOLERANCE, r, this.leads, now);
     }
     for (const [key, slot] of this.slots) if (!wanted.has(key)) this.release(key, slot);
   }

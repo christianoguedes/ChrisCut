@@ -10,6 +10,7 @@
  * settings apply. The last choices are remembered in this browser.
  */
 import type { JobSummary, RenderDefaults, RenderPerformance } from "../../../src/server/types.js";
+import { marksRange } from "../../../src/core/marks.js";
 import { api } from "../api.js";
 import { desktop } from "../desktop.js";
 import { h } from "./dom.js";
@@ -89,14 +90,6 @@ function fmtDur(t: number): string {
 }
 const fmtFps = (f: number) => (Number.isInteger(f) ? String(f) : f.toFixed(2).replace(/0+$/, ""));
 
-/** The part to render for these marks (undefined: everything). */
-export function marksRange(m: { in?: number; out?: number }, duration: number): { start: number; end: number } | undefined {
-  if (m.in === undefined && m.out === undefined) return undefined;
-  const start = m.in ?? 0;
-  const end = m.out ?? duration;
-  return end > start ? { start, end } : undefined;
-}
-
 export class RenderDialog {
   private dlg: HTMLDialogElement | null = null;
   private choices: RenderChoices = lastRenderChoices();
@@ -136,10 +129,12 @@ export class RenderDialog {
     return !!this.dlg;
   }
 
-  async open(): Promise<void> {
+  /** `part: "marks"`: opens with the marked range chosen (when there is one). */
+  async open(o: { part?: "marks" } = {}): Promise<void> {
     if (this.dlg) return;
     await this.env.flush().catch(() => {});
     this.choices = lastRenderChoices();
+    if (o.part === "marks" && marksRange(this.env.marks(), this.env.timeline()?.duration ?? 0)) this.choices.part = "marks";
     this.jobId = "";
     this.running = false;
     this.nameEdited = false;

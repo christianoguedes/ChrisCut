@@ -1,0 +1,53 @@
+/* The marked range (In and Out): on the ruler, over the tracks, the playhead's ears (web/src/ui/timeline.ts) and the transport's chip. */
+:root { --mark: #a8cdf0; --mark-fill: rgba(168, 205, 240, 0.2); --mark-faint: rgba(168, 205, 240, 0.1); --mark-rail: rgba(168, 205, 240, 0.7); --mark-line: rgba(168, 205, 240, 0.75); }
+/* In the ruler: a faint fill with a solid rail on top. Exactly one .tl-marks while any mark is set. */
+.tl-marks { position: absolute; top: 0; bottom: 0; background: var(--mark-faint); pointer-events: none; }
+.tl-marks::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px; background: var(--mark-rail); }
+/* The brackets: 9 px wide grab areas at the In and the Out, drawn 7 px wide. */
+.tl-mark-edge { position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize; touch-action: none; z-index: 1; }
+.tl-mark-edge::before { content: ""; position: absolute; top: 0; bottom: 0; width: 7px; border: 2.5px solid var(--mark); box-sizing: border-box; }
+.tl-mark-edge.in::before { left: 0; border-right: 0; border-radius: 3px 0 0 3px; }
+.tl-mark-edge.out { margin-left: -9px; }
+.tl-mark-edge.out::before { right: 0; border-left: 0; border-radius: 0 3px 3px 0; }
+.tl-mark-edge:hover::before, .tl-mark-edge.on::before { border-color: #fff; }
+/* Over the lanes: the tint inside the range. Above the clips (z 1 to 5), under the sticky ruler (6). */
+.tl-mark-shade { position: absolute; top: 0; bottom: 0; box-sizing: border-box; background: var(--mark-fill); border-left: 1px solid var(--mark-line); border-right: 1px solid var(--mark-line); pointer-events: none; z-index: 5; }
+/* The playhead's top: a sticky layer of zero size, so head and ears stay under the ruler when the tracks scroll. */
+.tl-ph-top { position: sticky; top: 0; width: 0; height: 0; }
+.tl-ph-head { position: absolute; left: -6px; top: 0; width: 14px; height: 18px; background: #ff4d4d; clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%); pointer-events: none; }
+/* The ears: just under the ruler (22 px + its line), hugging the line. */
+.tl-ears { position: absolute; left: 1px; top: 25px; width: 0; height: 16px; }
+.tl-ear { position: absolute; top: 0; box-sizing: border-box; width: 15px; height: 16px; padding: 0; display: grid; place-items: center; border: 1px solid #5a6472; background: var(--panel-3); color: #c9ced6; pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.tl-ear.in { right: 1px; border-right: 0; border-radius: 5px 0 0 5px; }
+.tl-ear.out { left: 1px; border-left: 0; border-radius: 0 5px 5px 0; }
+.tl-ear:hover, .tl-ear.on { background: var(--mark); border-color: var(--mark); color: #121417; }
+.tl-ear svg { display: block; pointer-events: none; }
+/* While an ear or a bracket is dragged: where the edge is and how long the range is. */
+.tl-mark-tip { position: fixed; transform: translateX(-50%); padding: 4px 8px; border-radius: 6px; background: #0c0d0f; border: 1px solid var(--mark); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; pointer-events: none; z-index: 1100; }
+/* The transport's range chip: the range's length between brackets; a click plays the range. */
+.range-chip { display: flex; align-items: center; gap: 5px; height: 26px; margin-left: 10px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--mark); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.range-chip:hover { background: var(--mark-faint); }
+.range-chip[hidden] { display: none; }
+/* A preview column too narrow for all of it: what has a key gives way (the frame steps, then the
+   jumps to start and end), and nothing is cut. The sequence editor has neither chip. */
+@container (max-width: 545px) {
+  body:not(.seq-open) .transport #prevFrame, body:not(.seq-open) .transport #nextFrame { display: none; }
+}
+@container (max-width: 470px) {
+  body:not(.seq-open) .transport { gap: 2px; padding: 6px 8px; }
+  body:not(.seq-open) .transport .time { margin-left: 4px; font-size: 11.5px; }
+}
+@container (max-width: 405px) {
+  body:not(.seq-open) .transport #toStart, body:not(.seq-open) .transport #toEnd { display: none; }
+}
+@container (max-width: 670px) {
+  body:not(.seq-open) .transport.has-range #prevFrame, body:not(.seq-open) .transport.has-range #nextFrame { display: none; }
+}
+@container (min-width: 471px) and (max-width: 595px) {
+  body:not(.seq-open) .transport.has-range #toStart, body:not(.seq-open) .transport.has-range #toEnd { display: none; }
+}
+@container (min-width: 471px) and (max-width: 520px) {
+  body:not(.seq-open) .transport.has-range { gap: 3px; padding: 6px 8px; }
+  body:not(.seq-open) .transport.has-range .time { margin-left: 4px; font-size: 11.5px; }
+}
+@container (max-width: 470px) { .transport #rangeChip { display: none; } }

@@ -38,14 +38,14 @@ const clips = (speed = 1): ResolvedClip[] => timeline([{ id: "c1", asset: "v", t
 let pool: VideoPool;
 let now = 0;
 
-/** Runs the preview loop for `seconds` from timeline time `from`; returns the time it ended at. */
-function run(list: ResolvedClip[], from: number, seconds: number, playing = true): number {
+/** Runs the preview loop for `seconds` of wall time from timeline time `from`, at the preview speed `rate`; returns the time it ended at. */
+function run(list: ResolvedClip[], from: number, seconds: number, playing = true, rate = 1): number {
   let t = from;
   for (let i = 0; i < Math.round(seconds / TICK); i++) {
-    pool.sync(list, t, playing, FPS);
+    pool.sync(list, t, playing, FPS, undefined, undefined, undefined, undefined, undefined, rate);
     for (const v of FakeVideo.made) v.advance(TICK);
     now += TICK * 1000;
-    if (playing) t += TICK;
+    if (playing) t += TICK * rate;
   }
   return t;
 }
@@ -54,7 +54,7 @@ function run(list: ResolvedClip[], from: number, seconds: number, playing = true
  * Play pressed at `from`, as the engine does it: the clock is held until the gate lets it go.
  * Returns the time it ended at and how long the clock was held.
  */
-function press(list: ResolvedClip[], from: number, seconds: number): { t: number; held: number } {
+function press(list: ResolvedClip[], from: number, seconds: number, rate = 1): { t: number; held: number } {
   const gate = new StartGate();
   gate.hold(now);
   let held = true;
@@ -62,16 +62,16 @@ function press(list: ResolvedClip[], from: number, seconds: number): { t: number
   let t = from;
   for (let i = 0; i < Math.round(seconds / TICK); i++) {
     const g = held ? gate.open() : undefined;
-    pool.sync(list, t, true, FPS, undefined, undefined, undefined, g);
+    pool.sync(list, t, true, FPS, undefined, undefined, undefined, g, undefined, rate);
     const ahead = g ? g.settle(now) : null;
     if (ahead !== null) {
       held = false;
-      t += ahead;
+      t += ahead * rate;
     }
     for (const v of FakeVideo.made) v.advance(TICK);
     now += TICK * 1000;
     if (held) waited += TICK;
-    else t += TICK;
+    else t += TICK * rate;
   }
   return { t, held: waited };
 }
@@ -337,5 +337,113 @@ describe("video pool: the rate of an element with sound", () => {
     expect(el.playbackRate).toBe(1);
     // 720 frames went by: the rate was written a handful of times, not on each.
     expect(el.rateWrites - writes).toBeLessThan(15);
+  });
+});
+
+describe("video pool: the preview's speed", () => {
+  it("V1: an element with sound plays at the preview's speed, in step, without seeking", () => {
+    const list = clips();
+    let t = run(list, 0, 1, false);
+    const el = FakeVideo.made[0]!;
+    const rested = el.seeks;
+    t = run(list, t, 3, true, 4);
+    expect(el.playbackRate).toBeGreaterThan(3.8);
+    expect(el.playbackRate).toBeLessThan(4.2);
+    expect(Math.abs(el.currentTime - t)).toBeLessThan(0.4);
+    expect(el.seeks - rested).toBeLessThanOrEqual(1);
+  });
+
+  it("V2: changing the speed while playing costs no seek, and 1× is exactly 1 again", () => {
+    const list = clips();
+    let t = run(list, 0, 1, false);
+    const el = FakeVideo.made[0]!;
+    t = run(list, t, 2);
+    const seeks = el.seeks;
+    t = run(list, t, 2, true, 2.5);
+    expect(el.seeks).toBe(seeks);
+    t = run(list, t, 2);
+    expect(el.seeks).toBe(seeks);
+    expect(el.playbackRate).toBe(1);
+    expect(Math.abs(el.currentTime - t)).toBeLessThan(0.1);
+  });
+
+  it("V3: at 1× nothing is written or seeked that was not without a speed", () => {
+    const list = clips();
+    const play = (sync: (t: number, playing: boolean) => void): [number, number] => {
+      const first = FakeVideo.made.length;
+      let t = 0;
+      for (let i = 0; i < 5 / TICK; i++) {
+        const playing = i * TICK > 1;
+        sync(t, playing);
+        const el = FakeVideo.made[first]!;
+        if (Math.abs(i * TICK - 3) < TICK / 2) el.stall(0.5);
+        el.advance(TICK);
+        now += TICK * 1000;
+        if (playing) t += TICK;
+      }
+      const el = FakeVideo.made[first]!;
+      return [el.seeks, el.rateWrites];
+    };
+    const without = play((t, playing) => pool.sync(list, t, playing, FPS));
+    pool = new VideoPool({ container: { appendChild: () => {} } as unknown as HTMLElement, urlFor: () => "/proxy", leads: new Leads() });
+    pool.hqEnabled = false;
+    const at1 = play((t, playing) => pool.sync(list, t, playing, FPS, undefined, undefined, undefined, undefined, undefined, 1));
+    expect(at1).toEqual(without);
+  });
+
+  it("V4: too fast for an element (clip speed × preview speed): silent, shown by seeking to each frame", () => {
+    const list = clips(4);
+    let t = run(list, 0, 0.5, false);
+    const el = FakeVideo.made[0]!;
+    t = run(list, t, 2, true, 4);
+    expect(el.paused).toBe(true);
+    expect(el.muted).toBe(true);
+    expect(el.maxRate).toBeLessThanOrEqual(12);
+    // `t` is one tick past the last one asked for.
+    expect(Math.abs(el.currentTime - 4 * (t - 4 * TICK))).toBeLessThan(1 / FPS);
+    // Slower again: it plays, with its sound.
+    t = run(list, t, 1, true, 2);
+    expect(el.paused).toBe(false);
+    expect(el.muted).toBe(false);
+  });
+
+  it("V4b: the plain copy under a clip without its background never goes over the limit either", () => {
+    const list = timeline([{ id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 40, speed: 5, cutout: {}, backdrop: {} }]);
+    const cut = { c1: { state: "ready", url: "/cut", start: 0 } } as unknown as Parameters<VideoPool["sync"]>[6];
+    let t = 0;
+    for (let i = 0; i < 60; i++) {
+      pool.sync(list, t, true, FPS, undefined, undefined, cut, undefined, undefined, 4);
+      for (const v of FakeVideo.made) v.advance(TICK);
+      now += TICK * 1000;
+      t += TICK * 4;
+    }
+    expect(FakeVideo.made.length).toBe(2);
+    for (const v of FakeVideo.made) {
+      expect(v.paused).toBe(true);
+      expect(v.maxRate).toBeLessThanOrEqual(12);
+    }
+  });
+
+  it("V5: an upcoming clip is loaded the same wall time ahead", () => {
+    const list = timeline([{ id: "c1", asset: "v", track: "v1", start: 10, in: 0, out: 5 }]);
+    pool.sync(list, 4, true, FPS, undefined, undefined, undefined, undefined, undefined, 1);
+    expect(FakeVideo.made.length).toBe(0);
+    pool.sync(list, 4, true, FPS, undefined, undefined, undefined, undefined, undefined, 4);
+    expect(FakeVideo.made.length).toBe(1);
+  });
+
+  it("V6: Play with a speed: the clock waits for the sound, then nothing seeks", () => {
+    FakeVideo.startDelay = 0.8;
+    const list = clips();
+    run(list, 0, 1, false);
+    const el = FakeVideo.made[0]!;
+    const rested = el.seeks;
+    const { t, held } = press(list, 0, 2, 2);
+    expect(held).toBeGreaterThan(0.8);
+    expect(held).toBeLessThan(1.2);
+    expect(el.playbackRate).toBeGreaterThan(1.9);
+    expect(el.playbackRate).toBeLessThan(2.1);
+    expect(el.seeks).toBe(rested);
+    expect(Math.abs(el.currentTime - t)).toBeLessThan(0.1);
   });
 });

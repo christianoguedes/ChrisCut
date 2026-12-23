@@ -1,6 +1,12 @@
 import type { Msgs } from "./types.js";
 
 export default {
+  "chat.rangeTip": {
+    en: "Goes with your message: the assistant sees this marked range and where the playhead is",
+    pt: "Vai junto com a mensagem: o assistente vê este trecho marcado e onde o cursor está",
+    es: "Va con tu mensaje: el asistente ve este fragmento marcado y dónde está el cursor",
+    zh: "随消息一起发送：助手会看到这个标记的范围和播放头的位置",
+  },
   "chat.copyMsg": { en: "Copy", pt: "Copiar", es: "Copiar", zh: "复制" },
   "chat.reuseMsg": { en: "Write it again (edit and send)", pt: "Escrever de novo (editar e enviar)", es: "Escribirlo de nuevo (editar y enviar)", zh: "再次编写（编辑后发送）" },
   "chat.qAnswer": { en: "Answer", pt: "Responder", es: "Responder", zh: "回答" },

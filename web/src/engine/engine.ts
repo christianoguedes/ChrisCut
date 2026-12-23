@@ -23,12 +23,15 @@ import { SoundPool } from "./sound-pool.js";
 import { SubtitleLayer, setCustomCaptionState } from "./subtitles.js";
 import { LOOKAHEAD, VideoPool } from "./video-pool.js";
 import { Leads, StartGate } from "./follow.js";
+import { MAX_PREVIEW_RATE } from "./shuttle.js";
 import { htmlInCanvasForm, LiveLayer, type LiveClip } from "./live-layer.js";
 import { reportActivity } from "../activity.js";
 
 export interface EngineEvents {
   time: number;
   state: { playing: boolean };
+  /** The preview's speed changed (1 again at every stop). */
+  rate: number;
   timeline: ResolvedTimeline | null;
   error: string;
 }
@@ -72,6 +75,10 @@ export class PreviewEngine {
   private t0 = 0;
   /** Play was just pressed: the clock stays on `t0` until the elements with sound run. */
   private held = false;
+  /** Timeline seconds per second of wall time while playing (1 unless the person sped the preview up). */
+  private _rate = 1;
+  /** Play stops here (the marked range's end), or null. */
+  private stopAt: number | null = null;
   private gate = new StartGate();
   private raf = 0;
   private listeners = new Map<keyof EngineEvents, Set<Listener<never>>>();
@@ -110,6 +117,10 @@ export class PreviewEngine {
   }
   get playing(): boolean {
     return this._playing;
+  }
+  /** The preview's speed. It lives only while playing: every stop puts it back to 1. */
+  get rate(): number {
+    return this._rate;
   }
   get duration(): number {
     return this.timeline?.duration ?? 0;
@@ -183,8 +194,42 @@ export class PreviewEngine {
     this._playing = false;
     this.held = false;
     this._time = this.snapToFrame(this.clockTime());
+    this.stopAt = null;
+    this.resetRate();
     this.emit("state", { playing: false });
     this.emit("time", this._time);
+  }
+
+  /** Changes the speed of what is playing (1 to MAX_PREVIEW_RATE); nothing while paused. */
+  setRate(rate: number): void {
+    if (!this._playing) return;
+    const next = Math.min(MAX_PREVIEW_RATE, Math.max(1, rate));
+    if (next === this._rate) return;
+    // The clock goes on from where it is, at the new pace.
+    if (!this.held) {
+      this.t0 = this.clockTime();
+      this.wall0 = performance.now();
+    }
+    this._rate = next;
+    this.emit("rate", next);
+  }
+
+  private resetRate(): void {
+    if (this._rate === 1) return;
+    this._rate = 1;
+    this.emit("rate", 1);
+  }
+
+  /** Plays from `start` and stops on `end`. A pause or a seek ends it early. */
+  playRange(start: number, end: number): void {
+    if (!this.timeline) return;
+    const a = Math.max(0, Math.min(this.duration, start));
+    const b = Math.max(0, Math.min(this.duration, end));
+    if (b - a < 1 / this.fps) return;
+    this.pause();
+    this.seek(a); // clears stopAt
+    this.stopAt = b;
+    this.play();
   }
 
   toggle(): void {
@@ -193,6 +238,7 @@ export class PreviewEngine {
   }
 
   seek(t: number): void {
+    this.stopAt = null;
     this._time = Math.max(0, Math.min(this.duration, t));
     this.t0 = this._time;
     this.wall0 = performance.now();
@@ -336,7 +382,7 @@ export class PreviewEngine {
   }
 
   private clockTime(): number {
-    return this.held ? this.t0 : this.t0 + (performance.now() - this.wall0) / 1000;
+    return this.held ? this.t0 : this.t0 + ((performance.now() - this.wall0) / 1000) * this._rate;
   }
 
   /**
@@ -349,7 +395,8 @@ export class PreviewEngine {
     const ahead = gate.settle(now);
     if (ahead === null) return;
     this.held = false;
-    this.t0 = this._time + ahead;
+    // `ahead` is wall seconds, the clock counts timeline seconds.
+    this.t0 = this._time + ahead * this._rate;
     this.wall0 = now;
   }
 
@@ -391,10 +438,13 @@ export class PreviewEngine {
 
     if (this._playing) {
       const t = this.clockTime();
-      if (t >= tl.duration) {
-        this._time = tl.duration;
+      const stop = this.stopAt !== null && t >= this.stopAt ? this.stopAt : t >= tl.duration ? tl.duration : null;
+      if (stop !== null) {
+        this._time = stop;
         this._playing = false;
         this.held = false;
+        this.stopAt = null;
+        this.resetRate();
         this.emit("state", { playing: false });
       } else this._time = t;
       this.emit("time", this._time);
@@ -406,11 +456,12 @@ export class PreviewEngine {
     const voice = this.snapshot?.voice;
     const duck = this.duckFor(tl);
     const gate = this.held ? this.gate.open() : undefined;
-    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout, gate, this.snapshot?.reversed);
+    const rate = this._playing ? this._rate : 1;
+    this.pool.sync(live.length ? tl.clips.filter((c) => !live.includes(c)) : tl.clips, t, this._playing, tl.fps, voice, duck, this.snapshot?.cutout, gate, this.snapshot?.reversed, rate);
     // The video just got ready: keep the live frame until the video shows this instant.
     const handover = this.live ? tl.clips.filter((c) => this.handingOver(c, t)) : [];
     if (this.live) this.live.sync(this.liveSpecs([...live, ...handover], t));
-    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing, voice, duck, gate);
+    this.sounds.sync(this.soundsSuspended ? [] : tl.clips, t, this._playing, voice, duck, gate, rate);
     if (gate) this.startClock(gate);
     this.subs.update(t);
     // A paint that never came (hidden window): draw with what there is.
@@ -473,7 +524,7 @@ export class PreviewEngine {
     for (const c of clips) {
       if (!c.visible) continue;
       const active = t >= c.start && t < c.end;
-      if (!active && !(c.start > t && c.start - t <= LOOKAHEAD)) continue;
+      if (!active && !(c.start > t && c.start - t <= LOOKAHEAD * this._rate)) continue;
       out.push({
         clipId: c.clip.id,
         url: this.snapshot!.media[c.asset.id].hyperframes!.live!,

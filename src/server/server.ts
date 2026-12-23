@@ -109,7 +109,7 @@ import { learningFile, LearningStore, registerLearningRoutes } from "./learning.
 import { candidateLines } from "../core/learning.js";
 import { BUILTIN_SKILLS } from "./agent-skills.js";
 import type { VisionQuery as ReflectQuery } from "./visual-log-ai.js";
-import { describeMoment, findPhrase } from "../core/describe-moment.js";
+import { describeMoment, describeRange, findPhrase } from "../core/describe-moment.js";
 import { frameMarksBlock, type FrameMarksInput } from "../core/markup-block.js";
 import { MarksSchema, SizeSchema, type Mark } from "../core/markup.js";
 import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
@@ -2169,6 +2169,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   }
 
+  /** The timeline for the assistant's descriptions; null when it cannot be resolved (described as unavailable). */
+  const timelineNow = () => {
+    try {
+      return resolveTimeline(lp.project, media, { skipMissing: true });
+    } catch {
+      return null;
+    }
+  };
+
   const chat = new ChatSession(
     {
       dir: () => lp.dir,
@@ -2178,22 +2187,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return { file: s.file, timeline: s.timeline, media: s.media, missing: s.missing, error: s.error };
       },
       projectFile: () => lp.file,
-      moment: (t) => {
-        let tl = null;
-        try {
-          tl = resolveTimeline(lp.project, media, { skipMissing: true });
-        } catch {
-          /* described as unavailable */
-        }
-        return describeMoment(lp.project, tl, t);
-      },
+      moment: (t) => describeMoment(lp.project, timelineNow(), t),
+      range: (marks, t) => describeRange(lp.project, timelineNow(), marks, t),
       frameMarks: (inputs) => {
-        let tl = null;
-        try {
-          tl = resolveTimeline(lp.project, media, { skipMissing: true });
-        } catch {
-          /* no clip is named */
-        }
+        const tl = timelineNow();
         return frameMarksBlock(inputs, lp.project, tl);
       },
       findPhrase: (q) => findPhrase(lp.project, q),

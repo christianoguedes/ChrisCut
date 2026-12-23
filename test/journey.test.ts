@@ -436,6 +436,15 @@ describe("Edit with AI on the server", () => {
     await send(`/api/journey/${p.id}/left`, {});
   });
 
+  it("a stretch with its range: the plan's prompt says which part it is about", async () => {
+    calls.length = 0;
+    answers.push(proposal({ asked: [], memory: [], suggested: [] }));
+    const r = await send("/api/journey/plan", { request: "Deixa mais dinâmico", material: ["bruto"], scope: "stretch", range: { start: 1, end: 3 } });
+    expect(r.status).toBe(200);
+    expect(calls[0]!.text).toContain("scope: stretch (0:01–0:03)");
+    await send(`/api/journey/${((await r.json()) as JourneyPlan).id}/left`, {});
+  });
+
   it("the small routes: the voices without a key, an estimate that spends nothing", async () => {
     expect(await get("/api/tts/voices")).toMatchObject({ hasKey: false, voices: [] });
     const est = (await (await send("/api/tts/estimate", { text: "Uma frase curta para narrar.", model: "fast" })).json()) as { seconds: number; credits: number };

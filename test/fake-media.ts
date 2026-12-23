@@ -39,6 +39,8 @@ export class FakeMedia {
   seeks = 0;
   /** Times the rate was written. */
   rateWrites = 0;
+  /** The highest rate ever written. */
+  maxRate = 0;
   /** Frames (ticks) it had no picture to give. */
   blank = 0;
   private rate = 1;
@@ -53,8 +55,11 @@ export class FakeMedia {
   get playbackRate(): number {
     return this.rate;
   }
+  /** As Chromium: a rate out of its range throws. */
   set playbackRate(v: number) {
+    if (v > 16 || v < 0.0625) throw Object.assign(new Error(`playbackRate ${v} is out of range`), { name: "NotSupportedError" });
     this.rateWrites++;
+    this.maxRate = Math.max(this.maxRate, v);
     this.rate = v;
   }
   /** As in the browser: while it seeks, where it is going. */

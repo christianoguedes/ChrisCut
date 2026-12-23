@@ -16,6 +16,7 @@
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { AgentId, AgentStatus, ChatContext, ChatEvent, ChatItem, ChatScreen, ChatSessionInfo, ChatState } from "../../../src/server/types.js";
+import { timecode } from "../../../src/core/describe-moment.js";
 import { api, type JourneyBuild } from "../api.js";
 import { thinkingEl, toolEl, updateThinking } from "./chat-steps.js";
 import { splitError } from "./error-text.js";
@@ -44,6 +45,10 @@ export interface ChatEnv {
   examples?(): ChatExampleContext | null;
   /** A time link the assistant wrote was clicked (src/core/time-link.ts): put the playhead there. */
   seekLink?(link: TimeLink): void;
+  /** The marked range as the timeline shows it, with its label (main.ts formats the times). */
+  markedRange?(): { label: string } | null;
+  /** A time as the editor writes it (the range a sent message went with). */
+  timeLabel?(t: number): string;
   /** The project's frame rate (names of marked frames). */
   fps?(): number;
   /** Shows the panel (its column, or the Text mode's assistant) and focuses it. */
@@ -129,6 +134,9 @@ export class ChatPanel {
   private effort = h("select", { class: "chat-effort", "data-tip": t("chat.effortTip") });
   private files = h("input", { type: "file", multiple: true, hidden: true });
   private chips = h("div", { class: "chat-files", hidden: true });
+  /** The marked range that goes with the next message. */
+  private rangeChip = h("div", { class: "chat-range", hidden: true, "data-tip": t("chat.rangeTip") });
+  private rangeLabel = "";
   /** Files attached to the next message (uploaded to the project's attachments folder). */
   private attached: Attached[] = [];
   /** The markup window is open (one at a time). */
@@ -217,6 +225,7 @@ export class ChatPanel {
       { class: "chat-composer" },
       this.guide.tags,
       this.chips,
+      this.rangeChip,
       this.input,
       h(
         "div",
@@ -337,6 +346,17 @@ export class ChatPanel {
     this.collapseBtn.setAttribute("aria-expanded", String(!on));
     if (remember && this.dockHost) localStorage.setItem(TEXT_COLLAPSED, on ? "1" : "0");
     if (!on && remember) this.input.focus();
+  }
+
+  private timeLabel = (x: number): string => this.env.timeLabel?.(x) ?? timecode(x);
+
+  /** The marks changed: the composer says which range goes with the message. */
+  marksChanged(): void {
+    const label = this.env.markedRange?.()?.label ?? "";
+    if (label === this.rangeLabel) return;
+    this.rangeLabel = label;
+    this.rangeChip.hidden = !label;
+    this.rangeChip.replaceChildren(...(label ? [inlineIcon("markIn", 10), h("span", {}, label), inlineIcon("markOut", 10)] : []));
   }
 
   /** The editor context of a message, plus the screen when docked (and which Text screen; only there). */
@@ -895,7 +915,7 @@ export class ChatPanel {
     const top = this.list.scrollTop;
     this.els = items.map((it, i) => {
       if (same[i]) return old[i]!;
-      const el = itemEl(it);
+      const el = itemEl(it, this.timeLabel);
       if (old[i]?.tagName === "DETAILS" && el.tagName === "DETAILS" && kept) (el as HTMLDetailsElement).open = (old[i] as HTMLDetailsElement).open;
       return el;
     });
@@ -1001,11 +1021,11 @@ export class ChatPanel {
     if (old && was?.kind === item.kind && (item.kind === "assistant" || item.kind === "thinking")) {
       const stick = this.atEnd();
       if (item.kind === "thinking") updateThinking(old, item);
-      else patchChildren(old, itemEl(item));
+      else patchChildren(old, itemEl(item, this.timeLabel));
       if (stick) this.list.scrollTop = this.list.scrollHeight;
       return;
     }
-    const el = itemEl(item);
+    const el = itemEl(item, this.timeLabel);
     // Keep a <details> open/closed as the user left it.
     if (old?.tagName === "DETAILS" && el.tagName === "DETAILS") (el as HTMLDetailsElement).open = (old as HTMLDetailsElement).open;
     const stick = this.atEnd();
@@ -1368,7 +1388,13 @@ function journeyMark(j: { plan: string; title: string }): HTMLElement {
   return h("div", { class: "ae-sent", "data-journey": j.plan }, h("span", { class: "ae-sent-title" }, inlineIcon("sparkle", 12), t("journey.title")), j.title ? h("span", { class: "ae-tag" }, j.title) : null);
 }
 
-function itemEl(item: ChatItem): HTMLElement {
+/** The marked range a message went with; a side that was not marked is left empty. */
+function rangeTagEl(r: { in?: number; out?: number }, label: (t: number) => string): HTMLElement {
+  const side = (x: number | undefined) => (x === undefined ? "" : label(x));
+  return h("div", { class: "msg-tags" }, h("span", { class: "range-tag" }, inlineIcon("markIn", 10), `${side(r.in)} → ${side(r.out)}`.trim(), inlineIcon("markOut", 10)));
+}
+
+function itemEl(item: ChatItem, timeLabel: (t: number) => string): HTMLElement {
   switch (item.kind) {
     case "user":
       return h(
@@ -1394,6 +1420,7 @@ function itemEl(item: ChatItem): HTMLElement {
             )
           : null,
         item.guide && !guideIsEmpty(item.guide) ? guideTagsEl(item.guide) : null,
+        item.range && (item.range.in !== undefined || item.range.out !== undefined) ? rangeTagEl(item.range, timeLabel) : null,
         msgActions(item.text, true),
       );
     case "assistant": {

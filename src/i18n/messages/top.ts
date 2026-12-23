@@ -22,6 +22,8 @@ export default {
   "top.mediaTab": { en: "This project's files", pt: "Arquivos deste projeto", es: "Archivos de este proyecto", zh: "本项目的文件" },
   "top.recursosTab": { en: "Transitions, logos, bumpers and music kept to use in any project", pt: "Transições, logos, vinhetas e músicas guardadas para usar em qualquer projeto", es: "Transiciones, logos, cortinillas y música guardados para usar en cualquier proyecto", zh: "保存下来可用于任何项目的转场、标志、片头片尾和音乐" },
   "top.musicTab": { en: "Search free background music, listen and download", pt: "Buscar músicas de fundo livres, ouvir e baixar", es: "Buscar música de fondo libre, escuchar y descargar", zh: "搜索免费背景音乐、试听和下载" },
+  "top.rangeTip": { en: "Marked range: {in} → {out}", pt: "Trecho marcado: {in} → {out}", es: "Fragmento marcado: {in} → {out}", zh: "标记的范围：{in} → {out}" },
+  "top.speed": { en: "Preview speed", pt: "Velocidade do preview", es: "Velocidad de la vista previa", zh: "预览速度" },
   "top.start": { en: "Start", pt: "Início", es: "Inicio", zh: "开头" },
   "top.prevFrame": { en: "Previous frame", pt: "Quadro anterior", es: "Fotograma anterior", zh: "上一帧" },
   "top.nextFrame": { en: "Next frame", pt: "Próximo quadro", es: "Fotograma siguiente", zh: "下一帧" },

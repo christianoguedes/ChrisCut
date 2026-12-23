@@ -157,4 +157,14 @@ describe("frame markup with an ACP assistant", () => {
     expect(text).toMatch(/1\. arrow, red, from 100,100/);
     expect(text).toContain(`- ${up.path}`);
   });
+
+  it("the time and the marked range reach it too", async () => {
+    const p = (u: string, body: unknown) => fetch(acp.url + u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect((await p("/api/chat", { text: "o que é dito aqui?", context: { time: 2, marks: { in: 1, out: 3 } } })).status).toBe(202);
+    await expect.poll(async () => ((await (await fetch(acp.url + "/api/chat")).json()) as ChatState).busy, { timeout: 30_000 }).toBe(false);
+    const prompts = (await readFile(logFile(), "utf8")).trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === "session/prompt");
+    const text = prompts.at(-1).params.prompt[0].text as string;
+    expect(text).toContain("time: 00:02.000");
+    expect(text).toContain("marked range: 00:01.000 → 00:03.000");
+  });
 });

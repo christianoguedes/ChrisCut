@@ -57,6 +57,11 @@ const PATHS: Record<string, string> = {
   toEnd: `<path d="M17.5 6v12"/><path d="M6.5 6.5 14 12l-7.5 5.5Z"/>`,
   prevFrame: `<path d="m14.5 6.5-5.5 5.5 5.5 5.5"/>`,
   nextFrame: `<path d="m9.5 6.5 5.5 5.5-5.5 5.5"/>`,
+  // Fast forward: the preview's speed (web/src/ui/preview-speed.ts).
+  fastForward: `<path d="M4 6l6 6-6 6"/><path d="M13 6l6 6-6 6"/>`,
+  // Brackets of the marked range (In, Out).
+  markIn: `<path d="M15 4H9v16h6"/>`,
+  markOut: `<path d="M9 4h6v16H9"/>`,
   play: `<path d="M8 5.6v12.8a.6.6 0 0 0 .9.5l10-6.4a.6.6 0 0 0 0-1L8.9 5.1a.6.6 0 0 0-.9.5Z"/>`,
   pause: `<rect x="7" y="5.5" width="3" height="13" rx=".8"/><rect x="14" y="5.5" width="3" height="13" rx=".8"/>`,
   stop: `<rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/>`,

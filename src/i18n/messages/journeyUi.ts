@@ -173,6 +173,7 @@ export default {
   "journey.where.stretchSub": { en: "goes at the end of the timeline", pt: "entra no fim da timeline", es: "va al final de la línea de tiempo", zh: "放在时间线末尾" },
   "journey.where.selection": { en: "The selection", pt: "A seleção", es: "La selección", zh: "所选内容" },
   "journey.where.noSelection": { en: "select a stretch first", pt: "selecione um trecho antes", es: "selecciona un tramo antes", zh: "请先选择一段" },
+  "journey.where.marks": { en: "The marked range", pt: "O trecho marcado", es: "El fragmento marcado", zh: "标记的范围" },
   "journey.where.redo": { en: "redoes stretch {n}", pt: "refaz o trecho {n}", es: "rehace el tramo {n}", zh: "重做片段 {n}" },
   "journey.cannot.line": { en: "{step} is left out: {because}", pt: "{step} não entra: {because}", es: "{step} queda fuera: {because}", zh: "{step}不包含：{because}" },
   "journey.waiting.title": { en: "Writing the script…", pt: "Escrevendo o roteiro…", es: "Escribiendo el guion…", zh: "正在写脚本…" },

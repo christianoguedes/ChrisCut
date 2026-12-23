@@ -1,6 +1,7 @@
 /** UI shell: wires the store, the preview engine, the panels and the server together. */
 import { applyIcons, icon, inlineIcon, setIcon } from "./ui/icons.js";
 import { PreviewZoom } from "./ui/preview-zoom.js";
+import { PreviewSpeed } from "./ui/preview-speed.js";
 import { FormatMenu } from "./ui/format-menu.js";
 import { h } from "./ui/dom.js";
 import { PROJECT_TOO_NEW, updateButton } from "./ui/update-required.js";
@@ -35,6 +36,8 @@ import { RenderDialog } from "./ui/render.js";
 import { notifyDrive, openDriveImport } from "./ui/drive.js";
 import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
+import { RangeChip } from "./ui/range-chip.js";
+import { markAt, marksRange, type Marks } from "../../src/core/marks.js";
 import { SequenceEditor } from "./ui/sequence.js";
 import { openReframeDialog } from "./ui/reframe-dialog.js";
 import { FootageSearch } from "./ui/footage-search.js";
@@ -77,14 +80,43 @@ store.onConflict = () =>
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));
 const previewZoom = new PreviewZoom($("help"), $("stage"), { get: () => engine.previewZoom, fit: () => engine.fitScale, set: (z) => engine.setZoom(z) });
 watchUserActivity();
+/** J / K / L, the speed chip and the badge on the picture; every way to play or stop goes through it. */
+const speed: PreviewSpeed = new PreviewSpeed({
+  engine,
+  chip: $<HTMLButtonElement>("speed"),
+  viewport: $("viewport"),
+  changed: () => !sequence.isOpen && setIcon($("play"), engine.playing || speed.reversing ? "pause" : "play"),
+});
 
 const seek = (t: number) => {
-  stopShuttle();
+  speed.stopReverse();
   engine.pause();
   engine.seek(t);
 };
 /** In/out marks (I / O), saved in project.editor: renders use only this part when set. */
-const marks = (): { in?: number; out?: number } => ({ in: store.view.in, out: store.view.out });
+const marks = (): Marks => ({ in: store.view.in, out: store.view.out });
+const rangeChip = new RangeChip($<HTMLButtonElement>("rangeChip"), { marks, duration: () => engine.duration, fps: () => engine.fps, play: () => playRange() });
+/** Every change of the marks goes through here: saved in project.editor (not an undo step) and drawn. */
+function setMarks(m: Marks): void {
+  store.setView({ in: m.in, out: m.out });
+  timeline.redrawMarks();
+  marksChanged();
+}
+/** The store does not announce the marks: whoever shows them is told here (the timeline draws its own). */
+function marksChanged(): void {
+  rangeChip.update();
+  chat.marksChanged();
+}
+/** The marks a chat message goes with: the timeline's, or in Edit with AI the range that journey works on (none when it works on something else). */
+const assistantMarks = (): Marks => (journeyMode?.isOpen ? (journeyMode.marks() ?? {}) : marks());
+/** Plays the marked range from its start and stops on its end (Premiere's "Play In to Out"). */
+function playRange(): void {
+  if (sequence.isOpen || !store.project) return;
+  const r = marksRange(marks(), engine.duration);
+  if (!r) return showMessage(t("timeline.noRange"), "info");
+  speed.stopReverse();
+  engine.playRange(r.start, r.end);
+}
 // Footage search: the field among the timeline's tools (Ctrl+F), and the media window for a file or a moment that is not in the edit.
 const mediaWindow = (assetId: string, at?: MediaWindowAt) => openMediaWindow({ store, time: () => engine.time, message: showMessage }, assetId, at);
 const footageSearch = new FootageSearch({ store, seek: (t) => seek(t), openMedia: mediaWindow, message: showMessage });
@@ -97,6 +129,11 @@ const timeline = new TimelineView($("timeline"), store, {
   editSubtitle: (i) => inspector.focusSubtitleText(i),
   timeline: () => engine.timeline,
   marks,
+  setMarks,
+  marksShown: (m) => rangeChip.update(m),
+  pause: () => speed.stop(),
+  playRange: () => playRange(),
+  exportRange: () => void renderDialog.open({ part: "marks" }),
   dropRecurso: (path, category, trackId, start) => void useRecurso(store, recursosEnv, path, category as RecursoCategory, { trackId, start }),
   editTranscript: (clipId, time) => openText({ clipId, time }),
   openSequence: (clipId) => void openSequence(clipId),
@@ -194,7 +231,7 @@ const sequence = new SequenceEditor(store, { timeline: $("timeline"), stage: $("
   playState: (playing) => setIcon($("play"), playing ? "pause" : "play"),
 });
 async function openSequence(clipId: string): Promise<void> {
-  stop();
+  speed.stop();
   await store.flush().catch(() => {});
   await sequence.open(clipId);
 }
@@ -268,8 +305,13 @@ function showTab(tab: string): void {
 }
 for (const b of $("leftTabs").querySelectorAll<HTMLButtonElement>("button")) b.onclick = () => showTab(b.dataset.tab!);
 const chat = new ChatPanel($("chat"), {
-  context: () => ({ time: engine.time, selection: store.selection, marks: marks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext, textScreen: textMode.screen ?? undefined }),
+  context: () => ({ time: engine.time, selection: store.selection, marks: assistantMarks(), activeTrack: timeline.currentTrack, sequence: sequence.chatContext, textScreen: textMode.screen ?? undefined }),
   message: showMessage,
+  markedRange: () => {
+    const r = marksRange(assistantMarks(), engine.duration);
+    return r ? { label: `${fmtTime(r.start, engine.fps)} → ${fmtTime(r.end, engine.fps)}` } : null;
+  },
+  timeLabel: (time) => fmtTime(time, engine.fps),
   openSettings: (section) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section }),
   // A time link in an answer: inside the open animation when it names that clip, else on the timeline.
   seekLink: (link) => {
@@ -340,9 +382,9 @@ const textMode = new TextMode({
   playback: {
     time: () => engine.time,
     seek: (t) => seek(t),
-    play: () => (stopShuttle(), engine.play()),
-    pause: () => stop(),
-    toggle: () => (shuttleRate ? stop() : engine.toggle()),
+    play: () => (speed.stopReverse(), engine.play()),
+    pause: () => speed.stop(),
+    toggle: () => speed.toggle(),
     playing: () => engine.playing,
   },
   message: showMessage,
@@ -360,9 +402,9 @@ journeyMode = new JourneyMode({
   playback: {
     time: () => engine.time,
     seek: (t) => seek(t),
-    play: () => (stopShuttle(), engine.play()),
-    pause: () => stop(),
-    toggle: () => (shuttleRate ? stop() : engine.toggle()),
+    play: () => (speed.stopReverse(), engine.play()),
+    pause: () => speed.stop(),
+    toggle: () => speed.toggle(),
     playing: () => engine.playing,
   },
   message: showMessage,
@@ -372,6 +414,8 @@ journeyMode = new JourneyMode({
   openSettings: (section) =>
     void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section, onClose: () => window.dispatchEvent(new Event("chriscut:settings-closed")) }),
   selection: () => (store.selection?.kind === "clip" ? [store.selection.id] : []),
+  marks,
+  marksChanged: () => chat.marksChanged(),
   closeText: () => {
     if (textMode.isOpen) textMode.close();
   },
@@ -609,7 +653,7 @@ function applyView(): void {
   timeline.applyView();
   inspector.render(true);
   if (v.playhead !== undefined && Math.abs(v.playhead - engine.time) > 0.5 / engine.fps && !engine.playing) {
-    stopShuttle();
+    speed.stopReverse();
     engine.seek(v.playhead);
   }
   const hq = v.originalWhenPaused ?? true;
@@ -623,12 +667,13 @@ function applyView(): void {
     if (textMode.isOpen) textMode.close();
     if ($(tab).hidden) showTab(tab);
   }
+  marksChanged();
   if (v.chatOpen !== undefined && v.chatOpen !== document.body.classList.contains("chat-open")) setChatOpen(v.chatOpen);
 }
 
 /** Saves the playhead in project.editor when it stops moving. */
 function savePlayhead(): void {
-  if (!store.project || engine.playing || shuttleRate) return;
+  if (!store.project || engine.playing || speed.reversing) return;
   const t = Math.round(engine.time * 1000) / 1000;
   store.setView({ playhead: t > 0 ? t : undefined });
 }
@@ -703,17 +748,21 @@ $("message").onclick = (e) => {
 engine.on("error", (msg) => showMessage(msg, "error"));
 engine.on("time", (t) => {
   if (!sequence.isOpen) $("time").textContent = fmtTime(t, engine.fps);
-  timeline.setTime(t, engine.playing || shuttleRate !== 0);
+  timeline.setTime(t, engine.playing || speed.reversing);
   inspector.onTime();
   text.onTime();
   textMode.onTime(t);
   savePlayhead();
 });
 engine.on("state", ({ playing }) => {
-  if (!sequence.isOpen) setIcon($("play"), playing ? "pause" : "play");
+  if (!sequence.isOpen) setIcon($("play"), playing || speed.reversing ? "pause" : "play");
   savePlayhead();
 });
-engine.on("timeline", () => !sequence.isOpen && ($("duration").textContent = fmtTime(engine.duration, engine.fps)));
+engine.on("timeline", () => {
+  if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
+  // One mark alone runs to the end of the edit, which just changed.
+  marksChanged();
+});
 
 // ---------- layout ----------
 
@@ -727,9 +776,9 @@ new ResizeObserver(fit).observe($("stage"));
 // ---------- controls ----------
 
 // The transport drives the sequence while one is open.
-$("play").onclick = () => (sequence.isOpen ? sequence.toggle() : engine.toggle());
-$("prevFrame").onclick = () => (sequence.isOpen ? sequence.step(-1) : engine.step(-1));
-$("nextFrame").onclick = () => (sequence.isOpen ? sequence.step(1) : engine.step(1));
+$("play").onclick = () => (sequence.isOpen ? sequence.toggle() : speed.toggle());
+$("prevFrame").onclick = () => (sequence.isOpen ? sequence.step(-1) : (speed.stopReverse(), engine.step(-1)));
+$("nextFrame").onclick = () => (sequence.isOpen ? sequence.step(1) : (speed.stopReverse(), engine.step(1)));
 $("toStart").onclick = () => (sequence.isOpen ? sequence.seek(0) : seek(0));
 $("toEnd").onclick = () => (sequence.isOpen ? sequence.seek(Infinity) : seek(engine.duration));
 // Frame markup: the frame at the playhead opens in the drawing window; the marked picture goes to the chat.
@@ -743,7 +792,7 @@ function flipShortcut(axis: "h" | "v"): void {
 
 function markFrame(): void {
   if (sequence.isOpen || !store.project) return;
-  engine.pause();
+  speed.stop();
   void chat.markFrame(engine.time);
 }
 $("markFrame").onclick = () => markFrame();
@@ -756,44 +805,6 @@ $<HTMLInputElement>("hq").onchange = (e) => {
 };
 // The format: one button, presets and a custom size in its menu.
 const formatMenu = new FormatMenu($("aspect"), { project: () => store.project, set: (aspect, size) => store.apply(changeFormat(store.project, aspect, size)) });
-
-// ---------- J / K / L shuttle ----------
-
-let shuttleRate = 0;
-let shuttleFrame = 0;
-let shuttleLast = 0;
-function stopShuttle(): void {
-  if (!shuttleRate) return;
-  shuttleRate = 0;
-  cancelAnimationFrame(shuttleFrame);
-  engine.seek(Math.round(engine.time * engine.fps) / engine.fps);
-}
-/** L: 1×, 2×, 4× forward; J: the same backwards; K stops. 1× forward is normal playback. */
-function shuttle(dir: 1 | -1): void {
-  const cur = shuttleRate || (engine.playing ? 1 : 0);
-  const next = Math.sign(cur) === dir ? Math.min(4, Math.abs(cur) * 2) * dir : dir;
-  stopShuttle();
-  if (next === 1) {
-    engine.play();
-    return;
-  }
-  engine.pause();
-  shuttleRate = next;
-  shuttleLast = performance.now();
-  const tick = (now: number) => {
-    if (!shuttleRate) return;
-    const t = engine.time + ((now - shuttleLast) / 1000) * shuttleRate;
-    shuttleLast = now;
-    engine.seek(t);
-    if (t <= 0 || t >= engine.duration) return stopShuttle();
-    shuttleFrame = requestAnimationFrame(tick);
-  };
-  shuttleFrame = requestAnimationFrame(tick);
-}
-const stop = () => {
-  stopShuttle();
-  engine.pause();
-};
 
 // ---------- keyframes from the keyboard ----------
 
@@ -830,10 +841,7 @@ function goToKeyframe(dir: -1 | 1): void {
 // ---------- shortcuts (Premiere-style; list in ui/shortcuts.ts) ----------
 
 function setMark(which: "in" | "out"): void {
-  const m = { ...marks(), [which]: Math.round(engine.time * 1000) / 1000 };
-  if (m.in !== undefined && m.out !== undefined && m.out <= m.in) m[which === "in" ? "out" : "in"] = undefined;
-  store.setView(m);
-  timeline.render();
+  setMarks(markAt(marks(), which, engine.time));
 }
 
 // A click outside the text fields gives the keyboard back to the editing shortcuts:
@@ -874,8 +882,7 @@ window.addEventListener("keydown", (e) => {
       toggleShortcutsHelp();
     } else if (e.key === " " && !e.ctrlKey && !e.metaKey && !el.closest(ACTIVATABLE)) {
       e.preventDefault();
-      if (shuttleRate) stop();
-      else engine.toggle();
+      speed.toggle();
     } else if (e.code === "KeyT" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       // T: the Text editor; the journey leaves with its draft kept (docs/AI-JOURNEY.md 8.5).
       e.preventDefault();
@@ -926,16 +933,15 @@ window.addEventListener("keydown", (e) => {
     else if (keyD) timeline.dissolveShortcut();
     else if (code === "KeyA") timeline.selectAll();
     else if (code === "KeyC") timeline.copySelected();
-    else if (code === "KeyX" && e.shiftKey) {
-      store.setView({ in: undefined, out: undefined });
-      timeline.render();
-    } else if (code === "KeyX") timeline.cutSelected();
+    else if (code === "KeyX" && e.shiftKey) setMarks({});
+    else if (code === "KeyX") timeline.cutSelected();
     else if (code === "KeyV") timeline.paste();
     else if (code === "KeyS") void store.flush();
     else if (code === "KeyM" && e.shiftKey) void renderDialog.quickDraft();
     else if (code === "KeyM") void renderDialog.open();
     else if (code === "KeyF" && !e.shiftKey) footageSearch.open();
     else if (e.key === ".") focusChat();
+    else if (e.key === " " && e.shiftKey) playRange();
     else return;
   } else if (e.altKey) {
     if (e.key === "ArrowLeft") timeline.nudgeSelected(-frames);
@@ -943,16 +949,15 @@ window.addEventListener("keydown", (e) => {
     else if (code === "KeyK") toggleKeyframesAtPlayhead();
     else return;
   } else if (e.key === " ") {
-    if (shuttleRate) stop();
-    else engine.toggle();
-  } else if (code === "KeyL") shuttle(1);
-  else if (code === "KeyJ") shuttle(-1);
-  else if (code === "KeyK") stop();
+    speed.toggle();
+  } else if (code === "KeyL") speed.step(1);
+  else if (code === "KeyJ") speed.step(-1);
+  else if (code === "KeyK") speed.stop();
   else if (e.key === "ArrowLeft") {
-    stopShuttle();
+    speed.stopReverse();
     engine.step(-frames);
   } else if (e.key === "ArrowRight") {
-    stopShuttle();
+    speed.stopReverse();
     engine.step(frames);
   } else if (e.key === "ArrowUp") timeline.goToEdit(-1);
   else if (e.key === "ArrowDown") timeline.goToEdit(1);
@@ -1337,7 +1342,7 @@ declare global {
       /** A job event as the events socket delivers it (the job cards). */
       showJob: (job: JobSummary) => void;
       seek: (t: number) => Promise<void>;
-      state: () => { time: number; duration: number; playing: boolean; clips: number; saveState: string; selection: unknown };
+      state: () => { time: number; duration: number; playing: boolean; rate: number; clips: number; saveState: string; selection: unknown };
       reframe: (clipId: string, initial?: Partial<ReframeSettings>) => void;
     };
   }
@@ -1355,7 +1360,7 @@ window.chrisCut = {
   showJob,
   seek: async (t) => {
     await booted;
-    engine.pause();
+    speed.stop();
     engine.seek(t);
     await engine.ready();
   },
@@ -1363,6 +1368,7 @@ window.chrisCut = {
     time: engine.time,
     duration: engine.duration,
     playing: engine.playing,
+    rate: speed.value,
     clips: engine.timeline?.clips.length ?? 0,
     saveState: store.saveState,
     selection: store.selection,

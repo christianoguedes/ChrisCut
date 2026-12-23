@@ -21,13 +21,14 @@ function sound(key: string, start: number, duration: number, rate = 1): PoolSoun
 let pool: SoundPool;
 let now = 0;
 
-function run(list: PoolSound[], from: number, seconds: number, playing = true): number {
+function run(list: PoolSound[], from: number, seconds: number, playing = true, rate?: number): number {
   let t = from;
   for (let i = 0; i < Math.round(seconds / TICK); i++) {
-    pool.syncSounds(list, t, playing);
+    if (rate === undefined) pool.syncSounds(list, t, playing);
+    else pool.syncSounds(list, t, playing, undefined, rate);
     for (const m of FakeMedia.made) m.advance(TICK);
     now += TICK * 1000;
-    if (playing) t += TICK;
+    if (playing) t += TICK * (rate ?? 1);
   }
   return t;
 }
@@ -118,5 +119,42 @@ describe("sound pool: the rate", () => {
     run(list, t, 5);
     expect(el.rateWrites).toBe(writes);
     expect(el.playbackRate).toBe(1);
+  });
+});
+
+describe("sound pool: the preview's speed", () => {
+  it("S1: a sound follows at the preview's speed without seeking", () => {
+    const list = [sound("a", 0, 40)];
+    let t = run(list, 5, 1, false);
+    const el = FakeMedia.made[0]!;
+    const rested = el.seeks;
+    t = run(list, t, 4, true, 2);
+    expect(Math.abs(el.playbackRate - 2)).toBeLessThanOrEqual(0.1);
+    expect(el.seeks).toBe(rested);
+    expect(Math.abs(el.currentTime - t)).toBeLessThan(0.1);
+  });
+
+  it("S2: one too fast to sound is kept silent near its place", () => {
+    const list = [sound("a", 0, 15, 4)];
+    let t = run(list, 0, 0.5, false);
+    const el = FakeMedia.made[0]!;
+    t = run(list, t, 2, true, 4);
+    expect(el.paused).toBe(true);
+    expect(el.maxRate).toBeLessThanOrEqual(12);
+    expect(Math.abs(el.currentTime - 4 * t)).toBeLessThan(1.5);
+  });
+
+  it("S3: without a speed (the sequence editor) it is as at 1×", () => {
+    const play = (rate?: number): [number, number, number] => {
+      pool = new SoundPool({ appendChild: () => {} } as unknown as HTMLElement, new Leads());
+      const list = [sound("a", 0, 40)];
+      const el = () => FakeMedia.made.at(-1)!;
+      let t = run(list, 5, 1, false, rate);
+      t = run(list, t, 2, true, rate);
+      el().stall(0.4);
+      run(list, t, 2, true, rate);
+      return [el().seeks, el().rateWrites, el().playbackRate];
+    };
+    expect(play()).toEqual(play(1));
   });
 });

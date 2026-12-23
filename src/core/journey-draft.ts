@@ -8,7 +8,7 @@
  */
 import type { ChipChoice } from "./journey-chips.js";
 import { contentKey } from "./content-key.js";
-import type { Sources } from "./edit.js";
+import { lengthOf, type Sources } from "./edit.js";
 import {
   CAPTION_POSITIONS,
   CUT_KIND_FIELD,
@@ -27,6 +27,7 @@ import {
   type ScriptBeat,
   type StepId,
 } from "./journey.js";
+import { cleanMarks, marksRange } from "./marks.js";
 import { buildScript, correctWords, deleteTokens, setCaptionBreak, type ScriptDoc, type ScriptSources, type ScriptToken } from "./script.js";
 import { applyJumpZoom, applySources, PAUSE_CUT_DEFAULT, reviewCuts, sourceRows, type CutKind, type CutLevel, type ReviewCut, type SourceRow } from "./text-journey.js";
 import { frameSize, type Project, type SubtitleStyle } from "../schema/project.js";
@@ -74,6 +75,8 @@ export interface JourneyDraft {
     text: string;
     scope: "video" | "stretch";
     range?: { start: number; end: number };
+    /** The range is the timeline's marked range (I / O), not the selection's. */
+    rangeFrom?: "marks";
     at: number;
     material: string[];
     example?: string;
@@ -124,7 +127,7 @@ export function draftBegun(d: JourneyDraft): boolean {
   return !!d.plan || !!d.request.text.trim() || !!d.request.example || c?.usual !== undefined || !!c?.added?.length || Object.keys(c?.marks ?? {}).length > 0;
 }
 
-export function newDraft(file: string, o: { newVideo?: boolean; at?: number; scope?: "video" | "stretch"; material?: string[]; range?: { start: number; end: number }; now?: number } = {}): JourneyDraft {
+export function newDraft(file: string, o: { newVideo?: boolean; at?: number; scope?: "video" | "stretch"; material?: string[]; range?: { start: number; end: number }; rangeFrom?: "marks"; now?: number } = {}): JourneyDraft {
   return {
     v: 1,
     file,
@@ -132,7 +135,7 @@ export function newDraft(file: string, o: { newVideo?: boolean; at?: number; sco
     screen: "request",
     baseKey: null,
     newVideo: !!o.newVideo,
-    request: { text: "", scope: o.scope ?? "video", ...(o.range ? { range: o.range } : {}), at: o.at ?? 0, material: [...(o.material ?? [])], chosen: {} },
+    request: { text: "", scope: o.scope ?? "video", ...(o.range ? { range: o.range, ...(o.rangeFrom ? { rangeFrom: o.rangeFrom } : {}) } : {}), at: o.at ?? 0, material: [...(o.material ?? [])], chosen: {} },
     plan: null,
     fields: {},
     visited: {},
@@ -145,6 +148,21 @@ export function newDraft(file: string, o: { newVideo?: boolean; at?: number; sco
     music: {},
     captions: { style: {}, breaks: [], what: "all" },
   };
+}
+
+/**
+ * The marked range as a journey works on it: its times, and the files of the clips it crosses
+ * (video, audio and images, in timeline order). Null when nothing is marked or no such clip
+ * crosses it: there is nothing to work on.
+ */
+export function markedStretch(p: Project, sources: Sources, marks: unknown): { range: { start: number; end: number }; material: string[] } | null {
+  const spans = p.clips.map((c) => ({ asset: c.asset, start: c.start, end: c.start + lengthOf(c, sources, p.assets) }));
+  const end = Math.max(0, ...spans.map((s) => s.end));
+  const range = marksRange(cleanMarks(marks, end), end);
+  if (!range) return null;
+  const media = new Set(p.assets.filter((a) => a.type === "video" || a.type === "audio" || a.type === "image").map((a) => a.id));
+  const crossed = spans.filter((s) => media.has(s.asset) && s.start < range.end - EPS && s.end > range.start + EPS).sort((a, b) => a.start - b.start);
+  return crossed.length ? { range, material: [...new Set(crossed.map((s) => s.asset))] } : null;
 }
 
 export const value = (d: JourneyDraft, id: string): string | undefined => d.fields[id]?.final;

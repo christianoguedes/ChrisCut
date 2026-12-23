@@ -21,7 +21,7 @@ import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from 
 import { volumeAt } from "../../../src/core/animation.js";
 import type { CutoutStatus, ReversedStatus, VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
-import { follow, follower, Leads, NUDGE, prime, reset, rest, type Follower, type StartGate } from "./follow.js";
+import { canFollow, follow, follower, Leads, NUDGE, prime, reset, rest, type Follower, type StartGate } from "./follow.js";
 
 export const LOOKAHEAD = 2.0;
 const HQ_DELAY_MS = 350;
@@ -64,7 +64,8 @@ export class VideoPool {
   /**
    * Keeps the elements in step with the clock. Call once per animation frame. `gate`: Play was
    * just pressed and the clock is held on `t` until the elements with sound run (they are
-   * started and noted there; the silent ones start with the clock).
+   * started and noted there; the silent ones start with the clock). `rate`: the preview's speed,
+   * timeline seconds per second of wall time.
    */
   sync(
     clips: ResolvedClip[],
@@ -76,6 +77,7 @@ export class VideoPool {
     cutout?: Record<string, CutoutStatus>,
     gate?: StartGate,
     reversed?: Record<string, ReversedStatus>,
+    rate = 1,
   ): void {
     const wanted = new Set<string>();
     const now = performance.now();
@@ -86,13 +88,15 @@ export class VideoPool {
       if (c.source.kind === "image") continue;
       if (!c.visible && !c.audible) continue;
       const active = t >= c.start && t < c.end;
-      const upcoming = !active && c.start > t && c.start - t <= LOOKAHEAD;
+      const upcoming = !active && c.start > t && c.start - t <= LOOKAHEAD * rate;
       if (!active && !upcoming) continue;
       wanted.add(c.clip.id);
       const rv = c.reverse ? reversed?.[c.asset.id] : undefined;
       const back = rv?.state === "ready" ? rv : undefined;
       // Played in reverse with no copy yet: the proxy, seeked to every frame.
-      const still = c.reverse && !back;
+      // Too fast for an element (clip speed × preview speed): shown by seeking to every frame, silent.
+      const r = c.speed * rate;
+      const still = (c.reverse && !back) || (playing && !canFollow(r));
       const cut = cutout?.[c.clip.id];
       const slot = this.slotFor(c, !c.reverse && cut?.state === "ready" ? cut : undefined, back);
       const el = slot.el;
@@ -100,7 +104,7 @@ export class VideoPool {
       // "Improve voice": the cleaned sound plays from its own file (SoundPool) once it is ready.
       el.muted = !c.audible || still || !!c.source.sounds || voice?.[c.clip.id]?.state === "ready";
       const d = duck?.get(c.clip.id);
-      el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t, PREVIEW_SEAM_FADE) * (d ? duckGainAt(d.spans, t, d.settings) : 1)));
+      el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t, PREVIEW_SEAM_FADE * rate) * (d ? duckGainAt(d.spans, t, d.settings) : 1)));
 
       const wantsPlain = !!c.clip.backdrop && !c.reverse && slot.url !== this.opts.urlFor(c, "proxy");
       if (wantsPlain && !slot.plain) {
@@ -120,13 +124,13 @@ export class VideoPool {
       }
 
       const target = elementTime(slot, sourceTimeAt(c, t));
-      // Speed: the element plays at the clip's rate (source seconds per timeline second).
+      // Speed: the element plays at the clip's rate (source seconds per timeline second) times the preview's.
       if (!playing || still || (gate && el.muted)) rest(slot, target, 0.5 / fps);
-      else if (gate) gate.note(prime(slot, target, 0.5 / fps, c.speed, now));
-      else follow(slot, target, 0.5 / fps, c.speed, this.leads, now);
+      else if (gate) gate.note(prime(slot, target, 0.5 / fps, r, now));
+      else follow(slot, target, 0.5 / fps, r, this.leads, now);
       if (slot.plain) {
-        if (!playing || gate) rest(slot.plain, target + slot.offset, 0.5 / fps);
-        else follow(slot.plain, target + slot.offset, 0.5 / fps, c.speed, this.leads, now);
+        if (!playing || gate || still) rest(slot.plain, target + slot.offset, 0.5 / fps);
+        else follow(slot.plain, target + slot.offset, 0.5 / fps, r, this.leads, now);
       }
       if (playing) this.dropHq(slot);
       // The original has no transparency: no HQ for a clip whose background is removed (nor one played in reverse).

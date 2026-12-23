@@ -420,7 +420,7 @@ While you work, the editor writes here everything that does not change the video
 | Field | |
 |---|---|
 | `playhead` | playhead position (s); written when playback stops |
-| `in` / `out` | I/O marks: the editor's render buttons use only that range |
+| `in` / `out` | the marked range (I/O): drawn on the timeline, used by the render buttons, and told to the assistant with every message |
 | `selection` | `{ "kind": "clip", "id" }`, `{ "kind": "subtitle", "index" }`, `{ "kind": "subtitles" }` (style) or `{ "kind": "transition", "clipId", "side": "in"\|"out" }` |
 | `zoom` | timeline zoom in pixels per second (2 to 2000); without it, the whole project shows |
 | `snap` | timeline snapping (default `true`) |

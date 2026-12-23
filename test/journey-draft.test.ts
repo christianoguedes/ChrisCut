@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { contentKey } from "../src/core/content-key.js";
 import { lengthOf } from "../src/core/edit.js";
 import {
-  addStep, afterTextEditor, beatMoment, beatStarts, buildTranslation, canReorder, cutKeys, editorBase, editorProposals, fieldStyle, handRanges, fixTranslation, kindOn, draftCuts, draftFinals, draftProject, leftOut, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
+  addStep, afterTextEditor, beatMoment, beatStarts, buildTranslation, canReorder, cutKeys, editorBase, editorProposals, fieldStyle, handRanges, fixTranslation, kindOn, draftCuts, draftFinals, draftProject, leftOut, markedStretch, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
   stale, summaryCuts, summaryInstruction, syncScriptToText, targetSeconds, textDoc, textPhrases, timelineKey, trail, untranslated, value, withPlan, withRevision, withTranslation, type JourneyDraft,
 } from "../src/core/journey-draft.js";
 import { resolvePlan, type DirectorScript, type JourneyContext, type JourneyPlan, type MaterialFile } from "../src/core/journey.js";
@@ -534,5 +534,44 @@ describe("Edit the text (11.5): the Text editor with the journey's cuts, and bac
     const gone = afterTextEditor(d, buildScript(p2, sources, scripts), contentKey(p2));
     expect(gone.script!.beats.map((b) => b.id)).toEqual(["b1"]);
     expect(gone.removedBeats.map((b) => b.id)).toEqual(["b2"]);
+  });
+});
+
+describe("the marked range (rangeFrom)", () => {
+  const srcs = new Map<string, SourceInfo>([["a1", video()], ["a2", video()], ["a3", video()], ["tit", { ...video(8, false) }]]);
+  const p = parseProject({
+    format: { fps: 30, width: 1080, height: 1920 },
+    assets: [...["a1", "a2", "a3"].map((id) => ({ id, type: "video", path: `${id}.mp4` })), { id: "tit", type: "hyperframes", path: "tit/index.html" }],
+    tracks: [{ id: "v1" }, { id: "v2" }],
+    clips: [
+      { id: "c3", asset: "a3", track: "v1", start: 6, in: 0, out: 2 },
+      { id: "c1", asset: "a1", track: "v1", start: 0, in: 0, out: 2 },
+      { id: "c2", asset: "a2", track: "v1", start: 2, in: 0, out: 2 },
+      { id: "t1", asset: "tit", track: "v2", start: 0, in: 0, out: 8 },
+    ],
+  });
+
+  it("J1: nothing marked, nothing to work on", () => {
+    for (const m of [{}, null, { in: "x" }]) expect(markedStretch(p, srcs, m)).toBeNull();
+  });
+  it("J2, J3: the range, and the files it crosses in the timeline's order", () => {
+    expect(markedStretch(p, srcs, { in: 1, out: 3 })).toEqual({ range: { start: 1, end: 3 }, material: ["a1", "a2"] });
+    expect(markedStretch(p, srcs, { in: 3 })).toEqual({ range: { start: 3, end: 8 }, material: ["a2", "a3"] });
+  });
+  it("J4, J5: a title alone is nothing to edit; touching is not crossing", () => {
+    expect(markedStretch(p, srcs, { in: 4.5, out: 5.5 })).toBeNull();
+    expect(markedStretch(p, srcs, { in: 2, out: 4 })?.material).toEqual(["a2"]);
+  });
+  it("J6: the draft says where its range came from, only with a range", () => {
+    const range = { start: 1, end: 3 };
+    expect(newDraft("p.chris", { scope: "stretch", range, rangeFrom: "marks" }).request).toMatchObject({ range, rangeFrom: "marks" });
+    expect(newDraft("p.chris", { scope: "stretch", range }).request.rangeFrom).toBeUndefined();
+    expect(newDraft("p.chris", { scope: "stretch", rangeFrom: "marks" }).request.rangeFrom).toBeUndefined();
+  });
+  it("J7: a range that starts inside a clip: only the words inside it are in the text", () => {
+    const d = draft(talkPlan({ scope: "stretch" }), { scope: "stretch", range: { start: 1.2, end: 2.45 }, rangeFrom: "marks", material: ["fala"] });
+    const { doc } = textDoc(placed(), d, sources, scripts);
+    // Words every 0.5 s from 0.5 s: "hoje" (1.5–1.9) and "vamos" (2.0–2.4) are whole inside.
+    expect(doc.tokens.filter((x) => x.kind === "word").map((x) => x.text)).toEqual(["hoje", "vamos"]);
   });
 });

@@ -195,7 +195,8 @@ export interface JourneyDraft {
   request: {
     text: string;                             // ≤ 2,000
     scope: "video" | "stretch";               // what the person picked under "Where"; "piece" only ever comes back in plan.scope
-    range?: { start: number; end: number };   // "The selection"
+    range?: { start: number; end: number };   // "The selection", or the marked range
+    rangeFrom?: "marks";                      // the range is the timeline's marked range (I / O)
     at: number;                               // the playhead when the journey opened (where a piece lands)
     material: string[];                       // asset ids, in the order marked
     example?: string;                         // LearnedEdit id
@@ -758,7 +759,7 @@ The Timeline | Text switch (`data-act="mode-timeline"`, `data-act="mode-text"`, 
 | 6 | Other… | `chip-other`, `chip-new` | The dashed chip at the end; a click makes it a field. | `request.chips.added`. |
 | 7 | Turn all off / memories | `chips-off`, `memories` | At the right of the title. | `allOff`: a word typed later turns its chip on again. The bookmark opens Settings › Memories. |
 | 8 | An edit card | `example` (`data-edit`) | Hidden with no edit. At most 3, the ones of this kind of video first: a frame of the edit (`GET /api/journey/edits/:id/thumb`, an icon when its project is gone), title, date in the app's language · length · format, one icon per thing it had; the summary is the tooltip. | Toggle `request.example`: the chips become what that edit had, with its values. |
-| 8a | "Where" | `where` (`data-scope`) | A segmented control: `video` (what is on the timeline), `stretch` (a new one, at the end), `selection` (disabled without one). Hidden with no clip. | `video`: marks the files on the timeline. `stretch`: clears the marks. `selection`: `range` and the files of the selected clips. |
+| 8a | "Where" | `where` (`data-scope`) | A segmented control: `video` (what is on the timeline), `stretch` (a new one, at the end), `selection` (disabled without one), `marks` ("The marked range", its two times in the tooltip; drawn only when a range is marked with I / O and a clip crosses it, or when this request already works on one). Opened from the timeline with a range marked, `marks` is chosen. Hidden with no clip, so a new project never has it. | `video`: marks the files on the timeline. `stretch`: clears the marks. `selection`: `range` and the files of the selected clips. `marks`: `range`, `rangeFrom: "marks"` and the files of the clips it crosses (`markedStretch`); a kept request follows the marks as they are when it is opened again, until it has a plan; the assistant's messages carry the range as their marks. |
 | 8b | A file | `material-toggle` (`data-asset`) | A tile with its picture and name; a check when marked; dashed with a spark when suggested (tooltip). | Toggle the asset id in `request.material`. A suggested file is never marked by itself (D7). |
 | 9 | Add files | `material-add` | a dashed tile with a plus; tooltip `journey.request.add` | `pickFiles()` → `api.importPaths(paths)` (desktop path import) or `api.upload(file)` when there is no path (`planDrop` decides, as the library's drop does); the new assets are marked. While a file imports its tile shows the spinner. This changes the library only (rule 3). |
 | 10 | Drop zone | `material-drop` | With no file at all (new video): the block is one large dashed zone, `journey.request.drop` ("Solte os arquivos aqui. Para animação ou narração, não precisa de nenhum.") and a button `journey.request.choose` ("Escolher no computador", `data-act="material-add"`). With files: the whole Material block accepts a drop. | As 9, through `readDrop`/`planDrop`. |
@@ -1424,7 +1425,7 @@ Rules: the harness of `test/text-mode-ui.test.ts` (a project folder from `freshD
 ### 21.2 `test/journey-ui.test.ts` (Playwright: shell, Request, Waiting, entry)
 
 1. The green button opens the journey; the timeline's shortcuts are off; ✕ on an empty Request leaves and deletes the draft.
-2. Request on an existing project: only the files on the timeline are marked; "A new stretch" clears the marks; "The selection" is disabled without a selection and takes the selected clips' range with one.
+2. Request on an existing project: only the files on the timeline are marked; "A new stretch" clears the marks; "The selection" is disabled without a selection and takes the selected clips' range with one; "The marked range" is chosen when the journey opens with one marked (`test/journey-range-ui.test.ts`).
 3. A new project (`open({ newVideo: true })`): the format control is shown and changing it changes `project.format`; "Where" is not shown.
 4. An example card toggles; the plan request carries `example`.
 5. ✕ on a memory calls `DELETE /api/memory/items/:id` and the item leaves; the next plan does not use it.

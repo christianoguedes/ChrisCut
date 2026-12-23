@@ -534,7 +534,6 @@ body.dz-dragging, body.dz-dragging * { cursor: grabbing !important; user-select:
 .tl-kf::after { content: ""; position: absolute; inset: -5px; }
 /* Zoomed out: a diamond that stands for hidden ones nearby (tooltip) gets a second outline. */
 .tl-kf.more { box-shadow: 0 0 0 1px #000a, 0 0 0 2.5px #ffd34d99; }
-.tl-marks { position: absolute; top: 0; bottom: 0; background: #c8622e33; border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); pointer-events: none; }
 .timeline.razor .tl-clip, .razor .tl-clip { cursor: crosshair; }
 .insp .kfs { display: inline-flex; gap: 1px; margin-left: 4px; }
 .insp .kf { background: transparent; border: 0; color: var(--muted); cursor: pointer; padding: 0 3px; font-size: 12px; }
@@ -729,6 +728,9 @@ div.msg.tool { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; 
 .guide-tag { background: var(--accent-bg); color: #f0d3c2; }
 .chat-guide-btn.on { color: var(--text); background: var(--panel-3); }
 .msg-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.chat-range { align-self: flex-start; display: flex; align-items: center; gap: 5px; height: 22px; margin: 6px 8px 0; padding: 0 8px; border-radius: 11px; border: 1px solid rgba(168, 205, 240, .45); background: rgba(168, 205, 240, .12); color: var(--mark); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-range[hidden] { display: none; }
+.msg-tags .range-tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 9px; border: 1px solid rgba(168, 205, 240, .45); color: var(--mark); font-size: 11px; font-variant-numeric: tabular-nums; }
 .msg-tags .guide-tag { padding: 1px 7px; border-radius: 6px; font-size: 11px; }
 .msg.audio { display: flex; flex-direction: column; gap: 5px; }
 .msg.audio .audio-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
