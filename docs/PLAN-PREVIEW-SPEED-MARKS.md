@@ -1637,10 +1637,9 @@ Run on the merged result, on a real machine, with a real video of a few minutes 
 
 ## Found on the way (not part of this plan; for the owner to decide)
 
-- `PreviewEngine.pause()` clears `held` **before** it reads `clockTime()` (`engine.ts:181-185`).
+- `PreviewEngine.pause()` cleared `held` **before** it read `clockTime()`.
   Pausing during the short hold right after Play (the clock waiting for the sound to start) then
   counts the held time as played: the playhead lands up to that much later than where Play was
-  pressed. Reading the time first and clearing `held` after would fix it. It exists today and
-  this plan does not change it.
+  pressed. Fixed after the owner agreed: it reads the time first (`test/preview-speed-ui.test.ts`).
 - The sequence editor's help text says its playback keys are "as on the timeline"
   (`shortcuts.seqPlayback`); after this plan the timeline has six speeds and the sequence three.

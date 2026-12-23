@@ -191,9 +191,11 @@ export class PreviewEngine {
 
   pause(): void {
     if (!this._playing) return;
+    // Read first: while the clock is held the time since Play was not played.
+    const at = this.clockTime();
     this._playing = false;
     this.held = false;
-    this._time = this.snapToFrame(this.clockTime());
+    this._time = this.snapToFrame(at);
     this.stopAt = null;
     this.resetRate();
     this.emit("state", { playing: false });

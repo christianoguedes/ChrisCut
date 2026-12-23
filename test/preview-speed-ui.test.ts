@@ -115,10 +115,9 @@ describe("L, J and K", () => {
   it("U5: at 4× it runs four times as fast, with its sound", async () => {
     await press("l", 6);
     await chipIs("4");
-    await expect.poll(async () => (await audible())?.rate ?? 0).toBeGreaterThan(3.8);
-    const a = (await audible())!;
-    expect(a.rate).toBeLessThan(4.2);
-    expect(a.volume).toBeGreaterThan(0);
+    await expect.poll(async () => Math.abs(((await audible())?.rate ?? 0) - 4)).toBeLessThan(0.2);
+    // On the clip's very first instant its fade in is still at 0.
+    await expect.poll(async () => (await audible())?.volume ?? 0).toBeGreaterThan(0);
     await page.evaluate(() => window.chrisCut.seek(0));
     await press("l", 6);
     const v = await speedOf(4);
@@ -164,14 +163,29 @@ describe("L, J and K", () => {
     await chipIs("0");
     await press("Space");
     await chipIs("1");
-    await expect.poll(async () => (await audible())?.rate ?? 0).toBeGreaterThan(0.94);
-    expect((await audible())!.rate).toBeLessThan(1.06);
+    // The elements follow on the next frame: until then the one that was playing still has the old rate.
+    await expect.poll(async () => Math.abs(((await audible())?.rate ?? 0) - 1)).toBeLessThan(0.06);
     await press("l", 4);
     await chipIs("3");
     await press("Space");
     await chipIs("0");
     await press("Space");
     await chipIs("1");
+  });
+
+  it("a pause right after Play, before anything runs, stays where Play was pressed (at 4× too)", async () => {
+    await page.evaluate(() => window.chrisCut.seek(1));
+    const at = await page.evaluate(() => {
+      const engine = window.chrisCut.engine as unknown as { play(): void; pause(): void; setRate(rate: number): void; readonly time: number };
+      engine.play();
+      engine.setRate(4);
+      // No frame runs meanwhile, so the clock is still held.
+      const from = performance.now();
+      while (performance.now() - from < 200);
+      engine.pause();
+      return engine.time;
+    });
+    expect(at).toBeCloseTo(1, 3);
   });
 
   it("U13: it stops at the end, and Play starts over at 1×", async () => {
