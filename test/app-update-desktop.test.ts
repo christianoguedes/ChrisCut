@@ -85,7 +85,10 @@ describe.skipIf(!canRun)("the desktop app updating itself", () => {
 
     // Restart and update: the app quits, the helper swaps the folders.
     const exited = new Promise((r) => app!.process().once("exit", r));
-    await restart.click();
+    // The app may be gone before Playwright hears that its click was done; a click that never happened leaves the app open and `exited` waiting.
+    await restart.click().catch((e: Error) => {
+      if (!/has been closed/.test(e.message)) throw e;
+    });
     await exited;
     app = undefined;
     const asar = path.join(installed, "resources", "app.asar");

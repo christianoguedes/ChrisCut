@@ -270,6 +270,8 @@ describe("resources and music in the editor", () => {
   });
 
   it("the chat can search and use music", async () => {
+    // The clips of the test before are the page's edits: saved first, or the chat's edit makes that save a conflict (409).
+    await page.waitForFunction(() => window.chrisCut.state().saveState === "saved");
     agent.script.push([
       { tools: [{ name: "search_music", input: { q: "happy" } }] },
       { tools: [{ name: "use_music", input: { id: "incompetech:Sunny Walk.mp3" } }] },

@@ -193,6 +193,19 @@ describe("sequence editor", () => {
     await poll(() => page.locator('audio[data-sound^="hf1#"]').count()).toBe(1);
   });
 
+  it("Play pressed while the page is still loading plays once it is ready", async () => {
+    await openByDoubleClick("hf1");
+    await page.evaluate(() => {
+      const s = window.chrisCut.sequence as unknown as { live: { load(url: string, html: string, time: number): Promise<void> }; liveUrl(): string; cur: { text: string }; play(): void };
+      void s.live.load(s.liveUrl(), s.cur.text, 0);
+      s.play();
+    });
+    await page.waitForFunction(() => window.chrisCut.sequence.state.time > 0.3, null, { timeout: 15000 });
+    await page.evaluate(() => window.chrisCut.sequence.stopPlayback());
+    // Stopped where it was, put on the nearest frame.
+    expect(await page.evaluate(() => window.chrisCut.sequence.state.time)).toBeGreaterThanOrEqual(0.3);
+  });
+
   it("dragging an element changes data-start in the file; Ctrl+Z restores the file", async () => {
     await openByDoubleClick("hf1");
     // The <audio> (0–1.2 s) half a second later.

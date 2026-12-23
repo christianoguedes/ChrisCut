@@ -65,6 +65,8 @@ export class LiveComposition {
   private loaded: Promise<void> = Promise.resolve();
   private source: Document | null = null;
   private wantTime = 0;
+  /** Play was asked for: a page that gets ready after that starts playing. */
+  private wantPlay = false;
   /** Bumped on every load: a late onload of an older load is ignored. */
   private gen = 0;
   onReady?: () => void;
@@ -105,7 +107,9 @@ export class LiveComposition {
         const wait = () => {
           if (gen !== this.gen) return resolve();
           if (this.ready) {
-            this.seek(this.wantTime);
+            // Play pressed while the page was still loading: it plays, it is not put back to paused.
+            if (this.wantPlay) this.play(this.wantTime);
+            else this.seek(this.wantTime);
             this.onReady?.();
             return resolve();
           }
@@ -130,6 +134,7 @@ export class LiveComposition {
 
   seek(t: number): void {
     this.wantTime = t;
+    this.wantPlay = false;
     const p = this.window?.__player;
     if (!p?.seek) return;
     try {
@@ -141,12 +146,14 @@ export class LiveComposition {
   }
   play(from: number): void {
     this.wantTime = from;
+    this.wantPlay = true;
     const p = this.window?.__player;
     if (!p?.play) return;
     p.seek?.(from);
     p.play();
   }
   pause(): void {
+    this.wantPlay = false;
     this.window?.__player?.pause?.();
   }
   /** The page's own clock (while playing). */
