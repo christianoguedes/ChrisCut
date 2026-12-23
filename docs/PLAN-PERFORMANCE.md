@@ -18,6 +18,7 @@ in order. Nothing in the app was changed for this document: it is the measuremen
   npx tsx scripts/perf/proxy-bench.mts
   npx tsx scripts/perf/ui-bench.mts e-ui-long [--cpu 4] [--profile]
   npx tsx scripts/perf/server-bench.mts
+  npx tsx scripts/perf/parallel-bench.mts b-cuts-150 --at-once 1,2,3
   ```
 
 ## 1. The scenarios
@@ -67,6 +68,12 @@ What was tried:
 - **Rendering in pieces** (`range`, which the plan already has): six 10 s pieces of the 150-cut
   timeline take 90 s in all and 2.3 GB at most. Same time, bounded memory. The sound alone, in
   one pass for the whole timeline, takes 10 s and 0.36 GB.
+- **Pieces side by side** (`parallel-bench.mts`, six pieces of the 150-cut timeline, on 4 cores):
+  one at a time 92 s, two at once 71 s, three at once 67 s (2.3, 4.7 and 7.0 GB held at once).
+  With the encoder taken away (what a graphics card leaves on the processor): 35 s, 24 s, 23 s.
+  The gain stops at the number of cores (4 here); a plain one-clip timeline gains nothing with
+  x264 (52 s against 49 s), which already uses every core. Memory is multiplied by the pieces
+  running, so how many run at once follows the machine's memory and cores.
 - **One decoder per source for a run of cuts** (a prototype graph: `select` of the kept ranges +
   `setpts`, picture only): 150 cuts in 56 s with 0.66 GB, 300 cuts in 54 s with 0.66 GB. Flat
   memory, and close to the time of a single clip (49 s).
