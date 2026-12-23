@@ -55,7 +55,7 @@ const RESOURCE_LABEL: Record<string, () => string> = {
   faceModel: () => t("appUpdate.res.faceModel"),
   footageModel: () => t("appUpdate.res.footageModel"),
   meaningModel: () => t("appUpdate.res.meaningModel"),
-  screenTextModel: () => t("screenText.title"),
+  screenTextModel: () => t("appUpdate.res.screenTextModel"),
 };
 
 const pct = (p?: { received: number; total: number }) => (p && p.total ? Math.min(100, Math.floor((p.received / p.total) * 100)) : 0);
@@ -217,6 +217,8 @@ export class AppUpdateMark {
 
 // ------------------------------------------------------------------ "What's new"
 
+const workingBadge = (r: UpdateResourceView) => stateBadge("upd-res-state", "working", `${pct(r.downloading)}%`, `${pct(r.downloading)}%`);
+
 /** The models of the version, with a button to download each (and all). */
 function resourceList(list: UpdateResourceView[], message: (text: string, kind?: "error" | "warn" | "info") => void): HTMLElement {
   const get = (ids: string[]) =>
@@ -233,10 +235,15 @@ function resourceList(list: UpdateResourceView[], message: (text: string, kind?:
       r.installed
         ? stateBadge("upd-res-state", "ready", t("appUpdate.installed"))
         : r.downloading
-          ? stateBadge("upd-res-state", "working", `${pct(r.downloading)}%`, `${pct(r.downloading)}%`)
+          ? workingBadge(r)
           : r.queued
             ? h("span", { class: "upd-res-size" }, t("appUpdate.queued"))
-            : h("button", { type: "button", class: "btn sm", "data-act": "update-resource", onclick: () => get([r.id]) }, t("appUpdate.download")),
+            : r.error
+              ? stateBadge("upd-res-state", "error", t("appUpdate.resFailed", { message: r.error }))
+              : null,
+      r.installed || r.downloading || r.queued
+        ? null
+        : h("button", { type: "button", class: "btn sm", "data-act": "update-resource", onclick: () => get([r.id]) }, r.error ? t("appUpdate.tryAgain") : t("appUpdate.download")),
     ),
   );
   const missing = list.filter((r) => !r.installed && !r.downloading && !r.queued);
@@ -258,9 +265,19 @@ export function openWhatsNew(message: (text: string, kind?: "error" | "warn" | "
   if (!v || !w || document.querySelector("dialog.upd-new")) return;
   const offerResources = v.notifyResources && !v.extras && versionResources(w.notes, v.resources).some((r) => !r.installed);
   const resBox = h("div", {});
+  let drawn = "";
   const drawResources = () => {
     const s = appUpdateState.get();
-    resBox.replaceChildren(offerResources && s ? resourceList(versionResources(w.notes, s.resources), message) : "");
+    if (!offerResources || !s) return;
+    const list = versionResources(w.notes, s.resources);
+    // Only the % moved: the buttons stay the same elements, so a click under way is not lost.
+    const shape = JSON.stringify(list.map((r) => ({ ...r, downloading: !!r.downloading })));
+    if (shape === drawn) {
+      for (const r of list) if (r.downloading) resBox.querySelector(`[data-res="${r.id}"] .upd-res-state`)?.replaceWith(workingBadge(r));
+      return;
+    }
+    drawn = shape;
+    resBox.replaceChildren(resourceList(list, message));
   };
   drawResources();
   const off = appUpdateState.on(drawResources);

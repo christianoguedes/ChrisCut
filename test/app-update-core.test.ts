@@ -26,6 +26,7 @@ import {
   type UpdateResourceView,
 } from "../src/core/app-update.js";
 import { highlight } from "./fake-release.js";
+import { MESSAGES } from "../src/i18n/messages/index.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -66,6 +67,8 @@ describe("release notes", () => {
     expect(ReleaseNotesSchema.safeParse({ highlights: Array.from({ length: MAX_HIGHLIGHTS + 1 }, (_, i) => highlight(`H${i}`)) }).success).toBe(false);
     expect(ReleaseNotesSchema.safeParse({ resources: ["elevenlabs"] }).success).toBe(false);
     expect(ReleaseNotesSchema.parse({})).toEqual({ important: false, highlights: [], resources: [] });
+    // Each has its name in the notices (the start screen reads it as `appUpdate.res.<id>`).
+    expect(UPDATE_RESOURCES.filter((id) => !(`appUpdate.res.${id}` in MESSAGES))).toEqual([]);
     expect(UPDATE_RESOURCES).toEqual(expect.arrayContaining(["whisperModel", "reframeModel", "faceModel", "footageModel", "meaningModel"]));
   });
 

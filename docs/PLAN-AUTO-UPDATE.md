@@ -139,7 +139,9 @@ copy sits next to the app.
   version of fixes, a chip next to the version at the foot ("0.6.1 ready · Restart").
 - **After updating:** "What's new" (editor: a dialog; start screen: the card in the same place) with the latest
   version's highlights and, when "Notify about new resources" is on, the new models with their size and a button
-  to download each.
+  to download each. The models asked for are written in the updater's state until they are here: closing the app
+  does not lose them (the next start goes on from where each stopped). One that failed shows a mark with the reason
+  and "Try again"; the list stays until the card is closed, so the last one also says "Downloaded".
 - **Settings › Updates:** the state with "Check now" and the main action; the switches, with tooltips:
 
 | Setting | Default |

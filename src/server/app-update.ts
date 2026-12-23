@@ -109,6 +109,8 @@ interface Persisted {
   /** The helper was started: read at the next start. */
   installing?: { version: string; from: string; skipped: string[] };
   lastCheck?: number;
+  /** The models the person asked for that are not here yet: resumed at the next start. */
+  resources?: UpdateResourceId[];
 }
 
 const HELPER_RESULTS = new Set<HelperResult>(["ok", "timeout", "move-old", "move-new"]);
@@ -160,7 +162,14 @@ export class AppUpdater {
   constructor(private readonly o: AppUpdaterOptions) {
     this.fetchFn = o.fetch ?? ((url, init) => netFetch(url, init));
     this.side = sidePaths(o.appRoot);
-    for (const r of Object.values(o.resources ?? {})) r?.onChange(() => this.changed(true));
+    for (const id of UPDATE_RESOURCES) {
+      const r = o.resources?.[id];
+      r?.onChange(() => {
+        // Here now, whoever downloaded it (Settings too): nothing left to resume.
+        if (this.state.resources?.includes(id) && r.status().installed) this.settled(id);
+        this.changed(true);
+      });
+    }
   }
 
   private get settings() {
@@ -199,6 +208,7 @@ export class AppUpdater {
         target: m?.success ? { manifest: m.data, ready: !!raw.target?.ready } : undefined,
         installing: raw.installing,
         lastCheck: typeof raw.lastCheck === "number" ? raw.lastCheck : undefined,
+        resources: Array.isArray(raw.resources) ? raw.resources.filter((id) => UPDATE_RESOURCES.includes(id)) : undefined,
       };
     } catch {
       this.state = {};
@@ -302,6 +312,9 @@ export class AppUpdater {
     first.unref?.();
     this.timers.push(first);
     this.changed();
+    // The models asked for that the app closed on: they go on from where they stopped.
+    const asked = this.state.resources?.filter((id) => !this.o.resources?.[id]?.status().installed) ?? [];
+    if (asked.length) this.downloadResources(asked);
   }
 
   private scheduled = false;
@@ -628,11 +641,24 @@ export class AppUpdater {
 
   // ---------------------------------------------------------------- the optional models
 
-  /** Downloads these models one after the other ("What's new", the start screen). */
+  /**
+   * Downloads these models one after the other ("What's new", the start screen).
+   * They are written down until they are here: closing the app does not lose them.
+   */
   downloadResources(ids: UpdateResourceId[]): void {
-    for (const id of ids) if (this.o.resources?.[id] && !this.resourceQueue.includes(id)) this.resourceQueue.push(id);
+    const known = ids.filter((id) => this.o.resources?.[id]);
+    for (const id of known) if (!this.resourceQueue.includes(id)) this.resourceQueue.push(id);
+    this.state.resources = [...new Set([...(this.state.resources ?? []), ...known])];
+    this.save();
     this.changed();
     void this.runResources();
+  }
+
+  /** A model asked for is here, or the person stopped it: it is not resumed at the next start. */
+  private settled(id: UpdateResourceId): void {
+    if (!this.state.resources?.includes(id)) return;
+    this.state.resources = this.state.resources.filter((x) => x !== id);
+    this.save();
   }
 
   /** "Always download extra resources": every optional model not downloaded yet, one at a time. */
@@ -656,8 +682,11 @@ export class AppUpdater {
         const r = this.o.resources?.[id];
         if (r && !r.status().installed) {
           await r.download().catch(() => {});
+          if (this.stopped) return;
           if (!r.status().installed) this.extrasFailed.add(id);
         }
+        // One that failed stays asked for (tried again at the next start, or with its button); one paused in Settings does not.
+        if (!r?.status().error) this.settled(id);
         this.resourceQueue.shift();
         this.changed();
       }
@@ -736,7 +765,7 @@ export function unsupportedView(current: string, settings: UserSettings, resourc
       const r = resources?.[id];
       if (!r) return [];
       const st = r.status();
-      return [{ id, size: st.size, installed: st.installed, ...(st.downloading ? { downloading: st.downloading } : {}) }];
+      return [{ id, size: st.size, installed: st.installed, ...(st.downloading ? { downloading: st.downloading } : {}), ...(st.error ? { error: st.error } : {}) }];
     }),
     installOnQuit: s.updateInstallOnQuit,
     notifyResources: s.updateNotifyResources,

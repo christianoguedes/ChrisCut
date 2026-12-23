@@ -168,6 +168,8 @@
       .upd-res .sz { margin-left: auto; color: var(--dim); font-size: 12px; }
       .upd-res button, .upd-acts button { padding: 6px 13px; font-size: 13px; border-radius: 8px; }
       .upd-res .ok { color: #6cc28a; font-size: 12px; }
+      .upd-res .bad { display: inline-flex; color: #e5a35a; }
+      .upd-res .bad svg { width: 15px; height: 15px; }
       .upd-acts { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
       .upd-acts .go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
       .upd-acts .go:hover { background: #ff7d5f; }
@@ -517,22 +519,37 @@
         }
         return box;
       };
+      let resOffered = false;
+      let drawnShape = "";
       // The version's models (What's new), when the person wants to hear of them.
       const resources = (notes) => {
         if (!upd.notifyResources || upd.extras) return null;
         const list = notes.resources.map((id) => upd.resources.find((r) => r.id === id)).filter(Boolean);
-        if (!list.some((r) => !r.installed)) return null;
+        // Once offered, the list stays to say each one is downloaded.
+        if (!resOffered && !list.some((r) => !r.installed)) return null;
+        resOffered = true;
         const box = el("div", "upd-res");
         const head = el("h4", "", tr("appUpdate.newResources"));
         head.dataset.tip = tr("appUpdate.resourcesTip");
         box.append(head);
         for (const r of list) {
           const row = el("div");
+          row.dataset.res = r.id;
           row.append(el("span", "", tr(`appUpdate.res.${r.id}`)), el("span", "sz", bytes(r.size)));
           if (r.installed) row.append(el("span", "ok", `✓ ${tr("appUpdate.installed")}`));
-          else if (r.downloading) row.append(el("span", "ok", `${pct(r.downloading)}%`));
+          else if (r.downloading) row.append(el("span", "ok pct", `${pct(r.downloading)}%`));
           else if (r.queued) row.append(el("span", "sz", tr("appUpdate.queued")));
-          else row.append(button(tr("appUpdate.download"), "", () => act("resources", [r.id])));
+          else {
+            if (r.error) {
+              const bad = el("span", "bad");
+              bad.dataset.tip = tr("appUpdate.resFailed", { message: r.error });
+              bad.setAttribute("role", "status");
+              bad.setAttribute("aria-label", bad.dataset.tip);
+              bad.append(icon('<path d="M12 3 2 20h20L12 3zM12 10v4M12 17h.01"/>'));
+              row.append(bad);
+            }
+            row.append(button(tr(r.error ? "appUpdate.tryAgain" : "appUpdate.download"), "", () => act("resources", [r.id])));
+          }
           box.append(row);
         }
         const missing = list.filter((r) => !r.installed && !r.downloading && !r.queued);
@@ -544,6 +561,16 @@
         upd = state;
         const card = $("upd");
         const chip = $("upd-chip");
+        // Only a model's % moved in What's new: the buttons stay the same elements, so a click under way is not lost.
+        const shape = state && state.whatsNew ? JSON.stringify(state, (k, v) => (k === "progress" ? undefined : k === "downloading" ? !!v : v)) : "";
+        if (shape && shape === drawnShape) {
+          for (const r of state.resources) {
+            const n = r.downloading && card.querySelector(`[data-res="${r.id}"] .pct`);
+            if (n) n.textContent = `${pct(r.downloading)}%`;
+          }
+          return;
+        }
+        drawnShape = shape;
         card.replaceChildren();
         card.hidden = true;
         chip.hidden = true;

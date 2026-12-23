@@ -84,12 +84,15 @@ export default {
   "appUpdate.downloadAll": { en: "Download all · {size}", pt: "Baixar todos · {size}", es: "Descargar todos · {size}", zh: "全部下载 · {size}" },
   "appUpdate.queued": { en: "In line", pt: "Na fila", es: "En cola", zh: "排队中" },
   "appUpdate.installed": { en: "Downloaded", pt: "Baixado", es: "Descargado", zh: "已下载" },
+  "appUpdate.resFailed": { en: "Not downloaded: {message}", pt: "Não foi baixado: {message}", es: "No se descargó: {message}", zh: "未能下载：{message}" },
+  "appUpdate.tryAgain": { en: "Try again", pt: "Tentar de novo", es: "Intentar de nuevo", zh: "重试" },
   "appUpdate.gotIt": { en: "Got it", pt: "Entendi", es: "Entendido", zh: "知道了" },
   "appUpdate.res.whisperModel": { en: "Local transcription", pt: "Transcrição local", es: "Transcripción local", zh: "本地转录" },
   "appUpdate.res.reframeModel": { en: "Auto reframe", pt: "Reenquadramento automático", es: "Reencuadre automático", zh: "自动重新构图" },
   "appUpdate.res.faceModel": { en: "Who speaks (faces)", pt: "Quem fala (rostos)", es: "Quién habla (rostros)", zh: "谁在说话（人脸）" },
   "appUpdate.res.footageModel": { en: "Search by picture", pt: "Busca pela imagem", es: "Búsqueda por imagen", zh: "按画面搜索" },
   "appUpdate.res.meaningModel": { en: "Search by meaning", pt: "Busca pelo sentido", es: "Búsqueda por sentido", zh: "按语义搜索" },
+  "appUpdate.res.screenTextModel": { en: "Read the text on screen", pt: "Ler o texto na tela", es: "Leer el texto en pantalla", zh: "读取屏幕上的文字" },
 
   // ---- Settings › Updates
   "appUpdate.section": { en: "Updates", pt: "Atualizações", es: "Actualizaciones", zh: "更新" },

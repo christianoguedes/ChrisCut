@@ -397,6 +397,75 @@ describe("extra resources", () => {
     await expect.poll(() => u.view().resources.find((r) => r.id === "meaningModel")?.installed).toBe(true);
     expect(log).toEqual(["meaningModel"]);
   });
+
+  it("models asked for and not finished go on at the next start; one paused or here does not", async () => {
+    const s = await setup();
+    const log: string[] = [];
+    // The app closes while the first one downloads: the second never started.
+    let release = () => {};
+    const held = { ...fakeResource(755e6, log, "footageModel"), download: () => new Promise<void>((r) => (release = r)) };
+    const first = updater(s, { resources: { footageModel: held, faceModel: fakeResource(5e6, log, "faceModel") } });
+    await first.start();
+    first.downloadResources(["footageModel", "faceModel"]);
+    expect(first.view().resources.map((r) => r.queued)).toEqual([true, true]);
+    await first.stop();
+    release();
+    expect(log).toEqual([]);
+    const again = { footageModel: fakeResource(755e6, log, "footageModel"), faceModel: fakeResource(5e6, log, "faceModel") };
+    const second = updater(s, { resources: again });
+    await second.start();
+    await expect.poll(() => second.view().resources.map((r) => r.installed)).toEqual([true, true]);
+    expect(log).toEqual(["footageModel", "faceModel"]);
+    // Both are here: removing one later does not bring it back by itself.
+    again.faceModel.installed = false;
+    await second.stop();
+    const third = updater(s, { resources: again });
+    await third.start();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(log).toHaveLength(2);
+    // Paused in Settings (over, not installed, no error): not asked for any more.
+    const paused = { ...again.faceModel, status: () => ({ installed: false, size: 5e6 }), download: async () => void log.push("paused") };
+    await third.stop();
+    const fourth = updater(s, { resources: { faceModel: paused } });
+    await fourth.start();
+    fourth.downloadResources(["faceModel"]);
+    await expect.poll(() => fourth.view().resources[0]).toEqual({ id: "faceModel", size: 5e6, installed: false });
+    await fourth.stop();
+    const fifth = updater(s, { resources: { faceModel: paused } });
+    await fifth.start();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(log.filter((x) => x === "paused")).toHaveLength(1);
+  });
+
+  it("one that failed says why, and is tried again when asked and at the next start", async () => {
+    const s = await setup();
+    const log: string[] = [];
+    let fail = true;
+    let error: string | undefined;
+    const r = fakeResource(5e6, log, "faceModel");
+    const flaky: UpdateResource = {
+      ...r,
+      status: () => ({ installed: r.installed, size: 5e6, ...(error ? { error } : {}) }),
+      download: async () => {
+        error = undefined;
+        if (fail) {
+          log.push("failed");
+          error = "no network";
+        } else await r.download();
+      },
+    };
+    const u = updater(s, { resources: { faceModel: flaky } });
+    await u.start();
+    u.downloadResources(["faceModel"]);
+    await expect.poll(() => u.view().resources[0]).toEqual({ id: "faceModel", size: 5e6, installed: false, error: "no network" });
+    u.downloadResources(["faceModel"]);
+    await expect.poll(() => log).toEqual(["failed", "failed"]);
+    await u.stop();
+    fail = false;
+    const next = updater(s, { resources: { faceModel: flaky } });
+    await next.start();
+    await expect.poll(() => next.view().resources[0].installed).toBe(true);
+  });
 });
 
 describe("routes", () => {

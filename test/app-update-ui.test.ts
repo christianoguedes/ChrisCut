@@ -323,4 +323,45 @@ describe("the start screen", () => {
     await p.close();
     expect(errors).toEqual([]);
   });
+
+  it("a model's download says how it goes: %, why it failed, and Downloaded for the last one too", async () => {
+    const notes: ReleaseNotes = { ...RUNNING, resources: ["screenTextModel", "faceModel"] };
+    const state = (screen: Partial<AppUpdateView["resources"][number]>, face: Partial<AppUpdateView["resources"][number]>) =>
+      view({
+        whatsNew: { version: "0.5.0", notes, skipped: [] },
+        resources: [
+          { id: "screenTextModel", size: 31_000_000, installed: false, ...screen },
+          { id: "faceModel", size: 5_000_000, installed: false, ...face },
+        ],
+      });
+    const p = await startScreen(state({ downloading: { received: 10, total: 100 } }, {}));
+    const push = (v: AppUpdateView) =>
+      p.evaluate((s) => {
+        const w = window as unknown as { __state: unknown; __push: (v: unknown) => void };
+        w.__state = s;
+        w.__push(s);
+      }, v);
+    const rows = p.locator("#upd .upd-res > div");
+    await rows.first().waitFor();
+    const name = [t("appUpdate.res.screenTextModel"), t("appUpdate.res.faceModel")];
+    expect(await rows.allTextContents()).toEqual([`${name[0]}31 MB10%`, `${name[1]}5 MB${t("appUpdate.download")}`]);
+    // The % moves between the press and the release of a click: the click still counts.
+    const box = (await rows.nth(1).locator("button").boundingBox())!;
+    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await p.mouse.down();
+    await push(state({ downloading: { received: 55, total: 100 } }, {}));
+    await p.mouse.up();
+    expect(await rows.first().textContent()).toBe(`${name[0]}31 MB55%`);
+    await expect.poll(() => acts(p)).toEqual([["resources", ["faceModel"]]]);
+    // Failed: a mark with the reason, and Try again.
+    await push(state({ installed: true }, { error: "no network" }));
+    expect(await rows.allTextContents()).toEqual([`${name[0]}31 MB✓ ${t("appUpdate.installed")}`, `${name[1]}5 MB${t("appUpdate.tryAgain")}`]);
+    expect(await rows.nth(1).locator(".bad").getAttribute("data-tip")).toBe(t("appUpdate.resFailed", { message: "no network" }));
+    if (process.env.UPDATE_SHOT) await p.screenshot({ path: path.join(process.env.UPDATE_SHOT, "start-models.png") });
+    // The last one here: the list stays and says so.
+    await push(state({ installed: true }, { installed: true }));
+    expect(await rows.allTextContents()).toEqual(name.map((n, i) => `${n}${i ? 5 : 31} MB✓ ${t("appUpdate.installed")}`));
+    await p.close();
+    expect(errors).toEqual([]);
+  });
 });
