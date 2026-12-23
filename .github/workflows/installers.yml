@@ -564,6 +564,8 @@ jobs:
         env:
           CHRISCUT_SKIP_WEB_BUILD: "1"
           CHRISCUT_PACKAGED_APP: release/linux-unpacked/chriscut
+          CHRIS_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
+          CHRIS_FFPROBE: ${{ github.workspace }}/vendor/ffmpeg/ffprobe
       - uses: actions/upload-artifact@v4
         with:
           name: linux
