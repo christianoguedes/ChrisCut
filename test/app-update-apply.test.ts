@@ -5,14 +5,19 @@
  * asked, and the next start reads its result. When the new app cannot be moved
  * in, the old one is put back. `sh` here and on macOS; PowerShell on the
  * Windows runner of installers.yml.
+ *
+ * Ubuntu's helper hands the downloaded `.deb` to apt through `pkexec`: here with
+ * stand-ins for the two (what they are asked, the password window closed, apt
+ * failing); with CHRISCUT_REAL_DEB (a built `.deb`, the `linux-install` job of
+ * installers.yml) the real `pkexec` and the real apt install the real package.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, readFile, rename } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { t } from "../src/i18n/index.js";
-import { AppUpdater, sidePaths } from "../src/server/app-update.js";
+import { AppUpdater, ownedByPackage, sidePaths } from "../src/server/app-update.js";
 import { UserSettings } from "../src/server/settings.js";
 import { fakeRelease, highlight, PLATFORM, writeTree, type FakeRelease } from "./fake-release.js";
 import { freshDir } from "./helpers.js";
@@ -143,3 +148,131 @@ describe("the install helper", () => {
     expect(after.view().error).toBe(t("appUpdate.errInstall", { reason: "move-new" }));
   });
 });
+
+/**
+ * A copy that is a package of the system, with its update downloaded. `tools`: a folder put first in
+ * the helper's PATH (stand-ins for pkexec and apt-get); without it the system's own are used.
+ */
+async function readyPackage(name: string, pkg: { name: string; bytes?: Buffer; file?: string }, tools?: string) {
+  const base = await freshDir(`app-update-apply-${name}`);
+  const newApp = path.join(base, "new-app");
+  await writeTree(newApp, { "resources/app.asar": "new" });
+  // What the helper opens when it is done: it leaves a mark next to itself.
+  const run = path.join(base, "relaunch.sh");
+  await writeFile(run, '#!/bin/sh\necho ran > "$0.ran"\n');
+  await chmod(run, 0o755);
+  rel = await fakeRelease({ dir: base, version: "9.9.9", newApp, package: pkg });
+  const settings = await new UserSettings(path.join(base, "settings", "settings.json")).load();
+  await settings.update({ onboarded: true });
+  const helpers: Promise<number | null>[] = [];
+  const make = (pid?: number) => {
+    const u = new AppUpdater({
+      current: "0.0.1",
+      platform: PLATFORM,
+      appRoot: path.join(base, "apps", "ChrisCut"),
+      systemPackage: true,
+      settings,
+      dir: path.join(base, "settings", "update"),
+      notesDir: path.join(base, "notes"),
+      feedUrl: rel!.feedUrl,
+      checkDelayMs: 3_600_000,
+      relaunch: run,
+      pid,
+      quit: () => {},
+      runHelper: (command, args, cwd) => {
+        const c = spawn(command, args, { cwd, stdio: "ignore", env: tools ? { ...process.env, PATH: `${tools}${path.delimiter}${process.env.PATH}` } : process.env });
+        children.push(c);
+        helpers.push(new Promise((r) => c.on("exit", (code) => r(code))));
+      },
+    });
+    updaters.push(u);
+    return u;
+  };
+  const result = path.join(base, "settings", "update", "result.txt");
+  return { base, make, helpers, run, result, deb: path.join(base, "settings", "update", "9.9.9", pkg.name) };
+}
+
+/** Stand-ins: `pkexec` writes what it was asked and runs it, or ends with `exit`; `apt-get` copies the package it is given. */
+async function fakeTools(dir: string, o: { pkexec?: number; apt?: number } = {}): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const log = path.join(dir, "log.txt");
+  await writeFile(path.join(dir, "pkexec"), `#!/bin/sh\necho "pkexec $*" >> "${log}"\n${o.pkexec ? `exit ${o.pkexec}` : 'exec "$@"'}\n`);
+  await writeFile(path.join(dir, "apt-get"), `#!/bin/sh\necho "apt-get $*" >> "${log}"\nfor a in "$@"; do last="$a"; done\ncp "$last" "${path.join(dir, "installed.deb")}"\nexit ${o.apt ?? 0}\n`);
+  for (const f of ["pkexec", "apt-get"]) await chmod(path.join(dir, f), 0o755);
+  return dir;
+}
+
+describe.skipIf(WIN)("the package helper (Ubuntu's .deb)", () => {
+  const DEB = { name: "ChrisCut-9.9.9-linux-x64.deb", bytes: Buffer.from("a package, as far as this test goes") };
+
+  it("waits for the app to end, has apt install the package through pkexec, and opens the app again", { timeout: 120_000 }, async () => {
+    const tools = await fakeTools(path.join(await freshDir("app-update-apply-pkg-tools"), "bin"));
+    const s = await readyPackage("pkg-ok", DEB, tools);
+    const app = fakeApp(1500);
+    const u = s.make(app.pid);
+    await u.start();
+    await u.check();
+    await expect.poll(() => u.view().phase).toBe("ready");
+    expect(u.restartAndInstall()).toBe(true);
+    expect(u.installAtQuit()).toBe(true);
+    // Nothing is asked while the app runs.
+    expect(existsSync(path.join(tools, "log.txt"))).toBe(false);
+    expect(await s.helpers[0]).toBe(0);
+    expect((await readFile(path.join(tools, "log.txt"), "utf8")).trim().split("\n")).toEqual([
+      `pkexec apt-get install -y -o DPkg::Lock::Timeout=120 ${s.deb}`,
+      `apt-get install -y -o DPkg::Lock::Timeout=120 ${s.deb}`,
+    ]);
+    expect((await readFile(path.join(tools, "installed.deb"))).equals(DEB.bytes)).toBe(true);
+    expect((await readFile(s.result, "utf8")).trim()).toBe("ok");
+    await expect.poll(() => existsSync(`${s.run}.ran`), { timeout: 30_000 }).toBe(true);
+  });
+
+  it("the password window closed, or apt failing: the app opens again, says which, and the update stays ready", { timeout: 120_000 }, async () => {
+    for (const [name, tool, word, message] of [
+      ["pkg-cancel", { pkexec: 126 }, "cancelled", t("appUpdate.errInstallCancelled")],
+      ["pkg-apt", { apt: 100 }, "package", t("appUpdate.errInstallPackage", { reason: "package" })],
+    ] as const) {
+      const tools = await fakeTools(path.join(await freshDir(`app-update-apply-${name}-tools`), "bin"), tool);
+      const s = await readyPackage(name, DEB, tools);
+      const u = s.make(fakeApp(300).pid);
+      await u.start();
+      await u.check();
+      await expect.poll(() => u.view().phase).toBe("ready");
+      expect(u.restartAndInstall()).toBe(true);
+      expect(u.installAtQuit()).toBe(true);
+      expect(await s.helpers[0], name).not.toBe(0);
+      expect((await readFile(s.result, "utf8")).trim()).toBe(word);
+      await expect.poll(() => existsSync(`${s.run}.ran`), { timeout: 30_000 }).toBe(true);
+      await u.stop();
+      const after = s.make();
+      await after.start();
+      expect(after.view().error).toBe(message);
+      expect(after.view().phase).toBe("ready");
+      await after.stop();
+      await rel?.close();
+      rel = null;
+    }
+  });
+
+  // installers.yml, on Ubuntu: nothing stands in for anything.
+  it.skipIf(!process.env.CHRISCUT_REAL_DEB)("for real: the real pkexec and apt install the built .deb, and the app is the package's", { timeout: 600_000 }, async () => {
+    const file = process.env.CHRISCUT_REAL_DEB!;
+    const s = await readyPackage("pkg-real", { name: path.basename(file), file });
+    const u = s.make(fakeApp(1500).pid);
+    await u.start();
+    await u.check();
+    await expect.poll(() => u.view().phase, { timeout: 300_000, interval: 500 }).toBe("ready");
+    expect(u.restartAndInstall()).toBe(true);
+    expect(u.installAtQuit()).toBe(true);
+    const code = await s.helpers[0];
+    const log = await readFile(`${s.result}.log`, "utf8").catch(() => "(no log)");
+    expect(code, log).toBe(0);
+    expect((await readFile(s.result, "utf8")).trim()).toBe("ok");
+    expect(log).toMatch(/Setting up chriscut/);
+    await expect.poll(() => existsSync(`${s.run}.ran`), { timeout: 30_000 }).toBe(true);
+    // The installed program is the package's: the desktop app then updates this way.
+    expect(ownedByPackage("/opt/ChrisCut/chriscut")).toBe(true);
+    expect(ownedByPackage(s.run)).toBe(false);
+  });
+});
+

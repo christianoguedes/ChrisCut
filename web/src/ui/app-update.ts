@@ -95,7 +95,7 @@ function actionButtons(v: AppUpdateView & { latest: NonNullable<AppUpdateView["l
       .then((s) => appUpdateState.set(s))
       .catch((e: Error) => o.message(e.message, "error"));
   if (v.phase === "ready") {
-    const out: HTMLElement[] = [h("button", { type: "button", class: "btn primary", "data-act": "update-restart", onclick: run(() => api.appUpdateInstall()) }, t("appUpdate.restart"))];
+    const out: HTMLElement[] = [h("button", { type: "button", class: "btn primary", "data-act": "update-restart", ...(v.systemPackage ? { "data-tip": t("appUpdate.restartPasswordTip") } : {}), onclick: run(() => api.appUpdateInstall()) }, t("appUpdate.restart"))];
     if (v.installOnQuit && o.close) out.push(h("button", { type: "button", class: "btn", "data-act": "update-on-quit", "data-tip": t("appUpdate.onQuitTip"), onclick: () => o.close?.() }, t("appUpdate.onQuit")));
     return out;
   }
@@ -386,7 +386,8 @@ export function updatesSection(o: {
       { class: "set-card" },
       toggle("updateCheck", t("appUpdate.set.check"), t("appUpdate.set.checkTip")),
       toggle("updateDownload", t("appUpdate.set.download"), t("appUpdate.set.downloadTip")),
-      toggle("updateInstallOnQuit", t("appUpdate.set.installOnQuit"), t("appUpdate.set.installOnQuitTip")),
+      // A system package (Ubuntu) asks for the password to install: never by itself at quit.
+      appUpdateState.get()?.systemPackage ? null : toggle("updateInstallOnQuit", t("appUpdate.set.installOnQuit"), t("appUpdate.set.installOnQuitTip")),
       toggle("updateOnBattery", t("appUpdate.set.onBattery"), t("appUpdate.set.onBatteryTip")),
       toggle("updateNotifyResources", t("appUpdate.set.notifyResources"), t("appUpdate.set.notifyResourcesTip")),
       toggle("updateExtras", t("appUpdate.set.extras"), t("appUpdate.set.extrasTip")),

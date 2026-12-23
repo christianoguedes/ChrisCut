@@ -1,8 +1,8 @@
 CHRISCUT TERMS OF USE AND PRIVACY POLICY
 
-Last updated: December 20, 2026
+Last updated: December 23, 2026
 
-These terms govern the use of the ChrisCut application ("ChrisCut", "app"), an AI video editor for desktop (Windows and macOS) maintained by an independent developer ("we"). By installing or using ChrisCut, you agree to these terms and to the privacy policy below. If you do not agree, do not install or use the app.
+These terms govern the use of the ChrisCut application ("ChrisCut", "app"), an AI video editor for desktop (Windows, macOS and Ubuntu) maintained by an independent developer ("we"). By installing or using ChrisCut, you agree to these terms and to the privacy policy below. If you do not agree, do not install or use the app.
 
 
 PART 1 - TERMS OF USE
@@ -45,7 +45,7 @@ Some features depend on third-party services (Anthropic, OpenAI, Google, ElevenL
 
 5. Third-party programs
 
-ChrisCut includes open source programs, each under its own license; the list and the texts are in "About ChrisCut". Some components are downloaded when you ask (the AI assistants' programs, the transcription, auto reframe and footage search models, and Remotion; the models also by themselves if you turn on "Always download extra resources") and follow their authors' licenses; Remotion requires you to declare your license.
+ChrisCut's own source code is open source, published under the Apache License 2.0 (the LICENSE file of its repository). ChrisCut also includes open source programs, each under its own license; the list and the texts are in "About ChrisCut". Some components are downloaded when you ask (the AI assistants' programs, the transcription, auto reframe and footage search models, and Remotion; the models also by themselves if you turn on "Always download extra resources") and follow their authors' licenses; Remotion requires you to declare your license.
 
 6. Your content
 

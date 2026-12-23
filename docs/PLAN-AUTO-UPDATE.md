@@ -68,13 +68,35 @@ detached PowerShell has no console and ends without running the script (`runDeta
 
 - the browser and `chriscut serve` (no desktop app), development runs (`app.isPackaged` false, unless
   `CHRISCUT_UPDATE_FEED` points at a test feed);
-- Linux: the app is a `.deb` installed by `apt` in a folder of the system, so it never replaces itself. It still
-  checks, tells about the new version and shows "What's new"; the notice is "manual" with the reason `package`
-  ("run the install command again": `install.sh`);
+- Linux, a copy that cannot hand a package to `apt` (see "Ubuntu: the update is the `.deb`" below): the notice is
+  "manual" with the reason `package` ("run the install command again": `install.sh`);
 - the app runs from the `.dmg`, from a translocated folder (macOS opened it in place from Downloads), or from a
   folder the person cannot write to: the notice offers the download page instead ("manual").
 
 The first version with the updater (0.6.0) is installed by hand: 0.5.0 has no updater.
+
+
+### Ubuntu: the update is the `.deb`
+
+On Ubuntu the app is a `.deb` installed by `apt` in a folder of the system (`/opt/ChrisCut`), so it cannot swap its
+own folder, and files changed behind `dpkg`'s back would leave the system saying the old version is installed. The
+update is the release's whole package instead (`systemPackage` in `AppUpdater`):
+
+- `update.json` carries it under `packages["linux-x64"]` (name, size, SHA-256; written by
+  `scripts/update-pack.ts --package`, there is no pack for Linux);
+- the app downloads it to `<settings folder>/update/<version>/` like any update (in the background, resumable with a
+  Range request, held on battery and during a render, checked against the SHA-256) and becomes "ready";
+- **Restart and update** quits the app and a helper (`HELPER_PKG_SH`) runs `pkexec apt-get install -y <the .deb>`:
+  the system asks for the administrator password in its own window, apt installs the package as it would by hand
+  (its dependencies, the AppArmor profile), and the app opens again, the new one or, when the window was closed or
+  apt failed, the one that was there, which says so (`cancelled`, `package`) and keeps the update ready;
+- it is **never installed by itself when the app quits**: that would be a password window nobody asked for, so
+  "Install when the app quits" is not offered there (`AppUpdateView.systemPackage`);
+- the app does this only when its program belongs to a package (`dpkg-query -S`) and `pkexec` is there
+  (`ownedByPackage`; the `.deb` recommends `pkexec`); otherwise, and for a release with no package, the notice is
+  "manual" with the reason `package`.
+
+The whole package is downloaded each time (about 500 MB), not only what changed.
 
 ## 3. Release notes
 

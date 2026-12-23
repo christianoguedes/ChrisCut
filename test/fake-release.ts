@@ -2,15 +2,18 @@
  * A fake GitHub release for the updater's tests (docs/PLAN-AUTO-UPDATE.md):
  * `update.json` at the "latest" address and, under `download/v<version>/`, the
  * pack (with HTTP Range, or without when `noRange`) and its index, made from
- * a folder standing for the new app. Records every request, can cut the next
- * pack answer after some bytes, and can serve a tampered pack.
+ * a folder standing for the new app; with `package`, also a whole package
+ * (Ubuntu's `.deb`). Records every request, can cut the next answer of the
+ * pack or the package after some bytes, and can serve either tampered.
  */
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { EMPTY_NOTES, type ReleaseNotes, type UpdateManifest } from "../src/core/app-update.js";
-import { buildPack } from "../src/server/app-update-pack.js";
+import { buildPack, sha256File } from "../src/server/app-update-pack.js";
 
 export const PLATFORM = `${process.platform}-${process.arch}`;
 
@@ -32,7 +35,7 @@ export interface FakeRelease {
   url: string;
   feedUrl: string;
   manifest: UpdateManifest | null;
-  /** Requests for the pack: their Range header and the bytes sent. */
+  /** Requests for the pack (or the package): their Range header and the bytes sent. */
   packRequests: { range?: string; sent: number }[];
   requests: string[];
   /** Answer the pack whole, ignoring Range. */
@@ -53,6 +56,8 @@ export async function fakeRelease(o: {
   history?: string[];
   changes?: number;
   platform?: string;
+  /** A whole package of this platform (`packages` of update.json): a file on disk (served in pieces), or its bytes. */
+  package?: { name: string; bytes?: Buffer; file?: string };
 }): Promise<FakeRelease> {
   const out = path.join(o.dir, "release-out");
   const platform = o.platform ?? PLATFORM;
@@ -63,6 +68,10 @@ export async function fakeRelease(o: {
     [path.basename(built.pack.file), pack],
     [path.basename(built.indexFile.file), index],
   ]);
+  const pkg = o.package?.bytes ?? null;
+  if (o.package && pkg) files.set(o.package.name, pkg);
+  // A real package is too big to hold: its size and SHA-256 are read once, its bytes streamed.
+  const pkgFile = o.package?.file ? { file: o.package.file, size: (await stat(o.package.file)).size, sha256: await sha256File(o.package.file) } : null;
   const rel: FakeRelease = {
     url: "",
     feedUrl: "",
@@ -84,10 +93,17 @@ export async function fakeRelease(o: {
       return void res.end(JSON.stringify(rel.manifest));
     }
     const m = /^\/download\/v([\d.]+)\/(.+)$/.exec(url);
+    if (m && m[1] === o.version && pkgFile && decodeURIComponent(m[2]) === o.package!.name) {
+      const from = Number(/^bytes=(\d+)-$/.exec(req.headers.range ?? "")?.[1] ?? 0);
+      rel.packRequests.push({ range: req.headers.range, sent: pkgFile.size - from });
+      res.writeHead(from ? 206 : 200, { "content-length": String(pkgFile.size - from), ...(from ? { "content-range": `bytes ${from}-${pkgFile.size - 1}/${pkgFile.size}` } : {}) });
+      return void createReadStream(pkgFile.file, { start: from }).pipe(res);
+    }
     const body = m && m[1] === o.version ? files.get(decodeURIComponent(m[2])) : undefined;
     if (!body) return void res.writeHead(404).end("Not Found");
+    const big = body === pack || body === pkg;
     let data = body;
-    if (body === pack && rel.tamperAt !== null) {
+    if (big && rel.tamperAt !== null) {
       data = Buffer.from(body);
       data[rel.tamperAt] ^= 0xff;
     }
@@ -103,7 +119,7 @@ export async function fakeRelease(o: {
       headers["content-range"] = `bytes ${start}-${end}/${data.length}`;
     }
     const chunk = data.subarray(start, end + 1);
-    if (body === pack) {
+    if (big) {
       const cut = rel.cutAfter;
       rel.cutAfter = null;
       rel.packRequests.push({ range: req.headers.range, sent: cut !== null ? Math.min(cut, chunk.length) : chunk.length });
@@ -130,6 +146,9 @@ export async function fakeRelease(o: {
     history: o.history ?? [o.version],
     url: `${rel.url}/tag/v${o.version}`,
     download: `${rel.url}/download/v${o.version}/`,
+    packages: o.package
+      ? { [platform]: pkgFile ? { name: o.package.name, size: pkgFile.size, sha256: pkgFile.sha256 } : { name: o.package.name, size: pkg!.length, sha256: createHash("sha256").update(pkg!).digest("hex") } }
+      : {},
     platforms: {
       [platform]: {
         pack: { name: path.basename(built.pack.file), size: built.pack.size, sha256: built.pack.sha256 },

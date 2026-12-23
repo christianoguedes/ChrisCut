@@ -6,6 +6,7 @@ export default {
   "about.title": { en: "About {name}", pt: "Sobre o {name}", es: "Acerca de {name}", zh: "关于 {name}" },
   "about.version": { en: "version {version}", pt: "versão {version}", es: "versión {version}", zh: "版本 {version}" },
   "about.author": { en: "Author", pt: "Autor", es: "Autor", zh: "作者" },
+  "about.license": { en: "License", pt: "Licença", es: "Licencia", zh: "许可证" },
   "about.repository": { en: "Repository", pt: "Repositório", es: "Repositorio", zh: "代码仓库" },
   "about.terms": { en: "Terms of use and privacy", pt: "Termos de uso e privacidade", es: "Términos de uso y privacidad", zh: "使用条款与隐私" },
   "about.licenses": { en: "Open source licenses", pt: "Licenças de código aberto", es: "Licencias de código abierto", zh: "开源许可证" },

@@ -7,10 +7,16 @@
  * Writes `ChrisCut-<v>-<platform>.pack`, `….index.json.gz` and `….update-asset.json`
  * (the names, sizes and SHA-256 that scripts/update-manifest.ts puts in update.json).
  * The version defaults to package.json's.
+ *
+ * Ubuntu's update is the `.deb` itself (apt installs it), so there is nothing to pack:
+ *
+ *   npx tsx scripts/update-pack.ts --package release/ChrisCut-X.Y.Z-linux-x64.deb --platform linux-x64
+ *
+ * only writes the `….update-asset.json` with the package's name, size and SHA-256.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { buildPack } from "../src/server/app-update-pack.js";
+import { buildPack, sha256File } from "../src/server/app-update-pack.js";
 
 const args = process.argv.slice(2);
 const opt = (name: string) => {
@@ -19,12 +25,27 @@ const opt = (name: string) => {
 };
 const root = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--"));
 const platform = opt("platform");
-if (!root || !platform) {
-  console.error("usage: update-pack.ts <app folder> --platform <win32-x64|darwin-arm64> [--out dir] [--version X.Y.Z]");
+const pkg = opt("package");
+if ((!root && !pkg) || !platform) {
+  console.error("usage: update-pack.ts <app folder> --platform <win32-x64|darwin-arm64> [--out dir] [--version X.Y.Z]\n       update-pack.ts --package <file.deb> --platform linux-x64 [--out dir] [--version X.Y.Z]");
   process.exit(2);
 }
 const version = opt("version") ?? (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
 const out = opt("out") ?? path.join("release", "update");
+
+if (pkg) {
+  const name = path.basename(pkg);
+  if (!name.includes(version)) {
+    console.error(`update-pack: ${name} is not version ${version}`);
+    process.exit(1);
+  }
+  const asset = { platform, version, package: { name, size: statSync(pkg).size, sha256: await sha256File(pkg) } };
+  mkdirSync(out, { recursive: true });
+  writeFileSync(path.join(out, `ChrisCut-${version}-${platform}.update-asset.json`), JSON.stringify(asset, null, 2) + "\n");
+  console.log(`${platform} ${version}: package ${name}, ${(asset.package.size / 1e6).toFixed(1)} MB`);
+  process.exit(0);
+}
+if (!root) process.exit(2);
 
 const t0 = Date.now();
 const built = await buildPack(path.resolve(root), out, { version, platform });

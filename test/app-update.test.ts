@@ -5,7 +5,9 @@
  * a cut connection resumes, a server without Range, a bad piece, nothing
  * newer, a platform without a pack, the copies that cannot update themselves,
  * the holds (battery, a render), downloads off, the install at quit, the state
- * after a restart and "What's new", the extra resources, the HTTP routes.
+ * after a restart and "What's new", the extra resources, the HTTP routes; and
+ * the copy that is a package of the system (Ubuntu's .deb): the whole package
+ * downloaded, handed to apt only when the person asks.
  */
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -61,7 +63,7 @@ const NEW_APP = {
 };
 const keep = (rel: string) => /^Uninstall [^/]*\.exe$/i.test(rel);
 
-async function setup(o: { notes?: Parameters<typeof fakeRelease>[0]["notes"]; version?: string; history?: string[] } = {}) {
+async function setup(o: { notes?: Parameters<typeof fakeRelease>[0]["notes"]; version?: string; history?: string[]; package?: Parameters<typeof fakeRelease>[0]["package"] } = {}) {
   const base = path.join(dir, `case-${++n}`);
   const installed = path.join(base, "apps", "ChrisCut");
   const newApp = path.join(base, "new-app");
@@ -71,7 +73,7 @@ async function setup(o: { notes?: Parameters<typeof fakeRelease>[0]["notes"]; ve
     const { chmod } = await import("node:fs/promises");
     await chmod(path.join(newApp, "locales", "pt.pak"), 0o755);
   }
-  rel = await fakeRelease({ dir: base, version: o.version ?? "0.6.0", newApp, notes: o.notes ?? { highlights: [highlight("Edit with AI")] }, history: o.history });
+  rel = await fakeRelease({ dir: base, version: o.version ?? "0.6.0", newApp, notes: o.notes ?? { highlights: [highlight("Edit with AI")] }, history: o.history, package: o.package });
   const settings = await new UserSettings(path.join(base, "settings", "settings.json")).load();
   await settings.update({ onboarded: true });
   const notesDir = path.join(base, "notes");
@@ -258,7 +260,7 @@ describe("check", () => {
     await dmg.check();
     expect(dmg.view().phase).toBe("manual");
     expect(dmg.view().manual).toBe("dmg");
-    // Linux: apt owns the app's folder, so the app only tells (the install command again).
+    // Linux, a copy that cannot hand a .deb to apt (not installed from it, no pkexec): the install command again.
     const deb = updater(s, { platform: "linux-x64", manual: "package", dir: path.join(s.base, "settings", "update-deb") });
     await deb.start();
     await deb.check();
@@ -352,6 +354,108 @@ describe("install", () => {
     await u.start();
     expect(u.view().whatsNew).toBeUndefined();
     await expect.poll(() => s.settings.value.updateSeenVersion).toBe("0.5.0");
+  });
+});
+
+describe("a package of the system (Ubuntu's .deb)", () => {
+  const DEB = { name: "ChrisCut-0.6.0-linux-x64.deb", bytes: Buffer.from(noise(150_000, 9)) };
+  const debFile = (s: Awaited<ReturnType<typeof setup>>) => path.join(s.base, "settings", "update", "0.6.0", DEB.name);
+
+  it("downloads the whole package, going on from where a cut connection stopped, and checks it", async () => {
+    const s = await setup({ package: DEB });
+    rel!.cutAfter = 40_000;
+    const u = updater(s, { systemPackage: true, retryMs: 50 });
+    await u.start();
+    await u.check();
+    await expect.poll(() => u.view().phase, { timeout: 15_000 }).toBe("ready");
+    expect((await readFile(debFile(s))).equals(DEB.bytes)).toBe(true);
+    expect(existsSync(`${debFile(s)}.part`)).toBe(false);
+    // The second request asks for the rest only; the pack of the other systems is never touched.
+    expect(rel!.packRequests).toHaveLength(2);
+    expect(rel!.packRequests[0].range).toBeUndefined();
+    const from = Number(/^bytes=(\d+)-$/.exec(rel!.packRequests[1].range ?? "")?.[1]);
+    expect(from).toBeGreaterThan(0);
+    expect(from).toBeLessThanOrEqual(40_000);
+    expect(rel!.requests.filter((r) => r.endsWith(".pack") || r.endsWith(".index.json.gz"))).toEqual([]);
+    expect(existsSync(sidePaths(s.installed).staged)).toBe(false);
+    const v = u.view();
+    expect(v.systemPackage).toBe(true);
+    // The setting is on, but a package never installs by itself (it asks for the password).
+    expect(s.settings.value.updateInstallOnQuit).toBe(true);
+    expect(v.installOnQuit).toBe(false);
+    // A second start finds it there: ready at once, nothing downloaded again.
+    await u.stop();
+    const before = rel!.packRequests.length;
+    const again = updater(s, { systemPackage: true });
+    await again.start();
+    expect(again.view().phase).toBe("ready");
+    expect(rel!.packRequests.length).toBe(before);
+  });
+
+  it("a package that does not match its checksum is refused and not kept", async () => {
+    const s = await setup({ package: DEB });
+    rel!.tamperAt = 1234;
+    const u = updater(s, { systemPackage: true });
+    await u.start();
+    await u.check();
+    await expect.poll(() => u.view().error ?? "").toContain("checksum");
+    expect(u.view().phase).toBe("available");
+    expect(existsSync(debFile(s))).toBe(false);
+    expect(existsSync(`${debFile(s)}.part`)).toBe(false);
+  });
+
+  it("is handed to apt only on Restart and update, never by itself when the app quits", async () => {
+    const s = await setup({ package: DEB });
+    const runs: { command: string; args: string[] }[] = [];
+    let quit = 0;
+    const u = updater(s, { systemPackage: true, runHelper: (command, args) => runs.push({ command, args }), quit: () => quit++, relaunch: "/opt/ChrisCut/chriscut", pid: 4242 });
+    await u.start();
+    await u.check();
+    await expect.poll(() => u.view().phase).toBe("ready");
+    expect(u.installAtQuit()).toBe(false);
+    expect(runs).toHaveLength(0);
+    expect(u.restartAndInstall()).toBe(true);
+    expect(quit).toBe(1);
+    expect(u.installAtQuit()).toBe(true);
+    const result = path.join(s.base, "settings", "update", "result.txt");
+    expect(runs).toEqual([{ command: "/bin/sh", args: [path.join(s.base, "settings", "update", "install-package.sh"), "4242", debFile(s), result, "/opt/ChrisCut/chriscut"] }]);
+    const script = await readFile(runs[0].args[0], "utf8");
+    expect(script).toContain('pkexec apt-get install -y -o DPkg::Lock::Timeout=120 "$DEB"');
+    await u.stop();
+
+    // The password window closed: no failure, the update is still ready.
+    await writeFile(result, "cancelled\n");
+    const cancelled = updater(s, { systemPackage: true });
+    await cancelled.start();
+    expect(cancelled.view().error).toBe(t("appUpdate.errInstallCancelled"));
+    expect(cancelled.view().phase).toBe("ready");
+    expect(cancelled.restartAndInstall()).toBe(true);
+    await cancelled.stop();
+    // apt refused it.
+    await writeFile(result, "package\n");
+    const failed = updater(s, { systemPackage: true });
+    await failed.start();
+    expect(failed.view().error).toBe(t("appUpdate.errInstallPackage", { reason: "package" }));
+    expect(failed.view().phase).toBe("ready");
+    expect(failed.restartAndInstall()).toBe(true);
+    await failed.stop();
+    // Installed: the new version starts, the package is gone.
+    await writeFile(result, "ok\n");
+    const after = updater(s, { systemPackage: true, current: "0.6.0" });
+    await after.start();
+    expect(after.view().error).toBeUndefined();
+    expect(after.view().latest).toBeUndefined();
+    expect(existsSync(debFile(s))).toBe(false);
+  });
+
+  it("a release with no package for it: the install command", async () => {
+    const s = await setup();
+    const u = updater(s, { systemPackage: true });
+    await u.start();
+    await u.check();
+    expect(u.view().phase).toBe("manual");
+    expect(u.view().manual).toBe("package");
+    expect(rel!.packRequests.length).toBe(0);
   });
 });
 

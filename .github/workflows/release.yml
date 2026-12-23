@@ -180,13 +180,19 @@ jobs:
             echo
             echo 'Or download the .dmg file below, open it and drag ChrisCut to Applications. It is not signed by Apple, so that way macOS warns the first time: right-click the app → **Open** (on macOS 15 or newer, if the option does not show, go to System Settings → Privacy & Security → **Open Anyway**). If macOS says the app "is damaged", run in Terminal: `xattr -dr com.apple.quarantine /Applications/ChrisCut.app`.'
             echo
-            echo '**Ubuntu (26.04 or newer):** open the Terminal and paste this line (it asks for your password). To update later, run it again:'
+            echo '**Ubuntu (26.04 or newer):** open the Terminal and paste this line (it asks for your password):'
             echo
             echo '```sh'
             echo 'wget -qO- https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh'
             echo '```'
             echo
-            echo '**Windows:** download the .exe file below and run it. Windows may warn that the app is not recognised (it is not digitally signed): click "More info" and then "Run anyway".'
+            echo '**Windows:** open PowerShell and paste this line. It installs ChrisCut for your user and opens it, with no security warning:'
+            echo
+            echo '```powershell'
+            echo 'irm https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.ps1 | iex'
+            echo '```'
+            echo
+            echo 'Or download the .exe file below and run it. It is not digitally signed, so that way Windows warns that the app is not recognised: click "More info" and then "Run anyway".'
             echo
             echo 'Your projects and settings are kept.'
           } > notes.md

@@ -6,7 +6,7 @@
  *     --out dist-release/update.json [--highlights-md highlights.md]
  *
  * `--assets`: the folder with the `*.update-asset.json` files of scripts/update-pack.ts
- * (one per platform). `--highlights-md`: the English highlights, for the top of the
+ * (one per platform: a pack and its index, or Ubuntu's whole package). `--highlights-md`: the English highlights, for the top of the
  * GitHub Release's notes (empty when the version has none).
  */
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -31,13 +31,17 @@ const notesFile = opt("notes");
 const out = opt("out") ?? fail("--out is required");
 
 const notes = ReleaseNotesSchema.parse(notesFile ? JSON.parse(readFileSync(notesFile, "utf8")) : {});
-const platforms: Record<string, { pack: { name: string; size: number; sha256: string }; index: { name: string; size: number; sha256: string } }> = {};
+type Asset = { name: string; size: number; sha256: string };
+const platforms: Record<string, { pack: Asset; index: Asset }> = {};
+const packages: Record<string, Asset> = {};
 for (const f of readdirSync(assetsDir).filter((n) => n.endsWith(".update-asset.json"))) {
-  const a = JSON.parse(readFileSync(path.join(assetsDir, f), "utf8")) as { platform: string; version: string; pack: never; index: never };
+  const a = JSON.parse(readFileSync(path.join(assetsDir, f), "utf8")) as { platform: string; version: string; pack?: Asset; index?: Asset; package?: Asset };
   if (a.version !== version) fail(`${f} is for version ${a.version}`);
-  platforms[a.platform] = { pack: a.pack, index: a.index };
+  if (a.package) packages[a.platform] = a.package;
+  else if (a.pack && a.index) platforms[a.platform] = { pack: a.pack, index: a.index };
+  else fail(`${f} has neither a pack nor a package`);
 }
-if (!Object.keys(platforms).length) fail(`no *.update-asset.json in ${assetsDir}`);
+if (!Object.keys(platforms).length && !Object.keys(packages).length) fail(`no *.update-asset.json in ${assetsDir}`);
 
 const history = (opt("history") ?? "")
   .split(/[\s,]+/)
@@ -54,9 +58,10 @@ const manifest = UpdateManifestSchema.parse({
   url: `${APP_RELEASES_URL}/tag/v${version}`,
   download: `${APP_RELEASES_URL}/download/v${version}/`,
   platforms,
+  packages,
 });
 writeFileSync(out, JSON.stringify(manifest, null, 2) + "\n");
-console.log(`${out}: ${version}, ${notes.highlights.length} highlights, ${manifest.changes} changes, platforms ${Object.keys(platforms).join(", ")}`);
+console.log(`${out}: ${version}, ${notes.highlights.length} highlights, ${manifest.changes} changes, packs ${Object.keys(platforms).join(", ") || "none"}, packages ${Object.keys(packages).join(", ") || "none"}`);
 
 const md = opt("highlights-md");
 if (md) {

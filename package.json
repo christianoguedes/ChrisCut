@@ -5,7 +5,7 @@
   "homepage": "https://github.com/christianoguedes/ChrisCut",
   "desktopName": "chriscut.desktop",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "private": true,
   "bin": {
     "chriscut": "dist/cli/index.js"
@@ -360,6 +360,10 @@
         "libuuid1",
         "libsecret-1-0",
         "libgomp1"
+      ],
+      "recommends": [
+        "libappindicator3-1",
+        "pkexec"
       ]
     }
   }

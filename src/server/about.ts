@@ -10,7 +10,7 @@ import { t } from "../i18n/index.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_AUTHOR, APP_NAME, APP_REPOSITORY, APP_VERSION } from "./version.js";
+import { APP_AUTHOR, APP_LICENSE, APP_NAME, APP_REPOSITORY, APP_VERSION } from "./version.js";
 import type { AboutView } from "./types.js";
 
 /** dist/ of the app (src/server and dist/server are both two levels below the root). */
@@ -28,6 +28,7 @@ export function registerAboutRoutes(app: Express, dir: string = DEFAULT_ABOUT_DI
       version: APP_VERSION,
       author: APP_AUTHOR,
       repository: APP_REPOSITORY,
+      license: APP_LICENSE,
       licenses: existsSync(path.join(dir, LICENSES)),
       notices: existsSync(path.join(dir, NOTICES)),
       terms: existsSync(TERMS_FILE),

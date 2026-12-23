@@ -44,6 +44,9 @@ describe("about dialog", () => {
     const repo = dlg.locator("a.about-repo");
     expect(await repo.getAttribute("href")).toBe("https://github.com/christianoguedes/ChrisCut");
     expect(await repo.getAttribute("target")).toBe("_blank");
+    const license = dlg.locator("a.about-license");
+    expect(await license.textContent()).toBe("Apache-2.0");
+    expect(await license.getAttribute("href")).toBe("https://github.com/christianoguedes/ChrisCut/blob/main/LICENSE");
     expect(await dlg.locator(".about-version").textContent()).toMatch(/^version \d+\.\d+\.\d+$/);
 
     // License list: bundled components and npm packages, filtered by the search box.

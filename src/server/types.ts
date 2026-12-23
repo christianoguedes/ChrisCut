@@ -808,6 +808,8 @@ export interface AboutView {
   version: string;
   author: string;
   repository: string;
+  /** ChrisCut's own license (SPDX id, "Apache-2.0"); its text is the repository's LICENSE file. */
+  license: string;
   /** The generated license list (licenses.json) exists; served by GET /api/about/licenses. */
   licenses: boolean;
   /** Full license texts (THIRD-PARTY-NOTICES.txt), served by GET /api/about/notices. */

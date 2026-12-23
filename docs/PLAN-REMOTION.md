@@ -294,7 +294,7 @@ interface AnimationEngine {
 
 **Consequence for us:**
 - Whoever uses Remotion to make videos is the **end user's organisation**. A public institution using ChrisCut with Remotion probably needs its own Company License.
-- ChrisCut's code is not sold (it is `private`/`UNLICENSED`), so the ban on "selling Remotion derivatives" does not apply.
+- ChrisCut's code is not sold (it is open source, Apache-2.0, and free), so the ban on "selling Remotion derivatives" does not apply. A paid edition that carried the Remotion integration would need this read again.
 - `@remotion/web-renderer` accepts a `licenseKey`. The app would have a field in Settings for the organisation's key.
 
 **Options:**

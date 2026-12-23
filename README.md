@@ -25,6 +25,7 @@
   <img alt="Assistants" src="https://img.shields.io/badge/assistants-Claude%20·%20Codex%20·%20Gemini%20·%20OpenCode-d97757">
   <img alt="Engines" src="https://img.shields.io/badge/engines-HyperFrames%20·%20Remotion%20·%20more%20soon-7c3aed">
   <img alt="Languages" src="https://img.shields.io/badge/UI-EN%20·%20PT%20·%20ES%20·%20中文-555">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3da639"></a>
 </p>
 
 ---
@@ -126,7 +127,13 @@ Prefer a `.dmg`? Download `ChrisCut-<version>-mac-arm64.dmg` from [Releases](htt
 wget -qO- https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh
 ```
 
-**Windows:** download `ChrisCut-<version>-setup.exe` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and run it (if Windows shows "Windows protected your PC": **More info → Run anyway**).
+**Windows:** open PowerShell (Start menu → type "PowerShell") and paste this line. It installs ChrisCut for your user and opens it, with no security warning:
+
+```powershell
+irm https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.ps1 | iex
+```
+
+Prefer the installer? Download `ChrisCut-<version>-setup.exe` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and run it. That way Windows shows "Windows protected your PC" (the installer is not signed): **More info → Run anyway**.
 
 ffmpeg and DeepFilterNet (offline voice cleaning) come inside the app; nothing else to install. On the first run, a guided setup downloads the AI assistant you choose and sets up transcription, the graphics card and your folders (and downloads the small auto-reframe model, about 36 MB). Details, Mac and Ubuntu tips, updating and removing: [installing ChrisCut](docs/guide/install.md).
 
@@ -167,3 +174,9 @@ npm run dist:win   # Windows installer (npm run ffmpeg:win first); on a Mac: ffm
 The installers bring DeepFilterNet and whisper.cpp; from source, get them once with `npm run deepfilter` and `npm run whisper` (into `vendor/`). Without DeepFilterNet, "Improve voice" has no offline engine and cuts of speech are placed by the loudness of the whole mix instead of the voice alone (music under the voice then hides its pauses).
 
 Full setup per OS, installers, releases and tests: [development](docs/guide/development.md). Architecture and decisions: [ARCHITECTURE.md](docs/ARCHITECTURE.md). Plans: [AI assistants](docs/PLAN-AI.md), [Sequences](docs/PLAN-SEQUENCES.md), [Remotion](docs/PLAN-REMOTION.md).
+
+## License
+
+ChrisCut is open source under the [Apache License 2.0](LICENSE). The name and the logo are not part of what the license grants (its section 6).
+
+The installers also carry other people's programs, each under its own license (ffmpeg, a GPL build that runs as a separate program; GSAP; the Claude Agent SDK; and the rest): the list and the full texts are in the app's **About ChrisCut**. Remotion is never bundled.

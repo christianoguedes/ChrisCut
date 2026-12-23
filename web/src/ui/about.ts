@@ -71,7 +71,7 @@ export async function openAbout(message: (text: string, kind?: "error" | "warn" 
           "div",
           {},
           h("div", { class: "about-name" }, about.name, h("span", { class: "about-version" }, t("about.version", { version: about.version }))),
-          h("dl", { class: "about-meta" }, h("dt", {}, t("about.author")), h("dd", { class: "about-author" }, about.author), h("dt", {}, t("about.repository")), h("dd", {}, link(about.repository, about.repository.replace(/^https:\/\//, ""), "about-repo"))),
+          h("dl", { class: "about-meta" }, h("dt", {}, t("about.author")), h("dd", { class: "about-author" }, about.author), h("dt", {}, t("about.repository")), h("dd", {}, link(about.repository, about.repository.replace(/^https:\/\//, ""), "about-repo")), h("dt", {}, t("about.license")), h("dd", {}, link(`${about.repository}/blob/main/LICENSE`, about.license, "about-license"))),
         ),
       ),
       about.terms ? h("div", { class: "about-actions about-terms" }, h("a", { class: "btn sm", href: "/api/about/terms", target: "_blank", rel: "noreferrer" }, inlineIcon("transcript"), t("about.terms"))) : null,

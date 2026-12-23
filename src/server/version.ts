@@ -7,6 +7,7 @@ interface PackageInfo {
   version?: string;
   productName?: string;
   author?: string | { name?: string };
+  license?: string;
 }
 
 function read(): PackageInfo {
@@ -24,3 +25,5 @@ export const APP_VERSION = pkg.version ?? "0.0.0";
 export const APP_NAME = pkg.productName ?? "ChrisCut";
 export const APP_AUTHOR = (typeof pkg.author === "string" ? pkg.author : pkg.author?.name) ?? "Christiano Guedes";
 export const APP_REPOSITORY = "https://github.com/christianoguedes/ChrisCut";
+/** ChrisCut's own license (SPDX id); its text is the LICENSE file of the repository. */
+export const APP_LICENSE = pkg.license ?? "Apache-2.0";

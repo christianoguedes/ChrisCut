@@ -27,7 +27,7 @@ import { followLocaleSetting } from "../server/locale.js";
 import { defaultSettingsDir, fileSecretStore, newProjectCaptionStyle, UserSettings, type SecretStore } from "../server/settings.js";
 import { getLocale, onLocaleChange, t } from "../i18n/index.js";
 import { MESSAGES, type MessageKey } from "../i18n/messages/index.js";
-import { AppUpdater, codesignVerify, unsupportedView, type UpdateResource } from "../server/app-update.js";
+import { AppUpdater, codesignVerify, ownedByPackage, unsupportedView, type UpdateResource } from "../server/app-update.js";
 import type { ManualReason, UpdateResourceId } from "../core/app-update.js";
 import { reframeModelDir, reframeModelFor } from "../server/reframe-model.js";
 import { faceModelDir, faceModelFor } from "../server/face-model.js";
@@ -523,10 +523,11 @@ function canReplace(root: string): boolean {
 
 /**
  * The installed app (the `.app` on macOS, the install folder on Windows) and why
- * it cannot replace itself, if so (Linux: always, the .deb is apt's). Null: no updater (development).
+ * it cannot replace itself, if so. Linux: the folder is apt's, so the update is the `.deb` handed to
+ * apt (`systemPackage`), or the install command when this copy cannot do that. Null: no updater (development).
  * CHRISCUT_UPDATE_FEED + CHRISCUT_UPDATE_ROOT: a test feed and a stand-in app folder.
  */
-function installedApp(): { root: string; manual?: ManualReason } | null {
+function installedApp(): { root: string; manual?: ManualReason; systemPackage?: boolean } | null {
   if (process.env.CHRISCUT_UPDATE === "off") return null;
   const testRoot = process.env.CHRISCUT_UPDATE_ROOT;
   if (process.env.CHRISCUT_UPDATE_FEED && testRoot) return { root: path.resolve(testRoot) };
@@ -542,9 +543,13 @@ function installedApp(): { root: string; manual?: ManualReason } | null {
     const root = path.dirname(process.execPath);
     return canReplace(root) ? { root } : { root, manual: "readonly" };
   }
-  // Linux: the .deb is installed by apt, in a folder of the system. The app tells about a new
-  // version and "What's new"; installing it is the install command again (install.sh).
-  if (process.platform === "linux") return { root: path.dirname(process.execPath), manual: "package" };
+  // Linux: the .deb is installed by apt, in a folder of the system. The app downloads the newer .deb
+  // and hands it to apt, which asks for the password; a copy that is not apt's (or a system with no
+  // pkexec) only tells: installing is the install command again (install.sh).
+  if (process.platform === "linux") {
+    const root = path.dirname(process.execPath);
+    return ownedByPackage(process.execPath) ? { root, systemPackage: true } : { root, manual: "package" };
+  }
   return null;
 }
 
@@ -565,6 +570,7 @@ function createUpdater(): void {
     platform: process.env.CHRISCUT_UPDATE_PLATFORM || `${process.platform}-${process.arch}`,
     appRoot: where.root,
     manual: where.manual,
+    systemPackage: where.systemPackage,
     settings,
     dir: path.join(path.dirname(settings.file), "update"),
     notesDir: path.join(APP_ROOT, "release-notes"),
@@ -603,7 +609,7 @@ async function checkForUpdatesNow(): Promise<void> {
   }
   const message = t("appUpdate.availableTitle", { version: v.latest.version });
   if (v.phase === "ready") {
-    const r = await show({ type: "info", message, buttons: [t("appUpdate.restart"), t("appUpdate.later")], defaultId: 0, cancelId: 1 });
+    const r = await show({ type: "info", message, detail: v.systemPackage ? t("appUpdate.restartPasswordTip") : undefined, buttons: [t("appUpdate.restart"), t("appUpdate.later")], defaultId: 0, cancelId: 1 });
     if (r.response === 0) updater.restartAndInstall();
   } else if (v.phase === "manual") {
     const r = await show({ type: "info", message, detail: v.manual ? t(`appUpdate.manual.${v.manual}`) : undefined, buttons: [t("appUpdate.downloadPage"), t("appUpdate.later")], defaultId: 0, cancelId: 1 });

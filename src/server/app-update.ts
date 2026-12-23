@@ -3,7 +3,10 @@
  * latest release's `update.json`, downloads only the files that changed
  * (src/server/app-update-pack.ts), prepares the new app next to the installed
  * one, and installs it when the app quits (or at once, when the person asks),
- * through a small helper that swaps the two folders. It also says when to show
+ * through a small helper that swaps the two folders. A copy that the system's
+ * package manager owns (Ubuntu's `.deb`: `systemPackage`) downloads the whole
+ * package instead and hands it to apt on "Restart and update", which asks for
+ * the password. It also says when to show
  * "What's new", and downloads the optional models when the person wants all of
  * them ("Always download extra resources").
  *
@@ -11,7 +14,7 @@
  * runs packaged (or with CHRISCUT_UPDATE_FEED); the editor's server gets it for
  * its routes and its `app-update` event (`registerAppUpdateRoutes`).
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -35,9 +38,11 @@ import {
 } from "../core/app-update.js";
 import { t } from "../i18n/index.js";
 import {
+  HELPER_PKG_SH,
   HELPER_PS1,
   HELPER_SH,
   downloadBlobs,
+  downloadPackage,
   parseIndex,
   planUpdate,
   stageUpdate,
@@ -69,6 +74,12 @@ export interface AppUpdaterOptions {
   appRoot: string;
   /** This copy cannot install a new version by itself: the notice offers the download page. */
   manual?: ManualReason;
+  /**
+   * This copy belongs to a package of the system (Ubuntu's `.deb`, `ownedByPackage`): the update is
+   * the release's whole package (`packages` of update.json), installed by apt through `pkexec` when
+   * the person asks to restart and update. Never by itself at quit: it asks for the password.
+   */
+  systemPackage?: boolean;
   settings: UserSettings;
   /** Where the updater keeps its state and the downloaded pieces (`<settings folder>/update`). */
   dir: string;
@@ -113,7 +124,7 @@ interface Persisted {
   resources?: UpdateResourceId[];
 }
 
-const HELPER_RESULTS = new Set<HelperResult>(["ok", "timeout", "move-old", "move-new"]);
+const HELPER_RESULTS = new Set<HelperResult>(["ok", "timeout", "move-old", "move-new", "cancelled", "package"]);
 
 /** Reads the release notes of a version from the app's `release-notes/` (its own file, else `next.json`). */
 export function readShippedNotes(notesDir: string, version: string): ReleaseNotes | null {
@@ -234,7 +245,8 @@ export class AppUpdater {
       ...(this.state.lastCheck ? { lastCheck: this.state.lastCheck } : {}),
       ...(this.whatsNew ? { whatsNew: this.whatsNew } : {}),
       resources: this.resourceViews(),
-      installOnQuit: this.settings.updateInstallOnQuit,
+      installOnQuit: this.settings.updateInstallOnQuit && !this.o.systemPackage,
+      ...(this.o.systemPackage ? { systemPackage: true } : {}),
       notifyResources: this.settings.updateNotifyResources,
       extras: this.settings.updateExtras,
     };
@@ -282,7 +294,23 @@ export class AppUpdater {
   private manualReason(): ManualReason {
     const m = this.state.target?.manifest;
     if (this.o.manual) return this.o.manual;
-    return m && !m.platforms[this.o.platform] ? "platform" : "readonly";
+    if (m && !this.offered(m)) return this.o.systemPackage ? "package" : "platform";
+    return "readonly";
+  }
+
+  /** The release has what this copy installs: its platform's pack, or its package. */
+  private offered(m: UpdateManifest): boolean {
+    return this.o.systemPackage ? !!m.packages[this.o.platform] : !!m.platforms[this.o.platform];
+  }
+
+  /** The downloaded package of a version (`systemPackage`). */
+  private packageFile(m: UpdateManifest): string {
+    return path.join(this.o.dir, m.version, m.packages[this.o.platform]?.name ?? "package");
+  }
+
+  /** What "ready" stands on is still there: the staged app, or the downloaded package. */
+  private prepared(m: UpdateManifest): boolean {
+    return existsSync(this.o.systemPackage ? this.packageFile(m) : this.side.staged);
   }
 
   // ---------------------------------------------------------------- start and stop
@@ -296,10 +324,10 @@ export class AppUpdater {
     if (target && !isNewer(target.manifest.version, this.o.current)) {
       await this.drop(target.manifest.version);
     } else if (target?.ready) {
-      if (existsSync(this.side.staged)) this.phase = this.o.manual ? "manual" : "ready";
+      if (this.prepared(target.manifest)) this.phase = this.o.manual ? "manual" : "ready";
       else this.state.target = { manifest: target.manifest };
     }
-    if (this.state.target && !this.state.target.ready) this.phase = this.o.manual || !this.state.target.manifest.platforms[this.o.platform] ? "manual" : "available";
+    if (this.state.target && !this.state.target.ready) this.phase = this.o.manual || !this.offered(this.state.target.manifest) ? "manual" : "available";
     this.save();
     this.schedule();
     this.o.settings.on((s) => {
@@ -370,7 +398,8 @@ export class AppUpdater {
       this.state.target = undefined;
     } else {
       const why = result && HELPER_RESULTS.has(result as HelperResult) ? result : "no-result";
-      this.error = t("appUpdate.errInstall", { reason: why });
+      // The password window was closed: nothing failed, the update is still ready.
+      this.error = why === "cancelled" ? t("appUpdate.errInstallCancelled") : this.o.systemPackage ? t("appUpdate.errInstallPackage", { reason: why }) : t("appUpdate.errInstall", { reason: why });
     }
   }
 
@@ -399,7 +428,7 @@ export class AppUpdater {
     this.abort?.abort();
     this.wake?.();
     await this.downloading?.catch(() => {});
-    await rawFsp.rm(this.side.staged, { recursive: true, force: true }).catch(() => {});
+    if (!this.o.systemPackage) await rawFsp.rm(this.side.staged, { recursive: true, force: true }).catch(() => {});
     await fs.rm(path.join(this.o.dir, version), { recursive: true, force: true }).catch(() => {});
   }
 
@@ -449,7 +478,7 @@ export class AppUpdater {
         return;
       }
       this.state.target = { manifest: m };
-      if (this.o.manual || !m.platforms[this.o.platform]) {
+      if (this.o.manual || !this.offered(m)) {
         this.phase = "manual";
         return;
       }
@@ -499,7 +528,75 @@ export class AppUpdater {
     return this.downloading;
   }
 
-  private async runDownload(): Promise<void> {
+  private runDownload(): Promise<void> {
+    return this.o.systemPackage ? this.runPackageDownload() : this.runPackDownload();
+  }
+
+  /** The whole package (Ubuntu's `.deb`), kept in the updater's folder until apt installs it. */
+  private async runPackageDownload(): Promise<void> {
+    const target = this.state.target;
+    const m = target?.manifest;
+    const asset = m?.packages[this.o.platform];
+    if (!m || !asset || target.ready || this.o.manual) return;
+    this.phase = "downloading";
+    this.error = undefined;
+    this.progress = { received: 0, total: asset.size };
+    this.changed();
+    const alive = () => !this.stopped && this.state.target?.manifest.version === m.version;
+    try {
+      for (;;) {
+        await this.waitHolds(alive);
+        if (!alive()) return;
+        this.abort = new AbortController();
+        const ac = this.abort;
+        try {
+          await downloadPackage({
+            url: m.download + asset.name,
+            file: this.packageFile(m),
+            size: asset.size,
+            sha256: asset.sha256,
+            fetch: this.fetchFn,
+            signal: ac.signal,
+            onProgress: (received, total) => {
+              this.progress = { received, total };
+              if (this.holdReason()) ac.abort();
+              this.changed(true);
+            },
+          });
+          break;
+        } catch (e) {
+          // Held (battery, a render): wait and resume where it was. Stopped or replaced: the outer catch says nothing.
+          if (!ac.signal.aborted || !alive()) throw e;
+        } finally {
+          this.abort = null;
+        }
+      }
+      if (!alive()) return;
+      this.state.target = { manifest: m, ready: true };
+      this.phase = "ready";
+      this.progress = undefined;
+    } catch (e) {
+      if (!alive()) return;
+      this.failedDownload(e);
+    } finally {
+      this.save();
+      this.changed();
+    }
+  }
+
+  /** Says why, and tries again later (when downloads are on). */
+  private failedDownload(e: unknown): void {
+    this.error = t("appUpdate.errDownload", { message: (e as Error).message });
+    this.phase = "available";
+    this.progress = undefined;
+    const retry = setTimeout(() => {
+      if (this.settings.updateDownload && this.phase === "available") void this.download();
+    }, this.o.retryMs ?? 10 * 60_000);
+    retry.unref?.();
+    this.timers.push(retry);
+  }
+
+  private async runPackDownload(): Promise<void> {
     const target = this.state.target;
     const m = target?.manifest;
     const assets = m?.platforms[this.o.platform];
@@ -557,14 +654,7 @@ export class AppUpdater {
       this.progress = undefined;
     } catch (e) {
       if (!alive()) return;
-      this.error = t("appUpdate.errDownload", { message: (e as Error).message });
-      this.phase = "available";
-      this.progress = undefined;
-      const retry = setTimeout(() => {
-        if (this.settings.updateDownload && this.phase === "available") void this.download();
-      }, this.o.retryMs ?? 10 * 60_000);
-      retry.unref?.();
-      this.timers.push(retry);
+      this.failedDownload(e);
     } finally {
       this.save();
       this.changed();
@@ -606,9 +696,10 @@ export class AppUpdater {
    */
   installAtQuit(): boolean {
     if (this.phase !== "ready" || !this.state.target?.ready || this.o.manual) return false;
-    if (!this.installRequested && !this.settings.updateInstallOnQuit) return false;
-    if (!existsSync(this.side.staged)) return false;
+    // A package asks for the password: only when the person asked for the update now.
+    if (!this.installRequested && (this.o.systemPackage || !this.settings.updateInstallOnQuit)) return false;
     const m = this.state.target.manifest;
+    if (!this.prepared(m)) return false;
     try {
       mkdirSync(this.o.dir, { recursive: true });
       rmSync(this.resultFile, { force: true });
@@ -616,7 +707,12 @@ export class AppUpdater {
       const pid = String(this.o.pid ?? process.pid);
       let command: string;
       let args: string[];
-      if (process.platform === "win32") {
+      if (this.o.systemPackage) {
+        const script = path.join(this.o.dir, "install-package.sh");
+        writeFileSync(script, HELPER_PKG_SH, { encoding: "utf8", mode: 0o755 });
+        command = "/bin/sh";
+        args = [script, pid, this.packageFile(m), this.resultFile, run];
+      } else if (process.platform === "win32") {
         const script = path.join(this.o.dir, "install-update.ps1");
         writeFileSync(script, "\ufeff" + HELPER_PS1, "utf8");
         command = "powershell.exe";
@@ -730,6 +826,22 @@ function runDetached(command: string, args: string[], cwd: string): void {
     : spawn(command, args, { cwd, detached: true, stdio: "ignore" });
   child.on("error", (e) => console.error("update helper:", e));
   child.unref();
+}
+
+/**
+ * Linux: this program belongs to a package of the system (the `.deb` installed by apt) and the
+ * system can ask for the administrator password in a window (`pkexec`), so the app can hand a
+ * newer `.deb` to apt by itself. False for a copy unpacked by hand, or with no `pkexec`.
+ */
+export function ownedByPackage(exe: string): boolean {
+  const ok = (command: string, args: string[]) => {
+    try {
+      return spawnSync(command, args, { stdio: "ignore", timeout: 10_000 }).status === 0;
+    } catch {
+      return false;
+    }
+  };
+  return ok("dpkg-query", ["-S", exe]) && ok("/bin/sh", ["-c", "command -v pkexec >/dev/null && command -v apt-get >/dev/null"]);
 }
 
 /** macOS: files downloaded by the app carry no quarantine, but a copy made from one may; best effort. */

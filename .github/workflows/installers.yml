@@ -1,5 +1,5 @@
-# Installers: Windows (.exe), Apple Silicon Mac (.dmg, and the .zip that install.sh downloads) and
-# Ubuntu (.deb, installed by install.sh), as run artifacts; Windows and Mac each with its update pack
+# Installers: Windows (.exe, which install.ps1 also downloads), Apple Silicon Mac (.dmg, and the .zip
+# that install.sh downloads) and Ubuntu (.deb, installed by install.sh), as run artifacts; Windows and Mac each with its update pack
 # (scripts/update-pack.ts: the files the installed apps download to update themselves).
 # Called by the release pipeline (release.yml) with the new version; run by hand
 # (Actions → Installers → Run workflow) it builds both for testing, publishing nothing.
@@ -239,6 +239,80 @@ jobs:
             "upgraded: icon ${size}px, mean difference $d"
             if ($null -eq $d) { throw "Windows reads no ${size}px icon from the installed .exe" }
             if ($d -gt 6) { throw "the installed .exe does not show ChrisCut's icon at ${size}px" }
+          }
+      # install.ps1 the way people run it: its text through Invoke-Expression in Windows PowerShell
+      # (5.1, what every Windows has), against a local copy of a releases page with this build's
+      # installer. The app is installed and opens, a run while it is open refuses and says why, a file
+      # on disk installs with nothing downloaded, and a version that is not there ends in an error.
+      # The first lines only show the fact the script stands on: a file downloaded by curl.exe carries
+      # no mark of the web (the Zone.Identifier stream), which is what makes Windows ask about an
+      # installer it does not know.
+      - name: Install with install.ps1 and open the app
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = node -p "require('./package.json').version"
+          $setup = (Resolve-Path "release\ChrisCut-$v-setup.exe").Path
+          $site = Join-Path $env:RUNNER_TEMP "site"
+          New-Item -ItemType Directory -Force "$site\download\v$v" | Out-Null
+          Copy-Item $setup "$site\download\v$v\"
+          $server = Start-Process python -ArgumentList "-m http.server 8731 --bind 127.0.0.1 --directory `"$site`"" -PassThru -WindowStyle Hidden
+          try {
+            $up = $false
+            for ($i = 0; $i -lt 100 -and -not $up; $i++) {
+              try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8731/download/v$v/" | Out-Null; $up = $true } catch { Start-Sleep -Milliseconds 200 }
+            }
+            if (-not $up) { throw "the local releases page did not start" }
+
+            $probe = Join-Path $env:RUNNER_TEMP "probe-setup.exe"
+            curl.exe -fsSL -o $probe "http://127.0.0.1:8731/download/v$v/ChrisCut-$v-setup.exe"
+            if ($LASTEXITCODE -ne 0) { throw "curl.exe could not download from the local releases page" }
+            if (Get-Item -LiteralPath $probe -Stream Zone.Identifier -ErrorAction SilentlyContinue) { throw "a file downloaded by curl.exe is marked as coming from the internet" }
+            "a file downloaded by curl.exe carries no mark of the web"
+
+            function Run-Script { Get-Content -Raw install.ps1 | Invoke-Expression | Out-Host; return $chrisCutInstallError }
+            function Installed-Exe {
+              $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "ChrisCut.lnk"
+              if (-not (Test-Path $menu)) { return $null }
+              return (New-Object -ComObject WScript.Shell).CreateShortcut($menu).TargetPath
+            }
+            $env:CHRISCUT_RELEASES = "http://127.0.0.1:8731"
+            $env:CHRISCUT_VERSION = $v
+
+            $env:CHRISCUT_NO_OPEN = "1"
+            $failed = Run-Script
+            if ($failed) { throw "install.ps1 failed: $failed" }
+            $exe = Installed-Exe
+            if (-not $exe -or -not (Test-Path $exe)) { throw "ChrisCut is not installed after install.ps1" }
+            $got = (Get-Item $exe).VersionInfo.ProductVersion
+            if (-not $got.StartsWith($v)) { throw "installed version $got, expected $v" }
+            if (Get-Process -Name ChrisCut -ErrorAction SilentlyContinue) { throw "ChrisCut was opened although CHRISCUT_NO_OPEN is set" }
+            "installed $exe ($got), not opened"
+
+            $env:CHRISCUT_NO_OPEN = ""
+            $failed = Run-Script
+            if ($failed) { throw "install.ps1 failed over the installed app: $failed" }
+            $open = $false
+            for ($i = 0; $i -lt 60 -and -not $open; $i++) { if (Get-Process -Name ChrisCut -ErrorAction SilentlyContinue) { $open = $true } else { Start-Sleep 1 } }
+            if (-not $open) { throw "install.ps1 did not open the app" }
+            "installed over it and opened"
+
+            $failed = Run-Script
+            if ($failed -notmatch "is open") { throw "with the app open, install.ps1 answered: '$failed'" }
+            "refused while the app is open: $failed"
+            Get-Process -Name ChrisCut -ErrorAction SilentlyContinue | Stop-Process -Force
+            for ($i = 0; $i -lt 30 -and (Get-Process -Name ChrisCut -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+
+            # Run as a file: its parameters, and the exit code.
+            powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -File $setup -NoOpen
+            if ($LASTEXITCODE -ne 0) { throw "install.ps1 -File ended with $LASTEXITCODE" }
+            powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Version 0.0.1 -NoOpen
+            if ($LASTEXITCODE -ne 1) { throw "install.ps1 with a version that is not there ended with $LASTEXITCODE" }
+            if (-not (Test-Path (Installed-Exe))) { throw "the app is gone after a failed install" }
+            $left = Get-ChildItem ([System.IO.Path]::GetTempPath()) -Filter "ChrisCut-install-*" -ErrorAction SilentlyContinue
+            if ($left) { throw "install.ps1 left files behind: $($left.FullName -join ', ')" }
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -551,6 +625,7 @@ jobs:
           deb=$(ls release/*-linux-x64.deb)
           ls -lh "$deb"
           dpkg-deb --info "$deb"
+          dpkg-deb -f "$deb" Recommends | grep -qw pkexec || fail "the package does not recommend pkexec (the app updates through it)"
           list=$(dpkg-deb --contents "$deb")
           for f in ./opt/ChrisCut/chriscut ./opt/ChrisCut/resources/apparmor-profile ./usr/share/applications/chriscut.desktop ./usr/share/mime/packages/chriscut.xml; do
             grep -q -F " $f" <<<"$list" || fail "$f is not in the .deb"
@@ -566,10 +641,19 @@ jobs:
           CHRISCUT_PACKAGED_APP: release/linux-unpacked/chriscut
           CHRIS_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
           CHRIS_FFPROBE: ${{ github.workspace }}/vendor/ffmpeg/ffprobe
+      # The update of this version on Ubuntu is the .deb itself (apt installs it, docs/PLAN-AUTO-UPDATE.md):
+      # its name, size and SHA-256, for update.json.
+      - name: Update asset
+        run: npx tsx scripts/update-pack.ts --package "$(ls release/*-linux-x64.deb)" --platform linux-x64 --out release/update
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           path: release/*.deb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-update
+          path: release/update/*
           if-no-files-found: error
 
   # The Ubuntu that is supported (the newest): the package installed the way a person does it, with
@@ -578,9 +662,13 @@ jobs:
     name: Install on Ubuntu (install.sh)
     needs: linux
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
       - uses: actions/download-artifact@v4
         with:
           name: linux
@@ -632,3 +720,21 @@ jobs:
           sh install.sh --uninstall
           if command -v chriscut >/dev/null; then fail "the chriscut command is still there after --uninstall"; fi
           [ ! -e /opt/ChrisCut/chriscut ] || fail "the app is still there after --uninstall"
+      # The app updating itself on Ubuntu, for real: the updater downloads the .deb from a fake release
+      # and its helper hands it to apt through pkexec, as "Restart and update" does. Nobody is here to
+      # type a password, so a polkit rule answers yes for this user; everything else is what runs on a
+      # person's computer (pkexec, apt, the package read from the updater's folder).
+      - name: The app updates itself (the .deb handed to apt through pkexec)
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          command -v pkexec >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q pkexec
+          echo "polkit.addRule(function(action, subject) { if (subject.user == \"$(id -un)\") { return polkit.Result.YES; } });" | sudo tee /etc/polkit-1/rules.d/00-chriscut-ci.rules >/dev/null
+          sudo systemctl restart polkit || true
+          pkexec true || fail "pkexec does not work on this runner"
+          npm ci --ignore-scripts
+          CHRISCUT_REAL_DEB="$(ls "$PWD"/release/*-linux-x64.deb)" npx vitest run test/app-update-apply.test.ts -t "for real"
+          dpkg -s chriscut | grep -E "^(Package|Version|Status):"
+          [ -x /opt/ChrisCut/chriscut ] || fail "the app is not there after the update"
+          sh install.sh --uninstall
+        env:
+          CHRISCUT_SKIP_WEB_BUILD: "1"

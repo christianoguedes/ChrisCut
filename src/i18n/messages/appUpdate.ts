@@ -11,6 +11,18 @@ export default {
     es: "La última actualización no se pudo instalar ({reason}). Se intentará de nuevo al cerrar la app.",
     zh: "上次更新未能安装（{reason}）。关闭应用时会再次尝试。",
   },
+  "appUpdate.errInstallCancelled": {
+    en: "The update was not installed: the password was not given. It is still ready.",
+    pt: "A atualização não foi instalada: a senha não foi informada. Ela continua pronta.",
+    es: "La actualización no se instaló: no se introdujo la contraseña. Sigue lista.",
+    zh: "未安装更新：未输入密码。更新仍已就绪。",
+  },
+  "appUpdate.errInstallPackage": {
+    en: "The system could not install the update ({reason}). Try again, or run the install command (it is on the download page).",
+    pt: "O sistema não conseguiu instalar a atualização ({reason}). Tente de novo, ou rode o comando de instalação (ele está na página de download).",
+    es: "El sistema no pudo instalar la actualización ({reason}). Inténtalo de nuevo, o ejecuta el comando de instalación (está en la página de descarga).",
+    zh: "系统无法安装更新（{reason}）。请重试，或运行安装命令（见下载页面）。",
+  },
   "appUpdate.errFeed": { en: "the update information is not valid", pt: "as informações da atualização não são válidas", es: "la información de la actualización no es válida", zh: "更新信息无效" },
 
   // ---- the menu and its messages (desktop)
@@ -38,6 +50,7 @@ export default {
   "appUpdate.changes.one": { en: "{n} change", pt: "{n} mudança", es: "{n} cambio", zh: "{n} 项更改" },
   "appUpdate.changes.other": { en: "{n} changes", pt: "{n} mudanças", es: "{n} cambios", zh: "{n} 项更改" },
   "appUpdate.alsoIncludes": { en: "Also includes {versions}", pt: "Inclui também a {versions}", es: "Incluye también la {versions}", zh: "同时包含 {versions}" },
+  "appUpdate.restartPasswordTip": { en: "Ubuntu asks for your password to install it.", pt: "O Ubuntu pede a sua senha para instalar.", es: "Ubuntu pide tu contraseña para instalarla.", zh: "Ubuntu 会要求输入密码以完成安装。" },
   "appUpdate.restart": { en: "Restart and update", pt: "Reiniciar e atualizar", es: "Reiniciar y actualizar", zh: "重启并更新" },
   "appUpdate.onQuit": { en: "On quit", pt: "Ao fechar", es: "Al cerrar", zh: "退出时" },
   "appUpdate.onQuitTip": { en: "It installs when you close ChrisCut", pt: "Ela é instalada quando você fechar o ChrisCut", es: "Se instala cuando cierres ChrisCut", zh: "关闭 ChrisCut 时安装" },
@@ -66,10 +79,10 @@ export default {
     zh: "ChrisCut 无法写入自己的文件夹，因此不能自动更新：请从网站下载新版本。",
   },
   "appUpdate.manual.package": {
-    en: "On Linux ChrisCut is updated the way it was installed: run the install command again (it is on the download page).",
-    pt: "No Linux o ChrisCut é atualizado do mesmo jeito que foi instalado: rode de novo o comando de instalação (ele está na página de download).",
-    es: "En Linux ChrisCut se actualiza igual que se instaló: ejecuta de nuevo el comando de instalación (está en la página de descarga).",
-    zh: "在 Linux 上，ChrisCut 的更新方式与安装相同：再次运行安装命令（见下载页面）。",
+    en: "This copy of ChrisCut cannot install the update by itself: run the install command again (it is on the download page).",
+    pt: "Esta cópia do ChrisCut não consegue instalar a atualização sozinha: rode de novo o comando de instalação (ele está na página de download).",
+    es: "Esta copia de ChrisCut no puede instalar la actualización por sí sola: ejecuta de nuevo el comando de instalación (está en la página de descarga).",
+    zh: "此 ChrisCut 副本无法自行安装更新：请再次运行安装命令（见下载页面）。",
   },
   "appUpdate.manual.platform": {
     en: "There is no automatic update for this computer: download the new version from the site.",

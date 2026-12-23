@@ -266,3 +266,35 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
     }
   });
 });
+
+// What can be checked of the Windows script without Windows; installers.yml runs it for real
+// (Windows PowerShell 5.1, the built installer, the app opened).
+describe("install.ps1", () => {
+  const text = readFileSync(path.join(ROOT, "install.ps1"), "utf8");
+
+  it("is plain ASCII with Unix or Windows line ends, and its work is one block run at the end", () => {
+    // Windows PowerShell reads a script with no byte order mark in the system's code page.
+    expect([...text].filter((c) => c.charCodeAt(0) > 127)).toEqual([]);
+    // Everything after the parameters is inside `try { & { … } … } catch`: a download cut short does not parse.
+    const body = text.slice(text.indexOf("$chrisCutInstallError = $null"));
+    expect(body.startsWith("$chrisCutInstallError = $null\ntry {\n& {\n")).toBe(true);
+    const opens = (t: string) => [...t].filter((c) => c === "{").length - [...t].filter((c) => c === "}").length;
+    expect(opens(text)).toBe(0);
+    for (const at of [0.3, 0.6, 0.9]) expect(opens(body.slice(0, Math.floor(body.length * at))), `cut at ${at}`).toBeGreaterThan(0);
+    // Pasted in a window it never closes it: `exit` only when run as a file.
+    expect(text.match(/\bexit\b/g)).toHaveLength(1);
+    expect(text).toContain("if ($PSCommandPath) { exit 1 }");
+  });
+
+  it("downloads the installer the release publishes, from the address install.sh uses", () => {
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { build: { win: { artifactName: string } } };
+    expect(pkg.build.win.artifactName).toBe("ChrisCut-${version}-setup.${ext}");
+    expect(text).toContain('$name = "ChrisCut-$Version-setup.exe"');
+    expect(text).toContain('"$releases/download/v$Version/$name"');
+    expect(text).toContain("'https://github.com/christianoguedes/ChrisCut'");
+    const sh = readFileSync(SCRIPT, "utf8");
+    expect(sh).toContain('REPO_URL="https://github.com/christianoguedes/ChrisCut"');
+    expect(sh).toContain("install.ps1 | iex");
+  });
+});
+

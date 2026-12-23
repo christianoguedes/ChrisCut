@@ -240,7 +240,7 @@ main() {
   system=$(uname -s)
   case "$system" in
     Darwin | Linux) ;;
-    *) fail "this installs ChrisCut on macOS and Ubuntu. For Windows, download the installer: $RELEASES" ;;
+    *) fail "this installs ChrisCut on macOS and Ubuntu. On Windows, paste this in PowerShell: irm https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.ps1 | iex" ;;
   esac
 
   if [ "$UNINSTALL" = 1 ]; then

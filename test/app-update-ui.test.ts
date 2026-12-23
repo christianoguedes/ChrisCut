@@ -204,6 +204,61 @@ describe("the editor", () => {
     await page.keyboard.press("Escape");
     expect(errors).toEqual([]);
   });
+
+  it("Ubuntu's package: Restart and update says the password is asked, and installing at quit is not offered", async () => {
+    // A copy installed from the .deb (`systemPackage`), with its own release, updater and editor.
+    const dir = await freshDir("app-update-ui-package");
+    const newApp = path.join(dir, "new-app");
+    await writeTree(newApp, { "resources/app.asar": "new" });
+    const debRel = await fakeRelease({ dir, version: "0.6.0", newApp, package: { name: "ChrisCut-0.6.0-linux-x64.deb", bytes: Buffer.from("a package") }, notes: { highlights: [highlight("Reverse")] } });
+    const debSettings = await new UserSettings(path.join(dir, "settings", "settings.json")).load();
+    await debSettings.update({ onboarded: true, updateSeenVersion: "0.5.0" });
+    const debUpdater = new AppUpdater({
+      current: "0.5.0",
+      platform: PLATFORM,
+      appRoot: path.join(dir, "apps", "ChrisCut"),
+      systemPackage: true,
+      settings: debSettings,
+      dir: path.join(dir, "settings", "update"),
+      notesDir: path.join(dir, "notes"),
+      feedUrl: debRel.feedUrl,
+      checkDelayMs: 3_600_000,
+      quit: () => {},
+    });
+    let debSrv: RunningServer | undefined;
+    const deb = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await debUpdater.start();
+      await debUpdater.check();
+      await expect.poll(() => debUpdater.view().phase).toBe("ready");
+      expect(debUpdater.view()).toMatchObject({ systemPackage: true, installOnQuit: false });
+      const file = await makeSample(path.join(dir, "projeto"), { long: false });
+      debSrv = await startServer({ projectFile: file, port: 0, log: false, settings: debSettings, appUpdate: debUpdater, renderHyperframes: false, encoderProbe: async () => false });
+      await deb.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+      await deb.goto(debSrv.url);
+      await deb.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+      await deb.locator(".upm").click();
+      const card = deb.locator(".upd-pop");
+      await card.waitFor();
+      expect(await card.locator('[data-act="update-restart"]').getAttribute("data-tip")).toBe(t("appUpdate.restartPasswordTip"));
+      expect(await card.locator('[data-act="update-on-quit"]').count()).toBe(0);
+      await deb.keyboard.press("Escape");
+      await deb.locator("#settings").click();
+      const dlg = deb.locator("dialog.settings");
+      await dlg.waitFor();
+      await dlg.locator('.set-nav-item[data-sec="atualizacoes"]').click();
+      const sec = dlg.locator('.set-sec[data-sec="atualizacoes"]');
+      await sec.waitFor();
+      expect(await sec.locator('[data-act="update-restart"]').getAttribute("data-tip")).toBe(t("appUpdate.restartPasswordTip"));
+      expect(await sec.locator(".set-updateDownload").count()).toBe(1);
+      expect(await sec.locator(".set-updateInstallOnQuit").count()).toBe(0);
+    } finally {
+      await deb.close();
+      await debSrv?.close();
+      await debUpdater.stop();
+      await debRel.close();
+    }
+  });
 });
 
 // ------------------------------------------------------------------ the start screen

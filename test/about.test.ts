@@ -32,7 +32,7 @@ afterAll(async () => {
 });
 
 describe("about", () => {
-  it("returns the version, author and repository", async () => {
+  it("returns the version, author, repository and license", async () => {
     const pkg = JSON.parse(await readFile(path.join(ROOT, "package.json"), "utf8"));
     const a = (await (await fetch(srv.url + "/api/about")).json()) as AboutView;
     expect(a).toEqual({
@@ -40,6 +40,7 @@ describe("about", () => {
       version: pkg.version,
       author: "Christiano Guedes",
       repository: "https://github.com/christianoguedes/ChrisCut",
+      license: "Apache-2.0",
       licenses: true,
       notices: true,
       terms: true,

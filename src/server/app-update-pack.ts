@@ -301,6 +301,63 @@ export async function downloadedBytes(dir: string, blobs: BlobRef[]): Promise<nu
 }
 
 /**
+ * Downloads a whole package (Ubuntu's `.deb`) to `file`. An interrupted download keeps its `.part`
+ * and the next call resumes it with a Range request; a server that ignores Range is read from the
+ * start. The file is kept only when its size and SHA-256 are the manifest's.
+ */
+export async function downloadPackage(o: {
+  url: string;
+  file: string;
+  size: number;
+  sha256: string;
+  fetch: UpdateFetch;
+  signal?: AbortSignal;
+  onProgress?: (received: number, total: number) => void;
+}): Promise<void> {
+  if ((await sizeOf(o.file)) === o.size && (await sha256File(o.file)) === o.sha256) {
+    o.onProgress?.(o.size, o.size);
+    return;
+  }
+  await fs.mkdir(path.dirname(o.file), { recursive: true });
+  await fs.rm(o.file, { force: true });
+  const part = `${o.file}.part`;
+  let have = Math.max(0, await sizeOf(part));
+  if (have > o.size) {
+    await fs.rm(part, { force: true });
+    have = 0;
+  }
+  o.onProgress?.(have, o.size);
+  if (have < o.size) {
+    o.signal?.throwIfAborted();
+    const res = await o.fetch(o.url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: o.signal });
+    if (res.status !== 206 && res.status !== 200) throw new UpdateHttpError(res.status, o.url);
+    if (res.status === 206) {
+      const m = /bytes (\d+)-/.exec(res.headers.get("content-range") ?? "");
+      if (!m || Number(m[1]) !== have) throw new Error(`update download: asked for byte ${have}, got ${m ? m[1] : "no range"}`);
+    } else {
+      have = 0;
+    }
+    if (!res.body) throw new Error("update download: empty answer");
+    const handle = await fs.open(part, have ? "a" : "w");
+    try {
+      for await (const raw of res.body as unknown as AsyncIterable<Uint8Array>) {
+        await handle.write(raw);
+        have += raw.byteLength;
+        if (have > o.size) break;
+        o.onProgress?.(have, o.size);
+      }
+    } finally {
+      await handle.close();
+    }
+  }
+  if (have !== o.size || (await sha256File(part)) !== o.sha256) {
+    await fs.rm(part, { force: true });
+    throw new Error("update download: the package does not match its checksum");
+  }
+  await fs.rename(part, o.file);
+}
+
+/**
  * Downloads the pieces into `dir` (`<sha256>.br`), with Range requests on the
  * pack: neighbouring pieces in one request, everything in one request when
  * most of the pack is needed. An interrupted piece keeps its `.part` and the
@@ -622,4 +679,35 @@ exit 0
 `;
 
 /** What the helper wrote: "ok", "timeout" (the app did not end), "move-old", "move-new" (a folder could not be moved). */
-export type HelperResult = "ok" | "timeout" | "move-old" | "move-new";
+export type HelperResult = "ok" | "timeout" | "move-old" | "move-new" | "cancelled" | "package";
+
+/**
+ * Ubuntu: the update is the `.deb`, and the folder is apt's. The helper waits for the app to quit and
+ * has apt install the package as administrator: `pkexec` asks for the password in a window of the
+ * system (126 and 127: the person closed it, or was not allowed). The app opens again either way,
+ * the new one or the one that was there. apt's own words stay in `<result>.log`.
+ */
+export const HELPER_PKG_SH = `#!/bin/sh
+# ChrisCut's update helper for the .deb, written by the app (docs/PLAN-AUTO-UPDATE.md).
+PID="$1"; DEB="$2"; RESULT="$3"; RUN="$4"
+i=0
+while kill -0 "$PID" 2>/dev/null; do
+  i=$((i+1))
+  if [ "$i" -gt 600 ]; then echo timeout > "$RESULT"; exit 1; fi
+  sleep 0.2
+done
+if command -v pkexec >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+  pkexec apt-get install -y -o DPkg::Lock::Timeout=120 "$DEB" >"$RESULT.log" 2>&1 </dev/null
+  code=$?
+else
+  echo "pkexec or apt-get is missing" >"$RESULT.log"
+  code=1
+fi
+case "$code" in
+  0) echo ok > "$RESULT" ;;
+  126|127) echo cancelled > "$RESULT" ;;
+  *) echo package > "$RESULT" ;;
+esac
+if [ -n "$RUN" ]; then nohup "$RUN" >/dev/null 2>&1 & fi
+[ "$code" = 0 ]
+`;

@@ -110,6 +110,11 @@ export const UpdateManifestSchema = z.object({
   /** Folder the assets are downloaded from (ends with "/"). */
   download: z.string().url(),
   platforms: z.record(z.string(), z.object({ pack: AssetSchema, index: AssetSchema })),
+  /**
+   * Whole packages, for the copies the system's own installer owns ("linux-x64": Ubuntu's `.deb`):
+   * the app downloads the file and hands it to that installer (apt), which asks for the password.
+   */
+  packages: z.record(z.string(), AssetSchema).default({}),
 });
 export type UpdateManifest = z.output<typeof UpdateManifestSchema>;
 
@@ -167,7 +172,10 @@ export type UpdatePhase =
   /** A newer version this copy cannot install by itself: the download page. */
   | "manual";
 
-/** Why a newer version has to be installed by hand ("package": Linux, installed by apt from the .deb). */
+/**
+ * Why a newer version has to be installed by hand ("package": a Linux copy that cannot hand the
+ * `.deb` to apt by itself: not installed from it, no `pkexec`, or a release with no package).
+ */
 export type ManualReason = "dmg" | "translocated" | "readonly" | "platform" | "package";
 
 export interface UpdateResourceView {
@@ -207,6 +215,11 @@ export interface AppUpdateView {
   resources: UpdateResourceView[];
   /** The update installs when the app quits (setting `updateInstallOnQuit`). */
   installOnQuit: boolean;
+  /**
+   * The update is the system's package (Ubuntu's `.deb`): installing asks for the administrator
+   * password, so it only happens on "Restart and update", never by itself when the app quits.
+   */
+  systemPackage?: boolean;
   /** "What's new" offers the version's models (setting `updateNotifyResources`). */
   notifyResources: boolean;
   /** Every optional model is downloaded by itself (setting `updateExtras`). */
