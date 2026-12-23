@@ -253,6 +253,8 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
     const bin = toolbox("cut", "Linux", "curl");
     const text = readFileSync(SCRIPT, "utf8");
     expect(text.trimEnd().endsWith('main "$@"')).toBe(true);
+    // Plain ASCII: macOS's sh (bash 3.2) read the byte after "$VERSION…" as part of the variable's name.
+    expect([...text].filter((c) => c.charCodeAt(0) > 127)).toEqual([]);
     for (const at of [0.3, 0.6, 0.9, text.lastIndexOf('main "$@"') / text.length]) {
       const cut = path.join(dir, `cut-${Math.round(at * 1000)}.sh`);
       writeFileSync(cut, text.slice(0, Math.floor(text.length * at)));

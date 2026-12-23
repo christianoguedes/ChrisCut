@@ -20,6 +20,8 @@
 #
 # For tests and drafts: CHRISCUT_INSTALL_FILE (a .zip or .deb already on disk, nothing is
 # downloaded) and CHRISCUT_RELEASES (another base address in the place of the releases page).
+# Plain ASCII on purpose: macOS's sh reads a byte above 127 right after a variable as part of its
+# name (test/install-script.test.ts checks).
 set -eu
 
 REPO_URL="https://github.com/christianoguedes/ChrisCut"
@@ -45,9 +47,13 @@ usage() {
 
 WORK=""
 STAGE=""
+# Leaves with the status the script ended with (an old sh would leave with this function's).
 cleanup() {
+  status=$?
+  trap - EXIT
   if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
   if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi
+  exit "$status"
 }
 
 # The newest published version: the releases page's "latest" answers with a redirect to its tag.
@@ -90,7 +96,7 @@ fetch() {
     return
   fi
   FILE="$WORK/$1"
-  say "Downloading ChrisCut $VERSION…"
+  say "Downloading ChrisCut ${VERSION}..."
   download "$RELEASES/download/v$VERSION/$1" "$FILE" ||
     fail "could not download $1 of version $VERSION. See what that version offers: $RELEASES"
 }
@@ -124,7 +130,7 @@ install_mac() {
   fetch "ChrisCut-$VERSION-mac-arm64.zip"
   # Unpacked next to where it goes, so putting it in place is one rename.
   STAGE=$(mktemp -d "$dest/.chriscut-install.XXXXXX")
-  say "Installing in $dest…"
+  say "Installing in ${dest}..."
   ditto -x -k "$FILE" "$STAGE" || fail "the downloaded file could not be opened. Try again."
   new="$STAGE/ChrisCut.app"
   [ -x "$new/Contents/MacOS/ChrisCut" ] || fail "the downloaded file does not hold ChrisCut.app."
@@ -190,7 +196,7 @@ install_linux() {
   deb="$WORK/chriscut.deb"
   cp "$FILE" "$deb"
   chmod 644 "$deb"
-  if [ "$(id -u)" != 0 ]; then say "Installing (asks for your password)…"; else say "Installing…"; fi
+  if [ "$(id -u)" != 0 ]; then say "Installing (asks for your password)..."; else say "Installing..."; fi
   as_root apt-get install -y "$deb" </dev/null || fail "apt could not install ChrisCut."
   say "ChrisCut $VERSION is installed. Open it from the applications menu, or run: chriscut"
 }
