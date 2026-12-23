@@ -311,6 +311,9 @@ jobs:
             if (-not (Test-Path (Installed-Exe))) { throw "the app is gone after a failed install" }
             $left = Get-ChildItem ([System.IO.Path]::GetTempPath()) -Filter "ChrisCut-install-*" -ErrorAction SilentlyContinue
             if ($left) { throw "install.ps1 left files behind: $($left.FullName -join ', ')" }
+            "as a file: installed from a file on disk, and a version that is not there ends with 1 and leaves the app"
+            # The step ends with the last program's exit code: the 1 above was the expected one.
+            $global:LASTEXITCODE = 0
           } finally {
             Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
           }
