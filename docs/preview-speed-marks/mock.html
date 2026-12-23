@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Preview speed and range marks: reference mock</title>
+<!--
+  Reference mock for docs/PLAN-PREVIEW-SPEED-MARKS.md. Static: it only shows the states.
+  Open with ?s=speed | rest | drag | marked | chat  (default: marked).
+  The CSS between "SPEC CSS" marks is the look to build; everything else is scaffolding that
+  imitates the app (tokens and sizes copied from web/src/style.css).
+-->
+<style>
+  :root { --bg:#121417; --panel:#1b1e23; --panel-2:#23272e; --panel-3:#2b3038; --line:#2e333b; --text:#e7e9ec; --muted:#8b929c;
+          --accent:#c8622e; --accent-line:#8a4526; --accent-bg:#c8622e1f; --video:#3b6ea8; --audio:#3f8f6b; --sub:#b08a2e; }
+  * { box-sizing: border-box; }
+  body { margin:0; width:1280px; height:720px; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display:flex; flex-direction:column; overflow:hidden; }
+  button { font:inherit; color:inherit; }
+  .stage { position:relative; flex:1; min-height:0; display:grid; place-items:center; padding:12px; }
+  .frame { position:relative; height:100%; aspect-ratio:16/9; background:linear-gradient(160deg,#27405a,#1b2a3a 60%,#16202c); border-radius:2px; overflow:hidden; }
+  .frame i { position:absolute; left:30%; top:42%; width:44%; height:60%; background:#2f4a3c; clip-path:polygon(0 100%,55% 0,100% 100%); }
+  .transport { display:flex; align-items:center; gap:6px; padding:6px 14px; background:var(--panel); border-top:1px solid var(--line); }
+  .ib { width:30px; height:30px; display:grid; place-items:center; padding:0; border:1px solid transparent; border-radius:8px; background:none; color:var(--muted); }
+  .ib.play { width:40px; height:34px; border-radius:10px; border-color:var(--line); color:var(--text); }
+  .time { font-variant-numeric:tabular-nums; margin-left:10px; color:var(--muted); white-space:nowrap; }
+  .time b { color:var(--text); font-weight:400; }
+  .spacer { flex:1; }
+  .tl-body { display:flex; height:236px; background:var(--panel); border-top:1px solid var(--line); }
+  .tl-heads { width:168px; flex:none; border-right:1px solid var(--line); color:var(--muted); font-size:12px; }
+  .tl-heads div { display:flex; align-items:center; padding-left:10px; border-bottom:1px solid #22262c; }
+  .tl-scroll { flex:1; overflow:hidden; position:relative; }
+  .tl-content { position:relative; min-height:100%; width:1112px; }
+  .tl-ruler { position:sticky; top:0; z-index:6; height:22px; background:var(--panel); border-bottom:1px solid var(--line); cursor:pointer; }
+  .tl-tick { position:absolute; top:4px; font-size:10px; color:var(--muted); padding-left:3px; border-left:1px solid var(--line); height:18px; white-space:nowrap; }
+  .lane { position:relative; border-bottom:1px solid #22262c; }
+  .clip { position:absolute; top:3px; bottom:3px; border-radius:4px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.13); font-size:10.5px; padding:4px 6px; white-space:nowrap; overflow:hidden; }
+  .tl-playhead { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#ff4d4d; pointer-events:none; z-index:7; }
+  .ctx-menu { position:fixed; z-index:1200; min-width:210px; padding:4px; background:#16191d; border:1px solid #333a44; border-radius:8px; box-shadow:0 10px 28px rgba(0,0,0,.5); display:flex; flex-direction:column; }
+  .ctx-item { display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:8px; padding:6px 8px; border-radius:5px; font-size:12.5px; }
+  .ctx-item kbd { font:11px system-ui; color:var(--muted); }
+  .ctx-item.hot { background:#ffffff0f; }
+  .ptr { position:fixed; z-index:1300; width:16px; height:22px; }
+
+  /* ======================= SPEC CSS: range marks (web/src/styles/marks.css) ======================= */
+  :root { --mark:#a8cdf0; --mark-fill:rgba(168,205,240,.2); --mark-faint:rgba(168,205,240,.1); --mark-rail:rgba(168,205,240,.7); --mark-line:rgba(168,205,240,.75); }
+  /* In the ruler: a faint fill with a solid rail on top. Exactly one .tl-marks while any mark is set. */
+  .tl-marks { position:absolute; top:0; bottom:0; background:var(--mark-faint); pointer-events:none; }
+  .tl-marks::before { content:""; position:absolute; left:0; right:0; top:0; height:6px; background:var(--mark-rail); }
+  /* The brackets: 9 px wide grab areas at the In and the Out, drawn 7 px wide. */
+  .tl-mark-edge { position:absolute; top:0; bottom:0; width:9px; cursor:ew-resize; touch-action:none; z-index:1; }
+  .tl-mark-edge::before { content:""; position:absolute; top:0; bottom:0; width:7px; border:2.5px solid var(--mark); }
+  .tl-mark-edge.in::before { left:0; border-right:0; border-radius:3px 0 0 3px; }
+  .tl-mark-edge.out { margin-left:-9px; }
+  .tl-mark-edge.out::before { right:0; border-left:0; border-radius:0 3px 3px 0; }
+  .tl-mark-edge:hover::before, .tl-mark-edge.on::before { border-color:#fff; }
+  /* Over the lanes: the tint inside the range. Above the clips (z 1 to 5), under the sticky ruler (6). */
+  .tl-mark-shade { position:absolute; top:0; bottom:0; background:var(--mark-fill); border-left:1px solid var(--mark-line); border-right:1px solid var(--mark-line); pointer-events:none; z-index:5; }
+  /* The playhead's top: a sticky layer of zero size, so head and ears stay under the ruler when the tracks scroll. */
+  .tl-ph-top { position:sticky; top:0; width:0; height:0; }
+  .tl-ph-head { position:absolute; left:-6px; top:0; width:14px; height:18px; background:#ff4d4d; clip-path:polygon(0 0,100% 0,100% 62%,50% 100%,0 62%); pointer-events:none; }
+  /* The ears: just under the ruler (22 px + its line), hugging the line. */
+  .tl-ears { position:absolute; left:1px; top:25px; width:0; height:16px; }
+  .tl-ear { position:absolute; top:0; width:15px; height:16px; padding:0; display:grid; place-items:center; border:1px solid #5a6472; background:var(--panel-3); color:#c9ced6; pointer-events:auto; cursor:ew-resize; touch-action:none; }
+  .tl-ear.in { right:1px; border-right:0; border-radius:5px 0 0 5px; }
+  .tl-ear.out { left:1px; border-left:0; border-radius:0 5px 5px 0; }
+  .tl-ear:hover, .tl-ear.on { background:var(--mark); border-color:var(--mark); color:#121417; }
+  .tl-ear svg { display:block; pointer-events:none; }
+  /* While an ear or a bracket is dragged: where the edge is and how long the range is. */
+  .tl-mark-tip { position:fixed; transform:translateX(-50%); padding:4px 8px; border-radius:6px; background:#0c0d0f; border:1px solid var(--mark); font-size:11.5px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--text); white-space:nowrap; pointer-events:none; z-index:1100; }
+  /* The transport's range chip: the range's length between brackets; a click plays the range. */
+  .range-chip { display:flex; align-items:center; gap:5px; height:26px; margin-left:10px; padding:0 4px; border:0; border-radius:6px; background:none; color:var(--mark); font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; cursor:pointer; }
+  .range-chip:hover { background:var(--mark-faint); }
+
+  /* ======================= SPEC CSS: preview speed (web/src/styles/preview-speed.css) ======================= */
+  .speed-chip { display:flex; align-items:center; gap:4px; width:auto; min-width:48px; height:26px; justify-content:center; padding:0 9px; border-radius:13px; border:1px solid var(--line); background:none; color:var(--muted); font-size:12px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1; cursor:pointer; }
+  .speed-chip.on { background:var(--accent-bg); border-color:var(--accent-line); color:#e9a17a; }
+  .speed-hud { position:absolute; right:12px; top:12px; display:flex; align-items:center; gap:5px; height:26px; padding:0 10px 0 8px; border-radius:13px; background:rgba(18,20,23,.82); color:var(--text); font-size:13px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1; pointer-events:none; z-index:5; }
+  .speed-flash { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:flex; align-items:center; gap:10px; padding:14px 24px 14px 20px; border-radius:16px; background:rgba(18,20,23,.78); color:var(--text); font-size:40px; font-weight:800; font-variant-numeric:tabular-nums; line-height:1; pointer-events:none; z-index:5; }
+  .speed-hud.rev svg.dir, .speed-flash.rev svg.dir { transform:scaleX(-1); }
+
+  /* ======================= SPEC CSS: the assistant (web/src/style.css, next to .chat-guide-tags) ======================= */
+  .chat-range { align-self:flex-start; display:flex; align-items:center; gap:5px; height:22px; margin:6px 8px 0; padding:0 8px; border-radius:11px; border:1px solid rgba(168,205,240,.45); background:rgba(168,205,240,.12); color:var(--mark); font-size:11.5px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .msg-tags .range-tag { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:9px; border:1px solid rgba(168,205,240,.45); color:var(--mark); font-size:11px; font-variant-numeric:tabular-nums; }
+  /* ======================= end of SPEC CSS ======================= */
+
+  .chat { position:absolute; right:24px; top:24px; bottom:24px; width:340px; background:var(--panel); border:1px solid var(--line); border-radius:10px; display:none; flex-direction:column; }
+  .chat-list { flex:1; padding:14px; display:flex; flex-direction:column; gap:10px; justify-content:flex-end; }
+  .msg.user { align-self:flex-end; max-width:86%; background:var(--panel-3); border-radius:10px; padding:8px 10px; }
+  .msg.bot { color:#c9ced6; max-width:92%; }
+  .msg-tags { margin-top:6px; display:flex; gap:4px; }
+  .chat-composer { border-top:1px solid var(--line); display:flex; flex-direction:column; }
+  .chat-composer .ta { margin:6px 8px 0; min-height:44px; color:var(--muted); }
+  .chat-bar { display:flex; align-items:center; gap:2px; padding:4px 6px 6px; }
+  .send { width:28px; height:28px; border-radius:8px; background:var(--accent); display:grid; place-items:center; }
+  body.s-chat .chat { display:flex; }
+  .only { display:none; }
+  body.s-speed .only.speed, body.s-drag .only.drag, body.s-marked .only.marked, body.s-chat .only.marked, body.s-rest .only.rest { display:revert; }
+  body.s-speed .ctx-menu.speed, body.s-marked .ctx-menu.marked { display:flex; }
+  .ctx-menu.only { display:none; }
+</style>
+<body>
+  <main class="stage" id="stage">
+    <div class="frame" id="viewport"><i></i>
+      <div class="speed-hud only speed"><svg class="dir" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l6 6-6 6"/><path d="M13 6l6 6-6 6"/></svg><span>2×</span></div>
+      <div class="speed-flash only speed"><svg class="dir" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l6 6-6 6"/><path d="M13 6l6 6-6 6"/></svg><span>2×</span></div>
+    </div>
+    <div class="chat">
+      <div class="chat-list">
+        <div class="msg user">tira as pausas deste trecho<div class="msg-tags"><span class="range-tag"><svg width="7" height="10" viewBox="0 0 9 13" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 1.5H3v10h4"/></svg>00:14:18 → 00:22:24<svg width="7" height="10" viewBox="0 0 9 13" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 1.5h4v10H2"/></svg></span></div></div>
+        <div class="msg bot">Tirei 3 pausas entre 0:14 e 0:22 (1,4 s a menos).</div>
+      </div>
+      <div class="chat-composer">
+        <div class="chat-range"><svg width="7" height="10" viewBox="0 0 9 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 1.5H3v10h4"/></svg><span>00:14:18 → 00:22:24</span><svg width="7" height="10" viewBox="0 0 9 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 1.5h4v10H2"/></svg></div>
+        <div class="ta">Message…</div>
+        <div class="chat-bar"><span class="ib"></span><span class="ib"></span><span class="spacer"></span><span class="send"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span></div>
+      </div>
+    </div>
+  </main>
+
+  <section class="transport">
+    <button class="ib"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14"/><path d="M19 6l-9 6 9 6z"/></svg></button>
+    <button class="ib play"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l11 7-11 7z"/></svg></button>
+    <button class="ib"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14"/><path d="M5 6l9 6-9 6z"/></svg></button>
+    <div class="time"><b>00:24:15</b> / 00:58:00</div>
+    <button class="range-chip only marked" id="rangeChip"><svg width="9" height="13" viewBox="0 0 9 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 1.5H3v10h4"/></svg><span>00:08:06</span><svg width="9" height="13" viewBox="0 0 9 13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 1.5h4v10H2"/></svg></button>
+    <div class="spacer"></div>
+    <button class="speed-chip" id="speedChip"><span>1×</span></button>
+    <button class="ib"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="7" width="18" height="11" rx="2"/></svg></button>
+  </section>
+
+  <div class="tl-body">
+    <div class="tl-heads"><div style="height:23px"></div><div style="height:34px">Captions</div><div style="height:56px">V2</div><div style="height:56px;color:var(--text);box-shadow:inset 3px 0 0 var(--accent)">V1</div><div style="height:56px">A1</div></div>
+    <div class="tl-scroll">
+      <div class="tl-content" id="content">
+        <div class="tl-ruler" id="ruler">
+          <div class="tl-tick" style="left:0">0:10</div><div class="tl-tick" style="left:200px">0:15</div><div class="tl-tick" style="left:400px">0:20</div><div class="tl-tick" style="left:600px">0:25</div><div class="tl-tick" style="left:800px">0:30</div><div class="tl-tick" style="left:1000px">0:35</div>
+          <div class="tl-marks only marked drag" id="rail"></div>
+          <div class="tl-mark-edge in only marked" id="edgeIn"></div>
+          <div class="tl-mark-edge out only marked" id="edgeOut"></div>
+        </div>
+        <div class="lane" style="height:34px"><div class="clip" style="left:60px;width:230px;background:var(--sub)">so the first thing is</div><div class="clip" style="left:330px;width:300px;background:var(--sub)">to look at the numbers</div><div class="clip" style="left:700px;width:240px;background:var(--sub)">and then decide</div></div>
+        <div class="lane" style="height:56px"><div class="clip" style="left:420px;width:260px;background:var(--video)">b-roll-city.mp4</div></div>
+        <div class="lane" style="height:56px"><div class="clip" style="left:0;width:356px;background:var(--video)">interview-02.mp4</div><div class="clip" style="left:358px;width:520px;background:var(--video)">interview-02.mp4</div><div class="clip" style="left:880px;width:232px;background:var(--video)">interview-03.mp4</div></div>
+        <div class="lane" style="height:56px"><div class="clip" style="left:0;width:1112px;background:var(--audio)">music.mp3</div></div>
+        <div class="tl-mark-shade only marked drag" id="shade"></div>
+        <div class="tl-playhead" id="ph">
+          <div class="tl-ph-top">
+            <div class="tl-ph-head"></div>
+            <div class="tl-ears">
+              <button class="tl-ear in" id="earIn" aria-label="Mark in"><svg width="9" height="11" viewBox="0 0 9 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 1.5h-3v8h3"/></svg></button>
+              <button class="tl-ear out" id="earOut" aria-label="Mark out"><svg width="9" height="11" viewBox="0 0 9 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 1.5h3v8h-3"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tl-mark-tip only drag" id="tip">00:14:18 · 00:08:06</div>
+  <svg class="ptr only drag" id="ptr" viewBox="0 0 16 22"><path d="M1 1v16l4.5-4 3 7 2.6-1.1-3-6.9H14z" fill="#fff" stroke="#000" stroke-width="1.2"/></svg>
+  <div class="ctx-menu only speed" id="speedMenu"></div>
+  <div class="ctx-menu only marked" id="rangeMenu">
+    <div class="ctx-item hot"><span></span><span>Play the range</span><kbd>Ctrl+Shift+Space</kbd></div>
+    <div class="ctx-item"><span></span><span>Export only the range…</span><kbd>Ctrl+M</kbd></div>
+    <div class="ctx-item"><span></span><span>Clear the marks</span><kbd>Ctrl+Shift+X</kbd></div>
+  </div>
+<script>
+  const s = new URLSearchParams(location.search).get("s") || "marked";
+  document.body.classList.add("s-" + s);
+  const px = (t) => (t - 10) * 40;                       // 40 px per second, the ruler starts at 0:10
+  const $ = (id) => document.getElementById(id);
+  const state = { rest: { ph: 19.5 }, speed: { ph: 24.5 }, drag: { ph: 22.8, a: 14.6, b: 22.8 }, marked: { ph: 28.2, a: 14.6, b: 22.8 }, chat: { ph: 28.2, a: 14.6, b: 22.8 } }[s];
+  $("ph").style.left = px(state.ph) + "px";
+  if (state.a !== undefined) {
+    for (const id of ["rail", "shade"]) { $(id).style.left = px(state.a) + "px"; $(id).style.width = px(state.b) - px(state.a) + "px"; }
+    $("edgeIn").style.left = px(state.a) + "px"; $("edgeOut").style.left = px(state.b) + "px";
+  }
+  const c = $("content").getBoundingClientRect(), r = $("ruler").getBoundingClientRect();
+  if (s === "drag") {
+    $("earIn").classList.add("on");
+    $("tip").style.left = c.left + px(state.a) + "px"; $("tip").style.top = r.bottom + 26 + "px";
+    $("ptr").style.left = c.left + px(state.a) - 3 + "px"; $("ptr").style.top = r.bottom + 6 + "px";
+  }
+  if (s === "speed") {
+    const chip = $("speedChip"); chip.classList.add("on"); chip.firstElementChild.textContent = "2×";
+    const m = $("speedMenu"), b = chip.getBoundingClientRect();
+    m.style.minWidth = "132px";
+    m.innerHTML = ["1×", "1.5×", "2×", "2.5×", "3×", "4×"].map((x) => `<div class="ctx-item${x === "2×" ? " hot" : ""}"><span>${x === "2×" ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#e9a17a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>' : ""}</span><span>${x}</span><span></span></div>`).join("");
+    m.style.left = b.left - 40 + "px"; m.style.top = b.top - 6 * 31 - 14 + "px";
+    document.querySelector(".speed-flash").style.display = "none";   // the flash shows for 0.6 s on each change; the badge stays
+  }
+  if (s === "marked") { const m = $("rangeMenu"); m.style.left = c.left + px(17) + "px"; m.style.top = r.top + 14 + "px"; }
+  if (s === "chat") $("rangeMenu").style.display = "none";
+</script>
+</body>
+</html>
