@@ -81,8 +81,8 @@ jobs:
           merge-multiple: true
       - name: Name the files after the commit
         run: |
-          ls dist-release/*.exe dist-release/*.dmg >/dev/null || { echo "::error::the installers are missing"; exit 1; }
-          for f in dist-release/*.exe dist-release/*.dmg; do
+          ls dist-release/*.exe dist-release/*.dmg dist-release/*.zip dist-release/*.deb >/dev/null || { echo "::error::the installers are missing"; exit 1; }
+          for f in dist-release/*.exe dist-release/*.dmg dist-release/*.zip dist-release/*.deb; do
             ext="${f##*.}"
             mv "$f" "${f%.*}-draft-$SHORT.$ext"
           done
@@ -107,7 +107,7 @@ jobs:
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
             done
           # A draft release does not create its tag (that happens only if someone publishes it).
-          gh release create draft dist-release/*.exe dist-release/*.dmg --draft --target "$GITHUB_SHA" \
+          gh release create draft dist-release/*.exe dist-release/*.dmg dist-release/*.zip dist-release/*.deb --draft --target "$GITHUB_SHA" \
             --title "ChrisCut $VERSION draft ($SHORT)" --notes-file notes.md
       - name: Delete the branch
         if: always() && github.event_name == 'push'

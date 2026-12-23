@@ -100,7 +100,7 @@ let driveServer: { url: string; close: () => Promise<void> } | null = null;
 let setupServer: { url: string; close: () => Promise<void> } | null = null;
 const ownUrl = (url: string) => [server, driveServer, setupServer].some((s) => !!s && url.startsWith(s.url));
 let settings: UserSettings;
-/** The app updating itself (server/app-update.ts); null when this copy cannot (development, Linux, CHRISCUT_UPDATE=off). */
+/** The app updating itself (server/app-update.ts); null when there is none (development, CHRISCUT_UPDATE=off). On Linux it only tells: apt installs. */
 let updater: AppUpdater | null = null;
 let updateResources: Partial<Record<UpdateResourceId, UpdateResource>> = {};
 
@@ -523,7 +523,7 @@ function canReplace(root: string): boolean {
 
 /**
  * The installed app (the `.app` on macOS, the install folder on Windows) and why
- * it cannot replace itself, if so. Null: no updater (development, Linux).
+ * it cannot replace itself, if so (Linux: always, the .deb is apt's). Null: no updater (development).
  * CHRISCUT_UPDATE_FEED + CHRISCUT_UPDATE_ROOT: a test feed and a stand-in app folder.
  */
 function installedApp(): { root: string; manual?: ManualReason } | null {
@@ -542,6 +542,9 @@ function installedApp(): { root: string; manual?: ManualReason } | null {
     const root = path.dirname(process.execPath);
     return canReplace(root) ? { root } : { root, manual: "readonly" };
   }
+  // Linux: the .deb is installed by apt, in a folder of the system. The app tells about a new
+  // version and "What's new"; installing it is the install command again (install.sh).
+  if (process.platform === "linux") return { root: path.dirname(process.execPath), manual: "package" };
   return null;
 }
 

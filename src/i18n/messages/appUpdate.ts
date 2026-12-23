@@ -65,6 +65,12 @@ export default {
     es: "ChrisCut no puede escribir en su propia carpeta, así que no puede actualizarse solo: descarga la nueva versión del sitio.",
     zh: "ChrisCut 无法写入自己的文件夹，因此不能自动更新：请从网站下载新版本。",
   },
+  "appUpdate.manual.package": {
+    en: "On Linux ChrisCut is updated the way it was installed: run the install command again (it is on the download page).",
+    pt: "No Linux o ChrisCut é atualizado do mesmo jeito que foi instalado: rode de novo o comando de instalação (ele está na página de download).",
+    es: "En Linux ChrisCut se actualiza igual que se instaló: ejecuta de nuevo el comando de instalación (está en la página de descarga).",
+    zh: "在 Linux 上，ChrisCut 的更新方式与安装相同：再次运行安装命令（见下载页面）。",
+  },
   "appUpdate.manual.platform": {
     en: "There is no automatic update for this computer: download the new version from the site.",
     pt: "Não há atualização automática para este computador: baixe a nova versão no site.",

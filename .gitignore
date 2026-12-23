@@ -9,4 +9,5 @@ release/
 vendor/
 build/file-icon.ico
 build/file-icon.icns
+build/icons/
 .claude/worktrees/

@@ -16,6 +16,26 @@ Each new version (see [Versions](development.md#versions)) appears in Releases w
 
 For Macs with an Apple chip (M1 or newer). Intel Macs are not supported.
 
+### From the Terminal (no security warning)
+
+1. Open **Terminal** (Spotlight: Cmd+Space, type "Terminal") and paste this line:
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh
+   ```
+   It downloads the newest ChrisCut, puts it in **Applications** (in your own `~/Applications` when that folder cannot be written to) and opens it. By installing you accept the [terms of use and privacy policy](../../assets/terms/terms.txt), the same text as **About ChrisCut**.
+2. That is all: the app opens with a double-click, like any other. macOS only refuses an app that is not notarized by Apple when the file came through a browser (it marks those as "quarantined"); a download made by `curl` carries no such mark.
+
+The same line installs a newer version over the one that is there (quit ChrisCut first): projects and settings stay. Options go after `| sh -s --`:
+
+| | |
+|---|---|
+| `--version 1.2.3` | that version instead of the newest |
+| `--dir <folder>` | put `ChrisCut.app` in another folder |
+| `--no-open` | do not open the app at the end |
+| `--uninstall` | remove the app (projects and settings stay) |
+
+### From the .dmg (macOS warns the first time)
+
 1. Open the repository's **Releases** tab on GitHub and download the latest `ChrisCut-<version>-mac-arm64.dmg`.
 2. Open the `.dmg`: it shows the **terms of use and privacy policy** (the same text as the Windows installer and **About ChrisCut**); click **Agree**, then drag **ChrisCut** to **Applications**.
 3. **First time:** the app isn't notarized by Apple, so macOS won't open it with a double-click. Right-click the app (in Applications) → **Open** → **Open**. On macOS 15 (Sequoia) or newer, if there is no **Open** button: try opening it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**. If macOS says the app "is damaged", run in Terminal:
@@ -23,10 +43,29 @@ For Macs with an Apple chip (M1 or newer). Intel Macs are not supported.
    xattr -dr com.apple.quarantine /Applications/ChrisCut.app
    ```
    After that it opens normally.
-4. The app brings ffmpeg (with subtitles, HDR→SDR and VP9 for animations). The AI assistants are not bundled: the first-run setup downloads the one you choose (or uses one already installed). No Homebrew, Node or anything else needed.
-5. The first time, the app opens the **first-run setup** (AI assistant, transcription, performance with the optional ~36 MB auto reframe model, folders); it comes back from **Help → First-run setup…**. `.chris` files open in the app with a double-click (the app registers for them when copied to Applications). An old `project.json`: right-click the file → **Open With** → ChrisCut.
 
-To update, download the new `.dmg` and drag the app to Applications again (replace): projects and settings stay.
+### Either way
+
+- The app brings ffmpeg (with subtitles, HDR→SDR and VP9 for animations). The AI assistants are not bundled: the first-run setup downloads the one you choose (or uses one already installed). No Homebrew, Node or anything else needed.
+- The first time, the app opens the **first-run setup** (AI assistant, transcription, performance with the optional ~36 MB auto reframe model, folders); it comes back from **Help → First-run setup…**. `.chris` files open in the app with a double-click (the app registers for them when it is in Applications). An old `project.json`: right-click the file → **Open With** → ChrisCut.
+- **Updating:** the app tells when a new version is out and installs it by itself. By hand: paste the Terminal line again, or download the new `.dmg` and drag the app to Applications (replace). Projects and settings stay.
+
+## Ubuntu: the app
+
+For Ubuntu 26.04 or newer on a 64-bit Intel or AMD computer. It is the only Linux ChrisCut is tested on; the package (a `.deb`) may work on other systems that use `apt`, and the installer says so when it runs there.
+
+1. Open the **Terminal** (Ctrl+Alt+T) and paste this line:
+   ```sh
+   wget -qO- https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh
+   ```
+   It downloads the newest `ChrisCut-<version>-linux-x64.deb` and installs it with `apt`, which asks for your password and brings the few system libraries the app needs. By installing you accept the [terms of use and privacy policy](../../assets/terms/terms.txt), the same text as **About ChrisCut**.
+2. Open **ChrisCut** from the applications menu (or run `chriscut`). `.chris` files open in it with a double-click.
+3. The app brings ffmpeg, offline voice cleaning and offline transcription, like the Windows and Mac ones, and the first time it opens the same **first-run setup**.
+
+- **Updating:** the app tells when a new version is out; to install it, paste the same line again. Projects and settings stay.
+- **Removing:** `wget -qO- https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh -s -- --uninstall` (or `sudo apt remove chriscut`).
+- **Settings** live in `~/.config/ChrisCut/` (`settings.json`, `memory.md`). Shortcuts are the Windows ones (Ctrl).
+- The app is installed in `/opt/ChrisCut`. Its package also installs an AppArmor profile (`/etc/apparmor.d/chriscut`), which lets the app keep its browser sandbox on under Ubuntu's rules.
 
 <a id="what-changes-on-the-mac"></a>
 **What changes on the Mac** (for the app and for the manual install):

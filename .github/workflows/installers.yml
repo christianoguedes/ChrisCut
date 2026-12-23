@@ -1,4 +1,5 @@
-# Installers: Windows (.exe) and Apple Silicon Mac (.dmg), as run artifacts, each with its update pack
+# Installers: Windows (.exe), Apple Silicon Mac (.dmg, and the .zip that install.sh downloads) and
+# Ubuntu (.deb, installed by install.sh), as run artifacts; Windows and Mac each with its update pack
 # (scripts/update-pack.ts: the files the installed apps download to update themselves).
 # Called by the release pipeline (release.yml) with the new version; run by hand
 # (Actions → Installers → Run workflow) it builds both for testing, publishing nothing.
@@ -343,7 +344,8 @@ jobs:
       # "About ChrisCut": the build in npm ci ran before the ffmpeg download; list it too.
       - name: Third-party licenses
         run: npm run licenses
-      - name: Build the app and the .dmg
+      # The .dmg for who downloads it in a browser; the .zip is what install.sh downloads.
+      - name: Build the app, the .dmg and the .zip
         run: npx electron-builder --mac --arm64 --publish never
       - name: Check the app (ad-hoc signature, ffmpeg, Claude Code)
         run: |
@@ -395,13 +397,236 @@ jobs:
         env:
           CHRISCUT_SKIP_WEB_BUILD: "1"
           CHRISCUT_PACKAGED_APP: release/mac-arm64/ChrisCut.app/Contents/MacOS/ChrisCut
+      # The terminal install (install.sh), as a person does it: the .zip really downloaded (from a
+      # server on this machine), so nothing is quarantined, and the app opened through the Finder's
+      # way (LaunchServices), which is where macOS would refuse a quarantined app that is not notarized.
+      - name: Install with install.sh and open the app
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          v=$(node -p "require('./package.json').version")
+          zip="release/ChrisCut-$v-mac-arm64.zip"
+          [ -f "$zip" ] || fail "$zip was not built"
+          site="$RUNNER_TEMP/site"
+          mkdir -p "$site/download/v$v"
+          cp "$zip" "$site/download/v$v/"
+          python3 -m http.server 8731 --bind 127.0.0.1 --directory "$site" >/dev/null 2>&1 &
+          server=$!
+          trap 'kill $server 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do curl -fsI "http://127.0.0.1:8731/download/v$v/" >/dev/null 2>&1 && break; sleep 0.2; done
+          dest="$RUNNER_TEMP/Applications"
+          app="$dest/ChrisCut.app"
+          CHRISCUT_RELEASES="http://127.0.0.1:8731" sh install.sh --version "$v" --dir "$dest" --no-open
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if xattr -r "$app" 2>/dev/null | grep -q com.apple.quarantine; then fail "the installed app is quarantined"; fi
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/ChrisCut" -e "console.log('installed: electron', process.versions.electron, process.arch)"
+          spctl --status || true
+          open -n "$app" --args "--user-data-dir=$RUNNER_TEMP/install-profile"
+          up=0
+          for i in $(seq 1 60); do
+            if pgrep -f "$app/Contents/MacOS/ChrisCut" >/dev/null && pgrep -f "$app/Contents/Frameworks/.*--type=renderer" >/dev/null; then up=1; break; fi
+            sleep 1
+          done
+          [ "$up" = 1 ] || fail "the installed app did not open"
+          echo "the app is open (main process and a window)"
+          # A second run with the app open refuses; once it is closed, it installs over it; then it is removed.
+          if sh install.sh --dir "$dest" --no-open --version "$v" 2>/dev/null; then fail "install.sh replaced the app while it was open"; fi
+          pkill -f "$app/Contents/MacOS/ChrisCut" || true
+          for i in $(seq 1 30); do pgrep -f "$app/Contents/" >/dev/null || break; sleep 1; done
+          CHRISCUT_INSTALL_FILE="$zip" sh install.sh --dir "$dest" --no-open
+          codesign --verify --deep --strict "$app"
+          sh install.sh --dir "$dest" --uninstall
+          [ ! -e "$app" ] || fail "the app is still there after --uninstall"
+          [ -z "$(ls -A "$dest")" ] || fail "install.sh left files in $dest: $(ls -A "$dest")"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: release/*.dmg
+          path: |
+            release/*.dmg
+            release/*.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: macos-update
           path: release/update/*
           if-no-files-found: error
+
+  linux:
+    name: Ubuntu package (.deb)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # The release sets the version in package.json (the commit and the tag come after the builds pass).
+      - name: Version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$VERSION" ]; then npm version "$VERSION" --no-git-tag-version --allow-same-version; fi
+          node -p "'version ' + require('./package.json').version"
+      - name: A virtual display
+        timeout-minutes: 8
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          command -v xvfb-run >/dev/null || { sudo apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends xvfb; }
+      # "npm ci" builds (prepare): the Google Drive OAuth client goes into dist/google-oauth.json
+      # when these repository secrets exist (optional; otherwise the user sets it in Settings).
+      - run: npm ci
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_PICKER_API_KEY: ${{ secrets.GOOGLE_PICKER_API_KEY }}
+          GOOGLE_CLOUD_PROJECT_NUMBER: ${{ secrets.GOOGLE_CLOUD_PROJECT_NUMBER }}
+      - name: ffmpeg for Linux
+        run: npm run ffmpeg:linux
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: DeepFilterNet for Linux ("Improve voice", offline)
+        run: |
+          npm run deepfilter -- linux-x64
+          vendor/deep-filter/deep-filter --version
+      # whisper.cpp's release build: whisper-cli finds its libraries next to itself (RUNPATH $ORIGIN).
+      - name: whisper.cpp for Linux (offline transcription)
+        run: |
+          npm run whisper -- linux-x64
+          vendor/whisper/whisper-cli --help 2>&1 | head -n 3
+      - name: Check ffmpeg (HDR, subtitles, H.264, VP9, static)
+        run: |
+          ff=vendor/ffmpeg/ffmpeg
+          fail() { echo "::error::$1"; exit 1; }
+          "$ff" -hide_banner -version | head -n 3
+          filters=$("$ff" -hide_banner -filters)
+          for n in zscale tonemap ass chromakey perspective; do
+            grep -q -E "^ *[A-Z.|]+ +$n +" <<<"$filters" || fail "ffmpeg lacks the $n filter"
+          done
+          encoders=$("$ff" -hide_banner -encoders)
+          for n in libx264 aac libvpx-vp9; do
+            grep -q -E "^ *[A-Z.]+ +$n +" <<<"$encoders" || fail "ffmpeg lacks the $n encoder"
+          done
+          "$ff" -hide_banner -decoders | grep -q -E "^ *[A-Z.]+ +libvpx-vp9 +" || fail "ffmpeg lacks the libvpx-vp9 decoder (animation transparency)"
+          # Only the C library and its parts: nothing an Ubuntu install could lack.
+          for b in vendor/ffmpeg/ffmpeg vendor/ffmpeg/ffprobe; do
+            libs=$(ldd "$b" | awk '{print $1}')
+            echo "$b:"; echo "$libs"
+            bad=$(grep -v -E '^(linux-vdso\.so|/lib64/ld-linux|lib(c|m|dl|rt|pthread|mvec|resolv|gcc_s|util)\.so)' <<<"$libs" || true)
+            [ -z "$bad" ] || fail "$b depends on libraries outside the C library: $bad"
+          done
+          vendor/ffmpeg/ffprobe -version | head -n 1
+      - name: Headless Chrome for the HyperFrames animations
+        timeout-minutes: 8
+        run: npx playwright install --with-deps chromium chromium-headless-shell
+      # Checks the render, media and animations with the ffmpeg that ships in the package.
+      - name: Engine tests on Linux (render, media and HyperFrames)
+        run: xvfb-run -a npx vitest run test/render.test.ts test/media.test.ts test/schema.test.ts test/hyperframes.test.ts
+        env:
+          CHRIS_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg/ffmpeg
+          CHRIS_FFPROBE: ${{ github.workspace }}/vendor/ffmpeg/ffprobe
+      - name: Check Claude Code and HyperFrames
+        run: |
+          c=node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude
+          [ -x "$c" ] || { echo "::error::Claude Code (linux-x64) was not installed"; exit 1; }
+          "$c" --version
+          node node_modules/hyperframes/bin/hyperframes.mjs --version
+      # "About ChrisCut": the build in npm ci ran before the ffmpeg download; list it too.
+      - name: Third-party licenses
+        run: npm run licenses
+      - name: Build the .deb
+        run: npx electron-builder --linux --x64 --publish never
+      - name: Check the package (ffmpeg, whisper, deep-filter, the menu entry, the .chris type)
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          res=release/linux-unpacked/resources
+          [ -x "$res/ffmpeg/ffmpeg" ] && [ -x "$res/ffmpeg/ffprobe" ] || fail "ffmpeg is not in the app"
+          "$res/ffmpeg/ffmpeg" -hide_banner -version | head -n 1
+          [ -x "$res/deep-filter/deep-filter" ] || fail "deep-filter is not in the app"
+          "$res/deep-filter/deep-filter" --version
+          [ -x "$res/whisper/whisper-cli" ] || fail "whisper-cli is not in the app"
+          "$res/whisper/whisper-cli" --help 2>&1 | head -n 1
+          # The code is in app.asar; what other programs open in app.asar.unpacked (scripts/asar-unpack.cjs).
+          # No Remotion (license: the user installs it) and no assistant CLI.
+          node scripts/check-package.mjs "$res" release/linux-unpacked/chriscut
+          deb=$(ls release/*-linux-x64.deb)
+          ls -lh "$deb"
+          dpkg-deb --info "$deb"
+          list=$(dpkg-deb --contents "$deb")
+          for f in ./opt/ChrisCut/chriscut ./opt/ChrisCut/resources/apparmor-profile ./usr/share/applications/chriscut.desktop ./usr/share/mime/packages/chriscut.xml; do
+            grep -q -F " $f" <<<"$list" || fail "$f is not in the .deb"
+          done
+          dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/applications/chriscut.desktop
+          dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/applications/chriscut.desktop | grep -q "application/x-chriscut-project" || fail "the menu entry does not open .chris files"
+      # The packaged app itself (code in app.asar): opens a project, renders with animated subtitles
+      # (HyperFrames), removes a background (onnxruntime) and compiles Remotion (esbuild).
+      - name: Packaged app test
+        run: xvfb-run -a npx vitest run test/packaged.test.ts
+        env:
+          CHRISCUT_SKIP_WEB_BUILD: "1"
+          CHRISCUT_PACKAGED_APP: release/linux-unpacked/chriscut
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: release/*.deb
+          if-no-files-found: error
+
+  # The Ubuntu that is supported (the newest): the package installed the way a person does it, with
+  # install.sh, and the app opened with its sandbox on (the .deb's AppArmor profile allows it).
+  linux-install:
+    name: Install on Ubuntu (install.sh)
+    needs: linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: release
+      - name: Install with install.sh
+        run: |
+          . /etc/os-release && echo "$PRETTY_NAME"
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update -q
+          CHRISCUT_INSTALL_FILE="$(ls release/*-linux-x64.deb)" sh install.sh
+      - name: Check what was installed
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          dpkg -s chriscut | grep -E "^(Package|Version|Status|Depends):"
+          [ "$(readlink -f "$(command -v chriscut)")" = /opt/ChrisCut/chriscut ] || fail "the chriscut command does not open the app"
+          res=/opt/ChrisCut/resources
+          "$res/ffmpeg/ffmpeg" -hide_banner -version | head -n 1
+          "$res/ffmpeg/ffprobe" -version | head -n 1
+          "$res/deep-filter/deep-filter" --version
+          "$res/whisper/whisper-cli" --help 2>&1 | head -n 1
+          ELECTRON_RUN_AS_NODE=1 chriscut -e "console.log('installed: electron', process.versions.electron, process.arch)"
+          grep -q "application/x-chriscut-project" /usr/share/applications/chriscut.desktop || fail "the menu entry does not open .chris files"
+          [ -f /usr/share/mime/packages/chriscut.xml ] || fail "the .chris file type was not installed"
+          echo ".chris opens with: $(xdg-mime query default application/x-chriscut-project 2>/dev/null || true)"
+          [ -f /etc/apparmor.d/chriscut ] || fail "the AppArmor profile was not installed"
+          sudo aa-status 2>/dev/null | grep -w chriscut || fail "the AppArmor profile is not loaded"
+      - name: Open the app (sandbox on)
+        run: |
+          fail() { echo "::error::$1"; cat "$RUNNER_TEMP/app.log" || true; exit 1; }
+          command -v xvfb-run >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends xvfb
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          export CHRISCUT_SETTINGS="$RUNNER_TEMP/settings/settings.json"
+          xvfb-run -a /opt/ChrisCut/chriscut "--user-data-dir=$RUNNER_TEMP/profile" >"$RUNNER_TEMP/app.log" 2>&1 &
+          up=0
+          for i in $(seq 1 60); do
+            if pgrep -f "^/opt/ChrisCut/chriscut --type=renderer" >/dev/null; then up=1; break; fi
+            pgrep -f "^/opt/ChrisCut/chriscut" >/dev/null || [ "$i" -lt 5 ] || break
+            sleep 1
+          done
+          [ "$up" = 1 ] || fail "the installed app did not open"
+          if pgrep -a -f "^/opt/ChrisCut/chriscut" | grep -q -- "--no-sandbox"; then fail "the app runs without its sandbox"; fi
+          if grep -E "FATAL|No usable sandbox|SUID sandbox helper" "$RUNNER_TEMP/app.log"; then fail "the app complains about its sandbox"; fi
+          echo "the app is open (a window, sandbox on)"
+          pkill -f "^/opt/ChrisCut/chriscut" || true
+      - name: Install again over it, then remove
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          CHRISCUT_INSTALL_FILE="$(ls release/*-linux-x64.deb)" sh install.sh
+          sh install.sh --uninstall
+          if command -v chriscut >/dev/null; then fail "the chriscut command is still there after --uninstall"; fi
+          [ ! -e /opt/ChrisCut/chriscut ] || fail "the app is still there after --uninstall"

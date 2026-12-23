@@ -6,7 +6,7 @@ How to use every part of ChrisCut. Start with [installing](install.md), then pic
 
 | Page | What it covers |
 |---|---|
-| [Installing ChrisCut](install.md) | Windows and Mac apps, first-run setup, what changes on the Mac |
+| [Installing ChrisCut](install.md) | Windows, Mac and Ubuntu apps (the Terminal install for Mac and Ubuntu), first-run setup, what changes on the Mac |
 | [Editing and shortcuts](editing.md) | The timeline, preview, inspector, keyframes, transitions, sound, Premiere-style shortcuts |
 | [The AI assistant](ai-assistant.md) | Claude, Codex, Gemini and OpenCode in the chat: context, screenshots, permissions, memories, accounts, history |
 | [Sequences](sequences.md) | Opening an animation from the inside: layers, keyframes, variables, the code editor |

@@ -258,6 +258,13 @@ describe("check", () => {
     await dmg.check();
     expect(dmg.view().phase).toBe("manual");
     expect(dmg.view().manual).toBe("dmg");
+    // Linux: apt owns the app's folder, so the app only tells (the install command again).
+    const deb = updater(s, { platform: "linux-x64", manual: "package", dir: path.join(s.base, "settings", "update-deb") });
+    await deb.start();
+    await deb.check();
+    expect(deb.view().phase).toBe("manual");
+    expect(deb.view().manual).toBe("package");
+    expect(t("appUpdate.manual.package")).toContain("install command");
     expect(rel!.packRequests.length).toBe(0);
   });
 

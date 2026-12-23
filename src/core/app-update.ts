@@ -167,8 +167,8 @@ export type UpdatePhase =
   /** A newer version this copy cannot install by itself: the download page. */
   | "manual";
 
-/** Why a newer version has to be installed by hand. */
-export type ManualReason = "dmg" | "translocated" | "readonly" | "platform";
+/** Why a newer version has to be installed by hand ("package": Linux, installed by apt from the .deb). */
+export type ManualReason = "dmg" | "translocated" | "readonly" | "platform" | "package";
 
 export interface UpdateResourceView {
   id: UpdateResourceId;

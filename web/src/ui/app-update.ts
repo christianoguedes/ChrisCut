@@ -84,7 +84,7 @@ function tipOf(v: AppUpdateView & { latest: NonNullable<AppUpdateView["latest"]>
 
 function manualText(v: AppUpdateView): string {
   const r = v.manual ?? "platform";
-  return r === "dmg" ? t("appUpdate.manual.dmg") : r === "translocated" ? t("appUpdate.manual.translocated") : r === "readonly" ? t("appUpdate.manual.readonly") : t("appUpdate.manual.platform");
+  return r === "dmg" ? t("appUpdate.manual.dmg") : r === "translocated" ? t("appUpdate.manual.translocated") : r === "readonly" ? t("appUpdate.manual.readonly") : r === "package" ? t("appUpdate.manual.package") : t("appUpdate.manual.platform");
 }
 
 /** The main action for the state: restart, download, or the site. */

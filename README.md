@@ -21,6 +21,7 @@
 <p align="center">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-.exe-0078D6?logo=windows&logoColor=white">
   <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&logoColor=white">
+  <img alt="Ubuntu" src="https://img.shields.io/badge/Ubuntu-26.04-E95420?logo=ubuntu&logoColor=white">
   <img alt="Assistants" src="https://img.shields.io/badge/assistants-Claude%20·%20Codex%20·%20Gemini%20·%20OpenCode-d97757">
   <img alt="Engines" src="https://img.shields.io/badge/engines-HyperFrames%20·%20Remotion%20·%20more%20soon-7c3aed">
   <img alt="Languages" src="https://img.shields.io/badge/UI-EN%20·%20PT%20·%20ES%20·%20中文-555">
@@ -111,12 +112,23 @@ The assistants follow this table, and they only offer engines you have installed
 
 ## Install
 
-| | |
-|---|---|
-| **Windows** | Download `ChrisCut-<version>-setup.exe` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and run it (if Windows shows "Windows protected your PC": **More info → Run anyway**). |
-| **Mac (Apple Silicon)** | Download `ChrisCut-<version>-mac-arm64.dmg` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and drag ChrisCut to Applications. The first time: right-click the app → **Open**. |
+**Mac (Apple Silicon):** open the Terminal and paste this line. It puts ChrisCut in Applications and opens it, with no security warning:
 
-ffmpeg and DeepFilterNet (offline voice cleaning) come inside the app; nothing else to install. On the first run, a guided setup downloads the AI assistant you choose and sets up transcription, the graphics card and your folders (and downloads the small auto-reframe model, about 36 MB). Details, Mac tips and updating: [installing ChrisCut](docs/guide/install.md).
+```sh
+curl -fsSL https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh
+```
+
+Prefer a `.dmg`? Download `ChrisCut-<version>-mac-arm64.dmg` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and drag ChrisCut to Applications. That way macOS warns the first time: right-click the app → **Open**.
+
+**Ubuntu (26.04 or newer):** open the Terminal and paste this line (it asks for your password):
+
+```sh
+wget -qO- https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh
+```
+
+**Windows:** download `ChrisCut-<version>-setup.exe` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and run it (if Windows shows "Windows protected your PC": **More info → Run anyway**).
+
+ffmpeg and DeepFilterNet (offline voice cleaning) come inside the app; nothing else to install. On the first run, a guided setup downloads the AI assistant you choose and sets up transcription, the graphics card and your folders (and downloads the small auto-reframe model, about 36 MB). Details, Mac and Ubuntu tips, updating and removing: [installing ChrisCut](docs/guide/install.md).
 
 ## How it works
 

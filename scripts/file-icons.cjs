@@ -8,6 +8,9 @@
 // It also makes the app's Windows icon, build/icon.ico (from build/icon.png, sizes
 // 256 down to 16 px): the .exe, the shortcuts, the taskbar and the installer use it.
 // That one is committed, because electron-builder reads it before this hook runs.
+// And the app's Linux icons, build/icons/<size>x<size>.png (512 down to 16 px, not
+// committed): the icon theme of a desktop has no folder for the 1024 px original, so the
+// .deb needs the sizes it knows (linux.icon in package.json names the folder).
 // Also runs by hand: `node scripts/file-icons.cjs`.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -185,6 +188,16 @@ function makeFileIcons() {
   fs.writeFileSync(path.join(BUILD, "file-icon.icns"), icns(png, width));
   // The app's icon: every size Windows asks for (title bar 16/24, taskbar 32/48, Explorer up to 256).
   fs.writeFileSync(path.join(BUILD, "icon.ico"), appIcon());
+  makeLinuxIcons();
+}
+
+/** The app's Linux icons (build/icons), from build/icon.png. */
+const LINUX_ICON_SIZES = [512, 256, 128, 96, 64, 48, 32, 24, 16];
+function makeLinuxIcons() {
+  const img = decodePng(fs.readFileSync(path.join(BUILD, "icon.png")));
+  const dir = path.join(BUILD, "icons");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const size of LINUX_ICON_SIZES) fs.writeFileSync(path.join(dir, `${size}x${size}.png`), encodePng(scale(img, size), size));
 }
 
 /** The app's Windows icon (build/icon.ico), from build/icon.png. */
@@ -198,6 +211,7 @@ module.exports = async function beforePack() {
 };
 module.exports.makeFileIcons = makeFileIcons;
 module.exports.appIcon = appIcon;
+module.exports.makeLinuxIcons = makeLinuxIcons;
 
 if (require.main === module) {
   makeFileIcons();

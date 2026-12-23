@@ -67,7 +67,10 @@ detached PowerShell has no console and ends without running the script (`runDeta
 ### When the updater is off
 
 - the browser and `chriscut serve` (no desktop app), development runs (`app.isPackaged` false, unless
-  `CHRISCUT_UPDATE_FEED` points at a test feed), Linux;
+  `CHRISCUT_UPDATE_FEED` points at a test feed);
+- Linux: the app is a `.deb` installed by `apt` in a folder of the system, so it never replaces itself. It still
+  checks, tells about the new version and shows "What's new"; the notice is "manual" with the reason `package`
+  ("run the install command again": `install.sh`);
 - the app runs from the `.dmg`, from a translocated folder (macOS opened it in place from Downloads), or from a
   folder the person cannot write to: the notice offers the download page instead ("manual").
 

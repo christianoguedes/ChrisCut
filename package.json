@@ -2,6 +2,8 @@
   "name": "chriscut",
   "version": "0.5.0",
   "description": "The AI video editor: assistants, animation engines, transcription and automatic cuts on a non-linear editor.",
+  "homepage": "https://github.com/christianoguedes/ChrisCut",
+  "desktopName": "chriscut.desktop",
   "type": "module",
   "license": "UNLICENSED",
   "private": true,
@@ -27,8 +29,10 @@
     "app": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
     "dist:mac": "npm run build && electron-builder --mac --arm64 --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --x64 --publish never",
     "ffmpeg:win": "powershell -ExecutionPolicy Bypass -File scripts/get-ffmpeg-win.ps1",
     "ffmpeg:mac": "bash scripts/get-ffmpeg-mac.sh",
+    "ffmpeg:linux": "bash scripts/get-ffmpeg-linux.sh",
     "libs:build": "node scripts/animation-libs.mjs",
     "libs:check": "node scripts/animation-libs.mjs --check",
     "deepfilter": "node scripts/get-deepfilter.mjs",
@@ -210,6 +214,12 @@
           "arch": [
             "arm64"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
         }
       ],
       "icon": "build/icon.png",
@@ -283,9 +293,74 @@
     },
     "linux": {
       "target": [
-        "dir"
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icons",
+      "category": "AudioVideo;Video;AudioVideoEditing",
+      "synopsis": "The AI video editor",
+      "maintainer": "ChrisCut <christianoguedes@users.noreply.github.com>",
+      "executableName": "chriscut",
+      "artifactName": "ChrisCut-${version}-linux-x64.${ext}",
+      "extraResources": [
+        {
+          "from": "vendor/ffmpeg",
+          "to": "ffmpeg",
+          "filter": [
+            "ffmpeg",
+            "ffprobe",
+            "LICENSE*"
+          ]
+        },
+        {
+          "from": "vendor/deep-filter",
+          "to": "deep-filter",
+          "filter": [
+            "deep-filter",
+            "LICENSE*"
+          ]
+        },
+        {
+          "from": "vendor/whisper",
+          "to": "whisper",
+          "filter": [
+            "whisper-cli",
+            "*.so*",
+            "LICENSE*"
+          ]
+        }
+      ],
+      "fileAssociations": [
+        {
+          "ext": "chris",
+          "name": "ChrisCut project",
+          "mimeType": "application/x-chriscut-project"
+        }
+      ],
+      "files": [
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/arm64/**"
+      ],
+      "syncDesktopName": true
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgomp1"
+      ]
     }
   }
 }
