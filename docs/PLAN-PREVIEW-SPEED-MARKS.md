@@ -11,6 +11,7 @@ drift; the function names will not. When a line number and a name disagree, trus
 | **C. Range marks** | The marked range drawn as a range (rail, brackets, tint over the tracks), the playhead's head and its two ears, dragging | no | medium to large |
 | **D. Play and export the range** | Play In to Out, the range chip, the ruler's menu | no | small |
 | **E. The assistant** | The `<editor>` block says the playhead's time and the marked range with what is inside it; the chat shows the range that goes with the message | no (`ChatItem` only) | medium |
+| **G. Edit with AI** | Opened from the timeline with a range marked, the journey works on that range and says so | no | small to medium |
 | **F. Docs, release notes, review** | Everything kept in step; the final check | no | small |
 
 **The screens** (pictures and a static mock whose CSS is the look to build):
@@ -81,6 +82,9 @@ field to the schema, stop: you left the plan.
 9. **The assistant must know both, always:** where the playhead is, and the marked range when
    there is one. The owner called this essential.
 10. **The preview's performance cannot get worse.**
+11. **Edit with AI opened from the timeline works on the marked range** when there is one, and
+    shows it. The journey a new project opens with has none: the person has not seen the
+    timeline yet.
 
 ### 1.1 Not in this plan
 
@@ -248,8 +252,8 @@ Deterministic guards (in `npm test`):
 ## 4. Order of work
 
 ```
-A  engine rate ──► B  speed controls ──► C  range marks ──► D  play / export the range ──► F
-                                                         E  the assistant ──────────────► F
+A  engine rate ──► B  speed controls ──► C  range marks ──► D  play / export the range ──► G ──► F
+                                                         E  the assistant ──────────────► G
 ```
 
 - **A → B → C → D** in this order, one after the other: B, C and D all edit `web/src/main.ts`.
@@ -257,7 +261,9 @@ A  engine rate ──► B  speed controls ──► C  range marks ──► D 
   tests) touches no file of A to D and can run at any time, in parallel. **E-web** (E.6, E.7)
   edits `web/src/main.ts` and `web/src/ui/chat.ts` and runs after C (it hooks into C's
   `marksChanged()`).
-- **F** is last, by a different agent than the ones who built A to E when possible.
+- **G** (Edit with AI) runs after D and after both halves of E: it edits `web/src/main.ts` and
+  uses C's marks and E's chip. Its section is after E's.
+- **F** is last, by a different agent than the ones who built A to G when possible.
 - A package starts when the one before it is merged and `npm run typecheck` passes on the result.
 
 Shared pure code (`src/core/marks.ts`) is created by whoever comes first of C and E-server, with
@@ -1197,8 +1203,8 @@ function used by both; do not change `describeMoment`'s output: `test/chat.test.
    ```ts
    /**
     * The marks a message goes with. What the page sent, cleaned (it may send anything); a page
-    * that sent a context without marks has none to show (Edit with AI: the timeline is not on
-    * screen); with no context at all, the ones saved in the project.
+    * that sent a context without marks has none to show (Edit with AI working on something else
+    * than the marked range: Package G); with no context at all, the ones saved in the project.
     */
    export function marksOf(p: Project, c: ChatContext | undefined): Marks {
      return cleanMarks(c ? c.marks : { in: p.editor?.in, out: p.editor?.out });
@@ -1276,10 +1282,10 @@ fields): keep it so (`test/agent-skills.test.ts`).
   placed in the composer between `this.chips` and `this.input` (`chat.ts:219-220`); content: the
   `markIn` icon, the label, the `markOut` icon; `data-tip` = `t("chat.rangeTip")`. A public
   method `marksChanged()` reads `this.env.markedRange?.()` and shows or hides it, writing the DOM
-  only when the label changed. Not shown when the panel's screen is `"journey"`.
-- **`context()`** (`chat.ts:343`): when `this.screen === "journey"`, leave `marks` out of the
-  context (the timeline is not on screen there; a stale range must not steer the plan). The
-  server then shows `marked range: none` (E.3, `marksOf`).
+  only when the label changed.
+- **`context()`** (`chat.ts:343`) is not changed: it passes the `marks` that `main.ts` gives.
+  Which marks those are inside Edit with AI is Package G's job (until G is built, the journey's
+  messages carry the timeline's marks, as today).
 - **`main.ts`:** `marksChanged()` (C.4) also calls `chat.marksChanged()`; `applyView()` and
   `engine.on("timeline")` call it too (next to `rangeChip.update()`). **Not** from the `time`
   event: the chip does not show the playhead (it would change 60 times a second for nothing; the
@@ -1353,10 +1359,204 @@ assistant, play at 1× and run the bench: same gate.
 
 ---
 
+## G. Edit with AI works on the marked range
+
+**The owner's decision:** Edit with AI opened from the timeline, with a range marked, works on
+that range and shows it. The journey of a new project shows none (the person has not seen the
+timeline yet).
+
+**Runs after** C (the marks are drawn, `src/core/marks.ts` exists) and E-web (the chat's chip and
+`chat.marksChanged()` exist), and after D (it edits `web/src/main.ts`).
+
+**Files:** `src/core/journey-draft.ts`, `web/src/ui/journey/journey-mode.ts`,
+`web/src/ui/journey/types.ts`, `web/src/ui/journey/screens/request.ts`, `web/src/main.ts`,
+`src/i18n/messages/journeyUi.ts`, `docs/AI-JOURNEY.md`, `test/journey-draft.test.ts`,
+`test/journey.test.ts`, `test/journey-range-ui.test.ts` (new). **No server file changes.**
+
+### G.1 How it rides on what exists
+
+The Request screen already has "Where": *What is on the timeline* · *A new stretch* · *The
+selection* (`paintWhere`, `web/src/ui/journey/screens/request.ts:183-211`). "The selection" is
+stored as `request.scope = "stretch"` with `request.range` (the selected clips' span) and
+`request.material` (their files); the plan request carries them
+(`web/src/ui/journey/screens/waiting.ts:102`), the server tells the model
+`scope: stretch (0:14–0:22)` (`src/server/journey.ts:1229`), and the Text step shows only the
+words inside the range (`textDoc`, `src/core/journey-draft.ts:316`).
+
+**The marked range is a fourth choice that uses exactly that path.** The only new data is which
+of the two a range came from: `request.rangeFrom?: "marks"`.
+
+| Situation when the green button is pressed | The Request screen | The assistant |
+|---|---|---|
+| A range is marked, no request begun yet | a fourth choice, **The marked range**, is there and **chosen**; its tooltip says the two times; the files of the clips the range crosses are the marked material | the plan is asked with `scope: "stretch"` and the `range`; in the journey every chat message (the build too) carries the range as its marks, so the `<editor>` block has the `marked range:` lines; the chat's chip shows it |
+| Nothing is marked | as today: three choices, the fourth is not drawn | `marked range: none` |
+| A request was already begun and kept (the "continue" bar) | its own choice stays as it was; the fourth choice is offered when a range is marked now | by its choice |
+| The person picks another choice | the range is dropped from the request | `marked range: none`: the assistant is not told of a range the person chose not to work on; the chip hides |
+| A new project (`newVideo`, or no clip on the timeline) | as today (that screen has no "Where") | none |
+| A stretch opened again from the Stretches lane, "Redo this stretch" | as today | none |
+
+### G.2 `src/core/journey-draft.ts` (pure)
+
+1. The draft's request (line 75): add
+   `/** The range is the timeline's marked range (I / O), not the selection's. */ rangeFrom?: "marks";`
+2. `newDraft` (line 127): its options take `rangeFrom?: "marks"`, written to the request only
+   together with a `range`.
+3. New, exported:
+   ```ts
+   /**
+    * The marked range as a journey works on it: its times, and the files of the clips it crosses
+    * (video, audio and images, in timeline order). Null when nothing is marked or no such clip
+    * crosses it: there is nothing to work on.
+    */
+   export function markedStretch(p: Project, sources: Sources, marks: unknown): { range: { start: number; end: number }; material: string[] } | null;
+   ```
+   The edit's end is `Math.max(0, ...p.clips.map((c) => c.start + lengthOf(c, sources, p.assets)))`
+   (as `paintWhere` computes `tlEnd`); the range is `marksRange(cleanMarks(marks, end), end)`; a
+   clip crosses it when `c.start < range.end && c.start + length > range.start` (touching is not
+   crossing).
+
+### G.3 `web/src/ui/journey/journey-mode.ts`, `types.ts`
+
+1. `JourneyModeEnv` (line 67): add
+   `/** The timeline's marks (I / O). */ marks(): { in?: number; out?: number };` and
+   `/** The range this journey works on changed, or the journey opened or left: the chat's chip follows. */ marksChanged(): void;`
+   The screens' context (`types.ts:53`, wired at `journey-mode.ts:1031`) gets
+   `marks(): { in?: number; out?: number }` too.
+2. `open()` (line 268), where the new draft is made (lines 298-306):
+   ```ts
+   const marked = newVideo ? null : markedStretch(p, this.sources(), this.env.marks());
+   d = marked
+     ? newDraft(this.file, { at: this.env.playback.time(), scope: "stretch", range: marked.range, rangeFrom: "marks", material: marked.material })
+     : newDraft(this.file, { newVideo: !!o.newVideo, at: this.env.playback.time(), scope: "video", material });
+   ```
+   And right **before** that `if (!d || !draftBegun(d))`: a kept request on the marked range
+   follows the marks as they are now, until a plan was made for it:
+   ```ts
+   if (d && !d.plan && d.request.rangeFrom === "marks") {
+     const m = markedStretch(store.project, this.sources(), this.env.marks());
+     const request = m
+       ? { ...d.request, range: m.range, material: m.material }
+       : { ...d.request, scope: "video" as const, range: undefined, rangeFrom: undefined, material: [...new Set(store.project.clips.map((c) => c.asset))] };
+     d = this.drafts[this.file] = { ...d, request };
+   }
+   ```
+   A draft that already has a plan keeps the range the plan was made for.
+3. New public method:
+   ```ts
+   /** The marked range this journey works on, as the marks its messages go with (undefined: it works on something else). */
+   marks(): { in: number; out: number } | undefined {
+     if (!this.open_ || this.stretch_) return undefined;
+     const r = this.drafts[this.file]?.request;
+     return r?.rangeFrom === "marks" && r.range ? { in: r.range.start, out: r.range.end } : undefined;
+   }
+   ```
+4. Call `this.env.marksChanged()`: at the end of `open()`; at the end of `leave()` (line 322); in
+   `update()` (line 443) when `before.request.range !== after.request.range`; and after the
+   draft's own undo and redo put another draft in place (the two places that use `this.past` /
+   `this.future` to restore). Never from anything that runs while playing.
+
+### G.4 `web/src/ui/journey/screens/request.ts`
+
+In `paintWhere` (lines 183-211):
+
+```ts
+const marked = markedStretch(p, ctx.sources(), ctx.marks());
+const scope = d.request.scope === "stretch" ? (d.request.range ? (d.request.rangeFrom === "marks" ? "marks" : "selection") : "stretch") : "video";
+```
+
+- the options get a fourth entry **only when `marked` is not null or `scope === "marks"`**:
+  `{ value: "marks", label: t("journey.where.marks"), tip: marked ? `${fmtClock(marked.range.start)} → ${fmtClock(marked.range.end)}` : undefined }`;
+- the pick handler: `if (id === "marks") return { ...x, request: { ...x.request, scope: "stretch", range: marked!.range, rangeFrom: "marks", material: marked!.material } };`
+  and the three existing branches also write `rangeFrom: undefined`;
+- line 99 (the request started over, which rebuilds the draft with `newDraft`): pass
+  `rangeFrom: x.request.rangeFrom` along with `range`.
+
+| Key | en | pt |
+|---|---|---|
+| `journey.where.marks` (new) | The marked range | O trecho marcado |
+
+Four choices must still fit on one line (test JU9). If they do not at 1280 × 720, do not shorten
+the other labels and do not invent a layout: report it under "Decisions not in the plan" with a
+picture.
+
+### G.5 `web/src/main.ts`
+
+One function says which marks go to the assistant, and the two users of E.6 call it:
+
+```ts
+/** The marks a chat message goes with: the timeline's, or in Edit with AI the range that journey works on (none when it works on something else). */
+const assistantMarks = (): Marks => (journeyMode?.isOpen ? (journeyMode.marks() ?? {}) : marks());
+```
+
+- the chat's `context` (line 271): `marks: assistantMarks()`;
+- the chat's `markedRange` (E.6): computed from `assistantMarks()` instead of `marks()`;
+- the journey's env (line 358): `marks`, and `marksChanged: () => chat.marksChanged()`.
+
+`chat.ts` needs nothing for this: its `context()` already passes what `main.ts` gives, and the
+chip shows whatever `markedRange()` answers, on every screen.
+
+### G.6 `docs/AI-JOURNEY.md`
+
+Section 9 (S1, the "Where" control): the fourth choice, when it is drawn, that it is chosen when
+the journey opens with a range marked, and that a new project never has it. Line 198 (the
+draft's `range`): "The selection, or the marked range (`rangeFrom: "marks"`)". Section 21.2,
+item 2: add the marked range to the list.
+
+### G.7 Tests
+
+**`test/journey-draft.test.ts`** (pure; a project with clips `c1` 0–2 of file `a1`, `c2` 2–4 of
+`a2`, `c3` 6–8 of `a3`, and a title or animation clip over 0–8 that is not media):
+
+| # | Case | Expect |
+|---|---|---|
+| J1 | `markedStretch(p, sources, {})`, `(…, null)`, `(…, { in: "x" })` | `null` each |
+| J2 | `{ in: 1, out: 3 }` | `{ range: { start: 1, end: 3 }, material: ["a1", "a2"] }` |
+| J3 | `{ in: 3 }` | range `{ start: 3, end: 8 }`, material `["a2", "a3"]` |
+| J4 | `{ in: 4.5, out: 5.5 }` (only the non-media clip is there) | `null` |
+| J5 | `{ in: 2, out: 4 }` | material `["a2"]` only: `c1` ends where the range starts, it does not cross |
+| J6 | `newDraft(file, { scope: "stretch", range, rangeFrom: "marks" })`; the same without `rangeFrom`; `rangeFrom` without a `range` | `request.rangeFrom` is `"marks"`; `undefined`; `undefined` |
+| J7 | `textDoc` on a draft with `rangeFrom: "marks"` and a range that starts in the middle of a clip with words | only the words wholly inside the range are in the doc (the range need not sit on clip edges) |
+
+**`test/journey.test.ts`** (server, next to the test that reads `calls[0].text`, line 217):
+S1: `POST /api/journey/plan` with `scope: "stretch", range: { start: 1, end: 3 }` on a project
+with clips → the scripted query's text contains `scope: stretch (0:01–0:03)`. (This path exists
+today and has no test.)
+
+**`test/journey-range-ui.test.ts`** (new, Playwright; copy the setup and the helpers `button()`,
+`isOpen`, `screen`, `draft()` of `test/journey-ui.test.ts`; `makeSample(dir, { long: true })`;
+the fake agent; a `leave()` helper that closes the journey the way that file does). Marks are
+set with the keys I and O after `window.chrisCut.seek(t)`.
+
+| # | Steps | Expect |
+|---|---|---|
+| JU1 | marks 2 → 6; click the green button | the Request screen; `[data-act="where"][data-value="marks"]` exists and has class `on`; `draft().request` has `scope: "stretch"`, `range: { start: 2, end: 6 }`, `rangeFrom: "marks"`, and `material` equal to the files of the clips that cross 2–6 (computed in the test from `store.project.clips`) |
+| JU2 | the same button's `data-tip` | holds the two times (`0:02` and `0:06`) |
+| JU3 | type a request, press Propose; `page.waitForRequest` on `/api/journey/plan` | its `postDataJSON()` has `scope: "stretch"` and `range: { start: 2, end: 6 }` |
+| JU4 | go on to the Summary and build (as `journey-ui.test.ts:157-181` does) | `agent.calls.at(-1).prompt` contains `<journey-plan` **and** `marked range: 00:02.000 → 00:06.000` |
+| JU5 | on a step where the assistant is docked (after the plan) | `.chat-range` is visible with the times of 2 s and 6 s |
+| JU6 | a new journey with the range marked; click `[data-value="video"]` | `draft().request`: `scope: "video"`, no `range`, no `rangeFrom`; the fourth choice is still drawn, not `on`; pick it again: back to JU1's values |
+| JU7 | no marks; open | no `[data-value="marks"]` button; `scope: "video"` |
+| JU8 | marks 2 → 6, open, type a request (so the draft is kept), leave keeping it; on the timeline mark 3 → 5; open | `range: { start: 3, end: 5 }`. Leave, clear the marks (Ctrl + Shift + X), open: `scope: "video"`, no `range` |
+| JU9 | marks set, open, viewports 1440 × 900 and 1280 × 720 | the four choices' boxes have the same `y` and all lie inside the control's box |
+| JU10 | no marks, one clip selected, open, pick "The selection" | `range` is that clip's span and `rangeFrom` is undefined (the selection works as before) |
+| JU11 | a second server on a project with files in the library and **no clips**, whose file has `editor: { in: 1, out: 3 }`; open `/?journey=new` | the journey opens by itself; no `[data-value="marks"]`; `draft().newVideo` is true and `draft().request.range` is undefined (**a new project has no range**) |
+| JU12 | the last test | no page errors |
+
+**Must still pass:** `test/journey-ui.test.ts`, `test/journey-steps-ui.test.ts`,
+`test/journey-text-ui.test.ts`, `test/journey-edit-text-ui.test.ts`,
+`test/journey-summary-ui.test.ts`, `test/journey-chips-ui.test.ts`, `test/journey-layout-ui.test.ts`,
+`test/journey-draft.test.ts`, `test/journey-core.test.ts`, `test/journey.test.ts`,
+`test/chat.test.ts`, `test/i18n.test.ts`.
+
+**Performance:** nothing here runs while the preview plays. `marksChanged()` is called on
+open, on leave and when the request's range changes.
+
+---
+
 ## F. Docs, release notes, review
 
-**Files:** `docs/ARCHITECTURE.md`, `docs/guide/editing.md`, `docs/guide/ai-assistant.md`,
-`docs/PROJECT-FORMAT.md`, `CLAUDE.md`, `release-notes/next.json`, `test/durations.json` only if
+**Files:** `docs/ARCHITECTURE.md`, `docs/guide/editing.md`, `docs/guide/ai-assistant.md`
+(also: Edit with AI works on the marked range), `docs/PROJECT-FORMAT.md`, `CLAUDE.md`, `release-notes/next.json`, `test/durations.json` only if
 measured from a CI run (never by guess).
 
 1. **`docs/ARCHITECTURE.md`**: line 252 (the `<editor>` block: add the range lines and
@@ -1383,9 +1583,14 @@ measured from a CI run (never by guess).
    >   transport's chip and the chat. The assistant reads it in every `<editor>` block
    >   (`describeRange` in `src/core/describe-moment.ts`; never the word "playhead" there) and
    >   the base skill's "The marked range" says what to do with it: keep the three in step.
+   >   Edit with AI opened with a range marked works on it (`markedStretch` in
+   >   `src/core/journey-draft.ts`, the Request screen's fourth "Where" choice,
+   >   `request.rangeFrom: "marks"`, `JourneyMode.marks()` for the chat's context); a new
+   >   project's journey never does.
    >   Covered in `test/shuttle.test.ts`, `test/video-pool.test.ts`, `test/sound-pool.test.ts`,
    >   `test/preview-speed-ui.test.ts`, `test/marks-core.test.ts`, `test/range-marks-ui.test.ts`,
-   >   `test/chat-flow.test.ts` and `test/chat.test.ts`.
+   >   `test/chat-flow.test.ts`, `test/chat.test.ts`, `test/journey-draft.test.ts` and
+   >   `test/journey-range-ui.test.ts`.
 
 5. **`release-notes/next.json`** already has six highlights, the maximum
    (`test/app-update-core.test.ts`: at most 6, titles ≤ 60 characters, texts ≤ 200, four
@@ -1418,8 +1623,11 @@ Run on the merged result, on a real machine, with a real video of a few minutes 
 - [ ] Mark a range, write "what is said in this part?" to the assistant: it answers about that
       stretch only. Clear the marks and ask again: it asks which part or uses the selected clip.
 - [ ] The chip above the message box shows the range; the sent message keeps its tag.
-- [ ] Text mode ("All tracks" on): ears and range work. Edit with AI: no chip, and the plan is
-      not scoped to an old range.
+- [ ] Text mode ("All tracks" on): ears and range work.
+- [ ] Mark a range, press Edit with AI: "The marked range" is chosen on the Request screen, the
+      plan and the Text step are about that stretch only, the chat's chip shows it. Pick "What is
+      on the timeline": the chip goes and the plan is about everything. With nothing marked the
+      choice is not there. A new project's journey never shows it.
 - [ ] The sequence editor: the speed chip is hidden, J / K / L work as before.
 - [ ] Portuguese, Spanish and Chinese: every new text is translated, nothing is cut off.
 - [ ] Windows and an Apple Silicon Mac (the installers' Electron): sound at 4×, the ears' drag,
