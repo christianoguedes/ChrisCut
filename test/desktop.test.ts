@@ -36,7 +36,8 @@ describe.skipIf(!canRun)("desktop app", () => {
     await mkdir(dir, { recursive: true });
     const file = await makeSample(path.join(dir, "proj"), { long: false });
     const env = { ...process.env, CHRISCUT_SETTINGS: path.join(dir, "settings", "settings.json"), CHRISCUT_RECURSOS: path.join(dir, "rec"), CHRISCUT_AGENTS_SYSTEM: "0" };
-    const launch = (...args: string[]) => electron.launch({ args: [ROOT, "--no-sandbox", ...args], env });
+    // Its own profile, kept between the launches of this test only: the machine's one remembers the last run's choices ("Start with").
+    const launch = (...args: string[]) => electron.launch({ args: [ROOT, "--no-sandbox", `--user-data-dir=${path.join(dir, "profile")}`, ...args], env });
 
     // First run: the setup (onboarding); finishing it leads to the start screen, with no recent projects.
     app = await launch();
@@ -231,7 +232,7 @@ var x=document.getElementById("mark").getContext("2d");x.fillStyle="#ffffff";x.f
     // A Retina Mac's scaling, then Windows at 125% and at 175% (where the page's size in device
     // pixels is not a whole number of layout units).
     for (const scale of [2, 1.25, 1.75]) {
-      app = await electron.launch({ args: [ROOT, "--no-sandbox", `--force-device-scale-factor=${scale}`, file], env });
+      app = await electron.launch({ args: [ROOT, "--no-sandbox", `--user-data-dir=${path.join(dir, "profile")}`, `--force-device-scale-factor=${scale}`, file], env });
       const w = await app.firstWindow();
       await w.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 30000 });
       expect(await w.evaluate(() => devicePixelRatio)).toBe(scale);
