@@ -14,6 +14,10 @@
  * Every clip is its own input, seeked with `-ss in -t duration`, then shifted
  * to its timeline start with setpts. Geometry comes from core/layout so the
  * preview places things identically.
+ *
+ * Every output frame depends on its own time alone (`pictureSpan`): a render of a part of
+ * the timeline holds the same frames as that part of a render of all of it, which is what
+ * lets render.ts make a long render in pieces (`only`) and join them.
  */
 import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span as TimeSpan } from "../core/ducking.js";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
@@ -71,6 +75,19 @@ export interface PlanOptions {
   encoder?: H264Encoder;
   /** Limit ffmpeg's threads (render performance "Equilibrado"). Default: ffmpeg decides (all cores). */
   threads?: number;
+  /**
+   * A render made in pieces (src/render/render.ts): "picture" composes only the picture of the
+   * range (no sound input, graph or stream; the file is a piece to be joined by stream copy),
+   * "sound" only its sound (no picture is decoded). Default: both, in one file.
+   */
+  only?: "picture" | "sound";
+  /** With `only: "picture"`: exactly this many frames are written (a piece's length is counted in frames, never in rounded seconds). */
+  frames?: number;
+  /**
+   * `captionsVideo` starts this many seconds before the range (a piece of a render: one captions
+   * video serves every piece). Its frames keep the times they have in the whole render.
+   */
+  captionsLead?: number;
 }
 
 /**
@@ -113,6 +130,22 @@ const SEEK_LEAD = 0.5;
 /** Frames are taken as starting this much earlier: an `in` rounded a hair past a frame's start still shows that frame. */
 const FRAME_SLACK = 1e-4;
 
+/**
+ * Where a video input is opened to show source time `from`: SEEK_LEAD earlier, on a whole
+ * millisecond. ffmpeg moves the frames' times by this amount in the file's own time base, and
+ * Matroska and WebM count in milliseconds: a fraction of one was rounded, so the same instant
+ * of a file could show one frame or the next depending on where the input was opened (the
+ * whole clip, or the part of it in a piece of a render).
+ */
+const seekTime = (from: number) => Math.max(0, Math.floor((from - SEEK_LEAD) * 1000) / 1000);
+
+/** A frame rate as ffmpeg reads the number written in the graph (`f(fps)`): numerator and denominator. */
+export function rateFraction(fps: number): [number, number] {
+  const text = f(fps);
+  const den = 10 ** (text.split(".")[1]?.length ?? 0);
+  return [Math.round(Number(text) * den), den];
+}
+
 /** "#RRGGBB" → "0xRRGGBB" (ffmpeg color syntax). */
 const ffColor = (hex: string) => "0x" + hex.slice(1).toUpperCase();
 
@@ -125,6 +158,39 @@ interface Span {
   /** Output time where it starts. */
   at: number;
 }
+
+/** A clip start or end this close to a frame's time (in frames) is on it. */
+const GRID_SLACK = 1e-6;
+
+/**
+ * The picture of a clip on the output's frames: it is seen on the frames whose time is inside
+ * the clip (`start <= t < end`, as the editor shows it), each with what the clip shows at that
+ * frame's own time. So the span starts on the first such frame, not at the clip's start: a
+ * clip that starts between two frames (most cuts by text do) used to be drawn from the frame
+ * before, a fraction of a frame early, and placed by a floating-point product cut to a whole
+ * number (4.1 s at 30 frames a second landed on frame 122). Every frame now depends on its
+ * time alone, which also makes a render in pieces the same film as one in one go.
+ * Undefined: no frame falls inside the clip.
+ */
+function pictureSpan(c: ResolvedClip, from: number, to: number, R0: number, fps: number): Span | undefined {
+  const first = Math.ceil((from - R0) * fps - GRID_SLACK);
+  const end = Math.ceil((to - R0) * fps - GRID_SLACK);
+  if (end <= first) return undefined;
+  return { skip: R0 + first / fps - c.start, take: (end - first) / fps, at: first / fps };
+}
+
+/**
+ * A frame's time is taken this much later where it is compared with a keyframe's: a frame
+ * exactly on a keyframe (a "hold" that jumps there) is at it, whichever way the sum of the
+ * frame's number and the span's start was rounded (1.4 + 12/30 is a hair under 1.8).
+ */
+const TIME_SLACK = 1e-6;
+
+/** Seconds since the clip's own start (its keyframes' time) at the first frame of a picture span. */
+const clipTime = (c: ResolvedClip, sp: Span) => f(c.start + sp.skip - c.clip.start + TIME_SLACK, 9);
+
+/** Moves a timed picture to where its span starts, on a whole frame whatever the chain's time base. */
+const placeAt = (at: number) => (at > 0 ? [`setpts=PTS+round(${f(at)}/TB)`] : []);
 
 /** A reversed copy of grid frames lo..hi of a clip's source (file frame j = grid frame hi − j). */
 export interface ReversedCopy {
@@ -150,21 +216,22 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   const files: Record<string, string> = {};
   const audioLabels: string[] = [];
 
-  graph.push(`color=c=${ffColor(project.format.background)}:s=${W}x${H}:r=${f(fps)}:d=${f(D)},format=yuv420p,setsar=1[base]`);
+  if (opts.only !== "sound") graph.push(`color=c=${ffColor(project.format.background)}:s=${W}x${H}:r=${f(fps)}:d=${f(D)},format=yuv420p,setsar=1[base]`);
   let last = "base";
 
   /** Source seconds each input was opened before its clip's time (SEEK_LEAD, less at the file's start). */
   const leads = new Map<number, number>();
-  const addInput = (c: ResolvedClip, sp: Span, picture = false): number => {
+  const addInput = (c: ResolvedClip, sp: Span, picture = false, pic?: Span): number => {
     const file = (picture && c.source.kind === "image" && opts.cutoutImage?.(c.clip.id)) || opts.inputFor(c.asset.id, c.clip.id);
     if (c.source.kind === "image") {
-      inputs.push("-loop", "1", "-framerate", f(fps), "-t", f(sp.take), "-i", file);
+      // Half a frame more than its slots (the chain keeps their exact number): seconds are rounded when written.
+      inputs.push("-loop", "1", "-framerate", f(fps), "-t", f((pic ?? sp).take + 0.5 / fps), "-i", file);
     } else {
       // VP9 with alpha (HyperFrames): only libvpx keeps the transparency.
       // Speed: the input covers take × speed seconds of the file (setpts/atempo bring it back to `take`).
       const from = c.srcIn + sp.skip * c.speed;
-      const ss = c.source.kind === "video" ? Math.max(0, from - SEEK_LEAD) : from;
-      inputs.push(...(c.source.alpha ? ["-c:v", "libvpx-vp9"] : []), "-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", file);
+      const ss = c.source.kind === "video" ? seekTime(from) : from;
+      inputs.push(...(soundOnly ? ["-vn"] : c.source.alpha ? ["-c:v", "libvpx-vp9"] : []), "-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", file);
       leads.set(inputs.filter((a) => a === "-i").length - 1, from - ss);
     }
     return inputs.filter((a) => a === "-i").length - 1;
@@ -173,20 +240,28 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   // Automatic ducking: speech on the timeline, once.
   const speechTl = opts.speech && tl.clips.some((c) => ducking(c.clip)) ? speechOnTimeline(tl.clips, opts.speech) : [];
 
+  const pictureOnly = opts.only === "picture";
+  const soundOnly = opts.only === "sound";
   let vi = 0;
-  for (const c of tl.clips) {
+  for (const full of tl.clips) {
+    // One side only: the clip as if the other were off (no input is opened for it).
+    const c = pictureOnly && full.audible ? { ...full, audible: false } : soundOnly && full.visible ? { ...full, visible: false } : full;
     if (!c.visible && !c.audible) continue;
     const from = Math.max(c.start, R0);
     const to = Math.min(c.end, R0 + D);
     if (to - from < 1e-6) continue;
+    // The sound plays the clip's exact seconds; the picture the frames inside it.
     const sp: Span = { skip: from - c.start, take: to - from, at: from - R0 };
+    const pic = c.visible ? pictureSpan(c, from, to, R0, fps) : undefined;
+    // The picture's first instant comes this many source seconds after the input's (opened for the sound's span).
+    const late = pic ? (pic.skip - sp.skip) * c.speed : 0;
     // A reversed video: its picture is made from inputs of its own (reversedPicture), its sound from one more.
     const reversed = c.reverse && c.source.kind === "video";
-    const n = reversed ? -1 : addInput(c, sp, true);
-    const wantsBackdrop = c.visible && !!c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha);
+    const n = reversed ? -1 : addInput(c, sp, true, pic);
+    const wantsBackdrop = !!pic && !!c.clip.backdrop && canHaveBackdrop(c.source.kind, c.source.alpha);
     let rv: { clip: string; backdrop?: string } | undefined;
-    if (reversed && c.visible) {
-      const label = reversedPicture(c, opts.inputFor(c.asset.id, c.clip.id), opts.reversedInput?.(c.clip.id), sp, fps, `rv${vi}`, inputs, graph);
+    if (reversed && pic) {
+      const label = reversedPicture(c, opts.inputFor(c.asset.id, c.clip.id), opts.reversedInput?.(c.clip.id), pic, fps, `rv${vi}`, inputs, graph);
       if (wantsBackdrop) {
         // The backdrop is the same picture: one reversal, two branches that run in step.
         graph.push(`[${label}]split[${label}c][${label}b]`);
@@ -194,14 +269,14 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
       } else rv = { clip: label };
     }
 
-    if (wantsBackdrop) {
+    if (wantsBackdrop && pic) {
       // Blurred copy filling the frame, just under the clip (its own input: a filter input is used once).
-      const m = rv ? -1 : addInput(c, sp);
-      graph.push(`${backdropChain(c, m, leads.get(m) ?? 0, tl, k, fps, sp, vi, files, !opts.proxyInputs, rv?.backdrop)}[bd${vi}]`);
+      const m = rv ? -1 : addInput(c, sp, false, pic);
+      graph.push(`${backdropChain(c, m, (leads.get(m) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, rv?.backdrop)}[bd${vi}]`);
       graph.push(`[${last}][bd${vi}]overlay=x=0:y=0:eof_action=pass[bv${vi}]`);
       last = `bv${vi}`;
     }
-    if (c.visible) {
+    if (pic) {
       // "Remove background" does not apply to a clip played in reverse (its copy only plays forwards).
       const cut = c.source.kind === "video" && !reversed ? opts.cutoutInput?.(c.clip.id) : undefined;
       let matte: Matte | undefined;
@@ -209,11 +284,11 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
         // The mask is intra-only (FFV1): an exact seek to the same source time as the picture.
         // Opened early like the picture, its frames placed by their times the same way.
         const from = Math.max(0, c.srcIn + sp.skip * c.speed - cut.start);
-        const ss = Math.max(0, from - SEEK_LEAD);
+        const ss = seekTime(from);
         inputs.push("-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", cut.file);
-        matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height), lead: from - ss };
+        matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height), lead: from - ss + late };
       }
-      const chain = buildVideoChain(c, n, leads.get(n) ?? 0, tl, k, fps, sp, vi, files, !opts.proxyInputs, matte, rv?.clip);
+      const chain = buildVideoChain(c, n, (leads.get(n) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, matte, rv?.clip);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -307,18 +382,31 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
 
   // Subtitles on top of everything (shifted when rendering a range).
   const subs = shiftSubtitles(project, R0, D);
-  if (opts.captionsVideo) {
+  if (opts.captionsVideo && !soundOnly) {
     const n = inputs.filter((a) => a === "-i").length;
-    inputs.push("-c:v", "libvpx-vp9", "-i", opts.captionsVideo);
-    graph.push(`[${n}:v]setpts=PTS-STARTPTS,scale=${W}:${H},format=rgba[caps]`);
+    const lead = opts.captionsLead ?? 0;
+    if (lead > 0) {
+      // A piece: the captions video is opened a frame and a half before the piece (whole
+      // milliseconds, its own time base) and its frames get the times they have in the whole
+      // render minus the piece's start, in a time base where both are whole numbers, so the
+      // overlay pairs each frame with the same caption frame as a render in one go.
+      const [num, den] = rateFraction(fps);
+      const ss = Math.max(0, Math.floor((lead - 1.5 / fps) * 1000));
+      inputs.push("-c:v", "libvpx-vp9", "-ss", f(ss / 1000, 3), "-i", opts.captionsVideo);
+      const shift = ss * num - Math.round(lead * fps) * 1000 * den;
+      graph.push(`[${n}:v]settb=1/${1000 * num},setpts=PTS${shift < 0 ? "-" : "+"}${Math.abs(shift)},scale=${W}:${H},format=rgba[caps]`);
+    } else {
+      inputs.push("-c:v", "libvpx-vp9", "-i", opts.captionsVideo);
+      graph.push(`[${n}:v]setpts=PTS-STARTPTS,scale=${W}:${H},format=rgba[caps]`);
+    }
     graph.push(`[${last}][caps]overlay=x=0:y=0:eof_action=pass[withcaps]`);
     last = "withcaps";
   }
-  const ass = opts.captionsVideo || subs.subtitles.hidden || subs.subtitles.items.length === 0 ? null : buildAss(subs, W, H, k);
+  const ass = opts.captionsVideo || soundOnly || subs.subtitles.hidden || subs.subtitles.items.length === 0 ? null : buildAss(subs, W, H, k, fps);
   const fonts = opts.fontsDir ? `:fontsdir=${escapeFilterValue(opts.fontsDir)}` : "";
-  graph.push(`[${last}]${ass ? `ass=subs.ass${fonts},` : ""}format=yuv420p,${BT709_TAGS}[vout]`);
+  if (!soundOnly) graph.push(`[${last}]${ass ? `ass=subs.ass${fonts},` : ""}format=yuv420p,${BT709_TAGS}[vout]`);
 
-  if (!opts.still) {
+  if (!opts.still && !pictureOnly) {
     // Audio: silence of the full duration mixed with every clip's audio.
     graph.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${f(D)},aformat=sample_fmts=fltp[asil]`);
     if (audioLabels.length) {
@@ -343,20 +431,24 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   const colorTags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"];
   const script = opts.filterScriptArgs ?? ["-/filter_complex", "graph.txt"];
 
+  const whole = [
+    ...globalThreads,
+    ...inputs,
+    ...script,
+    ...(audioOnly ? [] : ["-map", "[vout]"]),
+    "-map", "[aout]",
+    ...(audioOnly ? ["-vn"] : [...codec, ...threads, ...colorTags, "-r", f(fps)]),
+    ...audioCodec,
+    "-t", f(D),
+    ...(q.videoCodec === "h264" || q.videoCodec === "hevc" || audioOnly ? ["-movflags", "+faststart"] : []),
+    opts.output,
+  ];
+  // A piece: only the picture, cut by its number of frames (the join copies the streams and moves the index to the front).
+  const picture = [...globalThreads, ...inputs, ...script, "-map", "[vout]", ...codec, ...threads, ...colorTags, "-r", f(fps), ...(opts.frames ? ["-frames:v", String(opts.frames)] : ["-t", f(D)]), opts.output];
+  const sound = [...globalThreads, ...inputs, ...script, "-map", "[aout]", ...audioCodec, "-t", f(D), opts.output];
   const args = opts.still
     ? [...globalThreads, ...inputs, ...script, "-map", "[vout]", "-frames:v", "1", "-update", "1", opts.output]
-    : [
-        ...globalThreads,
-        ...inputs,
-        ...script,
-        ...(audioOnly ? [] : ["-map", "[vout]"]),
-        "-map", "[aout]",
-        ...(audioOnly ? ["-vn"] : [...codec, ...threads, ...colorTags, "-r", f(fps)]),
-        ...audioCodec,
-        "-t", f(D),
-        ...(q.videoCodec === "h264" || q.videoCodec === "hevc" || audioOnly ? ["-movflags", "+faststart"] : []),
-        opts.output,
-      ];
+    : pictureOnly ? picture : soundOnly ? sound : whole;
 
   return { args, filterGraph: graph.join(";\n") + "\n", ass, files, width: W, height: H, duration: D, warnings };
 }
@@ -409,12 +501,19 @@ function ptsExpr(c: ResolvedClip): string {
 function videoTiming(c: ResolvedClip, lead: number, fps: number, take: number): string {
   const shift = `PTS-${f(lead + FRAME_SLACK)}/TB`;
   return [
+    // In microseconds: setpts cuts its result to a whole number of the time base's units, a millisecond in Matroska.
+    "settb=AVTB",
     `setpts=${c.speed !== 1 ? `(${shift})/${f(c.speed)}` : shift}`,
     `fps=${f(fps)}:start_time=0:round=up`,
     // In whole frames (an end in seconds is rounded to the frame and could drop the last one).
     `trim=end_frame=${Math.max(1, Math.ceil(take * fps - 1e-3))}`,
     "setpts=PTS-STARTPTS",
   ].join(",");
+}
+
+/** A photo on the output's frames: one frame for each slot of its span (the looped input is opened a little longer). */
+function stillTiming(c: ResolvedClip, fps: number, take: number): string {
+  return `setpts=${ptsExpr(c)},trim=end_frame=${Math.max(1, Math.round(take * fps))}`;
 }
 
 /**
@@ -533,7 +632,7 @@ function buildVideoChain(
 ): VideoChain | null {
   const frame = { width: tl.width, height: tl.height };
   const video = c.source.kind === "video";
-  const parts: string[] = [timed ? `[${timed}]null` : `[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
+  const parts: string[] = [timed ? `[${timed}]null` : `[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : stillTiming(c, fps, sp.take)}`];
   if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   if (matte) {
     // "Remove background": the mask, at the picture's size and frame rate, becomes its alpha.
@@ -569,7 +668,7 @@ function buildVideoChain(
     const fpx = (feather * srcW) / Math.max(1, outWidth);
     if (animCrop) {
       // Edges from the keyframes at the frame's local time (T: seconds since this chain's first frame).
-      const T = `(T+${f(c.start + sp.skip - c.clip.start)})`;
+      const T = `(T+${clipTime(c, sp)})`;
       const L = `(${cropExpr(c.clip, "cropLeft", T)})*W`;
       const R = `(1-(${cropExpr(c.clip, "cropRight", T)}))*W`;
       const Tp = `(${cropExpr(c.clip, "cropTop", T)})*H`;
@@ -636,7 +735,7 @@ function buildVideoChain(
   }
 
   parts.push(...opacityFilters(c, sp, fps, `op${vi}`, files));
-  if (sp.at > 0) parts.push(`setpts=PTS+${f(sp.at)}/TB`);
+  parts.push(...placeAt(sp.at));
   return { filters: parts.join(","), x, y };
 }
 
@@ -654,12 +753,12 @@ function opacityFilters(c: ResolvedClip, sp: Span, fps: number, name: string, fi
     const frames = Math.ceil(sp.take * fps - 1e-6);
     for (let i = 0; i < frames; i++) {
       const tau = i / fps;
-      const v = Math.round(opacityAt(c, c.start + sp.skip + tau) * 1000) / 1000;
+      const v = Math.round(opacityAt(c, c.start + sp.skip + tau + TIME_SLACK) * 1000) / 1000;
       if (v !== prev) lines.push(`${f(Math.max(0, tau - 0.5 / fps))} lut@${name} a val*${f(v, 3)};`);
       prev = v;
     }
     files[`${name}.cmd`] = lines.join("\n") + "\n";
-    return [`sendcmd=f=${name}.cmd`, `lut@${name}=a='val*${f(opacityAt(c, c.start + sp.skip), 3)}'`];
+    return [`sendcmd=f=${name}.cmd`, `lut@${name}=a='val*${f(opacityAt(c, c.start + sp.skip + TIME_SLACK), 3)}'`];
   }
   const opacity = opacityAt(c, c.start);
   return opacity < 1 ? [`lut=a='val*${f(opacity, 4)}'`] : [];
@@ -689,7 +788,7 @@ function backdropChain(
   const H = even(frame.height * k);
   const p = backdropPlacement({ width: c.source.width, height: c.source.height }, frame);
   const video = c.source.kind === "video";
-  const parts: string[] = [timed ? `[${timed}]null` : `[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : `setpts=${ptsExpr(c)}`}`];
+  const parts: string[] = [timed ? `[${timed}]null` : `[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : stillTiming(c, fps, sp.take)}`];
   if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
   parts.push(...flipFilters(c.clip.transform));
   const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
@@ -701,7 +800,7 @@ function backdropChain(
   const sigma = backdropSigma(c.clip.backdrop?.blur ?? 0.5, frame) * k;
   if (sigma > 0.05) parts.push(`gblur=sigma=${f(sigma, 3)}:steps=3`);
   parts.push("format=yuva420p", ...opacityFilters(c, sp, fps, `bd${vi}op`, files));
-  if (sp.at > 0) parts.push(`setpts=PTS+${f(sp.at)}/TB`);
+  parts.push(...placeAt(sp.at));
   return parts.join(",");
 }
 
@@ -750,7 +849,7 @@ function coveringPan(c: ResolvedClip, frame: { width: number; height: number }, 
   const ay = SWH / WH;
 
   // Local time (s from clip.start) of the frame: `n` counts the chain's frames from 0.
-  const T = `(n/${f(fps)}+${f(c.start + sp.skip - c.clip.start)})`;
+  const T = `(n/${f(fps)}+${clipTime(c, sp)})`;
   // Source px from the picture's left (top) edge to the frame's left (top) edge.
   const srcX = `((${f(p.width / 2 - p.cx)}-(${propExpr(c.clip, "x", T, frame.width / 2)}))*${f(k / sx, 9)})`;
   const srcY = `((${f(p.height / 2 - p.cy)}-(${propExpr(c.clip, "y", T, frame.height / 2)}))*${f(k / sy, 9)})`;
@@ -789,7 +888,7 @@ function animatedGeometry(c: ResolvedClip, frame: { width: number; height: numbe
   const bv = 2 / (CH - 4);
 
   // Local time (s from clip.start) of the frame being drawn: perspective's `in` counts frames from 1.
-  const T = `((in-1)/${f(fps)}+${f(c.start + sp.skip - c.clip.start)})`;
+  const T = `((in-1)/${f(fps)}+${clipTime(c, sp)})`;
   const S = propExpr(c.clip, "scale", T, 1);
   const R = `(${propExpr(c.clip, "rotation", T, 0)})*PI/180`;
   const CX = propExpr(c.clip, "x", T, frame.width / 2);

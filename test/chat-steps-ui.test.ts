@@ -244,6 +244,13 @@ describe("the preview at rest", () => {
   });
 
   it("the graphics context lost and back: the preview shows the same picture again", async () => {
+    // A moment after a stop the original takes the proxy's place and the picture changes a little
+    // (1.25 here): that could fall between the two readings. The proxy stays for both.
+    await page.evaluate(() => {
+      window.chrisCut.engine.hqWhenPaused = false;
+      return window.chrisCut.seek(2.5);
+    });
+    await page.evaluate(() => window.chrisCut.engine.ready());
     const at = await pixels();
     await page.evaluate(async () => {
       const c = document.getElementById("preview") as HTMLCanvasElement;

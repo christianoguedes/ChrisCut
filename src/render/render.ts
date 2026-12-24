@@ -10,11 +10,12 @@ import { CACHE_DIR, ensureProxy } from "../core/proxy.js";
 import type { H264Encoder } from "../core/encoders.js";
 import { projectFormat, withFormatExt, type RenderAdvanced, type RenderFormat } from "../core/render-format.js";
 import { chooseEncoder, getAcceleration, withH264Encoder, type Acceleration } from "../core/gpu.js";
-import { ffmpegThreads, type PerformanceMode } from "../core/performance.js";
+import { CpuMeter, ffmpegThreads, renderCores, renderMemoryBudget, type PerformanceMode } from "../core/performance.js";
 
 /** Short side of draft renders (px). */
 const DRAFT_SHORT_SIDE = 480;
-import { buildRenderPlan, shiftSubtitles, type PlanQuality, type RenderPlan, type ReversedCopy } from "./plan.js";
+import { buildRenderPlan, rateFraction, shiftSubtitles, type PlanQuality, type RenderPlan, type ReversedCopy } from "./plan.js";
+import { clipWeight, nextPieceEnd, piecesToStart, roomForAnother, weightBetween, type PieceClip } from "./pieces.js";
 import { makeReversed } from "../core/reverse.js";
 import { animatedCaptions, tarjaSpans } from "../core/captions.js";
 import { ensureCaptionsVideo } from "./captions.js";
@@ -72,6 +73,41 @@ export interface RenderOptions {
   cutoutImage?: (info: MediaInfo, signal?: AbortSignal) => Promise<string>;
   /** Format, frame rate, size and bitrates of this render (see core/render-format.ts). Drafts ignore them. */
   advanced?: RenderAdvanced;
+  /**
+   * How a long render is made in pieces (src/render/pieces.ts). Default: decided from this
+   * computer's memory and cores, and from how busy the processor is while it renders.
+   * false: always one ffmpeg run (also `CHRISCUT_RENDER_PIECES=off`).
+   */
+  pieces?: false | PiecesOptions;
+}
+
+export interface PiecesOptions {
+  /** Bytes every piece running may hold together. Default: `renderMemoryBudget()`. */
+  memory?: number;
+  /** Bytes one piece may hold. Default: a share of `memory`, between 1 and 3 GB. */
+  pieceMemory?: number;
+  /** Exactly this many pieces at once (no measuring). Default: as many as the processor has room for. */
+  atOnce?: number;
+  /** Shortest and longest piece (seconds). Default 1 and 10 (the longest only when pieces can run side by side). */
+  minSeconds?: number;
+  maxSeconds?: number;
+  /** Cores the pieces may keep busy. Default: every core, half of them in "balanced". */
+  cores?: number;
+  /** How busy the processor is (tests): the cores in use since the last reading, how often it is read and how long the same number of pieces runs before one more starts (ms). */
+  cpu?: { read: () => number | undefined; everyMs?: number; settleMs?: number };
+  /** Tells how the render went (tests, benches). */
+  onDone?: (r: { pieces: number; peak: number }) => void;
+}
+
+/** A part of a render with a plan of its own: a piece's picture, or the sound. */
+interface PlanPart {
+  only: "picture" | "sound";
+  range: { start: number; end: number };
+  /** The folder ffmpeg runs in (its graph.txt, subs.ass and command files). */
+  dir: string;
+  output: string;
+  frames?: number;
+  captionsLead?: number;
 }
 
 const CODEC: Record<RenderFormat, PlanQuality["videoCodec"]> = { mp4: "h264", hevc: "hevc", prores: "prores", webm: "vp9", audio: "none" };
@@ -223,7 +259,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
           signal: opts.signal, performance: opts.performance,
           onProgress: (p) => opts.onProgress?.((i + p) / visible.length, t("renderSrv.stageReverse")),
         });
-        reversedInputs.set(c.clip.id, { file: path.relative(workDir, file), lo, hi });
+        reversedInputs.set(c.clip.id, { file, lo, hi });
       }
     } catch (e) {
       await rm(workDir, { recursive: true, force: true });
@@ -269,23 +305,31 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   const fontsDir = path.join(lp.dir, "fonts");
   const encoder = opts.encoder ?? (opts.still ? "libx264" : await chooseEncoder(opts.acceleration));
   const scriptArgs = await filterScriptArgs("graph.txt");
-  const planFor = (enc: H264Encoder): RenderPlan => {
+  /** The plan of the whole render, or of one part of it (run in the part's own folder). */
+  const planFor = (enc: H264Encoder, part?: PlanPart): RenderPlan => {
+    const dir = part?.dir ?? workDir;
     const plan = buildRenderPlan(lp.project, timeline, {
       inputFor: (id, clipId) => (clipId && clipInputs.get(clipId)) || inputs.get(id) || assetPath(lp.dir, lp.project.assets.find((a) => a.id === id)!.path),
-      output,
+      output: part?.output ?? output,
       outputScale: out.scale,
       proxyInputs: opts.draft,
       quality: out.quality,
       fps: out.fps,
-      fontsDir: existsSync(fontsDir) ? path.relative(workDir, fontsDir) : undefined,
+      fontsDir: existsSync(fontsDir) ? path.relative(dir, fontsDir) : undefined,
       filterScriptArgs: scriptArgs,
-      range: opts.range,
+      range: part?.range ?? opts.range,
       still: opts.still,
+      only: part?.only,
+      frames: part?.frames,
+      captionsLead: part?.captionsLead,
       captionsVideo,
       voiceInput: (clipId) => voiceInputs.get(clipId),
       cutoutInput: (clipId) => cutoutInputs.get(clipId),
       cutoutImage: (clipId) => cutoutImages.get(clipId),
-      reversedInput: (clipId) => reversedInputs.get(clipId),
+      reversedInput: (clipId) => {
+        const r = reversedInputs.get(clipId);
+        return r && { ...r, file: path.relative(dir, r.file) };
+      },
       speech: (id) => speech.get(id),
       soundInput: (id, i) => {
         const s = media.get(id)?.sounds?.[i];
@@ -294,36 +338,265 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
       encoder: enc,
       threads: ffmpegThreads(opts.performance),
     });
-    plan.warnings.push(...warnings);
+    if (!part) plan.warnings.push(...warnings);
     return plan;
   };
-  return { plan: planFor(encoder), planFor, encoder, workDir, output, codec: out.quality.videoCodec };
+  return { plan: planFor(encoder), planFor, encoder, workDir, output, codec: out.quality.videoCodec, timeline, fps: out.fps ?? timeline.fps };
+}
+
+type Prepared = Awaited<ReturnType<typeof prepareRender>>;
+
+/** Writes what a plan's ffmpeg run reads from its folder. */
+async function writePlanFiles(dir: string, plan: RenderPlan): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, "graph.txt"), plan.filterGraph, "utf8");
+  if (plan.ass) await writeFile(path.join(dir, "subs.ass"), plan.ass, "utf8");
+  for (const [name, text] of Object.entries(plan.files)) await writeFile(path.join(dir, name), text, "utf8");
+}
+
+const GB = 1024 ** 3;
+/** Seconds of a piece: the shortest, and the longest while pieces can run side by side. */
+const PIECE_MIN_SECONDS = 1;
+const PIECE_MAX_SECONDS = 10;
+/** The processor is read this often, and one more piece starts only after this long with the same number running. */
+const CPU_READ_MS = 1000;
+const CPU_SETTLE_MS = 4000;
+const CPU_READINGS = 3;
+/** Pieces at once on a graphics card's encoder with a limit of sessions (older NVIDIA drivers allow two). */
+const SESSION_LIMITED: ReadonlySet<H264Encoder> = new Set<H264Encoder>(["h264_nvenc", "h264_qsv", "h264_amf"]);
+
+/** A render that goes in pieces: where they are cut and what may run together. */
+interface PiecesSetup {
+  frames: number;
+  fps: number;
+  start: number;
+  end: number;
+  clips: PieceClip[];
+  memory: number;
+  limits: { budget: number; min: number; max: number };
+  /** Pieces may run side by side on this computer (else they are only as short as memory asks). */
+  side: boolean;
+  cores: number;
+  strict: boolean;
+  fixed?: number;
+  /** The sound of the whole range, made once beside the pieces. */
+  sound?: { file: string; done: Promise<void>; stop: AbortController; command: string };
+}
+
+/** How this render is cut in pieces, or undefined when one ffmpeg run does it (a short timeline with few clips). */
+function piecesSetup(prep: Prepared, opts: RenderOptions): PiecesSetup | undefined {
+  if (opts.pieces === false || opts.still || prep.codec === "none" || process.env.CHRISCUT_RENDER_PIECES === "off") return undefined;
+  const o = opts.pieces ?? {};
+  const fps = prep.fps;
+  const start = Math.max(0, opts.range?.start ?? 0);
+  const end = start + prep.plan.duration;
+  // What one ffmpeg run cut by `-t` holds: a last frame is kept when half of it or more is before the end (measured on ffmpeg 6.1 and 7.0).
+  const frames = Math.max(1, Math.round(prep.plan.duration * fps));
+  const cores = o.cores ?? renderCores(opts.performance);
+  const memory = o.memory ?? renderMemoryBudget();
+  // Small enough that about one piece for every two cores fits the memory.
+  const budget = o.pieceMemory ?? Math.min(3 * GB, Math.max(GB, memory / Math.max(3, Math.ceil(cores / 2))));
+  const clips = prep.timeline.clips.map((c) => ({
+    from: (c.start - start) * fps,
+    to: (c.end - start) * fps,
+    weight: clipWeight(c, { proxy: opts.draft, cutout: !!c.clip.cutout }),
+  }));
+  // Side by side: asked for, or enough cores for a second piece to find room.
+  const side = o.maxSeconds !== undefined || (o.atOnce !== undefined ? o.atOnce > 1 : cores >= 3);
+  const limits = { budget, min: (o.minSeconds ?? PIECE_MIN_SECONDS) * fps, max: (o.maxSeconds ?? PIECE_MAX_SECONDS) * fps };
+  if (nextPieceEnd(clips, 0, frames, { ...limits, max: side ? limits.max : undefined }) >= frames) return undefined;
+  return { frames, fps, start, end, clips, memory, limits, side, cores, strict: opts.performance === "balanced", fixed: o.atOnce };
+}
+
+/** File extensions of a piece and of the sound made beside them, by the output's codec (joined by stream copy). */
+function partFiles(codec: PlanQuality["videoCodec"]): { piece: string; sound: string } {
+  // Opus in Ogg and PCM in QuickTime keep the timing they have when encoded straight into the output.
+  return codec === "prores" ? { piece: "mov", sound: "mov" } : codec === "vp9" ? { piece: "webm", sound: "ogg" } : { piece: "mp4", sound: "m4a" };
+}
+
+/**
+ * Renders the picture in pieces, as many at once as memory and the processor allow, the sound
+ * in one run beside them, and joins everything by stream copy. Returns the commands it ran.
+ */
+async function renderPieces(prep: Prepared, setup: PiecesSetup, enc: H264Encoder, opts: RenderOptions, stats: { peak: number }, atOnce?: number): Promise<string[]> {
+  const { workDir, planFor, codec } = prep;
+  const ext = partFiles(codec);
+  const low = opts.performance === "balanced";
+  const commands: string[] = [];
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  if (opts.signal?.aborted) stop.abort();
+  opts.signal?.addEventListener("abort", abort, { once: true });
+
+  // The sound: once, whatever happens to the pieces (an encoder that fails makes them again).
+  if (!setup.sound) {
+    const dir = path.join(workDir, "sound");
+    const file = path.join(dir, `sound.${ext.sound}`);
+    const plan = planFor(enc, { only: "sound", range: { start: setup.start, end: setup.end }, dir, output: file });
+    const soundStop = new AbortController();
+    const done = writePlanFiles(dir, plan).then(() => runFfmpeg(plan.args, { cwd: dir, signal: soundStop.signal, lowPriority: low })).then(() => undefined);
+    done.catch(() => undefined);
+    setup.sound = { file, done, stop: soundStop, command: commandLine(plan) };
+  }
+
+  const { frames, fps, clips, limits } = setup;
+  const fixed = atOnce ?? setup.fixed;
+  const most = Math.max(1, Math.min(fixed ?? Infinity, SESSION_LIMITED.has(enc) ? 2 : Infinity));
+  let target = Math.min(most, fixed ?? piecesToStart(setup.cores));
+  /** One piece alone fills the processor: the rest is cut only where memory asks. */
+  let alone = false;
+  let next = 0;
+  let finished = 0;
+  let failure: unknown;
+  stats.peak = 0;
+  const live = new Map<number, { weight: number; frames: number; progress: number }>();
+  const files: string[] = [];
+  const report = () => {
+    let n = finished;
+    for (const p of live.values()) n += p.progress * p.frames;
+    // The join is the last bit.
+    opts.onProgress?.(Math.min(0.99, (n / frames) * 0.99), "render");
+  };
+
+  const runPiece = async (index: number, a: number, b: number): Promise<void> => {
+    const dir = path.join(workDir, `piece-${String(index).padStart(4, "0")}`);
+    const name = `piece-${String(index).padStart(4, "0")}.${ext.piece}`;
+    files[index] = name;
+    const plan = planFor(enc, {
+      only: "picture",
+      range: { start: setup.start + a / fps, end: b >= frames ? setup.end : setup.start + b / fps },
+      dir,
+      output: path.join(workDir, name),
+      frames: b - a,
+      captionsLead: a / fps,
+    });
+    commands[index] = commandLine(plan);
+    await writePlanFiles(dir, plan);
+    await runFfmpeg(plan.args, {
+      cwd: dir,
+      totalSeconds: plan.duration,
+      onProgress: (p) => {
+        const mine = live.get(index);
+        if (mine) mine.progress = p;
+        report();
+      },
+      signal: stop.signal,
+      lowPriority: low,
+    });
+  };
+
+  const cpu = (opts.pieces || undefined)?.cpu;
+  const meter = cpu ?? new CpuMeter();
+  const busy: number[] = [];
+  let settled = Date.now();
+  await new Promise<void>((resolve, reject) => {
+    const end = () => {
+      clearInterval(timer);
+      if (failure) reject(failure);
+      else resolve();
+    };
+    const pump = () => {
+      while (!failure && next < frames && live.size < target) {
+        const to = nextPieceEnd(clips, next, frames, { ...limits, max: setup.side && !alone ? limits.max : undefined });
+        const weight = weightBetween(clips, next, to);
+        // Memory: what runs together fits the budget (one piece always runs).
+        if (live.size && [...live.values()].reduce((s, p) => s + p.weight, weight) > setup.memory) break;
+        const index = files.length;
+        const from = next;
+        live.set(index, { weight, frames: to - from, progress: 0 });
+        stats.peak = Math.max(stats.peak, live.size);
+        next = to;
+        runPiece(index, from, to)
+          .then(
+            () => void (finished += to - from),
+            (e) => {
+              if (!failure) failure = e;
+              stop.abort();
+            },
+          )
+          .finally(() => {
+            live.delete(index);
+            report();
+            pump();
+          });
+      }
+      if (!live.size && (failure || next >= frames)) end();
+    };
+    const timer = setInterval(() => {
+      const b = meter.read();
+      if (b === undefined) return;
+      busy.push(b);
+      if (busy.length > CPU_READINGS) busy.shift();
+      if (fixed !== undefined || failure || next >= frames || live.size < target || busy.length < CPU_READINGS || Date.now() - settled < (cpu?.settleMs ?? CPU_SETTLE_MS)) return;
+      if (target < most && roomForAnother({ busy, running: live.size, limit: setup.cores, strict: setup.strict })) {
+        target++;
+        alone = false;
+        busy.length = 0;
+        settled = Date.now();
+        pump();
+      } else if (target === 1) alone = true;
+    }, cpu?.everyMs ?? CPU_READ_MS);
+    pump();
+  }).finally(() => opts.signal?.removeEventListener("abort", abort));
+
+  await setup.sound.done;
+  // The join: the pieces one after the other and the sound, both copied as they are.
+  await writeFile(path.join(workDir, "list.txt"), files.map((f) => `file '${f}'\n`).join(""), "utf8");
+  const [num, den] = rateFraction(fps);
+  const join = [
+    "-f", "concat", "-safe", "0", "-i", "list.txt",
+    "-i", path.relative(workDir, setup.sound.file),
+    "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+    // WebM counts in milliseconds, each piece from its own start: every frame gets the time it has in a render in one go.
+    ...(codec === "vp9" ? ["-bsf:v", `setts=ts=round(N*${den}/${num}/TB)`] : []),
+    ...(codec === "h264" || codec === "hevc" ? ["-movflags", "+faststart"] : []),
+    prep.output,
+  ];
+  await runFfmpeg(join, { cwd: workDir, signal: opts.signal, lowPriority: low });
+  opts.onProgress?.(1, "render");
+  return [...commands, setup.sound.command, [ffmpegPath(), "-y", ...join].map(shellQuote).join(" ")];
 }
 
 export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promise<RenderResult> {
-  const { plan, planFor, encoder, workDir, output, codec } = await prepareRender(lp, opts);
-  await mkdir(workDir, { recursive: true });
+  const prep = await prepareRender(lp, opts);
+  const { plan, planFor, encoder, workDir, output, codec } = prep;
   await mkdir(path.dirname(output), { recursive: true });
-  await writeFile(path.join(workDir, "graph.txt"), plan.filterGraph, "utf8");
-  if (plan.ass) await writeFile(path.join(workDir, "subs.ass"), plan.ass, "utf8");
-  for (const [name, text] of Object.entries(plan.files)) await writeFile(path.join(workDir, name), text, "utf8");
+  await writePlanFiles(workDir, plan);
+  const pieces = piecesSetup(prep, opts);
 
   // Only H.264 uses the graphics card (not ProRes, H.265, VP9, sound only or still images).
   const h264 = !opts.still && codec === "h264";
   let used = plan;
+  let commands: string[] | undefined;
   let r;
   try {
     r = await withH264Encoder({ encoder: h264 ? encoder : "libx264", signal: opts.signal }, async (enc) => {
       used = enc === encoder ? plan : planFor(enc);
-      await runFfmpeg(used.args, {
-        cwd: workDir,
-        totalSeconds: used.duration,
-        onProgress: (p) => opts.onProgress?.(p, "render"),
-        signal: opts.signal,
-        lowPriority: opts.performance === "balanced",
-      });
+      if (!pieces) {
+        await runFfmpeg(used.args, {
+          cwd: workDir,
+          totalSeconds: used.duration,
+          onProgress: (p) => opts.onProgress?.(p, "render"),
+          signal: opts.signal,
+          lowPriority: opts.performance === "balanced",
+        });
+        return;
+      }
+      const stats = { peak: 0 };
+      try {
+        commands = await renderPieces(prep, pieces, enc, opts, stats);
+      } catch (e) {
+        // A graphics card that refuses several encodes at once still takes them one by one.
+        if (enc === "libx264" || opts.signal?.aborted || stats.peak < 2) throw e;
+        commands = await renderPieces(prep, pieces, enc, opts, stats, 1);
+      }
+      (opts.pieces || undefined)?.onDone?.({ pieces: commands.length - 2, peak: stats.peak });
     });
   } finally {
+    if (pieces?.sound) {
+      pieces.sound.stop.abort();
+      await pieces.sound.done.catch(() => undefined);
+    }
     if (!opts.keepTemp) await rm(workDir, { recursive: true, force: true });
   }
   const warnings = r.warning ? [...used.warnings, r.warning] : used.warnings;
@@ -333,7 +606,7 @@ export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promi
     width: used.width,
     height: used.height,
     warnings,
-    command: commandLine(used),
+    command: commands ? commands.join("\n") : commandLine(used),
     workDir,
     encoder: h264 ? r.encoder : "libx264",
     performance: opts.performance ?? "max",
