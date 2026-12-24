@@ -88,6 +88,7 @@ For Ubuntu 26.04 or newer on a 64-bit Intel or AMD computer. It is the only Linu
 3. The app brings ffmpeg, offline voice cleaning and offline transcription, like the Windows and Mac ones, and the first time it opens the same **first-run setup**.
 
 - **Updating:** the app tells when a new version is out and downloads it; **Restart and update** installs it, and Ubuntu asks for your password in a window (it is `apt` installing the new package). By hand: paste the same line again. Projects and settings stay.
+- **From the package:** the line above only downloads and installs the `.deb` of the Release. You can do it by hand: download `ChrisCut-<version>-linux-x64.deb` from the **Releases** tab and run `sudo apt install ./ChrisCut-<version>-linux-x64.deb` in its folder. Ubuntu shows no warning for it, and the app updates itself the same way.
 - **Removing:** `wget -qO- https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh -s -- --uninstall` (or `sudo apt remove chriscut`).
 - **Settings** live in `~/.config/ChrisCut/` (`settings.json`, `memory.md`). Shortcuts are the Windows ones (Ctrl).
 - The app is installed in `/opt/ChrisCut`. Its package also installs an AppArmor profile (`/etc/apparmor.d/chriscut`), which lets the app keep its browser sandbox on under Ubuntu's rules.

@@ -186,6 +186,8 @@ jobs:
             echo 'wget -qO- https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh'
             echo '```'
             echo
+            echo 'Or download the .deb file below and install it with `sudo apt install ./<the file>`. The app then updates itself.'
+            echo
             echo '**Windows:** open PowerShell and paste this line. It installs ChrisCut for your user and opens it, with no security warning:'
             echo
             echo '```powershell'

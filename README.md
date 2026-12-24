@@ -127,6 +127,8 @@ Prefer a `.dmg`? Download `ChrisCut-<version>-mac-arm64.dmg` from [Releases](htt
 wget -qO- https://raw.githubusercontent.com/christianoguedes/ChrisCut/main/install.sh | sh
 ```
 
+Prefer the package? Download `ChrisCut-<version>-linux-x64.deb` from [Releases](https://github.com/christianoguedes/ChrisCut/releases) and install it with `sudo apt install ./ChrisCut-<version>-linux-x64.deb`. Ubuntu shows no warning for it.
+
 **Windows:** open PowerShell (Start menu → type "PowerShell") and paste this line. It installs ChrisCut for your user and opens it, with no security warning:
 
 ```powershell
