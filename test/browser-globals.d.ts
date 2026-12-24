@@ -7,6 +7,8 @@ interface Window {
       pause(): void;
       ready(timeoutMs?: number): Promise<void>;
       preferLive: boolean;
+      /** Paused, the original takes the proxy's place a moment after the stop. */
+      hqWhenPaused: boolean;
       waitForVideo: boolean;
       readonly liveSupported: boolean;
       readonly liveClips: string[];
