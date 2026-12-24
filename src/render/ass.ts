@@ -35,8 +35,30 @@ function assText(t: string): string {
   return t.replace(/\\/g, "\\\\").replace(/\{/g, "(").replace(/\}/g, ")").replace(/\r?\n/g, "\\N");
 }
 
-/** Builds the .ass file. `k` scales every pixel value (draft renders). */
-export function buildAss(project: Project, W: number, H: number, k = 1): string {
+/**
+ * A subtitle's limit as written in the file, for a render at `fps`. A phrase shows on the
+ * frames whose time is inside it (`start <= t < end`, as in the editor), so the limit is
+ * written in the middle of the frame before the first one it holds: ffmpeg hands libass each
+ * frame's time cut to whole milliseconds from a floating-point product, and a limit written
+ * exactly on a frame's time fell on either side of it (a phrase one frame late, and a render
+ * made in pieces different from one made in one go). The file counts in hundredths of a
+ * second; above about 80 frames a second no hundredth is safely inside a frame, and the
+ * limit is written as it is.
+ */
+function frameLimit(t: number, fps: number): number {
+  const first = Math.ceil(t * fps - 1e-6);
+  if (first <= 0) return 0;
+  const middle = (first - 0.5) / fps;
+  const written = Math.round(middle * 100) / 100;
+  return Math.abs(written - middle) <= 0.5 / fps - 0.001 ? written : t;
+}
+
+/**
+ * Builds the .ass file. `k` scales every pixel value (draft renders). `fps`: the render's
+ * frame rate (the phrases start and end on the frames the editor shows them on).
+ */
+export function buildAss(project: Project, W: number, H: number, k = 1, fps?: number): string {
+  const at = (t: number) => assTime(fps ? frameLimit(t, fps) : t);
   const s = project.subtitles.style;
   const full = frameSize(project);
   const maxWidth = (s.maxWidth ?? full.width * 0.85) * k;
@@ -82,7 +104,7 @@ export function buildAss(project: Project, W: number, H: number, k = 1): string 
   const events = project.subtitles.items
     .slice()
     .sort((a, b) => a.start - b.start)
-    .map((it) => `Dialogue: 0,${assTime(it.start)},${assTime(it.end)},Default,,0,0,0,,${pos(it)}${assText(s.uppercase ? it.text.toUpperCase() : it.text)}`);
+    .map((it) => `Dialogue: 0,${at(it.start)},${at(it.end)},Default,,0,0,0,,${pos(it)}${assText(s.uppercase ? it.text.toUpperCase() : it.text)}`);
 
   return [
     "[Script Info]",

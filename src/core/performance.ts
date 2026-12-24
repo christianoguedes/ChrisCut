@@ -59,3 +59,42 @@ export function lowerPriority(pid: number | undefined): void {
     /* not allowed or already gone: it just runs at normal priority */
   }
 }
+
+/** Cores the render's own processes may keep busy in a mode. */
+export function renderCores(mode: PerformanceMode | undefined, cpus = cpuCount()): number {
+  return mode === "balanced" ? Math.max(1, Math.floor(cpus / 2)) : cpus;
+}
+
+/**
+ * Memory the ffmpeg runs of one render may hold together (bytes): half of the computer's,
+ * at least 2 GB. A render made in pieces sizes them and how many run at once by it.
+ */
+export function renderMemoryBudget(total = os.totalmem()): number {
+  return Math.max(2 * 1024 ** 3, Math.floor(total / 2));
+}
+
+/** How busy the processor is: the cores every program together kept busy between two readings. */
+export class CpuMeter {
+  private last = cpuTimes();
+
+  /** Busy cores since the last reading (undefined when the system does not say). */
+  read(): number | undefined {
+    const now = cpuTimes();
+    const total = now.total - this.last.total;
+    const idle = now.idle - this.last.idle;
+    const cores = now.cores;
+    this.last = now;
+    return total > 0 && cores > 0 ? Math.max(0, 1 - idle / total) * cores : undefined;
+  }
+}
+
+function cpuTimes(): { idle: number; total: number; cores: number } {
+  let idle = 0;
+  let total = 0;
+  const cpus = os.cpus();
+  for (const c of cpus) {
+    idle += c.times.idle;
+    total += c.times.user + c.times.nice + c.times.sys + c.times.irq + c.times.idle;
+  }
+  return { idle, total, cores: cpus.length };
+}

@@ -112,6 +112,7 @@
   "test/remotion.test.ts": 172,
   "test/render-format.test.ts": 4,
   "test/render-ui.test.ts": 22,
+  "test/render-pieces.test.ts": 40,
   "test/render.test.ts": 23,
   "test/reverse.test.ts": 28,
   "test/schema.test.ts": 1,

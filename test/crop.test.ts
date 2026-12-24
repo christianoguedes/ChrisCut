@@ -64,7 +64,8 @@ describe("render plan", () => {
   it("an animated crop is a per-frame mask on the whole picture", () => {
     const g = plan({ right: 0.1, feather: 0 }, { keyframes: { cropLeft: [{ t: 0, v: 0 }, { t: 2, v: 0.5 }] } });
     expect(g).not.toContain("crop=w='iw*");
-    expect(g).toMatch(/geq=.*if\(lt\(\(T\+0\),0\),0,.*\(1-\(0\.1\)\)\*W/);
+    // Keyframes are read a microsecond late (a frame exactly on one is at it).
+    expect(g).toMatch(/geq=.*if\(lt\(\(T\+0\.000001\),0\),0,.*\(1-\(0\.1\)\)\*W/);
   });
 });
 
