@@ -1,6 +1,6 @@
 {
   "name": "chriscut",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "The AI video editor: assistants, animation engines, transcription and automatic cuts on a non-linear editor.",
   "homepage": "https://github.com/christianoguedes/ChrisCut",
   "desktopName": "chriscut.desktop",

@@ -1,0 +1,60 @@
+{
+  "important": false,
+  "highlights": [
+    {
+      "title": { "en": "Edit with AI", "pt": "Editar com IA", "es": "Editar con IA", "zh": "AI 剪辑" },
+      "text": {
+        "en": "Say the video you want: the assistant plans it with you and builds it. It learns what you usually ask for and offers it as buttons. Edit the speech, check the translation, undo it all in one click.",
+        "pt": "Diga o vídeo que quer: o assistente planeja com você e monta. Ele aprende o que você costuma pedir e já oferece em botões. Edite a fala, confira a tradução e desfaça tudo com um clique.",
+        "es": "Di el video que quieres: el asistente lo planea contigo y lo arma. Aprende lo que sueles pedir y te lo ofrece en botones. Edita el habla, revisa la traducción y deshaz todo con un clic.",
+        "zh": "说出你想要的视频：助手与你逐步规划，并完成剪辑。它会记住你常提的要求，并以按钮形式提供。还可修改讲话内容，并将字幕译文与原话并排核对。一键即可全部撤销。"
+      }
+    },
+    {
+      "title": { "en": "Find any moment", "pt": "Encontre qualquer momento", "es": "Encuentra cualquier momento", "zh": "找到任何片段" },
+      "text": {
+        "en": "Search your footage by what it shows, by what is said (even in other words) or by the text written on screen (Ctrl/Cmd+F).",
+        "pt": "Busque nas suas gravações pelo que aparece, pelo que é dito (mesmo com outras palavras) ou pelo texto escrito na tela (Ctrl/Cmd+F).",
+        "es": "Busca en tus grabaciones por lo que se ve, por lo que se dice (incluso con otras palabras) o por el texto escrito en pantalla (Ctrl/Cmd+F).",
+        "zh": "按画面内容、说话内容（换一种说法也能找到）或屏幕上的文字搜索素材（Ctrl/Cmd+F）。"
+      }
+    },
+    {
+      "title": { "en": "The camera follows who speaks", "pt": "A câmera segue quem fala", "es": "La cámara sigue a quien habla", "zh": "镜头跟随说话的人" },
+      "text": {
+        "en": "Auto reframe follows the person talking and switches between people in a conversation.",
+        "pt": "O reenquadramento automático acompanha quem está falando e alterna entre as pessoas numa conversa.",
+        "es": "El reencuadre automático sigue a quien está hablando y alterna entre las personas en una conversación.",
+        "zh": "自动重新构图会跟随正在说话的人，并在对话中自动切换。"
+      }
+    },
+    {
+      "title": { "en": "Cleaner cuts", "pt": "Cortes mais limpos", "es": "Cortes más limpios", "zh": "更干净的剪切" },
+      "text": {
+        "en": "Cuts made by text land in the silences of the voice, so no word is clipped.",
+        "pt": "Os cortes feitos pelo texto caem nos silêncios da voz, sem cortar palavras ao meio.",
+        "es": "Los cortes hechos por texto caen en los silencios de la voz, sin cortar palabras.",
+        "zh": "按文本剪辑时，剪切点落在语音的停顿处，不会切断字词。"
+      }
+    },
+    {
+      "title": { "en": "Flip, freeze, reverse and a faster preview", "pt": "Espelhar, congelar, inverter e prévia rápida", "es": "Voltear, congelar, revertir y vista rápida", "zh": "翻转、定格、倒放和快速预览" },
+      "text": {
+        "en": "Mirror a clip, hold a frame (Shift+F) or play it backwards. Press L again to watch at 1.5× up to 4×, with sound.",
+        "pt": "Espelhe um clipe, congele um quadro (Shift+F) ou toque de trás para frente. Aperte L de novo para assistir de 1,5× a 4×, com som.",
+        "es": "Voltea un clip, congela un fotograma (Shift+F) o reprodúcelo al revés. Pulsa L otra vez para ver de 1,5× a 4×, con sonido.",
+        "zh": "镜像翻转片段、定格画面（Shift+F）或倒放片段。再次按 L 可以 1.5× 到 4× 的速度观看，并保留声音。"
+      }
+    },
+    {
+      "title": { "en": "Show the assistant what you mean", "pt": "Mostre ao assistente o que você quer", "es": "Muestra al asistente lo que quieres", "zh": "给助手看你的意思" },
+      "text": {
+        "en": "Press P to mark a frame, or pull the playhead's ears to mark a stretch: the assistant sees it.",
+        "pt": "Aperte P para marcar um quadro, ou puxe as orelhas do cursor para marcar um trecho: o assistente vê.",
+        "es": "Pulsa P para marcar un fotograma, o tira de las orejas del cursor para marcar un fragmento: el asistente lo ve.",
+        "zh": "按 P 标注画面，或拖动播放头两侧的小耳朵标记一段范围：助手都能看到。"
+      }
+    }
+  ],
+  "resources": ["footageModel", "meaningModel", "screenTextModel", "faceModel"]
+}
