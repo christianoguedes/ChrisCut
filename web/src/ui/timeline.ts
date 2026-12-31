@@ -33,6 +33,7 @@ import {
 } from "../../../src/core/edit.js";
 import { earRange, markAt, marksRange, moveMark, type Marks } from "../../../src/core/marks.js";
 import { api } from "../api.js";
+import { loadThumb } from "./thumbs.js";
 import { openMenu } from "./menu.js";
 import { canReframeClip } from "./reframe-dialog.js";
 import { checkingClip } from "./reframe-check.js";
@@ -272,8 +273,13 @@ export class TimelineView {
    * The height that shows every track (`--tl-need`): the page gives the timeline that much,
    * between its usual share of the window and a larger one, unless the person dragged its
    * top line. Measured only when the rows change (tracks, their height, the Stretches lane).
+   * It grows at once and gets smaller only when the pointer is not over the timeline: tracks
+   * made shorter with Alt + wheel took the timeline from under the pointer, and the next
+   * turn of the wheel went to the preview.
    */
   private heightKey = "";
+  private need = 0;
+  private shrinkLater: (() => void) | null = null;
   private askHeight(key: string): void {
     if (key === this.heightKey) return;
     // (the rows themselves: the column's own scroll height is never less than the room it has)
@@ -282,7 +288,20 @@ export class TimelineView {
     if (!rows) return; // not on screen yet
     this.heightKey = key;
     const need = this.toolbar.offsetHeight + rows + this.zoombar.offsetHeight + 4;
-    this.root.parentElement?.style.setProperty("--tl-need", `${need}px`);
+    const host = this.root.parentElement;
+    if (!host) return;
+    if (this.shrinkLater) host.removeEventListener("pointerleave", this.shrinkLater);
+    this.shrinkLater = null;
+    const set = () => {
+      this.need = need;
+      host.style.setProperty("--tl-need", `${need}px`);
+    };
+    if (need >= this.need || !host.matches(":hover")) return set();
+    this.shrinkLater = () => {
+      this.shrinkLater = null;
+      set();
+    };
+    host.addEventListener("pointerleave", this.shrinkLater, { once: true });
   }
 
   setTime(tt: number, follow = false): void {
@@ -974,26 +993,27 @@ export class TimelineView {
           const widthPx = len * this.pps;
           const frame = 1 / Math.max(1, p.format.fps);
           const at = (tt: number) => (kind === "image" ? 0 : Math.max(0, clipSourceAt(c, p.assets, len, tt)));
-          const tile = (side: "head" | "tail", time: number) => {
+          // (loaded a few at a time, only on screen, and at once when already seen: thumbs.ts)
+          const tile = (side: "head" | "tail", time: number): HTMLImageElement | null => {
             const img = document.createElement("img");
             img.className = `tl-thumb ${side}`;
             img.alt = "";
-            img.loading = "lazy";
             img.decoding = "async";
             img.draggable = false;
             img.style.width = `${tileW}px`;
             if (c.transform?.flipH || c.transform?.flipV) img.style.transform = `scale(${c.transform.flipH ? -1 : 1}, ${c.transform.flipV ? -1 : 1})`;
             img.onerror = () => img.remove();
-            img.src = api.footageThumbUrl(c.asset, time);
-            return img;
+            return loadThumb(img, api.footageThumbUrl(c.asset, time)) ? img : null;
           };
-          if (widthPx >= 24) {
-            b.append(tile("head", at(c.start)));
+          const head = widthPx >= 24 ? tile("head", at(c.start)) : null;
+          if (head) {
+            b.append(head);
             b.classList.add("tl-pic");
             label.style.left = `${Math.min(tileW, widthPx) + 5}px`;
           }
-          if (kind === "video" && widthPx >= tileW * 3) {
-            b.append(tile("tail", at(c.start + len - frame)));
+          const tail = kind === "video" && widthPx >= tileW * 3 ? tile("tail", at(c.start + len - frame)) : null;
+          if (tail) {
+            b.append(tail);
             label.style.right = `${tileW + 5}px`;
           }
         }

@@ -20,6 +20,7 @@ import { iconButton, inlineIcon } from "./icons.js";
 import { addClip, addTrack, emptyTrack } from "../../../src/core/edit.js";
 import { isAnimationAsset, type Asset, type Project } from "../../../src/schema/project.js";
 import { api } from "../api.js";
+import { loadThumb } from "./thumbs.js";
 import { pickFiles } from "./filebrowser.js";
 import { FOLDER_MAX_FILES, planDrop, readDrop } from "./import-drop.js";
 import { desktop } from "../desktop.js";
@@ -254,11 +255,11 @@ export class Library {
   private picture(a: Asset, kind: string, found: boolean): HTMLElement {
     const ico = h("span", { class: "ico" }, inlineIcon(found ? (ICON[kind as keyof typeof ICON] ?? "motion") : "warning", 20));
     if (!found || (kind !== "video" && kind !== "image")) return ico;
-    const img = h("img", { class: "lib-thumb", alt: "", loading: "lazy", draggable: false, src: api.footageThumbUrl(a.id, kind === "image" ? 0 : 1) });
+    const img = h("img", { class: "lib-thumb", alt: "", draggable: false });
     const box = h("span", { class: "ico pic" }, img);
     // No picture (the file cannot be read as one): the icon, as before.
     img.onerror = () => box.replaceWith(ico);
-    return box;
+    return loadThumb(img, api.footageThumbUrl(a.id, kind === "image" ? 0 : 1)) ? box : ico;
   }
 
   /** The file has a transcript. */

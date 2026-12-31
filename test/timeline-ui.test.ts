@@ -368,9 +368,17 @@ describe("zoom bar", () => {
 
 describe("side panels", () => {
   it("collapse to a strip at the window edge and come back; the preview takes the space", async () => {
-    // 16:9 so the canvas is limited by the width.
+    // 16:9 and a short timeline (its top line dragged down), so the canvas is limited by the width:
+    // by itself the timeline is as tall as its tracks ask, and the room freed at the side would be
+    // more than the height lets the picture use.
     await page.click("#aspect .fmt-btn");
     await page.click('.fmt-pop [data-aspect="16:9"]');
+    const grip = await box(".tl-resize");
+    await page.mouse.move(grip.x + 300, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 300, grip.y + 2000, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.round((await box("#timeline")).height)).toBe(150);
     // Wait until the preview has settled into 16:9 before measuring it.
     await expect.poll(async () => { const b = await box("#preview"); return b.width > b.height; }, { timeout: 25_000 }).toBe(true);
     await page.waitForTimeout(300);
@@ -398,6 +406,9 @@ describe("side panels", () => {
     await page.click("#leftCollapse");
     await page.click("#rightCollapse");
     await expect.poll(() => page.locator("#left").isVisible()).toBe(true);
+    // The timeline back to its own height.
+    await page.dblclick(".tl-resize");
+    await expect.poll(async () => (await box("#timeline")).height).toBeGreaterThan(200);
     await expect.poll(() => page.locator("#inspector").isVisible()).toBe(true);
     await expect.poll(async () => Math.round((await box("#stage")).width)).toBe(Math.round(stage0.width));
     await page.click("#aspect .fmt-btn");
@@ -458,6 +469,10 @@ describe("tracks", () => {
       expect(seen.slice(seen.indexOf("88px")).every((v) => v === "88px")).toBe(true);
       for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 100);
       expect(await laneH()).toBe("34px");
+      // Shorter tracks ask for a shorter timeline, but not while the pointer is on it: the timeline
+      // stays under the pointer (it went away, and the next turn of the wheel did nothing).
+      const under = await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest("#timeline"), [tl.x + tl.width / 2, tl.y + 20]);
+      expect(under).toBe(true);
       // Small trackpad deltas: no step until they add up.
       await page.mouse.wheel(0, -10);
       expect(await laneH()).toBe("34px");

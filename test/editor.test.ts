@@ -127,6 +127,18 @@ describe("timeline editing", () => {
     await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(view * 0.42));
     await page.evaluate(() => window.chrisCut.store.undo());
     await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(h0));
+    // With the pointer on the timeline it grows the same but gets shorter only once the pointer left
+    // (nothing goes away from under the pointer).
+    const heads = await page.locator(".tl-head").count();
+    await page.hover("#timeline .tl-scroll");
+    await page.evaluate(() => window.chrisCut.store.redo());
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(view * 0.42));
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(() => page.locator(".tl-head").count()).toBe(heads);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(Math.round((await tl.boundingBox())!.height)).toBe(Math.round(view * 0.42));
+    await page.hover("#stage");
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(h0));
     const s0 = (await stage.boundingBox())!.height;
     const g = (await page.locator(".tl-resize").boundingBox())!;
     await page.mouse.move(g.x + 300, g.y + g.height / 2);

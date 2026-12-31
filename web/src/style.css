@@ -405,6 +405,8 @@ body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-selec
 }
 /* The clip's first frame (and its last, when there is room), behind the name and the wave. */
 .tl-thumb { position: absolute; top: 0; height: 100%; object-fit: cover; pointer-events: none; user-select: none; }
+/* (no picture yet: nothing drawn, not the browser's broken-image mark) */
+.tl-thumb:not([src]), .lib-thumb:not([src]) { visibility: hidden; }
 .tl-thumb.head { left: 0; box-shadow: 1px 0 0 #0006; }
 .tl-thumb.tail { right: 0; box-shadow: -1px 0 0 #0006; }
 .tl-clip.off .tl-thumb { filter: grayscale(1); }

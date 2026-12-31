@@ -103,6 +103,8 @@ export interface DigestHost {
   enabled: boolean;
   /** The commit's wait for the narrative (tests: short). */
   graceMs?: number;
+  /** How long a forget action can be undone (default UNDO_MS; a test that renders in between gives itself longer). */
+  undoMs?: number;
   /** The `memoryAuto` setting ("Learn by itself"). */
   auto(): boolean;
   /** The assistant in use (settings). */
@@ -661,7 +663,7 @@ export class EditDigests {
   private remember(learning: Learning, digest?: { file: string; value: EditDigest | undefined }): string {
     const token = randomBytes(6).toString("hex");
     const now = Date.now();
-    for (const [k, v] of this.undo) if (now - v.at > UNDO_MS) this.undo.delete(k);
+    for (const [k, v] of this.undo) if (now - v.at > (this.h.undoMs ?? UNDO_MS)) this.undo.delete(k);
     this.undo.set(token, { at: now, learning: structuredClone(learning), ...(digest ? { digest } : {}) });
     return token;
   }
@@ -742,7 +744,7 @@ export class EditDigests {
   async undoForget(token: string): Promise<Learning | null> {
     const u = this.undo.get(token);
     this.undo.delete(token);
-    if (!u || Date.now() - u.at > UNDO_MS) return null;
+    if (!u || Date.now() - u.at > (this.h.undoMs ?? UNDO_MS)) return null;
     const l = await this.h.learning.update(() => structuredClone(u.learning));
     if (u.digest && u.digest.file === this.h.file()) {
       const value = u.digest.value;

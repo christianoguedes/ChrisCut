@@ -313,7 +313,7 @@ export interface ServerOptions {
    * `graceMs` the commit's wait for it). Without it the digest is off when `agentQuery` is given
    * or CHRISCUT_EDIT_DIGEST=off (the tests), so no test sees a `digest` it did not ask for.
    */
-  editDigest?: { query?: VisionQuery; graceMs?: number };
+  editDigest?: { query?: VisionQuery; graceMs?: number; undoMs?: number };
   /** Edit with AI: scripts the plan request (tests); without it the plan is the deterministic one when CHRISCUT_JOURNEY_AI=off. */
   journeyPlan?: { query?: VisionQuery };
   /** Tests: says whether a sound file is music (default: listened to, music-check.ts; CHRISCUT_MUSIC_CHECK=off: never). */
@@ -2154,6 +2154,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   digests = new EditDigests({
     enabled: !!opts.editDigest || (!opts.agentQuery && process.env.CHRISCUT_EDIT_DIGEST !== "off"),
     graceMs: opts.editDigest?.graceMs,
+    undoMs: opts.editDigest?.undoMs,
     auto: () => settings.value.memoryAuto,
     agent: () => settings.value.agent,
     agents,
