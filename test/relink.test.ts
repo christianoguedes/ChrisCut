@@ -80,6 +80,11 @@ describe("a file that left its place", () => {
   it("is red in the library and on the timeline, each with the way to find it", async () => {
     expect((await snap()).missing.sort()).toEqual(["bruto", "logo"]);
     await expect.poll(() => page.locator(".lib-item.missing").count()).toBe(2);
+    // The message names the files as the person knows them (their names on disk), not the project's ids.
+    const said = (await page.locator("#message .message-text").textContent()) ?? "";
+    expect(said).toContain(t("main.missingFiles", { missing: "" }).trim());
+    expect(said).toContain("bruto.mp4");
+    expect(said).toContain("logo.png");
     const item = page.locator(".lib-item.missing", { hasText: "bruto" });
     expect(await item.locator('[data-act="locate"]').getAttribute("data-tip")).toBe(t("relink.locate"));
     expect(await item.locator(".meta").textContent()).toContain(t("library.missing"));

@@ -16,7 +16,7 @@ import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
 import { flipSelected } from "./ui/flip.js";
 import { Library } from "./ui/library.js";
-import { locateFile, MissingCard } from "./ui/relink.js";
+import { fileNameOf, locateFile, MissingCard } from "./ui/relink.js";
 import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { AutoEditCard } from "./ui/auto-edit.js";
 import { autoEditContext } from "../../src/core/auto-edit.js";
@@ -704,7 +704,7 @@ function updateHeader(): void {
   if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
-  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.map((id) => (store.snapshot.mediaErrors?.[id] ? `${id} (${store.snapshot.mediaErrors[id]})` : id)).join(", ") }) : ""].filter(Boolean);
+  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.map((id) => (store.snapshot.mediaErrors?.[id] ? `${fileNameOf(store.project, id)} (${store.snapshot.mediaErrors[id]})` : fileNameOf(store.project, id))).join(", ") }) : ""].filter(Boolean);
   if (problems.length) showMessage(problems.join("\n"), "error", fileError && fileErrorCode === PROJECT_TOO_NEW ? updateButton() : undefined);
   // An empty project is not a problem in the editor (the media panel already says what to do).
   const warnings = engine.timeline?.warnings.filter((w) => w !== t("timelineCore.emptyProject")) ?? [];
