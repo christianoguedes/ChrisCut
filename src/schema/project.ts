@@ -383,6 +383,24 @@ export const ClipSchema = z
      */
     cutout: z.object({}).optional().describe("Remove the background around the person (AI mask, video and image clips)"),
     /**
+     * Colour of the clip's picture: a built-in look, four controls (each -1
+     * to 1, 0 = untouched) and a LUT file (.cube, path relative to the project
+     * folder) mixed in by `lutStrength` (0 to 1, default 1). `{}`: on, nothing
+     * changed. Absent: off. Applied after the chroma key and the cutout, to
+     * the clip and to its backdrop; the same in the preview and the render.
+     */
+    color: z
+      .object({
+        look: z.enum(["vivid", "warm", "cool", "cinema", "bw"]).optional(),
+        exposure: z.number().min(-1).max(1).optional(),
+        contrast: z.number().min(-1).max(1).optional(),
+        saturation: z.number().min(-1).max(1).optional(),
+        temperature: z.number().min(-1).max(1).optional(),
+        lut: z.string().min(1).max(500).optional(),
+        lutStrength: unit.optional(),
+      })
+      .optional(),
+    /**
      * "Auto reframe": what made the clip's position keyframes when the editor
      * followed a person (a small AI model finds the people on this computer;
      * the camera, i.e. the clip's `x`/`y` keyframes with `fit` "cover" and the

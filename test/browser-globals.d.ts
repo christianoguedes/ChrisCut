@@ -13,6 +13,9 @@ interface Window {
       readonly liveSupported: boolean;
       readonly liveClips: string[];
       timeline: { clips: { clip: { id: string } }[] } | null;
+      /** Clip shown without its colour for now. */
+      plainColor: string | null;
+      grades: { file(lut: string): { state: "loading" | "ready" | "error"; error?: string } };
     };
     store: {
       project: import("../src/schema/project.js").Project;

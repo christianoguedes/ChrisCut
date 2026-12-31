@@ -69,8 +69,11 @@ describe("the base skill and the trimmed prompt", () => {
     // search by meaning (the footage search's third way and its catalog requirement), about 350;
     // the text on screen (its catalog entry, requirement and search way, and the footage search's lines that name it), about 1,250;
     // moving everything from a point on (its catalog entry, shift_timeline), about 300;
-    // the marked range in the <editor> block and what "this part" means, about 440.
-    const GROWN = 4_350;
+    // the marked range in the <editor> block and what "this part" means, about 440;
+    // who speaks (the manual's `speakers`, its line in get_script and in the script's catalog entry), about 1,000;
+    // level volume and the render's standard volume (catalog entry, level_volume, the manual's `level`, render_video), about 1,100;
+    // a clip's colour (the manual's `color` section, its catalog entry and the clip block's line), about 1,750.
+    const GROWN = 8_200;
     const rest = prompt.split(dir).join("<dir>").length - base.length;
     expect(rest).toBeLessThan(BEFORE - 3000 + GROWN);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).

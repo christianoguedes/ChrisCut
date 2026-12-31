@@ -23,6 +23,7 @@ import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, levelFactor, valueRange, volumeExpr } from "../core/animation.js";
 import { dbToFactor, PEAK_CEILING } from "../core/loudness.js";
+import { bakeLut, colorIsNeutral, colorKey, cubeText, type Cube } from "../core/color-grade.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, flipOf, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { chunkFrames, fpsFraction, fpsValue, gridFrames, hasAnimatedOpacity, opacityAt, sourceTimeAt, steadyFps, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
@@ -66,6 +67,8 @@ export interface PlanOptions {
    * clip's input: the original, or the proxy in drafts). Used as its alpha.
    */
   cutoutInput?: (clipId: string) => { file: string; start: number; width: number; height: number } | undefined;
+  /** Colour (`clip.color.lut`): the LUT file already read (`id`: what tells one file's contents from another's). Without it the clip is graded with no file. */
+  lutFile?: (lut: string) => { cube: Cube; id: string } | undefined;
   /** A clip played in reverse: its copy made beforehand (src/core/reverse.ts), file frame j = grid frame `hi − j`. */
   reversedInput?: (clipId: string) => ReversedCopy | undefined;
   /** "Remove background" on a photo: its cut-out PNG (same size, the mask as alpha), drawn instead of the photo (not under the backdrop). */
@@ -285,7 +288,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     if (wantsBackdrop && pic) {
       // Blurred copy filling the frame, just under the clip (its own input: a filter input is used once).
       const m = rv ? -1 : addInput(c, sp, false, pic);
-      graph.push(`${backdropChain(c, m, (leads.get(m) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, rv?.backdrop)}[bd${vi}]`);
+      graph.push(`${backdropChain(c, m, (leads.get(m) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, gradeFilters(c, files, opts.lutFile), rv?.backdrop)}[bd${vi}]`);
       graph.push(`[${last}][bd${vi}]overlay=x=0:y=0:eof_action=pass[bv${vi}]`);
       last = `bv${vi}`;
     }
@@ -301,7 +304,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
         inputs.push("-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", cut.file);
         matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height), lead: from - ss + late };
       }
-      const chain = buildVideoChain(c, n, (leads.get(n) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, matte, rv?.clip);
+      const chain = buildVideoChain(c, n, (leads.get(n) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, gradeFilters(c, files, opts.lutFile), matte, rv?.clip);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -657,6 +660,8 @@ function buildVideoChain(
   vi: number,
   files: Record<string, string>,
   toneMap: boolean,
+  /** Colour (clip.color): the filters that grade the picture, in RGB (gradeFilters). */
+  grade: string[],
   matte?: Matte,
   /** A picture already timed (a reversed clip's, from reversedPicture): used instead of input `n`. */
   timed?: string,
@@ -713,14 +718,16 @@ function buildVideoChain(
   };
   // RGB sources (PNG/JPG) are converted to YUV with BT.709, matching the
   // output tag below and how the browser shows them in the preview. Video
-  // sources keep their YUV values untouched.
-  const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
+  // sources keep their YUV values untouched; a graded one (clip.color) is RGB
+  // when it gets here, like a picture.
+  const matrix = c.source.kind === "image" || grade.length ? ":out_color_matrix=bt709:out_range=tv" : "";
 
   let x: number;
   let y: number;
   if (hasAnimatedGeometry(c.clip)) {
     const base = placeClip({ width: c.source.width, height: c.source.height }, frame, { ...c.clip.transform, scale: 1 });
     parts.push(...featherAt(croppedPlacement(base, crop).width));
+    parts.push(...grade);
     parts.push(...(animCrop ? null : coveringPan(c, frame, k, fps, sp, matrix, crop)) ?? animatedGeometry(c, frame, k, fps, sp, matrix, crop));
     x = 0;
     y = 0;
@@ -746,6 +753,8 @@ function buildVideoChain(
       }
       const w = even(dst.width * k);
       const h = even(dst.height * k);
+      // Colour after the key (which must see the source's own colours) and on the part that shows only.
+      parts.push(...grade);
       parts.push(`scale=${w}:${h}:flags=lanczos${matrix}`, "setsar=1", "format=yuva420p");
       x = Math.round(dst.x * k);
       y = Math.round(dst.y * k);
@@ -755,6 +764,7 @@ function buildVideoChain(
       const rad = (p.rotation * Math.PI) / 180;
       const b = rotatedBounds(w, h, p.rotation);
       parts.push(
+        ...grade,
         `scale=${w}:${h}:flags=lanczos${matrix}`,
         "setsar=1",
         "format=yuva420p",
@@ -768,6 +778,39 @@ function buildVideoChain(
   parts.push(...opacityFilters(c, sp, fps, `op${vi}`, files));
   parts.push(...placeAt(sp.at));
   return { filters: parts.join(","), x, y };
+}
+
+/** The `.cube` text of the last grades made (a plan is built once per piece of a render: the table is worked out once). */
+const bakedCubes = new Map<string, string>();
+
+/**
+ * Colour (`clip.color`): the clip's look, controls and LUT file as ONE 3D
+ * table (src/core/color-grade.ts, the same the preview reads), written next to
+ * the graph as `grade-<n>.cube` and applied with lut3d in RGB. Trilinear, as
+ * the graphics card reads it in the preview. Nothing when the settings change
+ * nothing. The picture leaves as RGBA: the scale that follows makes it BT.709.
+ */
+function gradeFilters(c: ResolvedClip, files: Record<string, string>, lutFile: PlanOptions["lutFile"]): string[] {
+  const color = c.clip.color;
+  if (!color) return [];
+  const file = color.lut ? lutFile?.(color.lut) : undefined;
+  if (colorIsNeutral(color, file?.cube)) return [];
+  const key = colorKey(color, file?.id);
+  let text = bakedCubes.get(key);
+  if (!text) {
+    text = cubeText(bakeLut(color, file?.cube));
+    if (bakedCubes.size >= 12) bakedCubes.delete(bakedCubes.keys().next().value!);
+    bakedCubes.set(key, text);
+  }
+  let name = Object.keys(files).find((n) => n.startsWith("grade-") && files[n] === text);
+  if (!name) {
+    name = `grade-${Object.keys(files).filter((n) => n.startsWith("grade-")).length}.cube`;
+    files[name] = text;
+  }
+  // The conversion to RGB is a filter of its own, never left to ffmpeg: an automatic one may be put before
+  // the filter that tags an untagged video as BT.709, and would then read it as BT.601 (other colours).
+  // A video's values are read as BT.709, as the rest of the render shows them; a picture by its own tags.
+  return [c.source.kind === "video" ? "scale=in_color_matrix=bt709" : "scale", "format=rgba", `lut3d=file=${name}:interp=trilinear`];
 }
 
 /** The clip's flips as ffmpeg filters (none when it is not mirrored). */
@@ -811,6 +854,8 @@ function backdropChain(
   vi: number,
   files: Record<string, string>,
   toneMap: boolean,
+  /** Colour (clip.color): the same grade as the clip's own picture. */
+  grade: string[],
   /** A picture already timed (a reversed clip's): used instead of input `n`. */
   timed?: string,
 ): string {
@@ -821,8 +866,8 @@ function backdropChain(
   const video = c.source.kind === "video";
   const parts: string[] = [timed ? `[${timed}]null` : `[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : stillTiming(c, fps, sp.take)}`];
   if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
-  parts.push(...flipFilters(c.clip.transform));
-  const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
+  parts.push(...flipFilters(c.clip.transform), ...grade);
+  const matrix = c.source.kind === "image" || grade.length ? ":out_color_matrix=bt709:out_range=tv" : "";
   parts.push(
     `scale=${even(p.width * k)}:${even(p.height * k)}:flags=bilinear${matrix}`,
     `crop=${W}:${H}:(iw-${W})/2:(ih-${H})/2`,

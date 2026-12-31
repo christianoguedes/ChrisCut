@@ -45,6 +45,7 @@ import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 import { duckKeyframes, duckPlan, duckSettings, type ClipDuck } from "../../../src/core/ducking.js";
 import { applyLevel, gainLabel, LEVEL_TARGET, levelApplies, removeLevel, type LoudnessMeasure } from "../../../src/core/loudness.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
+import { COLOR_CONTROLS, COLOR_LOOKS, colorApplies, copyColorToFile, setClipColor, type ColorSettings } from "../../../src/core/color-grade.js";
 
 /** Ducking off: also drops the volume keyframes a "Lock as keyframes" made. */
 function unlockAndOff(p: Project, id: string): Project {
@@ -68,6 +69,10 @@ export interface InspectorEnv {
   message?(text: string): void;
   /** The preview's resolved timeline (automatic ducking reads it). */
   timelineNow?(): ResolvedTimeline | null;
+  /** Colour: show this clip without its colour while the person holds "see the original" (null: back). */
+  plainColor?(clipId: string | null): void;
+  /** Colour: the state of a clip's LUT file in the preview (asked for on first use). */
+  lutState?(lut: string): { state: "loading" | "ready" | "error"; error?: string };
   /** "Open in Text" on a caption (E4): Text mode on the editor's Captions tab with that caption selected. Without it the button is not shown. */
   openInText?(captionIndex: number): void;
 }
@@ -681,7 +686,8 @@ export class Inspector {
     const cutoutSec = (kind === "video" || kind === "image") && !media?.alpha && !isAnim ? this.cutoutSection(c, kind === "image") : null;
     const backdropSec = canHaveBackdrop(kind, media?.alpha ?? (asset ? isAnimationAsset(asset) : false)) ? this.backdropSection(c, up) : null;
     const chromaSec = isAudio ? null : this.chromaSection(c, up);
-    const fxItems = [cutoutSec, backdropSec, chromaSec].filter((x): x is HTMLElement => !!x);
+    const colorSec = colorApplies(p, c) ? this.colorSection(c) : null;
+    const fxItems = [colorSec, cutoutSec, backdropSec, chromaSec].filter((x): x is HTMLElement => !!x);
     const fxList = fxItems.length ? h("section", { class: "fx-list" }, ...fxItems) : null;
 
     // ----- Audio tab: volume and fade, then ducking and "Improve voice" as switch lines.
@@ -721,7 +727,7 @@ export class Inspector {
     // The remembered tab may not exist for this clip (an audio clip has only Audio): show the first, keep the memory.
     const tab = tabsAvail.includes(this.clipTab) ? this.clipTab : tabsAvail[0];
 
-    const fxCount = [c.transitionIn, c.transitionOut, c.cutout, c.backdrop, c.chromaKey?.enabled].filter(Boolean).length;
+    const fxCount = [c.transitionIn, c.transitionOut, c.color, c.cutout, c.backdrop, c.chromaKey?.enabled].filter(Boolean).length;
     const audioCount = [c.audio.level, c.audio.duck, c.audio.voice].filter(Boolean).length;
     const tabDefs: Record<ClipTab, { label: string; icon: string; count: number }> = {
       image: { label: t("inspector.tabImage"), icon: "image", count: 0 },
@@ -1382,6 +1388,112 @@ export class Inspector {
   private assetBaseName(c: Clip): string {
     const a = this.store.project.assets.find((x) => x.id === c.asset);
     return (a?.path.split(/[\\/]/).pop() ?? c.asset).replace(/\.[^.]+$/, "");
+  }
+
+  /** A LUT file that could not be saved (not a LUT, too large): the message, by clip. */
+  private lutFailed = new Map<string, string>();
+
+  /**
+   * Colour: a look, four controls and a LUT file with its strength. Its head
+   * has the three actions as icons: hold to see the original, reset, and give
+   * the same colour to the other clips of the file.
+   */
+  private colorSection(c: Clip): HTMLElement {
+    const col = c.color;
+    const now = (): ColorSettings => this.store.project.clips.find((x) => x.id === c.id)?.color ?? {};
+    const set = (patch: Partial<ColorSettings>): Project => setClipColor(this.store.project, c.id, { ...now(), ...patch });
+    const others = this.store.project.clips.filter((x) => x.asset === c.asset && x.id !== c.id && JSON.stringify(x.color) !== JSON.stringify(col));
+
+    const eye = iconButton("eye", t("color.compare"), undefined, { cls: "sm flat", data: { act: "color-compare" } });
+    const show = (plain: boolean) => {
+      eye.classList.toggle("on", plain);
+      this.env.plainColor?.(plain ? c.id : null);
+    };
+    eye.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      show(true);
+      const up = () => {
+        window.removeEventListener("pointerup", up, true);
+        window.removeEventListener("pointercancel", up, true);
+        show(false);
+      };
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", up, true);
+    });
+    const marks = col
+      ? [
+          eye,
+          iconButton("refresh", t("color.reset"), () => this.apply(setClipColor(this.store.project, c.id, {})), { cls: "sm flat", data: { act: "color-reset" }, disabled: !Object.keys(col).length }),
+          others.length
+            ? iconButton("layers", tn("color.toAll", others.length), () => this.apply(copyColorToFile(this.store.project, c.id).project), { cls: "sm flat", data: { act: "color-all" } })
+            : null,
+        ]
+      : [];
+
+    const lookBtn = (look: ColorSettings["look"] | undefined) => {
+      const b = h("button", { type: "button", class: (col?.look ?? "") === (look ?? "") ? "on" : "", onclick: () => this.apply(set({ look })) }, t(`color.look.${look ?? "none"}`));
+      b.dataset.look = look ?? "none";
+      return b;
+    };
+    const control = (k: (typeof COLOR_CONTROLS)[number]) => {
+      const row = this.slider(t(`color.${k}`), col?.[k] ?? 0, (v) => set({ [k]: Math.max(-1, Math.min(1, v)) }), { min: -100, max: 100, step: 1, scale: 100 });
+      row.dataset.color = k;
+      return row;
+    };
+
+    // The LUT file: chosen from the computer, copied into the project by the server (checked there).
+    const pick = h("input", { type: "file", accept: ".cube", class: "color-lut-file", hidden: true });
+    pick.addEventListener("change", () => {
+      const f = pick.files?.[0];
+      if (!f) return;
+      this.lutFailed.delete(c.id);
+      void f
+        .text()
+        .then((text) => api.saveLut(f.name, text))
+        .then(
+          (r) => this.apply(set({ lut: r.path })),
+          (e: Error) => {
+            this.lutFailed.set(c.id, e.message);
+            this.render(true);
+          },
+        );
+    });
+    const failed = this.lutFailed.get(c.id);
+    const file = col?.lut ? this.env.lutState?.(col.lut) : undefined;
+    const lutName = col?.lut?.split(/[\\/]/).pop()?.replace(/\.cube$/i, "");
+    const lutRow = this.prow(
+      t("color.lut"),
+      lutName ? h("span", { class: "fx-chip color-lut-name", "data-tip": col!.lut! }, lutName) : null,
+      failed ? stateBadge("color-lut-state", "error", failed) : file?.state === "error" ? stateBadge("color-lut-state", "error", file.error ?? t("color.lutMissing", { file: col!.lut! })) : null,
+      iconButton("folder", t("color.lutChoose"), () => pick.click(), { cls: "sm flat", data: { act: "color-lut" } }),
+      col?.lut ? iconButton("trash", t("color.lutRemove"), () => this.apply(set({ lut: undefined, lutStrength: undefined })), { cls: "sm flat", data: { act: "color-lut-remove" } }) : null,
+      pick,
+    );
+    lutRow.classList.add("color-lut");
+    const strength = col?.lut
+      ? this.slider(t("color.lutStrength"), col.lutStrength ?? 1, (v) => set({ lutStrength: Math.max(0, Math.min(1, v)) }), { min: 0, max: 100, step: 1, scale: 100, suffix: "%" })
+      : null;
+    if (strength) strength.dataset.color = "lutStrength";
+
+    return this.fxRow(
+      {
+        cls: "color-sec",
+        icon: "palette",
+        label: t("color.title"),
+        tip: t("color.tip"),
+        on: !!col,
+        act: "color-toggle",
+        change: (v) => {
+          this.lutFailed.delete(c.id);
+          this.apply(setClipColor(this.store.project, c.id, v ? {} : undefined));
+        },
+        marks,
+      },
+      h("div", { class: "seg wrap color-looks" }, lookBtn(undefined), ...COLOR_LOOKS.map((l) => lookBtn(l))),
+      ...COLOR_CONTROLS.map(control),
+      lutRow,
+      strength,
+    );
   }
 
   private backdropSection(c: Clip, up: (patch: Partial<Clip>) => Project): HTMLElement {

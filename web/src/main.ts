@@ -205,11 +205,17 @@ const inspector = new Inspector($("inspector"), store, {
   },
   dragDissolve: (e) => timeline.beginDissolveDrag(e),
   cropOnPreview: (clipId) => handles.startCrop(clipId),
+  plainColor: (clipId) => {
+    engine.plainColor = clipId;
+  },
+  lutState: (lut) => engine.grades.file(lut),
   reframe: (clipId) => reframeDialog(clipId),
   timelineNow: () => engine.timeline,
   // E4 "Open in Text": the editor on its Captions tab, at that caption.
   openInText: (index) => textMode.open({ screen: "editor", params: { tab: "captions", caption: index } }),
 });
+// A clip's LUT file arrived (or could not be read): the Color row shows its state.
+engine.grades.onFile = () => inspector.render(true);
 // Sequence editor: an animation clip opened in the timeline area (double click).
 const sequence = new SequenceEditor(store, { timeline: $("timeline"), stage: $("stage"), inspector: $("inspector") }, {
   message: (text, kind) => showMessage(text, kind ?? "error"),

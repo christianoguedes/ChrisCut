@@ -19,6 +19,7 @@ import { customValues, type VariableValues } from "../../../src/core/hf-variable
 import { frameSize, isAnimationAsset, resolveKeyColor, type Project } from "../../../src/schema/project.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { Compositor, type DrawItem } from "./compositor.js";
+import { Grades } from "./grades.js";
 import { SoundPool } from "./sound-pool.js";
 import { SubtitleLayer, setCustomCaptionState } from "./subtitles.js";
 import { LOOKAHEAD, VideoPool } from "./video-pool.js";
@@ -544,6 +545,11 @@ export class PreviewEngine {
   /** Clip being cropped on the preview: its whole picture is drawn faintly under the crop. */
   cropGhost: string | null = null;
 
+  /** The clips' colour tables (clip.color), shared with the inspector for the state of a LUT file. */
+  readonly grades = new Grades();
+  /** Clip shown without its colour for now ("hold to see the original"). */
+  plainColor: string | null = null;
+
   private drawList(tl: ResolvedTimeline, t: number): DrawItem[] {
     const frame = { width: tl.width, height: tl.height };
     const items: DrawItem[] = [];
@@ -556,6 +562,7 @@ export class PreviewEngine {
       const crop = cropOf(cropAt(c.clip, t - c.clip.start));
       const fl = flipOf(c.clip.transform);
       const flip = fl ? ([fl.h, fl.v] as [boolean, boolean]) : undefined;
+      const grade = this.plainColor === c.clip.id ? undefined : this.grades.of(c.clip.color);
       if (this.cropGhost === c.clip.id) {
         // Crop mode on the preview: the whole picture, faint, under the cropped one (as in Canva).
         const p = placementAt(c, frame, t);
@@ -566,6 +573,7 @@ export class PreviewEngine {
           placement: { ...uncroppedPlacement(p, crop), opacity: p.opacity * 0.35 },
           sourceSize: size,
           flip,
+          grade,
         });
       }
       // Background removed: the backdrop is still the whole picture (as in the render), from the plain proxy.
@@ -581,6 +589,7 @@ export class PreviewEngine {
           sourceSize: size,
           blur: backdropSigma(c.clip.backdrop.blur, frame),
           flip,
+          grade,
         });
       }
       items.push({
@@ -592,6 +601,7 @@ export class PreviewEngine {
         ...(crop ? { uvRect: [crop.left, crop.top, 1 - crop.right, 1 - crop.bottom] as [number, number, number, number] } : {}),
         feather: c.clip.crop?.feather || undefined,
         flip,
+        grade,
         chroma: key ? { color: resolveKeyColor(key.color), similarity: key.similarity, blend: key.blend } : undefined,
       });
     }

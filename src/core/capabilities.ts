@@ -195,6 +195,17 @@ export const CAPABILITIES: Capability[] = [
     ways: instant,
   },
   {
+    id: "color",
+    title: "Colour",
+    what: "The colour of a clip's picture: a look (vivid, warm, cool, cinema, black and white), exposure, contrast, saturation, temperature and a LUT file (.cube).",
+    how: {
+      fields: ["clips[].color"],
+      manual: ["color"],
+      note: "small corrections (0.1 to 0.3), checked with screenshot; the same settings on every clip of the same file; a LUT is the person's own file, never an invented path",
+    },
+    ways: instant,
+  },
+  {
     id: "cutout",
     title: "Remove background",
     what: "Remove what is around the people in a video or photo without a green screen (an AI mask made on this computer): the layers below, or the clip's own blurred backdrop, show through.",
@@ -380,8 +391,8 @@ export const CAPABILITIES: Capability[] = [
   {
     id: "loudness",
     title: "Even and standard volume",
-    what: "Level volume: each clip plays at the standard loudness for speech (-16 LUFS) whatever level its file was recorded at, with one constant gain measured from the file (people and files recorded at different volumes sound the same). Standard volume: a final render brings the whole finished mix to -14 LUFS (what the video sites play at) with one gain and a limiter on the peaks; on by default in the render window and in render_video without draft.",
-    how: { fields: ["clips[].audio.level"], skill: "chriscut-audio", tools: ["level_volume"], manual: ["clips"], note: "never write audio.level by hand (the gain comes from a measurement): call level_volume; to make a levelled clip louder or quieter change audio.volume" },
+    what: "Level volume: a clip plays at the standard loudness for speech whatever level its file was recorded at (one gain measured from the file), so people and files sound equally loud. Standard volume: a final render brings the whole mix to -14 LUFS, what the video sites play at.",
+    how: { fields: ["clips[].audio.level"], skill: "chriscut-audio", tools: ["level_volume"], manual: ["clips"], note: "never write audio.level by hand: call level_volume" },
     ways: [{ needs: [], cost: "local (a few seconds per file the first time, then cached)" }],
     extension: true,
   },

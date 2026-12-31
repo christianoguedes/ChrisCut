@@ -182,6 +182,7 @@ const PATHS: Record<string, string> = {
   // ----- clip inspector tabs (quick tiles and effect lines)
   crop: `<path d="M6.5 3v14.5H21"/><path d="M3 6.5h14.5V21"/>`,
   person: `<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>`,
+  palette: `<path d="M12 4a8 8 0 1 0 0 16c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7h1.9A3.5 3.5 0 0 0 20 10.7C20 7 16.4 4 12 4Z"/><circle cx="8" cy="11.2" r=".9"/><circle cx="10.8" cy="7.9" r=".9"/><circle cx="15" cy="8.4" r=".9"/>`,
   drop: `<path d="M12 3.5c3.8 4.6 5.8 7.7 5.8 10.6a5.8 5.8 0 0 1-11.6 0c0-2.9 2-6 5.8-10.6Z"/>`,
   waves: `<path d="M4 14v-4M8 17V7M12 14.5v-5M16 16V8M20 13.5v-3"/>`,
   // An outline sparkle (effects, "Improve voice"): the filled spark stays the assistant's.

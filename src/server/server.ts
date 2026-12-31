@@ -149,6 +149,7 @@ import { registerTtsRoutes, Tts } from "./tts.js";
 import { AnimationVersions, registerAnimationVersionRoutes } from "./animation-versions.js";
 import { analyzeBeats, beatsExtension, beatsOf } from "./beats.js";
 import { Loudness } from "./loudness.js";
+import { LutError, readLut, saveLut } from "./luts.js";
 import { LOUDNESS_TARGET, type LoudnessMeasure } from "../core/loudness.js";
 import { BEAT_MIN_CONFIDENCE } from "../core/beats.js";
 import { capabilitiesExtension } from "./capabilities.js";
@@ -2001,6 +2002,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
     beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),
     loudness.extension(),
+  );
+  // Colour: a LUT file (.cube) of a clip. Saved in the project when chosen; read back for the preview.
+  app.get(
+    "/api/lut",
+    wrap(async (req, res) => {
+      try {
+        res.set("Cache-Control", "no-store").type("text/plain").send(await readLut(lp.dir, String(req.query.path ?? "")));
+      } catch (e) {
+        if (e instanceof LutError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    }),
+  );
+  app.post(
+    "/api/lut",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { name?: unknown; text?: unknown };
+      try {
+        res.json({ path: await saveLut(lp.dir, String(b.name ?? "lut"), b.text as string) });
+      } catch (e) {
+        if (e instanceof LutError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    }),
   );
   // How loud a file is, for the Audio tab's "Level volume" (the page works out the gain and applies it: one undo).
   app.get(

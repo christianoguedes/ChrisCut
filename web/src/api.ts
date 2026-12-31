@@ -283,6 +283,8 @@ export const api = {
   render: (r: RenderRequest) => req<JobSummary>("POST", "/api/render", r),
   /** How loud an asset's file is ("Level volume"); measured once, then from the project's cache. */
   loudness: (assetId: string) => req<LoudnessMeasure>("GET", `/api/loudness/${encodeURIComponent(assetId)}`),
+  /** Colour: copies a LUT file (.cube) into the project (checked by the server) and gives its path there. */
+  saveLut: (name: string, text: string) => req<{ path: string }>("POST", "/api/lut", { name, text }),
   /** Freeze frame: a still of clip `clipId`'s frame at timeline time `t`, put at a cut (one undo). */
   freezeFrame: (clipId: string, t: number) => req<{ assetId: string; clipId: string }>("POST", "/api/freeze", { clipId, t }),
   renderDefaults: () => req<RenderDefaults>("GET", "/api/render/defaults"),

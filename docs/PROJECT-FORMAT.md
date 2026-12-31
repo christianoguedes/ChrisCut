@@ -156,6 +156,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   "transform": { ... },
   "autoZoom": 1.08,          // optional, > 1: the zoom "Hide the cuts" multiplied into transform.scale (a marker only)
   "chromaKey": { ... },      // optional
+  "color": { "look": "cinema", "exposure": 0.1 }, // optional: the colour of the picture (a look, four controls, a LUT file)
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
   "cutout": {},              // optional: remove the background around the person (AI mask; video and image clips)
@@ -189,7 +190,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 | `fadeIn`, `fadeOut` | — | seconds of sound fade at the start and at the end (0 to 60). Independent of the dissolve: the two multiply, each with its own duration. Together they never exceed the clip's duration. Every cut already gets a 12 ms fade by itself (the seam fade of the engine, not stored: none between two halves of a split), so these are for fades meant to be heard, never to hide a click |
 | `voice` | — | "Improve voice": `{ "engine": "local" }` or `{ "engine": "elevenlabs" }`, plus `"strength"`: `"light"`, `"medium"` (default) or `"strong"` for the local engine. Absent: the clip's original sound. See below |
 | `duck` | — | automatic ducking (background music): `{}` for the defaults, or any of `"amount"` (dB lower, 1–40, default 12), `"lead"` (s before the speech, default 0.3), `"release"` (s to come back up, default 0.8), `"gap"` (pauses shorter than this keep it down, default 1). `"locked": true` after "Lock as keyframes". Absent: off. See below |
-| `level` | — | "Level volume": `{ "gain": 5.8, "lufs": -21.8 }`. The clip plays `gain` dB louder (negative: quieter), −24 to 24, on top of `volume`, so that its file sounds at the standard loudness for speech (−16 LUFS); `lufs` is what the file measured. One constant gain per file (every clip of the same file gets the same one), written by the editor from a measurement (the Audio tab's switch, or the assistant's `level_volume`): do not write it by hand. Absent: off |
+| `level` | — | "Level volume": `{ "gain": 5.8, "lufs": -21.8 }`. The clip plays `gain` dB louder (−24 to 24) on top of `volume`, so that its file sounds at the standard loudness for speech (−16 LUFS); `lufs` is what the file measured. Written by the editor from a measurement (the Audio tab's switch, the assistant's `level_volume`), never by hand. Absent: off |
 
 **Automatic ducking** (`audio.duck`). The clip (usually music; music placed from the Music tab or the resources gets `"duck": {}`) goes down while someone speaks in the **other** audible video and audio clips, and comes back up in the pauses. It is a rule, not keyframes: the curve is worked out again from where the speech is whenever the edit changes (move, trim or add clips and it follows), and it multiplies the clip's volume, keyframes and fades. Speech comes from the file's transcript (word timings) when it was transcribed; otherwise from a voice detector (WebRTC VAD) run once per file in the background and kept in `.chris-cache/speech/`. A ducked clip never counts as speech. "Lock as keyframes" writes the curve as the clip's `volume` keyframes and sets `"locked": true` (the rule waits); "Restore automatic" removes `locked` and those keyframes. The preview, the timeline's gain line and the export use the same curve.
 
@@ -328,6 +329,26 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
 { "id": "t1", "asset": "transition", "track": "v2", "start": 5.6, "out": 0.8, "chromaKey": { "color": "green" } }
 ```
 
+### `color`
+
+The colour of the clip's picture: a built-in look, four controls and a LUT file. Absent: off.
+
+```json
+{ "look": "cinema", "exposure": 0.1, "contrast": 0.15, "saturation": -0.1, "temperature": 0.2, "lut": "luts/Teal Orange.cube", "lutStrength": 0.6 }
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `look` | — | `"vivid"`, `"warm"`, `"cool"`, `"cinema"` (contrast, softer colour, teal shadows, orange highlights) or `"bw"` (black and white) |
+| `exposure` | `0` | brighter (above 0) or darker, −1 to 1 |
+| `contrast` | `0` | −1 to 1 |
+| `saturation` | `0` | −1 (black and white) to 1 (twice the colour) |
+| `temperature` | `0` | −1 (cooler, bluer) to 1 (warmer) |
+| `lut` | — | a LUT file (`.cube`), path relative to the project folder; one chosen in the editor is copied into the project's `luts` folder |
+| `lutStrength` | `1` | how much of the LUT shows, 0 to 1 |
+
+Applied after the chroma key and "Remove background" (which see the source's own colours), to the clip and its blurred backdrop: the look, then the controls, then the LUT file. The preview and the export read the same table of colours. A render stops, naming the file, when a LUT file is missing or is not a LUT. Write the whole object: it replaces the one there.
+
 ### `subtitles`
 
 ```jsonc
@@ -460,7 +481,7 @@ The edit digest: ChrisCut's own record of this edit (its facts, a summary, what 
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
 | 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `transform.flipH`/`flipV` (flip) and `reverse` (play backwards) on clips; `subtitles.language` (captions translated by the Text screen); `digest`. |
-| 0.0.3 | `speakers` on assets (the names of the people who speak in a transcribed file); `audio.level` on clips ("Level volume": the gain that brings the clip to the standard loudness). |
+| 0.0.3 | `speakers` on assets (the names of the people who speak in a transcribed file); `audio.level` on clips ("Level volume": the gain that brings the clip to the standard loudness); `color` on clips (a look, exposure, contrast, saturation, temperature and a LUT file). |
 
 ## Full example
 

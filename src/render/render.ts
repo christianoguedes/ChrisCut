@@ -1,7 +1,7 @@
 /** Runs a render: resolves the project, builds the plan, calls ffmpeg. */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { filterScriptArgs, runFfmpeg, ffmpegPath, shellQuote } from "../core/ffmpeg.js";
 import { assetPath, resolveLoaded, type LoadedProject } from "../core/project-io.js";
@@ -25,6 +25,7 @@ import type { MediaInfo } from "../core/probe.js";
 import { ducking, speaks, type Span } from "../core/ducking.js";
 import { speechOf } from "../core/speech.js";
 import { masterGain, parseEbur128, type LoudnessMeasure } from "../core/loudness.js";
+import { CubeError, parseCube, type Cube } from "../core/color-grade.js";
 import { gridFrames, sourceTimeAt, steadyFps, type ResolvedClip } from "../core/timeline.js";
 import { findVoiceFile, makeVoiceFile, voiceRange, voiceTagFor, type VoiceFile } from "../core/voice.js";
 import { cutoutImageTagFor, cutoutRange, cutoutTagFor, findCutoutFile, findCutoutImage, makeCutoutFile, makeCutoutImage, type CutoutFile } from "../core/cutout.js";
@@ -206,6 +207,19 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     if (file) clipInputs.set(c.clip.id, file);
   }
 
+  // Colour: the LUT files of the clips (read once; a file that is missing or is not a LUT stops the render, by name).
+  const lutFiles = new Map<string, { cube: Cube; id: string }>();
+  for (const c of timeline.clips) {
+    const lut = c.clip.color?.lut;
+    if (!lut || lutFiles.has(lut)) continue;
+    try {
+      const text = await readFile(assetPath(lp.dir, lut), "utf8");
+      lutFiles.set(lut, { cube: parseCube(text), id: createHash("sha1").update(text).digest("hex").slice(0, 16) });
+    } catch (e) {
+      throw new Error(t(e instanceof CubeError ? "renderSrv.lutBad" : "renderSrv.lutMissing", { file: lut }));
+    }
+  }
+
   // "Improve voice": the cleaned sound of the clips that play in the rendered part.
   const voiceInputs = new Map<string, VoiceFile>();
   if (!opts.still) {
@@ -343,6 +357,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
       frames: part?.frames,
       captionsLead: part?.captionsLead,
       captionsVideo,
+      lutFile: (lut) => lutFiles.get(lut),
       voiceInput: (clipId) => voiceInputs.get(clipId),
       cutoutInput: (clipId) => cutoutInputs.get(clipId),
       cutoutImage: (clipId) => cutoutImages.get(clipId),
