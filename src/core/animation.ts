@@ -155,6 +155,12 @@ export function cropExpr(c: Pick<Clip, "crop" | "keyframes">, p: CropProp, T: st
   return k ? keyframeExpr(k, T) : n(c.crop?.[CROP_FIELD[p]] ?? 0);
 }
 
+/** Linear factor of "Level volume" (`audio.level.gain`, dB), on top of the clip's volume; 1 when off. */
+export function levelFactor(c: Pick<Clip, "audio">): number {
+  const g = c.audio.level?.gain;
+  return g ? 10 ** (g / 20) : 1;
+}
+
 /** Audio volume of a clip at local time t (keyframes or the static value). */
 export function volumeAt(c: Pick<Clip, "audio" | "keyframes">, t: number): number {
   const k = keyed(c, "volume");

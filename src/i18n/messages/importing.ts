@@ -39,6 +39,7 @@ export default {
   "cache.kindWaveforms": { en: "Waveforms", pt: "Formas de onda", es: "Formas de onda", zh: "波形" },
   "cache.kindEnvelope": { en: "Sound loudness (where cuts land)", pt: "Volume do som (onde os cortes caem)", es: "Volumen del sonido (dónde caen los cortes)", zh: "声音响度（剪切点位置）" },
   "cache.kindCaptions": { en: "Animated caption renders", pt: "Renders das legendas animadas", es: "Renders de los subtítulos animados", zh: "动态字幕渲染" },
+  "cache.kindLoudness": { en: "Volume of the files", pt: "Volume dos arquivos", es: "Volumen de los archivos", zh: "文件音量" },
   "cache.kindBeats": { en: "Music beats", pt: "Batidas das músicas", es: "Pulsos de la música", zh: "音乐节拍" },
   "cache.kindAnimationVersions": { en: "Earlier versions of the animations (undo)", pt: "Versões anteriores das animações (desfazer)", es: "Versiones anteriores de las animaciones (deshacer)", zh: "动画的早期版本（撤销）" },
   "cache.kindVisualLog": { en: "Visual logs", pt: "Decupagens", es: "Minutados", zh: "画面记录" },

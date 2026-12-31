@@ -17,7 +17,8 @@
  */
 import { clipSoundGainAt, clipSounds, compositionTimeAt, soundSourceTime, type CompositionSound } from "../../../src/core/composition-audio.js";
 import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
-import { volumeAt } from "../../../src/core/animation.js";
+import { levelFactor, volumeAt } from "../../../src/core/animation.js";
+import { setElementGain } from "./element-gain.js";
 import type { VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 import { canFollow, follow, follower, Leads, prime, reset, rest, type Follower, type StartGate } from "./follow.js";
@@ -73,7 +74,7 @@ export class SoundPool {
           end: c.end,
           gainAt: (x) => {
             const d = duck?.get(c.clip.id);
-            return volumeAt(c.clip, x - c.clip.start) * audioGainAt(c, x, PREVIEW_SEAM_FADE * rate) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
+            return volumeAt(c.clip, x - c.clip.start) * levelFactor(c.clip) * audioGainAt(c, x, PREVIEW_SEAM_FADE * rate) * (d ? duckGainAt(d.spans, x, d.settings) : 1);
           },
           sourceTimeAt: (x) => Math.max(0, sourceTimeAt(c, x) - v.start),
         });
@@ -115,7 +116,7 @@ export class SoundPool {
       const el = slot.el;
       const s = ps.sound;
       el.loop = s.loop;
-      el.volume = Math.max(0, Math.min(1, ps.gainAt(Math.max(t, ps.start))));
+      setElementGain(el, ps.gainAt(Math.max(t, ps.start)));
       const target = ps.sourceTimeAt(active ? t : ps.start);
       // Media seconds per second of wall time (`s.rate`: per clock second).
       const r = s.rate * rate;

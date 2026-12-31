@@ -36,12 +36,14 @@ import { fetchReframeTrack, loadedTracks, loadReframeTrack } from "./reframe-tra
 import { flipped } from "./flip.js";
 import { canReverse, reversed } from "./reverse.js";
 import type { EditorStore } from "../state/store.js";
+import { api } from "../api.js";
 import { fmtSec, h } from "./dom.js";
 import { iconButton, info, inlineIcon } from "./icons.js";
 import { fontInput } from "../system-fonts.js";
 import { fmtSpeed } from "./timeline.js";
 import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 import { duckKeyframes, duckPlan, duckSettings, type ClipDuck } from "../../../src/core/ducking.js";
+import { applyLevel, gainLabel, LEVEL_TARGET, levelApplies, removeLevel, type LoudnessMeasure } from "../../../src/core/loudness.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 
 /** Ducking off: also drops the volume keyframes a "Lock as keyframes" made. */
@@ -710,7 +712,7 @@ export class Inspector {
         this.scrub(c.audio.fadeIn ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "in", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↗", tip: t("inspector.fadeIn") }),
         this.scrub(c.audio.fadeOut ?? 0, (v) => setAudioFade(this.store.project, this.store.media, c.id, "out", v), { step: 0.05, digits: 2, min: 0, suffix: "s ↘", tip: t("inspector.fadeOut") }),
       );
-      audioSec = h("div", {}, h("section", { class: "audio-sec" }, volumeRow, fadeRow), isAnim ? null : h("section", { class: "fx-list" }, this.duckRows(c), this.voiceRows(c)));
+      audioSec = h("div", {}, h("section", { class: "audio-sec" }, volumeRow, fadeRow), isAnim ? null : h("section", { class: "fx-list" }, this.levelRows(c), this.duckRows(c), this.voiceRows(c)));
     }
 
     // ----- The tabs.
@@ -720,7 +722,7 @@ export class Inspector {
     const tab = tabsAvail.includes(this.clipTab) ? this.clipTab : tabsAvail[0];
 
     const fxCount = [c.transitionIn, c.transitionOut, c.cutout, c.backdrop, c.chromaKey?.enabled].filter(Boolean).length;
-    const audioCount = [c.audio.duck, c.audio.voice].filter(Boolean).length;
+    const audioCount = [c.audio.level, c.audio.duck, c.audio.voice].filter(Boolean).length;
     const tabDefs: Record<ClipTab, { label: string; icon: string; count: number }> = {
       image: { label: t("inspector.tabImage"), icon: "image", count: 0 },
       effects: { label: t("inspector.tabEffects"), icon: "sparkle", count: fxCount },
@@ -824,6 +826,65 @@ export class Inspector {
    * the engine, the strength (local), the state of the cleaned sound and
    * "Restore original audio".
    */
+  /** Clips whose file is being measured for "Level volume", and the ones it could not level (why). */
+  private levelBusy = new Set<string>();
+  private levelFailed = new Map<string, string>();
+
+  /** "Level volume": the clip at the standard loudness for speech. The mark is the gain it got; its second button gives the same to every clip of the file. */
+  private levelRows(c: Clip): HTMLElement {
+    const p = this.store.project;
+    const lv = c.audio.level;
+    const busy = this.levelBusy.has(c.id);
+    const failed = this.levelFailed.get(c.id);
+    const same = p.clips.filter((x) => x.asset === c.asset && levelApplies(p, x));
+    const rest = same.filter((x) => x.id !== c.id && x.audio.level?.gain !== lv?.gain);
+    const lufs = (v: number) => `${v < 0 ? "−" : ""}${fmtNumber(Math.abs(v), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} LUFS`;
+    const marks = [
+      busy
+        ? stateBadge("level-state", "working", t("inspector.levelMeasuring"))
+        : failed
+          ? stateBadge("level-state", "error", failed)
+          : lv
+            ? h("span", { class: "fx-chip level-gain", "data-gain": String(lv.gain), "data-tip": lv.lufs !== undefined ? t("inspector.levelGainTip", { from: lufs(lv.lufs), to: lufs(LEVEL_TARGET) }) : null }, gainLabel(lv.gain))
+            : null,
+      lv && !busy && rest.length ? iconButton("layers", tn("inspector.levelAll", same.length), () => void this.levelClips(same.map((x) => x.id), c.id), { cls: "sm flat", data: { act: "level-all" } }) : null,
+    ];
+    return this.fxRow({
+      cls: "level",
+      icon: "sliders",
+      label: t("inspector.level"),
+      tip: t("inspector.levelTip"),
+      on: !!lv || busy,
+      act: "level-toggle",
+      change: (on) => {
+        this.levelFailed.delete(c.id);
+        if (on) void this.levelClips([c.id], c.id);
+        else this.apply(removeLevel(this.store.project, [c.id]));
+      },
+      marks,
+    });
+  }
+
+  /** Measures the files of these clips (once each, cached by the server) and levels them in one step. */
+  private async levelClips(ids: string[], shown: string): Promise<void> {
+    this.levelBusy.add(shown);
+    this.levelFailed.delete(shown);
+    this.render(true);
+    try {
+      const assets = [...new Set(ids.map((id) => this.store.project.clips.find((x) => x.id === id)?.asset).filter((a): a is string => !!a))];
+      const measures: Record<string, LoudnessMeasure> = {};
+      for (const a of assets) measures[a] = await api.loudness(a);
+      const r = applyLevel(this.store.project, ids, measures);
+      if (!r.levelled.some((x) => x.clip === shown)) this.levelFailed.set(shown, t("inspector.levelNothing"));
+      if (r.project !== this.store.project) this.apply(r.project);
+    } catch (e) {
+      this.levelFailed.set(shown, (e as Error).message);
+    } finally {
+      this.levelBusy.delete(shown);
+      this.render(true);
+    }
+  }
+
   private voiceRows(c: Clip): HTMLElement {
     const v = c.audio.voice;
     const set = (voice: Clip["audio"]["voice"]) => {

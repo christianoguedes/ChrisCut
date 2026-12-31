@@ -378,6 +378,14 @@ export const CAPABILITIES: Capability[] = [
     ways: [{ needs: ["elevenlabs"], cost: "credits (about one per character, half with the fast model; the same text with the same voice is never paid twice)" }],
   },
   {
+    id: "loudness",
+    title: "Even and standard volume",
+    what: "Level volume: each clip plays at the standard loudness for speech (-16 LUFS) whatever level its file was recorded at, with one constant gain measured from the file (people and files recorded at different volumes sound the same). Standard volume: a final render brings the whole finished mix to -14 LUFS (what the video sites play at) with one gain and a limiter on the peaks; on by default in the render window and in render_video without draft.",
+    how: { fields: ["clips[].audio.level"], skill: "chriscut-audio", tools: ["level_volume"], manual: ["clips"], note: "never write audio.level by hand (the gain comes from a measurement): call level_volume; to make a levelled clip louder or quieter change audio.volume" },
+    ways: [{ needs: [], cost: "local (a few seconds per file the first time, then cached)" }],
+    extension: true,
+  },
+  {
     id: "beats",
     title: "Beats of the music",
     what: "The tempo and the time of every beat of a music file, in file and in timeline seconds: cut, place b-roll and time animations and captions on the beat.",

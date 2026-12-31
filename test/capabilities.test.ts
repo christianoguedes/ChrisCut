@@ -65,6 +65,7 @@ const IGNORED_TOOLS: Record<string, string> = {
 const EXTENSION_TOOLS: Record<string, string[]> = {
   narration: ["estimate_narration", "generate_narration"],
   beats: ["find_beats"],
+  loudness: ["level_volume"],
   visualLog: ["make_visual_log", "save_visual_log", "read_visual_log"],
   footageSearch: ["search_footage", "find_similar"],
   screenText: ["read_screen_text"],

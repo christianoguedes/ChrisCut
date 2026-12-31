@@ -396,6 +396,24 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "level": {
+                "type": "object",
+                "properties": {
+                  "gain": {
+                    "type": "number",
+                    "minimum": -24,
+                    "maximum": 24
+                  },
+                  "lufs": {
+                    "type": "number",
+                    "minimum": -70,
+                    "maximum": 0
+                  }
+                },
+                "required": [
+                  "gain"
+                ]
               }
             }
           },

@@ -16,6 +16,7 @@ import { startServer, type RunningServer } from "../src/server/server.js";
 import type { JobSummary } from "../src/server/types.js";
 import { freshDir } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
+import { LOUDNESS_TARGET } from "../src/core/loudness.js";
 
 let srv: RunningServer;
 let browser: Browser;
@@ -53,6 +54,8 @@ describe("render dialog", () => {
     expect(await dlg().locator('.rd-choice[data-value="hq"]').getAttribute("class")).toContain("on");
     expect(await dlg().locator('.rd-choice[data-value="max"]').getAttribute("class")).toContain("on");
     expect(await dlg().locator('.rd-part input[value="all"]').isChecked()).toBe(true);
+    // "Standard volume" is on for a final render.
+    expect(await dlg().locator('[data-act="rd-loudness"]').isChecked()).toBe(true);
     // No marks yet: that option is off.
     expect(await dlg().locator('.rd-part input[value="marks"]').isDisabled()).toBe(true);
     await expect.poll(() => dlg().locator(".rd-name").inputValue()).toBe("render.mp4");
@@ -133,14 +136,25 @@ describe("render dialog", () => {
     const out = path.join(dir, "proj", "out", "render.webm");
     const info = await probe(out);
     expect([Math.min(info.width, info.height), info.fps]).toEqual([480, 24]);
+    // "Standard volume" was on: the render says what the finished sound measures, and the window shows it.
+    const made = (await jobs()).find((j) => j.type === "render" && j.status === "done" && (j.result as { output?: string }).output === out)!.result as { loudness?: { target: number; final: number | null } };
+    expect(made.loudness?.target).toBe(LOUDNESS_TARGET);
+    if (made.loudness!.final !== null) {
+      expect(Math.abs(made.loudness!.final - LOUDNESS_TARGET)).toBeLessThan(1.5);
+      expect(await dlg().locator(".rd-loud-badge").textContent()).toContain("LUFS");
+    }
     // Drafts use fixed settings: Advanced is locked, the name goes back to .mp4.
     await dlg().locator('.rd-choice[data-value="draft"]').click();
     expect(await adv.getAttribute("class")).toContain("off");
     expect(await adv.locator(".rd-format").isDisabled()).toBe(true);
     expect(await dlg().locator(".rd-name").inputValue()).toBe("draft.mp4");
+    // A draft keeps the volume as edited: the switch is off and locked, and comes back with HQ.
+    expect(await dlg().locator('[data-act="rd-loudness"]').isDisabled()).toBe(true);
+    expect(await dlg().locator('[data-act="rd-loudness"]').isChecked()).toBe(false);
     // Back to HQ: the choices are kept; "back to the project's settings" clears them.
     await dlg().locator('.rd-choice[data-value="hq"]').click();
     expect(await dlg().locator(".rd-name").inputValue()).toBe("render.webm");
+    expect(await dlg().locator('[data-act="rd-loudness"]').isChecked()).toBe(true);
     await adv.locator('[data-act="adv-reset"]').click();
     expect(await adv.locator(".rd-adv-line").textContent()).toBe(t("render.asProject"));
     expect(await dlg().locator(".rd-name").inputValue()).toBe("render.mp4");

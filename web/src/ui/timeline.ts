@@ -37,7 +37,7 @@ import { openMenu } from "./menu.js";
 import { canReframeClip } from "./reframe-dialog.js";
 import { checkingClip } from "./reframe-check.js";
 import { PERSON_COLOURS, reframeWho } from "../../../src/core/reframe.js";
-import { volumeAt } from "../../../src/core/animation.js";
+import { levelFactor, volumeAt } from "../../../src/core/animation.js";
 import { duckGainAt, ducking, duckPlan, type ClipDuck } from "../../../src/core/ducking.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
 import { clipReversed, isAnimationAsset, type Clip, type Project } from "../../../src/schema/project.js";
@@ -922,7 +922,7 @@ export class TimelineView {
         if (sound) {
           const waveH = Math.round((this.laneH - 6) * (this.laneH > 40 ? 0.68 : 0.55));
           // The wave covers the source seconds the clip plays (len × speed), squeezed or stretched to its width.
-          const wave = waveformElement(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len * speedOf(c, p.assets), len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume, () => this.render());
+          const wave = waveformElement(c.asset, `${asset?.path}|${m.duration}|${m.url}`, c.in, len * speedOf(c, p.assets), len * this.pps, waveH, c.audio.muted ? 0.15 : c.audio.volume * levelFactor(c), () => this.render());
           if (wave) {
             // Played in reverse: the sound runs from the end of its piece to its start.
             if (clipReversed(c, asset?.type)) wave.style.transform = "scaleX(-1)";

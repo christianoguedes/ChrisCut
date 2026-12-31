@@ -552,6 +552,8 @@ export interface RenderRequest {
   performance?: RenderPerformance;
   /** Format, frame rate, size and bitrates (src/core/render-format.ts); left out: the project's settings. */
   advanced?: RenderAdvanced;
+  /** "Standard volume": the finished mix at -14 LUFS (src/core/loudness.ts). Left out: on for a final render; never for a draft. */
+  loudness?: boolean;
 }
 
 /** GET /api/render/defaults: default output files and the folder separator of this computer. */

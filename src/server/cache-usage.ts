@@ -64,6 +64,8 @@ export const CACHE_KINDS: CacheKind[] = [
   // The loudness of each file, to place cuts where it is quiet (core/audio-envelope-node.ts).
   { id: "envelope", names: ["envelope"], writers: ["envelope"] },
   { id: "beats", names: ["beats"] },
+  // How loud each file is, for "Level volume" (server/loudness.ts): seconds per file to measure again.
+  { id: "loudness", names: ["loudness"] },
   // The assistant described these (frames sent to the AI provider) or the computer worked long on them.
   { id: "visualLog", folder: "visualLog", costly: true, writers: ["visual-log"] },
   { id: "footageIndex", folder: "footageIndex", costly: true, writers: ["footage"] },

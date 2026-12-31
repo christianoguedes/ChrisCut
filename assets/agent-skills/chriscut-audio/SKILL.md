@@ -1,6 +1,6 @@
 ---
 name: chriscut-audio
-description: Sound in the ChrisCut video editor. Read this first when the person asks for background music (choose, change, by mood), to lower the music under speech (ducking), to clean or improve a voice, for a narration or voice-over spoken by a synthetic voice (text to speech), to cut on the beat of the music, or to fix volumes, fades and the mix. Covers the free music catalog, ducking, the two voice cleaners, narration on the timeline with its cost, beats, and the levels of a good mix.
+description: Sound in the ChrisCut video editor. Read this first when the person asks for background music (choose, change, by mood), to lower the music under speech (ducking), to clean or improve a voice, for a narration or voice-over spoken by a synthetic voice (text to speech), to cut on the beat of the music, to make voices equally loud, or to fix volumes, fades and the mix. Covers the free music catalog, ducking, the two voice cleaners, narration on the timeline with its cost, beats, level volume and the render's standard volume, and the levels of a good mix.
 ---
 
 # Sound in ChrisCut
@@ -13,7 +13,7 @@ You cannot hear. Judge the mix by the numbers below and by what the tools answer
 
 | Sound | `audio.volume` | Notes |
 |---|---|---|
-| Speech, narration | 1 | the reference; raise up to 1.5 only for a quiet recording, and say so |
+| Speech, narration | 1 | the reference; a quiet or uneven recording: `level_volume` (see "Even volumes"), not `volume` by ear |
 | Music under speech | 0.15 to 0.3, with `duck: {}` | `use_music` places it at 0.3 with ducking |
 | Music alone (montage, opening, end) | 0.6 to 0.8 | with ducking on, it comes up by itself in the pauses: keep the base volume at what it should be when nobody speaks, and let `duck.amount` do the lowering |
 | B-roll over speech | `muted: true`, or 0.05 to 0.1 for ambience | never two voices at once |
@@ -88,6 +88,13 @@ For sequences without speech (an event, a trip, a product, the montage part of a
 | Tutorial | none, or very soft and steady | under 100 |
 
 The catalog's own ids differ from these words: use the ones `search_music` answers.
+
+## Even volumes, and the standard volume
+
+Two different things, both one constant gain (nothing is compressed, so fades, ducking and the balance you set stay):
+
+- **Level volume** (`level_volume`): when people or files sound at different volumes ("the interviewer is too quiet", "make all the voices the same"). Each clip plays at the standard loudness for speech (-16 LUFS) whatever level its file was recorded at: the file is measured once (local, free) and the gain is stored on the clip (`audio.level.gain`, dB, on top of `audio.volume`). Without `clips` it levels every clip with sound that is not ducked music; `off: true` turns it off. Never write `audio.level` by hand: the gain comes from a measurement. After it, the table above still holds: `audio.volume` 1 for speech, and to make one levelled clip louder or quieter change its `volume`, not the gain. Prefer it to raising `volume` by ear for a quiet recording.
+- **Standard volume** (the render): a final render brings the whole finished mix to -14 LUFS, what YouTube, Instagram and TikTok play at, with a limiter that only holds the peaks that would distort. It is on by default in the render window and in `render_video` with `draft: false`; drafts keep the mix as edited. So do not chase an absolute loudness by raising every clip: set the balance (voice against music) and let the render set the level. Tell the person when a video will come out much louder or quieter than what they hear in the preview (a very quiet mix).
 
 ## Checklist before you answer
 

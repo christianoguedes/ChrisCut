@@ -24,6 +24,7 @@ import { t } from "../i18n/index.js";
 import type { MediaInfo } from "../core/probe.js";
 import { ducking, speaks, type Span } from "../core/ducking.js";
 import { speechOf } from "../core/speech.js";
+import { masterGain, parseEbur128, type LoudnessMeasure } from "../core/loudness.js";
 import { gridFrames, sourceTimeAt, steadyFps, type ResolvedClip } from "../core/timeline.js";
 import { findVoiceFile, makeVoiceFile, voiceRange, voiceTagFor, type VoiceFile } from "../core/voice.js";
 import { cutoutImageTagFor, cutoutRange, cutoutTagFor, findCutoutFile, findCutoutImage, makeCutoutFile, makeCutoutImage, type CutoutFile } from "../core/cutout.js";
@@ -79,6 +80,13 @@ export interface RenderOptions {
    * false: always one ffmpeg run (also `CHRISCUT_RENDER_PIECES=off`).
    */
   pieces?: false | PiecesOptions;
+  /**
+   * "Standard volume": the finished mix is measured and brought to this
+   * loudness (LUFS; `LOUDNESS_TARGET` is what the video sites play at) with
+   * one constant gain, its peaks held under the ceiling. Default: off (the
+   * mix as edited). Ignored for still images.
+   */
+  loudness?: number;
 }
 
 export interface PiecesOptions {
@@ -102,6 +110,8 @@ export interface PiecesOptions {
 /** A part of a render with a plan of its own: a piece's picture, or the sound. */
 interface PlanPart {
   only: "picture" | "sound";
+  /** The sound reports its loudness ("only": measured, nothing written). */
+  probe?: boolean | "only";
   range: { start: number; end: number };
   /** The folder ffmpeg runs in (its graph.txt, subs.ass and command files). */
   dir: string;
@@ -143,6 +153,11 @@ export interface RenderResult {
   /** H.264 encoder that made the video (libx264 = processor). */
   encoder: H264Encoder;
   performance: PerformanceMode;
+  /**
+   * "Standard volume": what the mix measured (LUFS; null: silence), the gain
+   * it got (dB) and what the finished sound measures. Absent: not asked for.
+   */
+  loudness?: { target: number; measured: number | null; gain: number; final: number | null };
 }
 
 export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {}) {
@@ -305,6 +320,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   const fontsDir = path.join(lp.dir, "fonts");
   const encoder = opts.encoder ?? (opts.still ? "libx264" : await chooseEncoder(opts.acceleration));
   const scriptArgs = await filterScriptArgs("graph.txt");
+  /** "Standard volume": the gain of the finished mix, once measured. */
+  const master: { value?: { gain: number; limit: boolean } } = {};
   /** The plan of the whole render, or of one part of it (run in the part's own folder). */
   const planFor = (enc: H264Encoder, part?: PlanPart): RenderPlan => {
     const dir = part?.dir ?? workDir;
@@ -320,6 +337,9 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
       range: part?.range ?? opts.range,
       still: opts.still,
       only: part?.only,
+      // "Standard volume": measured by `measureMix` before the render's own plans are made.
+      master: master.value,
+      probe: part ? part.probe : master.value ? true : undefined,
       frames: part?.frames,
       captionsLead: part?.captionsLead,
       captionsVideo,
@@ -341,7 +361,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
     if (!part) plan.warnings.push(...warnings);
     return plan;
   };
-  return { plan: planFor(encoder), planFor, encoder, workDir, output, codec: out.quality.videoCodec, timeline, fps: out.fps ?? timeline.fps };
+  return { plan: planFor(encoder), planFor, master, encoder, workDir, output, codec: out.quality.videoCodec, timeline, fps: out.fps ?? timeline.fps };
 }
 
 type Prepared = Awaited<ReturnType<typeof prepareRender>>;
@@ -381,6 +401,8 @@ interface PiecesSetup {
   fixed?: number;
   /** The sound of the whole range, made once beside the pieces. */
   sound?: { file: string; done: Promise<void>; stop: AbortController; command: string };
+  /** Gets the log of the sound's run ("Standard volume": the loudness it ended with). */
+  onSoundLog?: (log: string) => void;
 }
 
 /** How this render is cut in pieces, or undefined when one ffmpeg run does it (a short timeline with few clips). */
@@ -432,9 +454,11 @@ async function renderPieces(prep: Prepared, setup: PiecesSetup, enc: H264Encoder
   if (!setup.sound) {
     const dir = path.join(workDir, "sound");
     const file = path.join(dir, `sound.${ext.sound}`);
-    const plan = planFor(enc, { only: "sound", range: { start: setup.start, end: setup.end }, dir, output: file });
+    const plan = planFor(enc, { only: "sound", probe: !!prep.master.value, range: { start: setup.start, end: setup.end }, dir, output: file });
     const soundStop = new AbortController();
-    const done = writePlanFiles(dir, plan).then(() => runFfmpeg(plan.args, { cwd: dir, signal: soundStop.signal, lowPriority: low })).then(() => undefined);
+    const done = writePlanFiles(dir, plan)
+      .then(() => runFfmpeg(plan.args, { cwd: dir, signal: soundStop.signal, lowPriority: low, ...(prep.master.value ? { onLog: setup.onSoundLog } : {}) }))
+      .then(() => undefined);
     done.catch(() => undefined);
     setup.sound = { file, done, stop: soundStop, command: commandLine(plan) };
   }
@@ -557,12 +581,49 @@ async function renderPieces(prep: Prepared, setup: PiecesSetup, enc: H264Encoder
   return [...commands, setup.sound.command, [ffmpegPath(), "-y", ...join].map(shellQuote).join(" ")];
 }
 
+/**
+ * "Standard volume": measures the mix of the part being rendered (its sound
+ * alone, nothing written) and returns what it measured. The gain it gives is
+ * then part of every plan made (`prep.master`).
+ */
+async function measureMix(prep: Prepared, opts: RenderOptions, target: number): Promise<LoudnessMeasure | null> {
+  const start = Math.max(0, opts.range?.start ?? 0);
+  const dir = path.join(prep.workDir, "loudness");
+  const plan = prep.planFor(prep.encoder, { only: "sound", probe: "only", range: { start, end: start + prep.plan.duration }, dir, output: "-" });
+  let log = "";
+  opts.onProgress?.(0, t("renderSrv.stageLoudness"));
+  await writePlanFiles(dir, plan);
+  await runFfmpeg(plan.args, { cwd: dir, signal: opts.signal, lowPriority: opts.performance === "balanced", onLog: (text) => (log = text) });
+  const measured = parseEbur128(log);
+  if (measured) prep.master.value = masterGain(measured, target);
+  return measured;
+}
+
 export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promise<RenderResult> {
   const prep = await prepareRender(lp, opts);
-  const { plan, planFor, encoder, workDir, output, codec } = prep;
+  const { planFor, encoder, workDir, output, codec } = prep;
   await mkdir(path.dirname(output), { recursive: true });
+  let loudness: RenderResult["loudness"];
+  let soundLog = "";
+  if (opts.loudness !== undefined && !opts.still) {
+    try {
+      const measured = await measureMix(prep, opts, opts.loudness);
+      // Silence, or a mix already there: nothing to do, the render runs as without it.
+      if (prep.master.value && !prep.master.value.gain && !prep.master.value.limit) prep.master.value = undefined;
+      if (measured) loudness = { target: opts.loudness, measured: measured.lufs, gain: prep.master.value?.gain ?? 0, final: measured.lufs };
+    } catch (e) {
+      if (opts.signal?.aborted) {
+        if (!opts.keepTemp) await rm(workDir, { recursive: true, force: true });
+        throw e;
+      }
+      // The measurement failed: the video is still made, at the volume it was edited at.
+      prep.master.value = undefined;
+    }
+  }
+  const plan = prep.master.value ? planFor(encoder) : prep.plan;
   await writePlanFiles(workDir, plan);
   const pieces = piecesSetup(prep, opts);
+  if (pieces) pieces.onSoundLog = (text) => (soundLog = text);
 
   // Only H.264 uses the graphics card (not ProRes, H.265, VP9, sound only or still images).
   const h264 = !opts.still && codec === "h264";
@@ -579,6 +640,7 @@ export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promi
           onProgress: (p) => opts.onProgress?.(p, "render"),
           signal: opts.signal,
           lowPriority: opts.performance === "balanced",
+          ...(prep.master.value ? { onLog: (text: string) => (soundLog = text) } : {}),
         });
         return;
       }
@@ -600,7 +662,11 @@ export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promi
     if (!opts.keepTemp) await rm(workDir, { recursive: true, force: true });
   }
   const warnings = r.warning ? [...used.warnings, r.warning] : used.warnings;
+  // What the finished sound measures (after the gain and the limiter).
+  const final = prep.master.value ? parseEbur128(soundLog) : null;
+  if (loudness && final && final.lufs !== null) loudness.final = final.lufs;
   return {
+    ...(loudness ? { loudness } : {}),
     output,
     duration: used.duration,
     width: used.width,

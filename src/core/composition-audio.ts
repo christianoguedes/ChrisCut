@@ -31,7 +31,7 @@
  *
  * No Node imports: runs in the browser too.
  */
-import { volumeAt } from "./animation.js";
+import { levelFactor, volumeAt } from "./animation.js";
 import { audioGainAt, type ResolvedClip } from "./timeline.js";
 
 /** HyperFrames' gain ceiling (+12 dB), shared by its preview and render. */
@@ -459,5 +459,5 @@ export const compositionTimeAt = (c: ResolvedClip, t: number): number => c.srcIn
  * (keyframes), its fades and dissolves, and the sound's own volume and fades.
  */
 export function clipSoundGainAt(c: ResolvedClip, s: CompositionSound, t: number, seam?: number): number {
-  return volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t, seam) * soundGainAt(s, compositionTimeAt(c, t));
+  return volumeAt(c.clip, t - c.clip.start) * levelFactor(c.clip) * audioGainAt(c, t, seam) * soundGainAt(s, compositionTimeAt(c, t));
 }

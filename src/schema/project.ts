@@ -258,6 +258,20 @@ export const ClipAudioSchema = z.object({
       locked: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * "Level volume": the clip plays `gain` dB louder (or quieter), on top of
+   * `volume`, so that its file sounds at the standard loudness for speech
+   * (-16 LUFS) whatever level it was recorded at. One constant gain measured
+   * once from the whole file (`lufs`: what was measured), so every clip of the
+   * same file gets the same one. Absent: off. To change how loud a levelled
+   * clip is, change `volume`, not `gain`.
+   */
+  level: z
+    .object({
+      gain: z.number().min(-24).max(24),
+      lufs: z.number().min(-70).max(0).optional(),
+    })
+    .optional(),
 });
 
 const unit = z.number().min(0).max(1);

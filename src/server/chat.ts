@@ -517,7 +517,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     render_video: {
       description:
-        "Starts a render in the background (the interface shows the progress). draft=true is fast, from the proxies; draft=false is final quality. start/end limit the range. Only render in final quality when the user asks.",
+        "Starts a render in the background (the interface shows the progress). draft=true is fast, from the proxies; draft=false is final quality, with the finished mix brought to the standard volume (-14 LUFS: one gain for the whole video, peaks limited); a draft keeps the mix as edited. start/end limit the range. Only render in final quality when the user asks.",
       shape: { draft: z.boolean().default(true), start: z.number().min(0).optional(), end: z.number().positive().optional() },
       run: async (i) => {
         const { draft, start, end } = i as { draft: boolean; start?: number; end?: number };

@@ -21,7 +21,8 @@
  */
 import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span as TimeSpan } from "../core/ducking.js";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
-import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, valueRange, volumeExpr } from "../core/animation.js";
+import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, levelFactor, valueRange, volumeExpr } from "../core/animation.js";
+import { dbToFactor, PEAK_CEILING } from "../core/loudness.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, flipOf, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { chunkFrames, fpsFraction, fpsValue, gridFrames, hasAnimatedOpacity, opacityAt, sourceTimeAt, steadyFps, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
@@ -88,6 +89,18 @@ export interface PlanOptions {
    * video serves every piece). Its frames keep the times they have in the whole render.
    */
   captionsLead?: number;
+  /**
+   * "Standard volume": the finished mix gets this one gain (dB) and, with
+   * `limit`, a limiter that holds its peaks at `PEAK_CEILING`. From a
+   * measurement of the same mix (`probe`).
+   */
+  master?: { gain: number; limit: boolean };
+  /**
+   * The mix reports its loudness at the end of the run (ffmpeg's `ebur128`
+   * summary, in the log at level "info"). "only": with `only: "sound"`,
+   * nothing is encoded or written (a measurement before the render).
+   */
+  probe?: boolean | "only";
 }
 
 /**
@@ -417,6 +430,18 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     } else {
       graph.push(`[asil]anull[aout]`);
     }
+    // "Standard volume": one gain on the whole mix (the balance stays as edited), peaks held by a limiter only when needed.
+    const tail: string[] = [];
+    if (opts.master && (opts.master.gain !== 0 || opts.master.limit)) {
+      if (opts.master.gain !== 0) tail.push(`volume=${f(opts.master.gain, 2)}dB`);
+      if (opts.master.limit) tail.push(`alimiter=limit=${f(dbToFactor(PEAK_CEILING), 4)}:attack=5:release=50:level=false:latency=true`, "aresample=48000");
+    }
+    if (opts.probe) tail.push("ebur128=peak=true:framelog=quiet", "aformat=sample_fmts=fltp");
+    if (tail.length) {
+      const i = graph.length - 1;
+      graph[i] = graph[i].replace(/\[aout\]$/, "[amixed]");
+      graph.push(`[amixed]${tail.join(",")}[aout]`);
+    }
   }
 
   const codec = videoCodecArgs(q, opts.encoder ?? "libx264");
@@ -445,7 +470,10 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   ];
   // A piece: only the picture, cut by its number of frames (the join copies the streams and moves the index to the front).
   const picture = [...globalThreads, ...inputs, ...script, "-map", "[vout]", ...codec, ...threads, ...colorTags, "-r", f(fps), ...(opts.frames ? ["-frames:v", String(opts.frames)] : ["-t", f(D)]), opts.output];
-  const sound = [...globalThreads, ...inputs, ...script, "-map", "[aout]", ...audioCodec, "-t", f(D), opts.output];
+  const sound =
+    opts.probe === "only"
+      ? [...globalThreads, ...inputs, ...script, "-map", "[aout]", "-t", f(D), "-f", "null", "-"]
+      : [...globalThreads, ...inputs, ...script, "-map", "[aout]", ...audioCodec, "-t", f(D), opts.output];
   const args = opts.still
     ? [...globalThreads, ...inputs, ...script, "-map", "[vout]", "-frames:v", "1", "-update", "1", opts.output]
     : pictureOnly ? picture : soundOnly ? sound : whole;
@@ -461,6 +489,9 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
 function clipVolumeFilter(c: ResolvedClip, tt: string, gain?: string, extra: string[] = []): string {
   const ramps = [rampExpr(c.audioIn, tt, true), rampExpr(c.audioOut, tt, false), rampExpr(c.soundIn, tt, true), rampExpr(c.soundOut, tt, false), ...extra].filter(Boolean);
   const keyed = !!c.clip.keyframes?.volume?.length;
+  // "Level volume": one more constant gain.
+  const lf = levelFactor(c.clip);
+  if (lf !== 1) gain = f(Number(gain ?? 1) * lf, 6);
   const level = keyed ? `(${volumeExpr(c.clip, `(${tt}-${f(c.clip.start)})`)})` : f(c.clip.audio.volume, 4);
   const factors = [level, ...(gain && gain !== "1" ? [gain] : [])];
   if (!ramps.length && !keyed) return `volume=${factors.length > 1 ? f(c.clip.audio.volume * Number(gain), 6) : f(c.clip.audio.volume, 4)}`;

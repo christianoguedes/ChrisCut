@@ -148,6 +148,8 @@ import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
 import { AnimationVersions, registerAnimationVersionRoutes } from "./animation-versions.js";
 import { analyzeBeats, beatsExtension, beatsOf } from "./beats.js";
+import { Loudness } from "./loudness.js";
+import { LOUDNESS_TARGET, type LoudnessMeasure } from "../core/loudness.js";
 import { BEAT_MIN_CONFIDENCE } from "../core/beats.js";
 import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
@@ -261,6 +263,8 @@ export interface ServerOptions {
   footageEmbedder?: FootageHost["embedder"];
   /** Cuts that respect the sound: an asset's loudness envelope, instead of measuring the file (tests; undefined: none). */
   envelopeOf?: EnvelopeHost["envelopeOf"];
+  /** How loud a file is ("Level volume"): tests script it. Default: ffmpeg's measurement. */
+  loudnessOf?: (file: string, signal?: AbortSignal) => Promise<LoudnessMeasure>;
   /** Footage search: smaller batches, a partial index sooner, a shorter idle time (tests). */
   footageTuning?: FootageHost["tuning"];
   /** Search by meaning: a fake embedder instead of gte-multilingual-base (tests; the model's files must still be there). */
@@ -1535,7 +1539,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.json({ canceled: jobs.cancel(req.params.id) });
   });
 
-  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode; advanced?: RenderAdvanced }): JobSummary {
+  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode; advanced?: RenderAdvanced; loudness?: boolean }): JobSummary {
+    // "Standard volume": on for a final render unless turned off, never for a draft (a quick check of the edit).
+    const standard = !o.draft && o.loudness !== false;
     const snap = lp;
     const job = jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
@@ -1547,6 +1553,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         range: o.range,
         performance: o.performance,
         advanced: o.advanced,
+        ...(standard ? { loudness: LOUDNESS_TARGET } : {}),
         probeCache: probes,
         signal,
         onProgress: (f, stage) => progress(f, stage),
@@ -1566,7 +1573,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (b.performance !== undefined && !isPerformanceMode(b.performance)) return void res.status(400).json({ error: `desempenho desconhecido: ${String(b.performance)}` });
     const advanced = cleanAdvanced(b.advanced);
     if ("error" in advanced) return void res.status(400).json({ error: advanced.error });
-    res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance, advanced }));
+    res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance, advanced, ...(typeof b.loudness === "boolean" ? { loudness: b.loudness } : {}) }));
   });
 
   app.get("/api/render/defaults", (_req, res) => {
@@ -1980,6 +1987,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   // ---------- chat with Claude ----------
 
+  const loudness = new Loudness({ dir: () => lp.dir, project: () => lp.project, media: () => media, update: updateProject as never, measure: opts.loudnessOf });
   // Narration and beats for the assistant (narration.ts, beats.ts).
   chatExtensions.push(
     narrationExtension({
@@ -1992,6 +2000,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       storeTranscript: (transcript) => transcripts.store(transcript),
     }),
     beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),
+    loudness.extension(),
+  );
+  // How loud a file is, for the Audio tab's "Level volume" (the page works out the gain and applies it: one undo).
+  app.get(
+    "/api/loudness/:assetId",
+    wrap(async (req, res) => {
+      const m = await loudness.ofAsset(String(req.params.assetId));
+      if (!m) throw new HttpError(404, t("server.notFound"));
+      res.json(m);
+    }),
   );
   // The beats of a file or of a catalog track the person is looking at (the music step, docs/AI-JOURNEY.md 5.3).
   const beatsAnswer = (r: { bpm: number; confidence: number; beats: number[] }) => (r.confidence < BEAT_MIN_CONFIDENCE ? { none: true } : { bpm: r.bpm, confidence: r.confidence, beats: r.beats.slice(0, 400) });

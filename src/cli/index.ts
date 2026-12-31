@@ -15,6 +15,7 @@ import { parseSrt } from "../core/srt.js";
 import { ASPECT_SIZES, ProjectValidationError, projectJsonSchema, type Aspect, type ProjectInput } from "../schema/project.js";
 import { commandLine, prepareRender, render } from "../render/render.js";
 import { resolveTimeline } from "../core/timeline.js";
+import { LOUDNESS_TARGET } from "../core/loudness.js";
 
 const HELP = `chriscut — the ChrisCut editing engine
 
@@ -33,7 +34,7 @@ Usage: chriscut <command> [options]
         Shows a file's media information (JSON).
   proxy <project.chris>
         Makes the preview proxies of every video in the project.
-  render <project.chris> [-o output.mp4] [--draft] [--from s] [--to s] [--keep-temp] [--balanced] [--cpu]
+  render <project.chris> [-o output.mp4] [--draft] [--from s] [--to s] [--keep-temp] [--balanced] [--cpu] [--loudness]
         Renders. --draft uses the ~480p proxies (fast, for checking).
         --from/--to render only a range (in seconds).
         --balanced uses only half the cores, at low priority (the computer stays
@@ -94,6 +95,8 @@ async function main(argv: string[]): Promise<void> {
       equilibrado: { type: "boolean" }, // older spelling of --balanced
       cpu: { type: "boolean" },
       "keep-temp": { type: "boolean" },
+      // The finished mix at the standard volume (-14 LUFS): one gain, peaks limited.
+      loudness: { type: "boolean" },
       port: { type: "string" },
       host: { type: "string" },
       json: { type: "boolean" },
@@ -218,11 +221,14 @@ async function main(argv: string[]): Promise<void> {
         performance: o.balanced || o.equilibrado ? "balanced" : "max",
         acceleration: o.cpu ? "cpu" : "gpu",
         range: o.from || o.to ? { start: Number(o.from ?? 0), end: Number(o.to ?? Infinity) } : undefined,
+        // --loudness: the finished mix at the standard volume (-14 LUFS).
+        ...(o.loudness ? { loudness: LOUDNESS_TARGET } : {}),
         probeCache: new ProbeCache(),
         onProgress: (p, stage) => bar(p, stage),
       });
       process.stderr.write("\n");
       for (const w of r.warnings) console.log(`warning: ${w}`);
+      if (r.loudness && r.loudness.final !== null) console.log(`volume: ${r.loudness.measured ?? "silence"} LUFS -> ${r.loudness.final} LUFS (${r.loudness.gain >= 0 ? "+" : ""}${r.loudness.gain} dB)`);
       if (r.encoder !== "libx264") console.log(`encoded on the graphics card (${r.encoder})`);
       console.log(`✔ ${r.output}  (${r.width}x${r.height}, ${r.duration.toFixed(2)}s, in ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
       return;

@@ -47,6 +47,7 @@ import type {
 } from "../../src/server/types.js";
 import type { TranscriptBundle } from "../../src/core/transcript.js";
 import type { AudioEnvelope } from "../../src/core/audio-envelope.js";
+import type { LoudnessMeasure } from "../../src/core/loudness.js";
 import type { ScriptSources } from "../../src/core/script.js";
 import { t } from "../../src/i18n/index.js";
 
@@ -280,6 +281,8 @@ export const api = {
   /** `base`: content key of the version this edit started from (see core/content-key.ts). */
   saveProject: (p: ProjectInput, base?: string) => req<ProjectSnapshot>("PUT", "/api/project", p, base ? { "x-chris-base": base } : {}),
   render: (r: RenderRequest) => req<JobSummary>("POST", "/api/render", r),
+  /** How loud an asset's file is ("Level volume"); measured once, then from the project's cache. */
+  loudness: (assetId: string) => req<LoudnessMeasure>("GET", `/api/loudness/${encodeURIComponent(assetId)}`),
   /** Freeze frame: a still of clip `clipId`'s frame at timeline time `t`, put at a cut (one undo). */
   freezeFrame: (clipId: string, t: number) => req<{ assetId: string; clipId: string }>("POST", "/api/freeze", { clipId, t }),
   renderDefaults: () => req<RenderDefaults>("GET", "/api/render/defaults"),
