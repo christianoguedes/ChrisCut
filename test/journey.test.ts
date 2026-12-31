@@ -16,7 +16,7 @@ import { JOURNEY_FIELDS, type JourneyPlan, type Stretch } from "../src/core/jour
 import { recordAsks, type Learning } from "../src/core/learning.js";
 import type { AutoEditRun } from "../src/core/auto-edit.js";
 import type { Project } from "../src/schema/project.js";
-import { FIELD_MEANING, sampleLines, sentencesOf, snapToPauses, type JourneyStart } from "../src/server/journey.js";
+import { FIELD_MEANING, revisePrompt, reviseSystem, sampleLines, sentencesOf, snapToPauses, type JourneyStart } from "../src/server/journey.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import type { ChatItem, ChatState, ProjectSnapshot } from "../src/server/types.js";
@@ -53,6 +53,31 @@ describe("journey helpers", () => {
     expect(r.to).toBeGreaterThanOrEqual(2.1);
     expect(r.to).toBeLessThan(3);
     expect(snapToPauses(w, 2.5, 2.9)).toBeNull();
+  });
+});
+
+describe("a change asked with words (revise)", () => {
+  it("the request carries each line's words and the speech: a summary asked in the Text step has what to copy its lines from", () => {
+    const plan = { kind: "talk", scope: "video", steps: [{ id: "text", on: true }], fields: {} } as unknown as JourneyPlan;
+    const script = {
+      title: "Talk",
+      seconds: 30,
+      layout: "sequence" as const,
+      beats: [
+        { id: "b1", title: "Opening", seconds: 12, shows: "the talk", how: "", uses: ["footage" as const], type: "camera" as const, words: { asset: "fala", from: 0.4, to: 12.1 } },
+        { id: "b2", title: "Logo", seconds: 3, shows: "the logo", how: "", uses: [], type: "animation" as const },
+      ],
+    };
+    const speech = ["[fala] 0:00–0:12  Good morning, everyone.", "[fala] 0:13–0:30  Today is about the end of the year."];
+    const text = revisePrompt(plan, script, { step: "text" }, "Make this a summary", false, speech);
+    expect(text).toContain("[b1] camera · 12 s · Opening · shows: the talk · uses: footage · words: [fala] 0.4–12.1 s");
+    expect(text).toContain(`<speech>\n${speech.join("\n")}\n</speech>`);
+    expect(text.indexOf("<speech>")).toBeLessThan(text.indexOf("<instruction>"));
+    // A line with no speech has no words; with nothing transcribed there is no block.
+    expect(text).toMatch(/\[b2\] animation · 3 s · Logo · shows: the logo\n/);
+    expect(revisePrompt(plan, script, {}, "louder music", false)).not.toContain("<speech>");
+    // The rules that make the answer usable: words kept on every line, copied from SPEECH, never invented.
+    for (const rule of ["`words`", "SPEECH", "Never invent a time", "A summary is made of such lines"]) expect(reviseSystem()).toContain(rule);
   });
 });
 
@@ -368,6 +393,26 @@ describe("Edit with AI on the server", () => {
     expect(agent.calls.length).toBe(callsBefore);
     expect((await learning()).journey.runs.find((x) => x.id === p3.id)?.state).toBe("built");
     expect((await stretches()).at(-1)).toMatchObject({ plan: p3.id, n: 3, clips: ["c1"] });
+
+    // The Review's "Fix": what the build did not do is marked, and once it is put right the check made again clears it.
+    const p4 = (await (await send("/api/journey/plan", { request: "quadrado", scope: "video" })).json()) as JourneyPlan;
+    const doc = await project();
+    const wanted = doc.format.aspect === "1:1" ? "16:9" : "1:1";
+    const r4 = await send("/api/journey/apply", { plan: p4.id, base: contentKey(doc), prebuilt: doc, fields: [{ id: "format.aspect", final: wanted, how: "asked" }], steps: [], script: p4.script });
+    expect(r4.status).toBe(200);
+    const run4 = ((await r4.json()) as { run: AutoEditRun }).run.id;
+    const mine = async () => (await stretches()).find((x) => x.run === run4)!;
+    expect((await mine()).review.mismatch).toEqual([{ field: "format.aspect", wanted, got: doc.format.aspect }]);
+    // Nothing changed yet: the same mark.
+    expect(((await (await send(`/api/journey/stretches/${run4}/recheck`, {})).json()) as { stretch: Stretch }).stretch.review.mismatch).toHaveLength(1);
+    expect((await send("/api/project", { ...doc, format: { ...doc.format, aspect: wanted } }, "PUT")).status).toBe(200);
+    const again = ((await (await send(`/api/journey/stretches/${run4}/recheck`, {})).json()) as { stretch: Stretch }).stretch;
+    expect(again.review.mismatch).toEqual([]);
+    expect(again.n).toBe((await mine()).n);
+    expect((await mine()).review.mismatch).toEqual([]);
+    expect((await send("/api/journey/stretches/nope/recheck", {})).status).toBe(404);
+    expect((await send("/api/project", doc, "PUT")).status).toBe(200);
+
     // A body the registry refuses changes nothing.
     const bad = await send("/api/journey/apply", { plan: p3.id, base: contentKey(await project()), prebuilt: await project(), fields: [{ id: "nope", final: "x", how: "kept" }], steps: [], script: p3.script });
     expect(bad.status).toBe(400);
@@ -451,5 +496,23 @@ describe("Edit with AI on the server", () => {
     expect(est.seconds).toBeGreaterThan(1);
     expect(est.credits).toBe(Math.ceil("Uma frase curta para narrar.".length * 0.5));
     expect((await fetch(srv.url + "/api/beats/logo")).status).toBe(404);
+  });
+
+  it("revise after the app was closed: a plan the server no longer holds is taken from the page", async () => {
+    // Only its id: nothing to go on.
+    expect((await send("/api/journey/revise", { plan: "gone1", text: "música mais alta" })).status).toBe(404);
+    // The page's own copy of the plan, with what it was asked with: revised like any other.
+    const mine = { ...plan, id: "gone2" };
+    answers.push({ fields: [{ field: "music.level", value: "low" }], script: null, because: "Mais baixa." });
+    const r = await send("/api/journey/revise", { plan: mine, text: "música mais baixa", where: { step: "music" }, request: { request: "com música", material: ["bruto"], chosen: {} } });
+    expect(r.status).toBe(200);
+    const out = (await r.json()) as { plan: JourneyPlan; changed: string[] };
+    expect(out.plan.id).toBe("gone2");
+    expect(out.changed).toEqual(["music.level"]);
+    expect(out.plan.fields["music.level"]).toMatchObject({ value: "low", source: "request" });
+    // From then on the server holds it again.
+    expect((await send("/api/journey/gone2/resolve", {})).status).toBe(200);
+    // Not a plan at all: refused as unknown, never an error of the server.
+    expect((await send("/api/journey/revise", { plan: { id: "gone3", fields: 3 }, text: "x" })).status).toBe(404);
   });
 });

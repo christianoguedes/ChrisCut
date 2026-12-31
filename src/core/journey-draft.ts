@@ -8,6 +8,7 @@
  */
 import type { ChipChoice } from "./journey-chips.js";
 import { contentKey } from "./content-key.js";
+import { t } from "../i18n/index.js";
 import { lengthOf, type Sources } from "./edit.js";
 import {
   CAPTION_POSITIONS,
@@ -808,9 +809,12 @@ export function timelineKey(p: Project): string {
   return contentKey({ ...p, assets: p.assets.filter((a) => used.has(a.id)) });
 }
 
-/** The timeline changed under the plan (6.8). */
+/**
+ * The timeline changed under the plan (6.8). Never once a build started: what it changed is the
+ * plan itself applied, and what the person changes after it is theirs ("Undo all" asks first).
+ */
 export function stale(d: JourneyDraft, p: Project): boolean {
-  if (d.baseKey === null || d.request.scope !== "video" || d.build?.state === "running") return false;
+  if (d.baseKey === null || d.request.scope !== "video" || d.build) return false;
   // The whole project's key too: a draft kept from before the timeline had a key of its own.
   return timelineKey(p) !== d.baseKey && contentKey(p) !== d.baseKey;
 }
@@ -851,9 +855,13 @@ export function summaryTarget(d: JourneyDraft): number {
   return targetSeconds(d) ?? Math.max(15, Math.ceil((d.script?.seconds ?? 15) / 15) * 15);
 }
 
-/** The instruction a summary sends to the planner (never empty: the revise route refuses an empty one). */
+/**
+ * The instruction a summary sends to the planner (never empty: the revise route refuses an empty one).
+ * In the app's language: it is written in the conversation as what the person asked, and
+ * `readRequest` reads its level and target in any of the four.
+ */
 export function summaryInstruction(d: JourneyDraft): string {
-  return `Make this a summary: keep only the essential lines of the speech, at most ${summaryTarget(d)} seconds in all.`;
+  return t("journey.text.summaryAsk", { n: summaryTarget(d) });
 }
 
 

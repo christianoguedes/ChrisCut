@@ -8,6 +8,8 @@ import {
   fieldHow,
   journeyCheck,
   journeyPlanBlock,
+  MUSIC_LEVEL_VOLUME,
+  musicLevelOf,
   buildProgress,
   JOURNEY_FIELDS,
   lookKey,
@@ -430,6 +432,10 @@ describe("the build's block", () => {
     expect(block).toContain("steps: text on · framing on · narration off · music off · captions on");
     expect(block).toContain("- captions.lines = two (asked)");
     expect(block).toContain("- text.level = standard (default)");
+    // The music's level goes with the volume it stands for, and that volume reads back as the same level.
+    const music = journeyPlanBlock(plan, { fields: [{ id: "music.level", final: "low", how: "asked" }], steps: [], script: plan.script });
+    expect(music).toContain("- music.level = low  → the music's audio.volume: 0.1 (asked)");
+    for (const [level, volume] of Object.entries(MUSIC_LEVEL_VOLUME)) expect(musicLevelOf(volume), level).toBe(level);
     expect(block).toContain("done in code before your turn (do not redo, do not undo): 19 cuts by the text");
     expect(block).toContain("- framing [b1]: follow the person at t=12.4 box=[0.21,0.1,0.48,0.92]\n");
     // The frame put by hand goes with the words auto_reframe takes.

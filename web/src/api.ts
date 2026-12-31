@@ -453,13 +453,14 @@ export const api = {
   journeyStart: () => req<JourneyStart>("GET", "/api/journey/start"),
   journeyPlan: (body: JourneyPlanBody) => req<JourneyPlan & { job: string }>("POST", "/api/journey/plan", body),
   journeyPlanCancel: (job: string) => req<{ canceled: boolean }>("DELETE", `/api/journey/plan/${encodeURIComponent(job)}`),
-  journeyRevise: (body: { plan: JourneyPlan; where?: { step?: string; beat?: string }; text: string; script?: DirectorScript; ordered?: boolean }) =>
+  journeyRevise: (body: { plan: JourneyPlan; where?: { step?: string; beat?: string }; text: string; script?: DirectorScript; ordered?: boolean; request?: { request: string; material: string[]; range?: { start: number; end: number }; chosen: Record<string, string>; newVideo?: boolean } }) =>
     req<{ plan: JourneyPlan; changed: string[]; because?: string }>("POST", "/api/journey/revise", body),
   journeyResolve: (id: string) => req<JourneyPlan>("POST", `/api/journey/${encodeURIComponent(id)}/resolve`, {}),
   journeyLeft: (id: string) => req<{ ok: true }>("POST", `/api/journey/${encodeURIComponent(id)}/left`, {}),
   journeyHold: (id: string) => req<{ ok: true }>("POST", `/api/journey/${encodeURIComponent(id)}/hold`, {}),
   journeyApply: (body: JourneyBuild) => req<{ run: AutoEditRun }>("POST", "/api/journey/apply", body),
   journeyStretches: () => req<{ stretches: Stretch[] }>("GET", "/api/journey/stretches"),
+  journeyRecheck: (run: string) => req<{ stretch: Stretch }>("POST", `/api/journey/stretches/${encodeURIComponent(run)}/recheck`, {}),
   journeyKeepMemory: (id: string) => req<{ ok: true }>("POST", `/api/journey/memory/${encodeURIComponent(id)}/keep`, {}),
   styleForget: (kind: string, field: string, value: string) => req<{ undo: string }>("POST", "/api/learning/style/forget", { kind, field, value }),
   /** Takes a request off the Request screen's chips. */

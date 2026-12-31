@@ -595,14 +595,18 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     );
   };
 
-  const paintTranscribe = (): boolean => {
-    const d = ctx.draft();
+  /** The files of the request with speech that have no transcript yet. */
+  const untranscribed = (): string[] => {
     const scripts = ctx.scripts();
     const start = ctx.start();
-    const missing = d.request.material.filter((id) => {
+    return ctx.draft().request.material.filter((id) => {
       const m = start?.material.find((x) => x.id === id);
       return m && (m.type === "video" || m.type === "audio") && m.speech !== "no" && !scripts.has(id);
     });
+  };
+
+  const paintTranscribe = (): boolean => {
+    const missing = untranscribed();
     if (!missing.length || ctx.doc().tokens.length) return false;
     const box = h("div", { class: "jm-transcribe" });
     const skip = h("button", { type: "button", class: "jm-link", "data-act": "text-skip" }, t("journey.text.skip"));
@@ -646,15 +650,25 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   // A summary asked on the first screen whose script keeps no speech (the planner did not
   // write one, or was not there): asked now, once, with the target. Read before the script
   // follows the text, which turns the speech no line covers into lines of its own (all of it).
+  // The speech may be transcribed right here, after the screen opened: then it is asked when
+  // the last transcript arrives (it was never asked, and the screen showed the whole talk cut).
   const first = ctx.draft();
-  const noSummary = value(first, "text.level") === "summary" && ctx.scripts().size > 0 && !first.script?.beats.some((b) => b.words) && ctx.canAsk();
+  let summaryDue = value(first, "text.level") === "summary" && !first.script?.beats.some((b) => b.words) && ctx.canAsk();
+  const askSummary = () => {
+    if (!summaryDue || closed || !ctx.scripts().size || untranscribed().length) return;
+    summaryDue = false;
+    void makeSummary();
+  };
   // The script follows the text once on entry (the plan's lines against what is cut now).
   change((d) => d);
-  if (noSummary) void makeSummary();
+  askSummary();
   drops.push(
     ctx.onEvent((ev) => {
       if (ev.type === "transcript" || (ev as { type: string }).type === "journey-start") {
-        void ctx.loadScripts().then(() => change((d) => d));
+        void ctx.loadScripts().then(() => {
+          change((d) => d);
+          askSummary();
+        });
       }
     }),
   );

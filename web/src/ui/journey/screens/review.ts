@@ -312,10 +312,19 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     if (r.run && r.run.id === runId) run = r.run;
     if (!closed) paint();
   }, () => {});
+  // What was put right since the build (a "Fix", a follow-up, a change by hand) is no longer marked.
+  const recheck = () => {
+    if (readOnly || !runId || !stretch?.review.mismatch.length) return;
+    void api.journeyRecheck(runId).then((r) => {
+      stretch = r.stretch;
+      if (!closed) paint();
+    }, () => {});
+  };
   if (!readOnly)
     void api.journeyStretches().then((r) => {
       stretch = r.stretches.find((s) => s.run === runId) ?? null;
       if (!closed) paint();
+      recheck();
     }, () => {});
   const off = ctx.onEvent((ev) => {
     if (ev.type === "auto-edit" && ev.run && ev.run.id === runId) {
@@ -328,6 +337,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       if (e?.type === "state" && e.busy === false) {
         working = false;
         paint();
+        recheck();
       }
     }
   });

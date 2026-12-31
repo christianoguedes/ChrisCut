@@ -176,6 +176,14 @@ describe("Edit with AI: the build, the Review, the timeline", () => {
     await expect.poll(async () => (await get<ChatState>("/api/chat")).busy, { timeout: 60_000 }).toBe(false);
     expect((await draft())!.build?.run).toBeTruthy();
     expect(await page.locator(".jm-tile").count()).toBeGreaterThan(0);
+    // What a build changes on the timeline is never "the timeline changed under the plan" (here: as a hand edit after it).
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, clips: s.project.clips.map((c, i) => (i ? c : { ...c, transform: { ...c.transform, scale: 1.25 } })) });
+    });
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips[0].transform.scale)).toBe(1.25);
+    expect(await page.locator('[data-bar="stale"]').count()).toBe(0);
+    await page.evaluate(() => window.chrisCut.store.undo());
     // Built by the assistant (the <journey-plan> block), or in code when no assistant is signed in ("basic").
     if ((await draft())!.build?.basic) await page.locator('.jm-main [data-act="connect"]').waitFor();
     else expect(agent.calls.at(-1)!.prompt).toMatch(/<journey-plan id="[^"]+"/);

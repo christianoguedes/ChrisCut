@@ -365,7 +365,7 @@ export const JOURNEY_FIELDS: readonly FieldDef[] = [
     step: "music",
     type: { kind: "bucket", values: ["low", "medium", "high"] },
     crossKind: false,
-    fromFacts: (f) => (f.music ? (f.music.volume < 0.15 ? "low" : f.music.volume <= 0.35 ? "medium" : "high") : undefined),
+    fromFacts: (f) => (f.music ? musicLevelOf(f.music.volume) : undefined),
     fallback: (ctx, kind) => def(kind === "talk" || hasSpeech(ctx) ? "low" : "medium"),
   },
   { id: "music.beatCuts", step: "music", type: YESNO, crossKind: false, fallback: () => def("no") },
@@ -982,6 +982,15 @@ export function askFileText(a: PlanAsk): string {
   return a.file.asset ? ` · file: [${a.file.asset}] ${cleanLine(a.file.name, 80)}` : a.file.path ? ` · file: ${cleanLine(a.file.path, 400)} (add it with import_media)` : "";
 }
 
+/**
+ * The music's base volume each level stands for, and the level a volume reads as: one table, so the
+ * build is told the number and the result's check (`fromFacts`) reads the same level back.
+ */
+export const MUSIC_LEVEL_VOLUME: Record<string, number> = { low: 0.1, medium: 0.25, high: 0.5 };
+export function musicLevelOf(volume: number): "low" | "medium" | "high" {
+  return volume < 0.15 ? "low" : volume <= 0.35 ? "medium" : "high";
+}
+
 /** The `<journey-plan>` block (9.9, 7.4). Never carries `because`, `why` or `alt`: they are for the person. */
 export function journeyPlanBlock(
   plan: JourneyPlan,
@@ -1014,6 +1023,7 @@ export function journeyPlanBlock(
       value = `reuse${ref}`;
       if (b.refs?.look) value += `  → subtitles.style: ${JSON.stringify(b.refs.look).replace(/[<>`]/g, "")}`;
     } else if (f.id === "narration.voice" && b.refs?.voice) value = `${cleanLine(b.refs.voice.id, 80)} ("${cleanLine(b.refs.voice.name, 80)}")`;
+    else if (f.id === "music.level" && MUSIC_LEVEL_VOLUME[f.final] !== undefined) value += `  → the music's audio.volume: ${MUSIC_LEVEL_VOLUME[f.final]}`;
     out.push(`- ${f.id} = ${value} (${label})`);
   }
   if (plan.asks?.length) {
