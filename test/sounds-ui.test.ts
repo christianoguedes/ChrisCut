@@ -185,7 +185,7 @@ describe("the Sounds tab", () => {
 
     await sfx(".smk-make").click();
     await expect.poll(() => sfx(".smk-row").count()).toBe(1);
-    expect(asked).toEqual([{ path: EFFECT_API.path, body: { text: "soft pop", duration_seconds: 1, prompt_influence: EFFECT_API.influence, model_id: EFFECT_API.model } }]);
+    expect(asked).toEqual([{ path: EFFECT_API.path, body: { text: "soft pop", duration_seconds: 1, prompt_influence: EFFECT_API.influence } }]);
     expect(await sfx(".smk-row .name").textContent()).toBe("soft pop");
     expect(await sfx(".smk-row .smk-cost").textContent()).toContain(t("sounds.spent", { credits: fmtNumber(EFFECT_CREDITS_PER_SECOND) }));
     expect(existsSync(path.join(rec, "Sound effects", "soft pop.mp3"))).toBe(true);
@@ -228,6 +228,8 @@ describe("the Sounds tab", () => {
     expect(await sfx(".smk-row").count()).toBe(2);
     expect(await sfx(".smk-row").first().locator(".smk-cost").count()).toBe(0);
     expect(asked).toHaveLength(2);
+    // Pictures for a person to look at (only when asked for).
+    if (process.env.SOUNDS_SHOTS) await page.screenshot({ path: path.join(process.env.SOUNDS_SHOTS, "sounds-effects.png") });
   });
 
   it("no credits: ElevenLabs' reason shows where the result would be", async () => {
@@ -260,7 +262,7 @@ describe("the Sounds tab", () => {
     await music(".smk-make").click();
     await expect.poll(() => music(".smk-row").count()).toBe(1);
     expect(asked).toHaveLength(n + 1);
-    expect(asked.at(-1)).toEqual({ path: MUSIC_API.path, body: { prompt: "calm piano, 70 bpm", music_length_ms: 6000, force_instrumental: true, model_id: MUSIC_API.model } });
+    expect(asked.at(-1)).toEqual({ path: MUSIC_API.path, body: { prompt: "calm piano, 70 bpm", music_length_ms: 6000, force_instrumental: true } });
     expect(existsSync(path.join(rec, "Music", "calm piano 70 bpm.mp3"))).toBe(true);
 
     await music('.smk-row [data-act="use"]').click();
@@ -268,6 +270,7 @@ describe("the Sounds tab", () => {
     const p = await project();
     const clip = p.clips.find((c) => c.track === p.tracks.find((tt) => tt.name === t("cat.music"))!.id)!;
     expect(clip).toMatchObject({ start: 0, audio: { volume: 0.3, duck: {} }, transitionOut: { type: "dissolve", duration: 2 } });
+    if (process.env.SOUNDS_SHOTS) await page.screenshot({ path: path.join(process.env.SOUNDS_SHOTS, "sounds-music.png") });
     await saved();
   });
 

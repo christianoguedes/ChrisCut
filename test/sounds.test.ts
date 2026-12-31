@@ -152,17 +152,17 @@ describe("sounds made to order: what is asked and what it costs (pure)", () => {
       kind: "effect",
       path: EFFECT_API.path,
       query: "output_format=mp3_44100_128",
-      body: { text: "fast whoosh", prompt_influence: EFFECT_API.influence, model_id: EFFECT_API.model },
+      body: { text: "fast whoosh", prompt_influence: EFFECT_API.influence },
       seconds: undefined,
     });
-    expect(effectRequest({ text: "pop", seconds: 2.26, influence: 3 }).body).toEqual({ text: "pop", duration_seconds: 2.3, prompt_influence: 1, model_id: EFFECT_API.model });
+    expect(effectRequest({ text: "pop", seconds: 2.26, influence: 3 }).body).toEqual({ text: "pop", duration_seconds: 2.3, prompt_influence: 1 });
     expect(effectRequest({ text: "pop", seconds: 0.1 }).seconds).toBe(EFFECT_API.minSeconds);
     expect(effectRequest({ text: "pop", seconds: 500 }).seconds).toBe(EFFECT_API.maxSeconds);
     expect(effectRequest({ text: "x".repeat(2000) }).body.text).toHaveLength(EFFECT_API.maxChars);
   });
 
   it("music: the length in milliseconds inside the limits, instrumental unless asked otherwise", () => {
-    expect(musicRequest({ prompt: "lofi", seconds: 42.4 })).toMatchObject({ kind: "music", path: MUSIC_API.path, body: { prompt: "lofi", music_length_ms: 42_000, force_instrumental: true, model_id: MUSIC_API.model }, seconds: 42 });
+    expect(musicRequest({ prompt: "lofi", seconds: 42.4 })).toMatchObject({ kind: "music", path: MUSIC_API.path, body: { prompt: "lofi", music_length_ms: 42_000, force_instrumental: true }, seconds: 42 });
     expect(musicRequest({ prompt: "lofi", seconds: 30, instrumental: false }).body.force_instrumental).toBe(false);
     expect(musicSeconds(1)).toBe(MUSIC_API.minSeconds);
     expect(musicSeconds(5000)).toBe(MUSIC_API.maxSeconds);
@@ -205,7 +205,7 @@ describe("sounds made to order: the server", () => {
   it("makes a sound effect: one request to ElevenLabs, a file of the resources' sound effects folder", async () => {
     const s = await made("/api/sounds/effect", { text: "fast whoosh", seconds: 1 });
     expect(s).toMatchObject({ kind: "effect", path: "Sound effects/fast whoosh.mp3", text: "fast whoosh", take: 1, seconds: 1, credits: EFFECT_CREDITS_PER_SECOND, cached: false });
-    expect(asked).toEqual([{ path: EFFECT_API.path, query: "?output_format=mp3_44100_128", body: { text: "fast whoosh", duration_seconds: 1, prompt_influence: EFFECT_API.influence, model_id: EFFECT_API.model } }]);
+    expect(asked).toEqual([{ path: EFFECT_API.path, query: "?output_format=mp3_44100_128", body: { text: "fast whoosh", duration_seconds: 1, prompt_influence: EFFECT_API.influence } }]);
     expect(existsSync(path.join(rec, "Sound effects", "fast whoosh.mp3"))).toBe(true);
     // The resources list shows it, with where it came from.
     await expect.poll(async () => (await effectsOf()).map((i) => ({ name: i.name, kind: i.kind, license: i.license, catalogId: i.catalogId }))).toEqual([{ name: "fast whoosh", kind: "audio", license: "ElevenLabs", catalogId: `eleven:${s.id}` }]);
@@ -243,7 +243,7 @@ describe("sounds made to order: the server", () => {
   it("makes music: the length asked for, no vocals, a file of the resources' music folder", async () => {
     const s = await made("/api/sounds/music", { prompt: "warm lo-fi, mellow keys", seconds: 4 });
     expect(s).toMatchObject({ kind: "music", path: "Music/warm lo-fi mellow keys.mp3", seconds: 4, credits: 4 * MUSIC_CREDITS_PER_SECOND, cached: false });
-    expect(asked.at(-1)).toEqual({ path: MUSIC_API.path, query: "?output_format=mp3_44100_128", body: { prompt: "warm lo-fi, mellow keys", music_length_ms: 4000, force_instrumental: true, model_id: MUSIC_API.model } });
+    expect(asked.at(-1)).toEqual({ path: MUSIC_API.path, query: "?output_format=mp3_44100_128", body: { prompt: "warm lo-fi, mellow keys", music_length_ms: 4000, force_instrumental: true } });
     expect(existsSync(path.join(rec, "Music", "warm lo-fi mellow keys.mp3"))).toBe(true);
     // With vocals it is another request.
     const sung = await made("/api/sounds/music", { prompt: "warm lo-fi, mellow keys", seconds: 4, instrumental: false });
@@ -355,7 +355,7 @@ describe("the assistant's sound tools", () => {
     const n = asked.length;
     const a = await tools.json<Placed>("generate_sound_effect", { text: "soft bubbly pop", place: { start: 1.5 }, name: "Pop" });
     expect(asked).toHaveLength(n + 1);
-    expect(asked.at(-1)!.body).toEqual({ text: "soft bubbly pop", prompt_influence: EFFECT_API.influence, model_id: EFFECT_API.model });
+    expect(asked.at(-1)!.body).toEqual({ text: "soft bubbly pop", prompt_influence: EFFECT_API.influence });
     expect(a).toMatchObject({ file: "Sound effects/Pop.mp3", start: 1.5, take: 1, credits: EFFECT_CREDITS_AUTO });
     expect(a.end! - a.start!).toBeCloseTo(1.2, 0);
     let p = await project();
@@ -402,7 +402,7 @@ describe("the assistant's sound tools", () => {
     const n = asked.length;
     const m = await tools.json<Placed & { instrumental: boolean }>("generate_music", { prompt: "calm piano, 70 bpm", name: "Calm piano" });
     expect(asked).toHaveLength(n + 1);
-    expect(asked.at(-1)!.body).toEqual({ prompt: "calm piano, 70 bpm", music_length_ms: 10_000, force_instrumental: true, model_id: MUSIC_API.model });
+    expect(asked.at(-1)!.body).toEqual({ prompt: "calm piano, 70 bpm", music_length_ms: 10_000, force_instrumental: true });
     expect(m).toMatchObject({ file: "Music/Calm piano.mp3", seconds: 10, instrumental: true, start: 0, credits: 10 * MUSIC_CREDITS_PER_SECOND });
     const p = await project();
     const clip = p.clips.find((c) => c.id === m.clip)!;

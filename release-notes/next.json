@@ -42,6 +42,20 @@
         "es": "La transcripción en línea ahora distingue a las personas. La pantalla Texto muestra quién dice cada parte: renombra a una persona, selecciona todo lo que dice o une dos.",
         "zh": "在线转录现在可以区分说话人。“文本”界面会标出每段话是谁说的：可重命名、选中某人说的全部内容，或合并两个人。"
       }
+    },
+    {
+      "title": {
+        "en": "Sounds: effects and music made to order",
+        "pt": "Sons: efeitos e música sob medida",
+        "es": "Sonidos: efectos y música a medida",
+        "zh": "声音：按需生成音效和音乐"
+      },
+      "text": {
+        "en": "The Music tab is now Sounds. Search free sound effects, or describe a whoosh, a pop or a whole soundtrack and ElevenLabs makes it. The cost shows before you create, and the same request is paid once.",
+        "pt": "A aba Música virou Sons. Busque efeitos sonoros grátis, ou descreva um whoosh, um pop ou uma trilha inteira e a ElevenLabs cria. O custo aparece antes de criar, e o mesmo pedido é pago uma vez só.",
+        "es": "La pestaña Música ahora es Sonidos. Busca efectos gratis, o describe un whoosh, un pop o una banda sonora y ElevenLabs lo crea. El costo se ve antes de crear, y el mismo pedido se paga una vez.",
+        "zh": "“音乐”标签现在是“声音”。可搜索免费音效，或描述一个嗖声、啵声甚至整段配乐，由 ElevenLabs 生成。创建前会显示费用，同一请求只付费一次。"
+      }
     }
   ],
   "resources": []

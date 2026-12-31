@@ -8,8 +8,10 @@
  * written (it came from a web search): when a call is refused or a figure is
  * wrong, this is the one place to correct.
  *
- *   POST /v1/sound-generation   { text, duration_seconds?, prompt_influence, model_id }   → audio bytes
- *   POST /v1/music              { prompt, music_length_ms, force_instrumental, model_id }  → audio bytes
+ *   POST /v1/sound-generation   { text, duration_seconds?, prompt_influence }             → audio bytes
+ *   POST /v1/music              { prompt, music_length_ms, force_instrumental }           → audio bytes
+ *
+ * Neither request names a model (`model_id`): ElevenLabs then uses its current one.
  */
 
 export type SoundKind = "effect" | "music";
@@ -17,7 +19,7 @@ export type SoundKind = "effect" | "music";
 /** UNVERIFIED (see the header): the sound effect endpoint, its model, fields and limits. */
 export const EFFECT_API = {
   path: "/v1/sound-generation",
-  model: "eleven_text_to_sound_v2",
+  // No model is named: ElevenLabs' current one is used (a name that is retired, or wrong, would refuse every request).
   /** Seconds a generated effect may last when a duration is asked for. */
   minSeconds: 0.5,
   maxSeconds: 30,
@@ -30,7 +32,7 @@ export const EFFECT_API = {
 /** UNVERIFIED (see the header): the music endpoint, its model, fields and limits. */
 export const MUSIC_API = {
   path: "/v1/music",
-  model: "music_v1",
+  // No model is named: ElevenLabs' current one is used (its examples name both `music_v1` and `music_v2`).
   /** Seconds a generated song may last. */
   minSeconds: 3,
   maxSeconds: 600,
@@ -118,7 +120,7 @@ export function effectRequest(a: EffectAsk): SoundRequest {
     kind: "effect",
     path: EFFECT_API.path,
     query: `output_format=${SOUND_FORMAT}`,
-    body: { text: cleanText(a.text, EFFECT_API.maxChars), ...(seconds !== undefined ? { duration_seconds: seconds } : {}), prompt_influence: influence, model_id: EFFECT_API.model },
+    body: { text: cleanText(a.text, EFFECT_API.maxChars), ...(seconds !== undefined ? { duration_seconds: seconds } : {}), prompt_influence: influence },
     seconds,
   };
 }
@@ -130,7 +132,7 @@ export function musicRequest(a: MusicAsk): SoundRequest {
     kind: "music",
     path: MUSIC_API.path,
     query: `output_format=${SOUND_FORMAT}`,
-    body: { prompt: cleanText(a.prompt, MUSIC_API.maxChars), music_length_ms: seconds * 1000, force_instrumental: a.instrumental !== false, model_id: MUSIC_API.model },
+    body: { prompt: cleanText(a.prompt, MUSIC_API.maxChars), music_length_ms: seconds * 1000, force_instrumental: a.instrumental !== false },
     seconds,
   };
 }

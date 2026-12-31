@@ -104,7 +104,8 @@ async function level(file: string, secs = 1.2): Promise<{ mean: number; silenceA
 
 async function renderNow(name: string): Promise<string> {
   const out = path.join(dir, "out", `${name}.mp4`);
-  const r = await api<JobSummary>("POST", "/api/render", { output: out });
+  // (Without the standard volume: these tests measure what the cleaner did to the level.)
+  const r = await api<JobSummary>("POST", "/api/render", { output: out, loudness: false });
   const job = await waitJob(r.json.id);
   expect(job.error ?? "").toBe("");
   expect(job.status).toBe("done");

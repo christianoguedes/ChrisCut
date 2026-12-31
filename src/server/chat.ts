@@ -1352,8 +1352,13 @@ export function screenLines(c: ChatContext | undefined): string[] {
 
 // ------------------------------------------------------------------ skills by flow
 
-/** Skill blocks of one message, together, at most this many characters (the rest is named for read_skill). */
-const FLOW_SKILLS_BUDGET = 60_000;
+/**
+ * Skill blocks of one message, together, at most this many characters (the rest is named for read_skill).
+ * Sized so that an auto edit with music gets its own skill, footage, audio and the styles whole (the
+ * subtitles skill, the longest, is the one named); it was 60,000 until the audio skill gained level
+ * volume, sound effects and music made to order.
+ */
+const FLOW_SKILLS_BUDGET = 66_000;
 
 /** An Edit with AI build sent as a chat message (src/server/journey.ts). */
 export interface JourneyMessage {
