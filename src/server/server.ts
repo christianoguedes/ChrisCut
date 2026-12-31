@@ -1458,6 +1458,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           else if (req.query.variant === "proxy") throw new HttpError(404, "proxy not ready");
         }
       }
+      // A file that was moved or deleted: said as such, never a server error.
+      if (!existsSync(file)) throw new HttpError(404, t("library.missing"));
       res.setHeader("Cache-Control", "no-cache");
       res.sendFile(file, { dotfiles: "allow", acceptRanges: true });
     }),
@@ -1563,7 +1565,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const range =
       r && Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start ? { start: Number(r.start), end: Number(r.end) } : undefined;
     const output = typeof b.output === "string" && b.output.trim() ? b.output.trim() : undefined;
-    if (b.performance !== undefined && !isPerformanceMode(b.performance)) return void res.status(400).json({ error: `desempenho desconhecido: ${String(b.performance)}` });
+    if (b.performance !== undefined && !isPerformanceMode(b.performance)) return void res.status(400).json({ error: t("settingsSrv.badAccel", { acceleration: String(b.performance) }) });
     const advanced = cleanAdvanced(b.advanced);
     if ("error" in advanced) return void res.status(400).json({ error: advanced.error });
     res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance, advanced }));
@@ -2653,7 +2655,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
   const url = `http://${host}:${actualPort}`;
   serverUrl = url;
-  if (opts.log !== false) console.log(`ChrisCut servindo ${lp.file}\n→ ${url}`);
+  if (opts.log !== false) console.log(`ChrisCut serving ${lp.file}\n→ ${url}`);
 
   return {
     url,

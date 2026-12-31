@@ -39,6 +39,8 @@ export interface CaptionsRenderOptions {
   tarjas?: { start: number; end: number }[];
   signal?: AbortSignal;
   onLine?: (line: string) => void;
+  /** How far the subtitles' own render is (0 to 1); not called when a cached video is reused. */
+  onProgress?: (f: number) => void;
   performance?: HyperframesRenderOptions["performance"];
   acceleration?: HyperframesRenderOptions["acceleration"];
 }
@@ -88,7 +90,7 @@ async function renderCaptionsVideo(
   projFontsDir: string,
   out: string,
   fps: number,
-  o: Pick<CaptionsRenderOptions, "range" | "signal" | "onLine" | "performance" | "acceleration">,
+  o: Pick<CaptionsRenderOptions, "range" | "signal" | "onLine" | "onProgress" | "performance" | "acceleration">,
 ): Promise<string> {
   const comp = path.join(root, key);
   await mkdir(path.join(comp, "fonts"), { recursive: true });
@@ -103,6 +105,7 @@ async function renderCaptionsVideo(
     range: o.range,
     signal: o.signal,
     onLine: o.onLine,
+    ...(o.onProgress ? { onProgress: o.onProgress } : {}),
     performance: o.performance,
     acceleration: o.acceleration,
   });

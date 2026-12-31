@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { WebSocket } from "ws";
 import { findProjectFile, isProjectFile, loadProject, projectFileName } from "../src/core/project-io.js";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
+import { t } from "../src/i18n/index.js";
 import { freshDir } from "./helpers.js";
 
 let srv: RunningServer;
@@ -92,6 +93,20 @@ describe("server", () => {
     const done = await waitJob(job.id);
     expect(done.status, done.error).toBe("done");
     expect((done.result as { width: number }).width).toBe(480);
+  });
+
+  it("a file that left the disk is answered as not found, and a bad render option in the app's language", async () => {
+    const gone = path.join(dir, "media", "gone.png");
+    await copyFile(path.join(dir, "media", "logo.png"), gone);
+    expect((await api("/api/assets", json({ path: gone, id: "gone" }))).status).toBe(201);
+    expect((await api("/media/gone?variant=original")).status).toBe(200);
+    await rm(gone);
+    const r = await api("/media/gone?variant=original");
+    expect(r.status).toBe(404);
+    expect(((await r.json()) as { error: string }).error).toBe(t("library.missing"));
+    const bad = await api("/api/render", json({ draft: true, performance: "warp" }));
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toBe(t("settingsSrv.badAccel", { acceleration: "warp" }));
   });
 });
 

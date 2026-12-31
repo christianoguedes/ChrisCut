@@ -223,7 +223,13 @@ describe("HyperFrames in the editor (real renders)", () => {
     // "Federal" at 3.75 s, being said (orange), every word already in place.
     const a = path.join(dir, "out", "cap-a.mp4");
     const b = path.join(dir, "out", "cap-b.mp4");
-    await render(lp, { range: { start: 0.8, end: 1.3 }, output: a, probeCache: new ProbeCache() });
+    // The subtitles' own render is a stage that reports how far it is (it can take minutes), never a still 0 %.
+    const stages: [number, string][] = [];
+    await render(lp, { range: { start: 0.8, end: 1.3 }, output: a, probeCache: new ProbeCache(), onProgress: (f, stage) => stages.push([f, stage]) });
+    const captions = stages.filter(([, stage]) => stage === "legendas").map(([f]) => f);
+    expect(captions[0]).toBe(0);
+    expect(Math.max(...captions)).toBeGreaterThan(0.5);
+    expect([...captions].sort((x, y) => x - y)).toEqual(captions);
     await render(lp, { range: { start: 3.5, end: 4 }, output: b, probeCache: new ProbeCache() });
     const ra = await region(a, 0, 900, 1080, 400, 0.2);
     const rb = await region(b, 0, 900, 1080, 400, 0.25);

@@ -297,6 +297,8 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
         animate: true,
         tarjas: tarjaSpans(timeline.clips),
         signal: opts.signal,
+        // This stage alone can take minutes: it reports its own progress.
+        onProgress: (f) => opts.onProgress?.(f, "legendas"),
         ...perf,
       });
     }
