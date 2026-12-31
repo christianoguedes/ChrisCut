@@ -136,6 +136,7 @@ src/
   core/edit-digest.ts, core/style-profile.ts, core/clean-line.ts  the edit digest: facts, summary lines, the style learned per kind [runs in the browser]
   core/tts-estimate.ts  speech length and credits of a text [runs in the browser]
   server/journey.ts   Edit with AI on the server: start, plan (stages, <speech>), revise, resolve, apply, the build through the chat (<journey-plan>), runs and stretches
+  server/music-check.ts  Music or someone speaking, before the app transcribes a sound file by itself (voice cleaner + beat, measured)
   server/edit-digest.ts  the edit digest: written while a final render runs, learning.json's edits and style, <recent-edits>/<this-edit>/<style-profile>, list_edits/read_edit
   server/text-ai.ts   Text mode's AI jobs (passages, summary, key words, highlights, translated captions), cancellable, /api/text-ai routes
   core/capabilities.ts  everything the editor can do, for the assistant: what, how (fields, tools, manual, skill), what each way needs and costs; the prompt section's text  [runs in the browser]

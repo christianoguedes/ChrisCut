@@ -129,7 +129,8 @@ import { registerCacheRoutes } from "./cache-usage.js";
 import { proxyPlan } from "./proxy-order.js";
 import type { ChatExtension } from "./chat-extensions.js";
 import { AutoEdit, registerAutoEditRoutes } from "./auto-edit.js";
-import { parseAutoEditOptions } from "../core/auto-edit.js";
+import { likelyMusic, parseAutoEditOptions } from "../core/auto-edit.js";
+import { musicCheckOf } from "./music-check.js";
 import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, whisperModelDir, whisperModelFor, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
@@ -312,6 +313,8 @@ export interface ServerOptions {
   editDigest?: { query?: VisionQuery; graceMs?: number };
   /** Edit with AI: scripts the plan request (tests); without it the plan is the deterministic one when CHRISCUT_JOURNEY_AI=off. */
   journeyPlan?: { query?: VisionQuery };
+  /** Tests: says whether a sound file is music (default: listened to, music-check.ts; CHRISCUT_MUSIC_CHECK=off: never). */
+  musicCheck?: (assetId: string) => Promise<boolean>;
   /** The desktop app's updater (app-update.ts): its routes and the `app-update` event. Without it the routes answer "not supported". */
   appUpdate?: AppUpdater;
 }
@@ -1897,11 +1900,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   );
   registerLearningRoutes(app, { store: learning, projectFile: () => lp.file, emit: (ev) => broadcast(ev) });
 
+  // Music or someone speaking? Asked before the app transcribes a sound file by itself.
+  const isMusic = async (assetId: string): Promise<boolean> => {
+    const a = lp.project.assets.find((x) => x.id === assetId);
+    if (!a || a.type !== "audio") return false;
+    if (likelyMusic(lp.project, assetId)) return true;
+    if (opts.musicCheck) return opts.musicCheck(assetId);
+    if (process.env.CHRISCUT_MUSIC_CHECK === "off") return false;
+    const info = media.get(assetId);
+    return info ? (await musicCheckOf(lp.dir, info).catch(() => null))?.music === true : false;
+  };
   const autoEdit = new AutoEdit({
     dir: () => lp.dir,
     file: () => lp.file,
     project: () => lp.project,
     sources: () => media,
+    music: isMusic,
     transcripts,
     job: (id) => jobs.get(id),
     // The visual log is another feature's: known by its tool, read from the snapshot when it is there.
@@ -2335,6 +2349,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const info = media.get(assetId);
       return info ? ((await speechOf(lp.dir, assetId, info, { detect: true }).catch(() => null)) as [number, number][] | null) : null;
     },
+    music: isMusic,
     visualLog: async (assetId) => {
       const log = await visualLogs.logOf(assetId).catch(() => null);
       const a = lp.project.assets.find((x) => x.id === assetId);

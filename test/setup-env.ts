@@ -35,6 +35,9 @@ process.env.CHRISCUT_HF_FONTS = "offline";
 // Envelopes are of the mix: DeepFilterNet in vendor/ (npm run deepfilter) must not change what a test measures.
 // test/audio-envelope.test.ts turns it on with the fake deep-filter.
 process.env.CHRISCUT_ENVELOPE_VOICE = "off";
+// A sound file is never listened to, to tell music from speech (music-check.ts): test/music-check.test.ts
+// calls the check itself and the `musicCheck` server option scripts the answer.
+process.env.CHRISCUT_MUSIC_CHECK = "off";
 // A real footage search model on this machine (CHRIS_SIGLIP) is for the real-model test blocks only, which read
 // CHRIS_SIGLIP_REAL: no test server may find it and start indexing its media with it in the background.
 if (process.env.CHRIS_SIGLIP) {

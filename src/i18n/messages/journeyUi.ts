@@ -207,6 +207,12 @@ export default {
     zh: "做成摘要：只保留最重要的几句话，总长不超过 {n} 秒。",
   },
   "journey.text.summarising": { en: "Making the summary…", pt: "Fazendo o resumo…", es: "Haciendo el resumen…", zh: "正在生成摘要…" },
+  "journey.text.musicTip": {
+    en: "{names}: taken as music, so not transcribed.\nClick to transcribe it anyway.",
+    pt: "{names}: entendido como música, por isso não foi transcrito.\nClique para transcrever assim mesmo.",
+    es: "{names}: tomado como música, por eso no se transcribió.\nHaz clic para transcribirlo igualmente.",
+    zh: "{names}：被判断为音乐，所以没有转写。\n点击仍然转写。",
+  },
   "journey.text.transcribing": { en: "Transcribing…", pt: "Transcrevendo…", es: "Transcribiendo…", zh: "正在转写…" },
   "journey.text.target": { en: "Target", pt: "Alvo", es: "Objetivo", zh: "目标" },
   "journey.text.targetTitle": { en: "Target length", pt: "Duração-alvo", es: "Duración objetivo", zh: "目标时长" },

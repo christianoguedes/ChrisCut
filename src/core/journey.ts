@@ -143,6 +143,8 @@ export interface MaterialFile {
   width?: number;
   height?: number;
   speech: "yes" | "no" | "unknown";
+  /** A sound file that is music, not someone speaking: never transcribed by the journey. */
+  music?: boolean;
   transcript: boolean;
   people?: number;
   seen?: string;
@@ -539,6 +541,8 @@ export const ProposalSchema = z.object({
   script: DirectorScriptSchema,
   ask: z.object({ question: z.string().max(200), options: z.array(z.string().max(60)).min(2).max(4), field: z.string().optional() }).nullable(),
   piece: z.boolean().optional(),
+  /** Asked for when the SPEECH given was only a sample and the request needs all of it: the plan is asked again with everything read. */
+  wholeSpeech: z.boolean().nullable().optional(),
 });
 export type Proposal = z.output<typeof ProposalSchema>;
 

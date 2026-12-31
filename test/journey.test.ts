@@ -71,11 +71,11 @@ describe("a change asked with words (revise)", () => {
     const speech = ["[fala] 0:00–0:12  Good morning, everyone.", "[fala] 0:13–0:30  Today is about the end of the year."];
     const text = revisePrompt(plan, script, { step: "text" }, "Make this a summary", false, speech);
     expect(text).toContain("[b1] camera · 12 s · Opening · shows: the talk · uses: footage · words: [fala] 0.4–12.1 s");
-    expect(text).toContain(`<speech>\n${speech.join("\n")}\n</speech>`);
-    expect(text.indexOf("<speech>")).toBeLessThan(text.indexOf("<instruction>"));
+    expect(text).toContain(`<speech coverage="complete">\n${speech.join("\n")}\n</speech>`);
+    expect(text.indexOf("<speech")).toBeLessThan(text.indexOf("<instruction>"));
     // A line with no speech has no words; with nothing transcribed there is no block.
     expect(text).toMatch(/\[b2\] animation · 3 s · Logo · shows: the logo\n/);
-    expect(revisePrompt(plan, script, {}, "louder music", false)).not.toContain("<speech>");
+    expect(revisePrompt(plan, script, {}, "louder music", false)).not.toContain("<speech");
     // The rules that make the answer usable: words kept on every line, copied from SPEECH, never invented.
     for (const rule of ["`words`", "SPEECH", "Never invent a time", "A summary is made of such lines"]) expect(reviseSystem()).toContain(rule);
   });

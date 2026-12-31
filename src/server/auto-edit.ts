@@ -74,6 +74,8 @@ export interface AutoEditHost {
   project(): Project;
   /** Media info of the assets (kind, duration, sound). */
   sources(): Sources;
+  /** Is this sound file music rather than someone speaking (music-check.ts)? */
+  music?(assetId: string): Promise<boolean>;
   /** The transcripts (src/server/transcribe.ts). */
   transcripts: {
     read(assetId: string): Promise<TranscriptBundle | null>;
@@ -529,7 +531,7 @@ export class AutoEdit {
       else if (a.type !== "video" && a.type !== "audio") Object.assign(entry, { status: "skipped", reason: "not a video or audio file" });
       else if (!info) Object.assign(entry, { status: "failed", reason: "the file is missing" });
       else if (!info.hasAudio) Object.assign(entry, { status: "skipped", reason: "no sound" });
-      else if (!named && likelyMusic(p, id)) Object.assign(entry, { status: "skipped", reason: "looks like background music (name it in `assets` to transcribe it anyway)" });
+      else if (!named && !(await this.host.transcripts.read(id).catch(() => null)) && (likelyMusic(p, id) || (await this.host.music?.(id).catch(() => false)))) Object.assign(entry, { status: "skipped", reason: "looks like background music (name it in `assets` to transcribe it anyway)" });
       else if (await this.host.transcripts.read(id).catch(() => null)) continue;
       else if (paidOnly)
         Object.assign(entry, {

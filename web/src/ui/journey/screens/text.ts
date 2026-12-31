@@ -22,7 +22,7 @@ import { t, tn } from "../../../../../src/i18n/index.js";
 import { api } from "../../../api.js";
 import { spinner } from "../../ai-busy.js";
 import { h } from "../../dom.js";
-import { inlineIcon } from "../../icons.js";
+import { iconButton, inlineIcon } from "../../icons.js";
 import { pauseCombo } from "../../pause-combo.js";
 import { languageName as translateLabelName, openTranslateMenu, popover, spokenLanguage, translateLabel } from "../../caption-lines.js";
 import { fmtClock, ScriptView, type ScriptMark } from "../../script-view.js";
@@ -279,6 +279,23 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const edit = h("button", { type: "button", class: "btn sm jm-edit-text", "data-act": "edit-text", "data-tip": t("journey.text.editTip") }, inlineIcon("textTool", 13), t("journey.text.edit")) as HTMLButtonElement;
     edit.disabled = !d.plan || !!d.build || !!ctx.stretch();
     edit.onclick = () => void ctx.editText();
+    // Sound files taken as music were not transcribed (music-check.ts): one click transcribes them anyway.
+    const music = (ctx.start()?.material ?? []).filter((m) => m.music && d.request.material.includes(m.id) && !ctx.scripts().has(m.id));
+    const musicBtn = music.length
+      ? iconButton(
+          "audio",
+          t("journey.text.musicTip", { names: music.map((m) => m.name).join(", ") }),
+          () => {
+            musicBtn!.disabled = true;
+            void api.transcribeEngines().then(async (engines) => {
+              const engine = preferredEngine(engines);
+              if (!engine) return ctx.openSettings("transcricao");
+              for (const m of music) await api.transcribe(m.id, { engine }).catch((e) => ctx.message((e as Error).message, "error"));
+            });
+          },
+          { cls: "sm flat", data: { act: "music-transcribe" } },
+        )
+      : null;
     counters.replaceChildren(
       h(
         "span",
@@ -293,6 +310,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       levelControl(),
       targetControl(),
       translateControl(),
+      ...(musicBtn ? [musicBtn] : []),
       fix,
       edit,
     );
