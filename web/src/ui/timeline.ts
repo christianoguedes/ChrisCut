@@ -451,7 +451,8 @@ export class TimelineView {
       ...(this.env.reframe && canReframeClip(p, this.store.media, c) ? [{ label: t("reframe.menu"), icon: "target", run: () => this.env.reframe?.(id) }] : []),
       linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
-      kind !== "image"
+      // (a video with no sound has nothing to mute, like the clip's own button)
+      kind !== "image" && this.store.media[c.asset]?.hasAudio !== false
         ? {
             label: c.audio.muted ? t("timeline.unmute") : t("timeline.mute"),
             icon: c.audio.muted ? "volume" : "mute",

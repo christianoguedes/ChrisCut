@@ -278,6 +278,11 @@ describe("saving", () => {
       return [first, s.apply(bad)];
     });
     expect(applied).toEqual([true, false]);
+    // Told in the person's language, with where it is: never the schema's own words ("Invalid project: … Too small: expected number to be >=0").
+    const said = (await page.locator("#message .message-text").textContent()) ?? "";
+    expect(said).toBe(t("main.invalidEdit", { where: "clips.0.start" }));
+    expect(said).not.toMatch(/Invalid project|expected/);
+    await page.locator("#message .message-x").click();
     expect((await saved()).clips.find((c) => c.id === "c1")!.name).toBe("kept");
     expect((await clip("c1")).start).toBeGreaterThanOrEqual(0);
   });
@@ -673,6 +678,62 @@ describe("an empty timeline", () => {
       await p2.close();
       await other.close();
     }
+  });
+});
+
+describe("the page reloads by itself (a change of language)", () => {
+  it("what was done can still be undone and redone after it; a plain reload starts with no steps", async () => {
+    const name = () => page.evaluate(() => window.chrisCut.store.project.name);
+    const can = () => page.evaluate(() => [window.chrisCut.store.canUndo, window.chrisCut.store.canRedo]);
+    const loaded = () => page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+    const was = await name();
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, name: "Named once" });
+      s.apply({ ...s.project, name: "Named twice" });
+      s.apply({ ...s.project, name: "Named three times" });
+      s.undo();
+    });
+    await expect.poll(name).toBe("Named twice");
+    // What Settings does before reloading in another language: save, then put the steps away.
+    await page.evaluate(async () => {
+      await window.chrisCut.store.flush();
+      window.chrisCut.store.keepHistory();
+    });
+    await page.reload();
+    await loaded();
+    expect(await name()).toBe("Named twice");
+    expect(await can()).toEqual([true, true]);
+    await page.evaluate(() => window.chrisCut.store.redo());
+    await expect.poll(name).toBe("Named three times");
+    await page.evaluate(() => (window.chrisCut.store.undo(), window.chrisCut.store.undo()));
+    await expect.poll(name).toBe("Named once");
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(name).toBe(was);
+    // The steps are taken once, and only by the page they were kept for: a reload by hand starts clean.
+    await page.evaluate(() => window.chrisCut.store.flush());
+    await page.reload();
+    await loaded();
+    expect(await name()).toBe(was);
+    expect(await can()).toEqual([false, false]);
+    // Steps kept for another content (the project changed meanwhile) are dropped, not applied.
+    await page.evaluate(async () => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, name: "Kept" });
+      await s.flush();
+      s.keepHistory();
+      s.apply({ ...s.project, name: "Changed after" });
+      await s.flush();
+    });
+    await page.reload();
+    await loaded();
+    expect(await name()).toBe("Changed after");
+    expect(await can()).toEqual([false, false]);
+    await page.evaluate(async (n) => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, name: n });
+      await s.flush();
+    }, was);
   });
 });
 

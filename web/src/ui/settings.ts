@@ -43,6 +43,12 @@ export function settingsMemoryChanged(): void {
   memoryListener?.();
 }
 
+/** What the page does right before it reloads in another language (the editor puts its undo steps away). */
+let beforeLanguageReload: (() => Promise<void>) | null = null;
+export function onLanguageReload(fn: () => Promise<void>): void {
+  beforeLanguageReload = fn;
+}
+
 export interface SettingsOptions {
   /** Scrolls to a section when the dialog opens. */
   section?: "transcricao" | "desempenho" | "drive" | "assistentes" | "remotion" | "memorias" | "atualizacoes";
@@ -159,7 +165,11 @@ export async function openSettings(
   lang.onchange = async () => {
     const before = getLocale();
     await savePref({ locale: lang.value as SettingsView["locale"] }, t("common.language"));
-    if (s.activeLocale !== before) location.reload();
+    if (s.activeLocale !== before) {
+      // The page opens again in the new language; what was done can still be undone after it.
+      await beforeLanguageReload?.().catch(() => {});
+      location.reload();
+    }
   };
 
   // ---- Media

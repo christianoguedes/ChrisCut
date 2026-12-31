@@ -91,6 +91,8 @@ import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type Loa
 import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, setProxyShortSide } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
 import { APP_RELEASES_URL, isDocVersionError } from "../schema/doc-version.js";
+import { safeFileName } from "../core/export-plan.js";
+import { folderName } from "../core/folder-names.js";
 import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
@@ -334,6 +336,25 @@ class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) {
     super(message);
   }
+}
+
+/** The schema's `render.output` when the project never chose one. */
+const RENDER_OUTPUT_DEFAULT = "out/render.mp4";
+
+/**
+ * The file names the render window suggests: the project's own `render.output` when it
+ * chose one; else the project's name ("My trip.mp4", and "My trip - draft.mp4" for a
+ * draft), so the files of several projects are told apart. A project with no usable
+ * name keeps `render.mp4` and `draft.mp4`.
+ */
+export function renderDefaults(dir: string, project: Project): RenderDefaults {
+  const stem = safeFileName(project.name ?? "", "");
+  const chosen = project.render.output.replace(/\\/g, "/") !== RENDER_OUTPUT_DEFAULT;
+  return {
+    final: chosen || !stem ? path.resolve(dir, project.render.output) : path.resolve(dir, "out", `${stem}.mp4`),
+    draft: path.resolve(dir, "out", stem ? `${stem} - ${folderName("renderDraft")}.mp4` : "draft.mp4"),
+    sep: path.sep,
+  };
 }
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
@@ -1619,8 +1640,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
 
   app.get("/api/render/defaults", (_req, res) => {
-    const d: RenderDefaults = { final: path.resolve(lp.dir, lp.project.render.output), draft: path.resolve(lp.dir, "out", "draft.mp4"), sep: path.sep };
-    res.json(d);
+    res.json(renderDefaults(lp.dir, lp.project));
   });
 
   // Google Drive (export target and project import).

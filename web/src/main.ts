@@ -29,7 +29,7 @@ import { TextMode, type PreviewMap } from "./ui/text-mode.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
-import { openSettings, settingsMemoryChanged } from "./ui/settings.js";
+import { onLanguageReload, openSettings, settingsMemoryChanged } from "./ui/settings.js";
 import { agentsChanged, agentsClaudeStatus } from "./ui/agents-panel.js";
 import { openAbout } from "./ui/about.js";
 import { ExportDialog } from "./ui/export.js";
@@ -76,6 +76,11 @@ applyIcons();
 installTooltips();
 
 const store = new EditorStore();
+// A change of language reloads the page: what was done is saved first and can still be undone after it.
+onLanguageReload(async () => {
+  await store.flush();
+  store.keepHistory();
+});
 store.onConflict = () =>
   showMessage(t("main.fileChangedOutside"), "warn");
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));

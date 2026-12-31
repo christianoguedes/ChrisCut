@@ -103,6 +103,10 @@ describe("edit operations", () => {
     expect(pts).toEqual([0, 1, 2, 3, 5, 7.5]);
     expect(snapTo(4.95, pts, 0.1)).toEqual({ t: 5, snapped: 5 });
     expect(snapTo(4.5, pts, 0.1).snapped).toBeNull();
+    // The start of the timeline wins over a closer point (a caption that begins 0.03 s in), when both are in reach.
+    expect(snapTo(0.04, [0, 0.03, 2], 0.1)).toEqual({ t: 0, snapped: 0 });
+    expect(snapTo(0.04, [0, 0.03, 2], 0.02)).toEqual({ t: 0.03, snapped: 0.03 });
+    expect(snapTo(0.04, [0.03, 2], 0.1)).toEqual({ t: 0.03, snapped: 0.03 });
   });
 });
 

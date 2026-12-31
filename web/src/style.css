@@ -710,7 +710,7 @@ div.msg.tool { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; 
 .chat-composer textarea { border: 0; background: none; resize: none; font-size: 13px; line-height: 1.45; padding: 10px 12px 4px; min-height: 44px; max-height: 200px; outline: none; box-shadow: none; }
 .chat-bar { display: flex; align-items: center; gap: 2px; padding: 4px 6px 6px; }
 .chat-bar .spacer { flex: 1; }
-.chat-bar select { background: none; border: 0; color: var(--muted); font-size: 11px; padding: 3px 4px; border-radius: 6px; cursor: pointer; max-width: 120px; appearance: none; -webkit-appearance: none; }
+.chat-bar select { background: none; border: 0; color: var(--muted); font-size: 11px; padding: 3px 4px; border-radius: 6px; cursor: pointer; max-width: 120px; appearance: none; -webkit-appearance: none; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .chat-bar select:hover { color: var(--text); background: #ffffff0d; }
 .chat-bar select option { background: #16191d; color: var(--text); }
 .chat-send.ib { width: 28px; height: 28px; border-radius: 50%; }
@@ -1591,10 +1591,10 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .voice { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
 .voice-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
 .voice-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
-.voice-card { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; }
+.voice-card { display: flex; align-items: center; gap: 6px; text-align: left; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text); cursor: pointer; font: inherit; min-width: 0; }
+.voice-card .ico { flex: none; color: var(--muted); }
 .voice-card:hover { border-color: var(--accent-line); background: var(--accent-bg); }
-.voice-card b { font-size: 12px; }
-.voice-card small { font-size: 11px; color: var(--muted); line-height: 1.3; }
+.voice-card b { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .voice-state.ready { color: var(--chroma); }
 .voice-state.error { color: var(--danger); }
 

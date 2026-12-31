@@ -17,7 +17,8 @@
  *   writing it moves the editor. It is not part of undo: `setView` changes it
  *   without a history step, and a change that only touches it emits "view".
  */
-import { parseProject, type EditorSelection, type EditorState, type Project } from "../../../src/schema/project.js";
+import { parseProject, ProjectValidationError, type EditorSelection, type EditorState, type Project } from "../../../src/schema/project.js";
+import { t, tn } from "../../../src/i18n/index.js";
 import { syncLinked } from "../../../src/core/edit.js";
 import type { ProjectSnapshot } from "../../../src/server/types.js";
 import { api, type SaveConflict } from "../api.js";
@@ -46,6 +47,10 @@ const isExternal = (e: unknown): e is ExternalStep => (e as ExternalStep)?.exter
 type Listener = (reason: Reason) => void;
 
 const HISTORY_LIMIT = 200;
+/** Where the undo steps wait while the page reloads by itself (a change of language), in this tab only. */
+const HISTORY_KEY = "chrisCut.history";
+/** At most this many characters of steps are kept over a reload (the tab's storage holds about 5 million). */
+const HISTORY_KEEP_CHARS = 3_500_000;
 
 /** What of a snapshot, besides the project, the views draw. */
 function mediaKey(s: ProjectSnapshot): string {
@@ -137,6 +142,7 @@ export class EditorStore {
       this.project = s.project;
       this.lastSaved = incoming;
       this.base = contentKey(s.project);
+      this.takeHistory();
       this.selection = s.project.editor?.selection ?? null;
       this.fixSelection();
       this.emit("project");
@@ -282,6 +288,59 @@ export class EditorStore {
     this.emit("history");
   }
 
+  /**
+   * The page is about to reload by itself (a change of language): the undo steps are put
+   * away for the page that opens next in this tab, the newest first, as many as fit. A
+   * step that is not a project (an animation's version: it lives in this page) ends the list.
+   * Call after `flush()`: the steps are only taken back by the same project content.
+   */
+  keepHistory(): void {
+    try {
+      let room = HISTORY_KEEP_CHARS;
+      const pack = (list: (Project | ExternalStep)[]): string[] => {
+        const out: string[] = [];
+        for (let i = list.length - 1; i >= 0; i--) {
+          const e = list[i]!;
+          if ("undo" in e && typeof e.undo === "function") break;
+          const json = JSON.stringify(e);
+          if (json.length > room) break;
+          room -= json.length;
+          out.unshift(json);
+        }
+        return out;
+      };
+      const past = pack(this.past);
+      const future = pack(this.future);
+      if (!past.length && !future.length) return sessionStorage.removeItem(HISTORY_KEY);
+      sessionStorage.setItem(HISTORY_KEY, JSON.stringify({ file: this.snapshot.file, key: contentKey(this.project), past, future }));
+    } catch {
+      /* no room, or no storage: the steps are lost, as before */
+      try {
+        sessionStorage.removeItem(HISTORY_KEY);
+      } catch {
+        /* nothing to do */
+      }
+    }
+  }
+
+  /** First load: the steps put away by `keepHistory`, when they are of this very project as it is now. */
+  private takeHistory(): void {
+    try {
+      const raw = sessionStorage.getItem(HISTORY_KEY);
+      if (!raw) return;
+      sessionStorage.removeItem(HISTORY_KEY);
+      const kept = JSON.parse(raw) as { file?: string; key?: string; past?: string[]; future?: string[] };
+      if (kept.file !== this.snapshot.file || kept.key !== contentKey(this.project)) return;
+      const open = (list: string[] | undefined) => (list ?? []).map((j) => parseProject(JSON.parse(j)));
+      this.past = open(kept.past);
+      this.future = open(kept.future);
+    } catch {
+      /* a step that no longer opens: no history, as before */
+      this.past = [];
+      this.future = [];
+    }
+  }
+
   undo(): void {
     this.step("undo");
   }
@@ -344,7 +403,11 @@ export class EditorStore {
       // file kept what the person had just changed or undone until some later edit.
       const was = this.saveState;
       this.saveState = "error";
-      this.saveError = (e as Error).message;
+      // In the person's language, with where it is; the schema's own words (English, technical) go to the console.
+      console.warn(e);
+      const issues = e instanceof ProjectValidationError ? e.issues : [];
+      const where = issues[0]?.path || "";
+      this.saveError = issues.length ? [where ? t("main.invalidEdit", { where }) : t("main.invalidEditPlain"), issues.length > 1 ? tn("main.invalidEditMore", issues.length - 1) : ""].filter(Boolean).join(" ") : (e as Error).message;
       this.emit("save");
       this.saveState = was;
       this.emit("save");

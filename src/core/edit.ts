@@ -1179,8 +1179,13 @@ export function snapPoints(p: Project, sources: Sources, opts: { playhead?: numb
   return [...pts].sort((a, b) => a - b);
 }
 
-/** Snaps t to the closest point within `tolerance` seconds; returns the point used (or null). */
+/**
+ * Snaps t to the closest point within `tolerance` seconds; returns the point used (or null).
+ * The start of the timeline wins over anything else in reach (a caption that begins 0.03 s
+ * in is a few pixels from it: what is dropped there is wanted at 0, not a frame after it).
+ */
 export function snapTo(tt: number, points: number[], tolerance: number): { t: number; snapped: number | null } {
+  if (Math.abs(tt) <= tolerance && points.includes(0)) return { t: 0, snapped: 0 };
   let best: number | null = null;
   for (const p of points) if (Math.abs(p - tt) <= tolerance && (best === null || Math.abs(p - tt) < Math.abs(best - tt))) best = p;
   return best === null ? { t: tt, snapped: null } : { t: best, snapped: best };

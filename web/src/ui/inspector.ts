@@ -848,8 +848,9 @@ export class Inspector {
       if (!choosing) return wrap;
       // Nothing is processed (and no credits spent) until an engine is chosen; turning the switch off cancels.
       const card = (engine: "local" | "elevenlabs", title: string, hint: string) =>
-        h("button", { class: "voice-card", "data-engine": engine, onclick: () => set({ engine }) }, h("b", {}, title), h("small", {}, hint));
-      body.append(h("div", { class: "voice-cards" }, card("local", t("inspector.voiceLocal"), t("inspector.voiceLocalHint")), card("elevenlabs", t("inspector.voiceOnline"), t("inspector.voiceOnlineHint"))));
+        h("button", { class: "voice-card", "data-engine": engine, "data-tip": hint, onclick: () => set({ engine }) }, inlineIcon(engine === "local" ? "cpu" : "cloud", 16), h("b", {}, title));
+      // Two short buttons; what each is and costs is in its tooltip (no paragraphs in the inspector).
+      body.append(h("div", { class: "voice-cards" }, card("local", t("inspector.voiceLocal"), t("inspector.voiceLocalHint")), card("elevenlabs", t("inspector.voiceOnline"), `${t("inspector.voiceOnlineHint")} ${t("inspector.voiceCost")}`)));
       wrap.append(body);
       return wrap;
     }
