@@ -27,6 +27,7 @@ export const CATEGORIES: { id: RecursoCategory; label: string; kind: FolderKind;
   { id: "logos", get label() { return t("cat.logos"); }, kind: "logos", get hint() { return t("recursos.hintLogos"); } },
   { id: "vinhetas", get label() { return t("cat.vinhetas"); }, kind: "bumpers", get hint() { return t("recursos.hintVinhetas"); } },
   { id: "musicas", get label() { return t("cat.music"); }, kind: "music", get hint() { return t("recursos.hintMusicas"); } },
+  { id: "efeitos", get label() { return t("cat.effects"); }, kind: "soundEffects", get hint() { return t("recursos.hintEfeitos"); } },
 ];
 
 /** Documents/ChrisCut/<Resources> (an existing one in any language, else in the app's language). */
@@ -183,12 +184,30 @@ export class Recursos {
     return out;
   }
 
-  /** Downloads a catalog track into the music folder (once). Returns its recursos path. */
-  async download(catalog: MusicCatalog, id: string, signal?: AbortSignal): Promise<string> {
+  /**
+   * Copies a file made by the app (a generated sound) into a category, once: `meta.catalogId`
+   * names it, so the same sound is found again instead of copied twice. Returns its recursos path.
+   */
+  async keep(category: RecursoCategory, name: string, from: string, meta: Meta & { catalogId: string }): Promise<string> {
+    const already = (await this.downloaded()).get(meta.catalogId);
+    if (already) return already;
+    const clean = path.basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+    if (!clean || !MEDIA_EXT.test(clean)) throw new RecursosError(t("recursos.badType2", { name: name }));
+    const folder = this.folderOf(category);
+    await mkdir(folder, { recursive: true });
+    const dest = freeName(folder, clean);
+    await copyFile(from, dest);
+    const rel = this.rel(dest);
+    await this.setMeta(rel, meta);
+    return rel;
+  }
+
+  /** Downloads a catalog track into the music folder, or a sound effect into its own (once). Returns its recursos path. */
+  async download(catalog: MusicCatalog, id: string, signal?: AbortSignal, category: RecursoCategory = "musicas"): Promise<string> {
     const already = (await this.downloaded()).get(id);
     if (already) return already;
     const { track, audio } = await catalog.get(id);
-    const folder = this.folderOf("musicas");
+    const folder = this.folderOf(category);
     await mkdir(folder, { recursive: true });
     const base = `${track.title}${track.artist ? ` - ${track.artist}` : ""}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 120).trim();
     const dest = freeName(folder, `${base}.${audio.ext}`);

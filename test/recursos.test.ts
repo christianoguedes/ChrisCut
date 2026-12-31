@@ -10,7 +10,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { ffmpegPath, run } from "../src/core/ffmpeg.js";
-import { placeRecurso } from "../src/core/place-recurso.js";
+import { EFFECT_VOLUME, placeRecurso } from "../src/core/place-recurso.js";
 import { parseProject, type Project } from "../src/schema/project.js";
 import { MusicCatalog } from "../src/server/catalog.js";
 import { fakeAgent } from "./fake-agent.js";
@@ -175,6 +175,29 @@ describe("placing recursos", () => {
     expect(c).toMatchObject({ start: 0, out: 10, audio: { volume: 0.3 }, transitionOut: { type: "dissolve", duration: 2 } });
     expect(r.project.tracks[0].name).toBe(t("cat.music"));
   });
+
+  it("sound effect: at the playhead (or at `start`), whole, 70% volume, on an Effects track; a second track when two overlap", () => {
+    const { p, media } = base();
+    const sfx = { ...media, pop: { ...media.song, duration: 1.5 } };
+    const withPop = { ...p, assets: [...p.assets, { id: "pop", type: "audio" as const, path: "pop.mp3" }] };
+    const r = placeRecurso(withPop, sfx, { category: "efeitos", assetId: "pop", playhead: 5, duration: 10 });
+    const c = r.project.clips.find((x) => x.id === r.clipId)!;
+    expect(c).toMatchObject({ start: 5, out: 1.5, audio: { volume: EFFECT_VOLUME } });
+    expect(c.audio?.duck).toBeUndefined();
+    expect(c.transitionOut).toBeUndefined();
+    expect(r.project.tracks[0]).toMatchObject({ id: c.track, name: t("cat.effectsTrack") });
+    // Another one right after it: the same track.
+    const after = placeRecurso(r.project, sfx, { category: "efeitos", assetId: "pop", playhead: 0, start: 6.5, duration: 10 });
+    expect(after.project.clips.find((x) => x.id === after.clipId)).toMatchObject({ start: 6.5, track: c.track });
+    // One that overlaps the first: a second Effects track, made once.
+    const over = placeRecurso(after.project, sfx, { category: "efeitos", assetId: "pop", playhead: 5.5, duration: 10 });
+    const second = over.project.tracks.find((tt) => tt.id === over.project.clips.find((x) => x.id === over.clipId)!.track)!;
+    expect(second.name).toBe(`${t("cat.effectsTrack")} 2`);
+    expect(over.project.tracks.filter((tt) => tt.name?.startsWith(t("cat.effectsTrack")))).toHaveLength(2);
+    // Dropped on a track of the person's choice: that track, the same volume.
+    const dropped = placeRecurso(withPop, sfx, { category: "efeitos", assetId: "pop", playhead: 0, duration: 10, trackId: "v1", start: 2 });
+    expect(dropped.project.clips.find((x) => x.id === dropped.clipId)).toMatchObject({ start: 2, track: "v1", audio: { volume: EFFECT_VOLUME } });
+  });
 });
 
 // ---------------------------------------------------------------- UI + server
@@ -214,9 +237,9 @@ describe("resources and music in the editor", () => {
   it("creates the category folders", async () => {
     await page.click('#leftTabs button[data-tab="recursos"]');
     await page.waitForSelector(".rec-cat");
-    expect(await page.locator(".rec-cat-head .rec-toggle").allTextContents()).toEqual([t("cat.transitions"), t("cat.logos"), t("cat.vinhetas"), t("cat.music")]);
-    expect(await page.locator('.rec-cat-head .rec-toggle[aria-expanded="true"]').count()).toBe(4);
-    for (const f of ["Transitions", "Logos", "Bumpers", "Music"]) expect(existsSync(path.join(rec, f))).toBe(true);
+    expect(await page.locator(".rec-cat-head .rec-toggle").allTextContents()).toEqual([t("cat.transitions"), t("cat.logos"), t("cat.vinhetas"), t("cat.music"), t("cat.effects")]);
+    expect(await page.locator('.rec-cat-head .rec-toggle[aria-expanded="true"]').count()).toBe(5);
+    for (const f of ["Transitions", "Logos", "Bumpers", "Music", "Sound effects"]) expect(existsSync(path.join(rec, f))).toBe(true);
   });
 
   it("searches music, previews it streaming (no download), then downloads and uses it", async () => {

@@ -37,9 +37,12 @@
  *   POST /api/recursos/add {category, paths} | /api/recursos/upload?category=&name= | /api/recursos/from-asset {assetId, category}
  *   POST /api/recursos/import {path}      add a recurso to the project → {assetId}
  *   DELETE /api/recursos?path=
- *   GET  /api/catalog/search?provider=incompetech|openverse&q=&genre=&mood=&length=&commercial=&sort=&page=
+ *   GET  /api/catalog/search?provider=incompetech|openverse&q=&genre=&mood=&length=&commercial=&sort=&page=&kind=music|effects
  *   GET  /api/catalog/preview?id=         stream a track before downloading (range support)
- *   POST /api/catalog/download {id}       save a track into the resources music folder
+ *   POST /api/catalog/download {id, category?}  save a track into the resources music (or sound effects) folder
+ *   GET  /api/sounds                      {hasKey}: sounds made to order (ElevenLabs) can be asked for
+ *   POST /api/sounds/effect {text, seconds?, take?}                  make a sound effect (each request paid once)
+ *   POST /api/sounds/music  {prompt, seconds?, instrumental?, take?} make a piece of music
  *   GET  /api/chat                        chat state (items, model, effort, options)
  *   POST /api/chat           {text, context?, files?, autoEdit?}   send a message to Claude (answer arrives over WS);
  *                                         autoEdit: the Auto edit card's options (the server writes the <auto-edit> block)
@@ -93,7 +96,7 @@ import { APP_RELEASES_URL, isDocVersionError } from "../schema/doc-version.js";
 import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
-import { addClip, addTrack, type Sources } from "../core/edit.js";
+import { addClip, addTrack, lengthOf as clipLength, type Sources } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
 import { CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
 import type { ScriptSources } from "../core/script.js";
@@ -144,6 +147,7 @@ import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
 import { Journey, JourneyError, registerJourneyRoutes } from "./journey.js";
 import { visualLogDescriber, type VisionQuery } from "./visual-log-ai.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
+import { registerSoundsRoutes, Sounds } from "./sounds.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
 import { AnimationVersions, registerAnimationVersionRoutes } from "./animation-versions.js";
@@ -1682,7 +1686,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     rwrap(async (req, res) => {
       const q = req.query;
       const query: CatalogQuery = {
-        provider: q.provider === "openverse" ? "openverse" : "incompetech",
+        provider: q.provider === "openverse" || q.kind === "effects" ? "openverse" : "incompetech",
+        kind: q.kind === "effects" ? "effects" : undefined,
         q: q.q ? String(q.q) : undefined,
         genre: q.genre ? String(q.genre) : undefined,
         mood: q.mood ? String(q.mood) : undefined,
@@ -1718,10 +1723,46 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.post(
     "/api/catalog/download",
     rwrap(async (req, res) => {
-      const rel = await recursos.download(catalog, String(req.body?.id ?? ""));
+      const rel = await recursos.download(catalog, String(req.body?.id ?? ""), undefined, req.body?.category === "efeitos" ? "efeitos" : "musicas");
       recursosChanged();
       const assetId = req.body?.import ? await importRecurso(rel) : undefined;
       res.status(201).json({ path: rel, assetId });
+    }),
+  );
+
+  // Sounds made to order (ElevenLabs: sound effects and music) and the free catalog of effects (sounds.ts).
+  const sounds = new Sounds({ settings, fetch: opts.elevenLabsFetch ?? netFetch, projectDir: () => lp.dir, recursos: () => recursos, changed: recursosChanged });
+  registerSoundsRoutes(app, sounds);
+  chatExtensions.push(
+    sounds.extension({
+      playhead: () => lp.project.editor?.playhead ?? 0,
+      duration: () => snapshot().timeline?.duration ?? 0,
+      tracks: () => lp.project.tracks.map((tt) => tt.id),
+      searchEffects: async (q) => {
+        const result = await catalog.search({ ...q, provider: "openverse", kind: "effects" });
+        const done = await recursos.downloaded();
+        for (const tr of result.tracks) tr.downloaded = done.get(tr.id);
+        return result;
+      },
+      downloadEffect: async (id) => {
+        const rel = await recursos.download(catalog, id, undefined, "efeitos");
+        recursosChanged();
+        return rel;
+      },
+      place: async (o) => {
+        const asset = await importRecurso(o.path);
+        let placed = { asset, clip: "", track: "", start: 0, end: 0 };
+        await updateProject((project) => {
+          const sources = snapshot().media;
+          const r = placeRecurso(project, sources, { category: o.category, assetId: asset, playhead: o.start ?? lp.project.editor?.playhead ?? 0, duration: snapshot().timeline?.duration ?? 0, start: o.start, trackId: o.track });
+          const clip = r.project.clips.find((c) => c.id === r.clipId)!;
+          if (o.volume !== undefined) clip.audio = { ...clip.audio, volume: o.volume };
+          if (o.name) clip.name = o.name;
+          placed = { asset, clip: clip.id, track: clip.track, start: clip.start, end: clip.start + clipLength(clip, sources, r.project.assets) };
+          return r.project;
+        }, "chat");
+        return placed;
+      },
     }),
   );
 

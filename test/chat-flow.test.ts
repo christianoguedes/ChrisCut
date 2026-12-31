@@ -72,7 +72,10 @@ describe("the base skill and the trimmed prompt", () => {
     // the marked range in the <editor> block and what "this part" means, about 440.
     const GROWN = 4_350;
     const rest = prompt.split(dir).join("<dir>").length - base.length;
-    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN);
+    // Sound effects and sounds made to order (their two catalog entries with the ElevenLabs requirement, and the
+    // resources' entry naming the new category), about 1,800.
+    const SOUNDS = 1_850;
+    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN + SOUNDS);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).
     expect(prompt).toContain("- A simple animation (a banner or strip with text, a lower third, a title, a label, a dialog box or speech bubble, a callout, a simple end card) is always made editable in the editor, every piece a layer: do not ask.");
     expect(prompt).toContain("- Texts of an animation are variables whenever possible (every text a person reads:");

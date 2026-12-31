@@ -145,7 +145,7 @@ describe("Agent Skills", () => {
     const framing = await read("chriscut-framing");
     for (const s of ["reframe_people", "auto_reframe", 'follow: "speaker"', "spread: 4", "sure: false", "<speaker-check>", "backdrop", "cutout", "screenshot", "subtitles.style.y"]) expect(framing, s).toContain(s);
     const audio = await read("chriscut-audio");
-    for (const s of ["search_music", "use_music", "audio.duck", "audio.voice", "list_voices", "voice_sample", "estimate_narration", "generate_narration", "find_beats", "list_recursos"]) expect(audio, s).toContain(s);
+    for (const s of ["search_music", "use_music", "audio.duck", "audio.voice", "list_voices", "voice_sample", "estimate_narration", "generate_narration", "find_beats", "list_recursos", "search_sound_effects", "use_sound_effect", "estimate_sounds", "generate_sound_effect", "generate_music", "## Sound effects", "## Music made to order"]) expect(audio, s).toContain(s);
     const footage = await read("chriscut-footage");
     for (const s of ["read_visual_log", "make_visual_log", "save_visual_log", "search_footage", "find_similar", "get_script", "read_transcript", "cut_script_ranges", "import_media", "screenshot"]) expect(footage, s).toContain(s);
     // The auto edit skill: the creativity levels, the style, learning and the options it may create.

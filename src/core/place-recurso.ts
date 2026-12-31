@@ -8,6 +8,8 @@
  *    width, top-right corner, during the whole video.
  *  - vinheta: at the start (pushing the edit later) or at the end, on the base track.
  *  - música: on a "Música" track, from 0 to the end of the video, volume 30%, 2 s fade out.
+ *  - efeito sonoro: on an "Efeitos" track (a second one when the first is busy there),
+ *    at the playhead (or at `start`), whole, volume 70%.
  */
 import { addClip, insertGap, lengthOf } from "./edit.js";
 import { frameSize, type Project } from "../schema/project.js";
@@ -24,13 +26,41 @@ export interface PlaceOptions {
   duration: number;
   /** For vinhetas. */
   where?: "start" | "end";
-  /** Explicit track/time (drop on the timeline). */
+  /** Explicit track/time (drop on the timeline). A sound effect takes `start` alone too (its track is found). */
   trackId?: string;
   start?: number;
 }
 
+/** How loud a sound effect goes in: under the voice, over the music. */
+export const EFFECT_VOLUME = 0.7;
+
 // A function, so the name follows the interface language.
-const trackNames = (): Partial<Record<RecursoCategory, string>> => ({ transicoes: t("cat.transitions"), logos: t("cat.logos"), musicas: t("cat.music") });
+const trackNames = (): Partial<Record<RecursoCategory, string>> => ({ transicoes: t("cat.transitions"), logos: t("cat.logos"), musicas: t("cat.music"), efeitos: t("cat.effectsTrack") });
+
+/**
+ * The track of a sound effect: an "Effects" track with nothing playing during the effect
+ * (effects often overlap: a riser under a pop), else a new one at the bottom, with the others.
+ */
+function effectsTrack(p: Project, sources: Sources, start: number, len: number): { project: Project; trackId: string } {
+  const name = trackNames().efeitos!;
+  const mine = p.tracks.filter((tt) => tt.name === name || !!tt.name?.startsWith(`${name} `));
+  const busy = (trackId: string) =>
+    p.clips.some((c) => {
+      if (c.track !== trackId) return false;
+      try {
+        return c.start < start + len - 1e-6 && c.start + lengthOf(c, sources, p.assets) > start + 1e-6;
+      } catch {
+        return true;
+      }
+    });
+  const free = mine.find((tt) => !tt.locked && !busy(tt.id));
+  if (free) return { project: p, trackId: free.id };
+  const next = structuredClone(p);
+  let n = 1;
+  while (next.tracks.some((tt) => tt.id === `r${n}`)) n++;
+  next.tracks.unshift({ id: `r${n}`, name: mine.length ? `${name} ${mine.length + 1}` : name, hidden: false, muted: false, locked: false });
+  return { project: next, trackId: `r${n}` };
+}
 
 function trackFor(p: Project, category: RecursoCategory): { project: Project; trackId: string } {
   const name = trackNames()[category]!;
@@ -81,6 +111,9 @@ export function placeRecurso(p0: Project, sources: Sources, o: PlaceOptions): { 
         p = insertGap(p, 0, len);
         start = 0;
       } else start = o.duration;
+    } else if (o.category === "efeitos") {
+      start = Math.max(0, o.start ?? o.playhead);
+      ({ project: p, trackId } = effectsTrack(p, sources, start, len));
     } else {
       ({ project: p, trackId } = trackFor(p, o.category));
       if (o.category === "transicoes") {
@@ -117,6 +150,9 @@ export function placeRecurso(p0: Project, sources: Sources, o: PlaceOptions): { 
       // Background music goes down by itself while someone speaks (core/ducking.ts).
       c.audio = { ...c.audio, volume: 0.3, duck: {} };
       c.transitionOut = { type: "dissolve", duration: 2 };
+      break;
+    case "efeitos":
+      c.audio = { ...c.audio, volume: EFFECT_VOLUME };
       break;
   }
   return r;

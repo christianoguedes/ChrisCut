@@ -326,9 +326,36 @@ export const CAPABILITIES: Capability[] = [
     ways: [{ needs: [], cost: "instant (needs the internet; the track is downloaded into the resources folder)" }],
   },
   {
+    id: "soundEffects",
+    title: "Sound effects (free catalog, or made to order)",
+    what: "A whoosh on a transition, a pop when a text appears, a click, a riser before a reveal, applause: found in a free catalog (Openverse, mostly Freesound) or made from a description, and placed at a time on an \"Effects\" track at 70 %.",
+    how: {
+      skill: "chriscut-audio",
+      tools: ["search_sound_effects", "use_sound_effect", "estimate_sounds", "generate_sound_effect"],
+      note: "the free catalog first when it fits; before generating, propose the list of effects with the time of each and the estimated total (estimate_sounds) and wait for the person to agree",
+    },
+    ways: [
+      { name: "free catalog", needs: [], cost: "instant (needs the internet; the sound is downloaded into the resources folder; each has its license)" },
+      { name: "ElevenLabs", needs: ["elevenlabs"], cost: "credits (an estimate: about 40 a second, or about 200 when the length is left to ElevenLabs; the same request is never paid twice)" },
+    ],
+    extension: true,
+  },
+  {
+    id: "madeMusic",
+    title: "Music made to order",
+    what: "A piece of music composed from a description (style, mood, instruments, tempo) at the length of the edit, instrumental unless asked otherwise, placed under the edit like catalog music (30 %, ducking, fade out). For when no catalog track fits; the free catalog is the first choice.",
+    how: {
+      skill: "chriscut-audio",
+      tools: ["generate_music"],
+      note: "estimate_sounds gives the cost first; say the style, the length and the cost, offer search_music as the free alternative, and generate only after the person agreed; the free ElevenLabs plan may not include music nor commercial use",
+    },
+    ways: [{ needs: ["elevenlabs"], cost: "credits (an estimate: about 25 a second of music, the costliest thing here; the same request is never paid twice)" }],
+    extension: true,
+  },
+  {
     id: "resources",
-    title: "Resources (transitions, logos, stings, music)",
-    what: "The person's own reusable media, shared between projects: chroma-key transitions over a cut, the logo in a corner, an intro or outro sting, music already downloaded; each is placed with sensible defaults.",
+    title: "Resources (transitions, logos, stings, music, sound effects)",
+    what: "The person's own reusable media, shared between projects: chroma-key transitions over a cut, the logo in a corner, an intro or outro sting, music and sound effects already downloaded or made; each is placed with sensible defaults.",
     how: { tools: ["list_recursos", "use_recurso"] },
     ways: instant,
   },

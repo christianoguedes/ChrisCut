@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "meaningIndex" | "screenText" | "frameShot" | "frameShotMarked" | "stills";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "soundEffects" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "meaningIndex" | "screenText" | "frameShot" | "frameShotMarked" | "stills";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -17,6 +17,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   logos: { "en-US": ["Logos"], "pt-BR": ["Logos"], es: ["Logos"], "zh-CN": ["标志"] },
   bumpers: { "en-US": ["Bumpers"], "pt-BR": ["Vinhetas"], es: ["Cortinillas"], "zh-CN": ["片头片尾"] },
   music: { "en-US": ["Music"], "pt-BR": ["Músicas"], es: ["Música"], "zh-CN": ["音乐"] },
+  /** In the resources folder: sound effects, downloaded from the free catalog or made to order. */
+  soundEffects: { "en-US": ["Sound effects"], "pt-BR": ["Efeitos sonoros"], es: ["Efectos de sonido"], "zh-CN": ["音效"] },
   memory: { "en-US": ["memory.md"], "pt-BR": ["memoria.md"], es: ["memoria.md"], "zh-CN": ["记忆.md"] },
   subtitles: { "en-US": ["subtitles"], "pt-BR": ["legendas"], es: ["subtitulos"], "zh-CN": ["字幕"] },
   /** Inside the animations folder: the caption animations made by the assistant (subtitles.style.custom). */
