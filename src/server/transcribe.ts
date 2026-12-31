@@ -108,6 +108,26 @@ export class Transcripts {
     return path.join(this.folder(), `${assetId}.json`);
   }
 
+  /**
+   * The asset's file was found again somewhere else (relinked): a transcript made for the same
+   * file at its old place (same size and date) goes on counting, instead of being paid for again.
+   */
+  async moved(assetId: string, oldFile: string, info: Pick<MediaInfo, "path" | "size" | "mtimeMs">): Promise<boolean> {
+    const f = this.file(assetId);
+    if (!existsSync(f)) return false;
+    try {
+      const b = JSON.parse(await readFile(f, "utf8")) as TranscriptBundle;
+      if (!b.transcript?.contentKey || b.transcript.contentKey !== mediaKey({ ...info, path: oldFile })) return false;
+      b.transcript.contentKey = mediaKey(info);
+      const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+      await writeFile(tmp, JSON.stringify(b), "utf8");
+      await rename(tmp, f);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private asset(assetId: string) {
     const a = this.host.project().assets.find((x) => x.id === assetId);
     if (!a) throw new TranscriptError(404, t("server.assetMissing", { assetId: assetId }));

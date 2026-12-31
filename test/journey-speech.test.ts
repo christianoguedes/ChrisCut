@@ -47,8 +47,8 @@ describe("how much of the speech a request reads", () => {
     const before = getLocale();
     try {
       for (const l of LOCALES) {
-        setLocale(l);
-        expect(wantsWholeSpeech(summaryInstruction({ plan: null, fields: {} } as never)), l).toBe(true);
+        setLocale(l.id);
+        expect(wantsWholeSpeech(summaryInstruction({ plan: null, fields: {} } as never)), l.id).toBe(true);
       }
     } finally {
       setLocale(before);

@@ -1,1 +1,20 @@
-{ "important": false, "highlights": [], "resources": [] }
+{
+  "important": false,
+  "highlights": [
+    {
+      "title": {
+        "en": "Locate a missing file",
+        "pt": "Localizar arquivo ausente",
+        "es": "Localizar un archivo ausente",
+        "zh": "查找缺失的文件"
+      },
+      "text": {
+        "en": "A moved or renamed file shows in red in the library, on the timeline and in the preview, with Locate file… right there. The others from the same folder are linked in the same step.",
+        "pt": "Um arquivo movido ou renomeado aparece em vermelho na biblioteca, na timeline e no preview, com Localizar arquivo… ali mesmo. Os outros da mesma pasta são ligados junto.",
+        "es": "Un archivo movido o renombrado aparece en rojo en la biblioteca, la línea de tiempo y la vista previa, con Localizar archivo… ahí mismo. Los demás de la misma carpeta se vinculan a la vez.",
+        "zh": "被移动或重命名的文件会在素材库、时间线和预览中显示为红色，并提供“查找文件…”。同一文件夹中的其他文件会一并重新链接。"
+      }
+    }
+  ],
+  "resources": []
+}

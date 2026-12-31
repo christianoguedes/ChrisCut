@@ -5,6 +5,7 @@ export default {
   "timeline.editTranscript": { en: "Edit transcript", pt: "Editar transcrição", es: "Editar transcripción", zh: "编辑转录" },
   "timeline.unlinkVideo": { en: "Unlink from the video", pt: "Desvincular do vídeo", es: "Desvincular del video", zh: "与视频取消关联" },
   "timeline.deleteCaption": { en: "Delete caption", pt: "Excluir legenda", es: "Eliminar subtítulo", zh: "删除字幕" },
+  "timeline.keyDoubleClick": { en: "double click", pt: "duplo clique", es: "doble clic", zh: "双击" },
   "timeline.openSeq": { en: "Open sequence", pt: "Abrir sequência", es: "Abrir secuencia", zh: "打开序列" },
   "timeline.unlinkCaption": { en: "Unlink caption", pt: "Desvincular legenda", es: "Desvincular subtítulo", zh: "取消关联字幕" },
   "timeline.unmute": { en: "Turn sound on", pt: "Ativar o som", es: "Activar el sonido", zh: "打开声音" },

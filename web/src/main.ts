@@ -16,6 +16,7 @@ import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
 import { flipSelected } from "./ui/flip.js";
 import { Library } from "./ui/library.js";
+import { locateFile, MissingCard } from "./ui/relink.js";
 import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { AutoEditCard } from "./ui/auto-edit.js";
 import { autoEditContext } from "../../src/core/auto-edit.js";
@@ -124,6 +125,7 @@ const footageSearch = new FootageSearch({ store, seek: (t) => seek(t), openMedia
 let journeyMode!: JourneyMode;
 const stretches = new Stretches(() => timeline.render());
 const timeline = new TimelineView($("timeline"), store, {
+  locate: (assetId) => locate(assetId),
   time: () => engine.time,
   seek,
   editSubtitle: (i) => inspector.focusSubtitleText(i),
@@ -236,7 +238,10 @@ async function openSequence(clipId: string): Promise<void> {
   await sequence.open(clipId);
 }
 
-const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id) });
+const locate = (assetId: string) => void locateFile(store, assetId, showMessage);
+const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id), locate });
+// The preview's red card where the picture of a file that is not found would be.
+const missingCard = new MissingCard($("viewport"), store, locate);
 /** Refreshes the library's "📝" badges. */
 function loadTranscripts(): void {
   api.transcripts().then(
@@ -609,6 +614,7 @@ $("projectName").addEventListener("click", () => {
 let fontsLoaded = "";
 // The last caption look used, saved as a style or not (docs/TEXT-JOURNEY.md 9.1 D2).
 store.on((reason) => (reason === "project" || reason === "history") && rememberCaptionStyle(store.project));
+store.on((reason) => (reason === "project" || reason === "history" || reason === "media") && missingCard.update(engine.time));
 store.on((reason) => {
   switch (reason) {
     case "project":
@@ -748,6 +754,7 @@ $("message").onclick = (e) => {
 
 engine.on("error", (msg) => showMessage(msg, "error"));
 engine.on("time", (t) => {
+  missingCard.update(t);
   if (!sequence.isOpen) $("time").textContent = fmtTime(t, engine.fps);
   timeline.setTime(t, engine.playing || speed.reversing);
   inspector.onTime();

@@ -112,6 +112,7 @@
   "test/reframe-speaker.test.ts": 1,
   "test/reframe-ui.test.ts": 23,
   "test/reframe.test.ts": 7,
+  "test/relink.test.ts": 8,
   "test/remotion.test.ts": 172,
   "test/render-format.test.ts": 4,
   "test/render-pieces.test.ts": 40,

@@ -169,7 +169,10 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
   background: var(--panel-2); cursor: grab; border: 1px solid transparent;
 }
 .lib-item:hover { border-color: var(--line); }
-.lib-item.missing { opacity: .55; }
+/* A file that is not where it was: red, with the way to find it again (ui/relink.ts). */
+.lib-item.missing { background: #4a1f1f; box-shadow: inset 0 0 0 1px #a04444; }
+.lib-item.missing .ico, .lib-item.missing .meta { color: #ff9a9a; }
+.lib-item.missing .acts [data-act="locate"] { color: #ffd0d0; }
 .lib-item .ico { font-size: 16px; }
 .lib-item .txt { flex: 1; min-width: 0; }
 .lib-item .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -414,7 +417,16 @@ body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-selec
 .tl-clip.sel { z-index: 4; box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px var(--accent), 0 0 14px 2px #d98a5f88; filter: brightness(1.22) saturate(1.1); }
 .tl-clip.sel .label { font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000a; }
 .tl-clip.sel-linked { z-index: 3; box-shadow: inset 0 0 0 2px #ffffffb0; filter: brightness(1.12); }
-.tl-clip.missing { background: #6b2a2a; }
+.tl-clip.missing { background: repeating-linear-gradient(135deg, #7a2626 0 10px, #651f1f 10px 20px); box-shadow: inset 0 0 0 1px #d05656; }
+.tl-clip .tl-locate { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); z-index: 3; background: #0007; color: #fff; border-radius: 4px; }
+.missing-card { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; background: #7a1f1fe6; color: #fff; line-height: 1.3; text-align: center; font-size: 14px; }
+.missing-card[hidden] { display: none; }
+/* Something else is on screen: a strip on top, so the rest of the picture stays in view. */
+.missing-card.strip { inset: 0 0 auto 0; flex-direction: row; flex-wrap: nowrap; padding: 5px 8px; font-size: 12px; text-align: left; }
+.missing-card.strip b { display: none; }
+.missing-card.strip .missing-name { flex: 1 1 0; min-width: 0; max-width: none; opacity: 1; }
+.missing-card.strip .btn { flex: none; }
+.missing-card .missing-name { max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; font-size: 12px; }
 .tl-clip.off { opacity: .5; }
 .tl-edge { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
 .tl-edge.l { left: 0; }

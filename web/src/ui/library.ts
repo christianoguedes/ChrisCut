@@ -37,6 +37,8 @@ export interface LibraryEnv {
   transcribe(assetId: string): void;
   /** Opens the media window of a file: search in it, take a part of it into the edit (web/src/ui/media-window.ts). */
   openMedia?(assetId: string): void;
+  /** Asks where a missing file is now (web/src/ui/relink.ts). */
+  locate?(assetId: string): void;
 }
 
 const ICON = { video: "video", image: "image", audio: "audio" } as const;
@@ -205,7 +207,7 @@ export class Library {
         draggable: "true",
         title: t("library.itemTip", { path: a.path }),
       },
-      h("span", { class: "ico" }, inlineIcon(ICON[kind as keyof typeof ICON] ?? "motion", 20)),
+      h("span", { class: "ico" }, inlineIcon(m ? (ICON[kind as keyof typeof ICON] ?? "motion") : "warning", 20)),
       h(
         "div",
         { class: "txt" },
@@ -216,6 +218,7 @@ export class Library {
       h(
         "div",
         { class: "acts" },
+        !m && !isAnimationAsset(a) && this.env.locate ? iconButton("link", t("relink.locate"), () => this.env.locate!(a.id), { cls: "sm flat", data: { act: "locate" } }) : null,
         m && kind !== "image" && kind !== "animation"
           ? iconButton(
               "transcript",

@@ -75,6 +75,8 @@ export interface TimelineEnv {
   message(text: string): void;
   /** "Enquadramento automático…": the person-choice dialog of a video clip. */
   reframe?(clipId: string): void;
+  /** Asks where a missing file is now (web/src/ui/relink.ts). */
+  locate?(assetId: string): void;
   /** The green "Auto edit" button: opens the assistant with the auto edit card. */
   autoEdit?(): void;
   /** The Edit with AI button's state: a draft is kept, or a build runs (8.1). */
@@ -423,8 +425,10 @@ export class TimelineView {
     }
     const under = tt > c.start + 1e-3 && tt < c.start + len - 1e-3;
     const canFreeze = !this.freezing && !!freezePoint(p, this.store.media, id, tt);
+    const gone = !this.store.media[c.asset] && !isAnimationAsset(p.assets.find((a) => a.id === c.asset)) && !!this.env.locate;
     openMenu(e.clientX, e.clientY, [
-      isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
+      ...(gone ? [{ label: t("relink.locate"), icon: "link", run: () => this.env.locate!(c.asset) }, "-" as const] : []),
+      isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: t("timeline.keyDoubleClick"), run: () => this.env.openSequence(id) } : "-",
       kind === "video" || kind === "audio" ? { label: t("timeline.editTranscript"), icon: "transcript", key: "T", run: () => this.env.editTranscript(id, tt > c.start && tt < c.start + len ? tt : undefined) } : "-",
       ...(this.env.reframe && canReframeClip(p, this.store.media, c) ? [{ label: t("reframe.menu"), icon: "target", run: () => this.env.reframe?.(id) }] : []),
       linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
@@ -945,6 +949,16 @@ export class TimelineView {
         }
         const label = text(`${c.name ?? asset?.name ?? c.asset}${hfNote}`);
         if (hf) label.prepend(inlineIcon("motion", 12));
+        if (!m && asset && !isAnimationAsset(asset)) {
+          // The file is not where it was: said on the clip, with the way to find it again.
+          b.title += `\n${t("relink.notFound")}`;
+          label.prepend(inlineIcon("warning", 12));
+          if (this.env.locate) {
+            const find = iconButton("link", t("relink.locate"), (e) => (e.stopPropagation(), this.env.locate!(c.asset)), { cls: "sm flat tl-locate", data: { act: "locate" } });
+            find.addEventListener("pointerdown", (e) => e.stopPropagation());
+            b.append(find);
+          }
+        }
         if (hf?.codeError) {
           // Remotion: the code stopped compiling; the clip keeps playing the last version that did.
           b.classList.add("tl-code-error");

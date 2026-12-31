@@ -23,6 +23,7 @@
  *   GET  /api/frame?t=                    PNG of the edit at t (draft still; frame markup)
  *   POST /api/freeze         {clipId, t}  freeze frame: a still of the video's frame at t put at a cut → {assetId, clipId} (freeze-frame.ts)
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
+ *   POST /api/assets/:id/relink {path}      a missing file found again: the asset points at it; the other missing ones of that folder too → {id, also}
  *   GET  /media/:assetId?variant=proxy|original
  *   GET  /media/:assetId/sound/:index        a sound inside a HyperFrames animation
  *   GET  /fonts/:file                     fonts from <project>/fonts (used by the preview)
@@ -1269,6 +1270,49 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const ids = await importFiles(paths);
       const snap = snapshot();
       res.status(201).json({ id: ids[0], ids, media: snap.media[ids[0]] });
+    }),
+  );
+
+  /**
+   * A file that left its place (moved, renamed, another disk): the asset points at the one the
+   * person chose. The other missing files found by their names in that same folder are linked
+   * too (a folder that moved is one click), and a transcript made for the file goes on counting.
+   */
+  app.post(
+    "/api/assets/:id/relink",
+    wrap(async (req, res) => {
+      const id = String(req.params.id);
+      const file = req.body?.path ? path.resolve(String(req.body.path)) : "";
+      if (!file) throw new HttpError(400, "missing `path`");
+      const asset = lp.project.assets.find((a) => a.id === id);
+      if (!asset) throw new HttpError(404, t("server.noAsset"));
+      if (!existsSync(file)) throw new HttpError(400, t("server.fileNotFound", { file }));
+      const probed = async (f: string) =>
+        probes.get(f).catch((e: Error) => {
+          throw new HttpError(400, t("server.badMedia", { name: path.basename(f), reason: e.message.split("\n")[0] }));
+        });
+      const info = await probed(file);
+      const kindOf = (i: MediaInfo) => animType(i) ?? i.kind;
+      if (kindOf(info) !== asset.type) throw new HttpError(400, t("server.relinkKind", { name: path.basename(file), is: kindOf(info), was: asset.type }));
+      const links = [{ id, file: info.hyperframes?.entry ?? file, info, old: assetPath(lp.dir, asset.path) }];
+      const folder = path.dirname(file);
+      for (const a of lp.project.assets) {
+        if (a.id === id || media.get(a.id) || isAnimationAsset(a)) continue;
+        const old = assetPath(lp.dir, a.path);
+        const there = path.join(folder, path.basename(old));
+        if (!existsSync(there)) continue;
+        const i = await probes.get(there).catch(() => null);
+        if (i && kindOf(i) === a.type) links.push({ id: a.id, file: there, info: i, old });
+      }
+      for (const l of links) await transcripts.moved(l.id, l.old, l.info);
+      await updateProject((project) => {
+        for (const l of links) {
+          const a = project.assets.find((x) => x.id === l.id);
+          if (a) a.path = portablePath(lp.dir, l.file);
+        }
+        return project;
+      }, "asset-relinked");
+      res.json({ id, also: links.slice(1).map((l) => l.id), media: snapshot().media[id] });
     }),
   );
 

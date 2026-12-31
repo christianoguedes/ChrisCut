@@ -514,6 +514,8 @@ export const api = {
   chatDelete: (id: string) => req<ChatState>("POST", "/api/chat/sessions/delete", { id }),
   chatScreen: (screen: ChatScreen) => req<ChatState>("POST", "/api/chat/screen", { screen }),
   importPaths: (paths: string[]) => req<{ ids: string[] }>("POST", "/api/assets", { paths }),
+  /** Points a missing asset at the file the person found; `also`: the other missing ones linked from the same folder. */
+  relinkAsset: (assetId: string, path: string) => req<{ id: string; also: string[] }>("POST", `/api/assets/${encodeURIComponent(assetId)}/relink`, { path }),
   importAnimation: (path: string) => req<{ ids: string[]; folder: string }>("POST", "/api/animations/import", { path }),
   assetFiles: (id: string) => req<{ folder: string; entry: string; own: boolean; files: { path: string; size: number }[]; problems: string[] }>("GET", `/api/assets/${encodeURIComponent(id)}/files`),
   listDir: (path?: string) =>
