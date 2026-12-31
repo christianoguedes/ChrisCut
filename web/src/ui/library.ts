@@ -207,7 +207,7 @@ export class Library {
         draggable: "true",
         title: t("library.itemTip", { path: a.path }),
       },
-      h("span", { class: "ico" }, inlineIcon(m ? (ICON[kind as keyof typeof ICON] ?? "motion") : "warning", 20)),
+      this.picture(a, kind, !!m),
       h(
         "div",
         { class: "txt" },
@@ -248,6 +248,17 @@ export class Library {
         if (!(e.target as HTMLElement).closest("button")) this.env.openMedia!(a.id);
       });
     return item;
+  }
+
+  /** The item's picture: a frame of a video or the image itself; the kind's icon for a sound, an animation, or while there is no picture. */
+  private picture(a: Asset, kind: string, found: boolean): HTMLElement {
+    const ico = h("span", { class: "ico" }, inlineIcon(found ? (ICON[kind as keyof typeof ICON] ?? "motion") : "warning", 20));
+    if (!found || (kind !== "video" && kind !== "image")) return ico;
+    const img = h("img", { class: "lib-thumb", alt: "", loading: "lazy", draggable: false, src: api.footageThumbUrl(a.id, kind === "image" ? 0 : 1) });
+    const box = h("span", { class: "ico pic" }, img);
+    // No picture (the file cannot be read as one): the icon, as before.
+    img.onerror = () => box.replaceWith(ico);
+    return box;
   }
 
   /** The file has a transcript. */

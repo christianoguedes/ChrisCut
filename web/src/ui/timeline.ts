@@ -26,7 +26,7 @@ import "../styles/marks.css";
 import { htmlInCanvasForm } from "../engine/live-layer.js";
 import { waveformElement } from "./waveform.js";
 import {
-  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt, shownKeyframes,
+  addClip, addSubtitle, clipSourceAt, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt, shownKeyframes,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
   trimStart, updateSubtitle, updateTrack, DEFAULT_IMAGE_DURATION, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
   freezePoint,
@@ -949,6 +949,35 @@ export class TimelineView {
         }
         const label = text(`${c.name ?? asset?.name ?? c.asset}${hfNote}`);
         if (hf) label.prepend(inlineIcon("motion", 12));
+        if (m && asset && (kind === "video" || kind === "image")) {
+          // The clip's first frame, and its last when there is room: what is in it, and where each cut lands.
+          const tileW = Math.round((this.laneH - 6) * Math.min(2, Math.max(0.5, m.width / Math.max(1, m.height))));
+          const widthPx = len * this.pps;
+          const frame = 1 / Math.max(1, p.format.fps);
+          const at = (tt: number) => (kind === "image" ? 0 : Math.max(0, clipSourceAt(c, p.assets, len, tt)));
+          const tile = (side: "head" | "tail", time: number) => {
+            const img = document.createElement("img");
+            img.className = `tl-thumb ${side}`;
+            img.alt = "";
+            img.loading = "lazy";
+            img.decoding = "async";
+            img.draggable = false;
+            img.style.width = `${tileW}px`;
+            if (c.transform?.flipH || c.transform?.flipV) img.style.transform = `scale(${c.transform.flipH ? -1 : 1}, ${c.transform.flipV ? -1 : 1})`;
+            img.onerror = () => img.remove();
+            img.src = api.footageThumbUrl(c.asset, time);
+            return img;
+          };
+          if (widthPx >= 24) {
+            b.append(tile("head", at(c.start)));
+            b.classList.add("tl-pic");
+            label.style.left = `${Math.min(tileW, widthPx) + 5}px`;
+          }
+          if (kind === "video" && widthPx >= tileW * 3) {
+            b.append(tile("tail", at(c.start + len - frame)));
+            label.style.right = `${tileW + 5}px`;
+          }
+        }
         if (!m && asset && !isAnimationAsset(asset)) {
           // The file is not where it was: said on the clip, with the way to find it again.
           b.title += `\n${t("relink.notFound")}`;

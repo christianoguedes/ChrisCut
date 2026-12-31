@@ -406,6 +406,22 @@ describe("subtitles", () => {
 });
 
 describe("media library", () => {
+  it("a video and a picture show what is in them, in the library and on their clips", async () => {
+    const loaded = (sel: string) => page.evaluate((q) => [...document.querySelectorAll<HTMLImageElement>(q)].filter((i) => i.complete && i.naturalWidth > 0).length, sel);
+    // The library: one picture per video and image.
+    await expect.poll(() => loaded(".lib-item .lib-thumb")).toBeGreaterThanOrEqual(3);
+    // The timeline: each video clip's first frame, at its own source time; the last one too when there is room.
+    await expect.poll(() => loaded(".tl-clip .tl-thumb.head")).toBeGreaterThanOrEqual(3);
+    const p = await project();
+    const c2 = p.clips.find((c) => c.id === "c2")!;
+    const head = page.locator('.tl-clip[data-clip="c2"] .tl-thumb.head');
+    expect(await head.getAttribute("src")).toBe(`/api/footage/thumb/bruto?t=${Math.round(c2.in * 10) / 10}`);
+    // Behind the name: the name starts after the picture.
+    const pic = (await head.boundingBox())!;
+    const label = (await page.locator('.tl-clip[data-clip="c2"] .label').boundingBox())!;
+    expect(label.x).toBeGreaterThanOrEqual(pic.x + pic.width);
+  });
+
   it("imports a file in place through the file browser", async () => {
     await page.click('.lib-head [data-act="import"]');
     await page.locator(".fs-row.dir", { hasText: "media" }).click();

@@ -90,7 +90,10 @@ export const LIKE_WEAK_LIFT = 0.08;
 const LIKE_SKIP = 2;
 const LIMIT_DEFAULT = 8;
 const LIMIT_MAX = 50;
-const THUMBS = 200;
+/** Thumbnails kept in memory (about 15 kB each): the library's, the timeline's clips, the search's hits. */
+const THUMBS = 600;
+/** Thumbnails made at the same time: a timeline with many clips asks for all of them at once. */
+const THUMBS_AT_ONCE = 2;
 /** Indexes kept in memory between searches (bytes of their files; 5.5 MB per hour of footage). The least recently searched go first. */
 const INDEX_MEMORY = 256 << 20;
 const QUERIES = 32;
@@ -169,6 +172,10 @@ export class Footage {
   private textTimer: NodeJS.Timeout | null = null;
   private queries = new Map<string, Float32Array>();
   private thumbs = new Map<string, Buffer>();
+  /** Thumbnails being made (one ffmpeg per picture, however many ask for it) and those waiting their turn. */
+  private thumbJobs = new Map<string, Promise<Buffer>>();
+  private thumbRunning = 0;
+  private thumbWaiting: (() => void)[] = [];
   private last = "[]";
   private lastProgress = 0;
   private disposed = false;
@@ -668,10 +675,25 @@ export class Footage {
       this.thumbs.set(key, hit);
       return hit;
     }
-    const jpeg = await thumbJpeg(frameSource(this.host.dir(), info), second);
-    this.thumbs.set(key, jpeg);
-    if (this.thumbs.size > THUMBS) this.thumbs.delete(this.thumbs.keys().next().value!);
-    return jpeg;
+    let job = this.thumbJobs.get(key);
+    if (!job) {
+      job = (async () => {
+        if (this.thumbRunning >= THUMBS_AT_ONCE) await new Promise<void>((go) => this.thumbWaiting.push(go));
+        this.thumbRunning++;
+        try {
+          const jpeg = await thumbJpeg(frameSource(this.host.dir(), info), second);
+          this.thumbs.set(key, jpeg);
+          if (this.thumbs.size > THUMBS) this.thumbs.delete(this.thumbs.keys().next().value!);
+          return jpeg;
+        } finally {
+          this.thumbRunning--;
+          this.thumbJobs.delete(key);
+          this.thumbWaiting.shift()?.();
+        }
+      })();
+      this.thumbJobs.set(key, job);
+    }
+    return job;
   }
 
   // ---------------------------------------------------------------------------

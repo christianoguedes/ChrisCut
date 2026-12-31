@@ -174,6 +174,8 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .lib-item.missing .ico, .lib-item.missing .meta { color: #ff9a9a; }
 .lib-item.missing .acts [data-act="locate"] { color: #ffd0d0; }
 .lib-item .ico { font-size: 16px; }
+.lib-item .ico.pic { flex: none; width: 46px; height: 30px; border-radius: 4px; overflow: hidden; background: #0006; line-height: 0; }
+.lib-thumb { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .lib-item .txt { flex: 1; min-width: 0; }
 .lib-item .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-item .meta { color: var(--muted); font-size: 11px; }
@@ -376,7 +378,7 @@ body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-selec
 .tl-scroll { flex: 1; overflow-x: hidden; overflow-y: auto; position: relative; }
 .tl-content { position: relative; min-height: 100%; }
 .tl-head, .tl-lane { height: 34px; border-bottom: 1px solid #22262c; }
-.tl-head[data-track], .tl-lane[data-lane]:not(.tl-lane-subs):not(.tl-drop) { height: var(--lane-h, 56px); }
+.tl-head[data-track], .tl-lane[data-lane]:not(.tl-lane-subs):not(.tl-drop):not(.tl-stretches) { height: var(--lane-h, 56px); }
 .tl-head-ruler, .tl-ruler { height: 22px; }
 .tl-head-drop, .tl-drop { height: 34px; }
 .tl-head { display: flex; align-items: center; gap: 1px; padding: 0 4px 0 10px; }
@@ -401,6 +403,11 @@ body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-selec
   position: absolute; top: 3px; bottom: 3px; border-radius: 4px; overflow: hidden;
   font-size: 11px; color: #fff; background: var(--video); box-shadow: inset 0 0 0 1px #ffffff22; cursor: grab;
 }
+/* The clip's first frame (and its last, when there is room), behind the name and the wave. */
+.tl-thumb { position: absolute; top: 0; height: 100%; object-fit: cover; pointer-events: none; user-select: none; }
+.tl-thumb.head { left: 0; box-shadow: 1px 0 0 #0006; }
+.tl-thumb.tail { right: 0; box-shadow: -1px 0 0 #0006; }
+.tl-clip.off .tl-thumb { filter: grayscale(1); }
 .tl-wave { position: absolute; left: 0; bottom: 0; width: 100%; pointer-events: none; opacity: .95; }
 .tl-clip.muted .tl-wave { opacity: .35; }
 .tl-gain-box { position: absolute; left: 0; bottom: 0; width: 100%; pointer-events: none; }

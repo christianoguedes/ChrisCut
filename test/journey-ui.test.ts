@@ -225,6 +225,13 @@ describe("Edit with AI: the build, the Review, the timeline", () => {
     const lane = page.locator('.tl-stretches [data-act="stretch"]');
     await expect.poll(() => lane.count()).toBeGreaterThan(0);
     expect(await lane.last().textContent()).toMatch(/^\d+ · /);
+    // Every lane is beside its name: the Stretches lane is as tall as its head (it was a track's height, and every name below it sat 32 px above its lane).
+    const tops = await page.evaluate(() => {
+      const top = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].map((e) => Math.round(e.getBoundingClientRect().top));
+      return { heads: top("#timeline .tl-head:not(.tl-head-ruler)"), lanes: top("#timeline .tl-lane") };
+    });
+    expect(tops.heads.length).toBeGreaterThan(2);
+    expect(tops.lanes).toEqual(tops.heads);
     await lane.last().click();
     await expect.poll(isOpen).toBe(true);
     await expect.poll(screen).toBe("review");
