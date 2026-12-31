@@ -337,6 +337,27 @@ describe("whisper.cpp's JSON", () => {
       [2, "dia", 1.3, 1.6, "word"],
       [3, "(risos)", 1.7, 2, "event"],
     ]);
+    // The model writes no full stop; where its own segments end shows only as a timestamp token after the word.
+    const tok = (text: string, from: number, to: number, end = false) => ({ text, offsets: { from, to }, tokens: [{ text }, ...(end ? [{ text: "[_TT_100]" }] : [])] });
+    const said = whisperWords({
+      transcription: [
+        { text: "", offsets: { from: 0, to: 0 }, tokens: [{ text: "[_BEG_]" }] },
+        tok(" aqui", 0, 200),
+        tok(" em", 200, 300),
+        tok(" casa", 300, 500, true),
+        tok(" Mas", 500, 700),
+        tok(" a", 700, 800),
+        tok(" Tia", 800, 900),
+        tok(" Jane", 900, 1100, true),
+        // A segment cut in the middle of a sentence: no capital after it, no full stop.
+        tok(" disse", 1100, 1300),
+        tok(" gente", 1300, 1500),
+        tok("!", 1500, 1550, true),
+        tok(" Tchau", 1600, 1900, true),
+      ],
+    });
+    expect(said.map((w) => w.text).join(" ")).toBe("aqui em casa. Mas a Tia Jane disse gente! Tchau.");
+    expect(said.map((w) => w.id)).toEqual(said.map((_, i) => i));
     expect(whisperLanguage("pt-br")).toBe("pt");
     expect(whisperLanguage("por")).toBe("pt");
     expect(whisperLanguage(undefined)).toBeUndefined();

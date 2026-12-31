@@ -838,3 +838,63 @@ describe("(f) the text follows the AI pass even when the transcript's fetch answ
     expect(errors).toEqual([]);
   });
 });
+
+describe("(g) captions made before the AI pass ended follow its readable text once it arrives", () => {
+  let srv: RunningServer;
+  let agent: ReturnType<typeof analysisAgent>;
+  let release = () => {};
+
+  beforeAll(async () => {
+    const dir = await freshDir("text-editor-flow-ui-recaption");
+    // The same file twice: c1 and c2 get the same words.
+    const file = await makeProject(dir, "Recaption", ["fala", "fala"]);
+    agent = analysisAgent();
+    agent.hold.wait = new Promise<void>((r) => (release = r));
+    srv = await serve(dir, file, agent.query);
+    await openPage(srv.url);
+  });
+  afterAll(async () => {
+    release();
+    await page?.close();
+    await srv?.close();
+  });
+
+  const textOf = async (clip: string) =>
+    (await project()).subtitles.items
+      .filter((it) => it.clip === clip)
+      .map((it) => it.text)
+      .join(" ");
+
+  it("the raw words' captions are made again from the pass's text in the same undo step; a caption the person changed stays", async () => {
+    await openTextMode(page);
+    await waitScreen("editor");
+    const place = page.locator('section.pending[data-todo="fala"]').first();
+    await place.locator('[data-act="script-transcribe"]').click();
+    await place.getByRole("button", { name: t("whisper.go") }).click();
+    // The pass is still running: the captions come from the words as transcribed (no sentence ends).
+    await expect.poll(() => textOf("c1"), { timeout: 60_000 }).toBe("olá, pessoal tudo bem");
+    await expect.poll(() => textOf("c2")).toBe("olá, pessoal tudo bem");
+    expect(agent.passes).toHaveLength(1);
+    // The person rewrites c2's first caption meanwhile.
+    await page.evaluate(() => {
+      const p = structuredClone(window.chrisCut.store.project);
+      const it = p.subtitles.items.find((x) => x.clip === "c2")!;
+      it.text = "Oi";
+      it.words = [{ text: "Oi", start: it.words![0].start, end: it.words![0].end }];
+      window.chrisCut.store.apply(p);
+    });
+    const mine = await textOf("c2");
+    expect(mine.startsWith("Oi")).toBe(true);
+    const depth = await undoDepth();
+    agent.hold.wait = null;
+    release();
+    // The pass's text arrives: c1's captions end at its sentences; no new undo step.
+    await expect.poll(() => textOf("c1"), { timeout: 60_000 }).toBe("Olá, pessoal. Tudo bem.");
+    const after = await project();
+    for (const it of after.subtitles.items.filter((x) => x.clip === "c1")) expect(it.text).not.toMatch(/[.!?] \S/);
+    expect(await undoDepth()).toBe(depth);
+    // c2 was changed by hand: left as it is.
+    expect(await textOf("c2")).toBe(mine);
+    expect(errors).toEqual([]);
+  });
+});

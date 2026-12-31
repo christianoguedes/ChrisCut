@@ -143,20 +143,40 @@ export function whisperLanguage(lang: string | undefined): string | undefined {
 
 interface WhisperJson {
   result?: { language?: string };
-  transcription?: { text?: string; offsets?: { from?: number; to?: number } }[];
+  transcription?: { text?: string; offsets?: { from?: number; to?: number }; tokens?: { text?: string }[] }[];
 }
+
+/** A timestamp token of whisper.cpp's full JSON: it closes one of the model's own segments (a sentence, most of the time). */
+const SEGMENT_END = /^\[_TT_\d+\]$/;
 
 /**
  * whisper.cpp's JSON (one segment per word) → transcript words. A segment
  * with several words shares its time by length; punctuation alone joins the
  * word before; "[BLANK_AUDIO]" and special tokens are dropped; other text in
  * brackets or parentheses ("[Música]", "(risos)") is an audio event.
+ *
+ * The model often writes no full stop: with one segment per word, where its own
+ * segments ended only shows as a timestamp token after the word. A word that
+ * closes one, has no punctuation and is followed by a capital letter (or by
+ * nothing) gets the full stop, so the text reads in sentences and captions
+ * break at them, as with the online engine.
  */
 export function whisperWords(json: WhisperJson): TranscriptWord[] {
   const out: TranscriptWord[] = [];
   const ms = (x: number) => Math.round(x * 1000) / 1000;
   const push = (text: string, start: number, end: number, type: TranscriptWord["type"]) => out.push({ id: out.length, text, start: ms(start), end: ms(Math.max(start, end)), type });
+  /** Ids of the words that close one of the model's segments. */
+  const closes = new Set<number>();
+  // The closing timestamp comes after the word's own tokens, or alone (before them it would open a segment).
+  const closing = (seg: NonNullable<WhisperJson["transcription"]>[number]) => {
+    const tokens = seg.tokens ?? [];
+    return tokens.some((k, i) => (i > 0 || tokens.length === 1) && SEGMENT_END.test(String(k.text ?? "").trim()));
+  };
+  let closed = false;
   for (const seg of json.transcription ?? []) {
+    // The segment before this one closed a sentence: its last word (the last one so far) is the one.
+    if (closed && out.length) closes.add(out.length - 1);
+    closed = closing(seg);
     const text = String(seg.text ?? "").trim();
     const from = Number(seg.offsets?.from);
     const to = Number(seg.offsets?.to);
@@ -184,6 +204,13 @@ export function whisperWords(json: WhisperJson): TranscriptWord[] {
       push(p, at, at + len, "word");
       at += len;
     }
+  }
+  if (closed && out.length) closes.add(out.length - 1);
+  for (const n of closes) {
+    const w = out[n];
+    if (!w || w.type !== "word" || /[\p{P}\p{S}]$/u.test(w.text)) continue;
+    const next = out.slice(n + 1).find((x) => x.type === "word");
+    if (!next || /^\p{Lu}/u.test(next.text)) w.text += ".";
   }
   return out;
 }

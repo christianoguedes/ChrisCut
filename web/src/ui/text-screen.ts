@@ -44,7 +44,7 @@ import {
 import { applyCaptionTranslation } from "../../../src/core/caption-translate.js";
 import { applyJumpZoom, applyReview, LEVEL_KINDS, removeJumpZoom, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
 import { lengthOf } from "../../../src/core/edit.js";
-import { frameSize } from "../../../src/schema/project.js";
+import { frameSize, type Project } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import type { JobSummary } from "../../../src/server/types.js";
 import { fmtNumber, t, tn, type MessageKey } from "../../../src/i18n/index.js";
@@ -566,6 +566,8 @@ export class TextScreen {
     const want = [...this.transcribed.keys()].filter((id) => used.has(id) && !this.have.has(id) && !this.pending.has(id));
     if (!want.length) return;
     let again = false;
+    /** Transcripts whose readable text (the AI pass) arrived now, as they were before it. */
+    const raw: ScriptSources = new Map();
     await Promise.all(
       want.map(async (id) => {
         this.pending.add(id);
@@ -573,7 +575,9 @@ export class TextScreen {
         try {
           const b = await api.transcript(id);
           if (b) {
-            this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis, envelope: this.scripts.get(id)?.envelope });
+            const old = this.scripts.get(id);
+            if (old && !old.analysis && b.analysis) raw.set(id, old);
+            this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis, envelope: old?.envelope });
             if (!this.scripts.get(id)!.envelope) void withEnvelope(this.scripts, id);
             // Changed again while this one was on its way (the AI pass stored its analysis right after the
             // transcript): this answer may be the older bundle, so it is fetched again.
@@ -588,8 +592,33 @@ export class TextScreen {
       }),
     );
     this.changed();
+    this.recaption(raw);
     this.captionNew();
     if (again) void this.load(true);
+  }
+
+  /**
+   * A transcript's readable text arrived (the AI pass ends after the transcript itself, and its
+   * captions were made from the raw words meanwhile, with no punctuation to end a phrase at):
+   * the captions of its clips that nobody touched since are made again from it, as part of the
+   * step that made them. A translation is left alone.
+   */
+  private recaption(raw: ScriptSources): void {
+    const p = this.store.project;
+    if (!raw.size || !p.subtitles.items.length || p.subtitles.language) return;
+    type Item = Project["subtitles"]["items"][number];
+    const of = (q: Project, clip: string) => q.subtitles.items.filter((it) => it.clip === clip);
+    const same = (a: Item[], b: Item[]) =>
+      a.length === b.length && a.every((x, i) => x.text === b[i].text && Math.abs(x.start - b[i].start) < 1e-3 && Math.abs(x.end - b[i].end) < 1e-3);
+    const clips = p.clips.filter((c) => raw.has(c.asset) && of(p, c.id).length).map((c) => c.id);
+    if (!clips.length) return;
+    const before: ScriptSources = new Map(this.scripts);
+    for (const [id, s] of raw) before.set(id, s);
+    const was = captionsFromScript(p, this.sources, buildScript(p, this.sources, before), clips);
+    const untouched = clips.filter((id) => same(of(p, id), of(was, id)));
+    if (!untouched.length) return;
+    const next = captionsFromScript(p, this.sources, buildScript(p, this.sources, this.scripts), untouched);
+    if (untouched.some((id) => !same(of(p, id), of(next, id)))) this.store.amend(next);
   }
 
   /** Transcribed from here: its captions come right away (one undo step), unless it has some already. */
