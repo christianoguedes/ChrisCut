@@ -33,7 +33,7 @@ import type { AgentQuery } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { JobSummary } from "../src/server/types.js";
 import { fakeAgent, type FakeAgent } from "./fake-agent.js";
-import { freshDir, openTextMode } from "./helpers.js";
+import { freshDir, openTextMode, textNext, textNextStep } from "./helpers.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_WHISPER = path.join(HERE, "fake-whisper.mjs");
@@ -172,8 +172,8 @@ const waitScreen = (s: string, timeout = 60_000) => expect.poll(screen, { timeou
 const undoDepth = () => page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
 const undo = () => page.evaluate(() => window.chrisCut.store.undo());
 const redo = () => page.evaluate(() => window.chrisCut.store.redo());
-const next = () => page.locator("[data-act=journey-next]").click();
-const nextStep = () => page.locator("[data-act=journey-next] .tm-next-step").textContent();
+const next = async () => (await textNext(page)).click();
+const nextStep = () => textNextStep(page);
 /** The editor's tab on show: "cut" (the text) or "captions". */
 const tabNow = () => page.locator("[data-act=text-tab][aria-checked=true]").getAttribute("data-tab");
 /** Text mode (it opens on the editor), then More actions › Sources: a tool of the editor. */
@@ -355,7 +355,7 @@ describe("(a) The editor's tools, one after another", () => {
     await page.locator(".script-text .w").first().waitFor();
     await expect.poll(struckMarks).toBe(0);
     await shot("e1-editor-cut");
-    expect(await nextStep()).toBe(t("textShell.finishEdit"));
+    expect(await nextStep()).toBe(t("textShell.finish"));
     expect(await undoDepth()).toBe(depth0 + 2);
     await page.locator("[data-act=text-tab][data-tab=captions]").click();
     await expect.poll(tabNow).toBe("captions");
@@ -363,7 +363,7 @@ describe("(a) The editor's tools, one after another", () => {
     expect(content(await project())).toBe(content(after.review));
     await page.locator("[data-act=capl-make]").click();
     await expect.poll(undoDepth).toBe(depth0 + 3);
-    expect(await nextStep()).toBe(t("textShell.finishEdit"));
+    expect(await nextStep()).toBe(t("textShell.finish"));
     const p = await project();
     after.captions = p;
     expect(p.subtitles.items.length).toBeGreaterThan(0);
@@ -437,7 +437,7 @@ describe("(b) both files on the timeline, transcribed in place, and (c) a later 
     expect(await undoDepth()).toBe(depth);
     // Finish applies them (one undo) and leaves, with what this visit added.
     expect(await nextStep()).toBe(t("textShell.finishEdit"));
-    await page.locator("[data-act=journey-next].finish").click();
+    await next();
     await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(await undoDepth()).toBe(depth + 1);
     auto = await project();

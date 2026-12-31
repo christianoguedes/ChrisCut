@@ -247,11 +247,10 @@ describe("Text mode: the shell", () => {
       expect(Math.round(preview.y)).toBe(Math.round(content.y));
       expect(Math.round(assist.y)).toBe(Math.round(content.y));
       expect(content.width).toBeGreaterThanOrEqual(520);
-      // The columns run down to the bottom rows (the journey's footer, then the compact timeline).
+      // The columns run down to the compact timeline: the editor has no footer row (its Finish is the top bar's).
       const tl = await box(".tm-tl");
-      const foot = await box(".tm-foot");
-      expect(Math.round(content.y + content.height)).toBe(Math.round(foot.y));
-      expect(Math.round(foot.y + foot.height)).toBe(Math.round(tl.y));
+      expect(await visible(".tm-foot")).toBe(false);
+      expect(Math.round(content.y + content.height)).toBe(Math.round(tl.y));
       expect(Math.round(tl.y + tl.height)).toBe(800);
       expect(tl.height).toBeGreaterThan(0);
       // The top bar fits: the Finish button is inside the window.
@@ -849,16 +848,17 @@ describe("Text mode is the editor (docs/AI-JOURNEY.md 24)", () => {
     expect(await tab("captions").getAttribute("aria-checked")).toBe("false");
     expect(await tab("cut").textContent()).toBe(t("textShell.step3"));
     expect(await tab("captions").textContent()).toBe(t("textShell.step4"));
-    // The Cut tab's footer: no Back, one green Finish.
+    // The Cut tab: no footer row, no Back, one green Finish (the top bar's).
     expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
-    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.finishEdit"));
-    expect(await page.locator("[data-act=journey-next].finish").count()).toBe(1);
+    expect(await visible(".tm-foot")).toBe(false);
+    expect(await page.locator("[data-act=journey-next]").count()).toBe(0);
+    expect(await page.locator("[data-act=text-finish]").textContent()).toBe(t("textShell.finish"));
     await tab("captions").click();
     await expect.poll(() => tab("captions").getAttribute("aria-checked")).toBe("true");
     expect(await tab("cut").getAttribute("aria-checked")).toBe("false");
     expect(await visible(".tm-screen-editor .script-body")).toBe(false);
     expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
-    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.finishEdit"));
+    expect(await page.locator("[data-act=text-finish]").textContent()).toBe(t("textShell.finish"));
     await tab("cut").click();
     await expect.poll(() => tab("cut").getAttribute("aria-checked")).toBe("true");
     expect(await visible(".tm-screen-editor .script-body")).toBe(true);
@@ -870,7 +870,7 @@ describe("Text mode is the editor (docs/AI-JOURNEY.md 24)", () => {
       });
     }
     await tab("captions").click();
-    await page.locator("[data-act=journey-next]").click();
+    await page.locator("[data-act=text-finish]").click();
     await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(await page.evaluate(() => window.__tm().screen)).toBe(null);
     expect(errors).toEqual([]);

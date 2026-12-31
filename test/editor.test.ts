@@ -114,6 +114,19 @@ describe("timeline editing", () => {
     const tl = page.locator("#timeline");
     const stage = page.locator("#stage");
     const h0 = (await tl.boundingBox())!.height;
+    // By itself the timeline is as tall as its tracks ask, between its usual share of the window and a larger one.
+    const view = page.viewportSize()!.height;
+    const need = await page.evaluate(() => parseFloat(document.getElementById("timeline")!.style.getPropertyValue("--tl-need")));
+    expect(need).toBeGreaterThan(150);
+    expect(Math.round(h0)).toBe(Math.round(Math.min(Math.max(need, view * 0.31), view * 0.42)));
+    // More tracks: taller, up to that limit; the tracks gone, back as it was.
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, tracks: [...s.project.tracks, ...["x1", "x2", "x3", "x4"].map((id) => ({ id, name: id, hidden: false, muted: false, locked: false }))] });
+    });
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(view * 0.42));
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(h0));
     const s0 = (await stage.boundingBox())!.height;
     const g = (await page.locator(".tl-resize").boundingBox())!;
     await page.mouse.move(g.x + 300, g.y + g.height / 2);

@@ -17,7 +17,7 @@ import type { Transcript } from "../src/core/transcript.js";
 import { fmtNumber, t, tn } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { icon } from "../web/src/ui/icons.js";
-import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
+import { closeTextMode, freshDir, openTextMode, textNextWhat } from "./helpers.js";
 
 const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
 function transcript(assetId: string, texts: string[]): Transcript {
@@ -57,7 +57,7 @@ const pauseChoice = (v: number) => page.locator(".ctx-menu.pc-menu .ctx-item", {
 const panel = () => page.locator(".te-sugs.te-sugs-top");
 const cutOf = () => page.locator(".te-sugs-top .te-sug-of").textContent();
 /** The next button's small line, without the shell's "Next step" in front. */
-const nextWhat = async () => ((await page.locator("[data-act=journey-next] .tm-next-what").textContent()) ?? "").replace(t("textShell.nextStep"), "").replace(/^ · /, "");
+const nextWhat = () => textNextWhat(page);
 
 const shotDir = process.env.TEXT_SHOTS;
 
@@ -890,7 +890,8 @@ describe("the editor's toolbars (E1.1, E1.2) and views", () => {
     expect(await page.locator('.te-sug-kind[data-kind="pausa"] .te-sug-count').textContent()).toBe(t("script.kindStays", { n: 2 }));
     expect(await apply.isDisabled()).toBe(true);
     expect(await page.locator(".te-sug-len").isVisible()).toBe(false);
-    expect(await nextWhat()).toBe(t("textShell.toTimeline"));
+    // Nothing struck: the green Finish only leaves.
+    expect(await nextWhat()).toBe("");
     expect(await page.locator(".tm-steps").count()).toBe(0);
     expect(await cutOf()).toBe(t("script.cutOf", { i: 1, n: 2 }));
     await page.locator('[data-act="sug-next"]').click();

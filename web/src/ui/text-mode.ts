@@ -359,7 +359,7 @@ export class TextMode {
     // The top bar: the mode switch and the green Finish button.
     // From Edit with AI, the one way out goes back to it (11.5).
     for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="mode-timeline"]')) b.onclick = () => (this.aiLink ? this.backToJourney() : this.close());
-    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="text-finish"]')) b.onclick = () => this.finishStep();
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="text-finish"]')) b.onclick = () => (this.topFinish ? this.topFinish() : this.finishStep());
     document.querySelector<HTMLButtonElement>('[data-act="mode-text"]')!.onclick = () => this.open();
 
     // The compact timeline (empty until it is built: the stub throws).
@@ -906,6 +906,10 @@ export class TextMode {
    * and a button built anew under the pointer would lose that click.
    */
   private setFooter(f: FooterSpec | null): void {
+    // A footer that is only "Finish" is the top bar's green button: one Finish on screen, and its row goes to the text.
+    const top = f && f.next.finish && !f.back && !f.secondary ? f.next : null;
+    this.paintTopFinish(top);
+    if (top) f = null;
     this.foot.hidden = !f;
     if (!f) return void this.foot.replaceChildren();
     const fb = this.footButtons;
@@ -951,6 +955,26 @@ export class TextMode {
     if (f.secondary) want.push(fb.secondary);
     want.push(next);
     if (want.length !== this.foot.children.length || want.some((el, i) => this.foot.children[i] !== el)) this.foot.replaceChildren(...want);
+  }
+
+  /** What the top bar's Finish does when the screen's footer is only that button (null: it leaves Text mode). */
+  private topFinish: (() => void) | null = null;
+
+  /** The top bar's Finish: the screen's own finish (its name, what it applies), or the plain way out. */
+  private paintTopFinish(n: FooterSpec["next"] | null): void {
+    this.topFinish = n ? () => void (!n.busy && !n.disabled && n.onClick()) : null;
+    const step = n?.step ?? t("textShell.finish");
+    const what = n?.what ?? "";
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="text-finish"]')) {
+      const key = `${step}|${what}`;
+      if (b.dataset.paint !== key) {
+        b.dataset.paint = key;
+        b.replaceChildren(inlineIcon("check", 16), h("span", { class: "tm-finish-step" }, step), ...(what ? [h("span", { class: "tm-finish-what" }, what)] : []));
+      }
+      b.disabled = !!(n?.busy || n?.disabled);
+      if (n?.tip) b.dataset.tip = n.tip;
+      else delete b.dataset.tip;
+    }
   }
 
   private readonly footButtons = {

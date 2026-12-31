@@ -256,6 +256,7 @@ export class TimelineView {
     this.content.replaceChildren(this.ruler(duration), ...(stretches ? [stretches] : []), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.markShade, this.playhead, this.guide);
     this.drawMarks();
     this.heads.replaceChildren(...this.headRows(p));
+    this.askHeight(`${p.tracks.length}|${this.laneH}|${stretches ? 1 : 0}`);
     if (this.renaming?.focus) {
       this.renaming.focus = false;
       const input = this.heads.querySelector<HTMLInputElement>("input.rename");
@@ -265,6 +266,23 @@ export class TimelineView {
     this.setTime(this.env.time());
     this.updateToolbar();
     this.updateZoomBar();
+  }
+
+  /**
+   * The height that shows every track (`--tl-need`): the page gives the timeline that much,
+   * between its usual share of the window and a larger one, unless the person dragged its
+   * top line. Measured only when the rows change (tracks, their height, the Stretches lane).
+   */
+  private heightKey = "";
+  private askHeight(key: string): void {
+    if (key === this.heightKey) return;
+    // (the rows themselves: the column's own scroll height is never less than the room it has)
+    let rows = 0;
+    for (const row of this.heads.children) rows += (row as HTMLElement).offsetHeight;
+    if (!rows) return; // not on screen yet
+    this.heightKey = key;
+    const need = this.toolbar.offsetHeight + rows + this.zoombar.offsetHeight + 4;
+    this.root.parentElement?.style.setProperty("--tl-need", `${need}px`);
   }
 
   setTime(tt: number, follow = false): void {
