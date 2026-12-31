@@ -3,7 +3,7 @@ import { applyIcons, icon, inlineIcon, setIcon } from "./ui/icons.js";
 import { PreviewZoom } from "./ui/preview-zoom.js";
 import { PreviewSpeed } from "./ui/preview-speed.js";
 import { FormatMenu } from "./ui/format-menu.js";
-import { h } from "./ui/dom.js";
+import { h, leftText } from "./ui/dom.js";
 import { PROJECT_TOO_NEW, updateButton } from "./ui/update-required.js";
 import { installTooltips } from "./ui/tooltip.js";
 import { api, connectEvents } from "./api.js";
@@ -1132,7 +1132,7 @@ function updatePrep(job: JobSummary): void {
   const running = list.filter((j) => j.status === "running");
   const pct = running.length ? Math.round((running.reduce((a, j) => a + j.progress, 0) / running.length) * 100) : 0;
   el.innerHTML = `${icon("refresh")}<span class="prep-n">${list.length > 1 ? `${list.length} · ` : ""}${pct}%</span>`;
-  const lines = list.map((j) => `${j.label} — ${j.status === "queued" ? t("main.prepQueued") : `${Math.round(j.progress * 100)}%`}`);
+  const lines = list.map((j) => `${j.label} — ${j.status === "queued" ? t("main.prepQueued") : [`${Math.round(j.progress * 100)}%`, leftText(j.left)].filter(Boolean).join(" · ")}`);
   el.dataset.tip = [t("main.prepTitle"), ...lines].join("\n");
   el.setAttribute("aria-label", t("main.prepTitle"));
 }
@@ -1165,7 +1165,8 @@ function showJob(job: JobSummary): void {
   } else if (job.status === "error") {
     body = `<div>${escapeHtml(job.error ?? t("main.error"))}</div>`;
   } else if (job.status === "running" || job.status === "queued") {
-    body = `<div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div>`;
+    const left = job.status === "running" ? leftText(job.left) : "";
+    body = `<div class="bar-line"><div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div>${left ? `<span class="left">${escapeHtml(left)}</span>` : ""}</div>`;
   }
   el.innerHTML = `<div class="row"><b class="t" title="${escapeHtml(title)}">${title}</b><span class="st">${job.status === "running" ? `${stage} ${pct}%`.trim() : statusLabel(job.status)}</span>
     <button class="x ib sm flat" data-tip="${job.status === "running" || job.status === "queued" ? t("common.cancel") : t("common.close")}" aria-label="${job.status === "running" || job.status === "queued" ? t("common.cancel") : t("common.close")}">${icon("close")}</button></div>${body}`;

@@ -358,7 +358,7 @@ body.left-collapsed .collapse.left:hover, body.right-collapsed .collapse.right:h
 .status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #c44; }
 
 /* ---------- timeline ---------- */
-.timeline { grid-area: tl; background: var(--panel); border-top: 1px solid var(--line); height: var(--tl-h, 31vh); min-height: 150px; }
+.timeline { grid-area: tl; background: var(--panel); border-top: 1px solid var(--line); height: var(--tl-h, clamp(31vh, var(--tl-need, 0px), 42vh)); min-height: 150px; }
 /* The line between the preview and the timeline: drag to resize. */
 .tl-resize { grid-area: tl; align-self: start; height: 7px; margin-top: -4px; cursor: row-resize; z-index: 20; position: relative; }
 .tl-resize::after { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: transparent; transition: background .12s; }
@@ -504,6 +504,9 @@ body.dz-dragging, body.dz-dragging * { cursor: grabbing !important; user-select:
 .job .row .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job .row .st { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 .job .row .x { flex: none; }
+.job .bar-line { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.job .bar-line .bar-bg { flex: 1; min-width: 0; margin-top: 0; }
+.job .bar-line .left { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .bar-bg { height: 4px; background: var(--panel-2); border-radius: 2px; margin-top: 6px; overflow: hidden; }
 .bar-fg { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
 .job.done .bar-fg { background: #4c8; }

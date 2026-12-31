@@ -50,7 +50,7 @@ import type { JobSummary } from "../../../src/server/types.js";
 import { fmtNumber, t, tn, type MessageKey } from "../../../src/i18n/index.js";
 import { api, textAiFailure, withEnvelope } from "../api.js";
 import type { EditorStore } from "../state/store.js";
-import { fmtDuration, h } from "./dom.js";
+import { fmtDuration, h, leftText } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { pauseCombo } from "./pause-combo.js";
 import { buildReview, cutsSession } from "./text-steps/cuts.js";
@@ -1018,7 +1018,7 @@ export class TextScreen {
       box.replaceChildren(
         h("span", { class: "script-stage" }, job.stage ?? t("transcription.queued")),
         h("span", { class: "bar-bg script-bar" }, h("span", { class: "bar-fg", style: { width: `${pct}%` } })),
-        h("span", { class: "script-pct" }, `${pct}%`),
+        h("span", { class: "script-pct" }, [`${pct}%`, job.status === "running" ? leftText(job.left) : ""].filter(Boolean).join(" · ")),
         iconButton("close", t("common.cancel"), () => void api.cancel(job.id), { cls: "sm flat" }),
       );
       return;
@@ -1992,7 +1992,8 @@ export class TextScreen {
   }
 
   /**
-   * The footer: one green Finish that leaves for the timeline. On the Cut tab, with
+   * The way out: one green Finish that leaves for the timeline (the shell draws a footer
+   * that is only Finish as the top bar's button). On the Cut tab, with
    * proposed cuts struck, it says how many go and removes them first (one undo), so no
    * struck cut is ever dropped silently ("Remove N" above the text does the same).
    */
@@ -2009,8 +2010,8 @@ export class TextScreen {
     }
     ctx.setFooter({
       next: {
-        step: t("textShell.finishEdit"),
-        what: n ? tn("textCuts.applies", n) : t("textShell.toTimeline"),
+        step: n ? t("textShell.finishEdit") : t("textShell.finish"),
+        what: n ? tn("textCuts.applies", n) : "",
         finish: true,
         onClick: () => {
           if (n) this.applySugs();

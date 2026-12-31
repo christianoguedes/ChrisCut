@@ -13,7 +13,7 @@ import type { JobSummary, RenderDefaults, RenderPerformance } from "../../../src
 import { marksRange } from "../../../src/core/marks.js";
 import { api } from "../api.js";
 import { desktop } from "../desktop.js";
-import { h } from "./dom.js";
+import { h, leftText } from "./dom.js";
 import { digestBlock } from "./digest-block.js";
 import { pickFolder } from "./filebrowser.js";
 import { iconButton, inlineIcon } from "./icons.js";
@@ -220,7 +220,7 @@ export class RenderDialog {
         job.status === "queued" ? t("common.queued") : job.stage === "proxies" ? t("render.stageProxies") : job.stage === "legendas" ? t("render.stageCaptions") : t("render.stageRender");
       this.progress.hidden = false;
       this.progress.replaceChildren(
-        h("div", { class: "rd-stage" }, h("span", {}, stage), h("b", {}, `${pct}%`)),
+        h("div", { class: "rd-stage" }, h("span", {}, stage), h("b", {}, [`${pct}%`, job.status === "running" ? leftText(job.left) : ""].filter(Boolean).join(" · "))),
         h("div", { class: "bar-bg" }, h("div", { class: "bar-fg", style: { width: `${pct}%` } })),
       );
       return;

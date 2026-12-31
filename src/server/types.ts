@@ -169,6 +169,8 @@ export interface JobSummary {
   assetId?: string;
   /** Background work shown elsewhere (an animation's render when idle shows on its clip): no notice unless it fails. */
   quiet?: boolean;
+  /** Seconds left, by how fast the progress has moved lately (jobs.ts `timeLeft`); absent until that can be told. */
+  left?: number;
 }
 
 // ---------------------------------------------------------------- recursos (reusable assets)

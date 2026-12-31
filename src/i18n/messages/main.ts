@@ -12,6 +12,7 @@ export default {
   "main.autosaveTip": { en: "Changes are saved automatically to the project file", pt: "As alterações são salvas automaticamente no arquivo do projeto", es: "Los cambios se guardan automáticamente en el archivo del proyecto", zh: "更改会自动保存到项目文件" },
   "main.keyframeHint": { en: "Turn on animation (the stopwatch) for a property in the inspector to create keyframes.", pt: "Ative a animação (o cronômetro) de uma propriedade no inspetor para criar keyframes.", es: "Activa la animación (el cronómetro) de una propiedad en el inspector para crear fotogramas clave.", zh: "在检查器中为某个属性开启动画（秒表图标）即可创建关键帧。" },
   "main.prepTitle": { en: "Preparing for the preview", pt: "Preparando para o preview", es: "Preparando para el preview", zh: "正在为预览做准备" },
+  "main.timeLeft": { en: "{time} left", pt: "falta {time}", es: "faltan {time}", zh: "剩余 {time}" },
   "main.prepQueued": { en: "waiting", pt: "na fila", es: "en espera", zh: "等待中" },
   "main.jobReverse": { en: "Reversed preview: {label}", pt: "Prévia ao contrário: {label}", es: "Vista previa al revés: {label}", zh: "倒放预览：{label}" },
   "main.jobProxy": { en: "Optimizing for the preview: {label}", pt: "Otimizando para a prévia: {label}", es: "Optimizando para la vista previa: {label}", zh: "正在为预览优化：{label}" },

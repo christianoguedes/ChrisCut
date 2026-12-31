@@ -71,6 +71,7 @@
   "test/import-journey-ui.test.ts": 3,
   "test/import-journey.test.ts": 1,
   "test/inspector-tabs.test.ts": 13,
+  "test/jobs.test.ts": 1,
   "test/journey-core.test.ts": 1,
   "test/journey-draft.test.ts": 1,
   "test/journey-sim.test.ts": 1,

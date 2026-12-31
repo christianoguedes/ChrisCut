@@ -26,7 +26,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -233,10 +233,18 @@ export async function whisperTranscribe(o: WhisperRun): Promise<{ language: stri
   const threads = Math.max(1, Math.min(8, (os.availableParallelism?.() ?? os.cpus().length) - 1));
   const lang = whisperLanguage(o.language) ?? "auto";
   const args = ["-m", o.model, "-f", o.wav, "-l", lang, "-t", String(threads), "--output-json-full", "--max-len", "1", "--split-on-word", "--print-progress", "-of", o.outBase];
+  // The sound's length, from the WAV's size (16 kHz, mono, 16 bits), to place the words whisper-cli writes as it goes.
+  const seconds = await stat(o.wav).then((s) => Math.max(0, s.size - 44) / 32_000, () => 0);
   await new Promise<void>((resolve, reject) => {
     const child = spawn(o.bin, args, { windowsHide: true, signal: o.signal });
     let tail = "";
     let buf = "";
+    let done = 0;
+    const tell = (f: number) => {
+      if (!(f > done)) return;
+      done = Math.min(1, f);
+      o.onProgress?.(done);
+    };
     const onData = (d: Buffer) => {
       const s = d.toString();
       tail = (tail + s).slice(-4000);
@@ -245,11 +253,20 @@ export async function whisperTranscribe(o: WhisperRun): Promise<{ language: stri
       buf = lines.pop() ?? "";
       for (const line of lines) {
         const m = /progress\s*=\s*(\d+)\s*%/.exec(line);
-        if (m) o.onProgress?.(Math.min(1, Number(m[1]) / 100));
+        if (m) tell(Number(m[1]) / 100);
       }
     };
     child.stderr.on("data", onData);
-    child.stdout.on("data", () => {});
+    // whisper-cli says its progress only every 5% of the file (minutes apart in a long one); the
+    // words it prints after each 30 seconds of sound say where it is much more often.
+    let out = "";
+    child.stdout.on("data", (d: Buffer) => {
+      if (!seconds) return;
+      out = (out + d.toString()).slice(-2000);
+      const all = [...out.matchAll(/-->\s*(\d+):(\d\d):(\d\d)[.,](\d{3})\]/g)];
+      const m = all[all.length - 1];
+      if (m) tell(Math.min(0.99, (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000) / seconds));
+    });
     child.on("error", (err: NodeJS.ErrnoException) => {
       if (o.signal?.aborted) return reject(err);
       reject(new Error(err.code === "ENOENT" ? t("whisper.noBinary") : t("whisper.failed", { message: err.message })));

@@ -1,4 +1,6 @@
 /** Tiny DOM helpers for the panels. */
+import { t } from "../../../src/i18n/index.js";
+
 type Props = Record<string, unknown> & { class?: string; style?: string | Partial<CSSStyleDeclaration> };
 type Child = Node | string | null | undefined | false;
 
@@ -33,6 +35,14 @@ export function fmtBytes(n: number): string {
     i++;
   } while (n >= 1024 && i < u.length - 1);
   return `${n.toFixed(n < 10 ? 1 : 0)} ${u[i]}`;
+}
+
+/** "2:10 left" for a job's seconds left (JobSummary.left); "" when the server cannot tell yet. */
+export function leftText(seconds: number | undefined): string {
+  if (!seconds || seconds < 1) return "";
+  const s = Math.round(seconds);
+  const time = s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return t("main.timeLeft", { time });
 }
 
 export function fmtDuration(t: number): string {
