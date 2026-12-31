@@ -1884,6 +1884,9 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .tcell > label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .speed-val { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .speed-val .sc { min-width: 0; flex: 1; }
+/* The speed shares its cell with the reverse button and the presets' arrow: a wider column, or its value has no room to show. */
+.insp section.tgrid:has(> .speed-cell) { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.6fr); column-gap: 5px; }
+.insp section.tgrid:has(> .speed-cell) > .tcell > label { letter-spacing: .2px; }
 .insp .tgrid .speed-presets { grid-column: 1 / -1; display: flex; }
 .insp .tgrid .speed-presets button { flex: 1; }
 

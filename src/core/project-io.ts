@@ -192,9 +192,9 @@ export function newProject(name: string, aspect: Aspect = "9:16", fps = 30, o: {
     // New projects start with the UFCAT animated subtitles (word by word, made with HyperFrames on export).
     subtitles: { style },
     tracks: [
-      { id: "v1", name: "Base" },
-      { id: "v2", name: "Meio" },
-      { id: "v3", name: "Topo" },
+      { id: "v1", name: t("edit.trackBase") },
+      { id: "v2", name: t("edit.trackMiddle") },
+      { id: "v3", name: t("edit.trackTop") },
     ],
   };
 }

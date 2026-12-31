@@ -45,7 +45,7 @@ import { openMediaWindow, type MediaWindowAt } from "./ui/media-window.js";
 import { BackgroundMark } from "./ui/background-mark.js";
 import { AppUpdateMark } from "./ui/app-update.js";
 import type { ReframeSettings } from "../../src/core/reframe.js";
-import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
+import { addClip, addTrack, applyDissolve, changeFormat, emptyTrack, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { frameSize, KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t, tn } from "../../src/i18n/index.js";
@@ -278,7 +278,8 @@ function transcribeAsset(assetId: string): void {
   if (!clip) {
     const end = Math.max(0, ...p.clips.map((c) => c.start + lengthOf(c, store.media, p.assets)));
     const video = p.tracks.find((tr) => p.clips.some((c) => c.track === tr.id && store.media[c.asset]?.kind === "video"));
-    let trackId = video?.id;
+    // No video yet: the lowest track that holds nothing (a new project's own), before a new one is made.
+    let trackId = video?.id ?? emptyTrack(p);
     if (!trackId) {
       const r = addTrack(p);
       p = r.project;

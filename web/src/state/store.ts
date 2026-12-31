@@ -339,8 +339,14 @@ export class EditorStore {
     try {
       return parseProject(p);
     } catch (e) {
+      // Told like a failed save (the top bar's mark, a message), then the saving goes on as it was:
+      // left as "error", the save still waiting for the edit before this one was dropped, and the
+      // file kept what the person had just changed or undone until some later edit.
+      const was = this.saveState;
       this.saveState = "error";
       this.saveError = (e as Error).message;
+      this.emit("save");
+      this.saveState = was;
       this.emit("save");
       return null;
     }

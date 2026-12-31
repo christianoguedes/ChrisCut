@@ -138,6 +138,8 @@ export class TimelineView {
   private ears = div("tl-ears");
   private earShift = 0;
   private pps = 0; // pixels per second; 0 = fit on next render
+  /** The fit was made for an empty timeline: the first thing put on it fits again (else a whole video showed as its first second). */
+  private fitEmpty = false;
   private magnet = true;
   /** Height of the track lanes (px): taller lanes show the sound wave bigger. */
   private laneH = LANE_HEIGHTS.includes(Number(localStorage.getItem("chrisCut.laneHeight"))) ? Number(localStorage.getItem("chrisCut.laneHeight")) : LANE_HEIGHTS[1];
@@ -245,7 +247,7 @@ export class TimelineView {
     if (!p) return;
     this.root.style.setProperty("--lane-h", `${this.laneH}px`);
     const duration = this.duration();
-    if (this.pps <= 0) this.fit();
+    if (this.pps <= 0 || (this.fitEmpty && !this.isEmpty())) this.fit();
     const width = (duration + TAIL_S) * this.pps;
     this.content.style.width = `${Math.max(width, this.scroll.clientWidth)}px`;
     const stretches = this.stretchLane();
@@ -285,13 +287,21 @@ export class TimelineView {
 
   fit(): void {
     const w = Math.max(200, this.scroll.clientWidth - 24);
+    this.fitEmpty = this.isEmpty();
     this.pps = w / Math.max(1, this.duration());
+  }
+
+  /** Nothing on the timeline yet. */
+  private isEmpty(): boolean {
+    const p = this.store.project;
+    return !p.clips.length && !p.subtitles.items.length && !p.duration;
   }
 
   zoom(factor: number, anchorX?: number): void {
     const anchor = anchorX ?? this.scroll.clientWidth / 2;
     const tAtAnchor = (this.scroll.scrollLeft + anchor) / this.pps;
     this.pps = Math.min(2000, Math.max(2, this.pps * factor));
+    this.fitEmpty = false;
     this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
     this.render();
     this.scroll.scrollLeft = tAtAnchor * this.pps - anchor;
@@ -630,6 +640,7 @@ export class TimelineView {
   showRange(start: number, end: number): void {
     const cw = Math.max(1, this.scroll.clientWidth);
     this.pps = Math.min(2000, Math.max(2, cw / Math.max(1e-3, end - start)));
+    this.fitEmpty = false;
     this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
     this.render();
     this.scroll.scrollLeft = start * this.pps;
@@ -647,6 +658,7 @@ export class TimelineView {
   applyView(): void {
     const v = this.store.view;
     this.pps = v.zoom ?? 0;
+    this.fitEmpty = false;
     this.magnet = v.snap ?? true;
     this.render();
   }
@@ -1905,9 +1917,11 @@ export class TimelineView {
    * Where a dragged library file lands: the track under the pointer ("new" below the
    * tracks or over the captions) and the start under the pointer, snapped by
    * whichever of its two edges is nearer a snap point (Alt: no snapping).
+   * The first file of an empty timeline starts at 0: the empty lanes are one second
+   * wide, and a start under the pointer left a fraction of a second of black before it.
    */
   private dropPlace(clientX: number, clientY: number, len: number, points: number[], alt: boolean): { lane: string; start: number; snapped: number | null } {
-    const raw = this.timeAt(clientX);
+    const raw = this.isEmpty() && !alt ? 0 : this.timeAt(clientX);
     let start = raw;
     let snapped: number | null = null;
     if (this.magnet && !alt) {

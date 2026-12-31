@@ -17,7 +17,7 @@
  */
 import { folderName } from "../../../src/core/folder-names.js";
 import { iconButton, inlineIcon } from "./icons.js";
-import { addClip, addTrack } from "../../../src/core/edit.js";
+import { addClip, addTrack, emptyTrack } from "../../../src/core/edit.js";
 import { isAnimationAsset, type Asset, type Project } from "../../../src/schema/project.js";
 import { api } from "../api.js";
 import { pickFiles } from "./filebrowser.js";
@@ -254,11 +254,16 @@ export class Library {
 
   private insert(assetId: string): void {
     let p: Project = this.store.project;
-    const r = addTrack(p);
-    p = r.project;
+    // On a track of its own, so it never lands over a clip; the first file of an empty timeline takes the lowest empty track.
+    let trackId = p.clips.length ? undefined : emptyTrack(p);
+    if (!trackId) {
+      const r = addTrack(p);
+      p = r.project;
+      trackId = r.trackId;
+    }
     const { project, clipId } = addClip(p, this.store.media, {
       assetId,
-      trackId: r.trackId,
+      trackId,
       start: this.env.time(),
     });
     if (this.store.apply(project))

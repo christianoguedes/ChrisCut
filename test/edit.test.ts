@@ -41,6 +41,10 @@ describe("edit operations", () => {
     const img = addClip(base, sources, { assetId: "img", trackId: "v2", start: 0 });
     const ci = img.project.clips.find((c) => c.id === img.clipId)!;
     expect(ci).toMatchObject({ duration: 5, transform: { fit: "none" } });
+    // A photo larger than the frame is shown whole (at its own size only its middle would show).
+    const photos = new Map(sources).set("img", { kind: "image", duration: 0, width: 4032, height: 3024, hasAudio: false });
+    const big = addClip(base, photos, { assetId: "img", trackId: "v2", start: 0 });
+    expect(big.project.clips.find((c) => c.id === big.clipId)!).toMatchObject({ duration: 5, transform: { fit: "contain" } });
   });
 
   it("moves in time and between tracks", () => {
@@ -198,6 +202,43 @@ describe("Ctrl+D target with no clip selected (defaultDissolveTarget)", () => {
   });
 });
 
+describe("a linked caption dragged past the start of the timeline", () => {
+  const base = (): Project =>
+    parseProject({
+      format: { fps: 30 },
+      assets: [{ id: "v", type: "video", path: "v.mp4" }],
+      tracks: [{ id: "v1", name: "v1" }],
+      clips: [{ id: "c1", asset: "v", track: "v1", start: 2, in: 0, out: 10 }],
+      subtitles: {
+        items: [
+          { id: "s1", clip: "c1", start: 2.5, end: 3.5, text: "um", words: [{ text: "um", start: 2.5, end: 3.5 }] },
+          { id: "s2", clip: "c1", start: 8, end: 9, text: "dois", words: [{ text: "dois", start: 8, end: 9 }] },
+        ],
+      },
+    });
+
+  it("the clip stops at 0 and every caption of it moves as far as the clip did: none before 0, the same words under the same picture", () => {
+    const p = base();
+    // The last caption dragged 5 s to the left; the clip can only go 2 s.
+    const q = syncLinked(p, moveSubtitle(p, 1, 3));
+    expect(q.clips[0].start).toBe(0);
+    expect(q.subtitles.items.map((s) => [s.id, s.start, s.end, s.words![0].start, s.words![0].end])).toEqual([
+      ["s1", 0.5, 1.5, 0.5, 1.5],
+      ["s2", 6, 7, 6, 7],
+    ]);
+    expect(() => parseProject(q)).not.toThrow();
+    // A second pass, as the store runs, changes nothing.
+    expect(syncLinked(p, q)).toEqual(q);
+  });
+
+  it("a drag the clip can follow whole is as before", () => {
+    const p = base();
+    const q = syncLinked(p, moveSubtitle(p, 1, 7));
+    expect(q.clips[0].start).toBe(1);
+    expect(q.subtitles.items.map((s) => [s.start, s.end])).toEqual([[1.5, 2.5], [7, 8]]);
+  });
+});
+
 describe("syncLinked is idempotent after a cut (a second pass, as the store runs, changes nothing)", () => {
   // Linked captions of 1 s, each with two words, over the clips of file "v".
   const caps = (clip: string, from: number, n: number, first = 1) =>
@@ -222,6 +263,26 @@ describe("syncLinked is idempotent after a cut (a second pass, as the store runs
     expect(syncLinked(p, once)).toEqual(once);
     return once;
   };
+
+  it("a word that reaches past its clip's edge never gets a time before 0 (the edit was refused as an invalid project)", () => {
+    // The last word ends after the clip does (it is kept by its middle), as captions made from the text can.
+    const item = { id: "s1", clip: "c1", start: 3, end: 4, text: "muito natalina", words: [{ text: "muito", start: 3, end: 3.6 }, { text: "natalina", start: 3.6, end: 4.08 }] };
+    const p = project([{ id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 4 }], [item]);
+    // Reversed: the clip's last word is its first now.
+    const reversed = structuredClone(p);
+    reversed.clips[0].reverse = true;
+    const r = twice(p, reversed);
+    expect(() => parseProject(r)).not.toThrow();
+    expect(r.subtitles.items[0]).toMatchObject({ start: 0, end: 1, words: [{ text: "natalina", start: 0, end: 0.4 }, { text: "muito", start: 0.4, end: 1 }] });
+    // A head cut that leaves the first word half out.
+    const early = { id: "s1", clip: "c1", start: 0.3, end: 1, text: "um dois", words: [{ text: "um", start: 0.3, end: 0.7 }, { text: "dois", start: 0.7, end: 1 }] };
+    const q = project([{ id: "c1", asset: "v", track: "v1", start: 0, in: 0, out: 4 }], [early]);
+    const cut = structuredClone(q);
+    cut.clips[0].in = 0.45;
+    const h = twice(q, cut);
+    expect(() => parseProject(h)).not.toThrow();
+    expect(h.subtitles.items[0].words![0]).toMatchObject({ text: "um", start: 0 });
+  });
 
   it("a head cut of a clip at 0: the clip stays at 0, its captions move earlier", () => {
     const p = project([{ id: "A", asset: "v", track: "v1", start: 0, in: 0, out: 6 }], caps("A", 0, 6));

@@ -9,7 +9,7 @@ import {
   buildScript, captionsFromScript, copyTokens, correctCaptions, correctWords, cutReport, deleteTokens, moveBlock, noteWordTexts, moveTokens, pasteSegments, reflowCaptions, restoreTokens, searchScript, setCaptionBreak, suggestedCuts, tokenAt,
   type ScriptDoc, type ScriptSources,
 } from "../src/core/script.js";
-import { moveStretch } from "../src/core/script.js";
+import { cutSource, moveStretch } from "../src/core/script.js";
 import { applyCaptionTranslation, spreadWords } from "../src/core/caption-translate.js";
 import type { SourceInfo } from "../src/core/timeline.js";
 import type { Transcript } from "../src/core/transcript.js";
@@ -110,6 +110,18 @@ describe("the script of the edit", () => {
     expect(back.clips.find((c) => c.id === "logo")!.start).toBeCloseTo(8, 1);
     // The two pieces became one clip again, as before the cut.
     expect(back.clips.filter((c) => c.asset === "fala").map((c) => [c.id, c.in, c.out])).toEqual([["c1", 0, 10]]);
+  });
+
+  it("a cut that reaches the end of a file that does not end on a frame leaves no sliver of a clip", () => {
+    // The file is 10.0015 s long: its end is 1.5 ms after a frame of the project.
+    const odd = new Map(sources).set("fala", { ...sources.get("fala")!, duration: 10.0015 });
+    const p0 = base();
+    p0.clips[0].out = 10.0015;
+    const p = cutSource(p0, odd, "c1", 8, 10.0015);
+    expect(p.clips.filter((c) => c.asset === "fala").map((c) => [c.id, c.in, c.out])).toEqual([["c1", 0, 8]]);
+    // The same at a clip's start: under a frame of it is never left before the cut.
+    const q = cutSource(p0, odd, "c1", 0.01, 2);
+    expect(q.clips.filter((c) => c.asset === "fala").map((c) => [c.id, c.start, c.in])).toEqual([["c1", 0, 2]]);
   });
 
   it("deleting a pause removes the silence but keeps a little air", () => {
