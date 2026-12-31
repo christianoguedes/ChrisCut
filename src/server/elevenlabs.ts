@@ -9,8 +9,9 @@
  *
  * API: POST https://api.elevenlabs.io/v1/speech-to-text, header `xi-api-key`,
  * multipart form (model_id, file, timestamps_granularity=word,
- * tag_audio_events=true, language_code optional). Response words have type
- * "word" | "spacing" | "audio_event".
+ * tag_audio_events=true, diarize=true, language_code optional). Response words
+ * have type "word" | "spacing" | "audio_event" and, with diarize, a
+ * `speaker_id` ("speaker_0", "speaker_1"…): who says the word.
  */
 import type { TranscriptWord } from "../core/transcript.js";
 import { netFetch } from "./net.js";
@@ -18,8 +19,11 @@ import type { ElevenLabsKey, UserSettings } from "./settings.js";
 import { fmtNumber, t } from "../i18n/index.js";
 
 export const ELEVENLABS_API = "https://api.elevenlabs.io";
-/** Scribe model used for transcription. */
-export const SCRIBE_MODEL = "scribe_v1";
+/**
+ * Scribe model used for transcription. Named, not left to ElevenLabs' redirect
+ * of older ids: the transcript records the model that really read the file.
+ */
+export const SCRIBE_MODEL = "scribe_v3";
 
 export type ElevenFetch = typeof netFetch;
 
@@ -141,7 +145,8 @@ export async function scribe(
   audio: { name: string; type: string; data: Uint8Array },
   o: { language?: string; signal?: AbortSignal } = {},
 ): Promise<ScribeResult> {
-  const fields: Record<string, string> = { model_id: SCRIBE_MODEL, timestamps_granularity: "word", tag_audio_events: "true" };
+  // diarize: who says each word (the Text screen's people, "Who speaks" of the auto reframe).
+  const fields: Record<string, string> = { model_id: SCRIBE_MODEL, timestamps_granularity: "word", tag_audio_events: "true", diarize: "true" };
   if (o.language) fields.language_code = o.language;
   const { body, contentType } = multipart(fields, audio);
   const res = await fetchFn(`${ELEVENLABS_API}/v1/speech-to-text`, {

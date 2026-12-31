@@ -15,6 +15,7 @@ import { resolveTimeline } from "../src/core/timeline.js";
 import { t } from "../src/i18n/index.js";
 import { buildRenderPlan } from "../src/render/plan.js";
 import { render } from "../src/render/render.js";
+import { DOC_VERSION } from "../src/schema/doc-version.js";
 import { frameSize, parseProject, type Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { comparePreview } from "./compare.js";
@@ -169,7 +170,7 @@ describe("4:5 with a blurred backdrop: preview matches the render", () => {
     await page.waitForFunction(() => window.chrisCut.state().saveState === "saved");
     const s = await (await fetch(srv.url + "/api/project")).json();
     expect(s.project.format.aspect).toBe("1:1");
-    expect(s.project.version).toBe("0.0.2");
+    expect(s.project.version).toBe(DOC_VERSION);
     expect(s.project.clips[0].backdrop).toEqual({ blur: 0.5 });
   });
 

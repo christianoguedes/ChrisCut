@@ -209,6 +209,7 @@ describe("transcription", () => {
     expect(stt[1].body).toContain(`name="model_id"\r\n\r\n${SCRIBE_MODEL}`);
     expect(stt[1].body).toContain(`name="timestamps_granularity"\r\n\r\nword`);
     expect(stt[1].body).toContain(`name="tag_audio_events"\r\n\r\ntrue`);
+    expect(stt[1].body).toContain(`name="diarize"\r\n\r\ntrue`); // who says each word
     expect(stt[1].body).not.toContain(`name="language_code"`);
     expect(stt[1].body).toMatch(/name="file"; filename="audio\.m4a"\r\nContent-Type: audio\/mp4/);
     expect(stt[1].body.length).toBeGreaterThan(1000); // the audio itself

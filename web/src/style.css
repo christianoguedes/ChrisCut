@@ -1613,7 +1613,18 @@ dialog.settings .ag-list { margin: 14px 0 0 44px; }
 .script-block.drop-above { box-shadow: inset 0 3px 0 var(--accent); }
 .script-block.drop-below { box-shadow: inset 0 -3px 0 var(--accent); }
 .script-file { font-weight: 600; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.script-speaker { color: var(--sub); }
+/* Who speaks: a label before the first word of each turn, on a line of its own. */
+.script-who { display: flex; width: fit-content; align-items: center; gap: 6px; margin: 10px 0 0; padding: 0 9px 0 7px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12px; line-height: 20px; cursor: pointer; user-select: none; }
+.script-run:first-child > .script-who:first-child { margin-top: 0; }
+.script-who:hover, .script-who:focus-visible { border-color: var(--accent); outline: none; }
+.script-who i { width: 8px; height: 8px; border-radius: 50%; background: #c8622e; }
+.script-who[data-person="1"] i { background: #4f8fd8; }
+.script-who[data-person="2"] i { background: #5fbf85; }
+.script-who[data-person="3"] i { background: #c9a53a; }
+.script-who[data-person="4"] i { background: #b07ad8; }
+.script-who[data-person="5"] i { background: #d86a8c; }
+.script-who-pop { padding: 6px; }
+.script-who-name { width: 180px; }
 .script-text { margin: 0; font-size: 15px; line-height: 2; }
 .script-text .w { border-radius: 3px; padding: 1px 1px; cursor: text; }
 .script-text .w:hover { background: var(--panel-3); }

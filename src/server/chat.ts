@@ -56,6 +56,7 @@ import type { SkillInfo } from "./agent-skills.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { AudioEnvelope } from "../core/audio-envelope.js";
 import { auditSeams, CLEAR_PAUSE, GOOD_PAUSE, joinPauses, joinQualities, placeEdge, clipGrid, SHORT_PAUSE, wordsAround, widenToClean, type SeamQuality } from "../core/cut-refine.js";
+import { scriptTurns } from "../core/speakers.js";
 import { buildScript, captionOf, correctCaptions, deleteTokens, noteWordTexts, restoreTokens, cutReport, cutSource, type CutReport, type ScriptDoc, type ScriptSources, type ScriptToken } from "../core/script.js";
 import { lengthOf, reversedOf, syncLinked, type Sources } from "../core/edit.js";
 import { LEVEL_KINDS, PAUSE_CUT_DEFAULT, type TextScreenId } from "../core/text-journey.js";
@@ -658,7 +659,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     get_script: {
       description:
-        "Reads the script of the edit: every word spoken in the clips of transcribed files, in timeline order, numbered. Each entry is index@time (timeline seconds) and the word; [pause N s] marks a silence of 1 s or more; ~~word~~ is a word that the edit does not play (cut, restorable); {caption: \"x\"} shows when the caption displays a different text for that word; entries are two spaces apart. A mark right after a word tells how a cut after it sounds: word‖ a clear pause follows, word| a short pause (the best places to start or end a cut); word= it runs straight into the next word, so a cut between the two is audible: cut at another join when you can. Sentences end where the words carry . ! or ?. Also gives the edit's duration, the revision of the script and the files on the timeline that have no transcript yet. Indices change after every cut or restore: read again before the next change. from/to limit the listing to a range of indices.",
+        "Reads the script of the edit: every word spoken in the clips of transcribed files, in timeline order, numbered. Each entry is index@time (timeline seconds) and the word; [pause N s] marks a silence of 1 s or more; ~~word~~ is a word that the edit does not play (cut, restorable); {caption: \"x\"} shows when the caption displays a different text for that word; entries are two spaces apart. A mark right after a word tells how a cut after it sounds: word‖ a clear pause follows, word| a short pause (the best places to start or end a cut); word= it runs straight into the next word, so a cut between the two is audible: cut at another join when you can. Sentences end where the words carry . ! or ?. When the transcript says who speaks, «Name» stands before the first word of each turn (that person speaks until the next «…»; names come from the file's `speakers` in the project, speaker id → name, which you may set with patch_project when the person tells you who is who). Also gives the edit's duration, the revision of the script and the files on the timeline that have no transcript yet. Indices change after every cut or restore: read again before the next change. from/to limit the listing to a range of indices.",
       shape: { from: z.number().int().min(0).optional(), to: z.number().int().min(0).optional() },
       run: async (i) => {
         const s = await scriptState(h);
@@ -898,9 +899,11 @@ export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number
   const { doc } = s;
   const played = doc.tokens.filter((k) => !k.cut && k.kind !== "pause");
   const spoken = played.reduce((a, k) => a + (k.end - k.start), 0);
+  const turnAt = new Map(scriptTurns(p, doc).map((turn) => [turn.first, turn.label]));
   const lines = [
     `Script of the edit, revision ${scriptRevision(doc)}: ${played.length} words played (${doc.tokens.filter((k) => k.cut && k.kind !== "pause").length} cut), ${doc.blocks.length} paragraph(s); the edit lasts ${editEnd(p, s.sources).toFixed(2)} s (words alone: ${spoken.toFixed(1)} s).`,
     "Legend: index@start text (timeline seconds), entries two spaces apart; [pause N s]; ~~text~~ cut (not in the video, restorable); {caption: \"x\"} when the caption shows another text. Indices change after every cut or restore.",
+    ...(turnAt.size ? ["«Name» before a word: from there on that person speaks (the names are the file's `speakers`, speaker id → name, in the project; an unnamed one is \"Person N\")."] : []),
     `${RUNS_ON_LEGEND}`,
   ];
   const marks = joinMarks(s);
@@ -910,6 +913,8 @@ export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number
     for (const k of b.tokens) {
       const i = n++;
       if (i < from || i > to) continue;
+      const who = turnAt.get(i);
+      if (who !== undefined) parts.push(`«${who}»`);
       if (k.cut) parts.push(`${i} ~~${tokenWord(k)}~~`);
       else {
         const cap = captionOf(p, k);
@@ -918,7 +923,7 @@ export function scriptForModel(p: Project, s: ScriptState, from = 0, to = Number
       }
     }
     if (!parts.length) continue;
-    lines.push("", `¶${bi + 1} file "${b.assetId}"${b.speaker ? ` (${b.speaker})` : ""}, clips ${b.clipIds.join(", ")}, from ${b.start.toFixed(2)} s:`, parts.join("  "));
+    lines.push("", `¶${bi + 1} file "${b.assetId}", clips ${b.clipIds.join(", ")}, from ${b.start.toFixed(2)} s:`, parts.join("  "));
   }
   if (doc.untranscribed.length) lines.push("", `On the timeline without a transcript (not in the script): ${doc.untranscribed.join(", ")} (transcribe_video).`);
   return lines.join("\n");

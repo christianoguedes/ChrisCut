@@ -44,6 +44,7 @@ import {
 import { applyCaptionTranslation } from "../../../src/core/caption-translate.js";
 import { applyJumpZoom, applyReview, LEVEL_KINDS, removeJumpZoom, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
 import { lengthOf } from "../../../src/core/edit.js";
+import { mergeSpeakers, personSpeech, renameSpeaker, scriptTurns, speakerLabel, type SpeakerTurn } from "../../../src/core/speakers.js";
 import { frameSize } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import type { JobSummary } from "../../../src/server/types.js";
@@ -52,6 +53,7 @@ import { api, textAiFailure, withEnvelope } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
+import { openMenu } from "./menu.js";
 import { pauseCombo } from "./pause-combo.js";
 import { buildReview, cutsSession } from "./text-steps/cuts.js";
 import { chooseEngine } from "./transcribe-engine.js";
@@ -710,6 +712,11 @@ export class TextScreen {
     // How every token is drawn depends on these too.
     const look = this.view;
     const headed = new Set<string>();
+    // Who speaks: a label before the first word of each turn (transcripts that say who speaks).
+    this.turns = scriptTurns(p, this.doc);
+    const turnAt = new Map(this.turns.map((turn) => [this.doc.tokens[turn.first].key, turn]));
+    const people = [...new Set(this.turns.map((turn) => turn.person))];
+    const whoSig = (turn: SpeakerTurn) => `${turn.speaker}=${turn.label}/${people.indexOf(turn.person)}`;
     parts.forEach((part, si) => {
       let sec = sections[si];
       if ("todo" in part) {
@@ -738,18 +745,22 @@ export class TextScreen {
         // A long struck stretch is one pill ("✂ 12.4 s removed"); a click shows its words.
         const collapse = k0.cut && !this.expanded.has(k0.key) && list.filter((k) => k.kind === "word").length >= COLLAPSE_WORDS;
         // How the run is drawn (the view, collapsed, the clip mark) and the suggestion marks of its words.
-        const drawn = `${look}${collapse ? "#" : ""}${mark ? "|" : ""}`;
+        const starts = list.filter((k) => turnAt.has(k.key));
+        const drawn = `${look}${collapse ? "#" : ""}${mark ? "|" : ""}${starts.map((k) => `@${k.key}:${whoSig(turnAt.get(k.key)!)}`).join("")}`;
         const sugs = list.map((k) => this.sugSig(k.key));
         let run = this.reuseRun(this.runs.get(k0.key), drawn, list, sugs);
         if (!run) {
           const el = h("span", { class: "script-run" });
           if (mark) el.append(h("span", { class: "script-cutmark", "aria-hidden": "true" }, "|"));
           if (collapse) {
+            if (starts.length) el.append(this.whoEl(turnAt.get(starts[0].key)!, people));
             const secs = Math.max(0, list[list.length - 1].srcEnd - list[0].srcStart);
             const pill = h("span", { class: "script-cutpill", "data-run": k0.key, "data-tip": t("script.removedTip") }, inlineIcon("razor", 11), t("script.removed", { s: fmtS(secs) }));
             el.append(pill, " ");
           } else
             for (const k of list) {
+              const turn = turnAt.get(k.key);
+              if (turn) el.append(this.whoEl(turn, people));
               if (k.br) el.append(this.breakEl(k));
               el.append(this.tokenEl(k), " ");
             }
@@ -777,7 +788,6 @@ export class TextScreen {
       sec.dataset.block = String(part.block);
       const name = names.get(b.assetId) ?? b.assetId;
       const head: Node[] = [fileTag(b.assetId, t("script.dragBlock", { name }))];
-      if (b.speaker) head.push(h("span", { class: "script-speaker" }, b.speaker.replace(/^speaker_?/i, "#")));
       if (!headed.has(b.assetId)) {
         headed.add(b.assetId);
         // "· 3 passages" when only some passages of the file were chosen (S1b): the draft's, or the ones S1 applied (X15).
@@ -893,6 +903,106 @@ export class TextScreen {
     const el = h("span", { class: "script-br", "data-br": k.key, "data-tip": t("texto.breakTip") });
     el.append(inlineIcon("enter", 11));
     return el;
+  }
+
+  /** The turns of the script as drawn (who speaks where). */
+  private turns: SpeakerTurn[] = [];
+
+  /** The label before the first word of a turn: a dot in the person's colour and their name; a click opens its menu. */
+  private whoEl(turn: SpeakerTurn, people: string[]): HTMLElement {
+    const el = h("span", { class: "script-who", role: "button", tabindex: "0", "data-who": String(turn.first), "data-tip": t("script.whoTip") });
+    el.dataset.person = String(people.indexOf(turn.person) % 6);
+    el.append(h("i", {}), h("span", {}, turn.label));
+    return el;
+  }
+
+  /** The speaker ids of a file's transcript. */
+  private speakerIds(assetId: string): string[] {
+    const ids = new Set<string>();
+    for (const w of this.scripts.get(assetId)?.transcript.words ?? []) if (w.speaker) ids.add(w.speaker);
+    return [...ids];
+  }
+
+  /** The menu of a person's label: rename, select all they say, join with another person of the file. */
+  private whoMenu(anchor: HTMLElement, x: number, y: number): void {
+    const turn = this.turns.find((x2) => x2.first === Number(anchor.dataset.who));
+    const p = this.store.project;
+    if (!turn || !p) return;
+    const speech = personSpeech(this.doc, this.turns, turn.person);
+    const ids = this.speakerIds(turn.assetId);
+    const asset = p.assets.find((a) => a.id === turn.assetId);
+    // The other people of the same file, once each.
+    const others = new Map<string, string>();
+    for (const id of ids) {
+      const label = speakerLabel(asset, id);
+      if (label !== turn.label && ![...others.values()].includes(label)) others.set(id, label);
+    }
+    openMenu(x, y, [
+      { label: t("script.whoRename"), icon: "pencil", run: () => this.whoRename(turn) },
+      {
+        label: t("script.whoSelect"),
+        icon: "select",
+        key: speech.turns ? `${speech.turns} · ${fmtDuration(speech.seconds)}` : undefined,
+        disabled: !speech.keys.length,
+        run: () => {
+          this.selected = new Set(speech.keys);
+          this.caret = null;
+          this.anchor = null;
+          this.paintSelection();
+          // The keys (Delete, Ctrl+C) act on the selection right away.
+          this.root.focus({ preventScroll: true });
+        },
+      },
+      "-",
+      ...[...others].map(([id, label]) => ({
+        label: t("script.whoMerge", { name: label }),
+        icon: "join",
+        run: () => {
+          const now = this.store.project;
+          if (now) this.store.apply(mergeSpeakers(now, turn.assetId, turn.speaker, id, ids));
+        },
+      })),
+    ]);
+  }
+
+  /** Renames a person: a small field over the label (Enter keeps it, Esc leaves it; empty: back to "Person N"). */
+  private whoRename(turn: SpeakerTurn): void {
+    const anchor = this.body.querySelector<HTMLElement>(`.script-who[data-who="${turn.first}"]`);
+    if (!anchor) return;
+    this.closePops();
+    const input = h("input", { type: "text", class: "script-who-name", maxLength: 60, value: turn.label, "aria-label": t("script.whoRename") }) as HTMLInputElement;
+    const pop = h("div", { class: "rev-pop script-who-pop", role: "dialog" }, input);
+    document.body.append(pop);
+    const r = anchor.getBoundingClientRect();
+    Object.assign(pop.style, { left: `${Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8))}px`, top: `${r.bottom + 4}px` });
+    let done = false;
+    const keep = () => {
+      if (done) return;
+      done = true;
+      const now = this.store.project;
+      const name = input.value.trim();
+      this.closePops();
+      // The default label typed back is no name.
+      if (now) this.store.apply(renameSpeaker(now, turn.assetId, turn.speaker, name === speakerLabel(undefined, turn.speaker) ? "" : name, this.speakerIds(turn.assetId)));
+    };
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") keep();
+      else if (e.key === "Escape") this.closePops();
+    });
+    const off = (ev: MouseEvent) => {
+      if (!pop.contains(ev.target as Node)) keep();
+    };
+    let open = true;
+    setTimeout(() => open && document.addEventListener("mousedown", off, true));
+    this.popOff = () => {
+      open = false;
+      done = true;
+      document.removeEventListener("mousedown", off, true);
+      pop.remove();
+    };
+    input.focus();
+    input.select();
   }
 
   /** Row 1's state: the pause threshold, the suggestions count and the length. */
@@ -1534,6 +1644,13 @@ export class TextScreen {
     if (e.button !== 0) return;
     const target = e.target as Element | null;
     if (target?.closest?.(".script-edit, .script-todo, .script-redo")) return;
+    const who = target?.closest?.<HTMLElement>(".script-who");
+    if (who) {
+      e.preventDefault();
+      const r = who.getBoundingClientRect();
+      this.whoMenu(who, r.left, r.bottom + 4);
+      return;
+    }
     const handle = target?.closest?.(".script-tag, .script-grip");
     if (handle) {
       e.preventDefault();

@@ -46,7 +46,7 @@ export interface Transcript {
   /** Media duration, seconds. */
   duration: number;
   words: TranscriptWord[];
-  /** Model id used (e.g. "scribe_v1", "whisper-large-v3-turbo-q5_0"). */
+  /** Model id used (e.g. "scribe_v3", "whisper-large-v3-turbo-q5_0"). */
   model: string;
   /** Engine that made it: ElevenLabs Scribe (online) or whisper.cpp on this computer. Absent: "elevenlabs" (older transcripts). */
   engine?: "elevenlabs" | "local";

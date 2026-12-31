@@ -95,6 +95,13 @@ export const AssetSchema = z
         breaks: z.array(z.number().int().min(0)).optional(),
       })
       .optional(),
+    /**
+     * The people who speak in this file, by the transcript's speaker id
+     * ("speaker_0" → "Ana"): the name shown in the Text screen and told to the
+     * assistant. Two ids with the same name are the same person (a voice the
+     * transcription split in two). An id with no entry shows as "Person N".
+     */
+    speakers: z.record(z.string(), z.string().min(1).max(60)).optional(),
   })
   .describe("A media file used by the edit. Clips reference assets by id.");
 

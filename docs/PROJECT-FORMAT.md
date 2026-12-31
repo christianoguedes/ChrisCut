@@ -17,7 +17,7 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
 
 ```jsonc
 {
-  "version": "0.0.2",      // file format version (written by the editor)
+  "version": "0.0.3",      // file format version (written by the editor)
   "name": "Dean interview",
   "format": { "aspect": "9:16", "fps": 30, "background": "#000000" },
   "duration": 30,          // optional: default = end of the last clip or subtitle
@@ -58,6 +58,14 @@ Changing the format in the editor moves what was positioned by hand (clips' `x`/
 
 - `text`: corrected text by transcript word id (the `id` of the word in the transcript). `""` leaves the word out of the captions (it is still said).
 - `breaks`: word ids that start a new caption phrase.
+
+**Who speaks** (`speakers`, optional, on transcribed video and audio files). A transcript made online says who says each word (a speaker id, `"speaker_0"`, `"speaker_1"`…); the project keeps only the **names**:
+
+```json
+"speakers": { "speaker_0": "Ana", "speaker_2": "Ana" }
+```
+
+Speaker id → name (1 to 60 characters). Two ids with the same name are the same person (a voice the transcription heard as two). An id with no entry shows as "Person N" (N = the id's number + 1) in the interface's language. Nothing else in the project depends on it: it is what the Text screen shows before each turn and what the assistant reads in the script.
 
 Captions made from the transcript (the Text screen's captions button, inserting a transcribed file) use both.
 
@@ -451,6 +459,7 @@ The edit digest: ChrisCut's own record of this edit (its facts, a summary, what 
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
 | 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `transform.flipH`/`flipV` (flip) and `reverse` (play backwards) on clips; `subtitles.language` (captions translated by the Text screen); `digest`. |
+| 0.0.3 | `speakers` on assets (the names of the people who speak in a transcribed file). |
 
 ## Full example
 

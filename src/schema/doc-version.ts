@@ -22,7 +22,7 @@
 import { t } from "../i18n/index.js";
 
 /** The version this app writes, and the newest it opens. */
-export const DOC_VERSION = "0.0.2";
+export const DOC_VERSION = "0.0.3";
 /** The oldest version this app opens (directly, or through DOC_MIGRATIONS). */
 export const MIN_DOC_VERSION = "0.0.1";
 /** Where a person gets a newer app. */
