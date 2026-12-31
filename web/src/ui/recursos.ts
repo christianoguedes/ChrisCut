@@ -1,6 +1,6 @@
 /**
  * Recursos panel: reusable media shared by all projects (transitions, logos,
- * intros/outros, music), kept in a folder on this computer. "Use" adds the file
+ * intros/outros, music, sound effects), kept in a folder on this computer. "Use" adds the file
  * to the project and places it with the category's defaults (place-recurso.ts).
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
@@ -68,7 +68,7 @@ export class RecursosPanel {
   private root = h("div", { class: "rec" });
   private body = h("div", { class: "rec-body" });
   private state: RecursosState | null = null;
-  private open = new Set<RecursoCategory>(["transicoes", "logos", "vinhetas", "musicas"]);
+  private open = new Set<RecursoCategory>(["transicoes", "logos", "vinhetas", "musicas", "efeitos"]);
 
   constructor(
     host: HTMLElement,
@@ -107,7 +107,7 @@ export class RecursosPanel {
         sec.append(head);
         if (this.open.has(c.id)) {
           sec.append(h("p", { class: "hint" }, c.hint));
-          if (!c.items.length) sec.append(h("p", { class: "rec-empty" }, t("recursos.empty", { more: c.id === "musicas" ? t("recursos.emptyMusic") : "" })));
+          if (!c.items.length) sec.append(h("p", { class: "rec-empty" }, t("recursos.empty", { more: c.id === "musicas" || c.id === "efeitos" ? t("recursos.emptyMusic") : "" })));
           for (const it of c.items) sec.append(this.item(it));
         }
         // Drop files from the OS into a category.
@@ -163,7 +163,7 @@ export class RecursosPanel {
     const actions =
       it.category === "vinhetas"
         ? [use(t("recursos.atStart"), t("recursos.atStartTip"), { where: "start" }), use(t("recursos.atEnd"), t("recursos.atEndTip"), { where: "end" })]
-        : [use(t("music.use"), it.category === "transicoes" ? t("recursos.useTransition") : it.category === "logos" ? t("recursos.useLogo") : t("recursos.useMusic"))];
+        : [use(t("music.use"), it.category === "transicoes" ? t("recursos.useTransition") : it.category === "logos" ? t("recursos.useLogo") : it.category === "efeitos" ? t("recursos.useEffect") : t("recursos.useMusic"))];
     const row = h(
       "div",
       { class: "rec-item", draggable: "true", title: t("recursos.itemTip", { path: it.path, credit: it.credit ? t("recursos.credit", { credit: it.credit }) : "" }) },

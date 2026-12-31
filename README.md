@@ -86,6 +86,7 @@ Most AI video tools are a single trick behind a single prompt box. ChrisCut is a
 - Animated subtitles, word by word, in 7 styles; subtitles linked to the clip they came from.
 - **Resources** (transitions, logos, intros and outros, music) shared between projects, with one-click placement.
 - **Background music** from public catalogs (Kevin MacLeod, Openverse): search, listen, download only what you pick, credits handled.
+- **Sound effects** from a free catalog, and effects and music **made to order** from a description (ElevenLabs, your key), with the cost shown before you ask.
 - Undo/redo and autosave.
 
 **Speed and output**

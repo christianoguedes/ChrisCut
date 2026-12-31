@@ -30,7 +30,7 @@ The data goes straight from your computer to the chosen service, with your accou
 
 The assistant acts on your computer: it can create and change files, run commands and download files from the internet to do what you asked. Deleting files and touching anything outside the project folder depend on your approval in the app. Following and reviewing what the assistant does is your responsibility.
 
-Other features that send data: transcription and "Improve voice" through ElevenLabs send the audio of the chosen part; narration (text to speech) sends ElevenLabs the text to be spoken; the music search queries catalogs on the internet (Openverse and incompetech.com). Local transcription, local "Improve voice", background removal and auto reframe run on your computer and send nothing.
+Other features that send data: transcription and "Improve voice" through ElevenLabs send the audio of the chosen part; narration (text to speech) sends ElevenLabs the text to be spoken; music and sound effects made to order send ElevenLabs the description you (or the assistant, at your request) wrote, with the length asked for; the music and sound effect searches query catalogs on the internet (Openverse and incompetech.com). Local transcription, local "Improve voice", background removal and auto reframe run on your computer and send nothing.
 
 3. Your credentials and your access
 
@@ -118,9 +118,9 @@ How to revoke: you can disconnect your account in the app at any time or remove 
 
 Some features use external services with your own accounts and keys:
 - AI assistants (Anthropic, OpenAI, Google or the provider you set up in OpenCode): chat, editing, analysis of the project's texts and images.
-- ElevenLabs: transcription and cleanup of the audio of the parts you choose, and narration (text to speech) of the texts you ask for.
+- ElevenLabs: transcription and cleanup of the audio of the parts you choose, narration (text to speech) of the texts you ask for, and music and sound effects made from the descriptions you ask for. What ElevenLabs generates is subject to its own terms, which decide whether your plan may use it commercially.
 - Google: sign-in and Google Drive, as described above.
-- Openverse and incompetech.com: music search and download.
+- Openverse and incompetech.com: music and sound effect search and download.
 - GitHub, npm and Hugging Face: download of installers, updates, the assistants' programs and models. The desktop app asks GitHub for the latest version every few hours and downloads its update in the background; with "Always download extra resources" on, it also downloads the optional models by itself. Both are set in Settings > Updates.
 
 In these cases the data goes straight from your computer to the service, without passing through any server of ours. Each service handles it under its own terms and privacy policy.

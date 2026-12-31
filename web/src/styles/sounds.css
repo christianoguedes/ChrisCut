@@ -1,0 +1,32 @@
+/* The Sounds tab: Music | Effects (web/src/ui/sounds.ts) and "Create" (web/src/ui/sound-maker.ts). */
+.snd { display: flex; flex-direction: column; min-height: 100%; }
+.snd [hidden] { display: none !important; }
+.snd-kind { display: flex; margin: 8px 8px 0; flex: none; }
+.snd-kind button { flex: 1; font-weight: 600; }
+.snd-face { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.snd-face > .mus { flex: 1; min-height: 0; }
+/* Three sources in a narrow panel: each as wide as its name. */
+.snd .mus-prov button { flex: 1 1 auto; padding: 5px 6px; white-space: nowrap; }
+
+.smk { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.smk-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.smk-chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px; cursor: pointer; color: var(--text); }
+.smk-chip:hover { border-color: var(--accent-line); background: var(--accent-bg); }
+.smk-prompt { width: 100%; box-sizing: border-box; resize: vertical; min-height: 44px; font: inherit; font-size: 12px; }
+.smk-opts { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; }
+.smk-dur { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.smk-seconds { width: 84px; }
+.smk-unit { margin-left: -2px; }
+.smk-nokey { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.smk-make { align-self: stretch; }
+.smk-make.busy { opacity: .75; }
+.smk-status { font-size: 12px; color: var(--muted); }
+.smk-status:empty { display: none; }
+.smk-status.error { color: var(--danger); }
+.smk-list { display: flex; flex-direction: column; gap: 4px; }
+.smk-row { display: flex; gap: 8px; align-items: center; padding: 6px; border-radius: 6px; background: var(--panel-2); cursor: grab; }
+.smk-row .txt { flex: 1; min-width: 0; }
+.smk-row .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.smk-row .meta { color: var(--muted); font-size: 11px; }
+.smk-row .meta .ii { color: #4caf7a; }
+.smk-row .acts { display: flex; flex-direction: column; gap: 3px; align-items: stretch; flex: none; }

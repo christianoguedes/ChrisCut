@@ -173,7 +173,7 @@ export interface JobSummary {
 
 // ---------------------------------------------------------------- recursos (reusable assets)
 
-export type RecursoCategory = "transicoes" | "logos" | "vinhetas" | "musicas";
+export type RecursoCategory = "transicoes" | "logos" | "vinhetas" | "musicas" | "efeitos";
 
 export interface RecursoItem {
   category: RecursoCategory;
@@ -228,6 +228,8 @@ export interface CatalogTrack {
 
 export interface CatalogQuery {
   provider: CatalogProvider;
+  /** "effects": sound effects (Openverse only) instead of music. */
+  kind?: "music" | "effects";
   q?: string;
   genre?: string;
   mood?: string;

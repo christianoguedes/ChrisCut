@@ -22,7 +22,7 @@ import { autoEditContext } from "../../src/core/auto-edit.js";
 import { chatExampleContext, type ChatExampleContext } from "../../src/core/chat-examples.js";
 import { linkSeconds, timeLinkTarget } from "../../src/core/time-link.js";
 import { ReframeCheck } from "./ui/reframe-check.js";
-import { MusicPanel } from "./ui/music.js";
+import { SoundsPanel } from "./ui/sounds.js";
 import { TextScreen } from "./ui/text-screen.js";
 import { TextMode, type PreviewMap } from "./ui/text-mode.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
@@ -256,7 +256,11 @@ function loadTranscripts(): void {
 }
 const recursosEnv: RecursosEnv = { time: () => engine.time, duration: () => engine.duration, message: showMessage };
 const recursos = new RecursosPanel($("recursos"), store, recursosEnv);
-const music = new MusicPanel($("musicas"), store, recursosEnv);
+// The Sounds tab (Music | Effects); its pane keeps the id of the old Music tab (`editor.panel` in saved projects).
+const music = new SoundsPanel($("musicas"), store, {
+  ...recursosEnv,
+  openKeys: (closed) => void openSettings(showMessage, (v) => (applySettings(v), void chat.load()), { section: "transcricao", onClose: closed }),
+});
 // The editor of the text (Text mode's E1 screen): the transcript as the edit. Text mode
 // (web/src/ui/text-mode.ts) moves it, the preview and the assistant into its columns.
 const text = new TextScreen($("script"), store, {
@@ -298,7 +302,7 @@ function transcribeAsset(assetId: string): void {
   if (!library.isTranscribed(assetId)) void text.transcribe([assetId]);
 }
 
-// Left panel tabs: Media | Resources | Music.
+// Left panel tabs: Media | Resources | Sounds.
 /** The left panel's tab on show. */
 let leftTab = "library";
 function showTab(tab: string): void {

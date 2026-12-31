@@ -6,6 +6,7 @@ import type { AutoEditOptions, AutoEditRun } from "../../src/core/auto-edit.js";
 import type { LastOptions, LearnedEdit, Learning } from "../../src/core/learning.js";
 import type { DirectorScript, JourneyPlan, JourneyStart, StepId, Stretch } from "../../src/core/journey.js";
 import type { AppUpdateView } from "../../src/core/app-update.js";
+import type { MadeSound } from "../../src/core/sounds.js";
 import type {
   CacheCleanResult,
   CacheUsage,
@@ -314,7 +315,11 @@ export const api = {
     return req<CatalogResult>("GET", `/api/catalog/search?${params}`);
   },
   catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
-  catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
+  catalogDownload: (id: string, importToProject = false, category?: "efeitos") => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject, category }),
+  // Sounds made to order (src/server/sounds.ts): ElevenLabs credits, each request paid once.
+  sounds: () => req<{ hasKey: boolean }>("GET", "/api/sounds"),
+  soundEffect: (o: { text: string; seconds?: number; take?: number }) => req<MadeSound>("POST", "/api/sounds/effect", o),
+  soundMusic: (o: { prompt: string; seconds?: number; instrumental?: boolean; take?: number }) => req<MadeSound>("POST", "/api/sounds/music", o),
   openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
   /** Writes `project` as a new project file next to the open one ("<name>.chris", " 2"… when taken); does not open it. */
   deriveProject: (name: string, project: Project | ProjectInput) => req<{ file: string }>("POST", "/api/project/derive", { name, project }),

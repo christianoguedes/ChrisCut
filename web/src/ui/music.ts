@@ -2,6 +2,11 @@
  * Music panel: search public catalogs of background music, listen before
  * downloading (streamed through the local server), then download one track
  * into the resources music folder (Recursos/Músicas), and optionally put it in the edit.
+ *
+ * The same panel is the Effects face of the Sounds tab (`kind: "effects"`,
+ * web/src/ui/sounds.ts): free sound effects from Openverse, saved into the
+ * resources' sound effects folder and placed at the playhead. Both faces end
+ * with "Create": a sound made to order (sound-maker.ts).
  */
 import { iconButton, inlineIcon, setIcon } from "./icons.js";
 import type { CatalogProvider, CatalogQuery, CatalogResult, CatalogTrack } from "../../../src/server/types.js";
@@ -9,17 +14,29 @@ import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
 import { player } from "./player.js";
-import { useRecurso, type RecursosEnv } from "./recursos.js";
+import { useRecurso } from "./recursos.js";
+import { SoundMaker, type SoundsEnv } from "./sound-maker.js";
 import { fmtNumber, t } from "../../../src/i18n/index.js";
 
-const PROVIDERS: { id: CatalogProvider; label: string; note: string }[] = [
-  { id: "incompetech", label: "Kevin MacLeod", note: t("music.incompetechHint") },
-  { id: "openverse", label: "Openverse", note: t("music.openverseHint") },
-];
+/** A catalog, or "create": a sound made to order. */
+type Source = CatalogProvider | "create";
+export type SoundsKind = "music" | "effects";
+
+const PROVIDERS: Record<SoundsKind, { id: Source; label: string; note: string }[]> = {
+  music: [
+    { id: "incompetech", label: "Kevin MacLeod", note: t("music.incompetechHint") },
+    { id: "openverse", label: "Openverse", note: t("music.openverseHint") },
+    { id: "create", label: t("sounds.create"), note: t("sounds.createTip") },
+  ],
+  effects: [
+    { id: "openverse", label: "Openverse", note: t("sounds.openverseEffects") },
+    { id: "create", label: t("sounds.create"), note: t("sounds.createTip") },
+  ],
+};
 
 export class MusicPanel {
   private root = h("div", { class: "mus" });
-  private provider: CatalogProvider = "incompetech";
+  private provider: Source = "incompetech";
   private q = h("input", { type: "search", placeholder: t("music.searchPlaceholder") });
   private genre = h("select", { title: t("music.genre") });
   private mood = h("select", { title: t("music.mood") });
@@ -35,16 +52,26 @@ export class MusicPanel {
   private busy = new Set<string>();
   private loaded = false;
   private seq = 0;
+  private filters: HTMLElement;
+  private maker: SoundMaker;
+  private readonly effects: boolean;
 
   constructor(
     host: HTMLElement,
     private readonly store: EditorStore,
-    private readonly env: RecursosEnv,
+    private readonly env: SoundsEnv,
+    private readonly kind: SoundsKind = "music",
   ) {
+    this.effects = kind === "effects";
+    if (this.effects) {
+      this.root.classList.add("sfx");
+      this.q.placeholder = t("sounds.searchEffects");
+    }
+    this.maker = new SoundMaker(this.effects ? "effect" : "music", store, env);
     const providers = h(
       "div",
       { class: "seg mus-prov" },
-      ...PROVIDERS.map((p) => h("button", { "data-prov": p.id, title: p.note, onclick: () => this.setProvider(p.id) }, p.label)),
+      ...PROVIDERS[kind].map((p) => h("button", { "data-prov": p.id, title: p.note, onclick: () => this.setProvider(p.id) }, p.label)),
     );
     this.length.append(
       ...[
@@ -69,7 +96,7 @@ export class MusicPanel {
     });
     this.q.addEventListener("keydown", (e) => e.key === "Enter" && (clearTimeout(timer), void this.search()));
     for (const s of [this.genre, this.mood, this.length, this.sort, this.commercial]) s.addEventListener("change", () => void this.search());
-    const filters = h(
+    const filters = (this.filters = h(
       "div",
       { class: "mus-filters" },
       this.genre,
@@ -77,35 +104,46 @@ export class MusicPanel {
       this.length,
       this.sort,
       h("label", { class: "toggle mus-comm", title: t("music.commercialTip") }, this.commercial, t("music.commercial")),
-    );
-    this.root.append(providers, this.q, filters, this.note, this.status, this.list, this.bar);
+    ));
+    this.root.append(providers, this.q, filters, this.note, this.status, this.list, this.maker.root, this.bar);
     host.appendChild(this.root);
     player.on(() => this.updatePlayer());
-    this.setProvider("incompetech", false);
+    this.setProvider(this.effects ? "openverse" : "incompetech", false);
   }
 
-  /** First time the tab is shown: run the first search. */
+  /** The face is on show: the first time, run the first search. */
   show(): void {
+    if (this.provider === "create") return void this.maker.show();
     if (this.loaded) return;
     this.loaded = true;
     void this.search();
   }
 
-  private setProvider(p: CatalogProvider, run = true): void {
+  private setProvider(p: Source, run = true): void {
     this.provider = p;
     for (const b of this.root.querySelectorAll<HTMLButtonElement>(".mus-prov button")) b.classList.toggle("on", b.dataset.prov === p);
-    this.note.textContent = PROVIDERS.find((x) => x.id === p)!.note;
+    // "Create" takes the catalog's place: its form and what it made.
+    const create = p === "create";
+    for (const el of [this.q, this.filters, this.note, this.status, this.list]) el.hidden = create;
+    if (create) return void this.maker.show();
+    this.maker.hide();
+    this.note.textContent = PROVIDERS[this.kind].find((x) => x.id === p)!.note;
     this.root.querySelector<HTMLElement>(".mus-comm")!.hidden = p !== "openverse";
     this.sort.hidden = p === "openverse";
+    // Sound effects have no genre, mood or length to choose.
+    for (const el of [this.genre, this.mood, this.length]) el.hidden = this.effects;
     this.genre.replaceChildren(h("option", { value: "" }, t("music.allGenres")));
     this.mood.replaceChildren(h("option", { value: "" }, t("music.anyMood")));
     this.result = null;
-    if (run) void this.search();
+    if (!run) return;
+    this.loaded = true;
+    void this.search();
   }
 
   private query(page: number): CatalogQuery {
     return {
-      provider: this.provider,
+      provider: this.provider === "create" ? "openverse" : this.provider,
+      kind: this.effects ? "effects" : undefined,
       q: this.q.value.trim() || undefined,
       genre: this.genre.value || undefined,
       mood: this.mood.value || undefined,
@@ -126,7 +164,7 @@ export class MusicPanel {
       this.result = r;
       this.fillFilters(r);
       this.tracks = page === 1 ? r.tracks : [...this.tracks, ...r.tracks];
-      this.status.textContent = r.total ? t("music.count", { count: fmtNumber(r.total) }) : t("music.none");
+      this.status.textContent = r.total ? t(this.effects ? "sounds.count" : "music.count", { count: fmtNumber(r.total) }) : t(this.effects ? "sounds.none" : "music.none");
       this.renderList();
     } catch (e) {
       if (seq !== this.seq) return;
@@ -171,12 +209,12 @@ export class MusicPanel {
     return h(
       "div",
       { class: `mus-row${player.key === key ? " current" : ""}`, "data-id": tt.id },
-      iconButton(player.playing(key) ? "pause" : "play", t("music.preview"), () => player.toggle(key, api.catalogPreviewUrl(tt.id), `${tt.title} — ${tt.artist}`), { cls: "mus-play", data: { key } }),
+      iconButton(player.playing(key) ? "pause" : "play", t(this.effects ? "sounds.previewEffect" : "music.preview"), () => player.toggle(key, api.catalogPreviewUrl(tt.id), `${tt.title} — ${tt.artist}`), { cls: "mus-play", data: { key } }),
       h(
         "div",
         { class: "txt" },
         h("div", { class: "name", title: tt.title }, tt.title),
-        h("div", { class: "meta" }, [tt.artist, fmtDuration(tt.duration), tt.bpm ? `${tt.bpm} bpm` : ""].filter(Boolean).join(" · ")),
+        h("div", { class: "meta" }, [tt.artist, this.effects && tt.duration < 60 ? `${fmtNumber(Math.round(tt.duration * 10) / 10)} s` : fmtDuration(tt.duration), tt.bpm ? `${tt.bpm} bpm` : ""].filter(Boolean).join(" · ")),
         h("div", { class: "tags" }, ...tags.map((x) => h("span", { class: "tag" }, x)), h("span", { class: `lic${tt.commercial ? "" : " nc"}`, title: tt.license }, tt.license)),
         info,
       ),
@@ -184,11 +222,11 @@ export class MusicPanel {
         "div",
         { class: "acts" },
         tt.downloaded
-          ? h("button", { class: "btn sm primary", disabled: busy, title: t("music.alreadyTip"), onclick: () => void this.use(tt) }, busy ? "…" : t("music.use"))
-          : h("button", { class: "btn sm", disabled: busy, title: t("music.downloadTip"), onclick: () => void this.download(tt, true) }, busy ? t("music.downloading") : t("music.downloadUse")),
+          ? h("button", { class: "btn sm primary", disabled: busy, title: t(this.effects ? "sounds.useEffectTip" : "music.alreadyTip"), onclick: () => void this.use(tt) }, busy ? "…" : t("music.use"))
+          : h("button", { class: "btn sm", disabled: busy, title: t(this.effects ? "sounds.downloadUseTip" : "music.downloadTip"), onclick: () => void this.download(tt, true) }, busy ? t("music.downloading") : t("music.downloadUse")),
         tt.downloaded
-          ? h("span", { class: "ok", "data-tip": tt.downloaded }, inlineIcon("check", 13), "baixada")
-          : iconButton("download", t("music.downloadOnly"), () => void this.download(tt, false), { cls: "sm flat", disabled: busy }),
+          ? h("span", { class: "ok", "data-tip": tt.downloaded }, inlineIcon("check", 13), t("sounds.downloaded"))
+          : iconButton("download", t(this.effects ? "sounds.downloadOnly" : "music.downloadOnly"), () => void this.download(tt, false), { cls: "sm flat", disabled: busy }),
       ),
     );
   }
@@ -197,9 +235,9 @@ export class MusicPanel {
     this.busy.add(tt.id);
     this.renderList();
     try {
-      const r = await api.catalogDownload(tt.id);
+      const r = await api.catalogDownload(tt.id, false, this.effects ? "efeitos" : undefined);
       tt.downloaded = r.path;
-      if (andUse) await useRecurso(this.store, this.env, r.path, "musicas");
+      if (andUse) await useRecurso(this.store, this.env, r.path, this.effects ? "efeitos" : "musicas");
     } catch (e) {
       this.env.message(`${tt.title}: ${(e as Error).message}`, "error");
     } finally {
@@ -211,7 +249,7 @@ export class MusicPanel {
   private async use(tt: CatalogTrack): Promise<void> {
     this.busy.add(tt.id);
     this.renderList();
-    await useRecurso(this.store, this.env, tt.downloaded!, "musicas");
+    await useRecurso(this.store, this.env, tt.downloaded!, this.effects ? "efeitos" : "musicas");
     this.busy.delete(tt.id);
     this.renderList();
   }

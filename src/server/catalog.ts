@@ -7,6 +7,8 @@
  *   The whole index (pieces.json, ~900 KB) is fetched once and cached on disk.
  * - Openverse (api.openverse.org): Creative Commons music from Jamendo and
  *   others, searched on the API (anonymous, rate limited; answers are cached).
+ *   The same API answers sound effects (`kind: "effects"`: its `sound_effect`
+ *   category, mostly Freesound), saved into the resources' sound effects folder.
  */
 import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -17,6 +19,8 @@ import { t } from "../i18n/index.js";
 
 const INCOMPETECH = "https://incompetech.com/music/royalty-free/";
 const OPENVERSE = "https://api.openverse.org/v1/audio/";
+/** Openverse's audio category for each kind of search. */
+const OV_CATEGORY = { music: "music", effects: "sound_effect" } as const;
 const PAGE_SIZE = 30;
 const INDEX_MAX_AGE = 7 * 24 * 3600 * 1000;
 
@@ -188,7 +192,8 @@ export class MusicCatalog {
   }
 
   async search(q: CatalogQuery): Promise<CatalogResult> {
-    return q.provider === "openverse" ? this.searchOpenverse(q) : this.searchIncompetech(q);
+    // Sound effects are only in Openverse.
+    return q.provider === "openverse" || q.kind === "effects" ? this.searchOpenverse(q) : this.searchIncompetech(q);
   }
 
   private async searchIncompetech(q: CatalogQuery): Promise<CatalogResult> {
@@ -258,8 +263,9 @@ export class MusicCatalog {
 
   private async searchOpenverse(q: CatalogQuery): Promise<CatalogResult> {
     const page = Math.max(1, q.page ?? 1);
-    const words = [q.q?.trim(), q.genre, q.mood].filter(Boolean).join(" ");
-    const params = new URLSearchParams({ category: "music", page: String(page), page_size: "20", mature: "false" });
+    const effects = q.kind === "effects";
+    const words = [q.q?.trim(), ...(effects ? [] : [q.genre, q.mood])].filter(Boolean).join(" ");
+    const params = new URLSearchParams({ category: OV_CATEGORY[effects ? "effects" : "music"], page: String(page), page_size: "20", mature: "false" });
     if (words) params.set("q", words);
     if (q.commercial) params.set("license_type", "commercial");
     const url = `${OPENVERSE}?${params}`;
@@ -294,8 +300,8 @@ export class MusicCatalog {
       page,
       pages: Math.max(1, data.data.page_count),
       tracks,
-      genres: Object.entries(OV_GENRES).map(([id, label]) => ({ id, label })),
-      moods: Object.entries(OV_MOODS).map(([id, label]) => ({ id, label })),
+      genres: effects ? [] : Object.entries(OV_GENRES).map(([id, label]) => ({ id, label })),
+      moods: effects ? [] : Object.entries(OV_MOODS).map(([id, label]) => ({ id, label })),
     };
   }
 

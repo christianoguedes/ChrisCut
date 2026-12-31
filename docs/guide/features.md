@@ -59,8 +59,10 @@
 | Open an animation as a sequence (double-click, like nesting in Premiere): layers, keyframes, inspector and live preview, written back to the code | ✅ |
 | Code editor for animations next to the preview (HTML, CSS, JS, TSX and JSON with colors, search, undo; type checking and completions for Remotion), saving with Ctrl+S and the preview following | ✅ |
 | Variables in animations: type `$name` in a text of the sequence and each clip of that animation gets its own field (Texts / Variables in the inspector), live preview and per-clip render | ✅ |
-| Resources: a folder of transitions, logos, intros/outros and music shared between projects, with "Use" placing each type | ✅ |
+| Resources: a folder of transitions, logos, intros/outros, music and sound effects shared between projects, with "Use" placing each type | ✅ |
 | Background music from public catalogs (Kevin MacLeod, Openverse): search, listen first, download only the chosen one, automatic credit | ✅ |
+| Sound effects from a free catalog (Openverse, mostly Freesound) in the **Sounds** tab: search, listen first, "Use" puts the effect at the cursor on an "Effects" track at 70% | ✅ |
+| Sound effects and music **made to order** (ElevenLabs sound generation and Music, your key and credits): describe it, see the estimated cost on the button, listen, "Another", "Use"; the same request is never paid twice; the assistant can do it too, always asking first | ✅ |
 | `snapshot` (image of a frame) and range render (`--from/--to`, or the I/O marks) | ✅ |
 | Animated word-by-word subtitles in 7 styles, made with HyperFrames; the preview shows the real composition | ✅ |
 | Transcription with ElevenLabs (a list of keys with automatic rotation) or offline with Whisper on the computer (whisper.cpp; the model downloaded once in Settings), and cuts suggested by the AI at five levels (Manual, Light, Standard, Tight, Summary to a length), always shown struck through for review and applied in one undo step | ✅ |

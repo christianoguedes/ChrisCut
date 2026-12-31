@@ -528,7 +528,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     list_recursos: {
       description:
-        "Lists the user's resources folder, shared between projects: transitions (videos on a green/blue background), logos (PNG), stings and music already downloaded, with duration, resolution and license.",
+        "Lists the user's resources folder, shared between projects: transitions (videos on a green/blue background), logos (PNG), stings, music and sound effects already downloaded or made, with duration, resolution and license.",
       shape: {},
       run: async () => text(await h.listRecursos()),
     },
@@ -738,10 +738,10 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     use_recurso: {
       description:
-        'Puts a file from the resources folder (path from list_recursos) into the edit with its category\'s default: a transition with green chroma key centred on the cut nearest the playhead; a logo in the top right corner for the whole video; a sting at the start (where="start") or the end (where="end"); music as the background track.',
+        'Puts a file from the resources folder (path from list_recursos) into the edit with its category\'s default: a transition with green chroma key centred on the cut nearest the playhead; a logo in the top right corner for the whole video; a sting at the start (where="start") or the end (where="end"); music as the background track; a sound effect ("efeitos") on the effects track at the playhead, at 70 %.',
       shape: {
         path: z.string().min(1),
-        category: z.enum(["transicoes", "logos", "vinhetas", "musicas"]),
+        category: z.enum(["transicoes", "logos", "vinhetas", "musicas", "efeitos"]),
         where: z.enum(["start", "end"]).optional(),
       },
       run: async (i) => {
