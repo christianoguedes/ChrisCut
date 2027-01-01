@@ -157,6 +157,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       importCopy: v.importCopy,
       visualLogAuto: v.visualLogAuto,
       memoryAuto: v.memoryAuto,
+      externalMcp: v.externalMcp,
       downloadFootageModel: v.downloadFootageModel,
       downloadMeaningModel: v.downloadMeaningModel,
       downloadScreenTextModel: v.downloadScreenTextModel,
@@ -221,6 +222,7 @@ export function registerSettingsRoutes(app: Express, o: SettingsRoutesOptions): 
       if (typeof b.importCopy === "boolean") patch.importCopy = b.importCopy;
       if (typeof b.visualLogAuto === "boolean") patch.visualLogAuto = b.visualLogAuto;
       if (typeof b.memoryAuto === "boolean") patch.memoryAuto = b.memoryAuto;
+      if (typeof b.externalMcp === "boolean") patch.externalMcp = b.externalMcp;
       if (typeof b.downloadFootageModel === "boolean") patch.downloadFootageModel = b.downloadFootageModel;
       if (typeof b.downloadMeaningModel === "boolean") patch.downloadMeaningModel = b.downloadMeaningModel;
       if (typeof b.downloadScreenTextModel === "boolean") patch.downloadScreenTextModel = b.downloadScreenTextModel;

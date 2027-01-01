@@ -1,6 +1,6 @@
 CHRISCUT TERMS OF USE AND PRIVACY POLICY
 
-Last updated: December 31, 2026
+Last updated: January 1, 2027
 
 These terms govern the use of the ChrisCut application ("ChrisCut", "app"), an AI video editor for desktop (Windows, macOS and Ubuntu) maintained by an independent developer ("we"). By installing or using ChrisCut, you agree to these terms and to the privacy policy below. If you do not agree, do not install or use the app.
 
@@ -29,6 +29,8 @@ When this happens: whenever you use the assistant (chat, Edit with AI, auto edit
 The data goes straight from your computer to the chosen service, with your account or your key, without passing through any server of ours. Each service handles it under its own terms and privacy policy. Do not use ChrisCut with content you are not allowed to share with those services.
 
 The assistant acts on your computer: it can create and change files, run commands and download files from the internet to do what you asked. Deleting files and touching anything outside the project folder depend on your approval in the app. Following and reviewing what the assistant does is your responsibility.
+
+Other programs on your computer: the setting "Other programs (MCP)" is off unless you turn it on. While it is on, an assistant or another program that runs on your computer and has the key shown there can read and change the project that is open in ChrisCut with the same tools as the app's own assistant, and can start what those tools start, including paid features of the services you set up. What such a program does with what it reads, and where it sends it, is decided by that program and its provider, not by ChrisCut. Give the key only to programs you trust; making a new key shuts out whoever holds the old one.
 
 Other features that send data: transcription and "Improve voice" through ElevenLabs send the audio of the chosen part; narration (text to speech) sends ElevenLabs the text to be spoken; music and sound effects made to order send ElevenLabs the description you (or the assistant, at your request) wrote, with the length asked for; the music and sound effect searches query catalogs on the internet (Openverse and incompetech.com). Local transcription, local "Improve voice", background removal and auto reframe run on your computer and send nothing.
 

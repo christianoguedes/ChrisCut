@@ -295,6 +295,28 @@ const SOUNDS_DIR = "sounds";
 const voiceLang = (): string => getLocale().slice(0, 2).toLowerCase();
 
 
+/**
+ * Tools that only mean something inside the editor's own chat: the memories (cards in the conversation,
+ * written by the editor's assistant about its own person), the Auto edit run and its card, the question
+ * about who speaks. A program outside the editor (src/server/external-mcp.ts) does not get them.
+ */
+export const EXTERNAL_HIDDEN: ReadonlySet<string> = new Set(["remember", "forget", "memory_applied", "begin_auto_edit", "auto_edit_progress", "save_auto_edit_chip"]);
+export const EXTERNAL_GUIDE_TOOL = "get_editor_guide";
+const EXTERNAL_GUIDE_DESCRIPTION =
+  "How to edit in ChrisCut: the rules the editor's own assistants follow, what this editor can do on this machine, the project file's format manual and the person's saved preferences. Read it once before the first change of a session; it is long.";
+/** What an MCP client shows its model about this server (kept short: the guide tool has the rest). */
+export const EXTERNAL_INSTRUCTIONS =
+  `ChrisCut is a video editor open on this computer, and these tools edit the project that is open in it: every change shows at once on the person's timeline and preview, and the person can undo it there with Ctrl+Z. ` +
+  `Before the first change call ${EXTERNAL_GUIDE_TOOL} (the editing rules and the project format), then get_project. ` +
+  `Change the project only through these tools (patch_project, update_project and the others), never by writing the project file. ` +
+  `Some tools spend the person's own credits with a paid service (their descriptions say so): show what will be made and its cost and wait for a yes before calling one. ` +
+  `Never cut or remove speech without showing the plan first. list_skills / read_skill hold the editor's guides by subject (subtitles, framing, audio, footage, animations).`;
+const EXTERNAL_GUIDE_INTRO =
+  `[For a program connected from outside the editor.] What follows is what ChrisCut tells its own assistants; it holds for you too, read like this: ` +
+  `where it says the person talks through the editor's chat panel, they talk to you in your own program; a tool written mcp__editor__<name> is this server's tool <name>; ` +
+  `tools it names that you were not given (the memories, the Auto edit card) and the blocks it says arrive with each message (<editor>, <auto-edit>, <since-last-turn>) do not apply to you: ` +
+  `read the project with get_project instead, and ask the person where the text relies on the chat's own windows.`;
+
 /** Name of the in-process MCP server: its tools reach the model as mcp__editor__<name>. */
 export const EDITOR_SERVER = "editor";
 
@@ -2384,9 +2406,37 @@ export class ChatSession {
       res.end();
       return;
     }
-    const server = new McpServer({ name: EDITOR_SERVER, version: "1.0.0" });
-    for (const [name, def] of Object.entries(this.tools))
+    await this.serveMcp(req, res, false);
+  }
+
+  /**
+   * The same tools for a program outside the editor (src/server/external-mcp.ts, which has already
+   * checked its key): without the tools that only mean something inside the editor's own chat
+   * (`EXTERNAL_HIDDEN`), with `get_editor_guide` (what the editor's own assistants are told, since an
+   * outside program gets no system prompt from us) and the server's short instructions.
+   */
+  async handleExternalMcp(req: IncomingMessage & { body?: unknown }, res: ServerResponse): Promise<void> {
+    await this.serveMcp(req, res, true);
+  }
+
+  /** Names of the tools an outside program is given (tests, the Settings line's count). */
+  externalToolNames(): string[] {
+    return [EXTERNAL_GUIDE_TOOL, ...Object.keys(this.tools).filter((n) => !EXTERNAL_HIDDEN.has(n))];
+  }
+
+  private async externalGuide(): Promise<string> {
+    const memory = await this.host.readMemory();
+    return `${EXTERNAL_GUIDE_INTRO}\n\n${systemPrompt(this.host, memory)}`;
+  }
+
+  private async serveMcp(req: IncomingMessage & { body?: unknown }, res: ServerResponse, external: boolean): Promise<void> {
+    const server = new McpServer({ name: external ? "chriscut" : EDITOR_SERVER, version: "1.0.0" }, external ? { instructions: EXTERNAL_INSTRUCTIONS } : undefined);
+    if (external)
+      server.registerTool(EXTERNAL_GUIDE_TOOL, { description: EXTERNAL_GUIDE_DESCRIPTION, inputSchema: {} }, async () => ({ content: [{ type: "text" as const, text: await this.externalGuide() }] }));
+    for (const [name, def] of Object.entries(this.tools)) {
+      if (external && EXTERNAL_HIDDEN.has(name)) continue;
       server.registerTool(name, { description: def.description, inputSchema: def.shape }, async (args: Record<string, unknown>) => (await this.callTool(name, args)) as never);
+    }
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => {
       void transport.close();

@@ -716,7 +716,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     await loadState();
-    settings = await new UserSettings(undefined, osSecretStore("anthropic-key"), osSecretStore("elevenlabs-keys"), osSecretStore("google-drive"), osSecretStore("agent-keys"), osSecretStore("remotion-license")).load();
+    settings = await new UserSettings(undefined, osSecretStore("anthropic-key"), osSecretStore("elevenlabs-keys"), osSecretStore("google-drive"), osSecretStore("agent-keys"), osSecretStore("remotion-license"), osSecretStore("external-mcp")).load();
     // The interface language: the setting, else the system's preferred languages.
     process.env.CHRISCUT_SYSTEM_LANGS ??= app.getPreferredSystemLanguages().join(",");
     followLocaleSetting(settings);

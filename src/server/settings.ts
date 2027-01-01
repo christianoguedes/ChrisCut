@@ -26,7 +26,7 @@ import { existsSync } from "node:fs";
 import { appConfigDir } from "./app-dirs.js";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChatEffort, ElevenLabsKeySummary } from "./types.js";
 import { LOCALES, t, tIn, type MessageKey } from "../i18n/index.js";
@@ -118,6 +118,10 @@ export const SettingsSchema = z.object({
   visualLogAuto: z.boolean().default(true),
   /** After a conversation the app looks once more for preferences worth saving in the memories, with the assistant in use ("Learn by itself"). */
   memoryAuto: z.boolean().default(true),
+  /** Other programs on this computer may use the editor's tools over MCP (src/server/external-mcp.ts). Off unless the person turns it on. */
+  externalMcp: z.boolean().default(false),
+  /** The local port those programs connect to: fixed, so the address a person gave their agent keeps working. */
+  externalMcpPort: z.number().int().min(1024).max(65535).default(4810),
   /** Caption font for new projects and the "default style" button (a family installed on this computer). */
   captionFont: z.string().min(1).max(200).optional(),
   /** "Save as my default" caption look (`CaptionPreset` of src/core/captions.ts): kept as the look of the default saved style, so an older app still finds it. */
@@ -220,7 +224,22 @@ export class UserSettings {
     private readonly googleStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "google-drive")),
     private readonly agentKeysStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "agent-keys")),
     private readonly remotionStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "remotion-license")),
+    private readonly externalStore: SecretStore = fileSecretStore(path.join(path.dirname(file), "external-mcp")),
   ) {}
+
+  private externalToken: string | null = null;
+
+  /** The key other programs present to use the editor's tools (a secret: never in settings.json). Null until one was made. */
+  get externalMcpToken(): string | null {
+    return this.externalToken;
+  }
+
+  /** Makes a new key; the old one stops working at once. */
+  async newExternalMcpToken(): Promise<string> {
+    this.externalToken = randomBytes(24).toString("hex");
+    await this.externalStore.set(this.externalToken);
+    return this.externalToken;
+  }
 
   private remotion: RemotionLicense | null = null;
 
@@ -320,6 +339,12 @@ export class UserSettings {
       this.remotion = r?.kind === "free" ? { kind: "free" } : r?.kind === "company" && typeof r.key === "string" && r.key ? { kind: "company", key: r.key } : null;
     } catch {
       this.remotion = null;
+    }
+    try {
+      const raw = (await this.externalStore.get())?.trim();
+      this.externalToken = raw && /^[0-9a-f]{32,}$/.test(raw) ? raw : null;
+    } catch {
+      this.externalToken = null;
     }
     try {
       const raw = await this.agentKeysStore.get();

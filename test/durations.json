@@ -57,6 +57,7 @@
   "test/editor.test.ts": 82,
   "test/export-ui.test.ts": 17,
   "test/export.test.ts": 28,
+  "test/external-mcp.test.ts": 14,
   "test/face-model.test.ts": 3,
   "test/flip.test.ts": 15,
   "test/folder-names.test.ts": 1,

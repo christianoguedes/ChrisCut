@@ -52,6 +52,7 @@
  *   POST /api/chat/sessions/open {id, dir?} | /continue {id, agent, dir?} | /delete {id}
  *   POST /api/chat/screen {screen: "timeline"|"text"|"journey"}   the panel moved: that screen's last conversation (a new one the first time in "text")
  *   GET  /api/agents · POST /api/agents/:id/install | /login … (agents-routes.ts) · POST /mcp/editor (editor tools for ACP agents)
+ *   GET | PUT /api/settings/external-mcp {enabled?, port?} · POST /api/settings/external-mcp/token   the editor's tools for programs outside it (external-mcp.ts)
  *   GET/PUT /api/settings · POST /api/settings/check-key · GET /api/settings/acceleration (GPU found)
  *   POST /api/settings/elevenlabs-keys {key, label?} | DELETE /api/settings/elevenlabs-keys/:id
  *   PUT  /api/settings/elevenlabs-keys/order {ids} | POST /api/settings/elevenlabs-keys/:id/test
@@ -173,6 +174,7 @@ import { registerAboutRoutes } from "./about.js";
 import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
+import { ExternalMcp } from "./external-mcp.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
 import { meaningModelDir, meaningModelFor, registerMeaningModelRoutes, type MeaningModelOptions } from "./meaning-model.js";
@@ -2562,6 +2564,32 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.all("/mcp/editor", (req, res, next) => {
     chat.handleMcp(req, res).catch(next);
   });
+  // The same tools for programs outside the editor, on a listener of their own (external-mcp.ts): off unless the person turns it on.
+  const externalMcp = new ExternalMcp({ settings, handle: (req, res) => chat.handleExternalMcp(req, res), tools: () => chat.externalToolNames().length });
+  void externalMcp.sync();
+  app.get("/api/settings/external-mcp", (_req, res) => {
+    res.json(externalMcp.status());
+  });
+  app.put("/api/settings/external-mcp", (req, res, next) => {
+    const b = (req.body ?? {}) as { enabled?: unknown; port?: unknown };
+    const patch: { externalMcp?: boolean; externalMcpPort?: number } = {};
+    if (typeof b.enabled === "boolean") patch.externalMcp = b.enabled;
+    if (b.port !== undefined) {
+      if (typeof b.port !== "number" || !Number.isInteger(b.port) || b.port < 1024 || b.port > 65535) return void res.status(400).json({ error: t("externalMcp.badPort") });
+      patch.externalMcpPort = b.port;
+    }
+    settings
+      .update(patch)
+      .then(() => externalMcp.sync())
+      .then(() => res.json(externalMcp.status()))
+      .catch(next);
+  });
+  app.post("/api/settings/external-mcp/token", (_req, res, next) => {
+    externalMcp
+      .newToken()
+      .then((st) => res.json(st))
+      .catch(next);
+  });
   // After a turn the agent may have edited animation files or the memories.
   let wasBusy = false;
   const onChat = (busy: boolean) => {
@@ -2856,6 +2884,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       stopScreenTextModel();
       screenText?.dispose();
       reflection.cancel();
+      await externalMcp.close();
       chat.dispose();
       watcher?.close();
       for (const j of jobs.list()) jobs.cancel(j.id);

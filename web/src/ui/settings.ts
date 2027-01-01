@@ -31,6 +31,7 @@ import { reframeModelPanel } from "./reframe-model-panel.js";
 import { footageModelPanel } from "./footage-model-panel.js";
 import { meaningModelPanel } from "./meaning-model-panel.js";
 import { screenTextModelPanel } from "./screen-text-model-panel.js";
+import { externalMcpPanel } from "./external-mcp-panel.js";
 import { cachePanel } from "./cache-panel.js";
 import { appUpdateState, updatesSection } from "./app-update.js";
 import { fmtDate, getLocale, LOCALES, t } from "../../../src/i18n/index.js";
@@ -326,6 +327,7 @@ export async function openSettings(
   const meaningModel = meaningModelPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
   const screenTextModel = screenTextModelPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
   reframeModel.el.append(...footageModel.rows, ...meaningModel.rows, ...screenTextModel.rows);
+  const externalMcp = externalMcpPanel({ message: (text, kind) => showStatus(text, kind ?? "") });
   // ---- Performance › Project cache: its size by kind, and cleaning.
   const cache = cachePanel({ message: (text, kind) => showStatus(text, kind ?? "") });
   // Updates: only where the app can update itself (the desktop app, packaged).
@@ -442,6 +444,7 @@ export async function openSettings(
         h("p", { class: "hint" }, t("settings.assistantsHint")),
       ),
       group(row(t("visualLog.auto"), visualLogAuto, info(t("visualLog.autoTip")))),
+      externalMcp.el,
     ),
     section(
       "memorias",
@@ -542,6 +545,7 @@ export async function openSettings(
     footageModel.dispose();
     meaningModel.dispose();
     screenTextModel.dispose();
+    externalMcp.dispose();
     cache.dispose();
     updates?.dispose();
     memoryListener = null;

@@ -636,6 +636,8 @@ export interface SettingsView {
   visualLogAuto: boolean;
   /** "Learn by itself": after a conversation the app looks once more for preferences worth saving. */
   memoryAuto: boolean;
+  /** Other programs on this computer may use the editor's tools over MCP (default false). */
+  externalMcp: boolean;
   /** First-run setup choice: download the footage search model (about 750 MB) when the setup is finished (default false). */
   downloadFootageModel: boolean;
   /** First-run setup choice: download the speech meaning model (about 345 MB) when the setup is finished (default false). */
@@ -713,6 +715,23 @@ export interface FootageModelStatus extends ModelDownloadStatus {
  */
 export interface MeaningModelStatus extends ModelDownloadStatus {
   state: "missing" | "downloading" | "paused" | "ready" | "error";
+}
+
+/** The editor's tools for programs outside it (src/server/external-mcp.ts; Settings › AI assistants). */
+export interface ExternalMcpStatus {
+  /** The setting. */
+  enabled: boolean;
+  port: number;
+  /** The listener is up on that port (false while off, with no room on the port, or between the two). */
+  listening: boolean;
+  /** The address a program connects to. */
+  url: string;
+  /** The key it presents (`Authorization: Bearer <key>`); null while off. */
+  token: string | null;
+  /** How many tools it gets. */
+  tools: number;
+  /** Why it is on and not listening (the port is taken). */
+  error?: string;
 }
 
 /**
