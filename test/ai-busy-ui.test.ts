@@ -49,7 +49,10 @@ afterAll(async () => {
 beforeEach(async () => {
   await page?.close();
   page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
-  await page.clock.install({ time: new Date("2026-12-14T10:00:00Z") });
+  // Installed, the page's clock still runs by itself: it is paused, so only `tick` moves it. A check
+  // 100 ms before a 6 s timer failed when the machine took longer than that between two reads.
+  await page.clock.install({ time: new Date("2026-12-14T09:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-12-14T10:00:00Z"));
   await page.setContent(
     `<!doctype html><html><head><style>${css}</style></head><body>` +
       `<header class="bar"><div class="spacer"></div><div class="top-jobs" id="topJobs"></div><button id="chatToggle">A</button></header>` +
