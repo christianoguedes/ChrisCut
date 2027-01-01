@@ -187,8 +187,8 @@ describe("Text mode: the compact timeline", () => {
     await expect.poll(() => page.locator(".tt-row-words .tt-made").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(200, 98, 46)"); // --accent
     // The speech: the waveform, green.
     await page.locator(".tt-row-speech .tt-wave svg").first().waitFor();
-    const fill = await page.locator(".tt-row-speech .tt-wave svg path").first().evaluate((e) => getComputedStyle(e).fill);
-    expect(fill).toBe("rgb(63, 143, 107)");
+    // Read until it holds, like the tick: a picture found and then drawn again has no style left to read.
+    await expect.poll(() => page.locator(".tt-row-speech .tt-wave svg path").first().evaluate((e) => getComputedStyle(e).fill)).toBe("rgb(63, 143, 107)");
     // Everything inside the width: no scroll, the last sentence ends before the right edge, the speech fills it.
     const fits = await page.evaluate(() => {
       const lanes = [...document.querySelectorAll<HTMLElement>(".tm-tl .tt-lane")];
@@ -250,7 +250,7 @@ describe("Text mode: the compact timeline", () => {
     const sel = await frac(page, ".tt-sel");
     expect(sel.left).toBeCloseTo(0.2, 2);
     expect(sel.width).toBeCloseTo(0.2, 2);
-    expect(await page.locator(".tt-sel").evaluate((e) => getComputedStyle(e).backgroundColor)).toMatch(/^(rgba|color)\(/);
+    await expect.poll(() => page.locator(".tt-sel").evaluate((e) => getComputedStyle(e).backgroundColor)).toMatch(/^(rgba|color)\(/);
     await page.evaluate(() => window.__ttctx.timeline.clearSelection());
     expect(await page.locator(".tt-sel").isVisible()).toBe(false);
 
@@ -260,7 +260,7 @@ describe("Text mode: the compact timeline", () => {
     const scan = await frac(page, ".tt-scan");
     expect(scan.left).toBeCloseTo(0.5, 2);
     expect(scan.left + scan.width).toBeCloseTo(1, 2);
-    expect(await page.locator(".tt-scan").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgba(0, 0, 0, 0.5)");
+    await expect.poll(() => page.locator(".tt-scan").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgba(0, 0, 0, 0.5)");
     expect((await frac(page, ".tt-scan-line")).center).toBeCloseTo(0.5, 2);
     // Clicking still seeks through the dimming.
     const over = (await page.locator(".tt-over").boundingBox())!;
@@ -292,8 +292,8 @@ describe("Text mode: the compact timeline", () => {
     expect(rows).toEqual(["suggestions", "words", "speech"]);
     expect(await page.locator(".tt-row-suggestions .tt-label").textContent()).toBe(t("textTimeline.suggestions"));
     expect(await page.locator(".tt-row-suggestions .tt-tick").count()).toBe(2);
-    expect(await page.locator(".tt-tick[data-cut=r1]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(240, 138, 130)");
-    expect(await page.locator(".tt-tick[data-cut=r2]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(95, 208, 160)");
+    await expect.poll(() => page.locator(".tt-tick[data-cut=r1]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(240, 138, 130)");
+    await expect.poll(() => page.locator(".tt-tick[data-cut=r2]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(95, 208, 160)");
     // "Hoje vamos" (2.5–3.4 s) is the hatched block of r1.
     expect((await frac(page, ".tt-tick[data-cut=r1]")).center).toBeCloseTo(2.5 / 11, 1);
     const pend = page.locator(".tt-row-words .tt-sent.pend[data-cut=r1]");
@@ -317,7 +317,7 @@ describe("Text mode: the compact timeline", () => {
     });
     await page.locator(".tt-row-words .tt-sent.pend[data-cut=r2]").waitFor();
     await page.locator(".tt-tick[data-cut=r4]").waitFor();
-    expect(await page.locator(".tt-tick[data-cut=r4]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(197, 138, 249)");
+    await expect.poll(() => page.locator(".tt-tick[data-cut=r4]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(197, 138, 249)");
     await page.evaluate(() => {
       window.__ttm().journey.review = null;
     });
@@ -339,7 +339,7 @@ describe("Text mode: the compact timeline", () => {
     expect(await blocks.allTextContents()).toEqual(["1 · fala.mp4", `2 · nova.mp4 · ${t("textTimeline.new")}`]);
     expect(await blocks.nth(0).evaluate((e) => e.classList.contains("fresh"))).toBe(false);
     if (shotDir) await page.locator(".tm-tl").screenshot({ path: path.join(shotDir, "compact-timeline-sources.png") });
-    expect(await blocks.nth(1).evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe("dashed");
+    await expect.poll(() => blocks.nth(1).evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe("dashed");
     // 11 s on the timeline + 4 s to come: the width stands for 15 s.
     const a = await frac(page, ".tt-row-clips .tt-clip:nth-child(1)");
     const b = await frac(page, ".tt-row-clips .tt-clip:nth-child(2)");
@@ -369,7 +369,7 @@ describe("Text mode: the compact timeline", () => {
     await page.locator(".tt-row-captions").waitFor();
     expect(await page.locator(".tt-row-captions .tt-label").textContent()).toBe(t("textTimeline.captions"));
     expect(await page.locator(".tt-row-captions .tt-cap").allTextContents()).toEqual(["Olá pessoal", "porque é muito fácil"]);
-    expect(await page.locator(".tt-row-captions .tt-cap").first().evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(176, 138, 46)");
+    await expect.poll(() => page.locator(".tt-row-captions .tt-cap").first().evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(176, 138, 46)");
     const c = await frac(page, ".tt-row-captions .tt-cap:nth-child(1)");
     expect(c.left).toBeCloseTo(1 / 11, 2);
     expect(c.width).toBeCloseTo(1.5 / 11, 2);
