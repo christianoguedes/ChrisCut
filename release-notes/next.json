@@ -3,6 +3,62 @@
   "highlights": [
     {
       "title": {
+        "en": "Color for each clip",
+        "pt": "Cor em cada clipe",
+        "es": "Color en cada clip",
+        "zh": "每个片段的调色"
+      },
+      "text": {
+        "en": "The Effects tab has Color: six looks, exposure, contrast, saturation, temperature and your own LUT file. Hold the eye to see the original. The preview shows what the export makes.",
+        "pt": "A aba Efeitos ganhou Cor: seis visuais, exposição, contraste, saturação, temperatura e o seu arquivo LUT. Segure o olho para ver o original. O preview mostra o que o export gera.",
+        "es": "La pestaña Efectos tiene Color: seis estilos, exposición, contraste, saturación, temperatura y tu archivo LUT. Mantén el ojo para ver el original. La vista previa muestra lo que se exporta.",
+        "zh": "“效果”标签新增“颜色”：六种风格、曝光、对比度、饱和度、色温，以及你自己的 LUT 文件。按住眼睛图标可查看原始画面。预览与导出结果一致。"
+      }
+    },
+    {
+      "title": {
+        "en": "Volume at the standard level",
+        "pt": "Volume no padrão",
+        "es": "Volumen en el nivel estándar",
+        "zh": "标准音量"
+      },
+      "text": {
+        "en": "The export brings the whole video to the level YouTube, Instagram and TikTok play at. In a clip's Audio tab, Level volume makes quiet and loud recordings sound the same.",
+        "pt": "O export deixa o vídeo inteiro no nível em que YouTube, Instagram e TikTok tocam. Na aba Áudio do clipe, Nivelar volume faz gravações baixas e altas soarem iguais.",
+        "es": "La exportación lleva todo el video al nivel en que suenan YouTube, Instagram y TikTok. En la pestaña Audio del clip, Nivelar volumen iguala las grabaciones bajas y altas.",
+        "zh": "导出时整段视频会调整到 YouTube、Instagram 和 TikTok 的播放音量。在片段的“音频”标签中，“统一音量”让音量高低不同的录音听起来一样响。"
+      }
+    },
+    {
+      "title": {
+        "en": "Who speaks",
+        "pt": "Quem fala",
+        "es": "Quién habla",
+        "zh": "谁在说话"
+      },
+      "text": {
+        "en": "The online transcription now tells the people apart. The Text screen shows who says each part: rename a person, select everything they say, or join two.",
+        "pt": "A transcrição online agora separa as pessoas. A tela Texto mostra quem diz cada trecho: renomeie a pessoa, selecione tudo o que ela diz ou junte duas.",
+        "es": "La transcripción en línea ahora distingue a las personas. La pantalla Texto muestra quién dice cada parte: renombra a una persona, selecciona todo lo que dice o une dos.",
+        "zh": "在线转录现在可以区分说话人。“文本”界面会标出每段话是谁说的：可重命名、选中某人说的全部内容，或合并两个人。"
+      }
+    },
+    {
+      "title": {
+        "en": "Sounds: effects and music made to order",
+        "pt": "Sons: efeitos e música sob medida",
+        "es": "Sonidos: efectos y música a medida",
+        "zh": "声音：按需生成音效和音乐"
+      },
+      "text": {
+        "en": "The Music tab is now Sounds. Search free sound effects, or describe a whoosh, a pop or a whole soundtrack and ElevenLabs makes it. The cost shows before you create, and the same request is paid once.",
+        "pt": "A aba Música virou Sons. Busque efeitos sonoros grátis, ou descreva um whoosh, um pop ou uma trilha inteira e a ElevenLabs cria. O custo aparece antes de criar, e o mesmo pedido é pago uma vez só.",
+        "es": "La pestaña Música ahora es Sonidos. Busca efectos gratis, o describe un whoosh, un pop o una banda sonora y ElevenLabs lo crea. El costo se ve antes de crear, y el mismo pedido se paga una vez.",
+        "zh": "“音乐”标签现在是“声音”。可搜索免费音效，或描述一个嗖声、啵声甚至整段配乐，由 ElevenLabs 生成。创建前会显示费用，同一请求只付费一次。"
+      }
+    },
+    {
+      "title": {
         "en": "Locate a missing file",
         "pt": "Localizar arquivo ausente",
         "es": "Localizar un archivo ausente",
@@ -27,20 +83,6 @@
         "pt": "A biblioteca mostra uma imagem de cada vídeo e foto, e cada clipe na timeline mostra seu primeiro quadro, e o último quando há espaço: dá para ver o que está onde num relance.",
         "es": "La biblioteca muestra una imagen de cada video y foto, y cada clip de la línea de tiempo muestra su primer fotograma, y el último si cabe: ves qué hay en cada sitio de un vistazo.",
         "zh": "素材库显示每个视频和图片的画面，时间线上的每个片段显示其第一帧，空间足够时还显示最后一帧，一眼就能看出内容。"
-      }
-    },
-    {
-      "title": {
-        "en": "Faster animated captions",
-        "pt": "Legendas animadas mais rápidas",
-        "es": "Subtítulos animados más rápidos",
-        "zh": "动画字幕更快"
-      },
-      "text": {
-        "en": "Fixing a word no longer renders every caption again: only the phrases around the change are redone, and the captions step of the next render takes seconds instead of minutes.",
-        "pt": "Corrigir uma palavra não refaz mais todas as legendas: só as frases em volta da mudança são refeitas, e a etapa de legendas do próximo render leva segundos em vez de minutos.",
-        "es": "Corregir una palabra ya no rehace todos los subtítulos: solo se rehacen las frases alrededor del cambio, y el paso de subtítulos del siguiente render tarda segundos, no minutos.",
-        "zh": "修改一个词不再重新渲染全部字幕：只重做改动附近的句子，下一次渲染的字幕步骤只需几秒而不是几分钟。"
       }
     }
   ],

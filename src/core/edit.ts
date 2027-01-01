@@ -501,6 +501,7 @@ export function freezeFrame(
     still.crop = { ...cr, feather: clip.crop?.feather ?? 0 };
   }
   if (clip.chromaKey) still.chromaKey = structuredClone(clip.chromaKey);
+  if (clip.color) still.color = structuredClone(clip.color);
   if (clip.backdrop) still.backdrop = structuredClone(clip.backdrop);
   if (clip.cutout) still.cutout = {};
   if (clip.autoZoom !== undefined) still.autoZoom = clip.autoZoom;

@@ -6,6 +6,7 @@ import type { AutoEditOptions, AutoEditRun } from "../../src/core/auto-edit.js";
 import type { LastOptions, LearnedEdit, Learning } from "../../src/core/learning.js";
 import type { DirectorScript, JourneyPlan, JourneyStart, StepId, Stretch } from "../../src/core/journey.js";
 import type { AppUpdateView } from "../../src/core/app-update.js";
+import type { MadeSound } from "../../src/core/sounds.js";
 import type {
   CacheCleanResult,
   CacheUsage,
@@ -47,6 +48,7 @@ import type {
 } from "../../src/server/types.js";
 import type { TranscriptBundle } from "../../src/core/transcript.js";
 import type { AudioEnvelope } from "../../src/core/audio-envelope.js";
+import type { LoudnessMeasure } from "../../src/core/loudness.js";
 import type { ScriptSources } from "../../src/core/script.js";
 import { t } from "../../src/i18n/index.js";
 
@@ -280,6 +282,10 @@ export const api = {
   /** `base`: content key of the version this edit started from (see core/content-key.ts). */
   saveProject: (p: ProjectInput, base?: string) => req<ProjectSnapshot>("PUT", "/api/project", p, base ? { "x-chris-base": base } : {}),
   render: (r: RenderRequest) => req<JobSummary>("POST", "/api/render", r),
+  /** How loud an asset's file is ("Level volume"); measured once, then from the project's cache. */
+  loudness: (assetId: string) => req<LoudnessMeasure>("GET", `/api/loudness/${encodeURIComponent(assetId)}`),
+  /** Colour: copies a LUT file (.cube) into the project (checked by the server) and gives its path there. */
+  saveLut: (name: string, text: string) => req<{ path: string }>("POST", "/api/lut", { name, text }),
   /** Freeze frame: a still of clip `clipId`'s frame at timeline time `t`, put at a cut (one undo). */
   freezeFrame: (clipId: string, t: number) => req<{ assetId: string; clipId: string }>("POST", "/api/freeze", { clipId, t }),
   renderDefaults: () => req<RenderDefaults>("GET", "/api/render/defaults"),
@@ -309,7 +315,11 @@ export const api = {
     return req<CatalogResult>("GET", `/api/catalog/search?${params}`);
   },
   catalogPreviewUrl: (id: string) => `/api/catalog/preview?id=${encodeURIComponent(id)}`,
-  catalogDownload: (id: string, importToProject = false) => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject }),
+  catalogDownload: (id: string, importToProject = false, category?: "efeitos") => req<{ path: string; assetId?: string }>("POST", "/api/catalog/download", { id, import: importToProject, category }),
+  // Sounds made to order (src/server/sounds.ts): ElevenLabs credits, each request paid once.
+  sounds: () => req<{ hasKey: boolean }>("GET", "/api/sounds"),
+  soundEffect: (o: { text: string; seconds?: number; take?: number }) => req<MadeSound>("POST", "/api/sounds/effect", o),
+  soundMusic: (o: { prompt: string; seconds?: number; instrumental?: boolean; take?: number }) => req<MadeSound>("POST", "/api/sounds/music", o),
   openProject: (file: string) => req<ProjectSnapshot>("POST", "/api/project/open", { file }),
   /** Writes `project` as a new project file next to the open one ("<name>.chris", " 2"… when taken); does not open it. */
   deriveProject: (name: string, project: Project | ProjectInput) => req<{ file: string }>("POST", "/api/project/derive", { name, project }),

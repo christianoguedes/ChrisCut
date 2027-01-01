@@ -13,6 +13,9 @@ export default {
   // ----- shift (src/server/shift.ts)
   "shift.toolLater": { en: "Moved everything from {from} s on {by} s later", pt: "Moveu tudo a partir de {from} s em {by} s para frente", es: "Movió todo desde {from} s {by} s hacia adelante", zh: "将 {from} 秒之后的全部内容后移 {by} 秒" },
   "shift.toolEarlier": { en: "Moved everything from {from} s on {by} s earlier", pt: "Moveu tudo a partir de {from} s em {by} s para trás", es: "Movió todo desde {from} s {by} s hacia atrás", zh: "将 {from} 秒之后的全部内容前移 {by} 秒" },
+  // ----- level volume (src/server/loudness.ts)
+  "level.toolOn": { en: "Levelled the volume of the clips", pt: "Nivelou o volume dos clipes", es: "Niveló el volumen de los clips", zh: "已统一片段音量" },
+  "level.toolOff": { en: "Turned the volume levelling off", pt: "Desligou o nivelamento de volume", es: "Desactivó la nivelación de volumen", zh: "已关闭音量统一" },
   // ----- beats (src/server/beats.ts)
   "beats.toolFind": { en: "Found the beats of {name}", pt: "Achou as batidas de {name}", es: "Encontró los pulsos de {name}", zh: "找出了 {name} 的节拍" },
   // ----- the record of edits (src/server/edit-digest.ts)

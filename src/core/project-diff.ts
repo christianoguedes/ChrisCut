@@ -90,6 +90,7 @@ function clipChanges(a: Clip, b: Clip): string[] {
   if (!same(a.backdrop, b.backdrop)) out.push(!b.backdrop ? "backdrop off" : !a.backdrop ? "backdrop on" : "backdrop changed");
   if (!!a.cutout !== !!b.cutout) out.push(b.cutout ? "cutout on" : "cutout off");
   if (!same(a.chromaKey, b.chromaKey)) out.push(!b.chromaKey ? "chroma key off" : !a.chromaKey ? "chroma key on" : "chroma key changed");
+  if (!same(a.color, b.color)) out.push(!b.color ? "colour off" : !a.color ? "colour on" : "colour changed");
   for (const side of ["transitionIn", "transitionOut"] as const) {
     if (same(a[side], b[side])) continue;
     const where = side === "transitionIn" ? "at the start" : "at the end";

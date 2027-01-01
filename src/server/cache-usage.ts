@@ -60,10 +60,14 @@ export const CACHE_KINDS: CacheKind[] = [
   { id: "reversed", names: ["reversed"], writers: ["reverse"] },
   { id: "reframe", names: ["reframe"], writers: ["reframe"] },
   { id: "tts", names: ["tts"], costly: true, writers: ["narration"] },
+  // Sound effects and music made to order (server/sounds.ts): paid with ElevenLabs credits.
+  { id: "sounds", names: ["sounds"], costly: true },
   { id: "waveforms", names: ["waveforms"] },
   // The loudness of each file, to place cuts where it is quiet (core/audio-envelope-node.ts).
   { id: "envelope", names: ["envelope"], writers: ["envelope"] },
   { id: "beats", names: ["beats"] },
+  // How loud each file is, for "Level volume" (server/loudness.ts): seconds per file to measure again.
+  { id: "loudness", names: ["loudness"] },
   // The assistant described these (frames sent to the AI provider) or the computer worked long on them.
   { id: "visualLog", folder: "visualLog", costly: true, writers: ["visual-log"] },
   { id: "footageIndex", folder: "footageIndex", costly: true, writers: ["footage"] },

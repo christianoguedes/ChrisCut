@@ -21,7 +21,9 @@
  */
 import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span as TimeSpan } from "../core/ducking.js";
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
-import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, valueRange, volumeExpr } from "../core/animation.js";
+import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, levelFactor, valueRange, volumeExpr } from "../core/animation.js";
+import { dbToFactor, PEAK_CEILING } from "../core/loudness.js";
+import { bakeLut, colorIsNeutral, colorKey, cubeText, type Cube } from "../core/color-grade.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, flipOf, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { chunkFrames, fpsFraction, fpsValue, gridFrames, hasAnimatedOpacity, opacityAt, sourceTimeAt, steadyFps, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
@@ -65,6 +67,8 @@ export interface PlanOptions {
    * clip's input: the original, or the proxy in drafts). Used as its alpha.
    */
   cutoutInput?: (clipId: string) => { file: string; start: number; width: number; height: number } | undefined;
+  /** Colour (`clip.color.lut`): the LUT file already read (`id`: what tells one file's contents from another's). Without it the clip is graded with no file. */
+  lutFile?: (lut: string) => { cube: Cube; id: string } | undefined;
   /** A clip played in reverse: its copy made beforehand (src/core/reverse.ts), file frame j = grid frame `hi − j`. */
   reversedInput?: (clipId: string) => ReversedCopy | undefined;
   /** "Remove background" on a photo: its cut-out PNG (same size, the mask as alpha), drawn instead of the photo (not under the backdrop). */
@@ -88,6 +92,18 @@ export interface PlanOptions {
    * video serves every piece). Its frames keep the times they have in the whole render.
    */
   captionsLead?: number;
+  /**
+   * "Standard volume": the finished mix gets this one gain (dB) and, with
+   * `limit`, a limiter that holds its peaks at `PEAK_CEILING`. From a
+   * measurement of the same mix (`probe`).
+   */
+  master?: { gain: number; limit: boolean };
+  /**
+   * The mix reports its loudness at the end of the run (ffmpeg's `ebur128`
+   * summary, in the log at level "info"). "only": with `only: "sound"`,
+   * nothing is encoded or written (a measurement before the render).
+   */
+  probe?: boolean | "only";
 }
 
 /**
@@ -272,7 +288,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     if (wantsBackdrop && pic) {
       // Blurred copy filling the frame, just under the clip (its own input: a filter input is used once).
       const m = rv ? -1 : addInput(c, sp, false, pic);
-      graph.push(`${backdropChain(c, m, (leads.get(m) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, rv?.backdrop)}[bd${vi}]`);
+      graph.push(`${backdropChain(c, m, (leads.get(m) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, gradeFilters(c, files, opts.lutFile), rv?.backdrop)}[bd${vi}]`);
       graph.push(`[${last}][bd${vi}]overlay=x=0:y=0:eof_action=pass[bv${vi}]`);
       last = `bv${vi}`;
     }
@@ -288,7 +304,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
         inputs.push("-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", cut.file);
         matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height), lead: from - ss + late };
       }
-      const chain = buildVideoChain(c, n, (leads.get(n) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, matte, rv?.clip);
+      const chain = buildVideoChain(c, n, (leads.get(n) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, gradeFilters(c, files, opts.lutFile), matte, rv?.clip);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -417,6 +433,18 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     } else {
       graph.push(`[asil]anull[aout]`);
     }
+    // "Standard volume": one gain on the whole mix (the balance stays as edited), peaks held by a limiter only when needed.
+    const tail: string[] = [];
+    if (opts.master && (opts.master.gain !== 0 || opts.master.limit)) {
+      if (opts.master.gain !== 0) tail.push(`volume=${f(opts.master.gain, 2)}dB`);
+      if (opts.master.limit) tail.push(`alimiter=limit=${f(dbToFactor(PEAK_CEILING), 4)}:attack=5:release=50:level=false:latency=true`, "aresample=48000");
+    }
+    if (opts.probe) tail.push("ebur128=peak=true:framelog=quiet", "aformat=sample_fmts=fltp");
+    if (tail.length) {
+      const i = graph.length - 1;
+      graph[i] = graph[i].replace(/\[aout\]$/, "[amixed]");
+      graph.push(`[amixed]${tail.join(",")}[aout]`);
+    }
   }
 
   const codec = videoCodecArgs(q, opts.encoder ?? "libx264");
@@ -445,7 +473,10 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
   ];
   // A piece: only the picture, cut by its number of frames (the join copies the streams and moves the index to the front).
   const picture = [...globalThreads, ...inputs, ...script, "-map", "[vout]", ...codec, ...threads, ...colorTags, "-r", f(fps), ...(opts.frames ? ["-frames:v", String(opts.frames)] : ["-t", f(D)]), opts.output];
-  const sound = [...globalThreads, ...inputs, ...script, "-map", "[aout]", ...audioCodec, "-t", f(D), opts.output];
+  const sound =
+    opts.probe === "only"
+      ? [...globalThreads, ...inputs, ...script, "-map", "[aout]", "-t", f(D), "-f", "null", "-"]
+      : [...globalThreads, ...inputs, ...script, "-map", "[aout]", ...audioCodec, "-t", f(D), opts.output];
   const args = opts.still
     ? [...globalThreads, ...inputs, ...script, "-map", "[vout]", "-frames:v", "1", "-update", "1", opts.output]
     : pictureOnly ? picture : soundOnly ? sound : whole;
@@ -461,6 +492,9 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
 function clipVolumeFilter(c: ResolvedClip, tt: string, gain?: string, extra: string[] = []): string {
   const ramps = [rampExpr(c.audioIn, tt, true), rampExpr(c.audioOut, tt, false), rampExpr(c.soundIn, tt, true), rampExpr(c.soundOut, tt, false), ...extra].filter(Boolean);
   const keyed = !!c.clip.keyframes?.volume?.length;
+  // "Level volume": one more constant gain.
+  const lf = levelFactor(c.clip);
+  if (lf !== 1) gain = f(Number(gain ?? 1) * lf, 6);
   const level = keyed ? `(${volumeExpr(c.clip, `(${tt}-${f(c.clip.start)})`)})` : f(c.clip.audio.volume, 4);
   const factors = [level, ...(gain && gain !== "1" ? [gain] : [])];
   if (!ramps.length && !keyed) return `volume=${factors.length > 1 ? f(c.clip.audio.volume * Number(gain), 6) : f(c.clip.audio.volume, 4)}`;
@@ -626,6 +660,8 @@ function buildVideoChain(
   vi: number,
   files: Record<string, string>,
   toneMap: boolean,
+  /** Colour (clip.color): the filters that grade the picture, in RGB (gradeFilters). */
+  grade: string[],
   matte?: Matte,
   /** A picture already timed (a reversed clip's, from reversedPicture): used instead of input `n`. */
   timed?: string,
@@ -682,14 +718,16 @@ function buildVideoChain(
   };
   // RGB sources (PNG/JPG) are converted to YUV with BT.709, matching the
   // output tag below and how the browser shows them in the preview. Video
-  // sources keep their YUV values untouched.
-  const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
+  // sources keep their YUV values untouched; a graded one (clip.color) is RGB
+  // when it gets here, like a picture.
+  const matrix = c.source.kind === "image" || grade.length ? ":out_color_matrix=bt709:out_range=tv" : "";
 
   let x: number;
   let y: number;
   if (hasAnimatedGeometry(c.clip)) {
     const base = placeClip({ width: c.source.width, height: c.source.height }, frame, { ...c.clip.transform, scale: 1 });
     parts.push(...featherAt(croppedPlacement(base, crop).width));
+    parts.push(...grade);
     parts.push(...(animCrop ? null : coveringPan(c, frame, k, fps, sp, matrix, crop)) ?? animatedGeometry(c, frame, k, fps, sp, matrix, crop));
     x = 0;
     y = 0;
@@ -715,6 +753,8 @@ function buildVideoChain(
       }
       const w = even(dst.width * k);
       const h = even(dst.height * k);
+      // Colour after the key (which must see the source's own colours) and on the part that shows only.
+      parts.push(...grade);
       parts.push(`scale=${w}:${h}:flags=lanczos${matrix}`, "setsar=1", "format=yuva420p");
       x = Math.round(dst.x * k);
       y = Math.round(dst.y * k);
@@ -724,6 +764,7 @@ function buildVideoChain(
       const rad = (p.rotation * Math.PI) / 180;
       const b = rotatedBounds(w, h, p.rotation);
       parts.push(
+        ...grade,
         `scale=${w}:${h}:flags=lanczos${matrix}`,
         "setsar=1",
         "format=yuva420p",
@@ -737,6 +778,39 @@ function buildVideoChain(
   parts.push(...opacityFilters(c, sp, fps, `op${vi}`, files));
   parts.push(...placeAt(sp.at));
   return { filters: parts.join(","), x, y };
+}
+
+/** The `.cube` text of the last grades made (a plan is built once per piece of a render: the table is worked out once). */
+const bakedCubes = new Map<string, string>();
+
+/**
+ * Colour (`clip.color`): the clip's look, controls and LUT file as ONE 3D
+ * table (src/core/color-grade.ts, the same the preview reads), written next to
+ * the graph as `grade-<n>.cube` and applied with lut3d in RGB. Trilinear, as
+ * the graphics card reads it in the preview. Nothing when the settings change
+ * nothing. The picture leaves as RGBA: the scale that follows makes it BT.709.
+ */
+function gradeFilters(c: ResolvedClip, files: Record<string, string>, lutFile: PlanOptions["lutFile"]): string[] {
+  const color = c.clip.color;
+  if (!color) return [];
+  const file = color.lut ? lutFile?.(color.lut) : undefined;
+  if (colorIsNeutral(color, file?.cube)) return [];
+  const key = colorKey(color, file?.id);
+  let text = bakedCubes.get(key);
+  if (!text) {
+    text = cubeText(bakeLut(color, file?.cube));
+    if (bakedCubes.size >= 12) bakedCubes.delete(bakedCubes.keys().next().value!);
+    bakedCubes.set(key, text);
+  }
+  let name = Object.keys(files).find((n) => n.startsWith("grade-") && files[n] === text);
+  if (!name) {
+    name = `grade-${Object.keys(files).filter((n) => n.startsWith("grade-")).length}.cube`;
+    files[name] = text;
+  }
+  // The conversion to RGB is a filter of its own, never left to ffmpeg: an automatic one may be put before
+  // the filter that tags an untagged video as BT.709, and would then read it as BT.601 (other colours).
+  // A video's values are read as BT.709, as the rest of the render shows them; a picture by its own tags.
+  return [c.source.kind === "video" ? "scale=in_color_matrix=bt709" : "scale", "format=rgba", `lut3d=file=${name}:interp=trilinear`];
 }
 
 /** The clip's flips as ffmpeg filters (none when it is not mirrored). */
@@ -780,6 +854,8 @@ function backdropChain(
   vi: number,
   files: Record<string, string>,
   toneMap: boolean,
+  /** Colour (clip.color): the same grade as the clip's own picture. */
+  grade: string[],
   /** A picture already timed (a reversed clip's): used instead of input `n`. */
   timed?: string,
 ): string {
@@ -790,8 +866,8 @@ function backdropChain(
   const video = c.source.kind === "video";
   const parts: string[] = [timed ? `[${timed}]null` : `[${n}:v]${video ? `${untaggedAsBt709(c.source.colorSpace)}${videoTiming(c, lead, fps, sp.take)}` : stillTiming(c, fps, sp.take)}`];
   if (toneMap && video && isHdrTransfer(c.source.transfer)) parts.push(toneMapFilters(c.source.transfer));
-  parts.push(...flipFilters(c.clip.transform));
-  const matrix = c.source.kind === "image" ? ":out_color_matrix=bt709:out_range=tv" : "";
+  parts.push(...flipFilters(c.clip.transform), ...grade);
+  const matrix = c.source.kind === "image" || grade.length ? ":out_color_matrix=bt709:out_range=tv" : "";
   parts.push(
     `scale=${even(p.width * k)}:${even(p.height * k)}:flags=bilinear${matrix}`,
     `crop=${W}:${H}:(iw-${W})/2:(ih-${H})/2`,

@@ -6,8 +6,8 @@
       "type": "string"
     },
     "version": {
-      "default": "0.0.2",
-      "description": "Version of the file format (0.0.2 in this app). A newer file needs a newer ChrisCut; `1` is the legacy form of 0.0.1.",
+      "default": "0.0.3",
+      "description": "Version of the file format (0.0.3 in this app). A newer file needs a newer ChrisCut; `1` is the legacy form of 0.0.1.",
       "anyOf": [
         {
           "type": "string",
@@ -122,6 +122,17 @@
                   "maximum": 9007199254740991
                 }
               }
+            }
+          },
+          "speakers": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
             }
           }
         },
@@ -385,6 +396,24 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "level": {
+                "type": "object",
+                "properties": {
+                  "gain": {
+                    "type": "number",
+                    "minimum": -24,
+                    "maximum": 24
+                  },
+                  "lufs": {
+                    "type": "number",
+                    "minimum": -70,
+                    "maximum": 0
+                  }
+                },
+                "required": [
+                  "gain"
+                ]
               }
             }
           },
@@ -803,6 +832,51 @@
             "description": "Remove the background around the person (AI mask, video and image clips)",
             "type": "object",
             "properties": {}
+          },
+          "color": {
+            "type": "object",
+            "properties": {
+              "look": {
+                "type": "string",
+                "enum": [
+                  "vivid",
+                  "warm",
+                  "cool",
+                  "cinema",
+                  "bw"
+                ]
+              },
+              "exposure": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "contrast": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "saturation": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "temperature": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "lut": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "lutStrength": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
           },
           "reframe": {
             "type": "object",

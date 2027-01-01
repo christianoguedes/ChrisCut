@@ -95,6 +95,13 @@ export const AssetSchema = z
         breaks: z.array(z.number().int().min(0)).optional(),
       })
       .optional(),
+    /**
+     * The people who speak in this file, by the transcript's speaker id
+     * ("speaker_0" → "Ana"): the name shown in the Text screen and told to the
+     * assistant. Two ids with the same name are the same person (a voice the
+     * transcription split in two). An id with no entry shows as "Person N".
+     */
+    speakers: z.record(z.string(), z.string().min(1).max(60)).optional(),
   })
   .describe("A media file used by the edit. Clips reference assets by id.");
 
@@ -251,6 +258,20 @@ export const ClipAudioSchema = z.object({
       locked: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * "Level volume": the clip plays `gain` dB louder (or quieter), on top of
+   * `volume`, so that its file sounds at the standard loudness for speech
+   * (-16 LUFS) whatever level it was recorded at. One constant gain measured
+   * once from the whole file (`lufs`: what was measured), so every clip of the
+   * same file gets the same one. Absent: off. To change how loud a levelled
+   * clip is, change `volume`, not `gain`.
+   */
+  level: z
+    .object({
+      gain: z.number().min(-24).max(24),
+      lufs: z.number().min(-70).max(0).optional(),
+    })
+    .optional(),
 });
 
 const unit = z.number().min(0).max(1);
@@ -361,6 +382,24 @@ export const ClipSchema = z
      * The source file is never changed.
      */
     cutout: z.object({}).optional().describe("Remove the background around the person (AI mask, video and image clips)"),
+    /**
+     * Colour of the clip's picture: a built-in look, four controls (each -1
+     * to 1, 0 = untouched) and a LUT file (.cube, path relative to the project
+     * folder) mixed in by `lutStrength` (0 to 1, default 1). `{}`: on, nothing
+     * changed. Absent: off. Applied after the chroma key and the cutout, to
+     * the clip and to its backdrop; the same in the preview and the render.
+     */
+    color: z
+      .object({
+        look: z.enum(["vivid", "warm", "cool", "cinema", "bw"]).optional(),
+        exposure: z.number().min(-1).max(1).optional(),
+        contrast: z.number().min(-1).max(1).optional(),
+        saturation: z.number().min(-1).max(1).optional(),
+        temperature: z.number().min(-1).max(1).optional(),
+        lut: z.string().min(1).max(500).optional(),
+        lutStrength: unit.optional(),
+      })
+      .optional(),
     /**
      * "Auto reframe": what made the clip's position keyframes when the editor
      * followed a person (a small AI model finds the people on this computer;

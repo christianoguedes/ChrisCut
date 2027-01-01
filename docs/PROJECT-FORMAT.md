@@ -17,7 +17,7 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
 
 ```jsonc
 {
-  "version": "0.0.2",      // file format version (written by the editor)
+  "version": "0.0.3",      // file format version (written by the editor)
   "name": "Dean interview",
   "format": { "aspect": "9:16", "fps": 30, "background": "#000000" },
   "duration": 30,          // optional: default = end of the last clip or subtitle
@@ -58,6 +58,14 @@ Changing the format in the editor moves what was positioned by hand (clips' `x`/
 
 - `text`: corrected text by transcript word id (the `id` of the word in the transcript). `""` leaves the word out of the captions (it is still said).
 - `breaks`: word ids that start a new caption phrase.
+
+**Who speaks** (`speakers`, optional, on transcribed video and audio files). A transcript made online says who says each word (a speaker id, `"speaker_0"`, `"speaker_1"`…); the project keeps only the **names**:
+
+```json
+"speakers": { "speaker_0": "Ana", "speaker_2": "Ana" }
+```
+
+Speaker id → name (1 to 60 characters). Two ids with the same name are the same person (a voice the transcription heard as two). An id with no entry shows as "Person N" (N = the id's number + 1) in the interface's language. Nothing else in the project depends on it: it is what the Text screen shows before each turn and what the assistant reads in the script.
 
 Captions made from the transcript (the Text screen's captions button, inserting a transcribed file) use both.
 
@@ -117,7 +125,7 @@ animations/lower-third-react/
 - **Everything it uses comes along** when the file is picked on this computer: an HTML brings the images, video, sound, fonts and CSS it references (and what the CSS references), which must be in its folder or below; the page becomes `index.html` and the rest keeps its relative paths; nothing else of that folder is copied.<!-- engine:remotion --> A Remotion script brings the files it imports (and what those import) and the `staticFile()` files of `public/`, from the project's root (the nearest folder above it with a `package.json` or `public/`), keeping their paths; a script that does not register a root gets a generated `index.tsx` next to it. Picking a folder's `remotion.chris.json` imports the whole folder (copied without `node_modules`, caches and `out/`, if it is self-contained).<!-- /engine:remotion --> A file dropped from the file manager comes alone (the browser does not give its folder), so it cannot use other files.
 - **What is refused:** names are rebuilt from letters, digits, space, `_`, `-` and `.` only (no `..`, no `/`, no control characters); HTML that references a file outside the folder (`../`, absolute path, `file:`) or that did not come along;<!-- engine:remotion --> Remotion code that imports Node modules (`fs`, `child_process`, `node:*`…), uses `require()` or `import()` with a computed name, imports from a URL or an absolute path, or imports packages other than `remotion`, `@remotion/*`, `react`, `react-dom` and `zod`; a dropped Remotion file that imports other files or uses `staticFile()` (pick it with the import button instead);<!-- /engine:remotion --> symbolic links; binary files or files over 2 MB. Nothing is written when an import is refused.
 
-Optional license fields, filled in when the file comes from Resources or the Music tab:
+Optional license fields, filled in when the file comes from Resources or the Sounds tab:
  `credit` (the credit text the license asks for), `license` (e.g. `"CC BY 4.0"`) and `source` (origin page). They do not affect the render; the "Credits" button gathers the `credit` of the assets used in the edit.
 
 ### `tracks`: layers
@@ -148,6 +156,7 @@ Optional license fields, filled in when the file comes from Resources or the Mus
   "transform": { ... },
   "autoZoom": 1.08,          // optional, > 1: the zoom "Hide the cuts" multiplied into transform.scale (a marker only)
   "chromaKey": { ... },      // optional
+  "color": { "look": "cinema", "exposure": 0.1 }, // optional: the colour of the picture (a look, four controls, a LUT file)
   "crop": { "left": 0.1, "right": 0.1, "feather": 20 }, // optional: crop of the edges, soft edge
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
   "cutout": {},              // optional: remove the background around the person (AI mask; video and image clips)
@@ -181,8 +190,9 @@ Optional license fields, filled in when the file comes from Resources or the Mus
 | `fadeIn`, `fadeOut` | — | seconds of sound fade at the start and at the end (0 to 60). Independent of the dissolve: the two multiply, each with its own duration. Together they never exceed the clip's duration. Every cut already gets a 12 ms fade by itself (the seam fade of the engine, not stored: none between two halves of a split), so these are for fades meant to be heard, never to hide a click |
 | `voice` | — | "Improve voice": `{ "engine": "local" }` or `{ "engine": "elevenlabs" }`, plus `"strength"`: `"light"`, `"medium"` (default) or `"strong"` for the local engine. Absent: the clip's original sound. See below |
 | `duck` | — | automatic ducking (background music): `{}` for the defaults, or any of `"amount"` (dB lower, 1–40, default 12), `"lead"` (s before the speech, default 0.3), `"release"` (s to come back up, default 0.8), `"gap"` (pauses shorter than this keep it down, default 1). `"locked": true` after "Lock as keyframes". Absent: off. See below |
+| `level` | — | "Level volume": `{ "gain": 5.8, "lufs": -21.8 }`. The clip plays `gain` dB louder (−24 to 24) on top of `volume`, so that its file sounds at the standard loudness for speech (−16 LUFS); `lufs` is what the file measured. Written by the editor from a measurement (the Audio tab's switch, the assistant's `level_volume`), never by hand. Absent: off |
 
-**Automatic ducking** (`audio.duck`). The clip (usually music; music placed from the Music tab or the resources gets `"duck": {}`) goes down while someone speaks in the **other** audible video and audio clips, and comes back up in the pauses. It is a rule, not keyframes: the curve is worked out again from where the speech is whenever the edit changes (move, trim or add clips and it follows), and it multiplies the clip's volume, keyframes and fades. Speech comes from the file's transcript (word timings) when it was transcribed; otherwise from a voice detector (WebRTC VAD) run once per file in the background and kept in `.chris-cache/speech/`. A ducked clip never counts as speech. "Lock as keyframes" writes the curve as the clip's `volume` keyframes and sets `"locked": true` (the rule waits); "Restore automatic" removes `locked` and those keyframes. The preview, the timeline's gain line and the export use the same curve.
+**Automatic ducking** (`audio.duck`). The clip (usually music; music placed from the Sounds tab or the resources gets `"duck": {}`) goes down while someone speaks in the **other** audible video and audio clips, and comes back up in the pauses. It is a rule, not keyframes: the curve is worked out again from where the speech is whenever the edit changes (move, trim or add clips and it follows), and it multiplies the clip's volume, keyframes and fades. Speech comes from the file's transcript (word timings) when it was transcribed; otherwise from a voice detector (WebRTC VAD) run once per file in the background and kept in `.chris-cache/speech/`. A ducked clip never counts as speech. "Lock as keyframes" writes the curve as the clip's `volume` keyframes and sets `"locked": true` (the rule waits); "Restore automatic" removes `locked` and those keyframes. The preview, the timeline's gain line and the export use the same curve.
 
 **Improve voice** (`audio.voice`, video and audio clips, not animations). The clip plays a cleaned copy of its sound, without background noise or room echo; the source file is never changed, and removing `voice` ("Restore original audio") brings the original sound back. The copy is made in `.chris-cache/voice/` for the part of the file the clip plays (whole seconds, with one to spare on each side, so a small trim reuses it) and both the preview and the export play it. `"local"` runs DeepFilterNet on the computer (offline, free; it ships with the app); `"elevenlabs"` sends that part of the sound to the ElevenLabs Voice Isolator (online, uses the credits of the keys in Settings → Transcription, by the minute). While the copy is being made, or if it failed, the editor plays the original sound and the clip's inspector says why; the export waits for it. The command line (`chriscut render`) uses a copy already made, or makes one with the local engine.
 
@@ -319,6 +329,26 @@ In practice, a **chroma key transition** is just a clip on a track above, with `
 { "id": "t1", "asset": "transition", "track": "v2", "start": 5.6, "out": 0.8, "chromaKey": { "color": "green" } }
 ```
 
+### `color`
+
+The colour of the clip's picture: a built-in look, four controls and a LUT file. Absent: off.
+
+```json
+{ "look": "cinema", "exposure": 0.1, "contrast": 0.15, "saturation": -0.1, "temperature": 0.2, "lut": "luts/Teal Orange.cube", "lutStrength": 0.6 }
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `look` | — | `"vivid"`, `"warm"`, `"cool"`, `"cinema"` (contrast, softer colour, teal shadows, orange highlights) or `"bw"` (black and white) |
+| `exposure` | `0` | brighter (above 0) or darker, −1 to 1 |
+| `contrast` | `0` | −1 to 1 |
+| `saturation` | `0` | −1 (black and white) to 1 (twice the colour) |
+| `temperature` | `0` | −1 (cooler, bluer) to 1 (warmer) |
+| `lut` | — | a LUT file (`.cube`), path relative to the project folder; one chosen in the editor is copied into the project's `luts` folder |
+| `lutStrength` | `1` | how much of the LUT shows, 0 to 1 |
+
+Applied after the chroma key and "Remove background" (which see the source's own colours), to the clip and its blurred backdrop: the look, then the controls, then the LUT file. The preview and the export read the same table of colours. A render stops, naming the file, when a LUT file is missing or is not a LUT. Write the whole object: it replaces the one there.
+
 ### `subtitles`
 
 ```jsonc
@@ -451,6 +481,7 @@ The edit digest: ChrisCut's own record of this edit (its facts, a summary, what 
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
 | 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `transform.flipH`/`flipV` (flip) and `reverse` (play backwards) on clips; `subtitles.language` (captions translated by the Text screen); `digest`. |
+| 0.0.3 | `speakers` on assets (the names of the people who speak in a transcribed file); `audio.level` on clips ("Level volume": the gain that brings the clip to the standard loudness); `color` on clips (a look, exposure, contrast, saturation, temperature and a LUT file). |
 
 ## Full example
 

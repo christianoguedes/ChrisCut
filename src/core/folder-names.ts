@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "meaningIndex" | "screenText" | "frameShot" | "frameShotMarked" | "stills" | "renderDraft";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "soundEffects" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "meaningIndex" | "screenText" | "frameShot" | "frameShotMarked" | "stills" | "renderDraft" | "luts";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -17,6 +17,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   logos: { "en-US": ["Logos"], "pt-BR": ["Logos"], es: ["Logos"], "zh-CN": ["标志"] },
   bumpers: { "en-US": ["Bumpers"], "pt-BR": ["Vinhetas"], es: ["Cortinillas"], "zh-CN": ["片头片尾"] },
   music: { "en-US": ["Music"], "pt-BR": ["Músicas"], es: ["Música"], "zh-CN": ["音乐"] },
+  /** In the resources folder: sound effects, downloaded from the free catalog or made to order. */
+  soundEffects: { "en-US": ["Sound effects"], "pt-BR": ["Efeitos sonoros"], es: ["Efectos de sonido"], "zh-CN": ["音效"] },
   memory: { "en-US": ["memory.md"], "pt-BR": ["memoria.md"], es: ["memoria.md"], "zh-CN": ["记忆.md"] },
   subtitles: { "en-US": ["subtitles"], "pt-BR": ["legendas"], es: ["subtitulos"], "zh-CN": ["字幕"] },
   /** Inside the animations folder: the caption animations made by the assistant (subtitles.style.custom). */
@@ -41,6 +43,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   stills: { "en-US": ["stills"], "pt-BR": ["quadros"], es: ["fotogramas"], "zh-CN": ["定格"] },
   /** The end of a draft render's file name: "<project name> - draft.mp4" (the name the render window suggests). */
   renderDraft: { "en-US": ["draft"], "pt-BR": ["rascunho"], es: ["borrador"], "zh-CN": ["草稿"] },
+  /** In the project folder: the LUT files (.cube) chosen for the clips' colour (project content, not cache). */
+  luts: { "en-US": ["luts"], "pt-BR": ["luts"], es: ["luts"], "zh-CN": ["LUT"] },
 };
 
 /** The name a new folder (or file) of this kind gets, in the app's language (or the one given). */

@@ -17,7 +17,8 @@ import { h, leftText } from "./dom.js";
 import { digestBlock } from "./digest-block.js";
 import { pickFolder } from "./filebrowser.js";
 import { iconButton, inlineIcon } from "./icons.js";
-import { t } from "../../../src/i18n/index.js";
+import { fmtNumber, t } from "../../../src/i18n/index.js";
+import { gainLabel, LOUDNESS_TARGET } from "../../../src/core/loudness.js";
 import {
   cleanAdvanced,
   FORMAT_EXT,
@@ -38,12 +39,14 @@ export interface RenderChoices {
   performance: RenderPerformance;
   /** Format, size, frame rate, bitrates ({}: the project's settings). */
   advanced: RenderAdvanced;
+  /** "Standard volume": the finished mix at -14 LUFS (final renders only). */
+  loudness: boolean;
 }
 
 const STORE_KEY = "chrisCut.render";
 /** Short side of draft renders (src/render/render.ts). */
 const DRAFT_SHORT_SIDE = 480;
-const DEFAULTS: RenderChoices = { quality: "hq", part: "all", performance: "max", advanced: {} };
+const DEFAULTS: RenderChoices = { quality: "hq", part: "all", performance: "max", advanced: {}, loudness: true };
 /** Video bitrates offered (Mbit/s); empty: constant quality. */
 const VIDEO_MBPS = [2, 4, 8, 12, 16, 25, 50] as const;
 
@@ -59,6 +62,7 @@ export function lastRenderChoices(): RenderChoices {
         const a = cleanAdvanced(v.advanced);
         return "error" in a ? {} : a;
       })(),
+      loudness: v.loudness !== false,
     };
   } catch {
     return { ...DEFAULTS };
@@ -88,6 +92,8 @@ function fmtDur(t: number): string {
   const ss = s % 60;
   return `${hh ? `${hh}:` : ""}${String(mm).padStart(hh ? 2 : 1, "0")}:${String(ss).padStart(2, "0")}`;
 }
+/** "−14.0 LUFS" (a real minus sign, the app's decimal mark). */
+const fmtLufs = (v: number) => `${v < 0 ? "−" : ""}${fmtNumber(Math.abs(v), { minimumFractionDigits: Number.isInteger(v) ? 0 : 1, maximumFractionDigits: 1 })} LUFS`;
 const fmtFps = (f: number) => (Number.isInteger(f) ? String(f) : f.toFixed(2).replace(/0+$/, ""));
 
 export class RenderDialog {
@@ -112,6 +118,7 @@ export class RenderDialog {
   private qualityBox = h("div", { class: "rd-choices", role: "radiogroup", "aria-label": t("render.quality") });
   private perfBox = h("div", { class: "rd-choices", role: "radiogroup", "aria-label": t("render.performance") });
   private partBox = h("div", { class: "rd-part" });
+  private loudBox = h("div", { class: "rd-part rd-loud" });
   private adv = h("details", { class: "rd-adv" });
   /** Name extension the project's default output has (".mp4" or ".mov"). */
   private projectExt = ".mp4";
@@ -167,6 +174,8 @@ export class RenderDialog {
         h("div", { class: "set-row" }, h("span", {}, t("export.fileName")), h("div", { class: "set-field" }, this.name)),
         h("div", { class: "rd-label" }, t("render.performance")),
         this.perfBox,
+        h("div", { class: "rd-label" }, t("render.sound")),
+        this.loudBox,
         this.adv,
         this.summary,
         this.progress,
@@ -232,7 +241,18 @@ export class RenderDialog {
     this.result.hidden = false;
     if (job.status === "done") {
       this.go.disabled = false;
-      const r = job.result as { output: string; warnings?: string[]; encoder?: string; width?: number; height?: number; duration?: number };
+      const r = job.result as { output: string; warnings?: string[]; encoder?: string; width?: number; height?: number; duration?: number; loudness?: { measured: number | null; gain: number; final: number | null } };
+      // "Standard volume": what the finished sound measures; where it came from is the tooltip.
+      const lv = r.loudness;
+      const loud =
+        lv && lv.final !== null
+          ? h(
+              "span",
+              { class: "rd-loud-badge", "data-tip": lv.gain && lv.measured !== null ? t("render.loudnessWas", { from: fmtLufs(lv.measured), gain: gainLabel(lv.gain) }) : t("render.loudnessKept") },
+              inlineIcon("volume", 12),
+              fmtLufs(lv.final),
+            )
+          : null;
       const open = h("a", { class: "btn sm primary rd-open", href: api.outputUrl(job.id), target: "_blank", rel: "noreferrer" }, inlineIcon("play", 14), t("render.openVideo"));
       const where = desktop
         ? h("button", { class: "btn sm rd-show", onclick: () => void desktop!.showInFolder(r.output) }, inlineIcon("folder", 14), t("render.showInFolder"))
@@ -240,7 +260,7 @@ export class RenderDialog {
       const how = r.encoder && r.encoder !== "libx264" ? t("render.viaGpu") : r.encoder ? t("render.viaCpu") : "";
       this.result.className = "rd-result ok";
       this.result.replaceChildren(
-        h("div", { class: "rd-done" }, inlineIcon("check", 16), h("b", {}, t("render.done")), h("span", { class: "hint" }, `${r.width ?? ""}×${r.height ?? ""} · ${fmtDur(r.duration ?? 0)}${how}`)),
+        h("div", { class: "rd-done" }, inlineIcon("check", 16), h("b", {}, t("render.done")), h("span", { class: "hint" }, `${r.width ?? ""}×${r.height ?? ""} · ${fmtDur(r.duration ?? 0)}${how}`), loud),
         // The end of a long path is what matters: cut at the start (LRM keeps the extension in place).
         h("div", { class: "rd-path", title: r.output }, `\u200E${r.output}\u200E`),
         h("div", { class: "set-field" }, open, where),
@@ -341,6 +361,20 @@ export class RenderDialog {
     this.partBox.replaceChildren(
       radio("all", t("render.all"), fmtDur(dur)),
       radio("marks", t("render.range"), marks ? `${fmtDur(marks.start)} → ${fmtDur(marks.end)} (${fmtDur(marks.end - marks.start)})` : t("render.rangeHint"), !marks),
+    );
+    // "Standard volume": a switch; what it does is its tooltip. Drafts never use it.
+    const draft = c.quality === "draft";
+    const sw = h("input", { type: "checkbox", checked: c.loudness && !draft, disabled: draft, "data-act": "rd-loudness", "aria-label": t("render.loudness") });
+    sw.onchange = () => this.setChoice({ loudness: sw.checked });
+    this.loudBox.replaceChildren(
+      h(
+        "label",
+        { class: `rd-part-opt${draft ? " disabled" : ""}`, "data-tip": draft ? t("render.loudnessDraft") : t("render.loudnessTip", { lufs: fmtLufs(LOUDNESS_TARGET) }) },
+        inlineIcon("volume", 15),
+        h("span", {}, t("render.loudness")),
+        h("span", { class: "rd-part-detail" }, fmtLufs(LOUDNESS_TARGET)),
+        h("span", { class: "sw" }, sw, h("i", {})),
+      ),
     );
     this.renderAdvanced();
     // Summary: what will come out.
@@ -458,7 +492,7 @@ export class RenderDialog {
       await this.env.flush();
       const draft = this.choices.quality === "draft";
       const advanced = draft || !Object.keys(this.choices.advanced).length ? undefined : this.choices.advanced;
-      const job = await api.render({ draft, output, range, performance: this.choices.performance, advanced });
+      const job = await api.render({ draft, output, range, performance: this.choices.performance, advanced, ...(draft ? {} : { loudness: this.choices.loudness }) });
       this.whole = !draft && !range;
       this.jobId = job.id;
       this.running = true;

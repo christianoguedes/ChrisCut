@@ -183,7 +183,7 @@ export interface JobSummary {
 
 // ---------------------------------------------------------------- recursos (reusable assets)
 
-export type RecursoCategory = "transicoes" | "logos" | "vinhetas" | "musicas";
+export type RecursoCategory = "transicoes" | "logos" | "vinhetas" | "musicas" | "efeitos";
 
 export interface RecursoItem {
   category: RecursoCategory;
@@ -238,6 +238,8 @@ export interface CatalogTrack {
 
 export interface CatalogQuery {
   provider: CatalogProvider;
+  /** "effects": sound effects (Openverse only) instead of music. */
+  kind?: "music" | "effects";
   q?: string;
   genre?: string;
   mood?: string;
@@ -562,6 +564,8 @@ export interface RenderRequest {
   performance?: RenderPerformance;
   /** Format, frame rate, size and bitrates (src/core/render-format.ts); left out: the project's settings. */
   advanced?: RenderAdvanced;
+  /** "Standard volume": the finished mix at -14 LUFS (src/core/loudness.ts). Left out: on for a final render; never for a draft. */
+  loudness?: boolean;
 }
 
 /** GET /api/render/defaults: default output files and the folder separator of this computer. */

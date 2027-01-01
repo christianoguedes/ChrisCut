@@ -38,9 +38,12 @@
  *   POST /api/recursos/add {category, paths} | /api/recursos/upload?category=&name= | /api/recursos/from-asset {assetId, category}
  *   POST /api/recursos/import {path}      add a recurso to the project → {assetId}
  *   DELETE /api/recursos?path=
- *   GET  /api/catalog/search?provider=incompetech|openverse&q=&genre=&mood=&length=&commercial=&sort=&page=
+ *   GET  /api/catalog/search?provider=incompetech|openverse&q=&genre=&mood=&length=&commercial=&sort=&page=&kind=music|effects
  *   GET  /api/catalog/preview?id=         stream a track before downloading (range support)
- *   POST /api/catalog/download {id}       save a track into the resources music folder
+ *   POST /api/catalog/download {id, category?}  save a track into the resources music (or sound effects) folder
+ *   GET  /api/sounds                      {hasKey}: sounds made to order (ElevenLabs) can be asked for
+ *   POST /api/sounds/effect {text, seconds?, take?}                  make a sound effect (each request paid once)
+ *   POST /api/sounds/music  {prompt, seconds?, instrumental?, take?} make a piece of music
  *   GET  /api/chat                        chat state (items, model, effort, options)
  *   POST /api/chat           {text, context?, files?, autoEdit?}   send a message to Claude (answer arrives over WS);
  *                                         autoEdit: the Auto edit card's options (the server writes the <auto-edit> block)
@@ -96,7 +99,7 @@ import { folderName } from "../core/folder-names.js";
 import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
-import { addClip, addTrack, type Sources } from "../core/edit.js";
+import { addClip, addTrack, lengthOf as clipLength, type Sources } from "../core/edit.js";
 import { CatalogError, MusicCatalog } from "./catalog.js";
 import { CHAT_MODELS, ChatSession, type AgentQuery } from "./chat.js";
 import type { ScriptSources } from "../core/script.js";
@@ -148,10 +151,14 @@ import { registerVisualLogRoutes, VisualLogs } from "./visual-log.js";
 import { Journey, JourneyError, registerJourneyRoutes } from "./journey.js";
 import { visualLogDescriber, type VisionQuery } from "./visual-log-ai.js";
 import { defaultRecursosDir, Recursos, RecursosError } from "./recursos.js";
+import { registerSoundsRoutes, Sounds } from "./sounds.js";
 import { defaultSettingsDir, UserSettings } from "./settings.js";
 import { registerTtsRoutes, Tts } from "./tts.js";
 import { AnimationVersions, registerAnimationVersionRoutes } from "./animation-versions.js";
 import { analyzeBeats, beatsExtension, beatsOf } from "./beats.js";
+import { Loudness } from "./loudness.js";
+import { LutError, readLut, saveLut } from "./luts.js";
+import { LOUDNESS_TARGET, type LoudnessMeasure } from "../core/loudness.js";
 import { BEAT_MIN_CONFIDENCE } from "../core/beats.js";
 import { capabilitiesExtension } from "./capabilities.js";
 import { narrationExtension } from "./narration.js";
@@ -265,6 +272,8 @@ export interface ServerOptions {
   footageEmbedder?: FootageHost["embedder"];
   /** Cuts that respect the sound: an asset's loudness envelope, instead of measuring the file (tests; undefined: none). */
   envelopeOf?: EnvelopeHost["envelopeOf"];
+  /** How loud a file is ("Level volume"): tests script it. Default: ffmpeg's measurement. */
+  loudnessOf?: (file: string, signal?: AbortSignal) => Promise<LoudnessMeasure>;
   /** Footage search: smaller batches, a partial index sooner, a shorter idle time (tests). */
   footageTuning?: FootageHost["tuning"];
   /** Search by meaning: a fake embedder instead of gte-multilingual-base (tests; the model's files must still be there). */
@@ -1608,7 +1617,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.json({ canceled: jobs.cancel(req.params.id) });
   });
 
-  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode; advanced?: RenderAdvanced }): JobSummary {
+  function startRender(o: { draft: boolean; output?: string; range?: { start: number; end: number }; performance?: PerformanceMode; advanced?: RenderAdvanced; loudness?: boolean }): JobSummary {
+    // "Standard volume": on for a final render unless turned off, never for a draft (a quick check of the edit).
+    const standard = !o.draft && o.loudness !== false;
     const snap = lp;
     const job = jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
@@ -1620,6 +1631,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         range: o.range,
         performance: o.performance,
         advanced: o.advanced,
+        ...(standard ? { loudness: LOUDNESS_TARGET } : {}),
         probeCache: probes,
         signal,
         onProgress: (f, stage) => progress(f, stage),
@@ -1639,7 +1651,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (b.performance !== undefined && !isPerformanceMode(b.performance)) return void res.status(400).json({ error: t("settingsSrv.badAccel", { acceleration: String(b.performance) }) });
     const advanced = cleanAdvanced(b.advanced);
     if ("error" in advanced) return void res.status(400).json({ error: advanced.error });
-    res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance, advanced }));
+    res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance, advanced, ...(typeof b.loudness === "boolean" ? { loudness: b.loudness } : {}) }));
   });
 
   app.get("/api/render/defaults", (_req, res) => {
@@ -1747,7 +1759,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     rwrap(async (req, res) => {
       const q = req.query;
       const query: CatalogQuery = {
-        provider: q.provider === "openverse" ? "openverse" : "incompetech",
+        provider: q.provider === "openverse" || q.kind === "effects" ? "openverse" : "incompetech",
+        kind: q.kind === "effects" ? "effects" : undefined,
         q: q.q ? String(q.q) : undefined,
         genre: q.genre ? String(q.genre) : undefined,
         mood: q.mood ? String(q.mood) : undefined,
@@ -1783,10 +1796,46 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   app.post(
     "/api/catalog/download",
     rwrap(async (req, res) => {
-      const rel = await recursos.download(catalog, String(req.body?.id ?? ""));
+      const rel = await recursos.download(catalog, String(req.body?.id ?? ""), undefined, req.body?.category === "efeitos" ? "efeitos" : "musicas");
       recursosChanged();
       const assetId = req.body?.import ? await importRecurso(rel) : undefined;
       res.status(201).json({ path: rel, assetId });
+    }),
+  );
+
+  // Sounds made to order (ElevenLabs: sound effects and music) and the free catalog of effects (sounds.ts).
+  const sounds = new Sounds({ settings, fetch: opts.elevenLabsFetch ?? netFetch, projectDir: () => lp.dir, recursos: () => recursos, changed: recursosChanged });
+  registerSoundsRoutes(app, sounds);
+  chatExtensions.push(
+    sounds.extension({
+      playhead: () => lp.project.editor?.playhead ?? 0,
+      duration: () => snapshot().timeline?.duration ?? 0,
+      tracks: () => lp.project.tracks.map((tt) => tt.id),
+      searchEffects: async (q) => {
+        const result = await catalog.search({ ...q, provider: "openverse", kind: "effects" });
+        const done = await recursos.downloaded();
+        for (const tr of result.tracks) tr.downloaded = done.get(tr.id);
+        return result;
+      },
+      downloadEffect: async (id) => {
+        const rel = await recursos.download(catalog, id, undefined, "efeitos");
+        recursosChanged();
+        return rel;
+      },
+      place: async (o) => {
+        const asset = await importRecurso(o.path);
+        let placed = { asset, clip: "", track: "", start: 0, end: 0 };
+        await updateProject((project) => {
+          const sources = snapshot().media;
+          const r = placeRecurso(project, sources, { category: o.category, assetId: asset, playhead: o.start ?? lp.project.editor?.playhead ?? 0, duration: snapshot().timeline?.duration ?? 0, start: o.start, trackId: o.track });
+          const clip = r.project.clips.find((c) => c.id === r.clipId)!;
+          if (o.volume !== undefined) clip.audio = { ...clip.audio, volume: o.volume };
+          if (o.name) clip.name = o.name;
+          placed = { asset, clip: clip.id, track: clip.track, start: clip.start, end: clip.start + clipLength(clip, sources, r.project.assets) };
+          return r.project;
+        }, "chat");
+        return placed;
+      },
     }),
   );
 
@@ -2063,6 +2112,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   // ---------- chat with Claude ----------
 
+  const loudness = new Loudness({ dir: () => lp.dir, project: () => lp.project, media: () => media, update: updateProject as never, measure: opts.loudnessOf });
   // Narration and beats for the assistant (narration.ts, beats.ts).
   chatExtensions.push(
     narrationExtension({
@@ -2075,6 +2125,40 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       storeTranscript: (transcript) => transcripts.store(transcript),
     }),
     beatsExtension({ dir: () => lp.dir, project: () => lp.project, media: () => media }),
+    loudness.extension(),
+  );
+  // Colour: a LUT file (.cube) of a clip. Saved in the project when chosen; read back for the preview.
+  app.get(
+    "/api/lut",
+    wrap(async (req, res) => {
+      try {
+        res.set("Cache-Control", "no-store").type("text/plain").send(await readLut(lp.dir, String(req.query.path ?? "")));
+      } catch (e) {
+        if (e instanceof LutError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    }),
+  );
+  app.post(
+    "/api/lut",
+    wrap(async (req, res) => {
+      const b = (req.body ?? {}) as { name?: unknown; text?: unknown };
+      try {
+        res.json({ path: await saveLut(lp.dir, String(b.name ?? "lut"), b.text as string) });
+      } catch (e) {
+        if (e instanceof LutError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    }),
+  );
+  // How loud a file is, for the Audio tab's "Level volume" (the page works out the gain and applies it: one undo).
+  app.get(
+    "/api/loudness/:assetId",
+    wrap(async (req, res) => {
+      const m = await loudness.ofAsset(String(req.params.assetId));
+      if (!m) throw new HttpError(404, t("server.notFound"));
+      res.json(m);
+    }),
   );
   // The beats of a file or of a catalog track the person is looking at (the music step, docs/AI-JOURNEY.md 5.3).
   const beatsAnswer = (r: { bpm: number; confidence: number; beats: number[] }) => (r.confidence < BEAT_MIN_CONFIDENCE ? { none: true } : { bpm: r.bpm, confidence: r.confidence, beats: r.beats.slice(0, 400) });

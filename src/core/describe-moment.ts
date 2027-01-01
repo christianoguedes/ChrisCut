@@ -55,6 +55,11 @@ export function describeMoment(project: Project, tl: ResolvedTimeline | null, t:
       if (tf.x !== undefined || tf.y !== undefined) bits.push(`position ${n2(tf.x ?? 0)},${n2(tf.y ?? 0)}`);
       if (op < 0.999) bits.push(`opacity ${n2(op)}`);
       if (c.clip.chromaKey?.enabled) bits.push("chroma key");
+      const col = c.clip.color;
+      if (col && Object.keys(col).length) {
+        const parts = [col.look ? `${col.look} look` : "", ...(["exposure", "contrast", "saturation", "temperature"] as const).filter((k) => col[k]).map((k) => `${k} ${col[k]! > 0 ? "+" : ""}${n2(col[k]!)}`), col.lut ? "a LUT file" : ""];
+        bits.push(`colour: ${parts.filter(Boolean).join(", ")}`);
+      }
       if (c.clip.role) bits.push(`role: ${c.clip.role}`);
       if (c.dissolve && t < c.dissolve.cut + c.dissolve.after) bits.push(`coming in by dissolve (cut at ${n2(c.dissolve.cut)} s)`);
       lines.push(`- ${bits.join(", ")}`);

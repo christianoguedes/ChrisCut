@@ -53,6 +53,12 @@ export interface RunOptions {
   signal?: AbortSignal;
   /** Lower OS priority for the process (render performance "Equilibrado"). */
   lowPriority?: boolean;
+  /**
+   * Gets what the run wrote to stderr when it ends well (its last 100,000
+   * characters at least). With ffmpeg the log is then at level "info": what
+   * a filter reports at the end (`ebur128`'s summary) is in it.
+   */
+  onLog?: (stderr: string) => void;
 }
 
 /** Runs a binary and returns stdout. Rejects with the tail of stderr on failure. */
@@ -97,6 +103,7 @@ export function run(bin: string, args: string[], opts: RunOptions = {}): Promise
     child.on("close", (code) => {
       if (code === 0) {
         opts.onProgress?.(1);
+        opts.onLog?.(stderr);
         resolve(stdout);
       } else {
         const tail = stderr.trim().split(/\r?\n/).slice(-15).join("\n");
@@ -108,7 +115,7 @@ export function run(bin: string, args: string[], opts: RunOptions = {}): Promise
 
 export function runFfmpeg(args: string[], opts: RunOptions = {}): Promise<string> {
   const base = ["-hide_banner", "-nostdin", "-y"];
-  const progress = opts.onProgress ? ["-progress", "pipe:1", "-nostats"] : ["-loglevel", "error"];
+  const progress = opts.onProgress ? ["-progress", "pipe:1", "-nostats"] : opts.onLog ? ["-loglevel", "info", "-nostats"] : ["-loglevel", "error"];
   return run(ffmpegPath(), [...base, ...progress, ...args], opts);
 }
 

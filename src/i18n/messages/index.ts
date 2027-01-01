@@ -77,12 +77,14 @@ import textAiMsgs from "./textAi.js";
 import ttsMsgs from "./tts.js";
 import importingMsgs from "./importing.js";
 import assistToolsMsgs from "./assistTools.js";
+import colorMsgs from "./color.js";
 import autoEditMsgs from "./autoEdit.js";
 import footageMsgs from "./footage.js";
 import animGuideMsgs from "./animGuide.js";
 import footageUiMsgs from "./footageUi.js";
 import meaningMsgs from "./meaning.js";
 import screenTextMsgs from "./screenText.js";
+import soundsMsgs from "./sounds.js";
 import memoryMsgs from "./memory.js";
 import markupMsgs from "./markup.js";
 import editDigestMsgs from "./editDigest.js";
@@ -169,12 +171,14 @@ export const MESSAGES = {
   ...ttsMsgs,
   ...importingMsgs,
   ...assistToolsMsgs,
+  ...colorMsgs,
   ...autoEditMsgs,
   ...footageMsgs,
   ...animGuideMsgs,
   ...footageUiMsgs,
   ...meaningMsgs,
   ...screenTextMsgs,
+  ...soundsMsgs,
   ...memoryMsgs,
   ...markupMsgs,
   ...editDigestMsgs,

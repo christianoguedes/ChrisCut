@@ -19,7 +19,8 @@
  *   seeked to each frame, muted.
  */
 import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
-import { volumeAt } from "../../../src/core/animation.js";
+import { levelFactor, volumeAt } from "../../../src/core/animation.js";
+import { setElementGain } from "./element-gain.js";
 import type { CutoutStatus, ReversedStatus, VoiceStatus } from "../../../src/server/types.js";
 import { duckGainAt, type ClipDuck } from "../../../src/core/ducking.js";
 import { canFollow, follow, follower, Leads, NUDGE, prime, reset, rest, type Follower, type StartGate } from "./follow.js";
@@ -107,7 +108,7 @@ export class VideoPool {
       // "Improve voice": the cleaned sound plays from its own file (SoundPool) once it is ready.
       el.muted = !c.audible || still || !!c.source.sounds || voice?.[c.clip.id]?.state === "ready";
       const d = duck?.get(c.clip.id);
-      el.volume = Math.max(0, Math.min(1, volumeAt(c.clip, t - c.clip.start) * audioGainAt(c, t, PREVIEW_SEAM_FADE * rate) * (d ? duckGainAt(d.spans, t, d.settings) : 1)));
+      setElementGain(el, volumeAt(c.clip, t - c.clip.start) * levelFactor(c.clip) * audioGainAt(c, t, PREVIEW_SEAM_FADE * rate) * (d ? duckGainAt(d.spans, t, d.settings) : 1));
 
       const wantsPlain = !!c.clip.backdrop && !c.reverse && slot.url !== this.opts.urlFor(c, "proxy");
       if (wantsPlain && !slot.plain) {

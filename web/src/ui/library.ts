@@ -297,6 +297,7 @@ export class Library {
           ["logos", t("cat.logos")],
           ["vinhetas", t("cat.vinhetas")],
           ["musicas", t("cat.music")],
+          ["efeitos", t("cat.effects")],
         ] as const
       ).map(([id, label]) =>
         h(

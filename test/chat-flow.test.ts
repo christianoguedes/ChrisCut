@@ -69,10 +69,16 @@ describe("the base skill and the trimmed prompt", () => {
     // search by meaning (the footage search's third way and its catalog requirement), about 350;
     // the text on screen (its catalog entry, requirement and search way, and the footage search's lines that name it), about 1,250;
     // moving everything from a point on (its catalog entry, shift_timeline), about 300;
-    // the marked range in the <editor> block and what "this part" means, about 440.
-    const GROWN = 4_350;
+    // the marked range in the <editor> block and what "this part" means, about 440;
+    // who speaks (the manual's `speakers`, its line in get_script and in the script's catalog entry), about 1,000;
+    // level volume and the render's standard volume (catalog entry, level_volume, the manual's `level`, render_video), about 1,100;
+    // a clip's colour (the manual's `color` section, its catalog entry and the clip block's line), about 1,750.
+    const GROWN = 8_200;
     const rest = prompt.split(dir).join("<dir>").length - base.length;
-    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN);
+    // Sound effects and sounds made to order (their two catalog entries with the ElevenLabs requirement, and the
+    // resources' entry naming the new category), about 1,800.
+    const SOUNDS = 1_850;
+    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN + SOUNDS);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).
     expect(prompt).toContain("- A simple animation (a banner or strip with text, a lower third, a title, a label, a dialog box or speech bubble, a callout, a simple end card) is always made editable in the editor, every piece a layer: do not ask.");
     expect(prompt).toContain("- Texts of an animation are variables whenever possible (every text a person reads:");

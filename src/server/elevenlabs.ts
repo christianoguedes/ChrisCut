@@ -9,8 +9,9 @@
  *
  * API: POST https://api.elevenlabs.io/v1/speech-to-text, header `xi-api-key`,
  * multipart form (model_id, file, timestamps_granularity=word,
- * tag_audio_events=true, language_code optional). Response words have type
- * "word" | "spacing" | "audio_event".
+ * tag_audio_events=true, diarize=true, language_code optional). Response words
+ * have type "word" | "spacing" | "audio_event" and, with diarize, a
+ * `speaker_id` ("speaker_0", "speaker_1"…): who says the word.
  */
 import type { TranscriptWord } from "../core/transcript.js";
 import { netFetch } from "./net.js";
@@ -18,8 +19,11 @@ import type { ElevenLabsKey, UserSettings } from "./settings.js";
 import { fmtNumber, t } from "../i18n/index.js";
 
 export const ELEVENLABS_API = "https://api.elevenlabs.io";
-/** Scribe model used for transcription. */
-export const SCRIBE_MODEL = "scribe_v1";
+/**
+ * Scribe model used for transcription. Named, not left to ElevenLabs' redirect
+ * of older ids: the transcript records the model that really read the file.
+ */
+export const SCRIBE_MODEL = "scribe_v3";
 
 export type ElevenFetch = typeof netFetch;
 
@@ -39,7 +43,7 @@ export class ElevenLabsError extends Error {
 }
 
 /** Reads ElevenLabs' error body ({detail: {status, message}} or {detail: "..."}) into a short Portuguese reason. */
-export async function errorFrom(res: Response, feature: "stt" | "isolation" | "tts" = "stt"): Promise<ElevenLabsError> {
+export async function errorFrom(res: Response, feature: "stt" | "isolation" | "tts" | "sound" = "stt"): Promise<ElevenLabsError> {
   let status = "";
   let message = "";
   try {
@@ -57,12 +61,15 @@ export async function errorFrom(res: Response, feature: "stt" | "isolation" | "t
   // A Library voice on the Free plan answers 402 too: that is the plan, not the credits.
   if (feature === "tts" && (s === 402 || s === 403) && /paid_plan|library|shared voice|subscription|upgrade/i.test(status + " " + message) && !/quota|credit|insufficient/i.test(status + " " + message))
     return new ElevenLabsError(t("eleven.paidVoice"), s, true);
+  // Music and sound effects are not in every plan: that is the plan too.
+  if (feature === "sound" && (s === 402 || s === 403) && /paid_plan|subscription|upgrade|not available|plan/i.test(status + " " + message) && !/quota|credit|insufficient/i.test(status + " " + message))
+    return new ElevenLabsError(t("sounds.errPlan"), s, true);
   const quota = s === 402 || /quota|credit|insufficient|payment/i.test(status + " " + message);
   if (quota) return new ElevenLabsError(t("eleven.noCredits"), s, true);
-  if (s === 401 && /missing_permissions|permission/i.test(status + message)) return new ElevenLabsError(t(feature === "isolation" ? "eleven.noIsolation" : feature === "tts" ? "eleven.noTts" : "eleven.noStt"), s, true);
+  if (s === 401 && /missing_permissions|permission/i.test(status + message)) return new ElevenLabsError(t(feature === "isolation" ? "eleven.noIsolation" : feature === "tts" ? "eleven.noTts" : feature === "sound" ? "sounds.errPermission" : "eleven.noStt"), s, true);
   if (s === 401) return new ElevenLabsError(t("eleven.invalid"), s, true);
   if (s === 403) return new ElevenLabsError(t("eleven.noPerm", { message: message ? `: ${message.slice(0, 120)}` : "" }), s, true);
-  if (s === 429) return new ElevenLabsError(t("eleven.rate"), s, true);
+  if (s === 429) return new ElevenLabsError(t(feature === "sound" ? "sounds.errRate" : "eleven.rate"), s, true);
   if (s >= 500) return new ElevenLabsError(t("eleven.server", { status: s }), s, false);
   return new ElevenLabsError(t("eleven.refused", { status: s, message: message ? `: ${message.slice(0, 200)}` : "" }), s, false);
 }
@@ -72,7 +79,7 @@ export async function errorFrom(res: Response, feature: "stt" | "isolation" | "t
  * Throws the clear "no keys" message when the list is empty, and a summary of
  * every key's failure when none worked.
  */
-export async function withKeyFailover<T>(settings: UserSettings, call: (key: ElevenLabsKey) => Promise<T>, signal?: AbortSignal, feature: "stt" | "tts" = "stt"): Promise<T> {
+export async function withKeyFailover<T>(settings: UserSettings, call: (key: ElevenLabsKey) => Promise<T>, signal?: AbortSignal, feature: "stt" | "tts" | "sound" = "stt"): Promise<T> {
   const keys = settings.elevenLabsKeys;
   if (!keys.length) throw new Error(noKeysMessage());
   const failures: string[] = [];
@@ -86,7 +93,7 @@ export async function withKeyFailover<T>(settings: UserSettings, call: (key: Ele
       } catch (e) {
         if (!(e instanceof ElevenLabsError)) throw e;
         if (e.status >= 500 && attempt === 0) continue; // once more with the same key
-        if (!e.nextKey && e.status < 500) throw new Error(t(feature === "tts" ? "eleven.ttsError" : "eleven.error", { message: e.message }));
+        if (!e.nextKey && e.status < 500) throw new Error(t(feature === "tts" ? "eleven.ttsError" : feature === "sound" ? "sounds.error" : "eleven.error", { message: e.message }));
         await settings.markElevenLabsKey(k.id, { error: e.message });
         failures.push(`${k.label ?? `…${k.key.slice(-4)}`}: ${e.message}`);
         break;
@@ -141,7 +148,8 @@ export async function scribe(
   audio: { name: string; type: string; data: Uint8Array },
   o: { language?: string; signal?: AbortSignal } = {},
 ): Promise<ScribeResult> {
-  const fields: Record<string, string> = { model_id: SCRIBE_MODEL, timestamps_granularity: "word", tag_audio_events: "true" };
+  // diarize: who says each word (the Text screen's people, "Who speaks" of the auto reframe).
+  const fields: Record<string, string> = { model_id: SCRIBE_MODEL, timestamps_granularity: "word", tag_audio_events: "true", diarize: "true" };
   if (o.language) fields.language_code = o.language;
   const { body, contentType } = multipart(fields, audio);
   const res = await fetchFn(`${ELEVENLABS_API}/v1/speech-to-text`, {

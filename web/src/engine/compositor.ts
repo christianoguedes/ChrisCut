@@ -1,6 +1,7 @@
 /**
  * WebGL2 compositor: draws the visible clips bottom-to-top into the preview
- * canvas, with transform (position/size/rotation), opacity and chroma key.
+ * canvas, with transform (position/size/rotation), opacity, chroma key and
+ * the clip's colour (a table of colours, the same the render uses).
  *
  * Everything is expressed in OUTPUT FRAME pixels (e.g. 1080x1920) and mapped
  * to the canvas by the vertex shader, so placement matches the render exactly
@@ -8,6 +9,7 @@
  */
 import { CHROMA_GLSL, keyColorUV } from "../../../src/core/chroma.js";
 import type { ClipPlacement } from "../../../src/core/layout.js";
+import type { Cube } from "../../../src/core/color-grade.js";
 import { t } from "../../../src/i18n/index.js";
 
 export type Drawable = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageBitmap;
@@ -30,6 +32,12 @@ export interface DrawItem {
   feather?: number;
   /** The clip's flips (h, v): the source is mirrored before the crop and everything else. */
   flip?: [boolean, boolean];
+  /**
+   * The clip's colour (clip.color) as one table of colours: `key` tells one
+   * grade from another (it is all the "is this already shown" check sees),
+   * `cube` gives the table when its texture has to be made.
+   */
+  grade?: { key: string; cube: () => Cube };
 }
 
 const VERT = /* glsl */ `#version 300 es
@@ -50,8 +58,11 @@ void main() {
 
 const FRAG = /* glsl */ `#version 300 es
 precision highp float;
+precision highp sampler3D;
 in vec2 v_uv;
 uniform sampler2D u_tex;
+uniform sampler3D u_lut;     // the clip's colour: a table of colours (rgb in → rgb out)
+uniform float u_grade;       // points per side of that table (0: no grade)
 uniform float u_opacity;
 uniform bool u_chroma;
 uniform vec2 u_blur;         // gaussian sigma in uv units (0 = sharp)
@@ -79,6 +90,8 @@ void main() {
   vec2 uv = mix(u_uvRect.xy, u_uvRect.zw, v_uv);   // position in the (mirrored) picture
   uv = mix(uv, 1.0 - uv, u_flip);                  // back to the texture's own coordinates
   vec4 c = u_blur.x > 0.0 ? blurred(uv) : texture(u_tex, uv);
+  // Colour: read between the table's points (trilinear, as ffmpeg's lut3d does in the render).
+  if (u_grade > 0.0) c.rgb = texture(u_lut, clamp(c.rgb, 0.0, 1.0) * ((u_grade - 1.0) / u_grade) + 0.5 / u_grade).rgb;
   float a = c.a;
   if (u_chroma) a *= chromaAlpha(u_tex, uv);
   if (u_feather > 0.0) {
@@ -126,6 +139,8 @@ export class Compositor {
   private prog: WebGLProgram;
   private loc: Record<string, WebGLUniformLocation | null> = {};
   private textures = new Map<string, TexEntry>();
+  /** The colour tables on the graphics card, by grade key. */
+  private luts = new Map<string, { tex: WebGLTexture; size: number; used: boolean }>();
   private frame = { width: 1080, height: 1920 };
   private background: [number, number, number] = [0, 0, 0];
   /** What the canvas shows, since when, and when it was last drawn. */
@@ -149,6 +164,7 @@ export class Compositor {
     });
     canvas.addEventListener("webglcontextrestored", () => {
       this.textures.clear();
+      this.luts.clear();
       this.prog = this.setup();
       this.shown = "";
       this.lost = false;
@@ -159,7 +175,7 @@ export class Compositor {
     const gl = this.gl;
     this.prog = this.link(VERT, FRAG);
     gl.useProgram(this.prog);
-    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur", "u_uvRect", "u_quad", "u_feather", "u_flip"]) {
+    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur", "u_uvRect", "u_quad", "u_feather", "u_flip", "u_lut", "u_grade"]) {
       this.loc[n] = gl.getUniformLocation(this.prog, n);
     }
     const buf = gl.createBuffer();
@@ -223,7 +239,10 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(this.loc.u_frame, this.frame.width, this.frame.height);
     gl.uniform1i(this.loc.u_tex, 0);
+    // Its own unit always: two kinds of sampler may never share one.
+    gl.uniform1i(this.loc.u_lut, 1);
     for (const t of this.textures.values()) t.used = false;
+    for (const l of this.luts.values()) l.used = false;
 
     for (const it of items) {
       const tex = this.upload(it);
@@ -241,6 +260,8 @@ export class Compositor {
       // Set for every item, or a mirrored clip would leak its flip into the next one.
       gl.uniform2f(this.loc.u_flip, it.flip?.[0] ? 1 : 0, it.flip?.[1] ? 1 : 0);
       gl.uniform2f(this.loc.u_blur, it.blur ? it.blur / p.width : 0, it.blur ? it.blur / p.height : 0);
+      // Set for every item too: a graded clip must not colour the next one.
+      gl.uniform1f(this.loc.u_grade, it.grade ? this.bindLut(it.grade) : 0);
       if (it.chroma) {
         const [u, v] = keyColorUV(it.chroma.color);
         gl.uniform2f(this.loc.u_keyUV, u, v);
@@ -259,6 +280,34 @@ export class Compositor {
         this.textures.delete(k);
       }
     }
+    for (const [k, l] of this.luts) {
+      if (!l.used) {
+        gl.deleteTexture(l.tex);
+        this.luts.delete(k);
+      }
+    }
+  }
+
+  /** Puts a grade's table on texture unit 1 (made the first time it is drawn) and returns its points per side. */
+  private bindLut(grade: { key: string; cube: () => Cube }): number {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE1);
+    let l = this.luts.get(grade.key);
+    if (!l) {
+      const cube = grade.cube();
+      const tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_3D, tex);
+      for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, side, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      // Half floats: finer than the picture's 8 bits, and read between points without an extension. Red runs along x.
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB16F, cube.size, cube.size, cube.size, 0, gl.RGB, gl.FLOAT, cube.data);
+      l = { tex, size: cube.size, used: true };
+      this.luts.set(grade.key, l);
+    } else gl.bindTexture(gl.TEXTURE_3D, l.tex);
+    l.used = true;
+    gl.activeTexture(gl.TEXTURE0);
+    return l.size;
   }
 
   private upload(it: DrawItem): TexEntry | null {

@@ -32,6 +32,8 @@ const LABEL: Record<string, MessageKey> = {
   waveforms: "cache.kindWaveforms",
   envelope: "cache.kindEnvelope",
   beats: "cache.kindBeats",
+  sounds: "cache.kindSounds",
+  loudness: "cache.kindLoudness",
   visualLog: "cache.kindVisualLog",
   footageIndex: "cache.kindFootageIndex",
   meaningIndex: "cache.kindMeaningIndex",
@@ -46,6 +48,7 @@ const LABEL: Record<string, MessageKey> = {
 const COSTLY: Record<string, MessageKey> = {
   transcripts: "cache.costlyTranscripts",
   tts: "cache.costlyTts",
+  sounds: "cache.costlySounds",
   voiceIsolator: "cache.costlyVoiceIsolator",
   visualLog: "cache.costlyVisualLog",
   footageIndex: "cache.costlyFootageIndex",
