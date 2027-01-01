@@ -476,6 +476,24 @@ describe("the index in the background lane", () => {
     expect((await fetch(`${r.srv.url}/api/footage/thumb/shots?t=x`)).status).toBe(400);
   });
 
+  it("a timeline full of clips asks for many pictures at once: each is answered, the same one made once", async () => {
+    // Many moments at the same time (only a few are made at once, the others wait their turn), the same one asked three times.
+    const times = [0.3, 0.6, 0.9, 1.2, 1.5, 1.8, 2.1, 2.4, 2.7, 3.3, 3.3, 3.3];
+    const all = await Promise.all(times.map(async (x) => {
+      const res = await fetch(`${r.srv.url}/api/footage/thumb/shots?t=${x}`);
+      return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+    }));
+    for (const a of all) {
+      expect(a.status).toBe(200);
+      expect(a.bytes.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    }
+    expect(all[10]!.bytes.equals(all[9]!.bytes)).toBe(true);
+    expect(all[11]!.bytes.equals(all[9]!.bytes)).toBe(true);
+    // One that fails does not hold the others' turn.
+    const mixed = await Promise.all([fetch(`${r.srv.url}/api/footage/thumb/nothing?t=1`), fetch(`${r.srv.url}/api/footage/thumb/shots?t=5.1`), fetch(`${r.srv.url}/api/footage/thumb/shots?t=5.4`)]);
+    expect(mixed.map((m) => m.status)).toEqual([404, 200, 200]);
+  });
+
   it("the assistant's tools give compact hits with file and timeline times", async () => {
     r.agent.script.push([{ tools: [{ name: "search_footage", input: { query: "green", scope: "timeline", limit: 3 } }, { name: "find_similar", input: { asset: "shots", time: 4 } }] }, { text: "ok" }]);
     await call(r, "POST", "/api/chat", { text: "find the green shot" });

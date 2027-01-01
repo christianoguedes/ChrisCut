@@ -176,6 +176,14 @@ describe("Edit with AI: the build, the Review, the timeline", () => {
     await expect.poll(async () => (await get<ChatState>("/api/chat")).busy, { timeout: 60_000 }).toBe(false);
     expect((await draft())!.build?.run).toBeTruthy();
     expect(await page.locator(".jm-tile").count()).toBeGreaterThan(0);
+    // What a build changes on the timeline is never "the timeline changed under the plan" (here: as a hand edit after it).
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, clips: s.project.clips.map((c, i) => (i ? c : { ...c, transform: { ...c.transform, scale: 1.25 } })) });
+    });
+    await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips[0].transform.scale)).toBe(1.25);
+    expect(await page.locator('[data-bar="stale"]').count()).toBe(0);
+    await page.evaluate(() => window.chrisCut.store.undo());
     // Built by the assistant (the <journey-plan> block), or in code when no assistant is signed in ("basic").
     if ((await draft())!.build?.basic) await page.locator('.jm-main [data-act="connect"]').waitFor();
     else expect(agent.calls.at(-1)!.prompt).toMatch(/<journey-plan id="[^"]+"/);
@@ -217,6 +225,13 @@ describe("Edit with AI: the build, the Review, the timeline", () => {
     const lane = page.locator('.tl-stretches [data-act="stretch"]');
     await expect.poll(() => lane.count()).toBeGreaterThan(0);
     expect(await lane.last().textContent()).toMatch(/^\d+ · /);
+    // Every lane is beside its name: the Stretches lane is as tall as its head (it was a track's height, and every name below it sat 32 px above its lane).
+    const tops = await page.evaluate(() => {
+      const top = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].map((e) => Math.round(e.getBoundingClientRect().top));
+      return { heads: top("#timeline .tl-head:not(.tl-head-ruler)"), lanes: top("#timeline .tl-lane") };
+    });
+    expect(tops.heads.length).toBeGreaterThan(2);
+    expect(tops.lanes).toEqual(tops.heads);
     await lane.last().click();
     await expect.poll(isOpen).toBe(true);
     await expect.poll(screen).toBe("review");

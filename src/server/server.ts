@@ -23,6 +23,7 @@
  *   GET  /api/frame?t=                    PNG of the edit at t (draft still; frame markup)
  *   POST /api/freeze         {clipId, t}  freeze frame: a still of the video's frame at t put at a cut → {assetId, clipId} (freeze-frame.ts)
  *   GET  /api/fs?path=                    list folders/media files (import without copying)
+ *   POST /api/assets/:id/relink {path}      a missing file found again: the asset points at it; the other missing ones of that folder too → {id, also}
  *   GET  /media/:assetId?variant=proxy|original
  *   GET  /media/:assetId/sound/:index        a sound inside a HyperFrames animation
  *   GET  /fonts/:file                     fonts from <project>/fonts (used by the preview)
@@ -93,6 +94,8 @@ import { assetIdFor, assetPath, loadProject, portablePath, saveProject, type Loa
 import { CACHE_DIR, ensureProxy, hasProxy, proxyPath, setProxyShortSide } from "../core/proxy.js";
 import { resolveTimeline } from "../core/timeline.js";
 import { APP_RELEASES_URL, isDocVersionError } from "../schema/doc-version.js";
+import { safeFileName } from "../core/export-plan.js";
+import { folderName } from "../core/folder-names.js";
 import { frameSize, isAnimationAsset, parseProject, ProjectValidationError, projectJsonSchema, type Project } from "../schema/project.js";
 import { render } from "../render/render.js";
 import { placeRecurso } from "../core/place-recurso.js";
@@ -132,7 +135,8 @@ import { registerCacheRoutes } from "./cache-usage.js";
 import { proxyPlan } from "./proxy-order.js";
 import type { ChatExtension } from "./chat-extensions.js";
 import { AutoEdit, registerAutoEditRoutes } from "./auto-edit.js";
-import { parseAutoEditOptions } from "../core/auto-edit.js";
+import { likelyMusic, parseAutoEditOptions } from "../core/auto-edit.js";
+import { musicCheckOf } from "./music-check.js";
 import { registerDeriveRoute } from "./project-derive.js";
 import { registerWhisperRoutes, whisperModelDir, whisperModelFor, type WhisperModelOptions } from "./whisper.js";
 import { registerVoiceRoutes, Voices } from "./voice.js";
@@ -298,6 +302,8 @@ export interface ServerOptions {
   idleRenderMs?: number;
   /** How long after the person's last action the background lane waits before working (ms; default 4 s). */
   backgroundIdleMs?: number;
+  /** Seconds of reversed preview made on each side of what a clip plays (tests; `REVERSE_MARGIN` otherwise). */
+  reverseMargin?: number;
   /** Replaces the graphics card's test encode (tests: a fake GPU; see core/gpu.ts). */
   encoderProbe?: EncoderProbe;
   /**
@@ -318,9 +324,11 @@ export interface ServerOptions {
    * `graceMs` the commit's wait for it). Without it the digest is off when `agentQuery` is given
    * or CHRISCUT_EDIT_DIGEST=off (the tests), so no test sees a `digest` it did not ask for.
    */
-  editDigest?: { query?: VisionQuery; graceMs?: number };
+  editDigest?: { query?: VisionQuery; graceMs?: number; undoMs?: number };
   /** Edit with AI: scripts the plan request (tests); without it the plan is the deterministic one when CHRISCUT_JOURNEY_AI=off. */
   journeyPlan?: { query?: VisionQuery };
+  /** Tests: says whether a sound file is music (default: listened to, music-check.ts; CHRISCUT_MUSIC_CHECK=off: never). */
+  musicCheck?: (assetId: string) => Promise<boolean>;
   /** The desktop app's updater (app-update.ts): its routes and the `app-update` event. Without it the routes answer "not supported". */
   appUpdate?: AppUpdater;
 }
@@ -339,6 +347,25 @@ class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) {
     super(message);
   }
+}
+
+/** The schema's `render.output` when the project never chose one. */
+const RENDER_OUTPUT_DEFAULT = "out/render.mp4";
+
+/**
+ * The file names the render window suggests: the project's own `render.output` when it
+ * chose one; else the project's name ("My trip.mp4", and "My trip - draft.mp4" for a
+ * draft), so the files of several projects are told apart. A project with no usable
+ * name keeps `render.mp4` and `draft.mp4`.
+ */
+export function renderDefaults(dir: string, project: Project): RenderDefaults {
+  const stem = safeFileName(project.name ?? "", "");
+  const chosen = project.render.output.replace(/\\/g, "/") !== RENDER_OUTPUT_DEFAULT;
+  return {
+    final: chosen || !stem ? path.resolve(dir, project.render.output) : path.resolve(dir, "out", `${stem}.mp4`),
+    draft: path.resolve(dir, "out", stem ? `${stem} - ${folderName("renderDraft")}.mp4` : "draft.mp4"),
+    sep: path.sep,
+  };
 }
 
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
@@ -499,6 +526,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     media: () => media,
     jobs,
     changed: () => broadcast({ type: "project", reason: "reversed", snapshot: snapshot() }),
+    margin: opts.reverseMargin,
   });
   registerReversedRoutes(app, () => lp.dir);
   // Auto reframe: the analysis of a clip, then its keyframes (reframe.ts). The model is created with the settings below.
@@ -1278,6 +1306,49 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }),
   );
 
+  /**
+   * A file that left its place (moved, renamed, another disk): the asset points at the one the
+   * person chose. The other missing files found by their names in that same folder are linked
+   * too (a folder that moved is one click), and a transcript made for the file goes on counting.
+   */
+  app.post(
+    "/api/assets/:id/relink",
+    wrap(async (req, res) => {
+      const id = String(req.params.id);
+      const file = req.body?.path ? path.resolve(String(req.body.path)) : "";
+      if (!file) throw new HttpError(400, "missing `path`");
+      const asset = lp.project.assets.find((a) => a.id === id);
+      if (!asset) throw new HttpError(404, t("server.noAsset"));
+      if (!existsSync(file)) throw new HttpError(400, t("server.fileNotFound", { file }));
+      const probed = async (f: string) =>
+        probes.get(f).catch((e: Error) => {
+          throw new HttpError(400, t("server.badMedia", { name: path.basename(f), reason: e.message.split("\n")[0] }));
+        });
+      const info = await probed(file);
+      const kindOf = (i: MediaInfo) => animType(i) ?? i.kind;
+      if (kindOf(info) !== asset.type) throw new HttpError(400, t("server.relinkKind", { name: path.basename(file), is: kindOf(info), was: asset.type }));
+      const links = [{ id, file: info.hyperframes?.entry ?? file, info, old: assetPath(lp.dir, asset.path) }];
+      const folder = path.dirname(file);
+      for (const a of lp.project.assets) {
+        if (a.id === id || media.get(a.id) || isAnimationAsset(a)) continue;
+        const old = assetPath(lp.dir, a.path);
+        const there = path.join(folder, path.basename(old));
+        if (!existsSync(there)) continue;
+        const i = await probes.get(there).catch(() => null);
+        if (i && kindOf(i) === a.type) links.push({ id: a.id, file: there, info: i, old });
+      }
+      for (const l of links) await transcripts.moved(l.id, l.old, l.info);
+      await updateProject((project) => {
+        for (const l of links) {
+          const a = project.assets.find((x) => x.id === l.id);
+          if (a) a.path = portablePath(lp.dir, l.file);
+        }
+        return project;
+      }, "asset-relinked");
+      res.json({ id, also: links.slice(1).map((l) => l.id), media: snapshot().media[id] });
+    }),
+  );
+
   /** Where imported animations go, and the frame a bare component gets. */
   const animationImport = () => ({ dest: localizedPath(lp.dir, "animations"), ...frameSize(lp.project), fps: lp.project.format.fps });
   /** An animation import, its errors as 400s. */
@@ -1467,6 +1538,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           else if (req.query.variant === "proxy") throw new HttpError(404, "proxy not ready");
         }
       }
+      // A file that was moved or deleted: said as such, never a server error.
+      if (!existsSync(file)) throw new HttpError(404, t("library.missing"));
       res.setHeader("Cache-Control", "no-cache");
       res.sendFile(file, { dotfiles: "allow", acceptRanges: true });
     }),
@@ -1575,15 +1648,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const range =
       r && Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start ? { start: Number(r.start), end: Number(r.end) } : undefined;
     const output = typeof b.output === "string" && b.output.trim() ? b.output.trim() : undefined;
-    if (b.performance !== undefined && !isPerformanceMode(b.performance)) return void res.status(400).json({ error: `desempenho desconhecido: ${String(b.performance)}` });
+    if (b.performance !== undefined && !isPerformanceMode(b.performance)) return void res.status(400).json({ error: t("settingsSrv.badAccel", { acceleration: String(b.performance) }) });
     const advanced = cleanAdvanced(b.advanced);
     if ("error" in advanced) return void res.status(400).json({ error: advanced.error });
     res.status(202).json(startRender({ draft: !!b.draft, output, range, performance: b.performance, advanced, ...(typeof b.loudness === "boolean" ? { loudness: b.loudness } : {}) }));
   });
 
   app.get("/api/render/defaults", (_req, res) => {
-    const d: RenderDefaults = { final: path.resolve(lp.dir, lp.project.render.output), draft: path.resolve(lp.dir, "out", "draft.mp4"), sep: path.sep };
-    res.json(d);
+    res.json(renderDefaults(lp.dir, lp.project));
   });
 
   // Google Drive (export target and project import).
@@ -1944,11 +2016,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   );
   registerLearningRoutes(app, { store: learning, projectFile: () => lp.file, emit: (ev) => broadcast(ev) });
 
+  // Music or someone speaking? Asked before the app transcribes a sound file by itself.
+  const isMusic = async (assetId: string): Promise<boolean> => {
+    const a = lp.project.assets.find((x) => x.id === assetId);
+    if (!a || a.type !== "audio") return false;
+    if (likelyMusic(lp.project, assetId)) return true;
+    if (opts.musicCheck) return opts.musicCheck(assetId);
+    if (process.env.CHRISCUT_MUSIC_CHECK === "off") return false;
+    const info = media.get(assetId);
+    return info ? (await musicCheckOf(lp.dir, info).catch(() => null))?.music === true : false;
+  };
   const autoEdit = new AutoEdit({
     dir: () => lp.dir,
     file: () => lp.file,
     project: () => lp.project,
     sources: () => media,
+    music: isMusic,
     transcripts,
     job: (id) => jobs.get(id),
     // The visual log is another feature's: known by its tool, read from the snapshot when it is there.
@@ -2165,6 +2248,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   digests = new EditDigests({
     enabled: !!opts.editDigest || (!opts.agentQuery && process.env.CHRISCUT_EDIT_DIGEST !== "off"),
     graceMs: opts.editDigest?.graceMs,
+    undoMs: opts.editDigest?.undoMs,
     auto: () => settings.value.memoryAuto,
     agent: () => settings.value.agent,
     agents,
@@ -2424,6 +2508,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const info = media.get(assetId);
       return info ? ((await speechOf(lp.dir, assetId, info, { detect: true }).catch(() => null)) as [number, number][] | null) : null;
     },
+    music: isMusic,
     visualLog: async (assetId) => {
       const log = await visualLogs.logOf(assetId).catch(() => null);
       const a = lp.project.assets.find((x) => x.id === assetId);
@@ -2744,7 +2829,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
   const url = `http://${host}:${actualPort}`;
   serverUrl = url;
-  if (opts.log !== false) console.log(`ChrisCut servindo ${lp.file}\n→ ${url}`);
+  if (opts.log !== false) console.log(`ChrisCut serving ${lp.file}\n→ ${url}`);
 
   return {
     url,

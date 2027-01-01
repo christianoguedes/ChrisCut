@@ -6,7 +6,7 @@
  */
 import { getLocale, LOCALES, type Locale } from "../i18n/index.js";
 
-export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "soundEffects" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "meaningIndex" | "screenText" | "frameShot" | "frameShotMarked" | "stills" | "luts";
+export type FolderKind = "animations" | "attachments" | "resources" | "transitions" | "logos" | "bumpers" | "music" | "soundEffects" | "memory" | "transcripts" | "subtitles" | "captions" | "narration" | "visualLog" | "autoEdit" | "footageIndex" | "meaningIndex" | "screenText" | "frameShot" | "frameShotMarked" | "stills" | "renderDraft" | "luts";
 
 /** Every name per language. The first is today's; older spellings follow (still found when opening). */
 const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
@@ -41,6 +41,8 @@ const NAMES: Record<FolderKind, Record<Locale, string[]>> = {
   frameShotMarked: { "en-US": ["marked"], "pt-BR": ["marcado"], es: ["marcado"], "zh-CN": ["标注"] },
   /** In the project folder: the stills of "Freeze frame" (PNG of a video's frame at its full size; project content, not cache). */
   stills: { "en-US": ["stills"], "pt-BR": ["quadros"], es: ["fotogramas"], "zh-CN": ["定格"] },
+  /** The end of a draft render's file name: "<project name> - draft.mp4" (the name the render window suggests). */
+  renderDraft: { "en-US": ["draft"], "pt-BR": ["rascunho"], es: ["borrador"], "zh-CN": ["草稿"] },
   /** In the project folder: the LUT files (.cube) chosen for the clips' colour (project content, not cache). */
   luts: { "en-US": ["luts"], "pt-BR": ["luts"], es: ["luts"], "zh-CN": ["LUT"] },
 };

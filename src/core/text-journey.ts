@@ -8,7 +8,7 @@
  * meant to be applied as ONE `store.apply` (one undo per decision).
  */
 import { clipSpeed, type Clip, type Project } from "../schema/project.js";
-import { addClip, addTrack, lengthOf, nextId, reversedOf, syncLinked, type Sources } from "./edit.js";
+import { addClip, addTrack, emptyTrack, lengthOf, nextId, reversedOf, syncLinked, type Sources } from "./edit.js";
 import { buildScript, cutSource, deleteTokens, insertSegments, moveStretch, suggestedCuts, type ScriptDoc, type ScriptSource, type ScriptSources, type ScriptToken } from "./script.js";
 import { clipGrid, refineByWords } from "./cut-refine.js";
 import { DEFAULT_PAD, type StepSuggestion } from "./transcript.js";
@@ -523,9 +523,10 @@ function insertFile(
     at = endOf(lastClip);
     trackId = lastClip.track;
   } else {
-    // An empty edit: at the end of what is there, on the first track holding a video (as "Transcribe" from the library does).
+    // An empty edit: at the end of what is there, on the first track holding a video (as "Transcribe" from the library does),
+    // else on the lowest track that holds nothing (a new project's own tracks), else on a new one.
     at = Math.max(0, ...p.clips.map((c) => c.start + lengthOf(c, sources, p.assets)));
-    trackId = p.tracks.find((tr) => p.clips.some((c) => c.track === tr.id && sourceInfo(sources, c.asset)?.kind === "video"))?.id;
+    trackId = p.tracks.find((tr) => p.clips.some((c) => c.track === tr.id && sourceInfo(sources, c.asset)?.kind === "video"))?.id ?? emptyTrack(p);
     if (!trackId) {
       const r = addTrack(next);
       next = r.project;

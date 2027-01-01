@@ -211,6 +211,7 @@ A row separated from the content by a 2px line (`--line`), background `--panel`.
 - **Right:** optionally one secondary button (outline), then the **next button** (`data-act="journey-next"`): tall (52px), filled `--accent`, with two lines of text and an arrow-right icon:
   - small line on top: **Next step / Próximo passo** + ` · ` + what happens on the way (lowercase), e.g. `Next step · applies the 52 cuts`;
   - big bold line: **the name of the next step**, e.g. `Captions`.
+- **A footer that would hold only the green Finish is not drawn** (the editor, both tabs): the top bar's green button is that Finish (`data-act="text-finish"`; its name, and beside it what it applies, e.g. `Finish the edit | applies 3 cuts`; with nothing struck, **Finish and go to the timeline**), and the row goes to the text. One Finish on screen, never two (`paintTopFinish` in `web/src/ui/text-mode.ts`).
 - While the screen is loading and the next screen will open by itself, the next button is grey (`--panel-3`), not clickable, shows a spinner on the left, and its small line reads **Opens by itself when ready / Abre sozinho ao terminar**.
 
 All footers (this table is normative):

@@ -56,6 +56,34 @@
         "es": "La pestaña Música ahora es Sonidos. Busca efectos gratis, o describe un whoosh, un pop o una banda sonora y ElevenLabs lo crea. El costo se ve antes de crear, y el mismo pedido se paga una vez.",
         "zh": "“音乐”标签现在是“声音”。可搜索免费音效，或描述一个嗖声、啵声甚至整段配乐，由 ElevenLabs 生成。创建前会显示费用，同一请求只付费一次。"
       }
+    },
+    {
+      "title": {
+        "en": "Locate a missing file",
+        "pt": "Localizar arquivo ausente",
+        "es": "Localizar un archivo ausente",
+        "zh": "查找缺失的文件"
+      },
+      "text": {
+        "en": "A moved or renamed file shows in red in the library, on the timeline and in the preview, with Locate file… right there. The others from the same folder are linked in the same step.",
+        "pt": "Um arquivo movido ou renomeado aparece em vermelho na biblioteca, na timeline e no preview, com Localizar arquivo… ali mesmo. Os outros da mesma pasta são ligados junto.",
+        "es": "Un archivo movido o renombrado aparece en rojo en la biblioteca, la línea de tiempo y la vista previa, con Localizar archivo… ahí mismo. Los demás de la misma carpeta se vinculan a la vez.",
+        "zh": "被移动或重命名的文件会在素材库、时间线和预览中显示为红色，并提供“查找文件…”。同一文件夹中的其他文件会一并重新链接。"
+      }
+    },
+    {
+      "title": {
+        "en": "Thumbnails",
+        "pt": "Miniaturas",
+        "es": "Miniaturas",
+        "zh": "缩略图"
+      },
+      "text": {
+        "en": "The library shows a picture of each video and image, and every clip on the timeline shows its first frame, and its last when there is room, so you see what is where at a glance.",
+        "pt": "A biblioteca mostra uma imagem de cada vídeo e foto, e cada clipe na timeline mostra seu primeiro quadro, e o último quando há espaço: dá para ver o que está onde num relance.",
+        "es": "La biblioteca muestra una imagen de cada video y foto, y cada clip de la línea de tiempo muestra su primer fotograma, y el último si cabe: ves qué hay en cada sitio de un vistazo.",
+        "zh": "素材库显示每个视频和图片的画面，时间线上的每个片段显示其第一帧，空间足够时还显示最后一帧，一眼就能看出内容。"
+      }
     }
   ],
   "resources": []

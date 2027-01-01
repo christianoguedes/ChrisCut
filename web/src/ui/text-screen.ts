@@ -45,13 +45,13 @@ import { applyCaptionTranslation } from "../../../src/core/caption-translate.js"
 import { applyJumpZoom, applyReview, LEVEL_KINDS, removeJumpZoom, PAUSE_CUT_DEFAULT, reviewCuts, type CutKind, type ReviewCut } from "../../../src/core/text-journey.js";
 import { lengthOf } from "../../../src/core/edit.js";
 import { mergeSpeakers, personSpeech, renameSpeaker, scriptTurns, speakerLabel, type SpeakerTurn } from "../../../src/core/speakers.js";
-import { frameSize } from "../../../src/schema/project.js";
+import { frameSize, type Project } from "../../../src/schema/project.js";
 import type { SourceInfo } from "../../../src/core/timeline.js";
 import type { JobSummary } from "../../../src/server/types.js";
 import { fmtNumber, t, tn, type MessageKey } from "../../../src/i18n/index.js";
 import { api, textAiFailure, withEnvelope } from "../api.js";
 import type { EditorStore } from "../state/store.js";
-import { fmtDuration, h } from "./dom.js";
+import { fmtDuration, h, leftText } from "./dom.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { openMenu } from "./menu.js";
 import { pauseCombo } from "./pause-combo.js";
@@ -568,6 +568,8 @@ export class TextScreen {
     const want = [...this.transcribed.keys()].filter((id) => used.has(id) && !this.have.has(id) && !this.pending.has(id));
     if (!want.length) return;
     let again = false;
+    /** Transcripts whose readable text (the AI pass) arrived now, as they were before it. */
+    const raw: ScriptSources = new Map();
     await Promise.all(
       want.map(async (id) => {
         this.pending.add(id);
@@ -575,7 +577,9 @@ export class TextScreen {
         try {
           const b = await api.transcript(id);
           if (b) {
-            this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis, envelope: this.scripts.get(id)?.envelope });
+            const old = this.scripts.get(id);
+            if (old && !old.analysis && b.analysis) raw.set(id, old);
+            this.scripts.set(id, { transcript: b.transcript, analysis: b.analysis, envelope: old?.envelope });
             if (!this.scripts.get(id)!.envelope) void withEnvelope(this.scripts, id);
             // Changed again while this one was on its way (the AI pass stored its analysis right after the
             // transcript): this answer may be the older bundle, so it is fetched again.
@@ -590,8 +594,33 @@ export class TextScreen {
       }),
     );
     this.changed();
+    this.recaption(raw);
     this.captionNew();
     if (again) void this.load(true);
+  }
+
+  /**
+   * A transcript's readable text arrived (the AI pass ends after the transcript itself, and its
+   * captions were made from the raw words meanwhile, with no punctuation to end a phrase at):
+   * the captions of its clips that nobody touched since are made again from it, as part of the
+   * step that made them. A translation is left alone.
+   */
+  private recaption(raw: ScriptSources): void {
+    const p = this.store.project;
+    if (!raw.size || !p.subtitles.items.length || p.subtitles.language) return;
+    type Item = Project["subtitles"]["items"][number];
+    const of = (q: Project, clip: string) => q.subtitles.items.filter((it) => it.clip === clip);
+    const same = (a: Item[], b: Item[]) =>
+      a.length === b.length && a.every((x, i) => x.text === b[i].text && Math.abs(x.start - b[i].start) < 1e-3 && Math.abs(x.end - b[i].end) < 1e-3);
+    const clips = p.clips.filter((c) => raw.has(c.asset) && of(p, c.id).length).map((c) => c.id);
+    if (!clips.length) return;
+    const before: ScriptSources = new Map(this.scripts);
+    for (const [id, s] of raw) before.set(id, s);
+    const was = captionsFromScript(p, this.sources, buildScript(p, this.sources, before), clips);
+    const untouched = clips.filter((id) => same(of(p, id), of(was, id)));
+    if (!untouched.length) return;
+    const next = captionsFromScript(p, this.sources, buildScript(p, this.sources, this.scripts), untouched);
+    if (untouched.some((id) => !same(of(p, id), of(next, id)))) this.store.amend(next);
   }
 
   /** Transcribed from here: its captions come right away (one undo step), unless it has some already. */
@@ -1099,7 +1128,7 @@ export class TextScreen {
       box.replaceChildren(
         h("span", { class: "script-stage" }, job.stage ?? t("transcription.queued")),
         h("span", { class: "bar-bg script-bar" }, h("span", { class: "bar-fg", style: { width: `${pct}%` } })),
-        h("span", { class: "script-pct" }, `${pct}%`),
+        h("span", { class: "script-pct" }, [`${pct}%`, job.status === "running" ? leftText(job.left) : ""].filter(Boolean).join(" · ")),
         iconButton("close", t("common.cancel"), () => void api.cancel(job.id), { cls: "sm flat" }),
       );
       return;
@@ -2080,7 +2109,8 @@ export class TextScreen {
   }
 
   /**
-   * The footer: one green Finish that leaves for the timeline. On the Cut tab, with
+   * The way out: one green Finish that leaves for the timeline (the shell draws a footer
+   * that is only Finish as the top bar's button). On the Cut tab, with
    * proposed cuts struck, it says how many go and removes them first (one undo), so no
    * struck cut is ever dropped silently ("Remove N" above the text does the same).
    */
@@ -2097,8 +2127,8 @@ export class TextScreen {
     }
     ctx.setFooter({
       next: {
-        step: t("textShell.finishEdit"),
-        what: n ? tn("textCuts.applies", n) : t("textShell.toTimeline"),
+        step: n ? t("textShell.finishEdit") : t("textShell.finish"),
+        what: n ? tn("textCuts.applies", n) : "",
         finish: true,
         onClick: () => {
           if (n) this.applySugs();

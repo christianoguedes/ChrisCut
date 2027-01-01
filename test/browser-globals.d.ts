@@ -30,6 +30,9 @@ interface Window {
       commit(): void;
       cancel(): void;
       readonly canUndo: boolean;
+      readonly canRedo: boolean;
+      /** Puts the undo steps away for the page that opens next in this tab (a reload by a change of language). */
+      keepHistory(): void;
       select(sel: unknown): void;
       undo(): void;
       redo(): void;

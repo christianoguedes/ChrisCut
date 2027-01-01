@@ -128,12 +128,15 @@ describe("chat in the editor", () => {
   it("shows the panel with the model and effort choices", async () => {
     await page.waitForSelector(".chat .chat-model option", { state: "attached" });
     const models = await page.locator(".chat-model option").allTextContents();
-    expect(models).toContain("Claude Opus 5.5");
+    // The assistant's name is in the picker beside it: the models are named without it (never cut short by the narrow field).
+    expect(models).toContain("Opus 5.5");
+    expect(models.some((m) => m.startsWith("Claude"))).toBe(false);
     expect(await page.locator(".chat-effort option").count()).toBe(5);
     await page.selectOption(".chat-model", "claude-sonnet-5-5");
     await page.selectOption(".chat-effort", "high");
     await expect.poll(async () => (await chatState()).model).toBe("claude-sonnet-5-5");
-    expect((await chatState()).effort).toBe("high");
+    // (its own request, sent after the model's: the state may still be the model's answer)
+    await expect.poll(async () => (await chatState()).effort).toBe("high");
   });
 
   it("a message carries the exact time and what is on screen; the agent edits through tools and takes a screenshot", async () => {

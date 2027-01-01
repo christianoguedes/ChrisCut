@@ -125,13 +125,17 @@ export function addClip(p: Project, sources: Sources, o: AddClipOptions): { proj
   const info = src(sources, asset.id);
   const fps = next.format.fps;
   const id = nextId("c", next.clips.map((c) => c.id));
+  // An image keeps its own size (a logo, a sticker), unless it is larger than the frame (a photo):
+  // at its own size only its middle would show, so it is shown whole like a video.
+  const frame = frameSize(next);
+  const large = !!info && (info.width > frame.width || info.height > frame.height);
   const clip: Clip = {
     id,
     asset: asset.id,
     track: o.trackId,
     start: snapFrame(Math.max(0, o.start), fps),
     in: 0,
-    transform: { fit: asset.type === "image" ? "none" : "contain", scale: 1, rotation: 0, opacity: 1 },
+    transform: { fit: asset.type === "image" && !large ? "none" : "contain", scale: 1, rotation: 0, opacity: 1 },
     audio: { volume: 1, muted: false },
   };
   if (asset.type === "image" || info?.kind === "image") {
@@ -1088,6 +1092,14 @@ export function addTrack(p: Project, name?: string): { project: Project; trackId
   return { project: next, trackId: id };
 }
 
+/**
+ * The lowest track that holds nothing and can take a clip (the "Base" of a new project): where the
+ * first file of an empty edit goes, before a new track is made for it.
+ */
+export function emptyTrack(p: Project): string | undefined {
+  return p.tracks.find((tt) => !tt.locked && !tt.hidden && !p.clips.some((c) => c.track === tt.id))?.id;
+}
+
 /** Removes a track and every clip on it. */
 export function removeTrack(p: Project, id: string): Project {
   const next = clone(p);
@@ -1179,8 +1191,13 @@ export function snapPoints(p: Project, sources: Sources, opts: { playhead?: numb
   return [...pts].sort((a, b) => a - b);
 }
 
-/** Snaps t to the closest point within `tolerance` seconds; returns the point used (or null). */
+/**
+ * Snaps t to the closest point within `tolerance` seconds; returns the point used (or null).
+ * The start of the timeline wins over anything else in reach (a caption that begins 0.03 s
+ * in is a few pixels from it: what is dropped there is wanted at 0, not a frame after it).
+ */
 export function snapTo(tt: number, points: number[], tolerance: number): { t: number; snapped: number | null } {
+  if (Math.abs(tt) <= tolerance && points.includes(0)) return { t: 0, snapped: 0 };
   let best: number | null = null;
   for (const p of points) if (Math.abs(p - tt) <= tolerance && (best === null || Math.abs(p - tt) < Math.abs(best - tt))) best = p;
   return best === null ? { t: tt, snapped: null } : { t: best, snapped: best };
@@ -1240,11 +1257,17 @@ export function syncLinked(before: Project, after: Project): Project {
     const p = work();
     const clip = p.clips.find((c) => c.id === it.clip)!;
     clip.start = start;
+    // How far the clip really went: less than the caption when it stopped at 0. Everything
+    // of the clip moves by that, the dragged caption too, so nothing lands before 0.
+    const dd = start - ac.start;
+    const shift = (tt: number) => round(Math.max(0, tt + dd));
     for (const other of p.subtitles.items) {
-      if (other.clip !== it.clip || other.id === it.id) continue;
-      other.start = round(other.start + d);
-      other.end = round(other.end + d);
-      if (other.words) for (const w of other.words) ((w.start = round(w.start + d)), (w.end = round(w.end + d)));
+      if (other.clip !== it.clip) continue;
+      const from = other.id === it.id ? old : other;
+      if (other.id === it.id && Math.abs(dd - d) < eps) continue;
+      other.start = shift(from.start);
+      other.end = shift(from.end);
+      if (from.words) other.words = from.words.map((w) => ({ ...w, start: shift(w.start), end: shift(w.end) }));
     }
     // The clip moved through the caption: the caption itself is already in place.
     return syncLinked(before, p);
@@ -1326,7 +1349,9 @@ export function syncLinked(before: Project, after: Project): Project {
       }
       const moved: SubtitleItem = { ...structuredClone(it0), start, end, clip: home.id };
       if (part.words) {
-        moved.words = part.words.map((w) => ({ ...w, start: Math.min(map(w.start), map(w.end)), end: Math.max(map(w.start), map(w.end)) }));
+        // A word is kept by its middle, so it may reach past its clip's edge: never before the timeline's start
+        // (a negative time is not a valid project, and the whole edit was refused).
+        moved.words = part.words.map((w) => ({ ...w, start: Math.max(0, Math.min(map(w.start), map(w.end))), end: Math.max(0, map(w.start), map(w.end)) }));
         if (flipped) moved.words.sort((a, b) => a.start - b.start);
         if (part.words.length !== words!.length) moved.text = part.words.map((w) => w.text).join(" ");
       }

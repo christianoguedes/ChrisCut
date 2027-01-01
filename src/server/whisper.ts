@@ -26,7 +26,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -143,20 +143,40 @@ export function whisperLanguage(lang: string | undefined): string | undefined {
 
 interface WhisperJson {
   result?: { language?: string };
-  transcription?: { text?: string; offsets?: { from?: number; to?: number } }[];
+  transcription?: { text?: string; offsets?: { from?: number; to?: number }; tokens?: { text?: string }[] }[];
 }
+
+/** A timestamp token of whisper.cpp's full JSON: it closes one of the model's own segments (a sentence, most of the time). */
+const SEGMENT_END = /^\[_TT_\d+\]$/;
 
 /**
  * whisper.cpp's JSON (one segment per word) → transcript words. A segment
  * with several words shares its time by length; punctuation alone joins the
  * word before; "[BLANK_AUDIO]" and special tokens are dropped; other text in
  * brackets or parentheses ("[Música]", "(risos)") is an audio event.
+ *
+ * The model often writes no full stop: with one segment per word, where its own
+ * segments ended only shows as a timestamp token after the word. A word that
+ * closes one, has no punctuation and is followed by a capital letter (or by
+ * nothing) gets the full stop, so the text reads in sentences and captions
+ * break at them, as with the online engine.
  */
 export function whisperWords(json: WhisperJson): TranscriptWord[] {
   const out: TranscriptWord[] = [];
   const ms = (x: number) => Math.round(x * 1000) / 1000;
   const push = (text: string, start: number, end: number, type: TranscriptWord["type"]) => out.push({ id: out.length, text, start: ms(start), end: ms(Math.max(start, end)), type });
+  /** Ids of the words that close one of the model's segments. */
+  const closes = new Set<number>();
+  // The closing timestamp comes after the word's own tokens, or alone (before them it would open a segment).
+  const closing = (seg: NonNullable<WhisperJson["transcription"]>[number]) => {
+    const tokens = seg.tokens ?? [];
+    return tokens.some((k, i) => (i > 0 || tokens.length === 1) && SEGMENT_END.test(String(k.text ?? "").trim()));
+  };
+  let closed = false;
   for (const seg of json.transcription ?? []) {
+    // The segment before this one closed a sentence: its last word (the last one so far) is the one.
+    if (closed && out.length) closes.add(out.length - 1);
+    closed = closing(seg);
     const text = String(seg.text ?? "").trim();
     const from = Number(seg.offsets?.from);
     const to = Number(seg.offsets?.to);
@@ -185,6 +205,13 @@ export function whisperWords(json: WhisperJson): TranscriptWord[] {
       at += len;
     }
   }
+  if (closed && out.length) closes.add(out.length - 1);
+  for (const n of closes) {
+    const w = out[n];
+    if (!w || w.type !== "word" || /[\p{P}\p{S}]$/u.test(w.text)) continue;
+    const next = out.slice(n + 1).find((x) => x.type === "word");
+    if (!next || /^\p{Lu}/u.test(next.text)) w.text += ".";
+  }
   return out;
 }
 
@@ -206,10 +233,18 @@ export async function whisperTranscribe(o: WhisperRun): Promise<{ language: stri
   const threads = Math.max(1, Math.min(8, (os.availableParallelism?.() ?? os.cpus().length) - 1));
   const lang = whisperLanguage(o.language) ?? "auto";
   const args = ["-m", o.model, "-f", o.wav, "-l", lang, "-t", String(threads), "--output-json-full", "--max-len", "1", "--split-on-word", "--print-progress", "-of", o.outBase];
+  // The sound's length, from the WAV's size (16 kHz, mono, 16 bits), to place the words whisper-cli writes as it goes.
+  const seconds = await stat(o.wav).then((s) => Math.max(0, s.size - 44) / 32_000, () => 0);
   await new Promise<void>((resolve, reject) => {
     const child = spawn(o.bin, args, { windowsHide: true, signal: o.signal });
     let tail = "";
     let buf = "";
+    let done = 0;
+    const tell = (f: number) => {
+      if (!(f > done)) return;
+      done = Math.min(1, f);
+      o.onProgress?.(done);
+    };
     const onData = (d: Buffer) => {
       const s = d.toString();
       tail = (tail + s).slice(-4000);
@@ -218,11 +253,20 @@ export async function whisperTranscribe(o: WhisperRun): Promise<{ language: stri
       buf = lines.pop() ?? "";
       for (const line of lines) {
         const m = /progress\s*=\s*(\d+)\s*%/.exec(line);
-        if (m) o.onProgress?.(Math.min(1, Number(m[1]) / 100));
+        if (m) tell(Number(m[1]) / 100);
       }
     };
     child.stderr.on("data", onData);
-    child.stdout.on("data", () => {});
+    // whisper-cli says its progress only every 5% of the file (minutes apart in a long one); the
+    // words it prints after each 30 seconds of sound say where it is much more often.
+    let out = "";
+    child.stdout.on("data", (d: Buffer) => {
+      if (!seconds) return;
+      out = (out + d.toString()).slice(-2000);
+      const all = [...out.matchAll(/-->\s*(\d+):(\d\d):(\d\d)[.,](\d{3})\]/g)];
+      const m = all[all.length - 1];
+      if (m) tell(Math.min(0.99, (Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000) / seconds));
+    });
     child.on("error", (err: NodeJS.ErrnoException) => {
       if (o.signal?.aborted) return reject(err);
       reject(new Error(err.code === "ENOENT" ? t("whisper.noBinary") : t("whisper.failed", { message: err.message })));

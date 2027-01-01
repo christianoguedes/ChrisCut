@@ -184,6 +184,23 @@ describe("applySources", () => {
     ok(p);
   });
 
+  it("a new project's own empty tracks are used before a new one is made: the lowest that can take a clip", () => {
+    const track = (id: string, more: object = {}) => ({ id, name: id, hidden: false, muted: false, locked: false, ...more });
+    const rows = (q: Project) => sourceRows(q, sources, new Set()).map((r) => (r.assetId === "fala" ? { ...r, checked: true } : r));
+    const fresh = parseProject({ format: { fps: 30 }, assets, tracks: [track("v1"), track("v2"), track("v3")] });
+    const p = applySources(fresh, sources, rows(fresh));
+    expect(p.tracks.map((x) => x.id)).toEqual(["v1", "v2", "v3"]);
+    expect(p.clips.map((c) => [c.asset, c.track, c.start])).toEqual([["fala", "v1", 0]]);
+    // A locked or hidden one is passed over; with none free, a new track.
+    const locked = parseProject({ format: { fps: 30 }, assets, tracks: [track("v1", { locked: true }), track("v2", { hidden: true }), track("v3")] });
+    expect(applySources(locked, sources, rows(locked)).clips[0].track).toBe("v3");
+    const none = parseProject({ format: { fps: 30 }, assets, tracks: [track("v1", { locked: true })] });
+    const q = applySources(none, sources, rows(none));
+    expect(q.tracks).toHaveLength(2);
+    expect(q.clips[0].track).toBe(q.tracks[1].id);
+    ok(p);
+  });
+
   it("unchecking a file removes its speech clips and closes the gap", () => {
     const p0 = twoWithCaptions();
     const rows = rowsOf(p0);

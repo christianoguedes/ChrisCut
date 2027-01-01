@@ -17,9 +17,10 @@
  */
 import { folderName } from "../../../src/core/folder-names.js";
 import { iconButton, inlineIcon } from "./icons.js";
-import { addClip, addTrack } from "../../../src/core/edit.js";
+import { addClip, addTrack, emptyTrack } from "../../../src/core/edit.js";
 import { isAnimationAsset, type Asset, type Project } from "../../../src/schema/project.js";
 import { api } from "../api.js";
+import { loadThumb } from "./thumbs.js";
 import { pickFiles } from "./filebrowser.js";
 import { FOLDER_MAX_FILES, planDrop, readDrop } from "./import-drop.js";
 import { desktop } from "../desktop.js";
@@ -37,6 +38,8 @@ export interface LibraryEnv {
   transcribe(assetId: string): void;
   /** Opens the media window of a file: search in it, take a part of it into the edit (web/src/ui/media-window.ts). */
   openMedia?(assetId: string): void;
+  /** Asks where a missing file is now (web/src/ui/relink.ts). */
+  locate?(assetId: string): void;
 }
 
 const ICON = { video: "video", image: "image", audio: "audio" } as const;
@@ -205,7 +208,7 @@ export class Library {
         draggable: "true",
         title: t("library.itemTip", { path: a.path }),
       },
-      h("span", { class: "ico" }, inlineIcon(ICON[kind as keyof typeof ICON] ?? "motion", 20)),
+      this.picture(a, kind, !!m),
       h(
         "div",
         { class: "txt" },
@@ -216,6 +219,7 @@ export class Library {
       h(
         "div",
         { class: "acts" },
+        !m && !isAnimationAsset(a) && this.env.locate ? iconButton("link", t("relink.locate"), () => this.env.locate!(a.id), { cls: "sm flat", data: { act: "locate" } }) : null,
         m && kind !== "image" && kind !== "animation"
           ? iconButton(
               "transcript",
@@ -247,6 +251,17 @@ export class Library {
     return item;
   }
 
+  /** The item's picture: a frame of a video or the image itself; the kind's icon for a sound, an animation, or while there is no picture. */
+  private picture(a: Asset, kind: string, found: boolean): HTMLElement {
+    const ico = h("span", { class: "ico" }, inlineIcon(found ? (ICON[kind as keyof typeof ICON] ?? "motion") : "warning", 20));
+    if (!found || (kind !== "video" && kind !== "image")) return ico;
+    const img = h("img", { class: "lib-thumb", alt: "", draggable: false });
+    const box = h("span", { class: "ico pic" }, img);
+    // No picture (the file cannot be read as one): the icon, as before.
+    img.onerror = () => box.replaceWith(ico);
+    return loadThumb(img, api.footageThumbUrl(a.id, kind === "image" ? 0 : 1)) ? box : ico;
+  }
+
   /** The file has a transcript. */
   isTranscribed(assetId: string): boolean {
     return this.transcribed.has(assetId);
@@ -254,11 +269,16 @@ export class Library {
 
   private insert(assetId: string): void {
     let p: Project = this.store.project;
-    const r = addTrack(p);
-    p = r.project;
+    // On a track of its own, so it never lands over a clip; the first file of an empty timeline takes the lowest empty track.
+    let trackId = p.clips.length ? undefined : emptyTrack(p);
+    if (!trackId) {
+      const r = addTrack(p);
+      p = r.project;
+      trackId = r.trackId;
+    }
     const { project, clipId } = addClip(p, this.store.media, {
       assetId,
-      trackId: r.trackId,
+      trackId,
       start: this.env.time(),
     });
     if (this.store.apply(project))

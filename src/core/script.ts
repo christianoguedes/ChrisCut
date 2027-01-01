@@ -528,9 +528,13 @@ export function cutSource(p: Project, sources: Sources, clipId: string, from: nu
   const len = lengthOf(c, sources, p.assets);
   const start = c.start;
   const end = c.start + len;
-  const a = Math.max(start, snapFrame(toTimeline(c, from), fps));
-  const b = Math.min(end, snapFrame(toTimeline(c, to), fps));
+  let a = Math.max(start, snapFrame(toTimeline(c, from), fps));
+  let b = Math.min(end, snapFrame(toTimeline(c, to), fps));
   if (b - a < 1 / fps - EPS) return p;
+  // Less than a frame of the clip would stay on a side (a file rarely ends on a frame of the
+  // project): it goes with the cut, never a sliver of a clip that shows no frame.
+  if (end - b < 1 / fps - EPS) b = end;
+  if (a - start < 1 / fps - EPS) a = start;
   let next = p;
   let tail: string | undefined;
   if (b < end - EPS) {

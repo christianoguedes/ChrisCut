@@ -74,7 +74,7 @@ export interface ProjectSnapshot {
   speechPending?: string[];
   /** "Remove background": state of each clip with `cutout` (clip id → state). */
   cutout?: Record<string, CutoutStatus>;
-  /** Clips played in reverse: the reversed preview copy of each video they use (asset id → state). */
+  /** Clips played in reverse: the reversed preview copy of the stretch each one plays (clip id → state). */
   reversed?: Record<string, ReversedStatus>;
   /** Auto reframe: state of each clip being analysed, analysed (with `reframe`) or whose analysis failed (clip id → state). */
   reframe?: Record<string, ReframeStatus>;
@@ -138,7 +138,15 @@ export interface VisualLogStatus {
  * The reversed preview copy of a video (src/server/reversed.ts): `ready` plays `url`, whose
  * time `duration − p` shows source time p; until then a reversed clip shows the proxy still.
  */
-export type ReversedStatus = { state: "ready"; url: string; duration: number } | { state: "working"; progress: number } | { state: "error"; error: string };
+/**
+ * A clip's reversed preview copy. `ready` plays `url`, which holds the source seconds
+ * [from, to] last first: source time p is at element time `mirror` − p. With `more` a wider
+ * copy is being made (its progress): the clip plays more than this one covers.
+ */
+export type ReversedStatus =
+  | { state: "ready"; url: string; mirror: number; from: number; to: number; more?: number }
+  | { state: "working"; progress: number }
+  | { state: "error"; error: string };
 
 export type CutoutStatus = { state: "ready"; url: string; start: number } | { state: "working"; progress: number } | { state: "error"; error: string };
 
@@ -169,6 +177,8 @@ export interface JobSummary {
   assetId?: string;
   /** Background work shown elsewhere (an animation's render when idle shows on its clip): no notice unless it fails. */
   quiet?: boolean;
+  /** Seconds left, by how fast the progress has moved lately (jobs.ts `timeLeft`); absent until that can be told. */
+  left?: number;
 }
 
 // ---------------------------------------------------------------- recursos (reusable assets)

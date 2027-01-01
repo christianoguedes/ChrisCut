@@ -1,6 +1,13 @@
 import type { Msgs } from "./types.js";
 
 export default {
+  "relink.locate": { en: "Locate file…", pt: "Localizar arquivo…", es: "Localizar archivo…", zh: "查找文件…" },
+  "relink.notFound": { en: "File not found", pt: "Arquivo não encontrado", es: "Archivo no encontrado", zh: "找不到文件" },
+  "relink.title": { en: "Where is {name} now?", pt: "Onde está {name} agora?", es: "¿Dónde está {name} ahora?", zh: "{name} 现在在哪里？" },
+  "relink.ok": { en: "Use this file", pt: "Usar este arquivo", es: "Usar este archivo", zh: "使用这个文件" },
+  "relink.doneOne": { en: "{name} is linked again", pt: "{name} foi ligado de novo", es: "{name} se ha vuelto a vincular", zh: "{name} 已重新链接" },
+  "relink.done.one": { en: "{n} file linked again", pt: "{n} arquivo ligado de novo", es: "{n} archivo vinculado de nuevo", zh: "已重新链接 {n} 个文件" },
+  "relink.done.other": { en: "{n} files linked again (the others were in the same folder)", pt: "{n} arquivos ligados de novo (os outros estavam na mesma pasta)", es: "{n} archivos vinculados de nuevo (los otros estaban en la misma carpeta)", zh: "已重新链接 {n} 个文件（其余的在同一文件夹中）" },
   "library.media": { en: "Media", pt: "Mídia", es: "Medios", zh: "媒体" },
   "library.creditsTip": { en: "Credits required by the licenses of the music and files used", pt: "Créditos pedidos pelas licenças das músicas e arquivos usados", es: "Créditos que piden las licencias de la música y los archivos usados", zh: "所用音乐和文件的许可要求的署名" },
   "library.credits": { en: "Credits", pt: "Créditos", es: "Créditos", zh: "署名" },

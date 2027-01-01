@@ -3,7 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { run, ffmpegPath } from "../src/core/ffmpeg.js";
 import { spawn } from "node:child_process";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
+import { t } from "../src/i18n/index.js";
 import { ENVELOPE_HOP, makeEnvelope, type AudioEnvelope } from "../src/core/audio-envelope.js";
 
 export const TMP = path.join(path.dirname(fileURLToPath(import.meta.url)), ".tmp");
@@ -42,6 +43,27 @@ export async function openTextMode(page: Page): Promise<void> {
   await page.locator("#textMode").waitFor({ state: "visible" });
 }
 
+/**
+ * Text mode's button that goes on or ends: the footer's, or the top bar's green Finish on a
+ * screen whose footer would be only that button (the editor: one Finish on screen).
+ */
+export async function textNext(page: Page): Promise<Locator> {
+  return (await page.locator("#textMode .tm-foot").isVisible()) ? page.locator("[data-act=journey-next]") : page.locator("[data-act=text-finish]");
+}
+
+/** What that button is called: the footer's big line, or the top Finish's name. */
+export async function textNextStep(page: Page): Promise<string> {
+  const b = await textNext(page);
+  return (await b.locator(".tm-next-step, .tm-finish-step").textContent()) ?? "";
+}
+
+/** Its small line, without the shell's "Next step · " in front ("" when it says nothing more). */
+export async function textNextWhat(page: Page): Promise<string> {
+  const what = (await textNext(page)).locator(".tm-next-what, .tm-finish-what");
+  if (!(await what.count())) return "";
+  return ((await what.textContent()) ?? "").replace(t("textShell.nextStep"), "").replace(/^ · /, "");
+}
+
 /** Leaves Text mode with its green "Finish and go to the timeline" button (nothing happens when it is closed). */
 export async function closeTextMode(page: Page): Promise<void> {
   if (await page.locator("#textMode").isVisible()) await page.locator('[data-act="text-finish"]').click();
@@ -65,6 +87,24 @@ export async function openSequence(page: Page, clipId: string): Promise<void> {
   }
   await page.waitForFunction(() => window.chrisCut.sequence.isOpen);
   await page.waitForSelector(".tl.seq .seq-el");
+}
+
+/**
+ * Waits until every small picture on screen (the library's and the timeline's clips', loaded
+ * two at a time: web/src/ui/thumbs.ts) is there. Two screenshots of the editor are the same
+ * picture only after this: a thumbnail that arrives between them is a difference that stays.
+ */
+export async function thumbsLoaded(page: Page, timeout = 60_000): Promise<void> {
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll<HTMLImageElement>("img.tl-thumb, img.lib-thumb")].every((img) => {
+        const r = img.getBoundingClientRect();
+        const seen = r.width > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+        return !seen || (img.complete && img.naturalWidth > 0);
+      }),
+    null,
+    { timeout },
+  );
 }
 
 /**

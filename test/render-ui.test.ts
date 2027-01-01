@@ -12,7 +12,8 @@ import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { setEncoderProbe } from "../src/core/gpu.js";
 import { probe } from "../src/core/probe.js";
-import { startServer, type RunningServer } from "../src/server/server.js";
+import { renderDefaults, startServer, type RunningServer } from "../src/server/server.js";
+import { parseProject } from "../src/schema/project.js";
 import type { JobSummary } from "../src/server/types.js";
 import { freshDir } from "./helpers.js";
 import { t } from "../src/i18n/index.js";
@@ -22,6 +23,8 @@ let srv: RunningServer;
 let browser: Browser;
 let page: Page;
 let dir: string;
+/** The sample project's name: the render window suggests it for the files (never a bare "render.mp4"). */
+let NAME = "";
 const errors: string[] = [];
 
 beforeAll(async () => {
@@ -34,6 +37,8 @@ beforeAll(async () => {
   await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
   await page.goto(srv.url);
   await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+  NAME = await page.evaluate(() => window.chrisCut.store.project.name as string);
+  expect(NAME.length).toBeGreaterThan(0);
 });
 
 afterAll(async () => {
@@ -58,7 +63,7 @@ describe("render dialog", () => {
     expect(await dlg().locator('[data-act="rd-loudness"]').isChecked()).toBe(true);
     // No marks yet: that option is off.
     expect(await dlg().locator('.rd-part input[value="marks"]').isDisabled()).toBe(true);
-    await expect.poll(() => dlg().locator(".rd-name").inputValue()).toBe("render.mp4");
+    await expect.poll(() => dlg().locator(".rd-name").inputValue()).toBe(`${NAME}.mp4`);
     expect(await dlg().locator(".rd-folder").inputValue()).toBe(path.join(dir, "proj", "out"));
     expect(await dlg().locator(".rd-summary").textContent()).toBe("1080×1920·30 fps·0:04·MP4·originals·maximum");
     await dlg().locator("header .ib").click();
@@ -71,7 +76,7 @@ describe("render dialog", () => {
     await dlg().waitFor();
     await dlg().locator('.rd-choice[data-value="draft"]').click();
     // The default name follows the quality.
-    expect(await dlg().locator(".rd-name").inputValue()).toBe("draft.mp4");
+    expect(await dlg().locator(".rd-name").inputValue()).toBe(`${NAME} - draft.mp4`);
     await dlg().locator('.rd-choice[data-value="balanced"]').click();
     await dlg().locator('.rd-part input[value="marks"]').check();
     expect(await dlg().locator('.rd-part-opt[data-value="marks"]').textContent()).toContain("0:01 → 0:03 (0:02)");
@@ -123,17 +128,17 @@ describe("render dialog", () => {
     await adv.locator(".rd-res").selectOption("480");
     await adv.locator(".rd-fps").selectOption("24");
     await adv.locator(".rd-abr").selectOption("128");
-    expect(await dlg().locator(".rd-name").inputValue()).toBe("render.webm");
+    expect(await dlg().locator(".rd-name").inputValue()).toBe(`${NAME}.webm`);
     expect(await adv.locator(".rd-adv-line").textContent()).toBe(`${t("render.fmt_webm")} · 480p · 24 fps · 128 kbps`);
     expect(await dlg().locator(".rd-summary").textContent()).toBe("480×854·24 fps·0:02·WEBM·originals·balanced");
     // ProRes has no bitrate choices.
     await adv.locator(".rd-format").selectOption("prores");
     expect(await adv.locator(".rd-vbr").isDisabled()).toBe(true);
-    expect(await dlg().locator(".rd-name").inputValue()).toBe("render.mov");
+    expect(await dlg().locator(".rd-name").inputValue()).toBe(`${NAME}.mov`);
     await adv.locator(".rd-format").selectOption("webm");
     await dlg().locator(".rd-start").click();
     await dlg().locator(".rd-result.ok").waitFor({ timeout: 280_000 });
-    const out = path.join(dir, "proj", "out", "render.webm");
+    const out = path.join(dir, "proj", "out", `${NAME}.webm`);
     const info = await probe(out);
     expect([Math.min(info.width, info.height), info.fps]).toEqual([480, 24]);
     // "Standard volume" was on: the render says what the finished sound measures, and the window shows it.
@@ -147,17 +152,17 @@ describe("render dialog", () => {
     await dlg().locator('.rd-choice[data-value="draft"]').click();
     expect(await adv.getAttribute("class")).toContain("off");
     expect(await adv.locator(".rd-format").isDisabled()).toBe(true);
-    expect(await dlg().locator(".rd-name").inputValue()).toBe("draft.mp4");
+    expect(await dlg().locator(".rd-name").inputValue()).toBe(`${NAME} - draft.mp4`);
     // A draft keeps the volume as edited: the switch is off and locked, and comes back with HQ.
     expect(await dlg().locator('[data-act="rd-loudness"]').isDisabled()).toBe(true);
     expect(await dlg().locator('[data-act="rd-loudness"]').isChecked()).toBe(false);
     // Back to HQ: the choices are kept; "back to the project's settings" clears them.
     await dlg().locator('.rd-choice[data-value="hq"]').click();
-    expect(await dlg().locator(".rd-name").inputValue()).toBe("render.webm");
+    expect(await dlg().locator(".rd-name").inputValue()).toBe(`${NAME}.webm`);
     expect(await dlg().locator('[data-act="rd-loudness"]').isChecked()).toBe(true);
     await adv.locator('[data-act="adv-reset"]').click();
     expect(await adv.locator(".rd-adv-line").textContent()).toBe(t("render.asProject"));
-    expect(await dlg().locator(".rd-name").inputValue()).toBe("render.mp4");
+    expect(await dlg().locator(".rd-name").inputValue()).toBe(`${NAME}.mp4`);
     await page.keyboard.press("Escape");
     await expect.poll(() => dlg().count()).toBe(0);
   }, 300_000);
@@ -178,7 +183,14 @@ describe("render dialog", () => {
     const r = await fetch(srv.url + "/api/render", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ draft: true, performance: "turbo" }) });
     expect(r.status).toBe(400);
     const d = await (await fetch(srv.url + "/api/render/defaults")).json();
-    expect(d).toMatchObject({ final: path.join(dir, "proj", "out", "render.mp4"), draft: path.join(dir, "proj", "out", "draft.mp4"), sep: path.sep });
+    expect(d).toMatchObject({ final: path.join(dir, "proj", "out", `${NAME}.mp4`), draft: path.join(dir, "proj", "out", `${NAME} - draft.mp4`), sep: path.sep });
+  });
+
+  it("the suggested names: the project's own output when it chose one; a name that is no file name falls back", async () => {
+    const p = parseProject(await (await fetch(srv.url + "/api/project")).json().then((x: { project?: unknown }) => x.project ?? x));
+    expect(renderDefaults("/x", { ...p, name: "Trip: day 1/2?" })).toMatchObject({ final: path.resolve("/x", "out", "Trip_ day 1_2_.mp4"), draft: path.resolve("/x", "out", "Trip_ day 1_2_ - draft.mp4") });
+    expect(renderDefaults("/x", { ...p, name: "  " })).toMatchObject({ final: path.resolve("/x", "out", "render.mp4"), draft: path.resolve("/x", "out", "draft.mp4") });
+    expect(renderDefaults("/x", { ...p, render: { ...p.render, output: "final/cut.mov" } }).final).toBe(path.resolve("/x", "final", "cut.mov"));
   });
 
   it("no errors in the page", () => {

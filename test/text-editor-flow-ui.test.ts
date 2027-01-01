@@ -33,7 +33,7 @@ import type { AgentQuery } from "../src/server/chat.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import type { JobSummary } from "../src/server/types.js";
 import { fakeAgent, type FakeAgent } from "./fake-agent.js";
-import { freshDir, openTextMode } from "./helpers.js";
+import { freshDir, openTextMode, textNext, textNextStep } from "./helpers.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_WHISPER = path.join(HERE, "fake-whisper.mjs");
@@ -166,14 +166,15 @@ async function openPage(url: string): Promise<void> {
 
 const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 /** The project's content (the view state is not part of undo). */
-const content = (p: Project) => JSON.stringify({ ...p, editor: undefined });
+/** A project without its screen state, as plain data: a difference is shown field by field. */
+const content = (p: Project) => JSON.parse(JSON.stringify({ ...p, editor: undefined })) as unknown;
 const screen = () => page.evaluate(() => window.chrisCut.textMode.screen);
 const waitScreen = (s: string, timeout = 60_000) => expect.poll(screen, { timeout }).toBe(s);
 const undoDepth = () => page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
 const undo = () => page.evaluate(() => window.chrisCut.store.undo());
 const redo = () => page.evaluate(() => window.chrisCut.store.redo());
-const next = () => page.locator("[data-act=journey-next]").click();
-const nextStep = () => page.locator("[data-act=journey-next] .tm-next-step").textContent();
+const next = async () => (await textNext(page)).click();
+const nextStep = () => textNextStep(page);
 /** The editor's tab on show: "cut" (the text) or "captions". */
 const tabNow = () => page.locator("[data-act=text-tab][aria-checked=true]").getAttribute("data-tab");
 /** Text mode (it opens on the editor), then More actions › Sources: a tool of the editor. */
@@ -265,7 +266,7 @@ describe("(a) The editor's tools, one after another", () => {
     expect(await nextStep()).toBe(t("textStart.nextTranscription"));
     await shot("s1-sources");
     // A draft: nothing in the project yet.
-    expect(content(await project())).toBe(content(start));
+    expect(content(await project())).toEqual(content(start));
     expect(await undoDepth()).toBe(depth0);
   });
 
@@ -292,7 +293,7 @@ describe("(a) The editor's tools, one after another", () => {
     expect(agent.passes[1]).toContain("Suggestions already made for the other files of this project");
     expect(agent.passes[1]).toContain(`cuts · ${ANALYSIS.suggestions[0].title}`);
     // Transcribing changed nothing in the project.
-    expect(content(await project())).toBe(content(after.sources));
+    expect(content(await project())).toEqual(content(after.sources));
     expect(await undoDepth()).toBe(depth0 + 1);
   });
 
@@ -320,7 +321,7 @@ describe("(a) The editor's tools, one after another", () => {
     // Two files × (a sound and a filler).
     await expect.poll(struckMarks).toBe(4);
     await shot("s2c-review");
-    expect(content(await project())).toBe(content(after.sources));
+    expect(content(await project())).toEqual(content(after.sources));
     expect(await undoDepth()).toBe(depth0 + 1);
   });
 
@@ -332,7 +333,7 @@ describe("(a) The editor's tools, one after another", () => {
     await page.locator(".te-sugpop [data-act=sug-dismiss]").click();
     await expect.poll(struckMarks).toBe(1);
     // Still nothing cut before Finish.
-    expect(content(await project())).toBe(content(after.sources));
+    expect(content(await project())).toEqual(content(after.sources));
     expect(await nextStep()).toBe(t("textShell.finishEdit"));
     await next();
     await page.locator("#textMode").waitFor({ state: "hidden" });
@@ -355,15 +356,15 @@ describe("(a) The editor's tools, one after another", () => {
     await page.locator(".script-text .w").first().waitFor();
     await expect.poll(struckMarks).toBe(0);
     await shot("e1-editor-cut");
-    expect(await nextStep()).toBe(t("textShell.finishEdit"));
+    expect(await nextStep()).toBe(t("textShell.finish"));
     expect(await undoDepth()).toBe(depth0 + 2);
     await page.locator("[data-act=text-tab][data-tab=captions]").click();
     await expect.poll(tabNow).toBe("captions");
     // Opening the tab applied nothing.
-    expect(content(await project())).toBe(content(after.review));
+    expect(content(await project())).toEqual(content(after.review));
     await page.locator("[data-act=capl-make]").click();
     await expect.poll(undoDepth).toBe(depth0 + 3);
-    expect(await nextStep()).toBe(t("textShell.finishEdit"));
+    expect(await nextStep()).toBe(t("textShell.finish"));
     const p = await project();
     after.captions = p;
     expect(p.subtitles.items.length).toBeGreaterThan(0);
@@ -379,15 +380,15 @@ describe("(a) The editor's tools, one after another", () => {
 
   it("each decision was one undo: three undos give back the starting project, two do not; redo brings the edit back", async () => {
     await undo();
-    expect(content(await project())).toBe(content(after.review));
+    expect(content(await project())).toEqual(content(after.review));
     await undo();
-    expect(content(await project())).toBe(content(after.sources));
-    expect(content(await project())).not.toBe(content(start));
+    expect(content(await project())).toEqual(content(after.sources));
+    expect(content(await project())).not.toEqual(content(start));
     await undo();
-    expect(content(await project())).toBe(content(start));
+    expect(content(await project())).toEqual(content(start));
     expect(await undoDepth()).toBe(depth0);
     for (let i = 0; i < 3; i++) await redo();
-    expect(content(await project())).toBe(content(after.captions));
+    expect(content(await project())).toEqual(content(after.captions));
     expect(errors).toEqual([]);
   });
 });
@@ -424,6 +425,11 @@ describe("(b) both files on the timeline, transcribed in place, and (c) a later 
     await expect.poll(() => agent.passes.length, { timeout: 60_000 }).toBe(2);
     // Transcribed from here: their captions came with them (D2's look), linked to their clips.
     await expect.poll(async () => new Set((await project()).subtitles.items.map((it) => it.clip)).size, { timeout: 30_000 }).toBe(2);
+    // They are made from the raw words and made again once each file's AI pass has ended ((g) below): the
+    // project is settled when both files' captions carry the readable text. (Asking the pass is not its end:
+    // read right after, the second file's captions were still the raw ones and changed under the test.)
+    const said = async (clip: string) => (await project()).subtitles.items.filter((it) => it.clip === clip).map((it) => it.text).join(" ");
+    for (const clip of ["c1", "c2"]) await expect.poll(() => said(clip), { timeout: 60_000 }).toBe("Olá, pessoal. Tudo bem.");
     const captioned = await project();
     const depth = await undoDepth();
     await suggestCuts();
@@ -433,11 +439,11 @@ describe("(b) both files on the timeline, transcribed in place, and (c) a later 
     expect(await tabNow()).toBe("cut");
     // Standard: the sounds and the fillers of both files are struck in the text; nothing applied yet.
     await expect.poll(struckMarks).toBe(4);
-    expect(content(await project())).toBe(content(captioned));
+    expect(content(await project())).toEqual(content(captioned));
     expect(await undoDepth()).toBe(depth);
     // Finish applies them (one undo) and leaves, with what this visit added.
     expect(await nextStep()).toBe(t("textShell.finishEdit"));
-    await page.locator("[data-act=journey-next].finish").click();
+    await next();
     await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(await undoDepth()).toBe(depth + 1);
     auto = await project();
@@ -451,9 +457,9 @@ describe("(b) both files on the timeline, transcribed in place, and (c) a later 
     expect(await page.locator("[data-act=mode-timeline]").getAttribute("aria-pressed")).toBe("true");
     // One undo: the cuts.
     await undo();
-    expect(content(await project())).toBe(content(captioned));
+    expect(content(await project())).toEqual(content(captioned));
     await redo();
-    expect(content(await project())).toBe(content(auto));
+    expect(content(await project())).toEqual(content(auto));
     await shot("e4-back-to-timeline");
     expect(errors).toEqual([]);
   });
@@ -591,7 +597,7 @@ describe("(b) both files on the timeline, transcribed in place, and (c) a later 
     // The pass ends: the editor again, with its cuts proposed (nothing applied).
     await waitScreen("editor", 60_000);
     // Pictures only: the project is as it was.
-    expect(content(await project())).toBe(before);
+    expect(content(await project())).toEqual(before);
     expect(errors).toEqual([]);
   });
 });
@@ -665,7 +671,7 @@ describe("(d) Transcribing when the AI pass ends at once: it fails (no connectio
     }
     expect(await page.locator("[data-act=journey-next].busy").count()).toBe(0);
     expect(await page.locator("[data-act=journey-next]").isDisabled()).toBe(false);
-    expect(content(await project())).toBe(content(start));
+    expect(content(await project())).toEqual(content(start));
   });
 
   it("Try again reruns each file's pass alone; it answers at once and the row is ready; Standard marks both files' cuts in the text", async () => {
@@ -686,7 +692,7 @@ describe("(d) Transcribing when the AI pass ends at once: it fails (no connectio
     await waitScreen("editor", 30_000);
     // Standard: the sound and the filler of both files, struck in the text; nothing applied yet.
     await expect.poll(struckMarks).toBe(4);
-    expect(content(await project())).toBe(content(start));
+    expect(content(await project())).toEqual(content(start));
     expect(errors).toEqual([]);
   });
 });
@@ -835,6 +841,66 @@ describe("(f) the text follows the AI pass even when the transcript's fetch answ
     await page.evaluate(() => window.chrisCut.textMode.go("editor"));
     await waitScreen("editor");
     await expect.poll(() => page.locator('.script-text .w:not(.cut)', { hasText: /^pessoal\.$/ }).count(), { timeout: 20_000 }).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("(g) captions made before the AI pass ended follow its readable text once it arrives", () => {
+  let srv: RunningServer;
+  let agent: ReturnType<typeof analysisAgent>;
+  let release = () => {};
+
+  beforeAll(async () => {
+    const dir = await freshDir("text-editor-flow-ui-recaption");
+    // The same file twice: c1 and c2 get the same words.
+    const file = await makeProject(dir, "Recaption", ["fala", "fala"]);
+    agent = analysisAgent();
+    agent.hold.wait = new Promise<void>((r) => (release = r));
+    srv = await serve(dir, file, agent.query);
+    await openPage(srv.url);
+  });
+  afterAll(async () => {
+    release();
+    await page?.close();
+    await srv?.close();
+  });
+
+  const textOf = async (clip: string) =>
+    (await project()).subtitles.items
+      .filter((it) => it.clip === clip)
+      .map((it) => it.text)
+      .join(" ");
+
+  it("the raw words' captions are made again from the pass's text in the same undo step; a caption the person changed stays", async () => {
+    await openTextMode(page);
+    await waitScreen("editor");
+    const place = page.locator('section.pending[data-todo="fala"]').first();
+    await place.locator('[data-act="script-transcribe"]').click();
+    await place.getByRole("button", { name: t("whisper.go") }).click();
+    // The pass is still running: the captions come from the words as transcribed (no sentence ends).
+    await expect.poll(() => textOf("c1"), { timeout: 60_000 }).toBe("olá, pessoal tudo bem");
+    await expect.poll(() => textOf("c2")).toBe("olá, pessoal tudo bem");
+    expect(agent.passes).toHaveLength(1);
+    // The person rewrites c2's first caption meanwhile.
+    await page.evaluate(() => {
+      const p = structuredClone(window.chrisCut.store.project);
+      const it = p.subtitles.items.find((x) => x.clip === "c2")!;
+      it.text = "Oi";
+      it.words = [{ text: "Oi", start: it.words![0].start, end: it.words![0].end }];
+      window.chrisCut.store.apply(p);
+    });
+    const mine = await textOf("c2");
+    expect(mine.startsWith("Oi")).toBe(true);
+    const depth = await undoDepth();
+    agent.hold.wait = null;
+    release();
+    // The pass's text arrives: c1's captions end at its sentences; no new undo step.
+    await expect.poll(() => textOf("c1"), { timeout: 60_000 }).toBe("Olá, pessoal. Tudo bem.");
+    const after = await project();
+    for (const it of after.subtitles.items.filter((x) => x.clip === "c1")) expect(it.text).not.toMatch(/[.!?] \S/);
+    expect(await undoDepth()).toBe(depth);
+    // c2 was changed by hand: left as it is.
+    expect(await textOf("c2")).toBe(mine);
     expect(errors).toEqual([]);
   });
 });

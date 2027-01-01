@@ -551,8 +551,10 @@ export class Inspector {
       if (canReverse(this.store, c.id)) {
         reverseBtn = iconButton("reverse", t("inspector.reverse"), () => this.apply(reversed(this.store, c.id)), { cls: `sm${c.reverse ? " on" : ""}`, data: { act: "reverse" } });
         reverseBtn.setAttribute("aria-pressed", String(!!c.reverse));
-        const rs = c.reverse ? this.store.snapshot.reversed?.[c.asset] : undefined;
-        if (rs?.state === "working") reverseMark = stateBadge("reverse-state", "working", t("inspector.reverseWorking", { pct: Math.round(rs.progress * 100) }), `${Math.round(rs.progress * 100)}%`);
+        const rs = c.reverse ? this.store.snapshot.reversed?.[c.id] : undefined;
+        // (a clip widened past its copy: the wider one on its way counts the same)
+        const pct = rs?.state === "working" ? rs.progress : rs?.state === "ready" ? rs.more : undefined;
+        if (pct !== undefined) reverseMark = stateBadge("reverse-state", "working", t("inspector.reverseWorking", { pct: Math.round(pct * 100) }), `${Math.round(pct * 100)}%`);
         else if (rs?.state === "error") reverseMark = stateBadge("reverse-state", "error", t("inspector.reverseFailed", { message: rs.error }));
       }
       speedCell = h(
@@ -945,8 +947,9 @@ export class Inspector {
       if (!choosing) return wrap;
       // Nothing is processed (and no credits spent) until an engine is chosen; turning the switch off cancels.
       const card = (engine: "local" | "elevenlabs", title: string, hint: string) =>
-        h("button", { class: "voice-card", "data-engine": engine, onclick: () => set({ engine }) }, h("b", {}, title), h("small", {}, hint));
-      body.append(h("div", { class: "voice-cards" }, card("local", t("inspector.voiceLocal"), t("inspector.voiceLocalHint")), card("elevenlabs", t("inspector.voiceOnline"), t("inspector.voiceOnlineHint"))));
+        h("button", { class: "voice-card", "data-engine": engine, "data-tip": hint, onclick: () => set({ engine }) }, inlineIcon(engine === "local" ? "cpu" : "cloud", 16), h("b", {}, title));
+      // Two short buttons; what each is and costs is in its tooltip (no paragraphs in the inspector).
+      body.append(h("div", { class: "voice-cards" }, card("local", t("inspector.voiceLocal"), t("inspector.voiceLocalHint")), card("elevenlabs", t("inspector.voiceOnline"), `${t("inspector.voiceOnlineHint")} ${t("inspector.voiceCost")}`)));
       wrap.append(body);
       return wrap;
     }

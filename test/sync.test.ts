@@ -149,7 +149,8 @@ describe("project file → editor (an agent edits the file)", () => {
     p.clips.push({ ...p.clips.find((c) => c.id === "c3")!, id: "x1", asset: "sumiu" });
     await agentWrites(p);
     await page.waitForFunction(() => window.chrisCut.store.project.clips.some((c) => c.id === "x1"), null, { timeout: 15000 });
-    expect(await page.locator("#message").textContent()).toContain("sumiu");
+    // (named as the person knows it: the file's name, not the project's id)
+    await expect.poll(() => page.locator("#message").textContent()).toContain("nao-existe.mp4");
     const ids = await page.evaluate(() => window.chrisCut.engine.timeline?.clips.map((c) => c.clip.id) ?? []);
     expect(ids).toContain("s1");
     expect(ids).not.toContain("x1");

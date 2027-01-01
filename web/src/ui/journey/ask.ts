@@ -14,7 +14,9 @@ export const ASK_MAX = 500;
 export async function revise(ctx: JourneyCtx, where: { step?: string; beat?: string }, text: string): Promise<{ plan: JourneyPlan; changed: string[] }> {
   const d = ctx.draft();
   if (!d.plan) throw new Error("no plan");
-  const r = await api.journeyRevise({ plan: d.plan, where, text, ...(d.script ? { script: d.script } : {}), ordered: !!d.ordered });
+  // The plan and what it was asked with go whole: after the app was closed the server no longer holds them.
+  const request = { request: d.request.text, material: d.request.material, ...(d.request.range ? { range: d.request.range } : {}), chosen: d.request.chosen, ...(d.newVideo ? { newVideo: true } : {}) };
+  const r = await api.journeyRevise({ plan: d.plan, where, text, ...(d.script ? { script: d.script } : {}), ordered: !!d.ordered, request });
   const before = ctx.draft().script;
   ctx.update((x) => withRevision(x, r.plan, r.changed));
   // What changed is shown where it changed: the controls of the changed fields and the changed lines.

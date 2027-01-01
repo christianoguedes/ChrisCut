@@ -931,7 +931,10 @@ export class ChatPanel {
     if (this.state?.seq !== undefined && s.seq !== undefined && s.seq < this.state.seq) return;
     this.state = s;
     this.renderAgents();
-    this.model.replaceChildren(...s.models.map((m) => h("option", { value: m.id, selected: m.id === s.model, title: m.note }, m.label)));
+    // The assistant's name is in the picker beside it: "Sonnet 5.5", not "Claude Sonnet 5.5" cut short by the narrow field.
+    const vendor = `${this.agentName()} `;
+    const short = (label: string) => (label.startsWith(vendor) && label.length > vendor.length ? label.slice(vendor.length) : label);
+    this.model.replaceChildren(...s.models.map((m) => h("option", { value: m.id, selected: m.id === s.model, title: m.note }, short(m.label))));
     this.model.hidden = !s.models.length;
     this.effort.replaceChildren(...s.efforts.map((e) => h("option", { value: e.id, selected: e.id === s.effort }, e.label)));
     this.effort.hidden = !s.efforts.length;

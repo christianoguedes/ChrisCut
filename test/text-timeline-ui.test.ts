@@ -466,7 +466,8 @@ describe("Text mode: the compact timeline's speech row draws only what goes into
   const waves = () => page.locator(".tt-row-speech .tt-wave").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.wave));
 
   it("videos with sound and transcribed audio files; never an untranscribed audio file (a music bed)", async () => {
-    expect(await waves()).toEqual(["c-fala", "c-outra", "c-voz"]);
+    // (the narration joins the row once its transcript was read)
+    await expect.poll(waves).toEqual(["c-fala", "c-outra", "c-voz"]);
     // The clips row without a draft lists the same files.
     await fakeScreen(page);
     await page.evaluate(() => window.__ttctx.timeline.setRows(["clips", "speech"]));

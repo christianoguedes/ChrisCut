@@ -212,7 +212,7 @@ Optional license fields, filled in when the file comes from Resources or the Sou
 - `contain`: the whole video shows inside the frame. A horizontal video in a 9:16 frame gets black bars above and below.
 - `cover`: fills the whole frame, cropping the excess.
 - `fill`: stretches to the frame's size, distorting the image.
-- `none`: native size in pixels. Ideal for **logos and PNGs**.
+- `none`: native size in pixels. Ideal for **logos and PNGs**. The editor adds an image that fits the frame as `none`, and one larger than the frame (a phone photo) as `contain`, so it is seen whole.
 
 **Flip** (`flipH`, `flipV`) mirrors the source picture **before anything else** (crop, key, cutout, backdrop, placement, rotation and reframe see the mirrored picture); the box does not move. Not animatable. The field alone leaves the crop as is (the editor's flip also swaps the crop edges).
 

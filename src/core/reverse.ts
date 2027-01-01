@@ -13,8 +13,9 @@
  *
  * - The render: a lossless copy (FFV1, the source's pixel format and colour tags) of the
  *   frames the clip plays, read like a forward input (render.ts → `reversedInput`).
- * - The preview: the whole proxy reversed, with its sound (src/server/reversed.ts); the
- *   preview plays it forwards at element time D − p for source time p (D = frames · d).
+ * - The preview: the stretch of the proxy a clip plays (and a margin around it) reversed,
+ *   with its sound (src/server/reversed.ts); the preview plays it forwards at element time
+ *   D − p for source time p (D = (hi + 1) · d).
  *
  * Node only.
  */

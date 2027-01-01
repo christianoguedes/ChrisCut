@@ -15,6 +15,12 @@ export default {
   "server.noMedia": { en: "asset without media", pt: "asset sem mídia", es: "asset sin medio", zh: "素材没有媒体" },
   "server.hfRendering": { en: "animation still rendering", pt: "animação ainda renderizando", es: "la animación todavía se está renderizando", zh: "动画仍在渲染中" },
   "server.soundNotFound": { en: "sound not found", pt: "som não encontrado", es: "sonido no encontrado", zh: "找不到声音" },
+  "server.relinkKind": {
+    en: "{name} is not the same kind of file ({is}, and the one missing is {was})",
+    pt: "{name} não é o mesmo tipo de arquivo ({is}, e o que falta é {was})",
+    es: "{name} no es el mismo tipo de archivo ({is}, y el que falta es {was})",
+    zh: "{name} 不是同一类文件（{is}，而缺失的是 {was}）",
+  },
   "server.noAsset": { en: "asset does not exist", pt: "asset não existe", es: "el asset no existe", zh: "素材不存在" },
   "server.notHf": { en: "not a HyperFrames composition (folder with index.html or .html file): {path}", pt: "não é uma composição HyperFrames (pasta com index.html ou arquivo .html): {path}", es: "no es una composición HyperFrames (carpeta con index.html o archivo .html): {path}", zh: "不是 HyperFrames 合成（包含 index.html 的文件夹或 .html 文件）：{path}" },
   "server.noTrack": { en: "track \"{trackId}\" does not exist", pt: "trilha \"{trackId}\" não existe", es: "la pista \"{trackId}\" no existe", zh: "轨道“{trackId}”不存在" },

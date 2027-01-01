@@ -22,7 +22,7 @@ import { t, tn } from "../../../../../src/i18n/index.js";
 import { api } from "../../../api.js";
 import { spinner } from "../../ai-busy.js";
 import { h } from "../../dom.js";
-import { inlineIcon } from "../../icons.js";
+import { iconButton, inlineIcon } from "../../icons.js";
 import { pauseCombo } from "../../pause-combo.js";
 import { languageName as translateLabelName, openTranslateMenu, popover, spokenLanguage, translateLabel } from "../../caption-lines.js";
 import { fmtClock, ScriptView, type ScriptMark } from "../../script-view.js";
@@ -279,6 +279,23 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const edit = h("button", { type: "button", class: "btn sm jm-edit-text", "data-act": "edit-text", "data-tip": t("journey.text.editTip") }, inlineIcon("textTool", 13), t("journey.text.edit")) as HTMLButtonElement;
     edit.disabled = !d.plan || !!d.build || !!ctx.stretch();
     edit.onclick = () => void ctx.editText();
+    // Sound files taken as music were not transcribed (music-check.ts): one click transcribes them anyway.
+    const music = (ctx.start()?.material ?? []).filter((m) => m.music && d.request.material.includes(m.id) && !ctx.scripts().has(m.id));
+    const musicBtn = music.length
+      ? iconButton(
+          "audio",
+          t("journey.text.musicTip", { names: music.map((m) => m.name).join(", ") }),
+          () => {
+            musicBtn!.disabled = true;
+            void api.transcribeEngines().then(async (engines) => {
+              const engine = preferredEngine(engines);
+              if (!engine) return ctx.openSettings("transcricao");
+              for (const m of music) await api.transcribe(m.id, { engine }).catch((e) => ctx.message((e as Error).message, "error"));
+            });
+          },
+          { cls: "sm flat", data: { act: "music-transcribe" } },
+        )
+      : null;
     counters.replaceChildren(
       h(
         "span",
@@ -293,6 +310,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       levelControl(),
       targetControl(),
       translateControl(),
+      ...(musicBtn ? [musicBtn] : []),
       fix,
       edit,
     );
@@ -595,14 +613,18 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     );
   };
 
-  const paintTranscribe = (): boolean => {
-    const d = ctx.draft();
+  /** The files of the request with speech that have no transcript yet. */
+  const untranscribed = (): string[] => {
     const scripts = ctx.scripts();
     const start = ctx.start();
-    const missing = d.request.material.filter((id) => {
+    return ctx.draft().request.material.filter((id) => {
       const m = start?.material.find((x) => x.id === id);
       return m && (m.type === "video" || m.type === "audio") && m.speech !== "no" && !scripts.has(id);
     });
+  };
+
+  const paintTranscribe = (): boolean => {
+    const missing = untranscribed();
     if (!missing.length || ctx.doc().tokens.length) return false;
     const box = h("div", { class: "jm-transcribe" });
     const skip = h("button", { type: "button", class: "jm-link", "data-act": "text-skip" }, t("journey.text.skip"));
@@ -646,15 +668,25 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
   // A summary asked on the first screen whose script keeps no speech (the planner did not
   // write one, or was not there): asked now, once, with the target. Read before the script
   // follows the text, which turns the speech no line covers into lines of its own (all of it).
+  // The speech may be transcribed right here, after the screen opened: then it is asked when
+  // the last transcript arrives (it was never asked, and the screen showed the whole talk cut).
   const first = ctx.draft();
-  const noSummary = value(first, "text.level") === "summary" && ctx.scripts().size > 0 && !first.script?.beats.some((b) => b.words) && ctx.canAsk();
+  let summaryDue = value(first, "text.level") === "summary" && !first.script?.beats.some((b) => b.words) && ctx.canAsk();
+  const askSummary = () => {
+    if (!summaryDue || closed || !ctx.scripts().size || untranscribed().length) return;
+    summaryDue = false;
+    void makeSummary();
+  };
   // The script follows the text once on entry (the plan's lines against what is cut now).
   change((d) => d);
-  if (noSummary) void makeSummary();
+  askSummary();
   drops.push(
     ctx.onEvent((ev) => {
       if (ev.type === "transcript" || (ev as { type: string }).type === "journey-start") {
-        void ctx.loadScripts().then(() => change((d) => d));
+        void ctx.loadScripts().then(() => {
+          change((d) => d);
+          askSummary();
+        });
       }
     }),
   );

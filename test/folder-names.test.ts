@@ -29,6 +29,7 @@ describe("folder names in the app's language", () => {
     expect(["en-US", "pt-BR", "es", "zh-CN"].map((l) => folderName("soundEffects", l as never))).toEqual(["Sound effects", "Efeitos sonoros", "Efectos de sonido", "音效"]);
     expect(["en-US", "pt-BR", "es", "zh-CN"].map((l) => folderName("narration", l as never))).toEqual(["narration", "narracao", "narracion", "旁白"]);
     expect(["en-US", "pt-BR", "es", "zh-CN"].map((l) => folderName("stills", l as never))).toEqual(["stills", "quadros", "fotogramas", "定格"]);
+    expect(["en-US", "pt-BR", "es", "zh-CN"].map((l) => folderName("renderDraft", l as never))).toEqual(["draft", "rascunho", "borrador", "草稿"]);
     setLocale("es");
     expect(folderNames("animations")[0]).toBe("animaciones");
     expect(folderNames("animations")).toEqual(expect.arrayContaining(["animations", "animacoes", "动画"]));

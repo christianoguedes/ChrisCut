@@ -22,7 +22,7 @@ import type { Transcript } from "../src/core/transcript.js";
 import { t } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { fakeAgent } from "./fake-agent.js";
-import { closeTextMode, freshDir, openTextMode } from "./helpers.js";
+import { closeTextMode, freshDir, openTextMode, thumbsLoaded } from "./helpers.js";
 
 const TEXTS = ["Olá", "pessoal", "hoje", "vamos", "falar", "de", "edição", "é", "muito", "fácil"];
 function transcript(assetId: string, texts: string[]): Transcript {
@@ -66,14 +66,23 @@ const visible = (sel: string) => page.locator(sel).first().isVisible();
 const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
 /** Where the Timeline layout's parts are (to compare before entering and after leaving). */
 /** Pixels whose colour differs by more than 24 (of 255) in some channel: re-rasterised edges differ by a few units. */
-async function changedPixels(a: Buffer, b: Buffer): Promise<number> {
+async function changedPixels(a: Buffer, b: Buffer): Promise<string> {
   const [ra, rb] = await Promise.all([a, b].map((x) => sharp(x).removeAlpha().raw().toBuffer({ resolveWithObject: true })));
-  if (ra.info.width !== rb.info.width || ra.info.height !== rb.info.height) return -1;
+  if (ra.info.width !== rb.info.width || ra.info.height !== rb.info.height) return `sizes differ: ${ra.info.width}x${ra.info.height}, ${rb.info.width}x${rb.info.height}`;
   let n = 0;
+  const box = { left: Infinity, top: Infinity, right: -1, bottom: -1 };
   for (let i = 0; i < ra.data.length; i += 3) {
-    if (Math.max(Math.abs(ra.data[i] - rb.data[i]), Math.abs(ra.data[i + 1] - rb.data[i + 1]), Math.abs(ra.data[i + 2] - rb.data[i + 2])) > 24) n++;
+    if (Math.max(Math.abs(ra.data[i] - rb.data[i]), Math.abs(ra.data[i + 1] - rb.data[i + 1]), Math.abs(ra.data[i + 2] - rb.data[i + 2])) <= 24) continue;
+    n++;
+    const x = (i / 3) % ra.info.width;
+    const y = Math.floor(i / 3 / ra.info.width);
+    box.left = Math.min(box.left, x);
+    box.right = Math.max(box.right, x);
+    box.top = Math.min(box.top, y);
+    box.bottom = Math.max(box.bottom, y);
   }
-  return n;
+  // Where, so a failure says what part of the screen changed.
+  return n ? `${n} pixels differ, inside ${box.left},${box.top} to ${box.right},${box.bottom}` : "";
 }
 
 const layout = () =>
@@ -180,6 +189,8 @@ describe("Text mode: the shell", () => {
   it("the switch enters: full screen, three columns (text, preview, assistant), Render hidden; Finish leaves and the Timeline layout is back exactly", async () => {
     await page.mouse.move(700, 450);
     const before = await calmLayout();
+    // (every thumbnail in its place first: one that arrived later was a difference that stayed, seen under load)
+    await thumbsLoaded(page);
     const shotBefore = await page.screenshot();
     await openTextMode(page);
     expect(await page.evaluate(() => document.body.classList.contains("texto"))).toBe(true);
@@ -229,7 +240,7 @@ describe("Text mode: the shell", () => {
     await page.mouse.move(700, 450);
     await expect.poll(() => moved(before)).toBe("");
     // The same picture (the preview is fitted back to its place): no pixel off by more than anti-aliasing.
-    await expect.poll(async () => changedPixels(await page.screenshot(), shotBefore)).toBe(0);
+    await expect.poll(async () => changedPixels(await page.screenshot(), shotBefore)).toBe("");
   });
 
   it("the three columns never wrap: side by side at 1360 and at 1100 px wide; nothing below them but the bottom rows", async () => {
@@ -247,11 +258,10 @@ describe("Text mode: the shell", () => {
       expect(Math.round(preview.y)).toBe(Math.round(content.y));
       expect(Math.round(assist.y)).toBe(Math.round(content.y));
       expect(content.width).toBeGreaterThanOrEqual(520);
-      // The columns run down to the bottom rows (the journey's footer, then the compact timeline).
+      // The columns run down to the compact timeline: the editor has no footer row (its Finish is the top bar's).
       const tl = await box(".tm-tl");
-      const foot = await box(".tm-foot");
-      expect(Math.round(content.y + content.height)).toBe(Math.round(foot.y));
-      expect(Math.round(foot.y + foot.height)).toBe(Math.round(tl.y));
+      expect(await visible(".tm-foot")).toBe(false);
+      expect(Math.round(content.y + content.height)).toBe(Math.round(tl.y));
       expect(Math.round(tl.y + tl.height)).toBe(800);
       expect(tl.height).toBeGreaterThan(0);
       // The top bar fits: the Finish button is inside the window.
@@ -849,16 +859,17 @@ describe("Text mode is the editor (docs/AI-JOURNEY.md 24)", () => {
     expect(await tab("captions").getAttribute("aria-checked")).toBe("false");
     expect(await tab("cut").textContent()).toBe(t("textShell.step3"));
     expect(await tab("captions").textContent()).toBe(t("textShell.step4"));
-    // The Cut tab's footer: no Back, one green Finish.
+    // The Cut tab: no footer row, no Back, one green Finish (the top bar's).
     expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
-    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.finishEdit"));
-    expect(await page.locator("[data-act=journey-next].finish").count()).toBe(1);
+    expect(await visible(".tm-foot")).toBe(false);
+    expect(await page.locator("[data-act=journey-next]").count()).toBe(0);
+    expect(await page.locator("[data-act=text-finish]").textContent()).toBe(t("textShell.finish"));
     await tab("captions").click();
     await expect.poll(() => tab("captions").getAttribute("aria-checked")).toBe("true");
     expect(await tab("cut").getAttribute("aria-checked")).toBe("false");
     expect(await visible(".tm-screen-editor .script-body")).toBe(false);
     expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
-    expect(await page.locator("[data-act=journey-next] .tm-next-step").textContent()).toBe(t("textShell.finishEdit"));
+    expect(await page.locator("[data-act=text-finish]").textContent()).toBe(t("textShell.finish"));
     await tab("cut").click();
     await expect.poll(() => tab("cut").getAttribute("aria-checked")).toBe("true");
     expect(await visible(".tm-screen-editor .script-body")).toBe(true);
@@ -870,7 +881,7 @@ describe("Text mode is the editor (docs/AI-JOURNEY.md 24)", () => {
       });
     }
     await tab("captions").click();
-    await page.locator("[data-act=journey-next]").click();
+    await page.locator("[data-act=text-finish]").click();
     await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(await page.evaluate(() => window.__tm().screen)).toBe(null);
     expect(errors).toEqual([]);

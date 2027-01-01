@@ -26,13 +26,14 @@ import "../styles/marks.css";
 import { htmlInCanvasForm } from "../engine/live-layer.js";
 import { waveformElement } from "./waveform.js";
 import {
-  addClip, addSubtitle, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt, shownKeyframes,
+  addClip, addSubtitle, clipSourceAt, addTrack, applyDissolve, deleteClip, deleteGroup, deleteSubtitle, moveGroup, duplicateClip, defaultDissolveTarget, keyframeTimes, lengthOf, moveClip, moveKeyframesAt, shownKeyframes,
   moveSubtitle, moveTrack, neighbors, nudgeClip, pasteClip, removeTrack, rippleDelete, rippleTrim, setTransition, snapPoints, snapTo, splitClip, trimEnd,
   trimStart, updateSubtitle, updateTrack, DEFAULT_IMAGE_DURATION, DEFAULT_TRANSITION_SECONDS, type Side, hasLinkedCaptions, unlinkCaptions, updateClip, setAudioFade, speedOf,
   freezePoint,
 } from "../../../src/core/edit.js";
 import { earRange, markAt, marksRange, moveMark, type Marks } from "../../../src/core/marks.js";
 import { api } from "../api.js";
+import { loadThumb } from "./thumbs.js";
 import { openMenu } from "./menu.js";
 import { canReframeClip } from "./reframe-dialog.js";
 import { checkingClip } from "./reframe-check.js";
@@ -75,6 +76,8 @@ export interface TimelineEnv {
   message(text: string): void;
   /** "Enquadramento automático…": the person-choice dialog of a video clip. */
   reframe?(clipId: string): void;
+  /** Asks where a missing file is now (web/src/ui/relink.ts). */
+  locate?(assetId: string): void;
   /** The green "Auto edit" button: opens the assistant with the auto edit card. */
   autoEdit?(): void;
   /** The Edit with AI button's state: a draft is kept, or a build runs (8.1). */
@@ -138,6 +141,8 @@ export class TimelineView {
   private ears = div("tl-ears");
   private earShift = 0;
   private pps = 0; // pixels per second; 0 = fit on next render
+  /** The fit was made for an empty timeline: the first thing put on it fits again (else a whole video showed as its first second). */
+  private fitEmpty = false;
   private magnet = true;
   /** Height of the track lanes (px): taller lanes show the sound wave bigger. */
   private laneH = LANE_HEIGHTS.includes(Number(localStorage.getItem("chrisCut.laneHeight"))) ? Number(localStorage.getItem("chrisCut.laneHeight")) : LANE_HEIGHTS[1];
@@ -245,13 +250,14 @@ export class TimelineView {
     if (!p) return;
     this.root.style.setProperty("--lane-h", `${this.laneH}px`);
     const duration = this.duration();
-    if (this.pps <= 0) this.fit();
+    if (this.pps <= 0 || (this.fitEmpty && !this.isEmpty())) this.fit();
     const width = (duration + TAIL_S) * this.pps;
     this.content.style.width = `${Math.max(width, this.scroll.clientWidth)}px`;
     const stretches = this.stretchLane();
     this.content.replaceChildren(this.ruler(duration), ...(stretches ? [stretches] : []), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.markShade, this.playhead, this.guide);
     this.drawMarks();
     this.heads.replaceChildren(...this.headRows(p));
+    this.askHeight(`${p.tracks.length}|${this.laneH}|${stretches ? 1 : 0}`);
     if (this.renaming?.focus) {
       this.renaming.focus = false;
       const input = this.heads.querySelector<HTMLInputElement>("input.rename");
@@ -261,6 +267,41 @@ export class TimelineView {
     this.setTime(this.env.time());
     this.updateToolbar();
     this.updateZoomBar();
+  }
+
+  /**
+   * The height that shows every track (`--tl-need`): the page gives the timeline that much,
+   * between its usual share of the window and a larger one, unless the person dragged its
+   * top line. Measured only when the rows change (tracks, their height, the Stretches lane).
+   * It grows at once and gets smaller only when the pointer is not over the timeline: tracks
+   * made shorter with Alt + wheel took the timeline from under the pointer, and the next
+   * turn of the wheel went to the preview.
+   */
+  private heightKey = "";
+  private need = 0;
+  private shrinkLater: (() => void) | null = null;
+  private askHeight(key: string): void {
+    if (key === this.heightKey) return;
+    // (the rows themselves: the column's own scroll height is never less than the room it has)
+    let rows = 0;
+    for (const row of this.heads.children) rows += (row as HTMLElement).offsetHeight;
+    if (!rows) return; // not on screen yet
+    this.heightKey = key;
+    const need = this.toolbar.offsetHeight + rows + this.zoombar.offsetHeight + 4;
+    const host = this.root.parentElement;
+    if (!host) return;
+    if (this.shrinkLater) host.removeEventListener("pointerleave", this.shrinkLater);
+    this.shrinkLater = null;
+    const set = () => {
+      this.need = need;
+      host.style.setProperty("--tl-need", `${need}px`);
+    };
+    if (need >= this.need || !host.matches(":hover")) return set();
+    this.shrinkLater = () => {
+      this.shrinkLater = null;
+      set();
+    };
+    host.addEventListener("pointerleave", this.shrinkLater, { once: true });
   }
 
   setTime(tt: number, follow = false): void {
@@ -285,13 +326,21 @@ export class TimelineView {
 
   fit(): void {
     const w = Math.max(200, this.scroll.clientWidth - 24);
+    this.fitEmpty = this.isEmpty();
     this.pps = w / Math.max(1, this.duration());
+  }
+
+  /** Nothing on the timeline yet. */
+  private isEmpty(): boolean {
+    const p = this.store.project;
+    return !p.clips.length && !p.subtitles.items.length && !p.duration;
   }
 
   zoom(factor: number, anchorX?: number): void {
     const anchor = anchorX ?? this.scroll.clientWidth / 2;
     const tAtAnchor = (this.scroll.scrollLeft + anchor) / this.pps;
     this.pps = Math.min(2000, Math.max(2, this.pps * factor));
+    this.fitEmpty = false;
     this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
     this.render();
     this.scroll.scrollLeft = tAtAnchor * this.pps - anchor;
@@ -413,13 +462,16 @@ export class TimelineView {
     }
     const under = tt > c.start + 1e-3 && tt < c.start + len - 1e-3;
     const canFreeze = !this.freezing && !!freezePoint(p, this.store.media, id, tt);
+    const gone = !this.store.media[c.asset] && !isAnimationAsset(p.assets.find((a) => a.id === c.asset)) && !!this.env.locate;
     openMenu(e.clientX, e.clientY, [
-      isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: "duplo clique", run: () => this.env.openSequence(id) } : "-",
+      ...(gone ? [{ label: t("relink.locate"), icon: "link", run: () => this.env.locate!(c.asset) }, "-" as const] : []),
+      isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: t("timeline.keyDoubleClick"), run: () => this.env.openSequence(id) } : "-",
       kind === "video" || kind === "audio" ? { label: t("timeline.editTranscript"), icon: "transcript", key: "T", run: () => this.env.editTranscript(id, tt > c.start && tt < c.start + len ? tt : undefined) } : "-",
       ...(this.env.reframe && canReframeClip(p, this.store.media, c) ? [{ label: t("reframe.menu"), icon: "target", run: () => this.env.reframe?.(id) }] : []),
       linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
-      kind !== "image"
+      // (a video with no sound has nothing to mute, like the clip's own button)
+      kind !== "image" && this.store.media[c.asset]?.hasAudio !== false
         ? {
             label: c.audio.muted ? t("timeline.unmute") : t("timeline.mute"),
             icon: c.audio.muted ? "volume" : "mute",
@@ -630,6 +682,7 @@ export class TimelineView {
   showRange(start: number, end: number): void {
     const cw = Math.max(1, this.scroll.clientWidth);
     this.pps = Math.min(2000, Math.max(2, cw / Math.max(1e-3, end - start)));
+    this.fitEmpty = false;
     this.store.setView({ zoom: Math.round(this.pps * 100) / 100 });
     this.render();
     this.scroll.scrollLeft = start * this.pps;
@@ -647,6 +700,7 @@ export class TimelineView {
   applyView(): void {
     const v = this.store.view;
     this.pps = v.zoom ?? 0;
+    this.fitEmpty = false;
     this.magnet = v.snap ?? true;
     this.render();
   }
@@ -933,6 +987,46 @@ export class TimelineView {
         }
         const label = text(`${c.name ?? asset?.name ?? c.asset}${hfNote}`);
         if (hf) label.prepend(inlineIcon("motion", 12));
+        if (m && asset && (kind === "video" || kind === "image")) {
+          // The clip's first frame, and its last when there is room: what is in it, and where each cut lands.
+          const tileW = Math.round((this.laneH - 6) * Math.min(2, Math.max(0.5, m.width / Math.max(1, m.height))));
+          const widthPx = len * this.pps;
+          const frame = 1 / Math.max(1, p.format.fps);
+          const at = (tt: number) => (kind === "image" ? 0 : Math.max(0, clipSourceAt(c, p.assets, len, tt)));
+          // (loaded a few at a time, only on screen, and at once when already seen: thumbs.ts)
+          const tile = (side: "head" | "tail", time: number): HTMLImageElement | null => {
+            const img = document.createElement("img");
+            img.className = `tl-thumb ${side}`;
+            img.alt = "";
+            img.decoding = "async";
+            img.draggable = false;
+            img.style.width = `${tileW}px`;
+            if (c.transform?.flipH || c.transform?.flipV) img.style.transform = `scale(${c.transform.flipH ? -1 : 1}, ${c.transform.flipV ? -1 : 1})`;
+            img.onerror = () => img.remove();
+            return loadThumb(img, api.footageThumbUrl(c.asset, time)) ? img : null;
+          };
+          const head = widthPx >= 24 ? tile("head", at(c.start)) : null;
+          if (head) {
+            b.append(head);
+            b.classList.add("tl-pic");
+            label.style.left = `${Math.min(tileW, widthPx) + 5}px`;
+          }
+          const tail = kind === "video" && widthPx >= tileW * 3 ? tile("tail", at(c.start + len - frame)) : null;
+          if (tail) {
+            b.append(tail);
+            label.style.right = `${tileW + 5}px`;
+          }
+        }
+        if (!m && asset && !isAnimationAsset(asset)) {
+          // The file is not where it was: said on the clip, with the way to find it again.
+          b.title += `\n${t("relink.notFound")}`;
+          label.prepend(inlineIcon("warning", 12));
+          if (this.env.locate) {
+            const find = iconButton("link", t("relink.locate"), (e) => (e.stopPropagation(), this.env.locate!(c.asset)), { cls: "sm flat tl-locate", data: { act: "locate" } });
+            find.addEventListener("pointerdown", (e) => e.stopPropagation());
+            b.append(find);
+          }
+        }
         if (hf?.codeError) {
           // Remotion: the code stopped compiling; the clip keeps playing the last version that did.
           b.classList.add("tl-code-error");
@@ -1905,9 +1999,11 @@ export class TimelineView {
    * Where a dragged library file lands: the track under the pointer ("new" below the
    * tracks or over the captions) and the start under the pointer, snapped by
    * whichever of its two edges is nearer a snap point (Alt: no snapping).
+   * The first file of an empty timeline starts at 0: the empty lanes are one second
+   * wide, and a start under the pointer left a fraction of a second of black before it.
    */
   private dropPlace(clientX: number, clientY: number, len: number, points: number[], alt: boolean): { lane: string; start: number; snapped: number | null } {
-    const raw = this.timeAt(clientX);
+    const raw = this.isEmpty() && !alt ? 0 : this.timeAt(clientX);
     let start = raw;
     let snapped: number | null = null;
     if (this.magnet && !alt) {

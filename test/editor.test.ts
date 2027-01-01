@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
@@ -114,6 +114,31 @@ describe("timeline editing", () => {
     const tl = page.locator("#timeline");
     const stage = page.locator("#stage");
     const h0 = (await tl.boundingBox())!.height;
+    // By itself the timeline is as tall as its tracks ask, between its usual share of the window and a larger one.
+    const view = page.viewportSize()!.height;
+    const need = await page.evaluate(() => parseFloat(document.getElementById("timeline")!.style.getPropertyValue("--tl-need")));
+    expect(need).toBeGreaterThan(150);
+    expect(Math.round(h0)).toBe(Math.round(Math.min(Math.max(need, view * 0.31), view * 0.42)));
+    // More tracks: taller, up to that limit; the tracks gone, back as it was.
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, tracks: [...s.project.tracks, ...["x1", "x2", "x3", "x4"].map((id) => ({ id, name: id, hidden: false, muted: false, locked: false }))] });
+    });
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(view * 0.42));
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(h0));
+    // With the pointer on the timeline it grows the same but gets shorter only once the pointer left
+    // (nothing goes away from under the pointer).
+    const heads = await page.locator(".tl-head").count();
+    await page.hover("#timeline .tl-scroll");
+    await page.evaluate(() => window.chrisCut.store.redo());
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(view * 0.42));
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(() => page.locator(".tl-head").count()).toBe(heads);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(Math.round((await tl.boundingBox())!.height)).toBe(Math.round(view * 0.42));
+    await page.hover("#stage");
+    await expect.poll(async () => Math.round((await tl.boundingBox())!.height)).toBe(Math.round(h0));
     const s0 = (await stage.boundingBox())!.height;
     const g = (await page.locator(".tl-resize").boundingBox())!;
     await page.mouse.move(g.x + 300, g.y + g.height / 2);
@@ -252,6 +277,29 @@ describe("timeline editing", () => {
   });
 });
 
+describe("saving", () => {
+  it("an edit refused as invalid does not drop the save of the edit before it", async () => {
+    const applied = await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      const p = structuredClone(s.project);
+      p.clips.find((c) => c.id === "c1")!.name = "kept";
+      const first = s.apply(p);
+      // Right after it, before its save went out: a project that is not valid.
+      const bad = structuredClone(s.project);
+      bad.clips[0].start = -1;
+      return [first, s.apply(bad)];
+    });
+    expect(applied).toEqual([true, false]);
+    // Told in the person's language, with where it is: never the schema's own words ("Invalid project: … Too small: expected number to be >=0").
+    const said = (await page.locator("#message .message-text").textContent()) ?? "";
+    expect(said).toBe(t("main.invalidEdit", { where: "clips.0.start" }));
+    expect(said).not.toMatch(/Invalid project|expected/);
+    await page.locator("#message .message-x").click();
+    expect((await saved()).clips.find((c) => c.id === "c1")!.name).toBe("kept");
+    expect((await clip("c1")).start).toBeGreaterThanOrEqual(0);
+  });
+});
+
 describe("preview handles and inspector", () => {
   it("selects a clip by clicking it on the preview and moves it", async () => {
     const v = await box("#viewport");
@@ -265,6 +313,23 @@ describe("preview handles and inspector", () => {
     expect(tt2.x).toBeCloseTo(540 + 50 / k, -1);
     expect(tt2.y).toBeCloseTo(500 + 80 / k, -1);
     await page.keyboard.press("Control+z");
+  });
+
+  it("the speed's value has room to show next to the reverse button, and the time labels are whole", async () => {
+    // The slowest preset is the longest value.
+    await page.evaluate(() => {
+      const p = structuredClone(window.chrisCut.store.project);
+      p.clips.find((c) => c.id === "c1")!.speed = 0.25;
+      window.chrisCut.store.apply(p);
+      window.chrisCut.store.select({ kind: "clip", id: "c1" });
+    });
+    await page.locator(".speed-cell [data-act=reverse]").waitFor();
+    const fits = await page.evaluate(() => {
+      const input = document.querySelector<HTMLInputElement>(".speed-cell input")!;
+      const labels = [...document.querySelectorAll<HTMLElement>(".insp section.tgrid > .tcell > label")];
+      return { value: input.value, whole: input.scrollWidth <= input.clientWidth, labels: labels.map((l) => l.scrollWidth <= l.clientWidth) };
+    });
+    expect(fits).toEqual({ value: "0.25", whole: true, labels: [true, true, true, true] });
   });
 
   it("zooms with a corner handle", async () => {
@@ -371,6 +436,22 @@ describe("subtitles", () => {
 });
 
 describe("media library", () => {
+  it("a video and a picture show what is in them, in the library and on their clips", async () => {
+    const loaded = (sel: string) => page.evaluate((q) => [...document.querySelectorAll<HTMLImageElement>(q)].filter((i) => i.complete && i.naturalWidth > 0).length, sel);
+    // The library: one picture per video and image.
+    await expect.poll(() => loaded(".lib-item .lib-thumb")).toBeGreaterThanOrEqual(3);
+    // The timeline: each video clip's first frame, at its own source time; the last one too when there is room.
+    await expect.poll(() => loaded(".tl-clip .tl-thumb.head")).toBeGreaterThanOrEqual(3);
+    const p = await project();
+    const c2 = p.clips.find((c) => c.id === "c2")!;
+    const head = page.locator('.tl-clip[data-clip="c2"] .tl-thumb.head');
+    expect(await head.getAttribute("src")).toBe(`/api/footage/thumb/bruto?t=${Math.round(c2.in * 10) / 10}`);
+    // Behind the name: the name starts after the picture.
+    const pic = (await head.boundingBox())!;
+    const label = (await page.locator('.tl-clip[data-clip="c2"] .label').boundingBox())!;
+    expect(label.x).toBeGreaterThanOrEqual(pic.x + pic.width);
+  });
+
   it("imports a file in place through the file browser", async () => {
     await page.click('.lib-head [data-act="import"]');
     await page.locator(".fs-row.dir", { hasText: "media" }).click();
@@ -545,6 +626,126 @@ describe("phase 4: transitions, keyframes, shortcuts", () => {
     expect(JSON.stringify(await project())).toBe(before);
     await page.keyboard.press("Escape");
     await expect.poll(() => page.locator("dialog.shortcuts[open]").count()).toBe(0);
+  });
+});
+
+describe("tooltips", () => {
+  it("a pressed button's tooltip stays away until the pointer leaves it (it would cover what the click opened)", async () => {
+    const b = await box(".tl-toolbar .magnet");
+    const at = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await expect.poll(() => page.locator(".tip.on").count()).toBe(1);
+    await page.mouse.down();
+    await page.mouse.up();
+    expect(await page.locator(".tip.on").count()).toBe(0);
+    // Still over the button, moving a little: longer than the tooltip's delay, and it stays away.
+    for (let i = 0; i < 4; i++) {
+      await page.mouse.move(at.x + (i % 2 ? 2 : -2), at.y + 1);
+      await page.waitForTimeout(200);
+      expect(await page.locator(".tip.on").count()).toBe(0);
+    }
+    // Away and back: a hover like any other.
+    await page.mouse.move(at.x, at.y - 200);
+    await page.mouse.move(at.x, at.y);
+    await expect.poll(() => page.locator(".tip.on").count()).toBe(1);
+    await page.mouse.move(at.x, at.y - 200);
+    // The click toggled the magnet: back as it was.
+    await page.keyboard.press("s");
+  });
+});
+
+describe("an empty timeline", () => {
+  it("the first clip put on it starts at 0 and is shown whole (the empty lanes are one second wide)", async () => {
+    // Another project in the same folder: the sample's media, nothing on the timeline.
+    const emptyFile = path.join(dir, "empty.chris");
+    await writeFile(emptyFile, JSON.stringify({ ...original, clips: [], subtitles: { ...original.subtitles, items: [] }, editor: undefined }));
+    const other = await startServer({ projectFile: emptyFile, port: 0, log: false });
+    const p2 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errs: string[] = [];
+    p2.on("pageerror", (e) => errs.push(e.message));
+    try {
+      await p2.goto(other.url);
+      await p2.waitForFunction(() => window.chrisCut?.store.project?.assets.length > 0, null, { timeout: 90_000 });
+      await p2.locator(".lib-item", { hasText: "broll" }).first().waitFor();
+      const lane = await boxOf(p2, '[data-lane="v1"]');
+      await p2.locator(".lib-item", { hasText: "broll" }).first().dragTo(p2.locator('[data-lane="v1"]'), { targetPosition: { x: lane.width / 2, y: lane.height / 2 } });
+      await p2.waitForFunction(() => window.chrisCut.store.project.clips.length === 1);
+      // Dropped in the middle of the empty lane: it starts at 0 all the same (no sliver of black before it).
+      expect(await p2.evaluate(() => window.chrisCut.store.project.clips[0].start)).toBe(0);
+      const view = await boxOf(p2, ".tl-scroll");
+      await expect.poll(async () => (await boxOf(p2, "[data-clip]")).width).toBeLessThanOrEqual(view.width);
+      expect((await boxOf(p2, "[data-clip]")).width).toBeGreaterThan(view.width * 0.6);
+      // Only the first: a second clip keeps the zoom the person has.
+      const one = (await boxOf(p2, "[data-clip]")).width;
+      await p2.evaluate(() => {
+        const p = structuredClone(window.chrisCut.store.project);
+        const c = p.clips[0];
+        p.clips.push({ ...c, id: "again", start: c.start + 60 });
+        window.chrisCut.store.apply(p);
+      });
+      await p2.locator('[data-clip="again"]').waitFor({ state: "attached" });
+      expect((await boxOf(p2, `[data-clip="${(await p2.evaluate(() => window.chrisCut.store.project.clips[0].id))}"]`)).width).toBeCloseTo(one, 0);
+      expect(errs).toEqual([]);
+    } finally {
+      await p2.close();
+      await other.close();
+    }
+  });
+});
+
+describe("the page reloads by itself (a change of language)", () => {
+  it("what was done can still be undone and redone after it; a plain reload starts with no steps", async () => {
+    const name = () => page.evaluate(() => window.chrisCut.store.project.name);
+    const can = () => page.evaluate(() => [window.chrisCut.store.canUndo, window.chrisCut.store.canRedo]);
+    const loaded = () => page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+    const was = await name();
+    await page.evaluate(() => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, name: "Named once" });
+      s.apply({ ...s.project, name: "Named twice" });
+      s.apply({ ...s.project, name: "Named three times" });
+      s.undo();
+    });
+    await expect.poll(name).toBe("Named twice");
+    // What Settings does before reloading in another language: save, then put the steps away.
+    await page.evaluate(async () => {
+      await window.chrisCut.store.flush();
+      window.chrisCut.store.keepHistory();
+    });
+    await page.reload();
+    await loaded();
+    expect(await name()).toBe("Named twice");
+    expect(await can()).toEqual([true, true]);
+    await page.evaluate(() => window.chrisCut.store.redo());
+    await expect.poll(name).toBe("Named three times");
+    await page.evaluate(() => (window.chrisCut.store.undo(), window.chrisCut.store.undo()));
+    await expect.poll(name).toBe("Named once");
+    await page.evaluate(() => window.chrisCut.store.undo());
+    await expect.poll(name).toBe(was);
+    // The steps are taken once, and only by the page they were kept for: a reload by hand starts clean.
+    await page.evaluate(() => window.chrisCut.store.flush());
+    await page.reload();
+    await loaded();
+    expect(await name()).toBe(was);
+    expect(await can()).toEqual([false, false]);
+    // Steps kept for another content (the project changed meanwhile) are dropped, not applied.
+    await page.evaluate(async () => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, name: "Kept" });
+      await s.flush();
+      s.keepHistory();
+      s.apply({ ...s.project, name: "Changed after" });
+      await s.flush();
+    });
+    await page.reload();
+    await loaded();
+    expect(await name()).toBe("Changed after");
+    expect(await can()).toEqual([false, false]);
+    await page.evaluate(async (n) => {
+      const s = window.chrisCut.store;
+      s.apply({ ...s.project, name: n });
+      await s.flush();
+    }, was);
   });
 });
 

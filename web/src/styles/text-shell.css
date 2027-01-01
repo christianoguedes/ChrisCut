@@ -85,6 +85,8 @@ body.texto .tm-finish {
 }
 body.texto .tm-finish .ico { width: 16px; height: 16px; display: block; }
 .tm-finish:hover { filter: brightness(1.1); }
+.tm-finish:disabled { opacity: .55; cursor: default; filter: none; }
+.tm-finish .tm-finish-what { font-weight: 500; font-size: 12px; opacity: .85; padding-left: 8px; border-left: 1px solid #ffffff55; }
 .tm-finish:focus-visible, .tm-next:focus-visible, .tm-back:focus-visible, .tm-secondary:focus-visible, .tm-chip:focus-visible,
 .tm-tab:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
 

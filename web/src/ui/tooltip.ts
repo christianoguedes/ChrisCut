@@ -7,6 +7,9 @@
 let tip: HTMLDivElement | null = null;
 let timer = 0;
 let current: HTMLElement | null = null;
+/** The element the pointer pressed: its tooltip stays away until the pointer leaves it (it would cover the menu the click opened). */
+let pressed: HTMLElement | null = null;
+let pressedAt = { x: 0, y: 0 };
 
 function show(el: HTMLElement): void {
   tip ??= Object.assign(document.createElement("div"), { className: "tip", role: "tooltip" });
@@ -40,13 +43,26 @@ function hide(): void {
 export function installTooltips(): void {
   document.addEventListener("pointerover", (e) => {
     const el = (e.target as Element | null)?.closest<HTMLElement>("[data-tip]");
+    // Still over the element that was clicked (a move inside it, or its content drawn again): no tooltip again.
+    // The click may have drawn the button again: another element under a pointer that did not move is the same button.
+    if (el && pressed && !pressed.isConnected && Math.abs(e.clientX - pressedAt.x) < 3 && Math.abs(e.clientY - pressedAt.y) < 3) pressed = el;
+    if (el && el === pressed) return;
+    pressed = null;
     if (el === current) return;
     hide();
     if (!el) return;
     current = el;
     timer = window.setTimeout(() => current === el && el.isConnected && show(el), 350);
   });
-  document.addEventListener("pointerdown", hide, true);
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      pressed = (e.target as Element | null)?.closest<HTMLElement>("[data-tip]") ?? null;
+      pressedAt = { x: e.clientX, y: e.clientY };
+      hide();
+    },
+    true,
+  );
   document.addEventListener("keydown", hide, true);
   window.addEventListener("blur", hide);
 }

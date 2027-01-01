@@ -21,6 +21,8 @@ import { freshDir } from "./helpers.js";
 import { textOf } from "./tool-caller.js";
 import type { ToolResult } from "../src/server/chat-extensions.js";
 
+/** The undo window of this file's server: long enough for a render on a busy machine (the app's own is 15 s). */
+const UNDO_TEST_MS = 10 * 60_000;
 const msg = (m: unknown) => m as SDKMessage;
 const answer = (o: Record<string, unknown> = {}) => ({
   summary: "Um vídeo curto de teste com tom contínuo.",
@@ -81,7 +83,7 @@ describe("the edit digest", () => {
     dir = await freshDir("edit-digest");
     file = await makeSample(path.join(dir, "proj"), { long: false });
     settings = await new UserSettings(path.join(dir, "user", "settings.json")).load();
-    srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, settings, agentQuery: agent.query, editDigest: { query, graceMs: 3000 } });
+    srv = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false, settings, agentQuery: agent.query, editDigest: { query, graceMs: 3000, undoMs: UNDO_TEST_MS } });
   }, 120_000);
   afterAll(async () => {
     await srv?.close();
@@ -197,6 +199,8 @@ describe("the edit digest", () => {
   }, 180_000);
 
   it("Learn from this edit off: nothing is written, the edit leaves the index; undo brings it back", async () => {
+    // (a render runs between the action and its undo: the undo's window here is UNDO_TEST_MS, not the app's 15 s,
+    // which a render on a busy machine outlasts)
     const r = (await (await send("/api/digest/off", { off: true })).json()) as { digest: EditDigest; undo: string };
     expect(r.digest).toMatchObject({ id: first.id, off: true, renders: 0 });
     expect(Object.keys(r.digest).sort()).toEqual(["at", "first", "id", "key", "off", "rendered", "renders", "v"]);

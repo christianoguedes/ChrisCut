@@ -9,6 +9,8 @@ import {
   addStep, afterTextEditor, beatMoment, beatStarts, buildTranslation, canReorder, cutKeys, editorBase, editorProposals, fieldStyle, handRanges, fixTranslation, kindOn, draftCuts, draftFinals, draftProject, leftOut, markedStretch, moveBeat, newDraft, placeMaterial, prebuild, removeBeat, removeStep, restoreBeat, setField,
   stale, summaryCuts, summaryInstruction, syncScriptToText, targetSeconds, textDoc, textPhrases, timelineKey, trail, untranslated, value, withPlan, withRevision, withTranslation, type JourneyDraft,
 } from "../src/core/journey-draft.js";
+import { readRequest } from "../src/core/journey-request.js";
+import { getLocale, LOCALES, setLocale } from "../src/i18n/index.js";
 import { resolvePlan, type DirectorScript, type JourneyContext, type JourneyPlan, type MaterialFile } from "../src/core/journey.js";
 import { buildScript, deleteTokens, moveTokens, type ScriptSources } from "../src/core/script.js";
 import type { SourceInfo } from "../src/core/timeline.js";
@@ -350,6 +352,8 @@ describe("stale and draftFinals", () => {
     const q = { ...p, clips: [{ ...p.clips[0], out: 8 }] };
     expect(stale(d, q)).toBe(true);
     expect(stale({ ...d, request: { ...d.request, scope: "stretch" } }, q)).toBe(false);
+    // A build changes the timeline, and that is the plan applied: running, done or stopped, never stale.
+    for (const state of ["running", "done", "stopped", "failed"] as const) expect(stale({ ...d, build: { run: "r1", state } }, q), state).toBe(false);
   });
 
   it("stale: a file that only joins the library is not a change of the timeline", () => {
@@ -395,6 +399,22 @@ describe("the Text step's target and translation", () => {
     expect(targetSeconds(d)).toBeUndefined();
     // Never empty: the revise route refuses an empty text.
     expect(summaryInstruction(d).length).toBeGreaterThan(10);
+  });
+
+  it("the summary is asked in the app's language, and its level and target are read from it in each", () => {
+    const d = setField(draft(), "text.target", "45", "chose");
+    const was = getLocale();
+    try {
+      for (const { id: lang } of LOCALES) {
+        setLocale(lang);
+        const said = summaryInstruction(d);
+        if (lang !== "en-US") expect(said).not.toContain("Make this a summary");
+        const read = Object.fromEntries(readRequest(said, { voices: [] }).map((r) => [r.field, r.value]));
+        expect(read, lang).toMatchObject({ "text.level": "summary", "text.target": "45" });
+      }
+    } finally {
+      setLocale(was);
+    }
   });
 
   it("textPhrases: split at a long pause, cut words left out; translations follow the words", () => {

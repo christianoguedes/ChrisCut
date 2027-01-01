@@ -29,7 +29,7 @@ import { startServer, type RunningServer } from "../src/server/server.js";
 import type { JobSummary, ServerEvent } from "../src/server/types.js";
 import { icon } from "../web/src/ui/icons.js";
 import { fakeAgent } from "./fake-agent.js";
-import { freshDir, openTextMode } from "./helpers.js";
+import { freshDir, openTextMode, textNext, textNextStep, textNextWhat } from "./helpers.js";
 
 /** The shell, as these tests use it (window.chrisCut.textMode). */
 interface TextModeHook {
@@ -175,9 +175,9 @@ const waitScreen = (s: string) => page.waitForFunction((x) => window.__tc().scre
 const project = () => page.evaluate(() => structuredClone(window.chrisCut.store.project)) as Promise<Project>;
 /** The project's content (without the view state, which undo does not cover). */
 const content = (p: Project) => JSON.stringify({ ...p, editor: undefined });
-const nextStep = () => page.locator("[data-act=journey-next] .tm-next-step").textContent();
+const nextStep = () => textNextStep(page);
 /** The next button's small line, without the shell's "Next step · " in front ("" when it says nothing more). */
-const nextWhat = async () => ((await page.locator("[data-act=journey-next] .tm-next-what").textContent()) ?? "").replace(t("textShell.nextStep"), "").replace(/^ · /, "");
+const nextWhat = () => textNextWhat(page);
 const emit = (e: ServerEvent) => page.evaluate((x) => window.__tc().onEvent(x), e);
 /**
  * The proposed cuts as the Text step marks them: cut id → struck (it will be cut) / dotted (it stays).
@@ -401,7 +401,8 @@ describe("The cuts in the editor", () => {
     expect(await page.locator(".te-sug-nav [data-act=sug-apply]").textContent()).toBe(tn("script.removeN", 5));
     // Proposed, not applied: every word still plays.
     expect(await page.locator(".script-text .w.cut").count()).toBe(0);
-    // The footer: one green Finish, which applies what is struck and leaves; it says how many.
+    // One green Finish (the top bar's: no footer row), which applies what is struck and leaves; it says how many.
+    expect(await page.locator("#textMode .tm-foot").isVisible()).toBe(false);
     expect(await nextStep()).toBe(t("textShell.finishEdit"));
     expect(await nextWhat()).toBe(tn("textCuts.applies", 5));
     expect(await page.locator("[data-act=journey-back]").count()).toBe(0);
@@ -611,8 +612,9 @@ describe("The cuts in the editor", () => {
     expect(await page.locator("[data-act=sug-apply]").isDisabled()).toBe(true);
     expect(await page.locator(".te-sugs-top .te-sug-len").isVisible()).toBe(false);
     expect(await cutOf()).toBe("");
-    expect(await nextWhat()).toBe(t("textShell.toTimeline"));
-    await page.locator("[data-act=journey-next]").click();
+    expect(await nextWhat()).toBe("");
+    expect(await nextStep()).toBe(t("textShell.finish"));
+    await (await textNext(page)).click();
     await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(content(await project())).toBe(before);
     expect(await page.evaluate(() => window.__tc().journey.added.cuts)).toBe(0);
@@ -630,7 +632,7 @@ describe("The cuts in the editor", () => {
     expect(await nextWhat()).toBe(tn("textCuts.applies", 5));
     const before = await project();
     const depth = await page.evaluate(() => (window.chrisCut.store as unknown as { past: unknown[] }).past.length);
-    await page.locator("[data-act=journey-next]").click();
+    await (await textNext(page)).click();
     await page.locator("#textMode").waitFor({ state: "hidden" });
     // What this visit added (the toast on leaving).
     expect(await page.evaluate(() => window.__tc().journey.added.cuts)).toBe(5);
@@ -826,7 +828,7 @@ describe("The P0 case", () => {
     const before = await project();
     expect(before.subtitles.items.length).toBeGreaterThan(0);
     // Finish applies them and leaves Text mode.
-    await page.locator("[data-act=journey-next]").click();
+    await (await textNext(page)).click();
     await page.locator("#textMode").waitFor({ state: "hidden" });
     expect(await page.getByText(t("script.editFailed")).count()).toBe(0);
     await page.evaluate(() => window.__tc().go("editor"));
@@ -922,9 +924,33 @@ describe("Opened alone (More actions) and the badge", () => {
     await level("standard").click();
     // "Hide the cuts" on (an earlier test left it off).
     await page.locator("[data-act=cut-zoom]").check();
+    // What the screen shows from the click on (the screen, the journey's review, the marks), for the failure to say:
+    // under load this read found marks and none struck once, and it could not be made to happen again.
+    await page.evaluate(() => {
+      const w = window as unknown as { __trail: { at: number; s: string }[]; __trailTimer: ReturnType<typeof setInterval> };
+      w.__trail = [];
+      const t0 = performance.now();
+      const note = () => {
+        const review = window.__tc().journey.review;
+        const s = JSON.stringify({
+          screen: window.__tc().screen,
+          review: review ? review.map((c) => c.id + (c.enabled ? "+" : "-")).join(" ") : null,
+          marks: [...document.querySelectorAll<HTMLElement>(".script-text .w[data-sug]")].map((e) => `${e.dataset.sug}${e.dataset.sugOn}`).join(" "),
+        });
+        if (w.__trail.at(-1)?.s !== s) w.__trail.push({ at: Math.round(performance.now() - t0), s });
+      };
+      note();
+      w.__trailTimer = setInterval(note, 20);
+    });
     await page.locator("[data-act=journey-next]").click();
     await waitMarks();
-    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
+    const got = await struck();
+    const trail = await page.evaluate(() => {
+      const w = window as unknown as { __trail: { at: number; s: string }[]; __trailTimer: ReturnType<typeof setInterval> };
+      clearInterval(w.__trailTimer);
+      return w.__trail.map((x) => `${x.at} ms ${x.s}`);
+    });
+    expect(got, `the screen since the click:\n${trail.join("\n")}`).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
     expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
     const apply = page.locator(".te-sug-nav [data-act=sug-apply]");
     expect(await apply.textContent()).toBe(tn("script.removeN", 5));

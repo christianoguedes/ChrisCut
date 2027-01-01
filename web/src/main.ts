@@ -3,7 +3,7 @@ import { applyIcons, icon, inlineIcon, setIcon } from "./ui/icons.js";
 import { PreviewZoom } from "./ui/preview-zoom.js";
 import { PreviewSpeed } from "./ui/preview-speed.js";
 import { FormatMenu } from "./ui/format-menu.js";
-import { h } from "./ui/dom.js";
+import { h, leftText } from "./ui/dom.js";
 import { PROJECT_TOO_NEW, updateButton } from "./ui/update-required.js";
 import { installTooltips } from "./ui/tooltip.js";
 import { api, connectEvents } from "./api.js";
@@ -16,6 +16,7 @@ import { PreviewHandles } from "./ui/handles.js";
 import { Inspector } from "./ui/inspector.js";
 import { flipSelected } from "./ui/flip.js";
 import { Library } from "./ui/library.js";
+import { fileNameOf, locateFile, MissingCard } from "./ui/relink.js";
 import { ChatPanel, markdown, setAskAssistant, type AssistantDock } from "./ui/chat.js";
 import { AutoEditCard } from "./ui/auto-edit.js";
 import { autoEditContext } from "../../src/core/auto-edit.js";
@@ -28,7 +29,7 @@ import { TextMode, type PreviewMap } from "./ui/text-mode.js";
 import { RecursosPanel, useRecurso, type RecursosEnv } from "./ui/recursos.js";
 import type { RecursoCategory } from "../../src/server/types.js";
 import { isHelpKey, toggleShortcutsHelp } from "./ui/shortcuts.js";
-import { openSettings, settingsMemoryChanged } from "./ui/settings.js";
+import { onLanguageReload, openSettings, settingsMemoryChanged } from "./ui/settings.js";
 import { agentsChanged, agentsClaudeStatus } from "./ui/agents-panel.js";
 import { openAbout } from "./ui/about.js";
 import { ExportDialog } from "./ui/export.js";
@@ -45,7 +46,7 @@ import { openMediaWindow, type MediaWindowAt } from "./ui/media-window.js";
 import { BackgroundMark } from "./ui/background-mark.js";
 import { AppUpdateMark } from "./ui/app-update.js";
 import type { ReframeSettings } from "../../src/core/reframe.js";
-import { addClip, addTrack, applyDissolve, changeFormat, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
+import { addClip, addTrack, applyDissolve, changeFormat, emptyTrack, keyframeTimes, lengthOf, toggleKeyframe, type Side } from "../../src/core/edit.js";
 import { frameSize, KEYFRAME_PROPS as ANIMATABLE, type Aspect, type Project, type SubtitleStyle } from "../../src/schema/project.js";
 import type { JobSummary, SettingsView } from "../../src/server/types.js";
 import { t, tn } from "../../src/i18n/index.js";
@@ -75,6 +76,11 @@ applyIcons();
 installTooltips();
 
 const store = new EditorStore();
+// A change of language reloads the page: what was done is saved first and can still be undone after it.
+onLanguageReload(async () => {
+  await store.flush();
+  store.keepHistory();
+});
 store.onConflict = () =>
   showMessage(t("main.fileChangedOutside"), "warn");
 const engine = new PreviewEngine($<HTMLCanvasElement>("preview"), $("overlay"), $("media"));
@@ -124,6 +130,7 @@ const footageSearch = new FootageSearch({ store, seek: (t) => seek(t), openMedia
 let journeyMode!: JourneyMode;
 const stretches = new Stretches(() => timeline.render());
 const timeline = new TimelineView($("timeline"), store, {
+  locate: (assetId) => locate(assetId),
   time: () => engine.time,
   seek,
   editSubtitle: (i) => inspector.focusSubtitleText(i),
@@ -242,7 +249,10 @@ async function openSequence(clipId: string): Promise<void> {
   await sequence.open(clipId);
 }
 
-const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id) });
+const locate = (assetId: string) => void locateFile(store, assetId, showMessage);
+const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id), locate });
+// The preview's red card where the picture of a file that is not found would be.
+const missingCard = new MissingCard($("viewport"), store, locate);
 /** Refreshes the library's "📝" badges. */
 function loadTranscripts(): void {
   api.transcripts().then(
@@ -288,7 +298,8 @@ function transcribeAsset(assetId: string): void {
   if (!clip) {
     const end = Math.max(0, ...p.clips.map((c) => c.start + lengthOf(c, store.media, p.assets)));
     const video = p.tracks.find((tr) => p.clips.some((c) => c.track === tr.id && store.media[c.asset]?.kind === "video"));
-    let trackId = video?.id;
+    // No video yet: the lowest track that holds nothing (a new project's own), before a new one is made.
+    let trackId = video?.id ?? emptyTrack(p);
     if (!trackId) {
       const r = addTrack(p);
       p = r.project;
@@ -618,6 +629,7 @@ $("projectName").addEventListener("click", () => {
 let fontsLoaded = "";
 // The last caption look used, saved as a style or not (docs/TEXT-JOURNEY.md 9.1 D2).
 store.on((reason) => (reason === "project" || reason === "history") && rememberCaptionStyle(store.project));
+store.on((reason) => (reason === "project" || reason === "history" || reason === "media") && missingCard.update(engine.time));
 store.on((reason) => {
   switch (reason) {
     case "project":
@@ -702,7 +714,7 @@ function updateHeader(): void {
   if (!sequence.isOpen) $("duration").textContent = fmtTime(engine.duration, engine.fps);
   $<HTMLButtonElement>("undo").disabled = !store.canUndo;
   $<HTMLButtonElement>("redo").disabled = !store.canRedo;
-  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.map((id) => (store.snapshot.mediaErrors?.[id] ? `${id} (${store.snapshot.mediaErrors[id]})` : id)).join(", ") }) : ""].filter(Boolean);
+  const problems = [fileError, store.snapshot.error, store.snapshot.missing.length ? t("main.missingFiles", { missing: store.snapshot.missing.map((id) => (store.snapshot.mediaErrors?.[id] ? `${fileNameOf(store.project, id)} (${store.snapshot.mediaErrors[id]})` : fileNameOf(store.project, id))).join(", ") }) : ""].filter(Boolean);
   if (problems.length) showMessage(problems.join("\n"), "error", fileError && fileErrorCode === PROJECT_TOO_NEW ? updateButton() : undefined);
   // An empty project is not a problem in the editor (the media panel already says what to do).
   const warnings = engine.timeline?.warnings.filter((w) => w !== t("timelineCore.emptyProject")) ?? [];
@@ -757,6 +769,7 @@ $("message").onclick = (e) => {
 
 engine.on("error", (msg) => showMessage(msg, "error"));
 engine.on("time", (t) => {
+  missingCard.update(t);
   if (!sequence.isOpen) $("time").textContent = fmtTime(t, engine.fps);
   timeline.setTime(t, engine.playing || speed.reversing);
   inspector.onTime();
@@ -1134,7 +1147,7 @@ function updatePrep(job: JobSummary): void {
   const running = list.filter((j) => j.status === "running");
   const pct = running.length ? Math.round((running.reduce((a, j) => a + j.progress, 0) / running.length) * 100) : 0;
   el.innerHTML = `${icon("refresh")}<span class="prep-n">${list.length > 1 ? `${list.length} · ` : ""}${pct}%</span>`;
-  const lines = list.map((j) => `${j.label} — ${j.status === "queued" ? t("main.prepQueued") : `${Math.round(j.progress * 100)}%`}`);
+  const lines = list.map((j) => `${j.label} — ${j.status === "queued" ? t("main.prepQueued") : [`${Math.round(j.progress * 100)}%`, leftText(j.left)].filter(Boolean).join(" · ")}`);
   el.dataset.tip = [t("main.prepTitle"), ...lines].join("\n");
   el.setAttribute("aria-label", t("main.prepTitle"));
 }
@@ -1167,7 +1180,8 @@ function showJob(job: JobSummary): void {
   } else if (job.status === "error") {
     body = `<div>${escapeHtml(job.error ?? t("main.error"))}</div>`;
   } else if (job.status === "running" || job.status === "queued") {
-    body = `<div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div>`;
+    const left = job.status === "running" ? leftText(job.left) : "";
+    body = `<div class="bar-line"><div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div>${left ? `<span class="left">${escapeHtml(left)}</span>` : ""}</div>`;
   }
   el.innerHTML = `<div class="row"><b class="t" title="${escapeHtml(title)}">${title}</b><span class="st">${job.status === "running" ? `${stage} ${pct}%`.trim() : statusLabel(job.status)}</span>
     <button class="x ib sm flat" data-tip="${job.status === "running" || job.status === "queued" ? t("common.cancel") : t("common.close")}" aria-label="${job.status === "running" || job.status === "queued" ? t("common.cancel") : t("common.close")}">${icon("close")}</button></div>${body}`;

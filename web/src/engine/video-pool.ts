@@ -13,8 +13,9 @@
  *   loads the ORIGINAL file at the same instant so you can check detail/focus.
  * - "Remove background": once its copy is ready (picture + transparency, at
  *   proxy size, covering only the clip's range) it plays instead of the proxy.
- * - Played in reverse: once the file's reversed copy is ready (src/server/reversed.ts) it
- *   plays forwards, source time p at element time `duration − p`; until then the proxy is
+ * - Played in reverse: once the reversed copy of the clip's stretch is ready
+ *   (src/server/reversed.ts) it plays forwards, source time p at element time `mirror − p`;
+ *   until then, and where a clip widened since plays past what its copy covers, the proxy is
  *   seeked to each frame, muted.
  */
 import { audioGainAt, PREVIEW_SEAM_FADE, sourceTimeAt, type ResolvedClip } from "../../../src/core/timeline.js";
@@ -92,8 +93,10 @@ export class VideoPool {
       const upcoming = !active && c.start > t && c.start - t <= LOOKAHEAD * rate;
       if (!active && !upcoming) continue;
       wanted.add(c.clip.id);
-      const rv = c.reverse ? reversed?.[c.asset.id] : undefined;
-      const back = rv?.state === "ready" ? rv : undefined;
+      const rv = c.reverse ? reversed?.[c.clip.id] : undefined;
+      // The copy holds a stretch of the file: a clip widened since may be playing past it (a wider copy is on its way).
+      const at = sourceTimeAt(c, active ? t : c.start);
+      const back = rv?.state === "ready" && at >= rv.from - 1e-6 && at <= rv.to + 1e-6 ? rv : undefined;
       // Played in reverse with no copy yet: the proxy, seeked to every frame.
       // Too fast for an element (clip speed × preview speed): shown by seeking to every frame, silent.
       const r = c.speed * rate;
@@ -186,10 +189,10 @@ export class VideoPool {
     for (const [id, s] of this.slots) this.release(id, s);
   }
 
-  private slotFor(c: ResolvedClip, cut?: { url: string; start: number }, back?: { url: string; duration: number }): Slot {
+  private slotFor(c: ResolvedClip, cut?: { url: string; start: number }, back?: { url: string; mirror: number }): Slot {
     const url = back ? back.url : cut ? cut.url : this.opts.urlFor(c, "proxy");
     const offset = cut && !back ? cut.start : 0;
-    const mirror = back?.duration;
+    const mirror = back?.mirror;
     let s = this.slots.get(c.clip.id);
     if (s && (s.url !== url || s.mirror !== mirror)) {
       // Proxy became available, the background was removed (or put back), the clip turned around: swap source, keep position.

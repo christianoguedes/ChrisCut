@@ -463,13 +463,14 @@ export const api = {
   journeyStart: () => req<JourneyStart>("GET", "/api/journey/start"),
   journeyPlan: (body: JourneyPlanBody) => req<JourneyPlan & { job: string }>("POST", "/api/journey/plan", body),
   journeyPlanCancel: (job: string) => req<{ canceled: boolean }>("DELETE", `/api/journey/plan/${encodeURIComponent(job)}`),
-  journeyRevise: (body: { plan: JourneyPlan; where?: { step?: string; beat?: string }; text: string; script?: DirectorScript; ordered?: boolean }) =>
+  journeyRevise: (body: { plan: JourneyPlan; where?: { step?: string; beat?: string }; text: string; script?: DirectorScript; ordered?: boolean; request?: { request: string; material: string[]; range?: { start: number; end: number }; chosen: Record<string, string>; newVideo?: boolean } }) =>
     req<{ plan: JourneyPlan; changed: string[]; because?: string }>("POST", "/api/journey/revise", body),
   journeyResolve: (id: string) => req<JourneyPlan>("POST", `/api/journey/${encodeURIComponent(id)}/resolve`, {}),
   journeyLeft: (id: string) => req<{ ok: true }>("POST", `/api/journey/${encodeURIComponent(id)}/left`, {}),
   journeyHold: (id: string) => req<{ ok: true }>("POST", `/api/journey/${encodeURIComponent(id)}/hold`, {}),
   journeyApply: (body: JourneyBuild) => req<{ run: AutoEditRun }>("POST", "/api/journey/apply", body),
   journeyStretches: () => req<{ stretches: Stretch[] }>("GET", "/api/journey/stretches"),
+  journeyRecheck: (run: string) => req<{ stretch: Stretch }>("POST", `/api/journey/stretches/${encodeURIComponent(run)}/recheck`, {}),
   journeyKeepMemory: (id: string) => req<{ ok: true }>("POST", `/api/journey/memory/${encodeURIComponent(id)}/keep`, {}),
   styleForget: (kind: string, field: string, value: string) => req<{ undo: string }>("POST", "/api/learning/style/forget", { kind, field, value }),
   /** Takes a request off the Request screen's chips. */
@@ -523,6 +524,8 @@ export const api = {
   chatDelete: (id: string) => req<ChatState>("POST", "/api/chat/sessions/delete", { id }),
   chatScreen: (screen: ChatScreen) => req<ChatState>("POST", "/api/chat/screen", { screen }),
   importPaths: (paths: string[]) => req<{ ids: string[] }>("POST", "/api/assets", { paths }),
+  /** Points a missing asset at the file the person found; `also`: the other missing ones linked from the same folder. */
+  relinkAsset: (assetId: string, path: string) => req<{ id: string; also: string[] }>("POST", `/api/assets/${encodeURIComponent(assetId)}/relink`, { path }),
   importAnimation: (path: string) => req<{ ids: string[]; folder: string }>("POST", "/api/animations/import", { path }),
   assetFiles: (id: string) => req<{ folder: string; entry: string; own: boolean; files: { path: string; size: number }[]; problems: string[] }>("GET", `/api/assets/${encodeURIComponent(id)}/files`),
   listDir: (path?: string) =>
