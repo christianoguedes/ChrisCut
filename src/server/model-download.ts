@@ -110,7 +110,8 @@ export class ModelDownload {
       model: this.spec.name,
       installed,
       size: file ? size(file) : this.progress?.total || this.spec.size,
-      ...(this.progress ? { downloading: { ...this.progress } } : {}),
+      // (the file is in its place a moment before the download's own end is noted: installed is not downloading)
+      ...(this.progress && !installed ? { downloading: { ...this.progress } } : {}),
       ...(partial ? { partial } : {}),
       ...(this.error && !this.progress ? { error: this.error } : {}),
     };

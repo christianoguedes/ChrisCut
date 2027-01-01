@@ -924,9 +924,33 @@ describe("Opened alone (More actions) and the badge", () => {
     await level("standard").click();
     // "Hide the cuts" on (an earlier test left it off).
     await page.locator("[data-act=cut-zoom]").check();
+    // What the screen shows from the click on (the screen, the journey's review, the marks), for the failure to say:
+    // under load this read found marks and none struck once, and it could not be made to happen again.
+    await page.evaluate(() => {
+      const w = window as unknown as { __trail: { at: number; s: string }[]; __trailTimer: ReturnType<typeof setInterval> };
+      w.__trail = [];
+      const t0 = performance.now();
+      const note = () => {
+        const review = window.__tc().journey.review;
+        const s = JSON.stringify({
+          screen: window.__tc().screen,
+          review: review ? review.map((c) => c.id + (c.enabled ? "+" : "-")).join(" ") : null,
+          marks: [...document.querySelectorAll<HTMLElement>(".script-text .w[data-sug]")].map((e) => `${e.dataset.sug}${e.dataset.sugOn}`).join(" "),
+        });
+        if (w.__trail.at(-1)?.s !== s) w.__trail.push({ at: Math.round(performance.now() - t0), s });
+      };
+      note();
+      w.__trailTimer = setInterval(note, 20);
+    });
     await page.locator("[data-act=journey-next]").click();
     await waitMarks();
-    expect(await struck()).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
+    const got = await struck();
+    const trail = await page.evaluate(() => {
+      const w = window as unknown as { __trail: { at: number; s: string }[]; __trailTimer: ReturnType<typeof setInterval> };
+      clearInterval(w.__trailTimer);
+      return w.__trail.map((x) => `${x.at} ms ${x.s}`);
+    });
+    expect(got, `the screen since the click:\n${trail.join("\n")}`).toEqual(["fala:c0", "fala:c1", "fala:c2", "fala:c3", "outra:a1"]);
     expect(await page.locator("[data-act=journey-secondary]").count()).toBe(0);
     const apply = page.locator(".te-sug-nav [data-act=sug-apply]");
     expect(await apply.textContent()).toBe(tn("script.removeN", 5));

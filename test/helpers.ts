@@ -90,6 +90,24 @@ export async function openSequence(page: Page, clipId: string): Promise<void> {
 }
 
 /**
+ * Waits until every small picture on screen (the library's and the timeline's clips', loaded
+ * two at a time: web/src/ui/thumbs.ts) is there. Two screenshots of the editor are the same
+ * picture only after this: a thumbnail that arrives between them is a difference that stays.
+ */
+export async function thumbsLoaded(page: Page, timeout = 60_000): Promise<void> {
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll<HTMLImageElement>("img.tl-thumb, img.lib-thumb")].every((img) => {
+        const r = img.getBoundingClientRect();
+        const seen = r.width > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+        return !seen || (img.complete && img.naturalWidth > 0);
+      }),
+    null,
+    { timeout },
+  );
+}
+
+/**
  * Bounding box of the first match, with a width. The timeline and the panels draw again
  * (a save's echo, a resize) between two frames, so a match may be gone or empty for a
  * moment: it asks again until `timeout` ms have passed (a loaded machine needs more than a few tries).
