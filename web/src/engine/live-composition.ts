@@ -69,6 +69,12 @@ export class LiveComposition {
   private wantPlay = false;
   /** Bumped on every load: a late onload of an older load is ignored. */
   private gen = 0;
+  /**
+   * A load is on its way: the page still in the frame is the one being replaced. Play waits for the
+   * new one (the old page would play for a moment and the clock would jump back when the new one
+   * starts from the asked time), and the clock stays at the asked time meanwhile.
+   */
+  private loading = false;
   onReady?: () => void;
   onError?: (message: string) => void;
 
@@ -100,6 +106,7 @@ export class LiveComposition {
     this.source = new DOMParser().parseFromString(html, "text/html");
     this.wantTime = time;
     const gen = ++this.gen;
+    this.loading = true;
     this.loaded = new Promise<void>((resolve) => {
       const done = () => {
         if (gen !== this.gen) return resolve();
@@ -107,6 +114,7 @@ export class LiveComposition {
         const wait = () => {
           if (gen !== this.gen) return resolve();
           if (this.ready) {
+            this.loading = false;
             // Play pressed while the page was still loading: it plays, it is not put back to paused.
             if (this.wantPlay) this.play(this.wantTime);
             else this.seek(this.wantTime);
@@ -114,6 +122,7 @@ export class LiveComposition {
             return resolve();
           }
           if (performance.now() - started > 8000) {
+            this.loading = false;
             this.onError?.(t("engine.animationNoResponse"));
             return resolve();
           }
@@ -147,6 +156,8 @@ export class LiveComposition {
   play(from: number): void {
     this.wantTime = from;
     this.wantPlay = true;
+    // The page in the frame is on its way out: the new one plays from here once it is ready.
+    if (this.loading) return;
     const p = this.window?.__player;
     if (!p?.play) return;
     p.seek?.(from);
@@ -158,6 +169,7 @@ export class LiveComposition {
   }
   /** The page's own clock (while playing). */
   get time(): number {
+    if (this.loading) return this.wantTime;
     return this.window?.__player?.getTime?.() ?? this.wantTime;
   }
 

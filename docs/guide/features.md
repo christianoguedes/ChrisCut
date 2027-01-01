@@ -48,6 +48,7 @@
 | Premiere-style keyboard shortcuts (J/K/L, I/O, Ctrl+K, Ctrl+D, Q/W, razor, ripple delete…) | ✅ |
 | Chat with Claude Code inside the editor (acts on your computer, asks before deleting), with model and effort choice | ✅ |
 | Other assistants in the chat: ChatGPT (Codex), Gemini and OpenCode, the official programs over ACP, downloaded on demand or detected if installed | ✅ |
+| An assistant you run outside ChrisCut (a terminal, a code editor) edits the open project with the chat's tools, over MCP: off unless you turn it on, this computer only, with a key | ✅ |
 | Visual log: what is seen in each video and image, scene by scene, written by the assistant in use (in the background for the media on the timeline, or on request) and read by it to edit by what is on screen | ✅ |
 | Search in the footage: find a moment by what it shows, by what is said (its words, or its meaning in any language), by the text written on screen or by its visual log, all in one list by relevance, from a field on the timeline (Ctrl+F: results with a picture, Enter jumps there) and in a media window per file (search, mark a part, add it to the timeline); the picture search runs on your computer with a model downloaded once (about 755 MB), the search by meaning with another (about 345 MB), the text on screen with a small one (about 31 MB); the assistant searches the same way, reads what is written on screen and sees it in the visual logs | ✅ |
 | Guided first-run setup (assistants, keys, transcription, performance, folders), detecting what the computer already has | ✅ |

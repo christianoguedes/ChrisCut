@@ -82,19 +82,28 @@ const api = async <T,>(method: string, url: string, body?: unknown): Promise<{ s
   const text = await r.text();
   return { status: r.status, json: (text ? JSON.parse(text) : undefined) as T };
 };
-const until = async (fn: () => Promise<boolean>, what: string) => {
-  for (let i = 0; i < 400; i++) {
+/**
+ * Waits for a state, by the clock: a job here starts ffmpeg and then the (fake) whisper-cli, two
+ * processes that take a second alone and took more than ten with every test file of the suite
+ * running beside them on four cores. `what` says where it was when the time ran out.
+ */
+const until = async (fn: () => Promise<boolean>, what: string | (() => string)) => {
+  const end = Date.now() + 45_000;
+  while (Date.now() < end) {
     if (await fn()) return;
     await new Promise((r) => setTimeout(r, 25));
   }
-  throw new Error(`timed out: ${what}`);
+  throw new Error(`timed out: ${typeof what === "string" ? what : what()}`);
 };
 async function waitJob(id: string): Promise<JobSummary> {
   let j!: JobSummary;
-  await until(async () => {
-    j = (await api<JobSummary>("GET", `/api/jobs/${id}`)).json;
-    return j.status === "done" || j.status === "error" || j.status === "canceled";
-  }, "job");
+  await until(
+    async () => {
+      j = (await api<JobSummary>("GET", `/api/jobs/${id}`)).json;
+      return j.status === "done" || j.status === "error" || j.status === "canceled";
+    },
+    () => `job ${j?.type} still ${j?.status} at ${Math.round((j?.progress ?? 0) * 100)} %${j?.stage ? ` (${j.stage})` : ""}`,
+  );
   return j;
 }
 const whisperCalls = async (): Promise<string[][]> =>
