@@ -293,6 +293,8 @@ export interface ServerOptions {
   idleRenderMs?: number;
   /** How long after the person's last action the background lane waits before working (ms; default 4 s). */
   backgroundIdleMs?: number;
+  /** Seconds of reversed preview made on each side of what a clip plays (tests; `REVERSE_MARGIN` otherwise). */
+  reverseMargin?: number;
   /** Replaces the graphics card's test encode (tests: a fake GPU; see core/gpu.ts). */
   encoderProbe?: EncoderProbe;
   /**
@@ -515,6 +517,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     media: () => media,
     jobs,
     changed: () => broadcast({ type: "project", reason: "reversed", snapshot: snapshot() }),
+    margin: opts.reverseMargin,
   });
   registerReversedRoutes(app, () => lp.dir);
   // Auto reframe: the analysis of a clip, then its keyframes (reframe.ts). The model is created with the settings below.

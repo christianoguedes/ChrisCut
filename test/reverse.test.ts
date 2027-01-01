@@ -19,6 +19,10 @@ import { chromium, type Browser, type Page } from "playwright";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { t } from "../src/i18n/index.js";
 import { comparePreview } from "./compare.js";
+import { readdirSync } from "node:fs";
+import { CACHE_DIR } from "../src/core/proxy.js";
+import { pieceFor, playedPiece, redundantPieces, REVERSE_MARGIN, wantedPiece } from "../src/server/reversed.js";
+import type { ProjectSnapshot } from "../src/server/types.js";
 
 /**
  * The source frame number each frame of a video shows: the sources here write frame N's luma as
@@ -313,10 +317,15 @@ describe("reverse: preview and editor", () => {
     await srv?.close();
   });
 
-  it("the snapshot carries the file's reversed copy, ready, as long as its frames", async () => {
-    const snap = (await (await fetch(srv.url + "/api/project")).json()) as { reversed?: Record<string, { state: string; url: string; duration: number }> };
-    expect(snap.reversed?.b).toMatchObject({ state: "ready", duration: 4 });
-    const res = await fetch(srv.url + snap.reversed!.b.url);
+  it("the snapshot carries each clip's reversed copy, ready: a file this short is copied whole, once", async () => {
+    const snap = (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+    // (what each clip plays and 30 s around it is all of the 4 s)
+    expect(snap.reversed?.r).toMatchObject({ state: "ready", mirror: 4, from: 0, to: 4 });
+    expect(snap.reversed?.r2).toEqual(snap.reversed?.r);
+    expect(snap.reversed?.f).toBeUndefined();
+    const jobs = (await (await fetch(srv.url + "/api/jobs")).json()) as { type: string }[];
+    expect(jobs.filter((j) => j.type === "reverse")).toHaveLength(1);
+    const res = await fetch(srv.url + (snap.reversed!.r as { url: string }).url);
     expect(res.status).toBe(200);
     await res.arrayBuffer();
   });
@@ -358,5 +367,150 @@ describe("reverse: preview and editor", () => {
 
   it("no errors in the page", () => {
     expect(errors).toEqual([]);
+  });
+});
+
+describe("reverse: the preview's copy holds the stretch a clip plays", () => {
+  it("what is copied: the clip's frames, and whole seconds with a margin around them", () => {
+    // 30 fps, a file of 10 minutes. A clip playing 100..103 s.
+    const total = 18000;
+    expect(playedPiece(100, 103, 30, total)).toEqual({ lo: 2999, hi: 3090 });
+    expect(wantedPiece(100, 103, 30, total)).toEqual({ lo: (100 - REVERSE_MARGIN) * 30, hi: (103 + REVERSE_MARGIN) * 30 - 1 });
+    expect(wantedPiece(100.4, 102.6, 30, total, 2)).toEqual({ lo: 98 * 30, hi: 105 * 30 - 1 });
+    // Never past the file's ends; a short file is copied whole.
+    expect(wantedPiece(5, 8, 30, total)).toEqual({ lo: 0, hi: 38 * 30 - 1 });
+    expect(wantedPiece(590, 600, 30, total)).toEqual({ lo: 560 * 30, hi: total - 1 });
+    expect(wantedPiece(0.5, 3.5, 30, 120)).toEqual({ lo: 0, hi: 119 });
+    expect(playedPiece(0, 4, 30, 120)).toEqual({ lo: 0, hi: 119 });
+    // The copy made for a clip covers what it plays, at any frame rate.
+    for (const fps of [23.976, 25, 29.97, 30, 60])
+      for (const [a, b] of [[0, 1], [12.345, 12.9], [100, 250.01]] as const) {
+        // (with no margin at all too: a copy that did not cover its clip would be made again and again)
+        for (const margin of [0, 1, REVERSE_MARGIN]) {
+          const want = wantedPiece(a, b, fps, 1e6, margin);
+          const played = playedPiece(a, b, fps, 1e6);
+          expect(pieceFor([want], played)).toEqual({ full: want });
+          expect(played.lo / fps).toBeLessThanOrEqual(a);
+          expect((played.hi + 1) / fps).toBeGreaterThanOrEqual(b);
+        }
+      }
+  });
+
+  it("which copy a clip plays from: the shortest that covers it, else the one with most of it; a copy inside another is not kept", () => {
+    const a = { lo: 300, hi: 599, name: "a" };
+    const b = { lo: 0, hi: 1199, name: "b" };
+    const c = { lo: 2000, hi: 2500, name: "c" };
+    expect(pieceFor([b, a, c], { lo: 320, hi: 500 })).toEqual({ full: a });
+    expect(pieceFor([a, c], { lo: 150, hi: 700 })).toEqual({ part: a });
+    expect(pieceFor([a, c], { lo: 550, hi: 2100 })).toEqual({ part: c });
+    expect(pieceFor([a, c], { lo: 700, hi: 900 })).toEqual({ part: undefined });
+    expect(redundantPieces([a, b, c])).toEqual([a]);
+    expect(redundantPieces([a, c])).toEqual([]);
+    // The same stretch twice (an older version's copy of the whole file and a new one): one stays.
+    expect(redundantPieces([b, { ...b, name: "b2" }])).toHaveLength(1);
+  });
+
+  describe("in the editor", () => {
+    let dir: string;
+    let file: string;
+    let srv: RunningServer;
+    let browser: Browser;
+    let page: Page;
+    const errors: string[] = [];
+    const snap = async () => (await (await fetch(srv.url + "/api/project")).json()) as ProjectSnapshot;
+    const put = async (change: (p: ProjectSnapshot["project"]) => void) => {
+      const s = await snap();
+      change(s.project);
+      expect((await fetch(srv.url + "/api/project", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(s.project) })).status).toBe(200);
+    };
+    const copies = () => readdirSync(path.join(dir, CACHE_DIR, "reversed")).filter((n) => n.endsWith(".mp4")).map((n) => n.replace(/^.*-[0-9a-f]{16}_/, ""));
+    const reverseJobs = async () => ((await (await fetch(srv.url + "/api/jobs")).json()) as { type: string }[]).filter((j) => j.type === "reverse").length;
+    /** The files the preview's video elements play. */
+    const playing = () => page.evaluate(() => [...document.querySelectorAll("video")].map((v) => decodeURIComponent(new URL(v.src).pathname)));
+    /** The preview at timeline time `tt` against the render of the project as it is. */
+    const sameAsRender = async (tt: number, name: string) => {
+      const out = (await render(await loadProject(file), { output: path.join(dir, `${name}.mp4`) })).output;
+      const k = Math.floor(tt * 30);
+      const shot = path.join(dir, `${name}-${tt}.png`);
+      await comparePreview(page, out, k / 30 + 0.004, shot);
+      const rendered = await barCentre(["-ss", String(k / 30 - 1 / 120), "-i", out]);
+      const shown = await barCentre(["-i", shot]);
+      expect(rendered).toBeGreaterThan(0);
+      expect(Math.abs(shown - rendered) * 640).toBeLessThan(2);
+    };
+
+    beforeAll(async () => {
+      dir = await freshDir("reverse-stretch");
+      // 640×360, 30 fps, 12 s: a white bar 20 px wide whose left edge is at 5 N px (around the picture) in frame N.
+      // (a name with a space and an accent: the copy is named after it)
+      await runFfmpeg([
+        "-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=12,format=yuv420p,geq=lum='if(between(mod(X-5*N+64000,640),0,19),235,16)':cb=128:cr=128",
+        "-f", "lavfi", "-i", "sine=frequency=440:d=12",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-g", "15", "-c:a", "aac", "-shortest",
+        path.join(dir, "vídeo invertido.mp4"),
+      ]);
+      file = path.join(dir, "Stretch.chris");
+      await saveProject(file, {
+        format: { aspect: "16:9", fps: 30 },
+        assets: [{ id: "b", type: "video", path: "vídeo invertido.mp4" }],
+        tracks: [{ id: "v1" }, { id: "v2" }],
+        clips: [{ id: "r", asset: "b", track: "v1", start: 0, in: 5, out: 6, reverse: true }],
+        render: { output: "out/stretch.mp4" },
+      } as ProjectInput);
+      srv = await startServer({ projectFile: file, port: 0, log: false, reverseMargin: 1 });
+      browser = await chromium.launch();
+      page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
+      await page.goto(srv.url);
+      await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+    }, 240_000);
+
+    afterAll(async () => {
+      await browser?.close();
+      await srv?.close();
+    });
+
+    it("a clip playing one second of twelve gets a copy of three: that second and the margin", async () => {
+      await expect.poll(async () => (await snap()).reversed?.r?.state, { timeout: 120_000 }).toBe("ready");
+      const r = (await snap()).reversed!.r!;
+      expect(r).toMatchObject({ state: "ready", mirror: 7, from: 4, to: 7 });
+      expect(copies()).toEqual(["120_209.mp4"]);
+      const res = await fetch(srv.url + (r as { url: string }).url);
+      expect(res.status).toBe(200);
+      await res.arrayBuffer();
+      // Nothing outside the folder is served.
+      expect((await fetch(srv.url + "/reversed/" + encodeURIComponent("../proxies/x.mp4"))).status).toBe(404);
+      await sameAsRender(0.5, "one");
+      // The page was open while the copy was made: it plays it now, not the proxy frame by frame.
+      await expect.poll(playing).toEqual([expect.stringMatching(/^\/reversed\/vídeo invertido-[0-9a-f]{16}_120_209\.mp4$/)]);
+    }, 240_000);
+
+    it("another clip inside what the copy holds plays from it at once: nothing is made", async () => {
+      const before = await reverseJobs();
+      await put((p) => void p.clips.push({ id: "r2", asset: "b", track: "v2", start: 2, in: 4.5, out: 6.5, reverse: true } as (typeof p.clips)[number]));
+      const s = await snap();
+      expect(s.reversed?.r2).toEqual(s.reversed?.r);
+      expect(await reverseJobs()).toBe(before);
+      await put((p) => void p.clips.splice(1));
+    });
+
+    it("widened past the margin, a wider copy is made and takes the place of the first", async () => {
+      await put((p) => Object.assign(p.clips[0]!, { in: 1, out: 9 }));
+      // At once: the clip still has what its copy covers (more is on its way), or the wider copy already.
+      const now = (await snap()).reversed!.r!;
+      expect(now.state).toBe("ready");
+      await expect.poll(async () => (await snap()).reversed?.r, { timeout: 120_000 }).toEqual({ state: "ready", url: expect.stringMatching(/_0_299\.mp4$/), mirror: 10, from: 0, to: 10 });
+      expect(copies()).toEqual(["0_299.mp4"]);
+      // The clip plays 9 → 1 s: a moment that was in the first copy and one on each side of it.
+      await sameAsRender(3.5, "wide");
+      await sameAsRender(1, "wide");
+      await sameAsRender(6.5, "wide");
+      await expect.poll(playing).toEqual([expect.stringMatching(/_0_299\.mp4$/)]);
+    }, 300_000);
+
+    it("no errors in the page", () => {
+      expect(errors).toEqual([]);
+    });
   });
 });

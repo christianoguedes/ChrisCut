@@ -447,3 +447,48 @@ describe("video pool: the preview's speed", () => {
     expect(Math.abs(el.currentTime - t)).toBeLessThan(0.1);
   });
 });
+
+describe("video pool: a clip played in reverse", () => {
+  // Source 5..25 s played from the top down: timeline t shows source 25 − t.
+  const list = () => timeline([{ id: "c1", asset: "v", track: "v1", start: 0, in: 5, out: 25, reverse: true }]);
+  const sync = (t: number, reversed: Parameters<VideoPool["sync"]>[8], playing = false) => {
+    for (let i = 0; i < 30; i++) {
+      pool.sync(list(), t, playing, FPS, undefined, undefined, undefined, undefined, reversed, 1);
+      for (const v of FakeVideo.made) v.advance(TICK);
+      now += TICK * 1000;
+    }
+    return FakeVideo.made[0]!;
+  };
+
+  it("R1: with no copy yet the proxy is shown frame by frame, silent; the copy plays once it is there", () => {
+    const el = sync(3, { c1: { state: "working", progress: 0.2 } }, true);
+    expect(el.src).toBe("/media/v?variant=proxy");
+    expect(el.paused).toBe(true);
+    expect(el.muted).toBe(true);
+    expect(Math.abs(el.currentTime - 22)).toBeLessThan(1 / FPS);
+    // The copy holds 0..40 s last first: source p is at 40 − p.
+    sync(3, { c1: { state: "ready", url: "/reversed/v_0_1199.mp4", mirror: 40, from: 0, to: 40 } });
+    expect(el.src).toBe("/reversed/v_0_1199.mp4");
+    expect(Math.abs(el.currentTime - 18)).toBeLessThan(1 / FPS);
+    expect(el.muted).toBe(false);
+  });
+
+  it("R2: a copy of a stretch plays what it covers; past it (the clip was widened) the proxy is shown, and the wider copy takes over", () => {
+    // The copy holds source 10..20 s (the clip played 11..19 before it was widened to 5..25).
+    const part = { c1: { state: "ready" as const, url: "/reversed/v_300_599.mp4", mirror: 20, from: 10, to: 20, more: 0.4 } };
+    const el = sync(8, part);
+    expect(el.src).toBe("/reversed/v_300_599.mp4");
+    expect(Math.abs(el.currentTime - 3)).toBeLessThan(1 / FPS);
+    // Source 23 s is not in it: the proxy, at that frame, silent.
+    sync(2, part);
+    expect(el.src).toBe("/media/v?variant=proxy");
+    expect(Math.abs(el.currentTime - 23)).toBeLessThan(1 / FPS);
+    expect(el.muted).toBe(true);
+    // The wider copy is ready: the same moment from it.
+    sync(2, { c1: { state: "ready", url: "/reversed/v_0_1199.mp4", mirror: 40, from: 0, to: 40 } });
+    expect(el.src).toBe("/reversed/v_0_1199.mp4");
+    expect(Math.abs(el.currentTime - 17)).toBeLessThan(1 / FPS);
+    expect(el.muted).toBe(false);
+    expect(FakeVideo.made).toHaveLength(1);
+  });
+});

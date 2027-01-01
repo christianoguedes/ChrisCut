@@ -534,8 +534,10 @@ export class Inspector {
       if (canReverse(this.store, c.id)) {
         reverseBtn = iconButton("reverse", t("inspector.reverse"), () => this.apply(reversed(this.store, c.id)), { cls: `sm${c.reverse ? " on" : ""}`, data: { act: "reverse" } });
         reverseBtn.setAttribute("aria-pressed", String(!!c.reverse));
-        const rs = c.reverse ? this.store.snapshot.reversed?.[c.asset] : undefined;
-        if (rs?.state === "working") reverseMark = stateBadge("reverse-state", "working", t("inspector.reverseWorking", { pct: Math.round(rs.progress * 100) }), `${Math.round(rs.progress * 100)}%`);
+        const rs = c.reverse ? this.store.snapshot.reversed?.[c.id] : undefined;
+        // (a clip widened past its copy: the wider one on its way counts the same)
+        const pct = rs?.state === "working" ? rs.progress : rs?.state === "ready" ? rs.more : undefined;
+        if (pct !== undefined) reverseMark = stateBadge("reverse-state", "working", t("inspector.reverseWorking", { pct: Math.round(pct * 100) }), `${Math.round(pct * 100)}%`);
         else if (rs?.state === "error") reverseMark = stateBadge("reverse-state", "error", t("inspector.reverseFailed", { message: rs.error }));
       }
       speedCell = h(
