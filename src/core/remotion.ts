@@ -303,24 +303,39 @@ export class RemotionCompileError extends Error {
 }
 const bundles = new Map<string, BundleState>();
 
+const SOURCE_LOADER: Record<string, "tsx" | "ts" | "jsx" | "js"> = { ".tsx": "tsx", ".ts": "ts", ".mts": "ts", ".cts": "ts", ".jsx": "jsx", ".js": "jsx", ".mjs": "js", ".cjs": "js" };
+
 /**
- * An empty code file is refused: most often it is one being written (an editor
- * or the assistant truncates, then writes), and a TypeScript import from it
- * would compile to `undefined` (esbuild cannot tell a missing export from a
- * type), so the live page would mount nothing. The clip keeps its last good
- * build and the write that follows builds again.
+ * The animation's own code files, read ONCE each, here, and handed to esbuild
+ * (`overlay`: texts that stand in for files, nothing read for those).
+ *
+ * An empty code file is refused: most often it is one being written (an editor,
+ * the assistant or a test truncates, then writes), and a TypeScript import from
+ * it would compile to `undefined` (esbuild cannot tell a missing export from a
+ * type), so the live page would be handed a <Composition> with no component and
+ * throw. The clip keeps its last good build and the write that follows builds
+ * again. One read, because a check here followed by esbuild's own read left a
+ * moment in between for the file to be emptied: the build then passed with the
+ * missing component (seen as a page error in the editor's tests, on a busy
+ * machine). Every build of an animation's code goes through this.
  */
-const EMPTY_SOURCE: import("esbuild").Plugin = {
-  name: "chris-empty-source",
-  setup(b) {
-    b.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (a) => {
-      if (a.path.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
-      const text = await readFile(a.path, "utf8").catch(() => null);
-      if (text === null || text.trim()) return undefined;
-      return { errors: [{ text: t("remotion.emptyFile", { file: path.basename(a.path) }) }] };
-    });
-  },
-};
+function sourceFiles(overlay?: () => ReadonlyMap<string, string>): import("esbuild").Plugin {
+  return {
+    name: "chris-source",
+    setup(b) {
+      b.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (a) => {
+        if (a.namespace !== "file" || a.path.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
+        const loader = SOURCE_LOADER[path.extname(a.path).toLowerCase()];
+        if (!loader) return undefined;
+        const text = overlay?.().get(path.resolve(a.path)) ?? (await readFile(a.path, "utf8").catch(() => null));
+        // A file that cannot be read: esbuild says so itself.
+        if (text === null) return undefined;
+        if (!text.trim()) return { errors: [{ text: t("remotion.emptyFile", { file: path.basename(a.path) }) }] };
+        return { contents: text, loader, resolveDir: path.dirname(a.path) };
+      });
+    },
+  };
+}
 
 const ASSET_LOADERS = Object.fromEntries(
   [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".mp4", ".webm", ".mov", ".woff", ".woff2", ".ttf", ".otf"].map((e) => [e, "file" as const]),
@@ -358,7 +373,7 @@ export async function bundleFiles(entry: string, key: string, publicPath: string
             b.onResolve({ filter: exact }, (a) => ({ path: a.path, external: true }));
           },
         },
-        EMPTY_SOURCE,
+        sourceFiles(),
       ],
       loader: { ...ASSET_LOADERS, ".js": "jsx" },
       publicPath: publicPath.replace(/\/$/, ""),
@@ -410,7 +425,6 @@ interface PreviewState {
   last: Promise<unknown>;
 }
 const previews = new Map<string, PreviewState>();
-const OVERLAY_LOADER: Record<string, "tsx" | "ts" | "jsx" | "js"> = { ".tsx": "tsx", ".ts": "ts", ".mts": "ts", ".cts": "ts", ".jsx": "jsx", ".js": "jsx", ".mjs": "js", ".cjs": "js" };
 
 /**
  * The module as it would be with `overlay` (absolute file → text) in place of
@@ -441,16 +455,8 @@ export async function previewBundle(entry: string, publicPath: string, overlay: 
             b.onResolve({ filter: exact }, (a) => ({ path: a.path, external: true }));
           },
         },
-        {
-          name: "chris-overlay",
-          setup(b) {
-            b.onLoad({ filter: /.*/ }, (a) => {
-              const text = state.overlay.get(path.resolve(a.path));
-              const loader = OVERLAY_LOADER[path.extname(a.path).toLowerCase()];
-              return text === undefined || !loader ? undefined : { contents: text, loader, resolveDir: path.dirname(a.path) };
-            });
-          },
-        },
+        // The edit being dragged in place of its file; the other files as they are on disk, never an empty one.
+        sourceFiles(() => state.overlay),
       ],
       loader: { ...ASSET_LOADERS, ".js": "jsx" },
       publicPath: publicPath.replace(/\/$/, ""),

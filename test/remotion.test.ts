@@ -20,7 +20,7 @@ import { ffmpegPath, runFfprobe } from "../src/core/ffmpeg.js";
 import { loadProject } from "../src/core/project-io.js";
 import { ProbeCache, probe } from "../src/core/probe.js";
 import { REMOTION_KIT } from "../src/core/remotion-kit-lock.js";
-import { bundleFiles, isRemotionPath, pageHtml, renderRemotion } from "../src/core/remotion.js";
+import { bundleFiles, isRemotionPath, pageHtml, previewBundle, renderRemotion } from "../src/core/remotion.js";
 import { remotionVariables } from "../src/core/remotion-props.js";
 import { remotionPublicSrc, remotionSequenceModel } from "../src/core/remotion-sequence.js";
 import {
@@ -250,6 +250,32 @@ describe("a Remotion animation: probe and render", () => {
     await expect(probe(bad)).rejects.toThrow(/code has an error: Tarja\.tsx:\d+:\d+: Unexpected end of file/);
   });
 
+  it("a code file caught empty (being written) is refused by every build, the drag's preview too: never a component that is undefined", async () => {
+    const mid = path.join(dir, "meio");
+    await cp(FIXTURE, mid, { recursive: true });
+    const entry = path.join(mid, "src", "index.ts");
+    const tarja = path.join(mid, "src", "Tarja.tsx");
+    const rootFile = path.join(mid, "src", "Root.tsx");
+    const code = await readFile(tarja, "utf8");
+    // Whole: both builds give the module, and the preview's has the text handed over in the file's place.
+    expect(new TextDecoder().decode((await bundleFiles(entry, "meio-1", "/b")).get("bundle.js")!.contents)).toContain("Ana Souza");
+    const edited = await previewBundle(entry, "/b", new Map([[tarja, code.replace("width: 320", "width: 333")]]));
+    expect(edited).toContain("width: 333");
+    expect(await readFile(tarja, "utf8")).toBe(code);
+    // The component's file is empty on disk: its import would compile to `undefined`, and the page would throw
+    // "A value of `undefined` was passed to the `component` prop".
+    await writeFile(tarja, "");
+    const empty = t("remotion.emptyFile", { file: "Tarja.tsx" });
+    await expect(bundleFiles(entry, "meio-2", "/b")).rejects.toThrow(empty);
+    await expect(previewBundle(entry, "/b", new Map([[rootFile, await readFile(rootFile, "utf8")]]))).rejects.toThrow(empty);
+    // With its text handed over the preview does not read the file: it builds.
+    expect(await previewBundle(entry, "/b", new Map([[tarja, code]]))).toContain("width: 320");
+    // Written again: both build.
+    await writeFile(tarja, code);
+    expect((await bundleFiles(entry, "meio-3", "/b")).has("bundle.js")).toBe(true);
+    expect(await previewBundle(entry, "/b", new Map())).toContain("width: 320");
+  });
+
   it("Google Fonts: @remotion/google-fonts is part of Remotion's install and compiles (the fonts come from Google when it runs)", async () => {
     expect(REMOTION_KIT.find((p) => p.path === "@remotion/google-fonts")?.version).toBe("4.0.549");
     const gf = path.join(dir, "fonte");
@@ -477,7 +503,8 @@ describe("a Remotion clip in the editor", () => {
     clipId = s.project.clips.find((c) => c.asset === assetId)!.id;
     browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
     page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
-    page.on("pageerror", (e) => errors.push(e.message));
+    // With the test that was running and the stack: "an error" alone never said which step of the editor threw.
+    page.on("pageerror", (e) => errors.push(`during "${expect.getState().currentTestName ?? "setup"}": ${e.stack || e.message}`));
     // The code beside the preview (these tests use it with the timeline); the floating window has its own test.
     await page.addInitScript(() => (localStorage.setItem("chrisCut.chatOpen", "0"), localStorage.getItem("chrisCut.codeFloating") ?? localStorage.setItem("chrisCut.codeFloating", "0")));
     await page.goto(srv.url);
