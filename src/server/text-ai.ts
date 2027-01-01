@@ -16,7 +16,7 @@
  *   POST   /api/text-ai/passages   {assetId, instructions?, job?}            → {job, ranges: [{from, to, why}]}  (word ids of the file's transcript)
  *   POST   /api/text-ai/summary    {targetSeconds, instructions?, revision?, pauseMin?, job?} → {job, revision, cuts: [{from, to, note}]}  (script indices to remove)
  *   POST   /api/text-ai/keywords   {revision?, job?}                         → {job, revision, words: number[]}  (script indices)
- *   POST   /api/text-ai/highlights {revision?, count?, job?}                 → {job, revision, items: [{title, from, to, quote}]}
+ *   POST   /api/text-ai/highlights {revision?, count?, avoid?, job?}         → {job, revision, items: [{title, from, to, quote, score?, reason?}]} (best first; `avoid`: ranges already found)
  *   POST   /api/text-ai/translate  {language, items?: [{text, context?}], job?} → {job, language, texts}  (one text per caption: `items`, else the project's captions)
  *   GET    /api/text-ai/revision                                             → {revision}  (of the script as it is now)
  *   GET    /api/text-ai/:job                                                 → {job, kind, state, progress, error?, result?}
@@ -88,6 +88,11 @@ const TRANSLATE_ROUNDS = 3;
 /** Length of a highlight (s). */
 export const HIGHLIGHT_MIN = 15;
 export const HIGHLIGHT_MAX = 60;
+/** Most highlights one request answers, and most ranges it is told to keep away from. */
+export const HIGHLIGHTS_AT_ONCE = 10;
+const HIGHLIGHTS_AVOID = 30;
+/** Longest reason kept for a highlight's score. */
+const HIGHLIGHT_REASON = 160;
 /**
  * Most words passages, summary and highlights send in their one request (W11):
  * above it they answer `textAi.tooLong` instead of sending a text the model would
@@ -552,7 +557,9 @@ Rules:
 - from and to: the script indices of its first and last word (inclusive), both played words.
 - title: a short title for the short video, at most 60 characters, in the interface language (given in the request).
 - quote: the first sentence of the stretch, as the script says it.
-- Highlights do not overlap. List them best first, at most the number asked.
+- score: 0 to 100, how well this stretch would hold a viewer as a short video on its own: the strength of its first sentence, one complete idea, something felt or learned, a clear ending. Be strict and use the whole scale: 85 or more only for a stretch that needs nothing else, 50 to 70 for one that works but is ordinary, under 50 for one that leans on the rest of the video.
+- reason: one short sentence (at most 120 characters) that says what makes it work or what holds it back, in the interface language.
+- Highlights do not overlap each other, nor a range the request lists as already found. List them best first, at most the number asked; fewer when the video has fewer.
 
 Answer only with the requested JSON.`;
 
@@ -566,25 +573,31 @@ const HIGHLIGHTS_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["title", "from", "to", "quote"],
-        properties: { title: { type: "string" }, from: { type: "integer" }, to: { type: "integer" }, quote: { type: "string" } },
+        required: ["title", "from", "to", "quote", "score", "reason"],
+        properties: { title: { type: "string" }, from: { type: "integer" }, to: { type: "integer" }, quote: { type: "string" }, score: { type: "integer" }, reason: { type: "string" } },
       },
     },
   },
 } as const;
 
 async function highlights(host: TextAiHost, rt: Runtime, body: Record<string, unknown>, signal: AbortSignal) {
-  const count = Math.max(1, Math.min(5, Math.round(Number(body.count ?? 3)) || 3));
+  const count = Math.max(1, Math.min(HIGHLIGHTS_AT_ONCE, Math.round(Number(body.count ?? 3)) || 3));
   const s = await scriptFor(host, body.revision);
   const n = s.doc.tokens.length;
   guardLength(scriptWords(s.doc));
-  type Item = { title: string; from: number; to: number; quote: string; asked?: { from: number; to: number } };
+  type Item = { title: string; from: number; to: number; quote: string; score?: number; reason?: string; asked?: { from: number; to: number } };
+  // Ranges already found (the screen's "more"): what comes back never overlaps one.
+  const avoid = z
+    .array(z.object({ from: intIn(0, n - 1), to: intIn(0, n - 1) }))
+    .max(HIGHLIGHTS_AVOID)
+    .catch([])
+    .parse(body.avoid ?? []);
   // Too short for even one highlight: nothing to ask.
   if (scriptSeconds(s.doc) < HIGHLIGHT_MIN) return { revision: s.revision, items: [] as Item[] };
   const schema = z.object({
     items: z.array(
       z
-        .object({ title: z.string(), from: intIn(0, n - 1), to: intIn(0, n - 1), quote: z.string().default("") })
+        .object({ title: z.string(), from: intIn(0, n - 1), to: intIn(0, n - 1), quote: z.string().default(""), score: z.number().optional().catch(undefined), reason: z.string().optional().catch(undefined) })
         .refine((r) => r.from <= r.to, "from must be less than or equal to to"),
     ),
   });
@@ -597,7 +610,8 @@ async function highlights(host: TextAiHost, rt: Runtime, body: Record<string, un
       const len = badLength(it);
       return len === null ? [] : [`items.${i}: lasts ${len.toFixed(1)} s; a highlight lasts ${HIGHLIGHT_MIN} to ${HIGHLIGHT_MAX} s`];
     });
-  const prompt = `Highlights wanted: up to ${count}. The edit's words span ${scriptSeconds(s.doc).toFixed(1)} s. ${interfaceLanguage()}\n<script>\n${scriptForModel(host.project(), s)}\n</script>`;
+  const found = avoid.length ? ` Already found (script indices, first-last): ${avoid.map((r) => `${r.from}-${r.to}`).join(", ")}.` : "";
+  const prompt = `Highlights wanted: up to ${count}.${found} The edit's words span ${scriptSeconds(s.doc).toFixed(1)} s. ${interfaceLanguage()}\n<script>\n${scriptForModel(host.project(), s)}\n</script>`;
   const a = await askValid(rt, HIGHLIGHTS_SYSTEM, HIGHLIGHTS_SCHEMA, schema, prompt, signal, { check, lenient: true });
   await stillSame(host, s);
   const items: Item[] = [];
@@ -608,10 +622,22 @@ async function highlights(host: TextAiHost, rt: Runtime, body: Record<string, un
     const r = snapRangeToPauses(s, it0.from, it0.to, "kept");
     const moved = (r.from !== it0.from || r.to !== it0.to) && badLength({ ...it0, ...r }) === null;
     const it = moved ? { ...it0, ...r } : it0;
-    if (items.some((o) => it.from <= o.to && o.from <= it.to)) continue;
-    items.push({ title: it.title.trim().slice(0, 60), from: it.from, to: it.to, quote: it.quote.trim(), ...(moved ? { asked: { from: it0.from, to: it0.to } } : {}) });
+    if ([...items, ...avoid].some((o) => it.from <= o.to && o.from <= it.to)) continue;
+    const score = typeof it.score === "number" && Number.isFinite(it.score) ? Math.max(0, Math.min(100, Math.round(it.score))) : undefined;
+    const reason = it.reason?.trim().slice(0, HIGHLIGHT_REASON);
+    items.push({
+      title: it.title.trim().slice(0, 60),
+      from: it.from,
+      to: it.to,
+      quote: it.quote.trim(),
+      ...(score !== undefined ? { score } : {}),
+      ...(reason ? { reason } : {}),
+      ...(moved ? { asked: { from: it0.from, to: it0.to } } : {}),
+    });
   }
-  return { revision: s.revision, items };
+  // Best first: by the score when the model gave one (its own order otherwise, and between equals).
+  const order = items.map((it, i) => ({ it, i })).sort((a, b) => (b.it.score ?? -1) - (a.it.score ?? -1) || a.i - b.i);
+  return { revision: s.revision, items: order.map((o) => o.it) };
 }
 
 // ------------------------------------------------------------------ translated captions

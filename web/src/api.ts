@@ -203,7 +203,8 @@ export interface TextAiKeywordsAnswer {
 export interface TextAiHighlightsAnswer {
   job: string;
   revision: string;
-  items: { title: string; from: number; to: number; quote: string }[];
+  /** Best first. `score` 0–100 (how well the stretch holds alone, the AI's estimate) with its `reason`, when the AI gave them. */
+  items: { title: string; from: number; to: number; quote: string; score?: number; reason?: string }[];
 }
 /** `texts`: one translated text per caption sent (or per project caption, in stored order); `language` canonical BCP 47. */
 export interface TextAiTranslateAnswer {
@@ -415,8 +416,8 @@ export const api = {
   textAiSummary: (b: { targetSeconds: number; instructions?: string; revision?: string } & TextAiJobOption) => req<TextAiSummaryAnswer>("POST", "/api/text-ai/summary", b),
   /** Key words of the edit (for key-word captions). */
   textAiKeywords: (b: { revision?: string } & TextAiJobOption = {}) => req<TextAiKeywordsAnswer>("POST", "/api/text-ai/keywords", b),
-  /** Highlights for short videos; `count` 1–5, default 3. */
-  textAiHighlights: (b: { revision?: string; count?: number } & TextAiJobOption = {}) => req<TextAiHighlightsAnswer>("POST", "/api/text-ai/highlights", b),
+  /** Highlights for short videos; `count` 1–10, default 3; `avoid`: the ranges already found, so others come back. */
+  textAiHighlights: (b: { revision?: string; count?: number; avoid?: { from: number; to: number }[] } & TextAiJobOption = {}) => req<TextAiHighlightsAnswer>("POST", "/api/text-ai/highlights", b),
   /** Captions (`items`, else the project's) translated to `language` (BCP 47); the project is not changed. */
   textAiTranslate: (b: { language: string; items?: { text: string; context?: string }[] } & TextAiJobOption) => req<TextAiTranslateAnswer>("POST", "/api/text-ai/translate", b),
   /** Cancels a job by its id, or every running job of a kind; answers how many were running. */

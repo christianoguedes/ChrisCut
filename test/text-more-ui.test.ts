@@ -318,4 +318,67 @@ describe("Highlights (E3)", () => {
     await page.unroute("**/api/text-ai/highlights");
     expect(errors).toEqual([]);
   });
+
+  it("＋ finds others next to the ones found; each card shows its score, the reason in the tooltip, best first", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const asked: { count?: number; avoid?: { from: number; to: number }[] }[] = [];
+    await page.route("**/api/text-ai/highlights", async (route) => {
+      const body = route.request().postDataJSON() as { revision?: string; count?: number; avoid?: { from: number; to: number }[] };
+      asked.push(body);
+      await gate;
+      await route.fulfill({
+        json: {
+          job: "x",
+          revision: body.revision,
+          items: [
+            { title: "Meio", from: 9, to: 9, quote: "fácil", score: 40 },
+            { title: "Final", from: 6, to: 8, quote: "edição é muito", score: 91, reason: "Opens with a promise and closes the idea." },
+          ],
+        },
+      });
+    });
+    await openMore();
+    await page.locator('.tmo-item[data-act="more-highlights"]').click();
+    // The one found before has no score (an answer without one): no mark, nothing asked.
+    expect(await page.locator(".tmo-card").count()).toBe(1);
+    expect(await page.locator(".tmo-score").count()).toBe(0);
+    const more = page.locator('.tmo-hl [data-act="hl-more"]');
+    expect(await more.getAttribute("data-tip")).toBe(t("textMore.moreTip"));
+    await more.click();
+    // While it looks: the card found stays, three grey ones under it, and no second "more".
+    await page.locator(".tmo-hl .ab-skel:not(.failed)").waitFor({ state: "visible" });
+    expect(await page.locator(".tmo-hl .ab-skel-card").count()).toBe(3);
+    expect(await page.locator(".tmo-card .tmo-card-title").allTextContents()).toEqual(["Abertura"]);
+    expect(await more.count()).toBe(0);
+    await expect.poll(() => asked.length).toBe(1);
+    // It names what was found, so others come back.
+    expect(asked[0]).toMatchObject({ count: 3, avoid: [{ from: 0, to: 3 }] });
+    release();
+    await expect.poll(() => page.locator(".tmo-card").count()).toBe(3);
+    expect(await page.locator(".tmo-hl .ab-skel").count()).toBe(0);
+    // Best first; the one without a score last.
+    expect(await page.locator(".tmo-card .tmo-card-title").allTextContents()).toEqual(["Final", "Meio", "Abertura"]);
+    expect(await page.locator(".tmo-title").textContent()).toBe(tn("textMore.title", 3));
+    const marks = page.locator(".tmo-score");
+    expect(await marks.allTextContents()).toEqual(["91", "40"]);
+    expect(await marks.nth(0).getAttribute("class")).toContain("high");
+    expect(await marks.nth(0).getAttribute("data-tip")).toBe(t("textMore.scoreWhy", { reason: "Opens with a promise and closes the idea." }));
+    expect(await marks.nth(1).getAttribute("class")).toContain("low");
+    expect(await marks.nth(1).getAttribute("data-tip")).toBe(t("textMore.scoreTip"));
+    // The project the first one became is still its own.
+    expect(await page.locator('.tmo-card [data-act="hl-open"]').count()).toBe(1);
+    expect(await page.locator('.tmo-card [data-act="hl-new"]').count()).toBe(2);
+
+    // A "more" that fails keeps what is there and says why.
+    await page.unroute("**/api/text-ai/highlights");
+    await page.route("**/api/text-ai/highlights", (route) => route.fulfill({ status: 502, json: { error: "the AI failed" } }));
+    await page.locator('.tmo-hl [data-act="hl-more"]').click();
+    await expect.poll(() => page.locator("#message .message-text").textContent()).toBe("the AI failed");
+    expect(await page.locator(".tmo-card").count()).toBe(3);
+    expect(await page.locator('.tmo-hl [data-act="hl-more"]').count()).toBe(1);
+    await page.locator('[data-act="more-back"]').click();
+    await page.unroute("**/api/text-ai/highlights");
+    expect(errors).toEqual([]);
+  });
 });

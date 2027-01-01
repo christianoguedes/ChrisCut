@@ -23,7 +23,7 @@ import { scriptRevision } from "../src/server/chat.js";
 import { JobQueue } from "../src/server/jobs.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
-import { MAX_WORDS, registerTextAiRoutes, TRANSLATE_CHUNK } from "../src/server/text-ai.js";
+import { HIGHLIGHTS_SYSTEM, MAX_WORDS, registerTextAiRoutes, TRANSLATE_CHUNK } from "../src/server/text-ai.js";
 import type { ServerEvent } from "../src/server/types.js";
 import { t } from "../src/i18n/index.js";
 import { fakeEnvelope, freshDir } from "./helpers.js";
@@ -377,6 +377,37 @@ describe("POST /api/text-ai/highlights", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0].prompt).toContain("Highlights wanted: up to 3.");
     expect(calls[1].prompt).toMatch(/items\.1: lasts \d+\.\d s; a highlight lasts 15 to 60 s/);
+  });
+
+  it("keeps each highlight's score and reason, best first, and never one over a range already found", async () => {
+    const d = doc();
+    const at = (s: number) => d.tokens.findIndex((k) => !k.cut && k.kind !== "pause" && k.start >= s);
+    const a = { title: "A", from: at(1), to: at(19), quote: "a", score: 61.4, reason: "  Works, but ordinary.  " };
+    const b = { title: "B", from: at(22), to: at(40), quote: "b", score: 140, reason: "x".repeat(400) };
+    const over = { title: "Again", from: at(45), to: at(62), quote: "c", score: 99, reason: "found before" };
+    const found = { from: at(43), to: at(60) };
+    model = answering(() => ({ structured: { items: [a, b, over] } }));
+    const r = await api<{ items: unknown[] }>("POST", "/api/text-ai/highlights", { count: 50, avoid: [found], revision: scriptRevision(d) });
+    expect(r.status).toBe(200);
+    // The best first, the score a whole number of 0 to 100, the reason trimmed and of a length that fits a tooltip.
+    expect(r.json.items).toEqual([
+      { title: "B", from: b.from, to: b.to, quote: "b", score: 100, reason: "x".repeat(160) },
+      { title: "A", from: a.from, to: a.to, quote: "a", score: 61, reason: "Works, but ordinary." },
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].prompt).toContain(`Highlights wanted: up to 10. Already found (script indices, first-last): ${found.from}-${found.to}.`);
+    expect(HIGHLIGHTS_SYSTEM).toContain("score: 0 to 100");
+    expect(HIGHLIGHTS_SYSTEM).toContain("reason: one short sentence");
+
+    // A score or a reason that is not one is left out (the highlight stays, after the scored ones); a bad `avoid` is not sent.
+    calls = [];
+    model = answering(() => ({ structured: { items: [{ ...a, score: "high", reason: 7 }, { ...b, score: 30, reason: "" }] } }));
+    const r2 = await api<{ items: unknown[] }>("POST", "/api/text-ai/highlights", { avoid: "everything", revision: scriptRevision(d) });
+    expect(r2.json.items).toEqual([
+      { title: "B", from: b.from, to: b.to, quote: "b", score: 30 },
+      { title: "A", from: a.from, to: a.to, quote: "a" },
+    ]);
+    expect(calls[0].prompt).toContain("Highlights wanted: up to 3. The edit's words span");
   });
 
   it("refuses an old revision", async () => {

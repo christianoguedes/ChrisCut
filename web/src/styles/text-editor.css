@@ -182,6 +182,11 @@
 .tmo-hl { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
 .tmo-hl-head { display: flex; flex-direction: column; gap: 2px; }
 .tmo-title { margin: 0; font-size: 18px; font-weight: 600; }
+.tmo-hl-line { display: flex; align-items: center; gap: 8px; }
+/* A highlight's score: the number alone, its reason in the tooltip. */
+.tmo-score { flex: none; min-width: 26px; padding: 1px 6px; border-radius: 999px; font-size: 11.5px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; border: 1px solid var(--line); color: var(--muted); cursor: default; }
+.tmo-score.high { color: #7ddc9a; border-color: rgba(125, 220, 154, 0.45); }
+.tmo-score.mid { color: #e6c46a; border-color: rgba(230, 196, 106, 0.4); }
 .tmo-sub { margin: 0; color: var(--muted); font-size: 12px; }
 .tmo-none { margin: 0; }
 .tmo-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }

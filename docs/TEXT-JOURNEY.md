@@ -760,7 +760,7 @@ File: `web/src/ui/text-more.ts`.
 
 There is **no** "Topic outline" and **no** "Redo the journey".
 
-**Highlights.** Title **3 highlights for short videos / 3 destaques para vídeos curtos**, muted line **Each becomes its own project, with the cuts and the captions / Cada um vira um projeto próprio, com os cortes e as legendas**. Up to three cards: a title, the duration, a quote of its first sentence, and two buttons: play + **Listen / Ouvir** (plays that stretch) and plus + **New project / Novo projeto** (creates a new project file next to this one containing only that stretch, with its cuts and captions, and offers to open it). While the AI looks: pattern 3 (`POST /api/text-ai/highlights`, 6.4). The stretch of the card under the mouse is highlighted on the compact timeline.
+**Highlights.** Title **3 highlights for short videos / 3 destaques para vídeos curtos**, muted line **Each becomes its own project, with the cuts and the captions / Cada um vira um projeto próprio, com os cortes e as legendas**. Up to three cards at a time, best first: a title, a **score** (0 to 100, the AI's estimate of how well the stretch works alone; the number only, its reason in the tooltip; green from 80, yellow from 55), the duration, a quote of its first sentence, and two buttons: play + **Listen / Ouvir** (plays that stretch) and plus + **New project / Novo projeto** (creates a new project file next to this one containing only that stretch, with its cuts and captions, and offers to open it). A **＋** next to the title (`data-act="hl-more"`, tooltip **Find more highlights / Achar mais destaques**) asks for three others (`avoid`: the ranges already found), kept next to the ones on screen and sorted with them, up to twelve. While the AI looks: pattern 3 (`POST /api/text-ai/highlights`, 6.4); a search for more keeps the cards found and draws the grey ones under them. The stretch of the card under the mouse is highlighted on the compact timeline.
 
 Bottom of the panel: **Back to the text / Voltar ao texto** (left) and the green **Finish and go to the timeline** (right; the same action as the top bar).
 
@@ -901,7 +901,7 @@ Same pattern as `transcript-analysis.ts`: a one-shot Agent SDK query with no too
 | `POST /api/text-ai/passages` | `{ assetId, instructions? }` | `{ ranges: [{ from, to, why }] }` (word ids of that file's transcript) | S1b |
 | `POST /api/text-ai/summary` | `{ targetSeconds, instructions?, revision }` | `{ cuts: [{ from, to, note }] }` (script word indices to **remove** so that what stays is about `targetSeconds`) | S2 Summary |
 | `POST /api/text-ai/keywords` | `{ revision }` | `{ words: number[] }` (script indices of the key words, about one every 2 to 4 s of speech) | S3, E2 |
-| `POST /api/text-ai/highlights` | `{ revision, count: 3 }` | `{ items: [{ title, from, to, quote }] }` (15 to 60 s each) | E3 |
+| `POST /api/text-ai/highlights` | `{ revision, count: 3, avoid?: [{ from, to }] }` | `{ items: [{ title, from, to, quote, score?, reason? }] }` (15 to 60 s each, best first) | E3 |
 | `POST /api/text-ai/translate` | `{ language, items?: [{ text, context? }] }` | `{ texts: string[] }` (one per caption sent, else per project caption; a key word carries the sentence it was said in as `context`) | E2 Translate |
 | `DELETE /api/text-ai/:job` | — | aborts | every pattern's Cancel |
 

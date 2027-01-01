@@ -19,7 +19,7 @@ import { api, textAiFailure } from "../api.js";
 import { desktop } from "../desktop.js";
 import { skeletonCards, topJobs, type SkeletonCards } from "./ai-busy.js";
 import { fmtDuration, h } from "./dom.js";
-import { inlineIcon } from "./icons.js";
+import { iconButton, inlineIcon } from "./icons.js";
 import { openMenu } from "./menu.js";
 import { cutsHidden, setTextPrefs, type FooterSpec, type TextCtx, type TextPlayback } from "./text-mode.js";
 
@@ -129,15 +129,24 @@ export function playStretch(pb: TextPlayback, a: number, b: number, skip?: [numb
 
 // ------------------------------------------------------------ highlights (one job per project)
 
+/** Highlights asked for at a time, and the most kept on the screen. */
+const HIGHLIGHTS_STEP = 3;
+const HIGHLIGHTS_MOST = 12;
+
 interface Highlight {
   title: string;
   quote: string;
+  /** 0–100: how well it holds alone, the AI's estimate, with its reason. */
+  score?: number;
+  reason?: string;
   /** Token keys of the first and last entry (stable while those words play). */
   fromKey: string;
   toKey: string;
 }
 interface HighlightState {
   job: string | null;
+  /** The running job looks for more (the ones found stay on screen). */
+  more: boolean;
   startedAt: number;
   usual: number;
   items: Highlight[] | null;
@@ -151,7 +160,7 @@ const watchers = new Set<() => void>();
 function stateOf(file: string): HighlightState {
   let s = states.get(file);
   if (!s) {
-    s = { job: null, startedAt: 0, usual: 20, items: null, error: null, made: new Map() };
+    s = { job: null, more: false, startedAt: 0, usual: 20, items: null, error: null, made: new Map() };
     states.set(file, s);
   }
   return s;
@@ -166,6 +175,14 @@ export function foundHighlights(file: string): number {
 export function onHighlights(fn: () => void): () => void {
   watchers.add(fn);
   return () => watchers.delete(fn);
+}
+
+/** The score's mark on a card: the number, its reason in the tooltip; nothing when the AI gave none. */
+function scoreMark(hl: Highlight): HTMLElement | null {
+  if (hl.score === undefined) return null;
+  const level = hl.score >= 80 ? "high" : hl.score >= 55 ? "mid" : "low";
+  const tip = hl.reason ? t("textMore.scoreWhy", { reason: hl.reason }) : t("textMore.scoreTip");
+  return h("span", { class: `tmo-score ${level}`, "data-score": String(hl.score), "data-tip": tip, "aria-label": `${t("textMore.score")} ${hl.score}. ${tip}`, tabindex: 0 }, String(hl.score));
 }
 
 /** Where a highlight is in a doc now (indices into `doc.tokens`), or null when its words no longer play. */
@@ -436,16 +453,18 @@ export class TextMore {
 
   // ------------------------------------------------------------ highlights
 
-  /** Asks the AI for 3 highlights (pattern 3 while it looks). */
-  private find(): void {
+  /** Asks the AI for 3 highlights (pattern 3 while it looks); `more`: 3 others, next to the ones found. */
+  private find(more = false): void {
     const s = this.state();
+    if (s.job) return;
+    const kept = more ? (s.items ?? []) : [];
     const file = this.file();
     const ctx = this.ctx;
     const job = `hl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const doc = ctx.doc();
     let speech = 0;
     for (const k of doc.tokens) if (!k.cut && k.kind !== "pause") speech += Math.max(0, k.end - k.start);
-    Object.assign(s, { job, startedAt: Date.now(), usual: Math.max(20, 0.06 * speech), items: null, error: null });
+    Object.assign(s, { job, more, startedAt: Date.now(), usual: Math.max(20, 0.06 * speech), items: more ? kept : null, error: null });
     this.paintHighlights();
     // 6.4: the request names the script revision it is about. The edit is saved first, so the
     // server's script is this doc; the answer's indices are read against it (not against a doc
@@ -457,7 +476,12 @@ export class TextMore {
       const { revision } = await api.textAiRevision();
       // Canceled before the request left: the server never saw this job id.
       if (canceledEarly.delete(job)) throw Object.assign(new Error(""), { code: "canceled" });
-      const ans = await api.textAiHighlights({ revision, count: 3, job });
+      // The ones found, as the script the server reads has them: what comes back is none of those.
+      const avoid = kept.flatMap((hl) => {
+        const at = locate(asked, hl);
+        return at ? [{ from: at.from, to: at.to }] : [];
+      });
+      const ans = await api.textAiHighlights({ revision, count: HIGHLIGHTS_STEP, job, ...(avoid.length ? { avoid } : {}) });
       if (ans.revision !== revision) throw Object.assign(new Error(t("textAi.stale")), { code: "stale" });
       return ans;
     };
@@ -468,10 +492,14 @@ export class TextMore {
         s.job = null;
         const now = new Map(ctx.doc().tokens.map((k) => [k.key, k]));
         const alive = (key: string | undefined) => !!key && now.get(key)?.cut === false;
-        s.items = ans.items
+        const got: Highlight[] = ans.items
           .map((it) => ({ it, fromKey: asked.tokens[it.from]?.key, toKey: asked.tokens[it.to]?.key }))
           .filter((x) => alive(x.fromKey) && alive(x.toKey))
-          .map(({ it, fromKey, toKey }) => ({ title: it.title, quote: it.quote, fromKey: fromKey!, toKey: toKey! }));
+          .map(({ it, fromKey, toKey }) => ({ title: it.title, quote: it.quote, score: it.score, reason: it.reason, fromKey: fromKey!, toKey: toKey! }));
+        // Best first, the new ones among the old (a stable sort: without scores the order found stays).
+        const all = [...kept.filter((o) => !got.some((g) => g.fromKey === o.fromKey)), ...got];
+        s.items = all.map((hl, i) => ({ hl, i })).sort((a, b) => (b.hl.score ?? -1) - (a.hl.score ?? -1) || a.i - b.i).map((x) => x.hl);
+        if (more && !got.length) ctx.message(t("textMore.noMore"), "info");
         if (topJobs.has(job)) topJobs.done(job);
         changed();
       },
@@ -482,12 +510,16 @@ export class TextMore {
         const kind = textAiFailure(e);
         if (kind === "canceled") {
           if (topJobs.has(job)) topJobs.remove(job);
+        } else if (more) {
+          // The ones found stay: the failure is said, the button asks again.
+          if (topJobs.has(job)) topJobs.done(job, { error: (e as Error).message });
+          ctx.message((e as Error).message, "error");
         } else {
           s.error = (e as Error).message;
           if (topJobs.has(job)) topJobs.done(job, { error: s.error });
         }
         changed();
-        if (kind === "canceled" && this.file() === file && this.view === "highlights") this.show("menu");
+        if (kind === "canceled" && !more && this.file() === file && this.view === "highlights") this.show("menu");
       },
     );
   }
@@ -526,8 +558,26 @@ export class TextMore {
     const s = this.state();
     const doc = this.ctx.doc();
     const found = (s.items ?? []).map((hl) => ({ hl, at: locate(doc, hl) })).filter((x): x is { hl: Highlight; at: NonNullable<ReturnType<typeof locate>> } => !!x.at);
-    const n = s.items ? found.length : 3;
-    const head = h("div", { class: "tmo-hl-head" }, h("h2", { class: "tmo-title" }, tn("textMore.title", n)), h("p", { class: "tmo-sub" }, t("textMore.sub")));
+    const n = s.items ? found.length : HIGHLIGHTS_STEP;
+    // "More": others next to these, while there is room for them.
+    const moreBtn =
+      s.items && found.length && found.length < HIGHLIGHTS_MOST && !s.job
+        ? iconButton("plus", t("textMore.moreTip"), () => this.find(true), { cls: "sm flat", data: { act: "hl-more" } })
+        : null;
+    const head = h(
+      "div",
+      { class: "tmo-hl-head" },
+      h("div", { class: "tmo-hl-line" }, h("h2", { class: "tmo-title" }, tn("textMore.title", n)), moreBtn),
+      h("p", { class: "tmo-sub" }, t("textMore.sub")),
+    );
+    const cards = () => h("div", { class: "tmo-cards" }, ...found.map(({ hl, at }, i) => this.card(hl, at, i)));
+    if (s.job && s.more && found.length) {
+      this.failed?.destroy();
+      this.failed = null;
+      if (!this.skeleton) this.skeleton = skeletonCards(HIGHLIGHTS_STEP, { label: t("textMore.looking"), usual: s.usual, startedAt: s.startedAt, onCancel: () => this.cancel() });
+      this.hl.replaceChildren(head, cards(), this.skeleton.el);
+      return;
+    }
     if (s.job) {
       this.failed?.destroy();
       this.failed = null;
@@ -550,7 +600,7 @@ export class TextMore {
       this.hl.replaceChildren(head, h("p", { class: "hint tmo-none" }, t("textMore.none")));
       return;
     }
-    this.hl.replaceChildren(head, h("div", { class: "tmo-cards" }, ...found.map(({ hl, at }, i) => this.card(hl, at, i))));
+    this.hl.replaceChildren(head, cards());
   }
 
   private card(hl: Highlight, at: { from: number; to: number; a: number; b: number }, i: number): HTMLElement {
@@ -566,7 +616,7 @@ export class TextMore {
     const card = h(
       "div",
       { class: "tmo-card", "data-hl": String(i) },
-      h("div", { class: "tmo-card-head" }, h("span", { class: "tmo-card-title" }, hl.title), h("span", { class: "tmo-card-dur" }, fmtDuration(at.b - at.a))),
+      h("div", { class: "tmo-card-head" }, h("span", { class: "tmo-card-title" }, hl.title), scoreMark(hl), h("span", { class: "tmo-card-dur" }, fmtDuration(at.b - at.a))),
       h("p", { class: "tmo-quote" }, `“${hl.quote}”`),
       h("div", { class: "tmo-card-acts" }, listen, action),
     );
