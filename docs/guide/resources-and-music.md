@@ -16,7 +16,7 @@ The left column has three tabs: **Media** (the project's files), **Resources** a
 | **Music** | "Music" track, from the start, 30% volume and a 2 s fade out |
 | **Sound effects** | "Effects" track, at the cursor, whole, 70% volume; two effects that overlap get a second "Effects" track |
 
-![Music tab](../screenshots/music.png)
+![Sounds tab](../screenshots/music.png)
 
 **Sounds** has two faces, **Music** and **Effects**, each with its sources: the free catalogs first, **Create** last.
 
