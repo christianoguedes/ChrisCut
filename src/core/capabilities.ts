@@ -228,6 +228,20 @@ export const CAPABILITIES: Capability[] = [
     extras: [{ what: "Who speaks (auto_reframe follow \"speaker\": the clip cut at every change of speaker, read from the mouths)", needs: ["faceModel"] }],
   },
   {
+    id: "multicam",
+    title: "Multicam (a conversation recorded by several cameras)",
+    what: "A podcast or an interview recorded by two or more cameras at the same time, each a file: the files are lined up in time by their sound and the picture follows who speaks (a cut at each change of speaker, the wide shot for overlaps, quick exchanges and silences), over ONE sound that is never cut.",
+    how: {
+      skill: "chriscut-framing",
+      fields: ["multicam", "clips[].multicam"],
+      tools: ["multicam", "switch_camera"],
+      manual: ["multicam"],
+      note: "multicam with apply false first (where each file starts, `sure`, who speaks, which camera shows whom), then with `cameras`. The cuts need a transcript WITH speakers of one of the files (an online transcription); without one the files are only lined up and stacked. Cut the talk by text first, or run it again afterwards. Writing `multicam` by hand runs nothing",
+    },
+    ways: [{ needs: [], cost: "instant to a few seconds per file (the sound of each file is read once)" }],
+    extras: [{ what: "the proposal of which camera shows whom (read from the mouths seen in a few seconds of each camera)", needs: ["reframeModel", "faceModel"] }],
+  },
+  {
     id: "volume",
     title: "Volume and sound fades",
     what: "A clip's volume, mute, and fade in/out of its sound.",

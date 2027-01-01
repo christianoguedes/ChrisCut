@@ -84,7 +84,10 @@ describe("the base skill and the trimmed prompt", () => {
     // A render's state and its link in the person's Drive (its catalog entry with two tools and the Google account
     // requirement), about 450.
     const RENDER_SHARE = 450;
-    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN + SOUNDS + COLOR_KEYS + RENDER_SHARE);
+    // Multicam (the manual's `multicam` section with its example, its catalog entry with the two models as an
+    // extra, and the clip's `multicam` line), about 3,400.
+    const MULTICAM = 3_600;
+    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN + SOUNDS + COLOR_KEYS + RENDER_SHARE + MULTICAM);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).
     expect(prompt).toContain("- A simple animation (a banner or strip with text, a lower third, a title, a label, a dialog box or speech bubble, a callout, a simple end card) is always made editable in the editor, every piece a layer: do not ask.");
     expect(prompt).toContain("- Texts of an animation are variables whenever possible (every text a person reads:");

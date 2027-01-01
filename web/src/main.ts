@@ -41,6 +41,7 @@ import { RangeChip } from "./ui/range-chip.js";
 import { markAt, marksRange, type Marks } from "../../src/core/marks.js";
 import { SequenceEditor } from "./ui/sequence.js";
 import { openReframeDialog } from "./ui/reframe-dialog.js";
+import { openMulticamDialog } from "./ui/multicam-dialog.js";
 import { FootageSearch } from "./ui/footage-search.js";
 import { openMediaWindow, type MediaWindowAt } from "./ui/media-window.js";
 import { BackgroundMark } from "./ui/background-mark.js";
@@ -250,7 +251,7 @@ async function openSequence(clipId: string): Promise<void> {
 }
 
 const locate = (assetId: string) => void locateFile(store, assetId, showMessage);
-const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id), locate });
+const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id), multicam: (id) => openMulticamDialog({ store, message: (text, kind) => showMessage(text, kind ?? "error") }, id), locate });
 // The preview's red card where the picture of a file that is not found would be.
 const missingCard = new MissingCard($("viewport"), store, locate);
 /** Refreshes the library's "📝" badges. */
@@ -1168,11 +1169,11 @@ function showJob(job: JobSummary): void {
   }
   const pct = Math.round(job.progress * 100);
   const stage =
-    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" || job.type === "reverse" ? "" : "render";
+    job.type === "transcribe" || job.type === "export" ? (job.stage ?? "") : job.stage === "proxies" ? t("main.stagePreparingProxies") : job.type === "proxy" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" || job.type === "reverse" || job.type === "multicam" ? "" : "render";
   el.className = `job ${job.status}`;
   el.dataset.type = job.type;
   const title =
-    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "reverse" ? t("main.jobReverse", { label: job.label }) : job.type === "reframe" ? t("reframe.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
+    job.type === "proxy" ? t("main.jobProxy", { label: job.label }) : job.type === "voice" ? t("voice.job", { label: job.label }) : job.type === "speech" ? t("ducking.job", { label: job.label }) : job.type === "cutout" ? t("cutout.job", { label: job.label }) : job.type === "reverse" ? t("main.jobReverse", { label: job.label }) : job.type === "reframe" ? t("reframe.job", { label: job.label }) : job.type === "multicam" ? t("multicam.job", { label: job.label }) : job.type === "transcribe" ? t("main.jobTranscribe", { label: job.label }) : job.type === "export" ? t("main.jobExport", { label: job.label }) : job.label === "render (draft)" ? t("main.jobDraft") : t("main.jobFinal");
   let body = "";
   if (job.status === "done" && job.type === "render") {
     const out = (job.result as { output?: string })?.output ?? "";
@@ -1205,7 +1206,7 @@ function scheduleDismiss(job: JobSummary, el: HTMLDivElement): void {
   clearTimeout(dismissTimers.get(job.id));
   dismissTimers.delete(job.id);
   if (job.status === "running" || job.status === "queued") return;
-  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" || job.type === "reverse";
+  const background = job.type === "proxy" || job.type === "transcribe" || job.type === "voice" || job.type === "speech" || job.type === "cutout" || job.type === "reframe" || job.type === "reverse" || job.type === "multicam";
   // A background job canceled because a newer one replaced it is not news.
   const ms = job.status === "done" ? (background ? 1500 : 15000) : job.status === "canceled" ? (background ? 800 : 4000) : 12000;
   const remove = () => {

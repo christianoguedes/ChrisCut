@@ -1,11 +1,11 @@
 ---
 name: chriscut-framing
-description: Framing in the ChrisCut video editor. Read this first when the person asks to make a video vertical (or horizontal, square), to change the format, to keep someone in the frame, to follow a person or whoever is speaking (auto reframe, "Who speaks"), to zoom or punch in, for picture in picture, a split screen, a blurred background behind a video that does not fill the frame, a crop, or to remove a background. Covers choosing between cover, backdrop, crop and cutout, auto reframe with its validation, framing by hand with keyframes, and moving captions and lower thirds for the new frame.
+description: Framing in the ChrisCut video editor. Read this first when the person asks to make a video vertical (or horizontal, square), to change the format, to keep someone in the frame, to follow a person or whoever is speaking (auto reframe, "Who speaks"), to edit a podcast or interview recorded by several cameras (multicam: the cameras lined up by their sound, the picture on who speaks), to zoom or punch in, for picture in picture, a split screen, a blurred background behind a video that does not fill the frame, a crop, or to remove a background. Covers choosing between cover, backdrop, crop and cutout, auto reframe with its validation, framing by hand with keyframes, and moving captions and lower thirds for the new frame.
 ---
 
 # Framing in ChrisCut
 
-Framing is where each clip sits in the frame and how big. Everything here is fields of the clip in the project file (`transform`, `keyframes`, `crop`, `backdrop`, `cutout`, `reframe`), changed with `patch_project`, plus two tools for auto reframe (`reframe_people`, `auto_reframe`) when this editor has them. The manual in your instructions has every field's exact values (sections `format`, `transform`, `keyframes`, `crop`, `backdrop`, `cutout`, `reframe`); this skill says which to use and how to get it right.
+Framing is where each clip sits in the frame and how big. Everything here is fields of the clip in the project file (`transform`, `keyframes`, `crop`, `backdrop`, `cutout`, `reframe`), changed with `patch_project`, plus two tools for auto reframe (`reframe_people`, `auto_reframe`) and two for several cameras of one conversation (`multicam`, `switch_camera`) when this editor has them. The manual in your instructions has every field's exact values (sections `format`, `transform`, `keyframes`, `crop`, `backdrop`, `cutout`, `reframe`); this skill says which to use and how to get it right.
 
 The rule that makes framing good: **look**. A frame you did not see with `screenshot` is a guess. Check every clip you framed, at its start, its middle and its end.
 
@@ -63,6 +63,23 @@ The camera of a video clip follows a person: what a horizontal recording needs i
 A reframe you did not look at is not done. In your answer name which clips were auto reframed, who is followed in each, and any clip you framed by hand instead.
 
 `status: "running"` means the wait ended before the analysis: call `auto_reframe` again with the same arguments. Without the tools, or when `get_capabilities` says the model is missing: frame by hand (next section) and tell the person they can download the model in Settings › Performance, or start Auto reframe from the clip's menu on the timeline.
+
+## Multicam (several cameras of one conversation)
+
+A podcast or an interview recorded by two or more cameras at the same time: each camera is a file of the library, and one file (a camera, or a separate recorder's sound file) has the good sound. Not the same as "Who speaks" above, which cuts between people inside ONE file. Two tools, when you have them (`get_capabilities`: `multicam`); everything runs on the computer and is free.
+
+What it builds: the clips of the sound file stay as the base, the only sound; on one track right above ("Multicam"), muted clips of the other cameras, each playing the same instant as the base under it (`clips[].multicam` holds the set's id; where the sound file is itself the camera to show, nothing is above it). So a picture cut is never a sound cut. `project.multicam[]` records what was measured (`offset`, `drift` of each camera) and who each camera shows. One undo.
+
+1. **Cut the talk first, when there is talk to cut.** The shots follow the base clips as they are: cut pauses and mistakes on the sound file (`get_script`, `cut_script_ranges`), then run `multicam`. After a later cut of the base, run `multicam` again with the same files: it replaces the shots it made.
+2. **Look before applying:** `multicam({ files, sound, apply: false })`. Read:
+   - each file's `sure`: `false` means it could not be lined up by its sound (another recording, no sound in common, a sound that repeats). It is left out unless you name it in `force`: tell the person, and force only when they say the file belongs;
+   - `people` (who speaks, from a transcript with speakers, and for how long) and `suggestion` (which camera shows whom, read from the mouths or from an earlier run; `proposed: "none"` when nothing could be read);
+   - no `who`: no file has a transcript with speakers, so the cameras would only be lined up and stacked (`mode: "stack"`). Offer the online transcription of the sound file (`ensure_transcripts`; it is the one that knows the speakers, and it may cost credits: say so) and run again.
+3. **Who is on each camera.** Tell the person what you found in one or two lines ("Camera 1: Ana, Camera 2: Bia, Camera 3: both"). When a camera has no proposal, find out (its visual log, or a `screenshot` once it is on the timeline) or ask; never guess. Then `multicam({ files, sound, cameras: [{ asset, shows }, { asset, wide: true }] })`: `shows` is a speaker id or the person's name, `wide` the shot with everyone. A camera with neither is not used.
+4. **The rules it cuts by** (do not redo them by hand): a cut a moment before a new speaker's first word; no shot under 2 s; a short "uh-huh" does not cut; the wide shot for people talking over each other, a quick back-and-forth, a long silence, and whoever has no camera; without a wide shot the picture stays where it was.
+5. **Validate.** The answer has `cuts`, the `seconds` each camera is on screen, `left` (files not used, and why), `skipped` (base clips at another speed or reversed: left alone), `empty` (seconds with no camera to show) and `check` times. `screenshot` the `check` times and a few others: is the person on screen the one who speaks there (`get_script` says who)? Every shot wrong the same way means the cameras were swapped: run `multicam` again with the right `cameras`. One wrong shot: `switch_camera({ from, to, camera })` (timeline seconds; `camera` is an asset of the set, or the sound file to show its own picture).
+
+A vertical edit from horizontal cameras: run `multicam` first, then auto reframe the shots (each is an ordinary clip; `all: true` does every shot of one camera in one analysis). The person does the same from a file's menu in the library (Multicam…) and changes a shot from its menu on the timeline (Camera: …).
 
 ## Framing by hand
 

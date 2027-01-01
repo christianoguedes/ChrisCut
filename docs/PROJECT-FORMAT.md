@@ -26,6 +26,7 @@ To validate it in a code editor, associate `*.chris` with JSON and the schema (i
   "clips": [ ... ],        // pieces of the assets placed on the timeline
   "subtitles": { ... },    // subtitles
   "render": { ... },       // final render settings
+  "multicam": [ ... ],     // optional: camera sets of a conversation recorded by several cameras
   "editor": { ... },       // optional: screen state (playhead, marks, selection, zoom…)
   "digest": { ... }        // optional: written by the editor
 }
@@ -161,6 +162,7 @@ Optional license fields, filled in when the file comes from Resources or the Sou
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
   "cutout": {},              // optional: remove the background around the person (AI mask; video and image clips)
   "reframe": { "smoothness": 0.5, "framing": "medium" }, // optional: auto reframe settings (video clips; the keyframes are what plays)
+  "multicam": "m1",        // optional: the camera set this picture clip is a shot of (see `multicam`)
   "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity, volume, crop and colour
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // optional
@@ -438,6 +440,28 @@ Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the chara
 | `preset` | `"medium"` | x264 speed |
 | `audioBitrate` | `"192k"` | |
 
+### `multicam`
+
+```jsonc
+"multicam": [
+  {
+    "id": "m1",
+    "sound": "rec",          // the asset whose sound is the conversation's (a camera or a sound file)
+    "who": "camA",           // optional: the asset whose transcript says who speaks (default: `sound`)
+    "track": "v2",           // the track the shots are on
+    "cameras": [
+      { "asset": "camA", "offset": 1.84, "shows": "speaker_0" },   // this file's first instant falls 1.84 s into `sound`
+      { "asset": "camB", "offset": -0.52, "drift": 0.00002, "shows": "speaker_1" },
+      { "asset": "wide", "offset": 0.31, "wide": true }            // the shot with everyone
+    ]
+  }
+]
+```
+
+A conversation recorded by several cameras at the same time (a podcast, an interview). The automatic multicamera (the library's **Multicam…**, or the assistant's `multicam` tool) lines the files up by their sound and records here what it measured and was told: `offset` is where a file's first instant falls on the clock of `sound` (seconds, negative when it started before), `drift` how much its clock gains per second, `shows` the person a camera shows (a speaker id of the transcript of `who`) and `wide` the shot with everyone.
+
+What plays are ordinary clips: the clips of `sound` are the base and the only sound; the shots are muted clips of the other cameras marked `"multicam": "<set id>"` on one track right above, each playing the same instant as the base under it. Where the base's own picture is the one to show there is no clip above it. Running the multicam again replaces the clips marked with its id. Writing this block by hand runs nothing; another camera over a stretch is `switch_camera` (or the shot's menu, **Camera**).
+
 ### `editor`: the screen state
 
 While you work, the editor writes here everything that does not change the video but is part of the session. So the project file always describes exactly what is on screen, and an agent that only changes the file moves the screen too: the open editor follows at once (playhead, marks, selection, zoom, tab). It is not part of undo/redo, and the command-line render ignores this section.
@@ -489,7 +513,7 @@ The edit digest: ChrisCut's own record of this edit (its facts, a summary, what 
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
 | 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `transform.flipH`/`flipV` (flip) and `reverse` (play backwards) on clips; `subtitles.language` (captions translated by the Text screen); `digest`. |
-| 0.0.3 | `speakers` on assets (the names of the people who speak in a transcribed file); `audio.level` on clips ("Level volume": the gain that brings the clip to the standard loudness); `color` on clips (a look, exposure, contrast, saturation, temperature and a LUT file), with keyframes for the four controls (`keyframes.exposure`, `contrast`, `saturation`, `temperature`). |
+| 0.0.3 | `speakers` on assets (the names of the people who speak in a transcribed file); `audio.level` on clips ("Level volume": the gain that brings the clip to the standard loudness); `color` on clips (a look, exposure, contrast, saturation, temperature and a LUT file), with keyframes for the four controls (`keyframes.exposure`, `contrast`, `saturation`, `temperature`); `multicam` on the project (camera sets of a conversation: the file with the sound, each camera's offset and the person it shows) and `multicam` on clips (the set a shot belongs to). |
 
 ## Full example
 

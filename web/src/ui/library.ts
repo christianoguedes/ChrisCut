@@ -15,6 +15,7 @@
  *    it uses, to a folder of its own in <project>/animacoes/. They are listed
  *    apart, each as its folder, with its files.
  */
+import { canMulticam } from "./multicam-dialog.js";
 import { folderName } from "../../../src/core/folder-names.js";
 import { iconButton, inlineIcon } from "./icons.js";
 import { addClip, addTrack, emptyTrack } from "../../../src/core/edit.js";
@@ -38,6 +39,8 @@ export interface LibraryEnv {
   transcribe(assetId: string): void;
   /** Opens the media window of a file: search in it, take a part of it into the edit (web/src/ui/media-window.ts). */
   openMedia?(assetId: string): void;
+  /** Opens the Multicam window on a file (several cameras of one conversation). */
+  multicam?(assetId: string): void;
   /** Asks where a missing file is now (web/src/ui/relink.ts). */
   locate?(assetId: string): void;
 }
@@ -237,11 +240,14 @@ export class Library {
       ),
     );
     item.addEventListener("dragstart", (e) => startMediaDrag(e, a.id));
-    if (visual)
+    // Several cameras of one conversation: lined up and cut by who speaks (multicam-dialog.ts).
+    const multicam: MenuItem[] = this.env.multicam && canMulticam(this.store, a.id) ? [{ label: t("multicam.menu"), icon: "layers", run: () => this.env.multicam!(a.id) }] : [];
+    if (visual || multicam.length)
       item.addEventListener("contextmenu", (e) => {
         e.preventDefault();
-        const search: MenuItem[] = this.env.openMedia ? [{ label: t("footageUi.mediaMenu"), icon: "search", run: () => this.env.openMedia!(a.id) }, "-"] : [];
-        openMenu(e.clientX, e.clientY, [...search, ...visualLogMenu(a.id, a.name ?? a.id, this.store.snapshot.visualLog?.[a.id], this.env)]);
+        const search: MenuItem[] = visual && this.env.openMedia ? [{ label: t("footageUi.mediaMenu"), icon: "search", run: () => this.env.openMedia!(a.id) }] : [];
+        const first: MenuItem[] = search.length || multicam.length ? [...search, ...multicam, "-"] : [];
+        openMenu(e.clientX, e.clientY, [...first, ...(visual ? visualLogMenu(a.id, a.name ?? a.id, this.store.snapshot.visualLog?.[a.id], this.env) : [])]);
       });
     // A double click opens the file in the media window (not on its buttons).
     if (m && kind !== "animation" && this.env.openMedia)

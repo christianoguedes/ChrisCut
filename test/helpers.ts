@@ -270,3 +270,38 @@ export function screenTextVideo(file: string, seconds: number): string[] {
     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", file,
   ];
 }
+
+// ---------------------------------------------------------------------------
+// Multicam (src/core/multicam.ts): the sound of a "conversation" two recorders can be lined up by.
+
+/** A mono 16 kHz WAV of `seconds` of "talk": noise in syllables of 80 to 400 ms, pauses between. */
+export function talkWav(seconds: number, seed: number): Buffer {
+  let s = seed >>> 0;
+  const rnd = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  const rate = 16000;
+  const n = Math.round(seconds * rate);
+  const pcm = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; ) {
+    const on = Math.round((0.08 + rnd() * 0.32) * rate);
+    const amp = 2500 + rnd() * 9000;
+    for (let k = 0; k < on && i + k < n; k++) pcm.writeInt16LE(Math.round((rnd() * 2 - 1) * amp), (i + k) * 2);
+    i += on + Math.round((0.04 + rnd() * (rnd() < 0.2 ? 0.6 : 0.12)) * rate);
+  }
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + pcm.length, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([head, pcm]);
+}

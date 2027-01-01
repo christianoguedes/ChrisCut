@@ -1100,6 +1100,13 @@
             },
             "description": "Auto reframe settings that made the clip's x/y keyframes (video clips): the followed person, smoothness, framing"
           },
+          "multicam": {
+            "description": "Multicam: id of the camera set (multicam[].id) this picture clip is a shot of; a marker, ignored by render and preview",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
           "role": {
             "type": "string",
             "enum": [
@@ -1451,6 +1458,81 @@
         }
       },
       "description": "Final render settings."
+    },
+    "multicam": {
+      "maxItems": 32,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "sound": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "who": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "track": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "cameras": {
+            "minItems": 1,
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "asset": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z0-9_.-]+$"
+                },
+                "offset": {
+                  "type": "number"
+                },
+                "drift": {
+                  "type": "number",
+                  "minimum": -0.01,
+                  "maximum": 0.01
+                },
+                "shows": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "wide": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "asset",
+                "offset"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "sound",
+          "cameras"
+        ],
+        "description": "Multicam: a set of cameras that recorded the same conversation, lined up by their sound, and which person each one shows. A record of what the automatic multicamera measured and was told; the clips marked `multicam` are what plays."
+      }
     },
     "editor": {
       "type": "object",

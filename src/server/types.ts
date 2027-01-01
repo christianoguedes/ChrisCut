@@ -123,6 +123,49 @@ export interface ReframeSpeakerResult {
 }
 
 /**
+ * Automatic multicamera (src/server/multicam.ts): what the analysis of a choice
+ * of files found. `files`: where each one falls on the sound file's clock
+ * (`offset`, s; `sure`: false when it could not be lined up reliably).
+ * `people`: who speaks, most speech first (`speaker`: the id a camera's
+ * `shows` takes). `suggestion`: the role proposed for each camera, from the
+ * mouths seen in it ("mouths") or from a set stored in the project ("stored").
+ */
+export interface MulticamAnalysis {
+  sound: string;
+  /** The file whose transcript says who speaks (absent: none does). */
+  who?: string;
+  files: { asset: string; kind: "video" | "audio"; duration: number; offset: number; drift?: number; score: number; margin: number; overlap: number; sure: boolean }[];
+  people: { speaker: string; name: string; seconds: number }[];
+  /** One of the files has a transcript (with or without speakers). */
+  transcribed: boolean;
+  suggestion: Record<string, { shows?: string; wide?: true }>;
+  proposed: "mouths" | "stored" | "none";
+  /** The two models that read the mouths are downloaded. */
+  models: boolean;
+}
+
+/**
+ * What the multicam edit did. `mode` "cut": shots by who speaks; "stack": the
+ * cameras only lined up, each on its own track (`why`: no transcript, one
+ * without speakers, or no camera was given a person). `left`: files not used.
+ */
+export interface MulticamReport {
+  mode: "cut" | "stack";
+  why?: "no-transcript" | "no-speakers" | "no-roles";
+  set: string;
+  clips: string[];
+  cuts: number;
+  seconds: Record<string, number>;
+  unsure: number;
+  empty: number;
+  skipped: string[];
+  placed: boolean;
+  left: { asset: string; why: "unsure" | "no-role" }[];
+  /** Timeline seconds worth looking at. */
+  check: number[];
+}
+
+/**
  * A file's visual log (src/core/visual-log.ts): `queued` and `running` while the
  * app makes it (`progress` 0–1), `ready` when every scene is described (`scenes`:
  * how many), `error` (why) until it is asked for again.
@@ -162,7 +205,7 @@ export type VoiceStatus =
 
 export interface JobSummary {
   id: string;
-  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe" | "visual-log" | "footage" | "narration" | "envelope" | "reverse";
+  type: "proxy" | "render" | "transcribe" | "export" | "drive" | "voice" | "speech" | "cutout" | "reframe" | "visual-log" | "footage" | "narration" | "envelope" | "reverse" | "multicam";
   label: string;
   status: "queued" | "running" | "done" | "error" | "canceled";
   progress: number;
