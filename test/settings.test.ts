@@ -186,7 +186,8 @@ describe("settings", () => {
     expect(await page.locator("dialog.settings").textContent()).toContain("The editor's preview always uses the graphics card (WebGL)");
     await page.click('dialog.settings .set-choice[data-accel="cpu"]');
     await expect.poll(async () => JSON.parse(await readFile(settings.file, "utf8")).acceleration).toBe("cpu");
-    expect(getAcceleration()).toBe("cpu");
+    // The file is written before the renders are told: wait for what they will use.
+    await expect.poll(() => getAcceleration()).toBe("cpu");
     expect(await chooseEncoder()).toBe("libx264");
     await expect.poll(() => det.textContent()).toContain("not used: you chose the processor");
     expect(await page.locator('dialog.settings .set-choice[data-accel="cpu"]').getAttribute("class")).toContain("on");

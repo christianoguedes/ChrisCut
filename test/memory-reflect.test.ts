@@ -177,7 +177,8 @@ describe("the pass after a turn", () => {
     const after = await get<MemoryView>("/api/memory");
     expect(after.global.replace(/- \[g\d+\] Opens with the strongest moment\.\n/, "")).toBe(before.global);
     expect(after.project).toBe(before.project);
-    expect(await memoryCards()).toHaveLength(cards + 1);
+    // The memory file is written before its line is put in the chat: wait for the line.
+    await expect.poll(async () => (await memoryCards()).length).toBe(cards + 1);
     expect((await get<ChatState>("/api/chat")).items.some((i) => i.kind === "error")).toBe(false);
   });
 
