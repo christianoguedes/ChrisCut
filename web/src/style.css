@@ -1957,4 +1957,8 @@ dialog.reframe-dlg > footer .btn { height: 32px; padding: 0 16px; border-radius:
 .color-looks { display: flex; margin: 2px 0 4px; }
 .color-looks button { flex: 1 1 auto; padding: 4px 5px; font-size: 12px; }
 .color-lut .vals { gap: 4px; min-width: 0; }
+/* The four controls take keyframes: room for the stopwatch and the ◆ beside the slider. */
+.color-sec .f.slider > span:first-child { width: 80px; }
+.color-sec .f.slider input[type="number"] { width: 50px; }
+.color-sec .f.slider .kfs { margin-left: 0; flex: none; }
 .color-lut-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

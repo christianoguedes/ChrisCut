@@ -307,7 +307,17 @@ describe("pieces (real renders)", () => {
         { id: "B", asset: "a", track: "v1", start: 1.887, in: 5.02, out: 6.46 },
         { id: "C", asset: "a", track: "v1", start: 3.327, in: 8, out: 10.4, speed: 2 },
         { id: "D", asset: "b", track: "v1", start: 4.527, in: 0.5, out: 2.7, transitionIn: { duration: 0.6 } },
-        { id: "E", asset: "a", track: "v1", start: 6.727, in: 3, out: 5.6, transitionOut: { duration: 0.5 }, keyframes: { scale: [{ t: 0, v: 1 }, { t: 2.6, v: 1.6 }], x: [{ t: 0, v: 160 }, { t: 2.6, v: 60 }] } },
+        // Its colour changes too (keyframes on the controls: a straight stretch, a jump, a curve), across pieces.
+        {
+          id: "E", asset: "a", track: "v1", start: 6.727, in: 3, out: 5.6, transitionOut: { duration: 0.5 },
+          color: { look: "warm" },
+          keyframes: {
+            scale: [{ t: 0, v: 1 }, { t: 2.6, v: 1.6 }],
+            x: [{ t: 0, v: 160 }, { t: 2.6, v: 60 }],
+            exposure: [{ t: 0, v: -0.5 }, { t: 1.3, v: 0.5, ease: "hold" }, { t: 2, v: 0 }],
+            saturation: [{ t: 0.4, v: 0, ease: "ease" }, { t: 2.2, v: -1 }],
+          },
+        },
         // A photo and a second film over them, across many pieces.
         { id: "L", asset: "logo", track: "v2", start: 0.4, duration: 5.3, transform: { scale: 0.3, x: 260, y: 40 }, keyframes: { opacity: [{ t: 0, v: 0.2 }, { t: 5.3, v: 1 }] } },
         { id: "P", asset: "b", track: "v2", start: 6.1, in: 4, out: 7, transform: { scale: 0.4, x: 80, y: 130, rotation: 8 } },

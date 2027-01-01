@@ -20,16 +20,27 @@
  *   5. saturation    away from or towards grey (−1 = black and white, 1 = 2×);
  *   6. the LUT file  (`.cube`), mixed in by its strength.
  * Alpha is never touched.
+ *
+ * A colour that changes over time (keyframes on the four controls,
+ * `keyframes.exposure` etc.) is a ROW of such tables, `colorSamples`: one at
+ * each keyframe and a few inside each stretch where a control moves (a table
+ * is not a straight line of its control, nor is an eased stretch of time),
+ * and between two of them the picture is their mix, `colorMixAt`: the weight
+ * runs straight from one table to the next. That mix is the definition, on
+ * both sides: the render mixes the two graded pictures and the preview the
+ * two tables, which is the same thing (reading a table is linear), so the two
+ * still show the same picture without a second implementation.
  */
 
-import type { Clip, Project } from "../schema/project.js";
+import { COLOR_PROPS, type Clip, type Keyframe, type Project } from "../schema/project.js";
+import { valueAt } from "./animation.js";
 
 /** The built-in looks (`color.look`). Absent: none. */
 export const COLOR_LOOKS = ["vivid", "warm", "cool", "cinema", "bw"] as const;
 export type ColorLook = (typeof COLOR_LOOKS)[number];
 
-/** The four controls, each −1 to 1 (0: untouched). */
-export const COLOR_CONTROLS = ["exposure", "contrast", "saturation", "temperature"] as const;
+/** The four controls, each −1 to 1 (0: untouched). The same that take keyframes. */
+export const COLOR_CONTROLS = COLOR_PROPS;
 export type ColorControl = (typeof COLOR_CONTROLS)[number];
 
 /** `clips[].color` (the schema's shape; kept here so this file needs nothing else). */
@@ -283,22 +294,168 @@ export function parseCube(text: string): Cube {
 // ---------------------------------------------------------------- on clips
 
 
+// ------------------------------------------------------------ over time
+
+type Keyed = Pick<Clip, "color" | "keyframes">;
+
+const keysOf = (c: Keyed, k: ColorControl): readonly Keyframe[] | undefined => {
+  const list = c.keyframes?.[k];
+  return list && list.length ? list : undefined;
+};
+const limit = (v: number) => Math.max(-1, Math.min(1, v));
+
+/** True when a control has keyframes (its value comes from them, not from `color`). */
+export function hasColorKeys(c: Pick<Clip, "keyframes">): boolean {
+  return COLOR_CONTROLS.some((k) => !!c.keyframes?.[k]?.length);
+}
+
+/** True when the colour changes over time: it is on and a control has keyframes with different values. */
+export function hasAnimatedColor(c: Keyed): boolean {
+  return !!c.color && COLOR_CONTROLS.some((k) => keysOf(c, k)?.some((x, _i, all) => x.v !== all[0].v));
+}
+
+/** The clip's colour at local time `t` (seconds from its start): keyframes over the static controls. Undefined: colour is off. */
+export function colorAt(c: Keyed, t: number): ColorSettings | undefined {
+  if (!c.color) return undefined;
+  if (!hasColorKeys(c)) return c.color;
+  const out: ColorSettings = { ...c.color };
+  for (const k of COLOR_CONTROLS) {
+    const list = keysOf(c, k);
+    if (list) out[k] = limit(valueAt(list, t));
+  }
+  return out;
+}
+
+/** The value a control comes from when time reaches `t`: at a keyframe a "hold" jumps to, the value held until then. */
+function valueBefore(list: readonly Keyframe[], t: number): number {
+  const j = list.findIndex((x) => Math.abs(x.t - t) < 1e-9);
+  return j > 0 && list[j - 1].ease === "hold" ? list[j - 1].v : valueAt(list, t);
+}
+
+/** One table of a colour that changes: the colour at `t` (seconds from the clip's start). */
+export interface ColorSample {
+  t: number;
+  color: ColorSettings;
+}
+
+/**
+ * Pieces a stretch between two keyframes is cut into, so the mix of tables follows the controls:
+ * [a straight stretch, an eased one (ease, easeIn, easeOut)]. The first choice that fits `MAX_COLOR_SAMPLES` is used.
+ */
+export const COLOR_STEPS: readonly (readonly [number, number])[] = [[4, 8], [2, 4], [1, 2], [1, 1]];
+/** The most tables of one clip (each is a file for the render and a texture for the preview). */
+export const MAX_COLOR_SAMPLES = 40;
+
+/**
+ * A colour that changes over time as a row of tables, in time order;
+ * undefined when it does not change (one table: `colorAt(c, 0)`).
+ *
+ * One sample at each keyframe of a control that changes; more, evenly spaced,
+ * inside a stretch where a control moves (`COLOR_STEPS`); and where a "hold"
+ * jumps, two samples at the same time (the colour held until there, then the
+ * new one), so nothing is mixed across the jump.
+ */
+export function colorSamples(c: Keyed): ColorSample[] | undefined {
+  if (!hasAnimatedColor(c)) return undefined;
+  const lists = COLOR_CONTROLS.map((k) => keysOf(c, k)).filter((l): l is readonly Keyframe[] => !!l && l.some((x) => x.v !== l[0].v));
+  const keyTimes = [...new Set(lists.flatMap((l) => l.map((x) => x.t)))].sort((a, b) => a - b);
+  /** How the controls cross the stretch from `a` to `b`: on a curve, on a straight line, or not at all (held, or still). */
+  const crossing = (a: number, b: number): "curve" | "line" | "none" => {
+    let how: "curve" | "line" | "none" = "none";
+    for (const l of lists) {
+      const i = l.findIndex((x, n) => x.t <= a + 1e-9 && n + 1 < l.length && l[n + 1].t >= b - 1e-9);
+      if (i < 0 || l[i].v === l[i + 1].v || l[i].ease === "hold") continue;
+      if (l[i].ease !== "linear") return "curve";
+      how = "line";
+    }
+    return how;
+  };
+  let times = keyTimes;
+  for (const [line, curve] of COLOR_STEPS) {
+    times = [];
+    keyTimes.forEach((t, i) => {
+      times.push(t);
+      const next = keyTimes[i + 1];
+      if (next === undefined) return;
+      const how = crossing(t, next);
+      const steps = how === "curve" ? curve : how === "line" ? line : 1;
+      for (let j = 1; j < steps; j++) times.push(t + ((next - t) * j) / steps);
+    });
+    if (times.length <= MAX_COLOR_SAMPLES) break;
+  }
+  const out: ColorSample[] = [];
+  for (const t of times) {
+    const jump = lists.some((l) => valueBefore(l, t) !== valueAt(l, t));
+    if (jump) {
+      const before: ColorSettings = { ...c.color };
+      for (const k of COLOR_CONTROLS) {
+        const list = keysOf(c, k);
+        if (list) before[k] = limit(valueBefore(list, t));
+      }
+      out.push({ t, color: before });
+    }
+    out.push({ t, color: colorAt(c, t)! });
+  }
+  return out;
+}
+
+/**
+ * Where a local time falls in a row of tables: between `a` and `b`, `w` of the
+ * way (0: all `a`; `a === b` when one table is the whole picture). `w` is
+ * rounded to four decimals, so the render's command and the preview's shader
+ * get the same number.
+ */
+export function colorMixAt(samples: readonly ColorSample[], t: number): { a: number; b: number; w: number } {
+  let i = -1;
+  for (let n = 0; n < samples.length && samples[n].t <= t; n++) i = n;
+  if (i < 0) return { a: 0, b: 0, w: 0 };
+  if (i === samples.length - 1) return { a: i, b: i, w: 0 };
+  const w = Math.round(((t - samples[i].t) / (samples[i + 1].t - samples[i].t)) * 1e4) / 1e4;
+  if (w <= 0) return { a: i, b: i, w: 0 };
+  if (w >= 1) return { a: i + 1, b: i + 1, w: 0 };
+  return { a: i, b: i + 1, w };
+}
+
+/** Takes the colour keyframes off a clip (in place). */
+function dropColorKeys(c: Clip): void {
+  if (!c.keyframes) return;
+  for (const k of COLOR_CONTROLS) delete c.keyframes[k];
+  if (!Object.keys(c.keyframes).length) delete c.keyframes;
+}
+
+/** The static colour a clip shows at local time `t`: its keyframes turned into plain values (a freeze frame, a copy). */
+export function colorFrozenAt(c: Keyed, t: number): ColorSettings | undefined {
+  const at = colorAt(c, t);
+  return at ? cleanColor(at) : undefined;
+}
+
 /** A clip with a picture (colour applies to it): anything but a sound file. */
 export function colorApplies(p: Pick<Project, "assets">, c: Pick<Clip, "asset">): boolean {
   const a = p.assets.find((x) => x.id === c.asset);
   return !!a && a.type !== "audio";
 }
 
-/** Sets or clears (`undefined`) a clip's colour. The same project when nothing changes. */
-export function setClipColor(p: Project, clipId: string, color: ColorSettings | undefined): Project {
+/**
+ * Sets or clears (`undefined`) a clip's colour. The same project when nothing changes.
+ * Turning it off takes its keyframes too (they would come back, unseen, with the next look);
+ * `keys: "drop"` does the same while it stays on (the reset button).
+ */
+export function setClipColor(p: Project, clipId: string, color: ColorSettings | undefined, opts: { keys?: "keep" | "drop" } = {}): Project {
   const c = p.clips.find((x) => x.id === clipId);
-  if (!c || JSON.stringify(c.color) === JSON.stringify(color)) return p;
+  if (!c) return p;
+  const drop = (!color || opts.keys === "drop") && hasColorKeys(c);
+  if (!drop && JSON.stringify(c.color) === JSON.stringify(color)) return p;
   return {
     ...p,
     clips: p.clips.map((x) => {
       if (x !== c) return x;
       const { color: _old, ...rest } = x;
-      return color ? { ...rest, color: cleanColor(color) } : (rest as Clip);
+      const next: Clip = color ? { ...rest, color: cleanColor(color) } : (rest as Clip);
+      if (drop && next.keyframes) {
+        next.keyframes = structuredClone(next.keyframes);
+        dropColorKeys(next);
+      }
+      return next;
     }),
   };
 }
@@ -315,17 +472,36 @@ export function cleanColor(c: ColorSettings): ColorSettings {
   return out;
 }
 
-/** Gives the colour of `clipId` to every other clip of the same file. Returns the project and how many clips changed. */
+/** What a clip's colour is made of, keyframes included: two clips with the same text look the same over their time. */
+export function colorSignature(c: Keyed): string {
+  return JSON.stringify([c.color ?? null, COLOR_CONTROLS.map((k) => c.keyframes?.[k] ?? null)]);
+}
+
+/**
+ * Gives the colour of `clipId` to every other clip of the same file, its keyframes too (at the same
+ * times from each clip's start). Returns the project and how many clips changed.
+ */
 export function copyColorToFile(p: Project, clipId: string): { project: Project; changed: number } {
   const from = p.clips.find((x) => x.id === clipId);
   if (!from) return { project: p, changed: 0 };
-  const want = JSON.stringify(from.color);
+  const want = colorSignature(from);
   let changed = 0;
   const clips = p.clips.map((x) => {
-    if (x === from || x.asset !== from.asset || JSON.stringify(x.color) === want) return x;
+    if (x === from || x.asset !== from.asset || colorSignature(x) === want) return x;
     changed++;
     const { color: _old, ...rest } = x;
-    return from.color ? { ...rest, color: { ...from.color } } : (rest as Clip);
+    const next: Clip = from.color ? { ...rest, color: { ...from.color } } : (rest as Clip);
+    if (next.keyframes) {
+      next.keyframes = structuredClone(next.keyframes);
+      dropColorKeys(next);
+    }
+    if (from.color) {
+      for (const k of COLOR_CONTROLS) {
+        const list = from.keyframes?.[k];
+        if (list?.length) next.keyframes = { ...next.keyframes, [k]: structuredClone(list) };
+      }
+    }
+    return next;
   });
   return { project: changed ? { ...p, clips } : p, changed };
 }

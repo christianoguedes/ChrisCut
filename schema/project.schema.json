@@ -729,6 +729,130 @@
                     "v"
                   ]
                 }
+              },
+              "exposure": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "t": {
+                      "type": "number"
+                    },
+                    "v": {
+                      "type": "number"
+                    },
+                    "ease": {
+                      "default": "linear",
+                      "type": "string",
+                      "enum": [
+                        "linear",
+                        "ease",
+                        "easeIn",
+                        "easeOut",
+                        "hold"
+                      ],
+                      "description": "Interpolation from this keyframe to the next: linear, ease (in and out), easeIn, easeOut, or hold (jump at the next keyframe)."
+                    }
+                  },
+                  "required": [
+                    "t",
+                    "v"
+                  ]
+                }
+              },
+              "contrast": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "t": {
+                      "type": "number"
+                    },
+                    "v": {
+                      "type": "number"
+                    },
+                    "ease": {
+                      "default": "linear",
+                      "type": "string",
+                      "enum": [
+                        "linear",
+                        "ease",
+                        "easeIn",
+                        "easeOut",
+                        "hold"
+                      ],
+                      "description": "Interpolation from this keyframe to the next: linear, ease (in and out), easeIn, easeOut, or hold (jump at the next keyframe)."
+                    }
+                  },
+                  "required": [
+                    "t",
+                    "v"
+                  ]
+                }
+              },
+              "saturation": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "t": {
+                      "type": "number"
+                    },
+                    "v": {
+                      "type": "number"
+                    },
+                    "ease": {
+                      "default": "linear",
+                      "type": "string",
+                      "enum": [
+                        "linear",
+                        "ease",
+                        "easeIn",
+                        "easeOut",
+                        "hold"
+                      ],
+                      "description": "Interpolation from this keyframe to the next: linear, ease (in and out), easeIn, easeOut, or hold (jump at the next keyframe)."
+                    }
+                  },
+                  "required": [
+                    "t",
+                    "v"
+                  ]
+                }
+              },
+              "temperature": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "t": {
+                      "type": "number"
+                    },
+                    "v": {
+                      "type": "number"
+                    },
+                    "ease": {
+                      "default": "linear",
+                      "type": "string",
+                      "enum": [
+                        "linear",
+                        "ease",
+                        "easeIn",
+                        "easeOut",
+                        "hold"
+                      ],
+                      "description": "Interpolation from this keyframe to the next: linear, ease (in and out), easeIn, easeOut, or hold (jump at the next keyframe)."
+                    }
+                  },
+                  "required": [
+                    "t",
+                    "v"
+                  ]
+                }
               }
             },
             "description": "Animation. A property with keyframes ignores its value in `transform`. Before the first / after the last keyframe the value holds."

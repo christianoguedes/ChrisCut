@@ -166,7 +166,10 @@ export type Animatable = (typeof ANIMATABLE)[number];
 /** Crop edges that take keyframes (same unit as in `crop`: fraction of the source). */
 export const CROP_PROPS = ["cropLeft", "cropTop", "cropRight", "cropBottom"] as const;
 export type CropProp = (typeof CROP_PROPS)[number];
-export const KEYFRAME_PROPS = [...ANIMATABLE, "volume", ...CROP_PROPS] as const;
+/** Colour controls that take keyframes (same unit as in `color`: −1 to 1). They show only while the clip's `color` is on. */
+export const COLOR_PROPS = ["exposure", "contrast", "saturation", "temperature"] as const;
+export type ColorProp = (typeof COLOR_PROPS)[number];
+export const KEYFRAME_PROPS = [...ANIMATABLE, "volume", ...CROP_PROPS, ...COLOR_PROPS] as const;
 export type KeyProp = (typeof KEYFRAME_PROPS)[number];
 
 export const EaseSchema = z
@@ -197,6 +200,11 @@ export const KeyframesSchema = z
     cropTop: keyframeList.optional(),
     cropRight: keyframeList.optional(),
     cropBottom: keyframeList.optional(),
+    /** Colour controls (same unit as `color.exposure` etc.: -1 to 1). Only while the clip's `color` is on. */
+    exposure: keyframeList.optional(),
+    contrast: keyframeList.optional(),
+    saturation: keyframeList.optional(),
+    temperature: keyframeList.optional(),
   })
   .describe("Animation. A property with keyframes ignores its value in `transform`. Before the first / after the last keyframe the value holds.");
 
@@ -388,6 +396,8 @@ export const ClipSchema = z
      * folder) mixed in by `lutStrength` (0 to 1, default 1). `{}`: on, nothing
      * changed. Absent: off. Applied after the chroma key and the cutout, to
      * the clip and to its backdrop; the same in the preview and the render.
+     * The four controls take keyframes (`keyframes.exposure` etc.), which
+     * only show while `color` is there.
      */
     color: z
       .object({

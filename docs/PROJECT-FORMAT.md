@@ -161,7 +161,7 @@ Optional license fields, filled in when the file comes from Resources or the Sou
   "backdrop": { "blur": 0.5 }, // optional: blurred copy of the clip filling the frame behind it
   "cutout": {},              // optional: remove the background around the person (AI mask; video and image clips)
   "reframe": { "smoothness": 0.5, "framing": "medium" }, // optional: auto reframe settings (video clips; the keyframes are what plays)
-  "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity and volume
+  "keyframes": { ... },      // optional: animation of position, zoom, rotation, opacity, volume, crop and colour
   "transitionIn": { "type": "dissolve", "duration": 1, "cross": true },   // optional
   "transitionOut": { "type": "dissolve", "duration": 1, "cross": false }, // optional
   "audio": { "volume": 1, "muted": false, "fadeIn": 0.5, "fadeOut": 1 },  // sound fades: optional
@@ -228,7 +228,7 @@ Examples:
 
 ### `keyframes`: animation
 
-Animates `x`, `y`, `scale`, `rotation`, `opacity`, `volume` (0 to 4, like `audio.volume`) and the crop edges `cropLeft`, `cropTop`, `cropRight`, `cropBottom` (0–1, like `crop.left`…; a keyed edge ignores its value in `crop`, so a crop can open or close over time). Each property has a list of keyframes `{ "t", "v", "ease" }`:
+Animates `x`, `y`, `scale`, `rotation`, `opacity`, `volume` (0 to 4, like `audio.volume`), the crop edges `cropLeft`, `cropTop`, `cropRight`, `cropBottom` (0–1, like `crop.left`…; a keyed edge ignores its value in `crop`, so a crop can open or close over time) and the colour controls `exposure`, `contrast`, `saturation`, `temperature` (−1 to 1, like `color.exposure`…; only while the clip has `color`, see there). Each property has a list of keyframes `{ "t", "v", "ease" }`:
 
 - `t`: seconds **from the clip's start on the timeline** (`start`), not from the file. In increasing order.
 - `v`: the value, in the same unit as the `transform` (px, zoom factor, degrees, 0–1).
@@ -244,7 +244,7 @@ Animates `x`, `y`, `scale`, `rotation`, `opacity`, `volume` (0 to 4, like `audio
 }
 ```
 
-- A property with keyframes **ignores** the `transform` value. Before the first keyframe the first value applies; after the last, the last.
+- A property with keyframes **ignores** the `transform` value (for a crop edge, the one in `crop`; for a colour control, the one in `color`). Before the first keyframe the first value applies; after the last, the last.
 - Splitting a clip shifts the keyframes of the second part so they stay in the same place.
 
 ### `transitionIn` / `transitionOut`: dissolve
@@ -348,6 +348,14 @@ The colour of the clip's picture: a built-in look, four controls and a LUT file.
 | `lutStrength` | `1` | how much of the LUT shows, 0 to 1 |
 
 Applied after the chroma key and "Remove background" (which see the source's own colours), to the clip and its blurred backdrop: the look, then the controls, then the LUT file. The preview and the export read the same table of colours. A render stops, naming the file, when a LUT file is missing or is not a LUT. Write the whole object: it replaces the one there.
+
+**Colour that changes over time.** The four controls take keyframes, in the clip's `keyframes` (`exposure`, `contrast`, `saturation`, `temperature`, each −1 to 1), with the same `t` / `v` / `ease` as the others: a picture that goes to black and white, warms up, or brightens as the clip plays. The look and the LUT file do not change over time. The keyframes only show while the clip has `color` (`{}` is enough), and a control with keyframes ignores its value there. Turning the colour off in the editor removes them.
+
+```jsonc
+// The colour drains out over the clip's first two seconds, then stays black and white.
+"color": { "look": "cinema" },
+"keyframes": { "saturation": [{ "t": 0, "v": 0, "ease": "ease" }, { "t": 2, "v": -1 }] }
+```
 
 ### `subtitles`
 
@@ -481,7 +489,7 @@ The edit digest: ChrisCut's own record of this edit (its facts, a summary, what 
 |---|---|
 | 0.0.1 | First versioned format: everything in this manual. |
 | 0.0.2 | `format.aspect` `"4:5"` and `"1:1"`; `backdrop` (blurred background) and `crop` (edges, feather, keyframes) on clips; `audio.voice` ("Improve voice"), `audio.duck` (automatic ducking), `cutout` (remove background, video and image clips), `reframe` (auto reframe, video clips; its `by`, `enter` and `unsure` from "Who speaks", its `center` and `offset`: where the person sits in the frame) and `speed` (slow/fast motion) on clips; `editor.panel` `"script"` (the Text screen); `transcriptEdits` on assets (text corrections and caption breaks from the Text screen); subtitle style `animation` `"cor"` and `"custom"`, `custom` (a caption animation made by the AI assistant), `letterSpacing`, `lines`, `uppercase`, `shadow` and `shadowColor`; `autoZoom` on clips (the marker of "Hide the cuts"); `transform.flipH`/`flipV` (flip) and `reverse` (play backwards) on clips; `subtitles.language` (captions translated by the Text screen); `digest`. |
-| 0.0.3 | `speakers` on assets (the names of the people who speak in a transcribed file); `audio.level` on clips ("Level volume": the gain that brings the clip to the standard loudness); `color` on clips (a look, exposure, contrast, saturation, temperature and a LUT file). |
+| 0.0.3 | `speakers` on assets (the names of the people who speak in a transcribed file); `audio.level` on clips ("Level volume": the gain that brings the clip to the standard loudness); `color` on clips (a look, exposure, contrast, saturation, temperature and a LUT file), with keyframes for the four controls (`keyframes.exposure`, `contrast`, `saturation`, `temperature`). |
 
 ## Full example
 

@@ -12,10 +12,16 @@ interface Window {
       waitForVideo: boolean;
       readonly liveSupported: boolean;
       readonly liveClips: string[];
-      timeline: { clips: { clip: { id: string } }[] } | null;
+      timeline: { clips: { clip: import("../src/schema/project.js").Clip }[] } | null;
+      /** The playhead, in seconds. */
+      readonly time: number;
       /** Clip shown without its colour for now. */
       plainColor: string | null;
-      grades: { file(lut: string): { state: "loading" | "ready" | "error"; error?: string } };
+      grades: {
+        file(lut: string): { state: "loading" | "ready" | "error"; error?: string };
+        /** What a clip's colour is drawn with at a time from its start: one table, or two and the second's share. */
+        at(clip: import("../src/schema/project.js").Clip, local: number): { key: string; to?: { key: string }; mix?: number } | undefined;
+      };
     };
     store: {
       project: import("../src/schema/project.js").Project;

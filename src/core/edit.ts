@@ -6,8 +6,9 @@
  * Times are snapped to whole frames so that edits made in the UI land on the
  * same frame in preview and render.
  */
-import { clipDuration, clipReversed, clipSpeed, isAnimationAsset, MAX_SPEED, MIN_SPEED, reverseApplies, speedApplies, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
+import { clipDuration, clipReversed, clipSpeed, COLOR_PROPS, isAnimationAsset, MAX_SPEED, MIN_SPEED, reverseApplies, speedApplies, type ColorProp, type KeyProp as Animatable, type Asset, type Aspect, type Clip, type Ease, type Keyframe, type Project, type SubtitleItem, type Track, frameSize } from "../schema/project.js";
 import { cropAt, transformAt, valueAt } from "./animation.js";
+import { colorFrozenAt } from "./color-grade.js";
 import { placeClip } from "./layout.js";
 import type { SourceInfo } from "./timeline.js";
 import { t } from "../i18n/index.js";
@@ -497,7 +498,9 @@ export function freezeFrame(
     still.crop = { ...cr, feather: clip.crop?.feather ?? 0 };
   }
   if (clip.chromaKey) still.chromaKey = structuredClone(clip.chromaKey);
-  if (clip.color) still.color = structuredClone(clip.color);
+  // The colour of that instant, as the crop and the placement: a still has no keyframes.
+  const color = colorFrozenAt(clip, local);
+  if (color) still.color = color;
   if (clip.backdrop) still.backdrop = structuredClone(clip.backdrop);
   if (clip.cutout) still.cutout = {};
   if (clip.autoZoom !== undefined) still.autoZoom = clip.autoZoom;
@@ -643,20 +646,28 @@ export function defaultDissolveTarget(
 
 const CROP_FIELD = { cropLeft: "left", cropTop: "top", cropRight: "right", cropBottom: "bottom" } as const;
 const isCrop = (prop: Animatable): prop is keyof typeof CROP_FIELD => prop in CROP_FIELD;
+const isColor = (prop: Animatable): prop is ColorProp => (COLOR_PROPS as readonly string[]).includes(prop);
 
 const fallbackValue = (c: Clip, prop: Animatable, frameW: number, frameH: number): number =>
   prop === "volume"
     ? c.audio.volume
     : isCrop(prop)
       ? (c.crop?.[CROP_FIELD[prop]] ?? 0)
-      : (c.transform[prop] ?? (prop === "x" ? frameW / 2 : prop === "y" ? frameH / 2 : 0));
+      : isColor(prop)
+        ? (c.color?.[prop] ?? 0)
+        : (c.transform[prop] ?? (prop === "x" ? frameW / 2 : prop === "y" ? frameH / 2 : 0));
 
 /** Sets the static (not animated) value of a property. */
 function setStatic(c: Clip, prop: Animatable, value: number): void {
   scaleEdited(c, prop);
   if (prop === "volume") c.audio.volume = value;
   else if (isCrop(prop)) c.crop = { left: 0, top: 0, right: 0, bottom: 0, feather: 0, ...c.crop, [CROP_FIELD[prop]]: Math.max(0, Math.min(1, value)) };
-  else c.transform[prop] = value;
+  else if (isColor(prop)) {
+    // A control at 0 says nothing: it is left out, as the inspector's slider leaves it (cleanColor).
+    const v = Math.max(-1, Math.min(1, Math.round(value * 1000) / 1000));
+    const { [prop]: _old, ...rest } = c.color ?? {};
+    c.color = Math.abs(v) > 1e-4 ? { ...rest, [prop]: v } : rest;
+  } else c.transform[prop] = value;
 }
 
 /**

@@ -9,10 +9,10 @@
         "zh": "每个片段的调色"
       },
       "text": {
-        "en": "The Effects tab has Color: six looks, exposure, contrast, saturation, temperature and your own LUT file. Hold the eye to see the original. The preview shows what the export makes.",
-        "pt": "A aba Efeitos ganhou Cor: seis visuais, exposição, contraste, saturação, temperatura e o seu arquivo LUT. Segure o olho para ver o original. O preview mostra o que o export gera.",
-        "es": "La pestaña Efectos tiene Color: seis estilos, exposición, contraste, saturación, temperatura y tu archivo LUT. Mantén el ojo para ver el original. La vista previa muestra lo que se exporta.",
-        "zh": "“效果”标签新增“颜色”：六种风格、曝光、对比度、饱和度、色温，以及你自己的 LUT 文件。按住眼睛图标可查看原始画面。预览与导出结果一致。"
+        "en": "The Effects tab has Color: six looks, exposure, contrast, saturation, temperature and your own LUT file. The controls take keyframes, so the color can change as the clip plays.",
+        "pt": "A aba Efeitos ganhou Cor: seis visuais, exposição, contraste, saturação, temperatura e o seu arquivo LUT. Os controles aceitam keyframes: a cor pode mudar ao longo do clipe.",
+        "es": "La pestaña Efectos tiene Color: seis estilos, exposición, contraste, saturación, temperatura y tu archivo LUT. Los controles aceptan keyframes: el color puede cambiar durante el clip.",
+        "zh": "“效果”标签新增“颜色”：六种风格、曝光、对比度、饱和度、色温，以及你自己的 LUT 文件。各项调节支持关键帧，颜色可随片段播放而变化。"
       }
     },
     {

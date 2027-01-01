@@ -510,6 +510,18 @@ describe("freeze frame (pure)", () => {
     ["anim", { kind: "video", duration: 2, width: 1080, height: 1920, hasAudio: false }],
   ]);
 
+  it("the still takes the colour of that instant, with no keyframes of its own", () => {
+    const moving = parseProject({
+      ...fz,
+      clips: fz.clips.map((c) => (c.id === "c1" ? { ...c, color: { look: "warm" }, keyframes: { ...c.keyframes, exposure: [{ t: 2, v: 0 }, { t: 3, v: 0.8 }] } } : c)),
+    });
+    const r = freezeFrame(moving, srcs, "c1", 3.5, "still")!;
+    const still = r.project.clips.find((c) => c.id === r.stillId)!;
+    expect(still.color).toEqual({ look: "warm", exposure: 0.4 });
+    expect(still.keyframes).toBeUndefined();
+    expect(() => parseProject(r.project)).not.toThrow();
+  });
+
   it("splits in the middle, opens 3 s on every track and puts the still there", () => {
     const fp = freezePoint(fz, srcs, "c1", 3.5);
     expect(fp).toEqual({ at: 3.5, sourceTime: 4.5, split: true });

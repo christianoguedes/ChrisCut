@@ -3,7 +3,9 @@
  * filter graph, a real render whose pixels are checked against the maths (so
  * "preview and render both wrong the same way" cannot pass), the preview
  * compared with that render colour by colour, the LUT file routes and the
- * inspector's row (one undo per action).
+ * inspector's row (one undo per action). A colour that changes over time
+ * (keyframes on the controls) the same way: the row of tables, the graph, the
+ * render frame by frame, the preview against it, the keyframe buttons.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
@@ -14,9 +16,15 @@ import { chromium, type Browser, type Page } from "playwright";
 import {
   bakeLut,
   cleanColor,
+  colorAt,
+  colorFrozenAt,
   colorIsNeutral,
   colorKey,
+  colorMixAt,
+  colorSamples,
   copyColorToFile,
+  hasAnimatedColor,
+  MAX_COLOR_SAMPLES,
   CubeError,
   cubeText,
   gradeColor,
@@ -193,6 +201,115 @@ describe("colour: the table (pure)", () => {
   });
 });
 
+describe("colour: over time (pure)", () => {
+  const clip = (color: ColorSettings | undefined, keyframes: object) =>
+    parseProject({ assets: [{ id: "a", type: "video", path: "a.mp4" }], tracks: [{ id: "v1" }], clips: [{ id: "c", asset: "a", track: "v1", start: 0, duration: 4, ...(color ? { color } : {}), keyframes }] }).clips[0];
+
+  it("keyframes give each control its value at a time, over the static one; nothing while colour is off", () => {
+    const c = clip({ look: "warm", exposure: 0.9, contrast: 0.2 }, { exposure: [{ t: 1, v: -0.4 }, { t: 3, v: 0.4 }] });
+    expect(colorAt(c, 0)).toEqual({ look: "warm", exposure: -0.4, contrast: 0.2 });
+    expect(colorAt(c, 2)!.exposure).toBeCloseTo(0, 9);
+    expect(colorAt(c, 9)).toEqual({ look: "warm", exposure: 0.4, contrast: 0.2 });
+    expect(hasAnimatedColor(c)).toBe(true);
+    expect(colorFrozenAt(c, 2)).toEqual({ look: "warm", contrast: 0.2 });
+    expect(colorFrozenAt(c, 3)).toEqual({ look: "warm", exposure: 0.4, contrast: 0.2 });
+    const off = clip(undefined, { exposure: [{ t: 1, v: -0.4 }, { t: 3, v: 0.4 }] });
+    expect(colorAt(off, 2)).toBeUndefined();
+    expect(hasAnimatedColor(off)).toBe(false);
+    expect(colorSamples(off)).toBeUndefined();
+    // Keyframes that all say the same: one table, the colour does not change.
+    const still = clip({}, { saturation: [{ t: 0, v: 0.5 }, { t: 2, v: 0.5 }] });
+    expect(hasAnimatedColor(still)).toBe(false);
+    expect(colorSamples(still)).toBeUndefined();
+    expect(colorAt(still, 1)).toEqual({ saturation: 0.5 });
+    // A keyframe past a control's limits counts as the limit.
+    expect(colorAt(clip({}, { exposure: [{ t: 0, v: 5 }] }), 0)).toEqual({ exposure: 1 });
+  });
+
+  it("the row of tables: the keyframes, a few inside a moving stretch, two at a jump", () => {
+    const line = colorSamples(clip({}, { exposure: [{ t: 1, v: 0 }, { t: 3, v: 0.8 }] }))!;
+    expect(line.map((s) => s.t)).toEqual([1, 1.5, 2, 2.5, 3]);
+    expect(line.map((s) => s.color.exposure)).toEqual([0, 0.2, 0.4, 0.6, 0.8].map((v) => expect.closeTo(v, 9)));
+    // An eased stretch is cut finer, and its tables follow the curve (slow at both ends).
+    const eased = colorSamples(clip({}, { exposure: [{ t: 0, v: 0, ease: "ease" }, { t: 4, v: 0.8 }] }))!;
+    expect(eased).toHaveLength(9);
+    expect(eased[1].color.exposure!).toBeLessThan(0.05);
+    expect(eased[4].color.exposure!).toBeCloseTo(0.4, 6);
+    // A hold: nothing inside it, and at its end the colour held, then the new one.
+    const hold = colorSamples(clip({ look: "bw" }, { exposure: [{ t: 0, v: 0.5, ease: "hold" }, { t: 2, v: -0.5 }] }))!;
+    expect(hold.map((s) => [s.t, s.color.exposure])).toEqual([[0, 0.5], [2, 0.5], [2, -0.5]]);
+    expect(hold.every((s) => s.color.look === "bw")).toBe(true);
+    // Two controls: the times of both; a stretch one of them crosses is cut even where the other holds.
+    const two = colorSamples(clip({}, { exposure: [{ t: 0, v: 0, ease: "hold" }, { t: 2, v: 1 }], temperature: [{ t: 1, v: -1 }, { t: 2, v: 1 }] }))!;
+    expect(two.map((s) => s.t)).toEqual([0, 1, 1.25, 1.5, 1.75, 2, 2]);
+    // Many keyframes: the stretches are cut less, the row never passes its limit.
+    const many = Array.from({ length: 19 }, (_, i) => ({ t: i * 0.2, v: i % 2 ? 0.5 : -0.5 }));
+    const row = colorSamples(clip({}, { contrast: many }))!;
+    expect(row.length).toBeLessThanOrEqual(MAX_COLOR_SAMPLES);
+    expect(row.length).toBeGreaterThan(19);
+  });
+
+  it("a time is between two tables, so far from the first; on a table, and outside the row, it is one alone", () => {
+    const s = colorSamples(clip({}, { exposure: [{ t: 1, v: 0 }, { t: 3, v: 0.8 }] }))!;
+    expect(colorMixAt(s, 0)).toEqual({ a: 0, b: 0, w: 0 });
+    expect(colorMixAt(s, 1)).toEqual({ a: 0, b: 0, w: 0 });
+    expect(colorMixAt(s, 1.125)).toEqual({ a: 0, b: 1, w: 0.25 });
+    expect(colorMixAt(s, 2.75)).toEqual({ a: 3, b: 4, w: 0.5 });
+    expect(colorMixAt(s, 3)).toEqual({ a: 4, b: 4, w: 0 });
+    expect(colorMixAt(s, 30)).toEqual({ a: 4, b: 4, w: 0 });
+    const hold = colorSamples(clip({}, { exposure: [{ t: 0, v: 0.5, ease: "hold" }, { t: 2, v: -0.5 }] }))!;
+    // Until the jump the held colour (both tables say the same), from it on the new one: nothing mixed across.
+    const before = colorMixAt(hold, 1.999);
+    expect(hold[before.a].color.exposure).toBe(0.5);
+    expect(hold[before.b].color.exposure).toBe(0.5);
+    expect(colorMixAt(hold, 2)).toEqual({ a: 2, b: 2, w: 0 });
+  });
+
+  it("the mix of tables stays close to the controls' own colour at every time", () => {
+    const c = clip({ look: "cinema" }, { exposure: [{ t: 0, v: -0.6, ease: "ease" }, { t: 2, v: 0.7 }], saturation: [{ t: 0, v: 1 }, { t: 2, v: -1 }] });
+    const s = colorSamples(c)!;
+    let worst = 0;
+    for (let t = 0; t <= 2; t += 0.0371) {
+      const m = colorMixAt(s, t);
+      for (const rgb of [[0.75, 0.25, 0.19], [0.19, 0.63, 0.31], [0.5, 0.5, 0.5]] as RGB[]) {
+        const a = gradeColor(s[m.a].color, rgb);
+        const b = gradeColor(s[m.b].color, rgb);
+        const want = gradeColor(colorAt(c, t)!, rgb);
+        for (let k = 0; k < 3; k++) worst = Math.max(worst, Math.abs(a[k] * (1 - m.w) + b[k] * m.w - want[k]));
+      }
+    }
+    // Two controls crossing their whole range in one eased stretch: under three of the picture's 255 levels.
+    expect(worst).toBeLessThan(3 / 255);
+  });
+
+  it("off takes the keyframes too; reset drops them; the copy to the file's clips carries them", () => {
+    const p = parseProject({
+      assets: [{ id: "a", type: "video", path: "a.mp4" }],
+      tracks: [{ id: "v1" }],
+      clips: [
+        { id: "c1", asset: "a", track: "v1", start: 0, duration: 2, color: { look: "warm" }, keyframes: { exposure: [{ t: 0, v: 0 }, { t: 1, v: 0.5 }], x: [{ t: 0, v: 10 }] } },
+        { id: "c2", asset: "a", track: "v1", start: 2, duration: 2, color: { look: "warm" }, keyframes: { saturation: [{ t: 0, v: 1 }], scale: [{ t: 0, v: 2 }] } },
+      ],
+    });
+    const all = copyColorToFile(p, "c1");
+    expect(all.changed).toBe(1);
+    expect(all.project.clips[1].keyframes).toEqual({ scale: [{ t: 0, v: 2, ease: "linear" }], exposure: p.clips[0].keyframes!.exposure });
+    expect(copyColorToFile(all.project, "c1").changed).toBe(0);
+    expect(p.clips[1].keyframes!.saturation).toHaveLength(1);
+    const reset = setClipColor(p, "c1", {}, { keys: "drop" });
+    expect(reset.clips[0].color).toEqual({});
+    expect(reset.clips[0].keyframes).toEqual({ x: [{ t: 0, v: 10, ease: "linear" }] });
+    const off = setClipColor(p, "c2", undefined);
+    expect("color" in off.clips[1]).toBe(false);
+    expect(off.clips[1].keyframes).toEqual({ scale: [{ t: 0, v: 2, ease: "linear" }] });
+    // A look chosen while the controls move: the keyframes stay.
+    expect(setClipColor(p, "c1", { look: "bw" }).clips[0].keyframes!.exposure).toHaveLength(2);
+    // Off on a clip whose only keyframes were colour's: none left, not an empty list.
+    const only = setClipColor(parseProject({ ...p, clips: [{ ...p.clips[0], keyframes: { exposure: [{ t: 0, v: 0 }] } }] }), "c1", undefined);
+    expect("keyframes" in only.clips[0]).toBe(false);
+  });
+});
+
 describe("colour: render plan", () => {
   const plan = (clips: object[], o: { lut?: boolean; image?: boolean } = {}) => {
     const p = parseProject({
@@ -243,6 +360,46 @@ describe("colour: render plan", () => {
     expect(moving).toContain("lut3d=file=grade-0.cube");
   });
 
+  it("a colour that changes: two rows of tables, each on for its own frames, mixed by a weight sent for every frame", () => {
+    const r = plan([{ color: { look: "warm" }, keyframes: { exposure: [{ t: 0, v: 0 }, { t: 1, v: 0.8, ease: "hold" }, { t: 1.5, v: 0 }] } }]);
+    const g = r.filterGraph;
+    // Samples at 0, .25, .5, .75, 1 (one table each) and the jump at 1.5: its "before" is the table of t = 1,
+    // and what it jumps to is the table of t = 0 again. A table is written once.
+    expect(Object.keys(r.files).filter((f) => f.endsWith(".cube"))).toHaveLength(5);
+    expect(g).toMatch(/scale=in_color_matrix=bt709,format=rgba,split\[c0ga\]\[c0gb\];\[c0ga\]lut3d=/);
+    expect(g).toMatch(/\[c0ga2\]\[c0gb2\]mix@c0g=inputs=2:weights='1 0':scale=1,scale=/);
+    expect(g).toContain("sendcmd=f=c0g.cmd[c0gb2]");
+    // A table is on exactly for the frames that read it: the first one for frames 0 to 7 (up to the second sample).
+    expect(g).toContain("lut3d=file=grade-0.cube:interp=trilinear:enable='between(t,-0.016667,0.25)'");
+    // The table of t = 1 is read up to it, held until the jump, and is the "before" of the jump: one stretch of frames.
+    expect(g).toMatch(/lut3d=file=grade-4\.cube:interp=trilinear:enable='between\(t,0\.75,1\.483333\)'/);
+    const cmd = r.files["c0g.cmd"].trim().split("\n");
+    expect(cmd[0]).toBe("0 mix@c0g weights '1 0';");
+    // Frame 3 (0.1 s): 0.4 of the way from the first table (even: first input) to the second.
+    expect(cmd[3]).toBe("0.083333 mix@c0g weights '0.6 0.4';");
+    // Frame 9 (0.3 s): 0.2 of the way from the second table (second input) to the third (first input).
+    // (Frames 7 and 8 sit at the same distance on each side of the second table: one command for the two.)
+    expect(cmd).toContain("0.283333 mix@c0g weights '0.2 0.8';");
+    expect(cmd.some((l) => l.startsWith("0.25 "))).toBe(false);
+    // Held from 1 s on: nothing to mix and no command; the jump at 1.5 s is the table that is on changing.
+    expect(cmd.at(-1)).toBe("0.983333 mix@c0g weights '1 0';");
+    expect(cmd.length).toBeLessThanOrEqual(31);
+    expect(g).toContain("lut3d=file=grade-0.cube:interp=trilinear:enable='between(t,1.483333,1.983333)'");
+    // The backdrop mixes its own copy, under its own names.
+    const bd = plan([{ color: {}, backdrop: { blur: 0.5 }, transform: { scale: 0.5 }, keyframes: { saturation: [{ t: 0, v: 0 }, { t: 2, v: -1 }] } }]);
+    expect(bd.filterGraph).toContain("mix@bd0g=");
+    expect(bd.filterGraph).toContain("mix@c0g=");
+    expect(Object.keys(bd.files).filter((f) => f.endsWith(".cmd")).sort()).toEqual(["bd0g.cmd", "c0g.cmd"]);
+    expect(Object.keys(bd.files).filter((f) => f.endsWith(".cube"))).toHaveLength(5);
+    // Keyframes that change nothing: the one table of before, no mix.
+    const still = plan([{ color: { look: "bw" }, keyframes: { exposure: [{ t: 0, v: 0.3 }, { t: 1, v: 0.3 }] } }]);
+    expect(still.filterGraph).not.toContain("mix@");
+    expect(still.filterGraph).toContain("lut3d=file=grade-0.cube:interp=trilinear,scale=");
+    expect(still.files["grade-0.cube"]).toBe(plan([{ color: { look: "bw", exposure: 0.3 } }]).files["grade-0.cube"]);
+    // Colour off: its keyframes do nothing.
+    expect(plan([{ keyframes: { exposure: [{ t: 0, v: 0 }, { t: 1, v: 0.8 }] } }]).filterGraph).toBe(plan([{}]).filterGraph);
+  });
+
   it("a LUT file is part of the table: with it the grade differs, by its strength too", () => {
     const a = plan([{ color: { lut: "luts/x.cube" } }], { lut: true });
     expect(a.filterGraph).toContain("lut3d=file=grade-0.cube");
@@ -276,7 +433,14 @@ describe("colour: render, preview and the inspector", () => {
     img: { look: "vivid", lut: "luts/swap.cube" },
   };
   /** Where each clip starts (one second each). */
-  const AT: Record<string, number> = { plain: 0, bw: 1, ctl: 2, cinema: 3, lut: 4, imgplain: 5, img: 6, bd: 7, key: 8 };
+  const AT: Record<string, number> = { plain: 0, bw: 1, ctl: 2, cinema: 3, lut: 4, imgplain: 5, img: 6, bd: 7, key: 8, anim: 9, mix: 10 };
+  /** A colour that changes: a straight stretch, a curve, and a jump (on frame 24). */
+  const ANIM = {
+    color: { look: "warm", contrast: 0.1 } as ColorSettings,
+    keyframes: { exposure: [{ t: 0, v: -0.4 }, { t: 0.5, v: 0.5, ease: "hold" }, { t: 0.8, v: 0 }], saturation: [{ t: 0.2, v: 0, ease: "ease" }, { t: 0.7, v: -1 }] },
+  };
+  /** One that changes slowly (half a frame of it is nothing to see): the preview is compared in the middle of a mix. */
+  const MIX = { color: { look: "cool" } as ColorSettings, keyframes: { exposure: [{ t: 0, v: -0.2 }, { t: 1, v: 0.2 }], saturation: [{ t: 0, v: 0.5 }, { t: 1, v: -0.5 }] } };
 
   beforeAll(async () => {
     dir = await freshDir("color");
@@ -307,6 +471,8 @@ describe("colour: render, preview and the inspector", () => {
         { id: "img", asset: "i", track: "v1", start: AT.img, duration: 1, color: COLORS.img },
         clip("bd", { color: COLORS.bw, backdrop: { blur: 0.3 }, transform: { scale: 0.5 } }),
         clip("key", { color: COLORS.bw, chromaKey: { enabled: true, color: "#30A050", similarity: 0.08, blend: 0 } }),
+        clip("anim", ANIM),
+        clip("mix", { in: 0, out: 1, ...MIX }),
       ],
       render: { output: "out/color.mp4" },
     });
@@ -332,6 +498,8 @@ describe("colour: render, preview and the inspector", () => {
   });
 
   const rendered = (id: string, i: number) => pixelAt(out, AT[id] + 0.5, ...centre(i));
+  /** Frame `n` of a clip (`pixelAt` gives the first frame at or after a time: asked for a little before the frame's own). */
+  const frameOf = (id: string, n: number, i: number) => pixelAt(out, AT[id] + (n - 0.4) / 30, ...centre(i));
   const graded = (c: ColorSettings, src: RGB): RGB => gradeColor(c, [src[0] / 255, src[1] / 255, src[2] / 255], c.lut ? cube : undefined).map((v) => Math.round(v * 255)) as RGB;
 
   it("the render's colours are the maths applied to the ungraded picture, patch by patch", async () => {
@@ -347,6 +515,25 @@ describe("colour: render, preview and the inspector", () => {
     expect(near(await rendered("lut", 0), await rendered("plain", 0), 20)).toBe(false);
     const grey = await rendered("bw", 0);
     expect(Math.max(...grey) - Math.min(...grey)).toBeLessThan(8);
+  }, 120_000);
+
+  it("a colour that changes is, frame by frame, the mix of its two tables; a jump lands on its own frame", async () => {
+    const c = (await loadProject(file)).project.clips.find((x) => x.id === "anim")!;
+    const samples = colorSamples(c)!;
+    for (const i of [0, 2, 6]) {
+      const base = await rendered("plain", i);
+      for (const n of [0, 4, 9, 14, 15, 18, 21, 23, 24, 29]) {
+        const got = await frameOf("anim", n, i);
+        const m = colorMixAt(samples, n / 30 + 1e-6);
+        const a = graded(samples[m.a].color, base);
+        const b = graded(samples[m.b].color, base);
+        const want = a.map((v, k) => Math.round(v * (1 - m.w) + b[k] * m.w)) as RGB;
+        expect(near(got, want, 7), `frame ${n}, patch ${i}: ${got} for ${want} (tables ${m.a} and ${m.b}, ${m.w})`).toBe(true);
+      }
+    }
+    // Sanity of the test itself: the frames before and after the jump are far apart, so one frame early or late would show.
+    expect(near(await frameOf("anim", 23, 6), await frameOf("anim", 24, 6), 30)).toBe(false);
+    expect(near(await frameOf("anim", 13, 0), await frameOf("anim", 15, 0), 12)).toBe(false);
   }, 120_000);
 
   it("the backdrop is graded with the clip; the key sees the source's own colours", async () => {
@@ -389,6 +576,35 @@ describe("colour: render, preview and the inspector", () => {
       expect(worst).toBeLessThanOrEqual(10);
     }, 60_000);
   }
+
+  it("preview matches the render in the middle of a colour that changes, and where it holds", async () => {
+    // Frame 12 of "mix": between two of its tables. Frame 21 of "anim": held exposure, black and white reached.
+    // (Times that are a frame's own, exactly: tenths of a second.)
+    for (const [id, tenths] of [["mix", 4], ["anim", 7]] as const) {
+      const tt = AT[id] + tenths / 10;
+      const shot = path.join(dir, `preview-${id}.png`);
+      const r = await comparePreview(page, out, tt, shot, [160, 90]);
+      console.log(`color ${id}: mean diff ${r.mean.toFixed(2)}, pixels off ${(r.bad * 100).toFixed(2)}%`);
+      expect(r.bad).toBeLessThan(0.02);
+      expect(r.mean).toBeLessThan(5);
+      let worst = 0;
+      for (let i = 0; i < PATCHES.length; i++) {
+        const a = shotPixel(shot, ...centre(i));
+        const b = await pixelAt(out, tt, ...centre(i));
+        worst = Math.max(worst, ...a.map((v, j) => Math.abs(v - b[j])));
+      }
+      console.log(`color ${id}: worst patch difference ${worst}`);
+      expect(worst).toBeLessThanOrEqual(10);
+    }
+    // The preview really was between two tables there (not one table that happens to be close).
+    const grade = await page.evaluate((tt) => {
+      const e = window.chrisCut.engine;
+      const c = e.timeline!.clips.find((x) => x.clip.id === "mix")!;
+      const g = e.grades.at(c.clip, tt - c.clip.start);
+      return g ? { mix: g.mix ?? 0, two: !!g.to && g.to.key !== g.key } : null;
+    }, AT.mix + 0.4);
+    expect(grade).toEqual({ mix: expect.closeTo(0.6, 3), two: true });
+  }, 120_000);
 
   describe("LUT files", () => {
     const post = (body: object) => fetch(srv.url + "/api/lut", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -446,7 +662,7 @@ describe("colour: render, preview and the inspector", () => {
       await expect.poll(() => colorOf("plain")).toEqual({});
       expect(await row().locator(".color-looks button").allTextContents()).toEqual(["none", "vivid", "warm", "cool", "cinema", "bw"].map((l) => t(`color.look.${l}` as "color.look.none")));
       expect(await row().locator(".color-looks button.on").getAttribute("data-look")).toBe("none");
-      expect(await row().locator(".f.slider > span").allTextContents()).toEqual(["exposure", "contrast", "saturation", "temperature"].map((k) => t(`color.${k}` as "color.exposure")));
+      expect(await row().locator(".f.slider > span:first-child").allTextContents()).toEqual(["exposure", "contrast", "saturation", "temperature"].map((k) => t(`color.${k}` as "color.exposure")));
       expect(await row().locator('[data-act="color-lut"]').getAttribute("data-tip")).toBe(t("color.lutChoose"));
       expect(await page.locator('.insp-tabs [data-tab="effects"] .tab-count, [role="tab"][data-tab="effects"] .tab-count').first().textContent()).toBe("1");
       // No sentence on screen: only labels and controls.
@@ -517,17 +733,86 @@ describe("colour: render, preview and the inspector", () => {
     });
 
     it("one button gives the same colour to the other clips of the file, in one step", async () => {
-      const others = ["bw", "ctl", "cinema", "lut", "bd", "key"];
+      const others = ["bw", "ctl", "cinema", "lut", "bd", "key", "anim", "mix"];
+      const keysOf = (id: string) => page.evaluate((id) => window.chrisCut.store.project.clips.find((c) => c.id === id)!.keyframes ?? null, id);
+      const before = await keysOf("anim");
+      expect(before).not.toBe(null);
       const all = row().locator('[data-act="color-all"]');
       expect(await all.getAttribute("data-tip")).toBe(tn("color.toAll", others.length));
       await all.click();
       for (const id of others) await expect.poll(() => colorOf(id)).toEqual({ look: "cinema" });
+      // The colour they had changed over time: its keyframes go with it.
+      expect(await keysOf("anim")).toBe(null);
       // The picture's clips are another file: untouched.
       expect(await colorOf("img")).toEqual(COLORS.img);
       await expect.poll(() => row().locator('[data-act="color-all"]').count()).toBe(0);
       await undo();
       await expect.poll(() => colorOf("bw")).toEqual(COLORS.bw);
       await expect.poll(() => colorOf("lut")).toEqual(COLORS.lut);
+      expect(await keysOf("anim")).toEqual(before);
+    });
+
+    it("a control takes keyframes: the stopwatch, a value at another time, the value under the playhead; reset and off take them away", async () => {
+      const seek = (tt: number) => page.evaluate((tt) => window.chrisCut.seek(tt), tt);
+      const keys = () => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "ctl")!.keyframes ?? null);
+      const key = (tt: number, v: number) => ({ t: tt, v, ease: "linear" });
+      await seek(AT.ctl);
+      await select("ctl");
+      await inspTab(page, "effects");
+      const exp = row().locator('[data-color="exposure"]');
+      const box = exp.locator('input[type="number"]');
+      expect(await exp.locator(".kf.watch").getAttribute("data-tip")).toContain(t("inspector.animOn"));
+      expect(await exp.locator(".kf.dia").count()).toBe(0);
+      await exp.locator(".kf.watch").click();
+      await expect.poll(keys).toEqual({ exposure: [key(0, 0.3)] });
+      // Another time, another value: a second keyframe; the static value stays where it was.
+      await seek(AT.ctl + 0.5);
+      await expect.poll(() => exp.locator(".kf.dia.on").count()).toBe(0);
+      await box.fill("-50");
+      await box.press("Enter");
+      await expect.poll(keys).toEqual({ exposure: [key(0, 0.3), key(0.5, -0.5)] });
+      expect(await colorOf("ctl")).toEqual(COLORS.ctl);
+      await expect.poll(() => exp.locator(".kf.dia.on").count()).toBe(1);
+      // Between the two the slider shows the value there, and the preview is between two tables.
+      await seek(AT.ctl + 0.2);
+      await expect.poll(() => box.inputValue()).toBe("-2");
+      const between = await page.evaluate(() => {
+        const e = window.chrisCut.engine;
+        const c = e.timeline!.clips.find((x) => x.clip.id === "ctl")!;
+        return e.grades.at(c.clip, e.time - c.clip.start)?.mix ?? 0;
+      });
+      expect(between).toBeGreaterThan(0);
+      // On a keyframe the curve of the stretch that starts there can be chosen, here in the Color row.
+      await seek(AT.ctl);
+      await expect.poll(() => row().locator("select.mini").count()).toBe(1);
+      // (Clicked as a person does: the focus leaves the number field, which would hold the panel as it was.)
+      await row().locator("select.mini").focus();
+      await row().locator("select.mini").selectOption("hold");
+      await expect.poll(keys).toEqual({ exposure: [{ ...key(0, 0.3), ease: "hold" }, key(0.5, -0.5)] });
+      await undo();
+      await expect.poll(() => row().locator("select.mini").inputValue()).toBe("linear");
+      // Nothing written on screen for all this: buttons with tooltips.
+      expect(await row().locator("p, small").count()).toBe(0);
+      if (process.env.COLOR_SHOTS) await page.screenshot({ path: path.join(process.env.COLOR_SHOTS, "color-keyframes.png") });
+      // Reset: the controls and their keyframes, one step.
+      await row().locator('[data-act="color-reset"]').click();
+      await expect.poll(keys).toBe(null);
+      expect(await colorOf("ctl")).toEqual({});
+      await undo();
+      await expect.poll(keys).toEqual({ exposure: [key(0, 0.3), key(0.5, -0.5)] });
+      expect(await colorOf("ctl")).toEqual(COLORS.ctl);
+      // Off: the keyframes go too (they would come back unseen with the next look).
+      await row().locator('[data-act="color-toggle"]').uncheck();
+      await expect.poll(() => colorOf("ctl")).toBe(null);
+      expect(await keys()).toBe(null);
+      await undo();
+      // The stopwatch off: the value under the playhead becomes the static one.
+      await seek(AT.ctl + 0.5);
+      await expect.poll(() => exp.locator(".kf.watch.on").count()).toBe(1);
+      await exp.locator(".kf.watch").click();
+      await expect.poll(keys).toBe(null);
+      expect(await colorOf("ctl")).toEqual({ ...COLORS.ctl, exposure: -0.5 });
+      await undo();
     });
 
     it("no errors in the page", () => {

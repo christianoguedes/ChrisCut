@@ -9,7 +9,7 @@
  */
 import { CHROMA_GLSL, keyColorUV } from "../../../src/core/chroma.js";
 import type { ClipPlacement } from "../../../src/core/layout.js";
-import type { Cube } from "../../../src/core/color-grade.js";
+import type { Grade, GradeTable } from "./grades.js";
 import { t } from "../../../src/i18n/index.js";
 
 export type Drawable = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageBitmap;
@@ -35,9 +35,11 @@ export interface DrawItem {
   /**
    * The clip's colour (clip.color) as one table of colours: `key` tells one
    * grade from another (it is all the "is this already shown" check sees),
-   * `cube` gives the table when its texture has to be made.
+   * `cube` gives the table when its texture has to be made. A colour that
+   * changes over time is between two tables: `to` is the second and `mix` its
+   * share of the picture (0 to 1).
    */
-  grade?: { key: string; cube: () => Cube };
+  grade?: Grade;
 }
 
 const VERT = /* glsl */ `#version 300 es
@@ -62,6 +64,8 @@ precision highp sampler3D;
 in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform sampler3D u_lut;     // the clip's colour: a table of colours (rgb in → rgb out)
+uniform sampler3D u_lut2;    // a colour that changes over time: the table it is going to
+uniform float u_mix;         // the second table's share of the picture (0: the first alone)
 uniform float u_grade;       // points per side of that table (0: no grade)
 uniform float u_opacity;
 uniform bool u_chroma;
@@ -91,7 +95,13 @@ void main() {
   uv = mix(uv, 1.0 - uv, u_flip);                  // back to the texture's own coordinates
   vec4 c = u_blur.x > 0.0 ? blurred(uv) : texture(u_tex, uv);
   // Colour: read between the table's points (trilinear, as ffmpeg's lut3d does in the render).
-  if (u_grade > 0.0) c.rgb = texture(u_lut, clamp(c.rgb, 0.0, 1.0) * ((u_grade - 1.0) / u_grade) + 0.5 / u_grade).rgb;
+  // Between two tables the picture is their mix, as the render mixes the two graded pictures.
+  if (u_grade > 0.0) {
+    vec3 at = clamp(c.rgb, 0.0, 1.0) * ((u_grade - 1.0) / u_grade) + 0.5 / u_grade;
+    vec3 g = texture(u_lut, at).rgb;
+    if (u_mix > 0.0) g = mix(g, texture(u_lut2, at).rgb, u_mix);
+    c.rgb = g;
+  }
   float a = c.a;
   if (u_chroma) a *= chromaAlpha(u_tex, uv);
   if (u_feather > 0.0) {
@@ -175,7 +185,7 @@ export class Compositor {
     const gl = this.gl;
     this.prog = this.link(VERT, FRAG);
     gl.useProgram(this.prog);
-    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur", "u_uvRect", "u_quad", "u_feather", "u_flip", "u_lut", "u_grade"]) {
+    for (const n of ["u_frame", "u_center", "u_size", "u_rot", "u_tex", "u_opacity", "u_chroma", "u_keyUV", "u_similarity", "u_blend", "u_keyStep", "u_blur", "u_uvRect", "u_quad", "u_feather", "u_flip", "u_lut", "u_lut2", "u_mix", "u_grade"]) {
       this.loc[n] = gl.getUniformLocation(this.prog, n);
     }
     const buf = gl.createBuffer();
@@ -241,6 +251,7 @@ export class Compositor {
     gl.uniform1i(this.loc.u_tex, 0);
     // Its own unit always: two kinds of sampler may never share one.
     gl.uniform1i(this.loc.u_lut, 1);
+    gl.uniform1i(this.loc.u_lut2, 2);
     for (const t of this.textures.values()) t.used = false;
     for (const l of this.luts.values()) l.used = false;
 
@@ -261,7 +272,10 @@ export class Compositor {
       gl.uniform2f(this.loc.u_flip, it.flip?.[0] ? 1 : 0, it.flip?.[1] ? 1 : 0);
       gl.uniform2f(this.loc.u_blur, it.blur ? it.blur / p.width : 0, it.blur ? it.blur / p.height : 0);
       // Set for every item too: a graded clip must not colour the next one.
-      gl.uniform1f(this.loc.u_grade, it.grade ? this.bindLut(it.grade) : 0);
+      gl.uniform1f(this.loc.u_grade, it.grade ? this.bindLut(it.grade, 1) : 0);
+      const to = it.grade?.mix ? it.grade.to : undefined;
+      if (to) this.bindLut(to, 2);
+      gl.uniform1f(this.loc.u_mix, to ? it.grade!.mix! : 0);
       if (it.chroma) {
         const [u, v] = keyColorUV(it.chroma.color);
         gl.uniform2f(this.loc.u_keyUV, u, v);
@@ -288,10 +302,10 @@ export class Compositor {
     }
   }
 
-  /** Puts a grade's table on texture unit 1 (made the first time it is drawn) and returns its points per side. */
-  private bindLut(grade: { key: string; cube: () => Cube }): number {
+  /** Puts a grade's table on a texture unit (1: the table; 2: the one it is going to), made the first time it is drawn, and returns its points per side. */
+  private bindLut(grade: GradeTable, unit: 1 | 2): number {
     const gl = this.gl;
-    gl.activeTexture(gl.TEXTURE1);
+    gl.activeTexture(unit === 1 ? gl.TEXTURE1 : gl.TEXTURE2);
     let l = this.luts.get(grade.key);
     if (!l) {
       const cube = grade.cube();

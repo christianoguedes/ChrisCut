@@ -45,7 +45,13 @@ import { fmtNumber, t, tn } from "../../../src/i18n/index.js";
 import { duckKeyframes, duckPlan, duckSettings, type ClipDuck } from "../../../src/core/ducking.js";
 import { applyLevel, gainLabel, LEVEL_TARGET, levelApplies, removeLevel, type LoudnessMeasure } from "../../../src/core/loudness.js";
 import type { ResolvedTimeline } from "../../../src/core/timeline.js";
-import { COLOR_CONTROLS, COLOR_LOOKS, colorApplies, copyColorToFile, setClipColor, type ColorSettings } from "../../../src/core/color-grade.js";
+import { COLOR_CONTROLS, COLOR_LOOKS, colorApplies, colorSignature, copyColorToFile, hasColorKeys, setClipColor, type ColorSettings } from "../../../src/core/color-grade.js";
+
+/** A clip's colour keyframes alone (what "reset motion" leaves): undefined when it has none. */
+function colorKeysOf(c: Clip): Clip["keyframes"] {
+  const kept = Object.fromEntries(COLOR_CONTROLS.flatMap((k) => (c.keyframes?.[k]?.length ? [[k, c.keyframes[k]]] : [])));
+  return Object.keys(kept).length ? kept : undefined;
+}
 
 /** Ducking off: also drops the volume keyframes a "Lock as keyframes" made. */
 function unlockAndOff(p: Project, id: string): Project {
@@ -317,13 +323,17 @@ export class Inspector {
     if (!c?.keyframes || !Object.values(c.keyframes).some((k) => k?.length)) return;
     const key = String(Math.round(this.env.time() * this.store.project.format.fps));
     if (key === this.timeKey) return;
-    // Keep the focus on the same field (e.g. after Enter in "X", then scrubbing).
+    this.redrawKeepingFocus();
+    this.timeKey = key;
+  }
+
+  /** Draws the panel again with the focus on the same field (e.g. after Enter in "X", then scrubbing). */
+  private redrawKeepingFocus(): void {
     const a = document.activeElement as HTMLElement | null;
     const prop = a && this.root.contains(a) ? a.closest<HTMLElement>("[data-prop]")?.dataset.prop : undefined;
-    const tag = a?.tagName.toLowerCase();
+    const field = a ? a.tagName.toLowerCase() + (a instanceof HTMLInputElement ? `[type="${a.type}"]` : "") : "";
     this.render(true);
-    this.timeKey = key;
-    if (prop && tag) this.root.querySelector<HTMLElement>(`[data-prop="${prop}"] ${tag}`)?.focus();
+    if (prop && field) this.root.querySelector<HTMLElement>(`[data-prop="${prop}"] ${field}`)?.focus();
   }
 
   /** Focus the text box of a subtitle (double click on the timeline). */
@@ -589,7 +599,7 @@ export class Inspector {
     fitSel.addEventListener("change", () => this.apply(up({ transform: { fit: fitSel.value as Clip["transform"]["fit"] } as never })));
 
     const quick = (icon: string, tip: string, tr: Partial<Clip["transform"]>, reset = false) =>
-      iconButton(icon, tip, () => this.apply(updateClip(up({ transform: tr as never }), c.id, reset ? { keyframes: undefined } : {})), { cls: "sm flat" });
+      iconButton(icon, tip, () => this.apply(updateClip(up({ transform: tr as never }), c.id, reset ? { keyframes: colorKeysOf(c) } : {})), { cls: "sm flat" });
 
     // Animatable properties show their value at the playhead; with the stopwatch on, edits add keyframes.
     const local = this.env.time() - c.start;
@@ -1057,8 +1067,11 @@ export class Inspector {
     return this.fold("vars", [t("inspector.vars"), tip], this.open.vars, [], ...rows);
   }
 
-  /** Adds the stopwatch and keyframe buttons to a property row. */
-  private animated(c: Clip, props: Animatable | Animatable[], local: number, row: HTMLElement): HTMLElement {
+  /**
+   * Adds the stopwatch and keyframe buttons to a property row. `nav: false`: without previous / next
+   * (a row with a slider has no room for them; the [ and ] keys and the timeline's diamonds go there).
+   */
+  private animated(c: Clip, props: Animatable | Animatable[], local: number, row: HTMLElement, o: { nav?: boolean } = {}): HTMLElement {
     const frame = frameSize(this.store.project);
     const list = Array.isArray(props) ? props : [props];
     const prop = list.join("");
@@ -1081,9 +1094,10 @@ export class Inspector {
     );
     const kfs = h("span", { class: "kfs" }, watch);
     // Previous / diamond / next only once the row has keyframes: an idle row shows one quiet button.
-    if (on)
+    if (on) {
+      const nav = o.nav !== false;
       kfs.append(
-        btn("keyPrev", t("inspector.kfPrev"), () => this.env.seek(c.start + prev!), "flat", prev === undefined, "["),
+        ...(nav ? [btn("keyPrev", t("inspector.kfPrev"), () => this.env.seek(c.start + prev!), "flat", prev === undefined, "[")] : []),
         btn(
           "keyframe",
           here ? t("inspector.kfRemove") : t("inspector.kfAdd"),
@@ -1092,16 +1106,17 @@ export class Inspector {
           false,
           "Alt+K",
         ),
-        btn("keyNext", t("inspector.kfNext"), () => this.env.seek(c.start + next!), "flat", next === undefined, "]"),
+        ...(nav ? [btn("keyNext", t("inspector.kfNext"), () => this.env.seek(c.start + next!), "flat", next === undefined, "]")] : []),
       );
+    }
     row.append(kfs);
     return row;
   }
 
-  /** Interpolation of the keyframes under the playhead (applies to the segment that starts there). */
-  private easeRow(c: Clip, local: number): HTMLElement | null {
+  /** Interpolation of the keyframes under the playhead (applies to the segment that starts there). `only`: of these properties alone. */
+  private easeRow(c: Clip, local: number, only?: readonly Animatable[]): HTMLElement | null {
     const half = 0.5 / this.store.project.format.fps;
-    const props = (Object.keys(c.keyframes ?? {}) as Animatable[]).filter((pr) => c.keyframes![pr]!.some((k) => Math.abs(k.t - local) <= half));
+    const props = (Object.keys(c.keyframes ?? {}) as Animatable[]).filter((pr) => (!only || only.includes(pr)) && c.keyframes![pr]!.some((k) => Math.abs(k.t - local) <= half));
     if (!props.length) return null;
     const current = c.keyframes![props[0]]!.find((k) => Math.abs(k.t - local) <= half)!.ease;
     const sel = h(
@@ -1422,7 +1437,11 @@ export class Inspector {
     const col = c.color;
     const now = (): ColorSettings => this.store.project.clips.find((x) => x.id === c.id)?.color ?? {};
     const set = (patch: Partial<ColorSettings>): Project => setClipColor(this.store.project, c.id, { ...now(), ...patch });
-    const others = this.store.project.clips.filter((x) => x.asset === c.asset && x.id !== c.id && JSON.stringify(x.color) !== JSON.stringify(col));
+    const mine = colorSignature(c);
+    const others = this.store.project.clips.filter((x) => x.asset === c.asset && x.id !== c.id && colorSignature(x) !== mine);
+    // The four controls take keyframes: their sliders show the value at the playhead, as the Image tab's do.
+    const local = this.env.time() - c.start;
+    const frame = frameSize(this.store.project);
 
     const eye = iconButton("eye", t("color.compare"), undefined, { cls: "sm flat", data: { act: "color-compare" } });
     const show = (plain: boolean) => {
@@ -1443,7 +1462,11 @@ export class Inspector {
     const marks = col
       ? [
           eye,
-          iconButton("refresh", t("color.reset"), () => this.apply(setClipColor(this.store.project, c.id, {})), { cls: "sm flat", data: { act: "color-reset" }, disabled: !Object.keys(col).length }),
+          iconButton("refresh", t("color.reset"), () => this.apply(setClipColor(this.store.project, c.id, {}, { keys: "drop" })), {
+            cls: "sm flat",
+            data: { act: "color-reset" },
+            disabled: !Object.keys(col).length && !hasColorKeys(c),
+          }),
           others.length
             ? iconButton("layers", tn("color.toAll", others.length), () => this.apply(copyColorToFile(this.store.project, c.id).project), { cls: "sm flat", data: { act: "color-all" } })
             : null,
@@ -1456,9 +1479,17 @@ export class Inspector {
       return b;
     };
     const control = (k: (typeof COLOR_CONTROLS)[number]) => {
-      const row = this.slider(t(`color.${k}`), col?.[k] ?? 0, (v) => set({ [k]: Math.max(-1, Math.min(1, v)) }), { min: -100, max: 100, step: 1, scale: 100 });
+      const row = this.slider(
+        t(`color.${k}`),
+        propValue(c, k, local, frame),
+        // The playhead may have moved since this panel was drawn: use its time when the edit happens.
+        (v) => setPropAt(this.store.project, c.id, k, this.env.time() - c.start, Math.max(-1, Math.min(1, v))),
+        { min: -100, max: 100, step: 1, scale: 100 },
+      );
       row.dataset.color = k;
-      return row;
+      // A field being typed in holds the panel; once its value is in, the ◆ of this row has to say so.
+      row.querySelector('input[type="number"]')!.addEventListener("change", () => this.redrawKeepingFocus());
+      return this.animated(c, k, local, row, { nav: false });
     };
 
     // The LUT file: chosen from the computer, copied into the project by the server (checked there).
@@ -1511,6 +1542,7 @@ export class Inspector {
       },
       h("div", { class: "seg wrap color-looks" }, lookBtn(undefined), ...COLOR_LOOKS.map((l) => lookBtn(l))),
       ...COLOR_CONTROLS.map(control),
+      this.easeRow(c, local, COLOR_CONTROLS),
       lutRow,
       strength,
     );

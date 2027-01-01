@@ -177,7 +177,7 @@ export const CAPABILITIES: Capability[] = [
     id: "keyframes",
     title: "Keyframes",
     what: "Animate a clip over time: zoom-ins, pans, rotation, fades, volume rides, a moving crop.",
-    how: { skill: "chriscut-framing", fields: f("clips[].keyframes", "x", "y", "scale", "rotation", "opacity", "volume", "cropLeft", "cropTop", "cropRight", "cropBottom"), manual: ["keyframes"] },
+    how: { skill: "chriscut-framing", fields: f("clips[].keyframes", "x", "y", "scale", "rotation", "opacity", "volume", "cropLeft", "cropTop", "cropRight", "cropBottom", "exposure", "contrast", "saturation", "temperature"), manual: ["keyframes"] },
     ways: instant,
   },
   {
@@ -197,11 +197,11 @@ export const CAPABILITIES: Capability[] = [
   {
     id: "color",
     title: "Colour",
-    what: "The colour of a clip's picture: a look (vivid, warm, cool, cinema, black and white), exposure, contrast, saturation, temperature and a LUT file (.cube).",
+    what: "The colour of a clip's picture: a look (vivid, warm, cool, cinema, black and white), exposure, contrast, saturation, temperature and a LUT file (.cube). The four controls can change over time (keyframes).",
     how: {
       fields: ["clips[].color"],
       manual: ["color"],
-      note: "small corrections (0.1 to 0.3), checked with screenshot; the same settings on every clip of the same file; a LUT is the person's own file, never an invented path",
+      note: "small corrections (0.1 to 0.3), checked with screenshot; the same settings on every clip of the same file; a LUT is the person's own file, never an invented path; a colour that changes while the clip plays (to black and white, warmer, brighter): keyframes.exposure / contrast / saturation / temperature on a clip that has `color`",
     },
     ways: instant,
   },

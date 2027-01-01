@@ -23,7 +23,7 @@ import { duckExpr, ducking, duckSettings, duckSpans, speechOnTimeline, type Span
 import { BT709_TAGS, isHdrTransfer, toneMapFilters, untaggedAsBt709 } from "../core/color.js";
 import { cropAt, cropExpr, hasAnimatedCrop, hasAnimatedGeometry, isAnimatedProp, propExpr, levelFactor, valueRange, volumeExpr } from "../core/animation.js";
 import { dbToFactor, PEAK_CEILING } from "../core/loudness.js";
-import { bakeLut, colorIsNeutral, colorKey, cubeText, type Cube } from "../core/color-grade.js";
+import { bakeLut, colorAt, colorIsNeutral, colorKey, colorMixAt, colorSamples, cubeText, type ColorSettings, type Cube } from "../core/color-grade.js";
 import { backdropPlacement, backdropSigma, canHaveBackdrop, cropOf, croppedPlacement, even, flipOf, type CropRect, placeClip, rotatedBounds, visibleRegion } from "../core/layout.js";
 import { chunkFrames, fpsFraction, fpsValue, gridFrames, hasAnimatedOpacity, opacityAt, sourceTimeAt, steadyFps, type Ramp, type ResolvedClip, type ResolvedTimeline } from "../core/timeline.js";
 import { clampedFades, clipSounds, compositionTimeAt, soundSourceTime } from "../core/composition-audio.js";
@@ -288,7 +288,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
     if (wantsBackdrop && pic) {
       // Blurred copy filling the frame, just under the clip (its own input: a filter input is used once).
       const m = rv ? -1 : addInput(c, sp, false, pic);
-      graph.push(`${backdropChain(c, m, (leads.get(m) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, gradeFilters(c, files, opts.lutFile), rv?.backdrop)}[bd${vi}]`);
+      graph.push(`${backdropChain(c, m, (leads.get(m) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, gradeFilters(c, pic, fps, `bd${vi}g`, files, opts.lutFile), rv?.backdrop)}[bd${vi}]`);
       graph.push(`[${last}][bd${vi}]overlay=x=0:y=0:eof_action=pass[bv${vi}]`);
       last = `bv${vi}`;
     }
@@ -304,7 +304,7 @@ export function buildRenderPlan(project: Project, tl: ResolvedTimeline, opts: Pl
         inputs.push("-ss", f(ss), "-t", f(sp.take * c.speed + (from - ss)), "-i", cut.file);
         matte = { n: inputs.filter((x) => x === "-i").length - 1, width: even(cut.width), height: even(cut.height), lead: from - ss + late };
       }
-      const chain = buildVideoChain(c, n, (leads.get(n) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, gradeFilters(c, files, opts.lutFile), matte, rv?.clip);
+      const chain = buildVideoChain(c, n, (leads.get(n) ?? 0) + late, tl, k, fps, pic, vi, files, !opts.proxyInputs, gradeFilters(c, pic, fps, `c${vi}g`, files, opts.lutFile), matte, rv?.clip);
       if (chain) {
         const out = `v${vi}`;
         graph.push(`${chain.filters}[c${vi}]`);
@@ -789,28 +789,92 @@ const bakedCubes = new Map<string, string>();
  * the graph as `grade-<n>.cube` and applied with lut3d in RGB. Trilinear, as
  * the graphics card reads it in the preview. Nothing when the settings change
  * nothing. The picture leaves as RGBA: the scale that follows makes it BT.709.
+ *
+ * A colour that changes over time (keyframes on its controls) is a row of
+ * tables (`colorSamples`) and each frame the mix of two of them
+ * (`colorMixAt`, worked out here for every frame of the span from the frame's
+ * own time, as the opacity is): the picture goes through two branches, the
+ * tables of even samples on one and of odd samples on the other, each lut3d
+ * on only for the frames that read its table (`enable`, by the frame's own
+ * time, half a frame of room on each side), and `mix` joins the two with that
+ * frame's weights, sent by a command file (`<name>.cmd`) from the second
+ * branch, right before the mix: the command reaches it before that frame does.
  */
-function gradeFilters(c: ResolvedClip, files: Record<string, string>, lutFile: PlanOptions["lutFile"]): string[] {
-  const color = c.clip.color;
-  if (!color) return [];
-  const file = color.lut ? lutFile?.(color.lut) : undefined;
-  if (colorIsNeutral(color, file?.cube)) return [];
-  const key = colorKey(color, file?.id);
-  let text = bakedCubes.get(key);
-  if (!text) {
-    text = cubeText(bakeLut(color, file?.cube));
-    if (bakedCubes.size >= 12) bakedCubes.delete(bakedCubes.keys().next().value!);
-    bakedCubes.set(key, text);
-  }
-  let name = Object.keys(files).find((n) => n.startsWith("grade-") && files[n] === text);
-  if (!name) {
-    name = `grade-${Object.keys(files).filter((n) => n.startsWith("grade-")).length}.cube`;
-    files[name] = text;
-  }
+function gradeFilters(c: ResolvedClip, sp: Span, fps: number, name: string, files: Record<string, string>, lutFile: PlanOptions["lutFile"]): string[] {
+  const clip = c.clip;
+  if (!clip.color) return [];
+  const file = clip.color.lut ? lutFile?.(clip.color.lut) : undefined;
+  /** The `.cube` file of one colour, written once whatever clips and samples share it. */
+  const table = (color: ColorSettings): string => {
+    const key = colorKey(color, file?.id);
+    let text = bakedCubes.get(key);
+    if (!text) {
+      text = cubeText(bakeLut(color, file?.cube));
+      if (bakedCubes.size >= 40) bakedCubes.delete(bakedCubes.keys().next().value!);
+      bakedCubes.set(key, text);
+    }
+    let cube = Object.keys(files).find((n) => n.startsWith("grade-") && files[n] === text);
+    if (!cube) {
+      cube = `grade-${Object.keys(files).filter((n) => n.startsWith("grade-")).length}.cube`;
+      files[cube] = text;
+    }
+    return cube;
+  };
   // The conversion to RGB is a filter of its own, never left to ffmpeg: an automatic one may be put before
   // the filter that tags an untagged video as BT.709, and would then read it as BT.601 (other colours).
   // A video's values are read as BT.709, as the rest of the render shows them; a picture by its own tags.
-  return [c.source.kind === "video" ? "scale=in_color_matrix=bt709" : "scale", "format=rgba", `lut3d=file=${name}:interp=trilinear`];
+  const toRgb = [c.source.kind === "video" ? "scale=in_color_matrix=bt709" : "scale", "format=rgba"];
+  const samples = colorSamples(clip);
+  if (!samples) {
+    const color = colorAt(clip, 0)!;
+    if (colorIsNeutral(color, file?.cube)) return [];
+    return [...toRgb, `lut3d=file=${table(color)}:interp=trilinear`];
+  }
+
+  const frames = Math.ceil(sp.take * fps - 1e-6);
+  const local = c.start + sp.skip - clip.start + TIME_SLACK;
+  /** The frames of this span that read each sample's table. */
+  const reads: number[][] = samples.map(() => []);
+  /** Each sample's table file, made when a frame first reads it (a piece writes only the tables its frames need). */
+  const names: (string | undefined)[] = [];
+  const nameOf = (j: number) => (names[j] ??= table(samples[j].color));
+  const commands: string[] = [];
+  let first = "1 0";
+  let prev = "";
+  for (let i = 0; i < frames; i++) {
+    const m = colorMixAt(samples, local + i / fps);
+    // Two samples with the same table (a control held between them): the first alone, nothing to mix.
+    const one = m.a === m.b || nameOf(m.a) === nameOf(m.b);
+    // Even samples are on the first branch, odd ones on the second; b's share of the frame is its weight.
+    const share = one ? m.a % 2 : m.a % 2 === 0 ? m.w : 1 - m.w;
+    reads[m.a].push(i);
+    if (!one) reads[m.b].push(i);
+    const weights = `${f(1 - share, 4)} ${f(share, 4)}`;
+    if (i === 0) first = weights;
+    if (weights !== prev) commands.push(`${f(Math.max(0, i / fps - 0.5 / fps))} mix@${name} weights '${weights}';`);
+    prev = weights;
+  }
+  files[`${name}.cmd`] = commands.join("\n") + "\n";
+  const branch = (odd: number): string[] =>
+    samples.flatMap((_s, j) => {
+      if (j % 2 !== odd || !reads[j].length) return [];
+      // Runs of frames in a row, as spans of time: a frame's time is never at the edge of one.
+      const spans: string[] = [];
+      let from = reads[j][0];
+      reads[j].forEach((i, n) => {
+        const next = reads[j][n + 1];
+        if (next === i + 1) return;
+        spans.push(`between(t,${f((from - 0.5) / fps)},${f((i + 0.5) / fps)})`);
+        if (next !== undefined) from = next;
+      });
+      return [`lut3d=file=${nameOf(j)}:interp=trilinear:enable='${spans.join("+")}'`];
+    });
+  const a = branch(0);
+  const b = [...branch(1), `sendcmd=f=${name}.cmd`];
+  return [
+    ...toRgb,
+    `split[${name}a][${name}b];[${name}a]${a.length ? a.join(",") : "null"}[${name}a2];[${name}b]${b.join(",")}[${name}b2];[${name}a2][${name}b2]mix@${name}=inputs=2:weights='${first}':scale=1`,
+  ];
 }
 
 /** The clip's flips as ffmpeg filters (none when it is not mirrored). */

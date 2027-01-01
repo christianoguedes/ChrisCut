@@ -562,7 +562,7 @@ export class PreviewEngine {
       const crop = cropOf(cropAt(c.clip, t - c.clip.start));
       const fl = flipOf(c.clip.transform);
       const flip = fl ? ([fl.h, fl.v] as [boolean, boolean]) : undefined;
-      const grade = this.plainColor === c.clip.id ? undefined : this.grades.of(c.clip.color);
+      const grade = this.plainColor === c.clip.id ? undefined : this.grades.at(c.clip, t - c.clip.start);
       if (this.cropGhost === c.clip.id) {
         // Crop mode on the preview: the whole picture, faint, under the cropped one (as in Canva).
         const p = placementAt(c, frame, t);
