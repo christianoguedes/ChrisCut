@@ -82,8 +82,10 @@ const api = async <T,>(method: string, url: string, body?: unknown): Promise<{ s
   const text = await r.text();
   return { status: r.status, json: (text ? JSON.parse(text) : undefined) as T };
 };
+// A wait for a state, with room for a loaded machine: the first job of the file (ffmpeg's first run, then the
+// fake whisper) took more than 10 s once with the whole suite running on four cores.
 const until = async (fn: () => Promise<boolean>, what: string) => {
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 1600; i++) {
     if (await fn()) return;
     await new Promise((r) => setTimeout(r, 25));
   }
