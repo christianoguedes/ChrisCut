@@ -28,6 +28,20 @@
         "es": "La biblioteca muestra una imagen de cada video y foto, y cada clip de la línea de tiempo muestra su primer fotograma, y el último si cabe: ves qué hay en cada sitio de un vistazo.",
         "zh": "素材库显示每个视频和图片的画面，时间线上的每个片段显示其第一帧，空间足够时还显示最后一帧，一眼就能看出内容。"
       }
+    },
+    {
+      "title": {
+        "en": "Faster animated captions",
+        "pt": "Legendas animadas mais rápidas",
+        "es": "Subtítulos animados más rápidos",
+        "zh": "动画字幕更快"
+      },
+      "text": {
+        "en": "Fixing a word no longer renders every caption again: only the phrases around the change are redone, and the captions step of the next render takes seconds instead of minutes.",
+        "pt": "Corrigir uma palavra não refaz mais todas as legendas: só as frases em volta da mudança são refeitas, e a etapa de legendas do próximo render leva segundos em vez de minutos.",
+        "es": "Corregir una palabra ya no rehace todos los subtítulos: solo se rehacen las frases alrededor del cambio, y el paso de subtítulos del siguiente render tarda segundos, no minutos.",
+        "zh": "修改一个词不再重新渲染全部字幕：只重做改动附近的句子，下一次渲染的字幕步骤只需几秒而不是几分钟。"
+      }
     }
   ],
   "resources": []

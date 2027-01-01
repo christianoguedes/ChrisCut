@@ -31,6 +31,7 @@
   "test/caption-look.test.ts": 51,
   "test/caption-text.test.ts": 15,
   "test/captions-auto.test.ts": 1,
+  "test/caption-blocks.test.ts": 15,
   "test/captions-preview-ui.test.ts": 5,
   "test/chat-examples.test.ts": 1,
   "test/chat-flow.test.ts": 4,

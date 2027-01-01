@@ -342,6 +342,12 @@ export interface CaptionsHtmlOptions {
    * the page only. Missing: the captions stay still.
    */
   customCode?: string;
+  /**
+   * One block of the captions (src/render/caption-blocks.ts): the page holds only the phrases
+   * given, with their times counted from `origin` (s), and nothing that tells where in the edit
+   * they are, so the same phrases anywhere else are the same page (and the same cached video).
+   */
+  block?: { origin: number };
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -787,10 +793,21 @@ export const CAPTION_RUNTIME = String.raw`function chrisCaptions(doc, D, H) {
   };
 }`;
 
+/**
+ * A phrase's times as the page gets them (ms), counted from `origin`. A phrase is on screen
+ * at the time t when `t >= max(0, w[0][0] - 0.02) && t < e` (`frame` in CAPTION_RUNTIME).
+ */
+export function captionGroupTimes(g: CaptionGroup, origin = 0): CaptionRuntimeData["groups"][number] {
+  // From an origin, the millisecond each time has in the edit is kept (to the microsecond): rounded
+  // again after the subtraction, a word in the middle of its entrance was drawn a little ahead or
+  // behind the same frame of a video made in one run.
+  const at = origin ? (t: number) => Math.round((r3(t) - origin) * 1e6) / 1e6 : r3;
+  return { e: at(g.end), s: !!g.static, w: g.words.map((w) => [at(w.start), at(w.end)] as [number, number]) };
+}
+
 /** The runtime data of the phrases. */
-export function captionRuntimeData(project: Project, groups: CaptionGroup[], k = 1, prefix = "", animate = true): CaptionRuntimeData {
+export function captionRuntimeData(project: Project, groups: CaptionGroup[], k = 1, prefix = "", animate = true, origin = 0): CaptionRuntimeData {
   const s = project.subtitles.style;
-  const r3 = (n: number) => Math.round(n * 1000) / 1000;
   return {
     a: animate ? s.animation : "none",
     k,
@@ -804,7 +821,7 @@ export function captionRuntimeData(project: Project, groups: CaptionGroup[], k =
     L: s.lines === "two" ? 2 : 1,
     mw: r3((s.maxWidth ?? frameSize(project).width * 0.85) * k),
     ...(s.animation === "custom" ? { cc: customCaptionColorValues(s.custom), fs: r3(s.fontSize * k) } : {}),
-    groups: groups.map((g) => ({ e: r3(g.end), s: !!g.static, w: g.words.map((w) => [r3(w.start), r3(w.end)] as [number, number]) })),
+    groups: groups.map((g) => captionGroupTimes(g, origin)),
   };
 }
 
@@ -849,8 +866,11 @@ export function captionsHtmlParts(project: Project, o: CaptionsHtmlOptions, grou
   const H = Math.round(full.height * k);
   const groups = project.subtitles.hidden ? [] : (groupsIn ?? captionGroups(project));
   const tarjas = o.tarjas ?? [];
-  const data = captionRuntimeData(project, groups, k, "", o.animate ?? true);
+  const data = captionRuntimeData(project, groups, k, "", o.animate ?? true, o.block?.origin ?? 0);
   const cssText = captionCss(project, k);
+  // (a block: without the index of the subtitle each phrase comes from, which only the editor reads)
+  const blocks = captionBlocksHtml(project, groups, tarjas, k);
+  const phrases = o.block ? blocks.replace(/ data-index="\d+"/g, "") : blocks;
   const dur = r3(Math.max(o.duration, 0.1));
   const custom = project.subtitles.style.animation === "custom" && (o.animate ?? true) && o.customCode ? o.customCode : "";
   const faces = o.fonts
@@ -874,7 +894,7 @@ ${custom ? `<style id="cx"></style>\n${customCaptionScripts(custom)}` : ""}
 </head>
 <body>
 <div id="root" data-composition-id="${CAPTIONS_COMPOSITION}" data-start="0" data-duration="${dur}" data-width="${W}" data-height="${H}" data-fps="${project.format.fps}">
-${captionBlocksHtml(project, groups, tarjas, k)}
+${phrases}
 <script>
 (function(){
   ${CAPTION_RUNTIME}
