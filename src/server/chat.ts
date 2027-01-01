@@ -137,6 +137,8 @@ export interface ChatHost {
   importFiles(paths: string[]): Promise<string[]>;
   /** PNG of the edit at t (draft render). */
   frame(t: number): Promise<Buffer>;
+  /** Writes a frame's picture as a file of the project (the attachments folder) and answers its absolute path. */
+  saveFrame?(png: Buffer, t: number): Promise<string>;
   /** PNG of the editor window (desktop app only). */
   captureWindow?(): Promise<Buffer>;
   startRender(o: { draft: boolean; range?: { start: number; end: number } }): JobSummary;
@@ -310,6 +312,7 @@ export const EXTERNAL_INSTRUCTIONS =
   `Before the first change call ${EXTERNAL_GUIDE_TOOL} (the editing rules and the project format), then get_project. ` +
   `Change the project only through these tools (patch_project, update_project and the others), never by writing the project file. ` +
   `Some tools spend the person's own credits with a paid service (their descriptions say so): show what will be made and its cost and wait for a yes before calling one. ` +
+  `A video to watch: render_video starts it, render_status says when it is done and where the file is on this computer, send_render_to_drive puts it in the person's own Google Drive and answers a link for when they are away from the computer; screenshot with save=true also answers the picture's file path. ` +
   `Never cut or remove speech without showing the plan first. list_skills / read_skill hold the editor's guides by subject (subtitles, framing, audio, footage, animations).`;
 const EXTERNAL_GUIDE_INTRO =
   `[For a program connected from outside the editor.] What follows is what ChrisCut tells its own assistants; it holds for you too, read like this: ` +
@@ -359,13 +362,14 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
     },
     screenshot: {
       description:
-        'Shows how the edit looks (the final video, as a draft) at an instant, so you can check something. Give the instant in one of these ways: time (seconds on the timeline), frame (frame number on the timeline, from 0, at the project frame rate), phrase (a piece of speech/subtitle: uses the moment it is said) or at="cursor" (the current position of the user\'s playhead). Use it whenever you need to check framing, subtitles, animations, chroma key and so on. interface=true also shows the editor window (app only).',
+        'Shows how the edit looks (the final video, as a draft) at an instant, so you can check something. Give the instant in one of these ways: time (seconds on the timeline), frame (frame number on the timeline, from 0, at the project frame rate), phrase (a piece of speech/subtitle: uses the moment it is said) or at="cursor" (the current position of the user\'s playhead). Use it whenever you need to check framing, subtitles, animations, chroma key and so on. interface=true also shows the editor window (app only). save=true also writes the picture as a PNG file in the project\'s attachments folder and answers its path on the person\'s computer: for when the picture itself must go somewhere (sent to the person, attached, opened by another program), not for a check of your own.',
       shape: {
         time: z.number().min(0).optional(),
         frame: z.number().int().min(0).optional(),
         phrase: z.string().min(1).optional(),
         at: z.enum(["cursor"]).optional(),
         interface: z.boolean().optional(),
+        save: z.boolean().optional(),
       },
       run: async (i) => {
         let t: number;
@@ -385,7 +389,8 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
           const win = await h.captureWindow().catch(() => null);
           if (win) content.push({ type: "image", data: win.toString("base64"), mimeType: "image/png" });
         }
-        content.push({ type: "text", text: `Frame at ${t.toFixed(3)} s${note}.\n${h.moment(t).join("\n")}` });
+        const saved = i.save && h.saveFrame ? await h.saveFrame(png, t) : "";
+        content.push({ type: "text", text: `Frame at ${t.toFixed(3)} s${note}.${saved ? ` Saved as ${saved}` : ""}\n${h.moment(t).join("\n")}` });
         return { content };
       },
     },
@@ -545,7 +550,7 @@ function editorTools(h: ChatHost): Record<string, ToolDef> {
         const { draft, start, end } = i as { draft: boolean; start?: number; end?: number };
         const range = start !== undefined || end !== undefined ? { start: start ?? 0, end: end ?? Number.MAX_SAFE_INTEGER } : undefined;
         const job = h.startRender({ draft: draft !== false, range });
-        return text({ job: job.id, status: job.status, note: "The render runs in the background; the user sees the progress and the file link in the interface." });
+        return text({ job: job.id, status: job.status, note: "The render runs in the background; the user sees the progress and the file link in the interface. render_status with this job tells when it is done and where the file is." });
       },
     },
     list_recursos: {

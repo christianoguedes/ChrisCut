@@ -28,7 +28,7 @@ When this happens: whenever you use the assistant (chat, Edit with AI, auto edit
 
 The data goes straight from your computer to the chosen service, with your account or your key, without passing through any server of ours. Each service handles it under its own terms and privacy policy. Do not use ChrisCut with content you are not allowed to share with those services.
 
-The assistant acts on your computer: it can create and change files, run commands and download files from the internet to do what you asked. Deleting files and touching anything outside the project folder depend on your approval in the app. Following and reviewing what the assistant does is your responsibility.
+The assistant acts on your computer: it can create and change files, run commands and download files from the internet to do what you asked. Deleting files and touching anything outside the project folder depend on your approval in the app. Following and reviewing what the assistant does is your responsibility. When you ask the assistant for a link to a finished video and your Google account is connected, it uploads that video file to your own Google Drive (the "ChrisCut" folder); the file is not shared with anyone.
 
 Other programs on your computer: the setting "Other programs (MCP)" is off unless you turn it on. While it is on, an assistant or another program that runs on your computer and has the key shown there can read and change the project that is open in ChrisCut with the same tools as the app's own assistant, and can start what those tools start, including paid features of the services you set up. What such a program does with what it reads, and where it sends it, is decided by that program and its provider, not by ChrisCut. Give the key only to programs you trust; making a new key shuts out whoever holds the old one.
 
@@ -106,7 +106,7 @@ Signing in with Google is optional and is used only for the Google Drive integra
 - https://www.googleapis.com/auth/drive.file: see, create and edit only the Google Drive files that ChrisCut itself created or that you chose to open with it (through Google's file picker). The app does not access the rest of your Drive.
 - openid and https://www.googleapis.com/auth/userinfo.email: identify the connected account and show your email address inside the app.
 
-How we use it: data obtained from Google APIs is used only to provide the features you trigger in the app, such as saving an export to your Drive, opening a file you chose and showing which account is connected.
+How we use it: data obtained from Google APIs is used only to provide the features you trigger in the app, such as saving an export or a finished video to your Drive, opening a file you chose and showing which account is connected.
 
 Where it stays: the tokens and the files downloaded from Drive stay only on your computer. They are never sent to the developer.
 

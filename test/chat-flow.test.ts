@@ -81,7 +81,10 @@ describe("the base skill and the trimmed prompt", () => {
     // Colour that changes over time (the manual's paragraph with its example, the keyframes' line, the catalog's
     // four field names and its note), about 1,400.
     const COLOR_KEYS = 1_400;
-    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN + SOUNDS + COLOR_KEYS);
+    // A render's state and its link in the person's Drive (its catalog entry with two tools and the Google account
+    // requirement), about 450.
+    const RENDER_SHARE = 450;
+    expect(rest).toBeLessThan(BEFORE - 3000 + GROWN + SOUNDS + COLOR_KEYS + RENDER_SHARE);
     // Animations: a simple piece is editable without the question, and its texts are variables (the skills say the same).
     expect(prompt).toContain("- A simple animation (a banner or strip with text, a lower third, a title, a label, a dialog box or speech bubble, a callout, a simple end card) is always made editable in the editor, every piece a layer: do not ask.");
     expect(prompt).toContain("- Texts of an animation are variables whenever possible (every text a person reads:");

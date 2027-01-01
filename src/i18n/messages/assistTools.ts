@@ -16,6 +16,11 @@ export default {
   // ----- level volume (src/server/loudness.ts)
   "level.toolOn": { en: "Levelled the volume of the clips", pt: "Nivelou o volume dos clipes", es: "Niveló el volumen de los clips", zh: "已统一片段音量" },
   "level.toolOff": { en: "Turned the volume levelling off", pt: "Desligou o nivelamento de volume", es: "Desactivó la nivelación de volumen", zh: "已关闭音量统一" },
+  // ----- a render's state and its link in Drive (src/server/render-share.ts)
+  "renderShare.toolStatus": { en: "Checked the render", pt: "Conferiu o render", es: "Revisó el render", zh: "查看了渲染" },
+  "renderShare.toolSend": { en: "Sent {name} to Google Drive", pt: "Enviou {name} ao Google Drive", es: "Envió {name} a Google Drive", zh: "已将 {name} 发送到 Google 云端硬盘" },
+  "renderShare.theRender": { en: "the render", pt: "o render", es: "el render", zh: "渲染文件" },
+  "renderShare.uploadJob": { en: "Google Drive: {name}", pt: "Google Drive: {name}", es: "Google Drive: {name}", zh: "Google 云端硬盘：{name}" },
   // ----- beats (src/server/beats.ts)
   "beats.toolFind": { en: "Found the beats of {name}", pt: "Achou as batidas de {name}", es: "Encontró los pulsos de {name}", zh: "找出了 {name} 的节拍" },
   // ----- the record of edits (src/server/edit-digest.ts)

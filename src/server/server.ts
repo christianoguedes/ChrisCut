@@ -81,7 +81,7 @@ import { bundledAssetsDir, gsapFile } from "../render/captions.js";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { createServer, type Server } from "node:http";
 import { createWriteStream, existsSync, readdirSync, readFileSync, watch, type FSWatcher } from "node:fs";
-import { mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -118,7 +118,7 @@ import { BUILTIN_SKILLS } from "./agent-skills.js";
 import type { VisionQuery as ReflectQuery } from "./visual-log-ai.js";
 import { describeMoment, describeRange, findPhrase } from "../core/describe-moment.js";
 import { frameMarksBlock, type FrameMarksInput } from "../core/markup-block.js";
-import { MarksSchema, SizeSchema, type Mark } from "../core/markup.js";
+import { frameShotName, MarksSchema, SizeSchema, type Mark } from "../core/markup.js";
 import { compositionFingerprint, isHyperframesPath, setHyperframesRunner } from "../core/hyperframes.js";
 import { disposeRemotionBuilds, remotionKit as installedKit, isRemotionPath, markerEntry, readMarker, remotionMarkerFile, serveAnimationFile, serveVendorFile, setRemotionBrowser } from "../core/remotion.js";
 import { applyRemotion, registerRemotionRoutes } from "./remotion-routes.js";
@@ -175,6 +175,7 @@ import { AgentManager, type AgentManagerOptions } from "./agents.js";
 import { registerAgentRoutes } from "./agents-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { ExternalMcp } from "./external-mcp.js";
+import { RenderShare } from "./render-share.js";
 import { reframeModelDir, reframeModelFor, registerReframeModelRoutes, type ReframeModelOptions } from "./reframe-model.js";
 import { footageModelDir, footageModelFor, registerFootageModelRoutes, type FootageModelOptions } from "./footage-model.js";
 import { meaningModelDir, meaningModelFor, registerMeaningModelRoutes, type MeaningModelOptions } from "./meaning-model.js";
@@ -1623,7 +1624,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     // "Standard volume": on for a final render unless turned off, never for a draft (a quick check of the edit).
     const standard = !o.draft && o.loudness !== false;
     const snap = lp;
-    const job = jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
+    const job: JobSummary = jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
         voiceFile: (c, info, signal) => voices.ensure(c, info, signal),
         cutoutFile: (c, info, signal) => cutouts.ensure(c, info, signal),
@@ -1641,8 +1642,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     );
     // A final, whole render: the record of the edit is written while it runs (edit-digest.ts).
     if (!o.draft && !o.range) digests?.renderStarted(job.id, snap);
+    rendersAsked.set(job.id, { draft: o.draft, ...(o.range ? { range: o.range } : {}) });
     return job;
   }
+  /** What each render of this session was asked for (render-share.ts tells the assistant). */
+  const rendersAsked = new Map<string, { draft: boolean; range?: { start: number; end: number } }>();
 
   app.post("/api/render", (req, res) => {
     const b = (req.body ?? {}) as RenderRequest;
@@ -1664,6 +1668,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const driveSvc = createDriveService({ settings, fetch: opts.googleFetch ?? netFetch, openExternal: opts.openExternal, ...opts.drive });
   driveSvc.auth.on("change", () => broadcast({ type: "drive" }));
   registerDriveRoutes(app, driveSvc, { jobs });
+  // A render's state and its link in the person's Drive, for the assistant (render-share.ts).
+  chatExtensions.push(new RenderShare({ jobs, drive: driveSvc, asked: (id) => rendersAsked.get(id) }).extension());
   registerExportRoutes(app, { project: () => lp, probes, jobs, drive: driveSvc });
   registerAboutRoutes(app, opts.aboutDir);
   const sequenceRoutes = registerSequenceRoutes(app, { project: () => lp });
@@ -2212,6 +2218,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       footageModel: () => footageModel.ready,
       meaningModel: () => meaningModel.ready,
       screenTextModel: () => screenTextModel.ready,
+      googleDrive: () => driveSvc.auth.connected,
       extensionTools: () => chatExtensions.flatMap((e) => Object.keys(e.tools)),
     }),
   );
@@ -2456,6 +2463,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       autoEdit: (options, o) => autoEdit.request(options, o),
       speakerCheck: async (o) => speakerCheckFor(reframes, lp.project, o.clips),
       frame: (t) => frameAt(t),
+      saveFrame: async (png, time) => {
+        // The same folder and names as the frames the person marks for the chat; a second one of the same frame is numbered.
+        const dir = localizedPath(lp.dir, "attachments");
+        await mkdir(dir, { recursive: true });
+        const name = frameShotName(time, lp.project.format.fps);
+        let file = path.join(dir, name);
+        for (let n = 2; existsSync(file); n++) file = path.join(dir, `${path.parse(name).name}_${n}.png`);
+        await writeFile(file, png);
+        return file;
+      },
       startRender,
       listRecursos: () => recursos.list(assetOf),
       searchMusic: (q) => catalog.search(q),

@@ -19,10 +19,10 @@
  */
 
 /** Something a way of using a capability depends on, checked on this machine by the server. */
-export type Requirement = "elevenlabs" | "whisperModel" | "whisperBinary" | "deepFilter" | "modnet" | "reframeModel" | "faceModel" | "footageModel" | "meaningModel" | "screenTextModel" | "remotion" | "desktop" | "claude";
+export type Requirement = "elevenlabs" | "whisperModel" | "whisperBinary" | "deepFilter" | "modnet" | "reframeModel" | "faceModel" | "footageModel" | "meaningModel" | "screenTextModel" | "remotion" | "desktop" | "claude" | "googleDrive";
 
 export interface RequirementInfo {
-  kind: "key" | "model" | "bundled" | "engine" | "desktop" | "assistant";
+  kind: "key" | "model" | "bundled" | "engine" | "desktop" | "assistant" | "account";
   /** What is missing and where the person gets it, as told to the assistant ("needs: …"). */
   needs: string;
 }
@@ -41,6 +41,7 @@ export const REQUIREMENTS: Record<Requirement, RequirementInfo> = {
   remotion: { kind: "engine", needs: "Remotion installed (Settings › Remotion animations)" },
   desktop: { kind: "desktop", needs: "the desktop app (this session runs in a browser)" },
   claude: { kind: "assistant", needs: "Claude Code signed in (Settings › AI assistants)" },
+  googleDrive: { kind: "account", needs: "a Google account connected (Settings › Google Drive)" },
 };
 
 /** One way of having a capability: ready when every requirement is met. */
@@ -384,6 +385,15 @@ export const CAPABILITIES: Capability[] = [
     what: "Export the edit, or a range of it, to a video file: a quick draft to watch, or the final quality.",
     how: { tools: ["render_video"], fields: f("render", "output", "videoCodec", "crf", "preset", "audioBitrate"), manual: ["render"], note: "final quality only when the person asks" },
     ways: [{ needs: [], cost: "local, slow (in the background; a draft is fast, made from the preview copies)" }],
+  },
+  {
+    id: "renderShare",
+    title: "A render's state and its link",
+    what: "When a render ended and where its file is; and the finished video in the person's own Google Drive, with a link that opens on their phone.",
+    how: { tools: ["render_status", "send_render_to_drive"], note: "send only when asked; nothing is shared" },
+    ways: [{ needs: [], cost: "instant (a call waits at most 50 s: call again while it runs)" }],
+    extras: [{ what: "the Drive link", needs: ["googleDrive"] }],
+    extension: true,
   },
   {
     id: "screen",

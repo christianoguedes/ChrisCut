@@ -49,6 +49,8 @@ export interface CapabilitiesHost {
   screenTextModel?(): boolean | undefined;
   /** Claude Code is signed in; absent or undefined: not known (taken as available). */
   claude?(): boolean | undefined;
+  /** A Google account is connected for Drive; absent or undefined: not known (taken as available). */
+  googleDrive?(): boolean | undefined;
   /** Names of the tools the ChatExtensions registered (a capability whose tools are missing is not told). */
   extensionTools(): Iterable<string>;
 }
@@ -89,6 +91,8 @@ export function requirementState(h: CapabilitiesHost): RequirementState {
   if (screen !== undefined) state.screenTextModel = screen;
   const claude = h.claude?.();
   if (claude !== undefined) state.claude = claude;
+  const drive = h.googleDrive?.();
+  if (drive !== undefined) state.googleDrive = drive;
   return state;
 }
 
