@@ -144,6 +144,7 @@ import { Cutouts, registerCutoutRoutes } from "./cutout.js";
 import { Reversals, registerReversedRoutes } from "./reversed.js";
 import { Reframes, registerReframeRoutes } from "./reframe.js";
 import { reframeChatExtension, speakerCheckFor } from "./reframe-chat.js";
+import { Multicams, registerMulticamRoutes } from "./multicam.js";
 import type { ReframeDetector } from "../core/reframe-analyze.js";
 import { SpeechIndex } from "./speech.js";
 import { Envelopes, registerEnvelopeRoutes, type EnvelopeHost } from "./envelope.js";
@@ -553,6 +554,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   registerReframeRoutes(app, reframes, () => lp.dir);
   chatExtensions.push(reframeChatExtension(reframes, { project: () => lp.project, jobs }));
+  // Automatic multicamera: the cameras of a conversation lined up by their sound, the shots by who speaks (multicam.ts).
+  const multicams = new Multicams({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    jobs,
+    transcript: (assetId) => transcripts.read(assetId),
+    modelPath: () => reframeModel.file(),
+    detector: opts.reframeDetector,
+    faceModel: () => faceModel.files(),
+    mouthReader: opts.reframeMouth,
+    updateProject: (fn, reason) => updateProject(fn, reason),
+  });
+  registerMulticamRoutes(app, multicams);
+  chatExtensions.push(multicams.extension());
   // Loudness envelopes: every cut of speech lands where it is quiet (envelope.ts, core/cut-refine.ts).
   const envelopes = new Envelopes({
     dir: () => lp.dir,

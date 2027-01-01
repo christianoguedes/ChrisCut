@@ -84,6 +84,7 @@ import animGuideMsgs from "./animGuide.js";
 import footageUiMsgs from "./footageUi.js";
 import meaningMsgs from "./meaning.js";
 import screenTextMsgs from "./screenText.js";
+import multicamMsgs from "./multicam.js";
 import soundsMsgs from "./sounds.js";
 import memoryMsgs from "./memory.js";
 import markupMsgs from "./markup.js";
@@ -178,6 +179,7 @@ export const MESSAGES = {
   ...footageUiMsgs,
   ...meaningMsgs,
   ...screenTextMsgs,
+  ...multicamMsgs,
   ...soundsMsgs,
   ...memoryMsgs,
   ...markupMsgs,

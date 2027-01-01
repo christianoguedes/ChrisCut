@@ -425,6 +425,14 @@ export const ClipSchema = z
      * `center` true shows a person who fits whole and centred instead.
      */
     reframe: ReframeSchema.optional(),
+    /**
+     * Multicam: the id of the camera set (`multicam[].id`) this clip is a shot
+     * of. Set on the picture clips the automatic multicamera made (muted, each
+     * playing the same instant as the sound clip under it), so a new run
+     * replaces them and "Camera" can switch one to another camera of the set.
+     * A marker: render and preview ignore it.
+     */
+    multicam: id.optional().describe("Multicam: id of the camera set (multicam[].id) this picture clip is a shot of; a marker, ignored by render and preview"),
     /** "tarja": a lower third (speaker name); animated subtitles move up while it is on screen. */
     role: z.enum(["tarja"]).optional(),
     /**
@@ -720,6 +728,36 @@ export const EditDigestSchema = z
   })
   .describe("The edit digest: a record of this video written by the editor (at each final render). Not meant to be edited by hand; safe to delete.");
 
+export const MulticamSchema = z
+  .object({
+    id,
+    /** The asset whose sound is the conversation's (a camera or a sound file): its clips are the base, every offset is on its clock. */
+    sound: id,
+    /** The asset whose transcript says who speaks (absent: `sound`). */
+    who: id.optional(),
+    /** The track the shots are on. */
+    track: id.optional(),
+    cameras: z
+      .array(
+        z.object({
+          asset: id,
+          /** Where this file's first instant falls on the clock of `sound` (s; negative: it started before). */
+          offset: z.number().finite(),
+          /** Seconds this file's clock gains on `sound`'s per second (two recorders drift apart); absent: none. */
+          drift: z.number().min(-0.01).max(0.01).optional(),
+          /** The person this camera shows: a speaker id of `who`'s transcript ("speaker_0"). */
+          shows: z.string().min(1).max(80).optional(),
+          /** The wide shot: everyone is in it. */
+          wide: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .max(16),
+  })
+  .describe(
+    "Multicam: a set of cameras that recorded the same conversation, lined up by their sound, and which person each one shows. A record of what the automatic multicamera measured and was told; the clips marked `multicam` are what plays.",
+  );
+
 const ProjectObject = z.object({
   $schema: z.string().optional(),
   version: z
@@ -735,6 +773,8 @@ const ProjectObject = z.object({
   clips: z.array(ClipSchema).default([]),
   subtitles: SubtitlesSchema.prefault({}),
   render: RenderSettingsSchema.prefault({}),
+  /** Multicam camera sets (see MulticamSchema). */
+  multicam: z.array(MulticamSchema).max(32).optional(),
   editor: EditorStateSchema.optional(),
   /** The edit digest (written by the editor; a broken one never stops the project from opening). */
   digest: EditDigestSchema.optional().catch(undefined),
@@ -828,6 +868,8 @@ export type Keyframe = z.output<typeof KeyframeSchema>;
 export type Keyframes = NonNullable<Clip["keyframes"]>;
 export type Transition = NonNullable<Clip["transitionIn"]>;
 export type Reframe = NonNullable<Clip["reframe"]>;
+export type MulticamSet = NonNullable<Project["multicam"]>[number];
+export type MulticamCamera = MulticamSet["cameras"][number];
 export type Ease = Keyframe["ease"];
 export type Subtitles = Project["subtitles"];
 export type SubtitleItem = Subtitles["items"][number];

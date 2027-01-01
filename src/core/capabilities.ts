@@ -227,6 +227,20 @@ export const CAPABILITIES: Capability[] = [
     extras: [{ what: "Who speaks (auto_reframe follow \"speaker\": the clip cut at every change of speaker, read from the mouths)", needs: ["faceModel"] }],
   },
   {
+    id: "multicam",
+    title: "Multicam (a conversation recorded by several cameras)",
+    what: "A podcast or an interview recorded by two or more cameras at the same time, each a file: the files are lined up in time by their sound and the picture follows who speaks (a cut at each change of speaker, the wide shot for overlaps, quick exchanges and silences), over ONE sound that is never cut.",
+    how: {
+      skill: "chriscut-framing",
+      fields: ["multicam", "clips[].multicam"],
+      tools: ["multicam", "switch_camera"],
+      manual: ["multicam"],
+      note: "multicam with apply false first: it answers where each file starts on the sound file's clock (`sure` false: it could not be lined up and is left out), who speaks (from a transcript WITH speakers of one of the files: an online transcription) and a proposal of which camera shows whom; then multicam with `cameras`. The shots are ordinary muted clips marked `multicam` on one track above the clips of the sound file; cut the talk by text first, or run it again afterwards (it replaces its own shots). Without a transcript with speakers the files are only lined up and stacked. switch_camera shows another camera over a stretch. The person can do the same from the library's menu (Multicam…) and a shot's menu (Camera). Writing `multicam` by hand runs nothing: it records what was measured",
+    },
+    ways: [{ needs: [], cost: "instant to a few seconds per file (the sound of each file is read once)" }],
+    extras: [{ what: "the proposal of which camera shows whom (read from the mouths seen in a few seconds of each camera)", needs: ["reframeModel", "faceModel"] }],
+  },
+  {
     id: "volume",
     title: "Volume and sound fades",
     what: "A clip's volume, mute, and fade in/out of its sound.",
