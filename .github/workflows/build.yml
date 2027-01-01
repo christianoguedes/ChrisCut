@@ -76,7 +76,10 @@ jobs:
       - name: Chrome for the preview tests
         if: steps.chrome-cache.outputs.cache-hit != 'true'
         timeout-minutes: 8
-        run: npx playwright install --with-deps chromium
+        # Without --with-deps: the runner image already has what Chrome needs (a run that finds the
+        # cache skips this step and passes), and that option goes to the Ubuntu mirror, which on a
+        # slow day held one of the four machines for six minutes here.
+        run: npx playwright install chromium
       - run: npm run typecheck
       - name: The .chris format version follows the schema
         # Against the latest release: released versions never change, and only one new version until the next release.
