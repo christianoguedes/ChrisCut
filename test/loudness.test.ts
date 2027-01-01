@@ -12,6 +12,7 @@ import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { dbToFactor, applyLevel, gainLabel, LEVEL_TARGET, levelGain, LOUDNESS_TARGET, masterGain, parseEbur128, PEAK_CEILING, removeLevel, type LoudnessMeasure } from "../src/core/loudness.js";
 import { levelFactor } from "../src/core/animation.js";
 import { loadProject } from "../src/core/project-io.js";
+import { probe } from "../src/core/probe.js";
 import { CACHE_DIR } from "../src/core/proxy.js";
 import { render } from "../src/render/render.js";
 import { ProjectSchema, type Project } from "../src/schema/project.js";
@@ -133,6 +134,16 @@ describe("the render", () => {
     expect(loud.lufs! - quiet.lufs!).toBeGreaterThan(22);
     expect(loud.lufs! - quiet.lufs!).toBeLessThan(26);
     expect(quiet.peak!).toBeLessThan(-25);
+  });
+
+  it("measuring with progress reports how far it is, up to the end, and measures the same", async () => {
+    const file = path.join(dir, "quiet.mp4");
+    const seen: number[] = [];
+    const m = await measureLoudness(file, undefined, (f) => seen.push(f), (await probe(file)).duration);
+    expect(m).toEqual(await measureLoudness(file));
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.at(-1)).toBe(1);
+    expect(seen.every((f, i) => f >= 0 && f <= 1 && (i === 0 || f >= seen[i - 1]))).toBe(true);
   });
 
   it("Standard volume: the finished video measures the target, in one run and in pieces alike", async () => {

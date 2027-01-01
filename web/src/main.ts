@@ -1270,6 +1270,7 @@ connectEvents(
       void chat.onAgents();
     } else if (ev.type === "memory") settingsMemoryChanged();
     else if (ev.type === "drive") notifyDrive();
+    else if (ev.type === "loudness") inspector.levelProgress(ev.progress);
     else if (ev.type === "error") showMessage(ev.message, "error");
     else if (ev.type === "file-error") {
       fileError = ev.message ? t("main.fileError", { message: ev.message }) : "";

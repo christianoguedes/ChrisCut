@@ -475,6 +475,8 @@ export type ServerEvent =
    * `ready` when it was written (`edit`: its id), `idle` when it was dropped. GET /api/digest reads it.
    */
   | { type: "digest"; state: "working" | "ready" | "idle"; edit?: string }
+  /** "Level volume" is measuring a file (GET /api/loudness/:assetId is still to answer): how far it is, 0 to 1. */
+  | { type: "loudness"; assetId: string; progress: number }
   /** learning.json changed (GET /api/learning to read it): the Auto edit card's marks, creativity, style and custom options. */
   | { type: "learning" }
   /** Google Drive connection changed (GET /api/drive/status to read it). */

@@ -30,10 +30,14 @@ const LOUDNESS_VERSION = 1;
 /** The cache folder inside `.chris-cache`. */
 export const LOUDNESS_DIR = "loudness";
 
-/** Measures a file's first audio stream. A file with no sound to read measures as silence. */
-export async function measureLoudness(file: string, signal?: AbortSignal): Promise<LoudnessMeasure> {
+/** Measures a file's first audio stream. A file with no sound to read measures as silence. `progress`: how far it is (0 to 1), when the file's length is given. */
+export async function measureLoudness(file: string, signal?: AbortSignal, progress?: (fraction: number) => void, seconds?: number): Promise<LoudnessMeasure> {
   let log = "";
-  await runFfmpeg(["-i", file, "-map", "0:a:0", "-vn", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"], { signal, onLog: (text) => (log = text) });
+  await runFfmpeg(["-i", file, "-map", "0:a:0", "-vn", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"], {
+    signal,
+    onLog: (text) => (log = text),
+    ...(progress && seconds ? { onProgress: progress, totalSeconds: seconds } : {}),
+  });
   return parseEbur128(log) ?? { lufs: null, peak: null };
 }
 
@@ -45,7 +49,9 @@ export interface LoudnessHost {
   /** Read-modify-write of the project, the same path as PUT /api/project. */
   update(fn: (current: Project) => Project, reason: string): Promise<void>;
   /** Measures a file (tests script it). Default: ffmpeg. */
-  measure?: (file: string, signal?: AbortSignal) => Promise<LoudnessMeasure>;
+  measure?: (file: string, signal?: AbortSignal, progress?: (fraction: number) => void, seconds?: number) => Promise<LoudnessMeasure>;
+  /** A file asked for by the page is being measured: how far it is (0 to 1), told once per whole percent. */
+  progress?: (assetId: string, fraction: number) => void;
 }
 
 export class Loudness {
@@ -59,7 +65,7 @@ export class Loudness {
   }
 
   /** The file's loudness: from the cache when this file was measured before. */
-  async of(info: MediaInfo, signal?: AbortSignal): Promise<LoudnessMeasure> {
+  async of(info: MediaInfo, signal?: AbortSignal, progress?: (fraction: number) => void): Promise<LoudnessMeasure> {
     const file = this.cacheFile(info);
     try {
       const hit = JSON.parse(await readFile(file, "utf8")) as LoudnessMeasure;
@@ -70,7 +76,7 @@ export class Loudness {
     const going = this.running.get(file);
     if (going) return going;
     const run = (async () => {
-      const m = await (this.host.measure ?? measureLoudness)(info.path, signal);
+      const m = await (this.host.measure ?? measureLoudness)(info.path, signal, progress, info.duration);
       await mkdir(path.dirname(file), { recursive: true });
       const tmp = `${file}.${process.pid}.tmp`;
       await writeFile(tmp, JSON.stringify(m), "utf8");
@@ -90,7 +96,20 @@ export class Loudness {
     const a = this.host.project().assets.find((x) => x.id === assetId);
     const info = this.host.media().get(assetId);
     if (!a || !info || (a.type !== "video" && a.type !== "audio") || !info.hasAudio) return null;
-    return this.of(info, signal);
+    // One event per whole percent: ffmpeg reports several times a second, the page needs a number to show.
+    let told = -1;
+    const tell = this.host.progress;
+    return this.of(
+      info,
+      signal,
+      tell &&
+        ((fraction) => {
+          const pct = Math.floor(Math.max(0, Math.min(1, fraction)) * 100);
+          if (pct === told) return;
+          told = pct;
+          tell(assetId, pct / 100);
+        }),
+    );
   }
 
   /** The assistant's tool. */

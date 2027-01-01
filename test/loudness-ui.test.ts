@@ -1,7 +1,8 @@
 /**
  * "Level volume" in the inspector's Audio tab: the switch measures the clip's
  * file and stores its gain (one undo), the mark shows the gain, the second
- * button levels every clip of the file; the preview's gain goes above 100 %.
+ * button levels every clip of the file; the preview's gain goes above 100 %;
+ * a measurement that takes time shows how far it is on its mark.
  * The measurements are scripted (no ffmpeg run for them).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,7 +15,9 @@ import { t, tn } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { freshDir, inspTab } from "./helpers.js";
 
-const MEASURE: Record<string, LoudnessMeasure> = { "fala.mp4": { lufs: -24.3, peak: -12 }, "mudo.mp4": { lufs: null, peak: null } };
+const MEASURE: Record<string, LoudnessMeasure> = { "fala.mp4": { lufs: -24.3, peak: -12 }, "mudo.mp4": { lufs: null, peak: null }, "longo.mp4": { lufs: -30, peak: -16 } };
+/** The long file's measurement: it reports what the test hands it and ends when the test says so. */
+const slow: { report?: (fraction: number) => void; end?: () => void } = {};
 const GAIN = levelGain(MEASURE["fala.mp4"]);
 
 let srv: RunningServer;
@@ -32,7 +35,7 @@ beforeAll(async () => {
   const dir = await freshDir("loudness-ui");
   const media = path.join(dir, "media");
   await mkdir(media, { recursive: true });
-  for (const name of ["fala", "mudo"]) {
+  for (const name of ["fala", "mudo", "longo"]) {
     await runFfmpeg([
       "-f", "lavfi", "-i", "color=c=0x336699:s=320x180:r=30:d=6",
       "-f", "lavfi", "-i", "sine=f=330:d=6:sample_rate=48000",
@@ -48,6 +51,7 @@ beforeAll(async () => {
       assets: [
         { id: "fala", type: "video", path: "media/fala.mp4" },
         { id: "mudo", type: "video", path: "media/mudo.mp4" },
+        { id: "longo", type: "video", path: "media/longo.mp4" },
       ],
       tracks: [{ id: "v1" }],
       clips: [
@@ -55,6 +59,7 @@ beforeAll(async () => {
         { id: "c2", asset: "fala", track: "v1", start: 2, in: 3, out: 5 },
         { id: "c3", asset: "fala", track: "v1", start: 4, in: 5, out: 6 },
         { id: "m1", asset: "mudo", track: "v1", start: 5, in: 0, out: 2 },
+        { id: "l1", asset: "longo", track: "v1", start: 7, in: 0, out: 2 },
       ],
     }),
   );
@@ -64,7 +69,15 @@ beforeAll(async () => {
     log: false,
     renderHyperframes: false,
     encoderProbe: async () => false,
-    loudnessOf: async (f) => (asked++, MEASURE[path.basename(f)]),
+    loudnessOf: async (f, _signal, progress) => {
+      asked++;
+      const name = path.basename(f);
+      if (name === "longo.mp4") {
+        slow.report = progress;
+        await new Promise<void>((done) => (slow.end = done));
+      }
+      return MEASURE[name];
+    },
   });
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -102,13 +115,13 @@ describe("Level volume in the Audio tab", () => {
     const all = row().locator('[data-act="level-all"]');
     expect(await all.getAttribute("data-tip")).toBe(tn("inspector.levelAll", 3));
     await all.click();
-    await expect.poll(async () => (await project()).clips.map((c) => c.audio.level?.gain)).toEqual([GAIN, GAIN, GAIN, undefined]);
+    await expect.poll(async () => (await project()).clips.map((c) => c.audio.level?.gain)).toEqual([GAIN, GAIN, GAIN, undefined, undefined]);
     // Nothing left to do: the button goes away.
     await expect.poll(() => all.count()).toBe(0);
     expect(asked).toBe(before);
     // One step for the three.
     await page.evaluate(() => window.chrisCut.store.undo());
-    await expect.poll(async () => (await project()).clips.map((c) => c.audio.level?.gain)).toEqual([GAIN, undefined, undefined, undefined]);
+    await expect.poll(async () => (await project()).clips.map((c) => c.audio.level?.gain)).toEqual([GAIN, undefined, undefined, undefined, undefined]);
   });
 
   it("turning it off takes the gain away; a silent file says why it stays off", async () => {
@@ -145,6 +158,29 @@ describe("Level volume in the Audio tab", () => {
     await expect.poll(() => page.evaluate(() => (window as unknown as { __gains: GainNode[] }).__gains.map((g) => g.gain.value))).toEqual([expect.closeTo(10 ** (GAIN / 20), 3)]);
     await page.keyboard.press("Space");
     await page.evaluate(() => window.chrisCut.store.flush());
+    expect(errors).toEqual([]);
+  });
+
+  it("a measurement that takes time shows how far it is, on the mark alone", async () => {
+    await select("l1");
+    await inspTab(page, "audio");
+    const mark = row().locator(".level-state.working");
+    await row().locator('[data-act="level-toggle"]').check();
+    await expect.poll(() => mark.getAttribute("data-tip")).toBe(t("inspector.levelMeasuring"));
+    await expect.poll(() => typeof slow.report).toBe("function");
+    // The number changes in place: the row is the same element, not a new drawing of the inspector.
+    await row().evaluate((el) => ((el as HTMLElement).dataset.same = "1"));
+    slow.report!(0.372);
+    await expect.poll(() => mark.locator("small").textContent()).toBe("37%");
+    slow.report!(0.374);
+    slow.report!(0.81);
+    await expect.poll(() => mark.locator("small").textContent()).toBe("81%");
+    expect(await row().getAttribute("data-same")).toBe("1");
+    slow.end!();
+    const gain = levelGain(MEASURE["longo.mp4"]);
+    await expect.poll(async () => (await level("l1"))?.gain).toBe(gain);
+    await expect.poll(() => row().locator(".level-gain").textContent()).toBe(gainLabel(gain));
+    expect(await mark.count()).toBe(0);
     expect(errors).toEqual([]);
   });
 });

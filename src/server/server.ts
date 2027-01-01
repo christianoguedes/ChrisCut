@@ -269,7 +269,7 @@ export interface ServerOptions {
   /** Cuts that respect the sound: an asset's loudness envelope, instead of measuring the file (tests; undefined: none). */
   envelopeOf?: EnvelopeHost["envelopeOf"];
   /** How loud a file is ("Level volume"): tests script it. Default: ffmpeg's measurement. */
-  loudnessOf?: (file: string, signal?: AbortSignal) => Promise<LoudnessMeasure>;
+  loudnessOf?: (file: string, signal?: AbortSignal, progress?: (fraction: number) => void) => Promise<LoudnessMeasure>;
   /** Footage search: smaller batches, a partial index sooner, a shorter idle time (tests). */
   footageTuning?: FootageHost["tuning"];
   /** Search by meaning: a fake embedder instead of gte-multilingual-base (tests; the model's files must still be there). */
@@ -2029,7 +2029,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   // ---------- chat with Claude ----------
 
-  const loudness = new Loudness({ dir: () => lp.dir, project: () => lp.project, media: () => media, update: updateProject as never, measure: opts.loudnessOf });
+  const loudness = new Loudness({
+    dir: () => lp.dir,
+    project: () => lp.project,
+    media: () => media,
+    update: updateProject as never,
+    measure: opts.loudnessOf,
+    progress: (assetId, progress) => broadcast({ type: "loudness", assetId, progress }),
+  });
   // Narration and beats for the assistant (narration.ts, beats.ts).
   chatExtensions.push(
     narrationExtension({

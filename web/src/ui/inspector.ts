@@ -834,6 +834,8 @@ export class Inspector {
    */
   /** Clips whose file is being measured for "Level volume", and the ones it could not level (why). */
   private levelBusy = new Set<string>();
+  /** How far the file being measured is (0 to 1), while a measurement runs. */
+  private levelPct: number | undefined;
   private levelFailed = new Map<string, string>();
 
   /** "Level volume": the clip at the standard loudness for speech. The mark is the gain it got; its second button gives the same to every clip of the file. */
@@ -847,7 +849,7 @@ export class Inspector {
     const lufs = (v: number) => `${v < 0 ? "−" : ""}${fmtNumber(Math.abs(v), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} LUFS`;
     const marks = [
       busy
-        ? stateBadge("level-state", "working", t("inspector.levelMeasuring"))
+        ? stateBadge("level-state", "working", t("inspector.levelMeasuring"), this.levelPct === undefined ? undefined : `${Math.round(this.levelPct * 100)}%`)
         : failed
           ? stateBadge("level-state", "error", failed)
           : lv
@@ -871,15 +873,32 @@ export class Inspector {
     });
   }
 
+  /**
+   * The server's progress of the measurement under way. Only the mark's number changes: the events come
+   * several times a second, and drawing the whole inspector for each would take the focus from what the person is doing.
+   */
+  levelProgress(fraction: number): void {
+    if (!this.levelBusy.size) return;
+    this.levelPct = fraction;
+    const badge = this.root.querySelector<HTMLElement>(".level-state.working");
+    if (!badge) return;
+    const label = badge.querySelector("small") ?? badge.appendChild(h("small", {}));
+    label.textContent = `${Math.round(fraction * 100)}%`;
+  }
+
   /** Measures the files of these clips (once each, cached by the server) and levels them in one step. */
   private async levelClips(ids: string[], shown: string): Promise<void> {
     this.levelBusy.add(shown);
+    this.levelPct = undefined;
     this.levelFailed.delete(shown);
     this.render(true);
     try {
       const assets = [...new Set(ids.map((id) => this.store.project.clips.find((x) => x.id === id)?.asset).filter((a): a is string => !!a))];
       const measures: Record<string, LoudnessMeasure> = {};
-      for (const a of assets) measures[a] = await api.loudness(a);
+      for (const a of assets) {
+        this.levelProgress(0);
+        measures[a] = await api.loudness(a);
+      }
       const r = applyLevel(this.store.project, ids, measures);
       if (!r.levelled.some((x) => x.clip === shown)) this.levelFailed.set(shown, t("inspector.levelNothing"));
       if (r.project !== this.store.project) this.apply(r.project);
@@ -887,6 +906,7 @@ export class Inspector {
       this.levelFailed.set(shown, (e as Error).message);
     } finally {
       this.levelBusy.delete(shown);
+      this.levelPct = undefined;
       this.render(true);
     }
   }
