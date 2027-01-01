@@ -34,8 +34,9 @@ import {
 import { earRange, markAt, marksRange, moveMark, type Marks } from "../../../src/core/marks.js";
 import { api } from "../api.js";
 import { loadThumb } from "./thumbs.js";
-import { openMenu } from "./menu.js";
+import { openMenu, type MenuItem } from "./menu.js";
 import { canReframeClip } from "./reframe-dialog.js";
+import { setCamera, setOfClip } from "../../../src/core/multicam.js";
 import { checkingClip } from "./reframe-check.js";
 import { PERSON_COLOURS, reframeWho } from "../../../src/core/reframe.js";
 import { levelFactor, volumeAt } from "../../../src/core/animation.js";
@@ -424,6 +425,32 @@ export class TimelineView {
   }
 
   /** Right click on a clip or a subtitle: its actions. */
+  /**
+   * Multicam: on a shot, or on a clip of a set's sound file, the other cameras to show over
+   * that clip's stretch (`setCamera`: the same instants, one undo step).
+   */
+  private cameraMenu(c: Clip, len: number): MenuItem[] {
+    const p = this.store.project;
+    const set = setOfClip(p, c);
+    if (!set) return [];
+    const name = (id: string) => p.assets.find((a) => a.id === id)?.name ?? id;
+    const video = (id: string) => this.store.media[id]?.kind === "video";
+    const ids = [...new Set([set.sound, ...set.cameras.map((x) => x.asset)])].filter((id) => video(id) && id !== (c.multicam ? c.asset : ""));
+    // On the sound file's own clip its picture is what shows when nothing is above: offered too, to clear the stretch.
+    const items = ids.map((id) => ({
+      label: t("multicam.camera", { name: name(id) }),
+      icon: "video",
+      run: () => {
+        try {
+          this.store.apply(setCamera(this.store.project, this.store.media, set.id, c.start, c.start + len, id));
+        } catch (err) {
+          this.env.message?.((err as Error).message);
+        }
+      },
+    }));
+    return items.length ? [...items, "-"] : [];
+  }
+
   private onContextMenu(e: MouseEvent): void {
     const target = e.target as HTMLElement;
     const clipEl = target.closest<HTMLElement>("[data-clip]");
@@ -468,6 +495,7 @@ export class TimelineView {
       isAnimationAsset(p.assets.find((a) => a.id === c.asset)) ? { label: t("timeline.openSeq"), icon: "motion", key: t("timeline.keyDoubleClick"), run: () => this.env.openSequence(id) } : "-",
       kind === "video" || kind === "audio" ? { label: t("timeline.editTranscript"), icon: "transcript", key: "T", run: () => this.env.editTranscript(id, tt > c.start && tt < c.start + len ? tt : undefined) } : "-",
       ...(this.env.reframe && canReframeClip(p, this.store.media, c) ? [{ label: t("reframe.menu"), icon: "target", run: () => this.env.reframe?.(id) }] : []),
+      ...this.cameraMenu(c, len),
       linked ? { label: t("timeline.unlinkCaption"), icon: "unlink", run: () => this.store.apply(unlinkCaptions(this.store.project, [id])) } : "-",
       "-",
       // (a video with no sound has nothing to mute, like the clip's own button)

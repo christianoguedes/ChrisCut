@@ -460,7 +460,7 @@ Phrases have up to `wordsPerGroup` words, fit in a line of `maxWidth` (the chara
 
 A conversation recorded by several cameras at the same time (a podcast, an interview). The automatic multicamera (the library's **Multicam…**, or the assistant's `multicam` tool) lines the files up by their sound and records here what it measured and was told: `offset` is where a file's first instant falls on the clock of `sound` (seconds, negative when it started before), `drift` how much its clock gains per second, `shows` the person a camera shows (a speaker id of the transcript of `who`) and `wide` the shot with everyone.
 
-What plays are ordinary clips: the clips of `sound` are the base and the only sound; the shots are muted clips of the other cameras marked `"multicam": "<set id>"` on one track right above, each playing the same instant as the base under it (`in` = the base's source time minus the camera's offset). Where the base's own picture is the one to show there is no clip above it. Running the multicam again replaces the clips marked with its id. Writing this block by hand runs nothing; to show another camera over a stretch use `switch_camera` (or the shot's menu, **Camera**), which keeps the instants lined up.
+What plays are ordinary clips: the clips of `sound` are the base and the only sound; the shots are muted clips of the other cameras marked `"multicam": "<set id>"` on one track right above, each playing the same instant as the base under it. Where the base's own picture is the one to show there is no clip above it. Running the multicam again replaces the clips marked with its id. Writing this block by hand runs nothing; another camera over a stretch is `switch_camera` (or the shot's menu, **Camera**).
 
 ### `editor`: the screen state
 

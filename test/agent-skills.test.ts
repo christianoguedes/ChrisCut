@@ -143,7 +143,7 @@ describe("Agent Skills", () => {
     for (const id of AUTO_EDIT_STYLES) expect(styles, id).toContain("## `" + id + "`");
     // The specialists name the tools of their subject.
     const framing = await read("chriscut-framing");
-    for (const s of ["reframe_people", "auto_reframe", 'follow: "speaker"', "spread: 4", "sure: false", "<speaker-check>", "backdrop", "cutout", "screenshot", "subtitles.style.y"]) expect(framing, s).toContain(s);
+    for (const s of ["reframe_people", "auto_reframe", 'follow: "speaker"', "spread: 4", "sure: false", "<speaker-check>", "backdrop", "cutout", "screenshot", "subtitles.style.y", "## Multicam", "`multicam(", "switch_camera(", "apply: false"]) expect(framing, s).toContain(s);
     const audio = await read("chriscut-audio");
     for (const s of ["search_music", "use_music", "audio.duck", "audio.voice", "list_voices", "voice_sample", "estimate_narration", "generate_narration", "find_beats", "list_recursos", "search_sound_effects", "use_sound_effect", "estimate_sounds", "generate_sound_effect", "generate_music", "## Sound effects", "## Music made to order"]) expect(audio, s).toContain(s);
     const footage = await read("chriscut-footage");

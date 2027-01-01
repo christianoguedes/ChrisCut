@@ -41,6 +41,7 @@ import { RangeChip } from "./ui/range-chip.js";
 import { markAt, marksRange, type Marks } from "../../src/core/marks.js";
 import { SequenceEditor } from "./ui/sequence.js";
 import { openReframeDialog } from "./ui/reframe-dialog.js";
+import { openMulticamDialog } from "./ui/multicam-dialog.js";
 import { FootageSearch } from "./ui/footage-search.js";
 import { openMediaWindow, type MediaWindowAt } from "./ui/media-window.js";
 import { BackgroundMark } from "./ui/background-mark.js";
@@ -250,7 +251,7 @@ async function openSequence(clipId: string): Promise<void> {
 }
 
 const locate = (assetId: string) => void locateFile(store, assetId, showMessage);
-const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id), locate });
+const library = new Library($("library"), store, { time: () => engine.time, message: showMessage, transcribe: (id) => transcribeAsset(id), openMedia: (id) => mediaWindow(id), multicam: (id) => openMulticamDialog({ store, message: (text, kind) => showMessage(text, kind ?? "error") }, id), locate });
 // The preview's red card where the picture of a file that is not found would be.
 const missingCard = new MissingCard($("viewport"), store, locate);
 /** Refreshes the library's "📝" badges. */

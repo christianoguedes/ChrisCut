@@ -235,7 +235,7 @@ export const CAPABILITIES: Capability[] = [
       fields: ["multicam", "clips[].multicam"],
       tools: ["multicam", "switch_camera"],
       manual: ["multicam"],
-      note: "multicam with apply false first: it answers where each file starts on the sound file's clock (`sure` false: it could not be lined up and is left out), who speaks (from a transcript WITH speakers of one of the files: an online transcription) and a proposal of which camera shows whom; then multicam with `cameras`. The shots are ordinary muted clips marked `multicam` on one track above the clips of the sound file; cut the talk by text first, or run it again afterwards (it replaces its own shots). Without a transcript with speakers the files are only lined up and stacked. switch_camera shows another camera over a stretch. The person can do the same from the library's menu (Multicam…) and a shot's menu (Camera). Writing `multicam` by hand runs nothing: it records what was measured",
+      note: "multicam with apply false first (where each file starts, `sure`, who speaks, which camera shows whom), then with `cameras`. The cuts need a transcript WITH speakers of one of the files (an online transcription); without one the files are only lined up and stacked. Cut the talk by text first, or run it again afterwards. Writing `multicam` by hand runs nothing",
     },
     ways: [{ needs: [], cost: "instant to a few seconds per file (the sound of each file is read once)" }],
     extras: [{ what: "the proposal of which camera shows whom (read from the mouths seen in a few seconds of each camera)", needs: ["reframeModel", "faceModel"] }],

@@ -49,6 +49,7 @@ src/
   core/reframe-analyze.ts "Auto reframe" analysis: frames (ffmpeg) → people (YOLOX-s over onnxruntime-node) + shot cuts (+ mouths) → cached track
   core/reframe-speaker.ts "Who speaks": speech spans, mouth activity → speaker turns → pieces → the clip cut and reframed; the <speaker-check> block [runs in the browser]
   core/reframe-face.ts  "Who speaks" mouth reader: MediaPipe face detector + landmarks over onnxruntime-node, mouth opening per person
+  core/multicam.ts    multicam: files lined up by their loudness envelopes (FFT cross-correlation, drift), talks, which camera shows whom, the cutting rules → muted shots over the sound file's clips [runs in the browser]
   core/visual-log.ts  visual log: the log of what is seen in a file, scenes from shot changes, contact sheet plan, the text the assistant reads [runs in the browser]
   core/siglip-tokenizer.ts  footage search: the SigLIP 2 text tokenizer (SentencePiece BPE from the model's tokenizer.model)        [runs in the browser]
   core/footage-search.ts  footage search: the index format, ranked search with ranges, file time ↔ timeline time, text search    [runs in the browser]
@@ -116,6 +117,7 @@ src/
   server/face-model.ts  the "Who speaks" face model: two MediaPipe ONNX files (download, CHRIS_FACE, /api/settings/face-model routes)
   server/reframe.ts   auto reframe in the editor: dialog frame and people, the analysis job, keyframes written on the clip, snapshot state, /api/reframe routes
   server/reframe-chat.ts  auto reframe for the assistant: the reframe_people and auto_reframe tools (a ChatExtension), the <speaker-check> block
+  server/multicam.ts  multicam in the editor: the analysis job (envelopes, offsets, mouths of a few seconds per person), /api/multicam routes, the multicam and switch_camera tools (a ChatExtension)
   server/visual-log-sheets.ts  visual log pictures: shot changes and contact sheets (ffmpeg; labels drawn in Node)
   server/visual-log-ai.ts  visual log one-shot request with images: Claude (Agent SDK) or an ACP agent that accepts images
   server/visual-log.ts  visual log: cache by file fingerprint, snapshot state, the assistant's tools, automatic logs in the background lane, /api/visual-log routes

@@ -34,9 +34,12 @@ base track         [ the file with the sound, whole (or already cut) ]  ← the 
 
 ### 2.1 Lining the cameras up (`findOffset`, `syncFiles` in `src/core/multicam.ts`)
 
-- **By the loudness envelopes** that already exist (`src/core/audio-envelope.ts`, 5 ms, cached; the
-  voice alone when DeepFilterNet is there). The level in dB above each file's own floor, so a
-  camera's gain only adds a constant, which the correlation ignores.
+- **By the loudness envelopes** (`src/core/audio-envelope.ts`, 5 ms). The level in dB above each
+  file's own floor, so a camera's gain only adds a constant, which the correlation ignores. The
+  server measures the **mix** of each file directly (`measureEnvelope`, one ffmpeg pass, kept in
+  memory by the file's fingerprint while the project is open), not the cached voice-alone envelope
+  of the cuts: the voice cleaner takes minutes per hour, and the room's own sounds (a laugh, a cup
+  on the table) are landmarks both recorders heard.
 - **Coarse, then fine.** Coarse: 40 ms bins, the cross-correlation of the whole files by FFT (an hour
   against an hour is a quarter of a second), normalized by the energy of the part that overlaps at
   each lag. Fine: around the best lag, at 5 ms, directly.
@@ -79,7 +82,7 @@ Both: **the mouths propose, the person decides.**
   more than the others' (`MOUTH_WIN_RATIO`, `MOUTH_FLOOR` of `reframe-speaker.ts`); a camera where
   two people or more are seen, with no clear winner, is proposed as the wide shot.
 - The window shows a frame of each camera and a list (a person, "Everyone (wide shot)", "Not
-  used"), already on the proposal; what the person picks wins. Without the two models nothing is
+  shown"), already on the proposal; what the person picks wins. Without the two models nothing is
   proposed and the person picks. The loudness of each camera's own microphone is **not** used: a
   camera pointed at a person usually stands nearer to the other one.
 - Two speaker ids with the same name (`assets[].speakers`) are one person, as everywhere else.
@@ -105,26 +108,32 @@ The edit opens on the first person who speaks. Cuts are placed on whole frames o
 ### 2.5 What is stored (format 0.0.3, additions only)
 
 - `multicam[]` on the project: `{ id, sound, who?, track?, cameras: [{ asset, offset, drift?, shows?, wide? }] }`.
-  What was measured and chosen, so the cameras can be switched and the edit made again without
-  measuring: a record, like `clip.reframe`; the clips are what plays.
+  What was measured and chosen: a record, like `clip.reframe`; the clips are what plays. It is what
+  lets a camera be switched afterwards (`setCamera` reads the offsets) and what a new run proposes
+  the roles from (`proposed: "stored"`), before the mouths. The offsets themselves are measured
+  again by a new run (a second or two per file).
 - `clips[].multicam`: the id of the set a shot belongs to (how a new run finds the shots to replace,
   and how "Camera" in the clip's menu knows the other cameras).
 
 ### 2.6 Changing a shot afterwards
 
 `setCamera` (pure): over a stretch of the timeline, the picture becomes another camera of the set
-(or the base). The clip's menu ("Camera ▸") does it for a shot, the assistant's `switch_camera`
-for any stretch. One `store.apply` / `updateProject`.
+(or the base). The clip's menu does it for the stretch of that clip (one "Camera: <name>" entry
+per other camera with picture there, on a shot and on a base clip alike; pure, so the page applies
+it itself: one `store.apply`), the assistant's `switch_camera` for any stretch (one
+`updateProject`).
 
 ## 3. Where the code is
 
 - `src/core/multicam.ts` (pure): the FFT, `findOffset`, `syncFiles`, `talksOf`, `sampleSpans`,
   `suggestCameras`, `multicamShots`, `applyMulticam`, `stackCameras`, `setCamera`.
 - `src/server/multicam.ts` (`Multicams`): the `multicam` job (envelopes, offsets, the proposal),
-  `POST /api/multicam/analyze`, `POST /api/multicam/apply`, `POST /api/multicam/camera`; the
-  assistant's `multicam` and `switch_camera` tools (`extension()`).
-- `web/src/ui/multicam-dialog.ts`: the window (the library's menu and the timeline's toolbar);
-  "Camera ▸" in the clip's menu (`web/src/ui/timeline.ts`).
+  `POST /api/multicam/analyze` (answers the job; its `result` is the analysis), `POST
+  /api/multicam/apply`; the assistant's `multicam` and `switch_camera` tools (`extension()`).
+- `web/src/ui/multicam-dialog.ts`: the window, opened from a video or sound file's menu in the
+  library ("Multicam…"); "Camera: <name>" in the clip's menu (`cameraMenu` in
+  `web/src/ui/timeline.ts`). No toolbar button: the timeline's toolbar is full, and the feature
+  starts from files, which are in the library.
 - Texts: `src/i18n/messages/multicam.ts`. Skill: `chriscut-framing` ("Multicam"). Catalog:
   `src/core/capabilities.ts` (`multicam`).
 - Tests: `test/multicam-core.test.ts` (synthesized envelopes and talks), `test/multicam.test.ts`
@@ -154,6 +163,32 @@ for any stretch. One `store.apply` / `updateProject`.
 4. **Text cuts after multicam** need the multicam run again (one click, same answers). Making
    every text cut trim the shots above by itself is possible and was not done.
 
+5. **Where it starts.** Only the library file's menu opens the window. A button of its own (the
+   library's toolbar, the new project screen) would make it easier to find; none was added, to
+   put nothing new on screen without being asked.
+
 ## 6. Measurements
 
-Filled in as the work went; see the header of `src/core/multicam.ts` and the tests named there.
+Synthesized conversations (`test/multicam-core.test.ts`: talks of 1 to 8 s with pauses, levels in
+dB, a camera = the same levels with another gain, noise of 2 to 3 dB and its start cut off) and
+files made with ffmpeg (`test/multicam.test.ts`, `test/multicam-ui.test.ts`: a generated "talk"
+encoded as AAC in each camera, one of them at half the volume with pink noise added).
+
+| Case | Score | Margin | Result |
+|---|---|---|---|
+| The same talk, another gain, noise, 60 s or more in common | 0.85 to 1.0 | 0.5 or more | sure, within 5 ms |
+| The same, through ffmpeg (AAC, 20 s in common, half volume + pink noise) | 0.59 | over 0.3 | sure, within 20 ms |
+| Two different conversations | under 0.25 | under 0.08 | not sure |
+| A sound that repeats every few seconds | 1.0 | 0 | not sure (several equal peaks) |
+| Silence against anything | 0 | 0 | not sure |
+
+- The score of a short overlap is lowered on purpose (× n / (n + 5 s)): 20 s in common cannot score
+  above 0.8. Hence `SYNC_MIN_SCORE` 0.4, between 0.25 and 0.59.
+- Drift of 300 parts per million over ten minutes (0.18 s between the ends) is read within 10 %.
+- An hour against an hour: about a second of processor for the match (the FFT of two rows of
+  90 000 values, then six windows for the drift); the test allows 20 s on a loaded machine.
+- Not measured: real recordings (two real cameras in a room, a lavalier against a camera's own
+  microphone across the room, an echoing room). The method does not depend on the waveform, only
+  on when there is sound, which is what two recorders in one room share; but the numbers above
+  are from generated sound, and the first real recordings should be run through `findOffset`
+  before the thresholds are trusted.
