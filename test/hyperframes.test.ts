@@ -152,7 +152,10 @@ describe("HyperFrames in the editor (real renders)", () => {
     );
     srv = await startServer({ projectFile: file, port: 0, log: false, agentQuery: agent.query });
     browser = await chromium.launch({ args: ["--enable-blink-features=CanvasDrawElement"] });
-    page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+    // Two picture pixels per screen pixel: the preview is compared with the export by its pixels, and it is a
+    // small part of the window (227 px wide here since the timeline grows with its tracks; 1 of its pixels was
+    // almost 5 of the frame's, and the edge of a letter fell out of the comparison on the Mac).
+    page = await browser.newPage({ viewport: { width: 1500, height: 900 }, deviceScaleFactor: 2 });
     page.on("pageerror", (e) => errors.push(e.message));
     await page.addInitScript(() => localStorage.setItem("chrisCut.chatOpen", "0"));
     await page.goto(srv.url);
@@ -274,8 +277,17 @@ describe("HyperFrames in the editor (real renders)", () => {
     const rs = await region(path.join(dir, "out", "cap-still.png"), 0, 900, 1080, 400);
     const bp = inkBox(rp, 1080, OUTLINE);
     const bs = inkBox(rs, 1080, OUTLINE);
-    // The preview is drawn at screen size (about 1/3 of the frame): allow a few frame pixels.
-    for (const k of ["left", "right", "top", "bottom"] as const) expect(Math.abs(bp[k] - bs[k]), `${k}: preview ${bp[k]} × export ${bs[k]}`).toBeLessThanOrEqual(12);
+    // What a failure needs to be understood: how big the preview was, and which fonts its captions page really has.
+    const seen = await page.evaluate(() => {
+      const box = document.querySelector("#preview")!.getBoundingClientRect();
+      const f = document.querySelector<HTMLIFrameElement>(".subtitle-layer iframe.captions-frame")!;
+      const fonts = [...(f.contentDocument?.fonts ?? [])].map((x) => `${x.family} ${x.weight} ${x.status}`);
+      return `preview ${Math.round(box.width)}x${Math.round(box.height)}, frame ${f.style.width} ${f.style.transform}, fonts [${fonts.join("; ")}]`;
+    });
+    // The preview's picture is smaller than the frame (under half of it): allow a few frame pixels.
+    for (const k of ["left", "right", "top", "bottom"] as const)
+      expect(Math.abs(bp[k] - bs[k]), `${k}: preview ${JSON.stringify(bp)} × export ${JSON.stringify(bs)} (${seen})`).toBeLessThanOrEqual(12);
+    if (process.env.CHRISCUT_TEST_MEASURE) console.log("MEASURE", JSON.stringify({ bp, bs, seen }));
   });
 
   it("the phrase is easy to edit in the preview: drag to move, double click to change the text", async () => {
