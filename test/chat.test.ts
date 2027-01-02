@@ -175,6 +175,8 @@ describe("chat in the editor", () => {
     expect(Object.keys(call.options.mcpServers ?? {})).toEqual(["editor"]);
     const sys = call.options.systemPrompt as { append: string };
     expect(sys.append).toContain("Project file manual (.chris)");
+    // The names the assistant gives to what the person reads in the editor (a new track) follow the app's language.
+    expect(sys.append).toMatch(/Answer the user in English.*What you name for the person to read in the editor \(a new track, a saved style, an option\) is named in English too/s);
     expect(sys.append).toContain(`Edit file: ${path.join(dir, "Exemplo.chris")} (a .chris file is plain UTF-8 JSON`);
     expect(sys.append).toContain(path.join(dir, "memory.md"));
     const shot = agent.results[0][1].result as { content: { type: string; text?: string }[] };

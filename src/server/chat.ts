@@ -1190,7 +1190,7 @@ function systemPrompt(h: ChatHost, memory: { global: string; project: string }, 
   const manual = engineBlocks(existsSync(DOCS) ? readFileSync(DOCS, "utf8") : "", { remotion });
   const mf = h.memoryFiles();
   // The app's language: the user reads it in the interface, so the answers follow it.
-  const lang = `\n## Language\n\nThe app is in ${localeEnglishName()} (${getLocale()}). Answer the user in ${localeEnglishName()}, unless they write in another language; texts you create in the video (subtitles, lower thirds) follow the video's language.\n`;
+  const lang = `\n## Language\n\nThe app is in ${localeEnglishName()} (${getLocale()}). Answer the user in ${localeEnglishName()}, unless they write in another language; texts you create in the video (subtitles, lower thirds) follow the video's language. What you name for the person to read in the editor (a new track, a saved style, an option) is named in ${localeEnglishName()} too: a music track is not "Music" in an app that is not in English.\n`;
   return lang + `
 # ChrisCut
 
