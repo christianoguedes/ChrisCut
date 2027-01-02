@@ -2,7 +2,7 @@
 import type { AutoEditRun } from "../../../../../src/core/auto-edit.js";
 import { contentKey } from "../../../../../src/core/content-key.js";
 import { leftOut, stations, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
-import { stretchSpan, type DirectorScript, type StepId, type Stretch } from "../../../../../src/core/journey.js";
+import { shotsOf, stretchSpan, type DirectorScript, type StepId, type Stretch } from "../../../../../src/core/journey.js";
 import { resolveTimeline } from "../../../../../src/core/timeline.js";
 import { t, tn } from "../../../../../src/i18n/index.js";
 import { api } from "../../../api.js";
@@ -64,7 +64,9 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       if (st.from && Math.abs(st.from - st.to) > 0.5) out.push(tile(`${fmtClock(st.from)} → ${fmtClock(st.to)}`, t("journey.review.length")));
       else out.push(tile(fmtClock(st.to), t("journey.review.length")));
       if (st.aspect) out.push(tile(st.aspect, t("journey.review.format")));
-      if (st.beats) out.push(tile(String(st.beats), tn("journey.review.beats", st.beats)));
+      // From the script when there is one: a build kept before inserts stopped counting as shots says too many.
+      const shots = (s && shotsOf(s).length) || st.beats;
+      if (shots) out.push(tile(String(shots), tn("journey.review.beats", shots)));
       if (st.animations) out.push(tile(String(st.animations), tn("journey.review.animations", st.animations)));
     } else if (s) out.push(tile(fmtClock(s.seconds), t("journey.review.length")));
     const report = run?.report ?? stretch?.review.report;

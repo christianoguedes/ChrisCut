@@ -205,6 +205,8 @@ describe("Edit with AI: the build, the Review, the timeline", () => {
     await expect.poll(isOpen).toBe(false);
     expect(await page.evaluate(() => window.chrisCut.journey.hasDraft())).toBe(false);
     await page.locator("#stage .tm-toast").waitFor();
+    // Its length reads as a clock (59.6 s is 1:00, never 0:60).
+    expect(await page.locator("#stage .tm-toast").textContent()).toMatch(/\b\d+:[0-5]\d\b/);
     expect(errors).toEqual([]);
   }, 120_000);
 

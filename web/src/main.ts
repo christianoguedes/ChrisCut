@@ -39,6 +39,7 @@ import { desktop } from "./desktop.js";
 import { fmtTime, TimelineView } from "./ui/timeline.js";
 import { RangeChip } from "./ui/range-chip.js";
 import { markAt, marksRange, type Marks } from "../../src/core/marks.js";
+import { shotsOf } from "../../src/core/journey.js";
 import { SequenceEditor } from "./ui/sequence.js";
 import { openReframeDialog } from "./ui/reframe-dialog.js";
 import { openMulticamDialog } from "./ui/multicam-dialog.js";
@@ -473,11 +474,14 @@ async function landStretch(run: string): Promise<void> {
   if (first) store.select({ kind: "clip", id: first });
   document.querySelector(".tm-toast")?.remove();
   const len = place ? place.end - place.start : s.review.stats.to;
-  const m = Math.floor(len / 60);
+  // Whole seconds first: 59.6 s is 1:00, never 0:60.
+  const secs = Math.round(len);
   const el = document.createElement("div");
   el.className = "tm-toast";
   el.setAttribute("role", "status");
-  el.textContent = t("journey.toast", { n: s.n, beats: tn("journey.count.beats", s.review.stats.beats || s.review.script.beats.length), length: `${m}:${String(Math.round(len - m * 60)).padStart(2, "0")}` });
+  // The shots are counted from the script (a build kept before inserts stopped counting as shots says too many).
+  const shots = shotsOf(s.review.script).length || s.review.stats.beats;
+  el.textContent = t("journey.toast", { n: s.n, beats: tn("journey.count.beats", shots), length: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` });
   $("stage").append(el);
   window.setTimeout(() => el.remove(), 6000);
 }
