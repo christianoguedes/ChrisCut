@@ -796,7 +796,10 @@ export class Journey {
       if (!def) throw new JourneyError(400, t("journeySrv.badField", { id: f.id }));
       if (ctx && !usableValue(f.id, f.final, ctx)) throw new JourneyError(400, t("journeySrv.badField", { id: f.id }));
       // `how` is checked here: "kept" exactly when the value is the proposed one.
-      finals.push({ id: f.id, final: f.final, how: fieldHow(kept?.plan.fields[f.id]?.value, f.final, f.how) });
+      const planned = kept?.plan.fields[f.id];
+      const how = fieldHow(planned?.value, f.final, f.how);
+      // A kept value carries where the plan took it from: the check after the build only holds the person's wishes.
+      finals.push({ id: f.id, final: f.final, how, ...(how === "kept" && planned ? { source: planned.source } : {}) });
     }
     const beats = new Set(body.script.beats.map((b) => b.id));
     for (const d of [...body.decisions.framing, ...body.decisions.narration]) if (!beats.has(d.beat)) throw new JourneyError(400, t("journeySrv.badBeat", { id: d.beat }));
@@ -980,7 +983,7 @@ export class Journey {
           animations: facts?.animations.clips ?? 0,
         },
         script,
-        fields: finals.map((f) => ({ id: f.id, final: f.final, how: f.how })),
+        fields: finals.map((f) => ({ id: f.id, final: f.final, how: f.how, ...(f.source ? { source: f.source } : {}) })),
         steps: (b?.body.steps ?? []).map((s) => ({ id: s.id, on: s.on })),
         mismatch,
         ...(run.report ? { report: run.report } : {}),

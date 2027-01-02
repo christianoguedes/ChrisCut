@@ -433,6 +433,28 @@ describe("Edit with AI on the server", () => {
     expect((await send("/api/journey/stretches/nope/recheck", {})).status).toBe(404);
     expect((await send("/api/project", doc, "PUT")).status).toBe(200);
 
+    // "Asked X, got Y" is only about what the person wanted. Captions are the plan's own idea here (a default),
+    // left as proposed, and the build made none: that is not held against the result...
+    const p5 = (await (await send("/api/journey/plan", { request: "Só monte", material: ["bruto"] })).json()) as JourneyPlan;
+    expect(p5.fields["captions.on"]).toMatchObject({ value: "yes", source: "default" });
+    const doc5 = await project();
+    const bare = { ...doc5, subtitles: { ...doc5.subtitles, items: [] } };
+    const fields5 = [{ id: "captions.on", final: "yes", how: "kept" }];
+    const build5 = async (plan: string) => {
+      const r5 = await send("/api/journey/apply", { plan, base: contentKey(await project()), prebuilt: bare, fields: fields5, steps: [], script: p5.script });
+      expect(r5.status).toBe(200);
+      const id = ((await r5.json()) as { run: AutoEditRun }).run.id;
+      return { id, review: (await stretches()).find((x) => x.run === id)!.review };
+    };
+    const known = await build5(p5.id);
+    expect(known.review.fields).toEqual([{ id: "captions.on", final: "yes", how: "kept", source: "default" }]);
+    expect(known.review.mismatch).toEqual([]);
+    // ...and stays out when the check is made again.
+    expect(((await (await send(`/api/journey/stretches/${known.id}/recheck`, {})).json()) as { stretch: Stretch }).stretch.review.mismatch).toEqual([]);
+    // With no plan to say whose idea it was (a journey resumed after the app was closed) it counts as the person's.
+    expect((await build5("j-unknown")).review.mismatch).toEqual([{ field: "captions.on", wanted: "yes", got: "no" }]);
+    expect((await send("/api/project", doc5, "PUT")).status).toBe(200);
+
     // A body the registry refuses changes nothing.
     const bad = await send("/api/journey/apply", { plan: p3.id, base: contentKey(await project()), prebuilt: await project(), fields: [{ id: "nope", final: "x", how: "kept" }], steps: [], script: p3.script });
     expect(bad.status).toBe(400);

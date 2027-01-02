@@ -521,6 +521,16 @@ describe("checks after a build", () => {
   it("journeyCheck lists what the facts contradict", () => {
     expect(journeyCheck([{ id: "captions.lines", final: "one", how: "chose" }, { id: "framing.framing", final: "tight", how: "kept" }], facts())).toEqual([{ field: "captions.lines", wanted: "one", got: "two" }]);
   });
+  it("journeyCheck holds only what the person wanted: never a value that was the plan's own idea", () => {
+    const one = (how: "kept" | "chose" | "asked", source?: "request" | "global-memory" | "project" | "suggested" | "default" | "last-edit" | "profile" | "material") =>
+      journeyCheck([{ id: "captions.lines", final: "one", how, ...(source ? { source } : {}) }], facts()).length;
+    // Chosen on screen, asked in words, or kept from the request, this project or a memory: checked.
+    expect([one("chose"), one("asked"), one("kept", "request"), one("kept", "project"), one("kept", "global-memory")]).toEqual([1, 1, 1, 1, 1]);
+    // Kept from a suggestion, a default, the material or a habit of other edits: nobody asked for it.
+    expect([one("kept", "suggested"), one("kept", "default"), one("kept", "material"), one("kept", "last-edit"), one("kept", "profile")]).toEqual([0, 0, 0, 0, 0]);
+    // A stretch written before the source was kept: as it was.
+    expect(one("kept")).toBe(1);
+  });
   it("orderCheck: the shots in the recording's order while the script swapped them", () => {
     const p = parseProject({ assets: [{ id: "cam", type: "video", path: "c.mp4" }], tracks: [{ id: "t" }], clips: [{ id: "a", asset: "cam", track: "t", start: 0, in: 0, out: 5 }, { id: "b", asset: "cam", track: "t", start: 5, in: 20, out: 25 }] });
     const script = { title: "T", seconds: 10, layout: "sequence" as const, beats: [

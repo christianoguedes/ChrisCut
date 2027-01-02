@@ -981,6 +981,8 @@ export interface FinalField {
   id: string;
   final: string;
   how: "kept" | "chose" | "asked";
+  /** Where a kept value came from (the plan's source of it): says whether it was the person's wish or the plan's own idea. */
+  source?: PrefillSource;
 }
 
 export interface BuildDecisions {
@@ -1178,7 +1180,7 @@ export interface Stretch {
   review: {
     stats: { from?: number; to: number; aspect: string; beats: number; animations: number };
     script: DirectorScript;
-    fields: { id: string; final: string; how: string }[];
+    fields: { id: string; final: string; how: string; source?: string }[];
     steps: { id: StepId; on: boolean }[];
     mismatch: { field: string; wanted: string; got: string }[];
     report?: string;
@@ -1323,7 +1325,13 @@ export function journeyStats(runs: readonly JourneyRun[]): {
 
 // ------------------------------------------------------------------ checks after a build
 
-/** The final fields that the built result's facts contradict (shown in the Review). */
+/**
+ * The final fields that the built result's facts contradict (shown in the Review as "asked X, got
+ * Y"). Only what the person wanted: a value they chose or asked for, or one the plan took from
+ * their words, an example, this project or a memory. A value that was the plan's own idea (a
+ * suggestion, a default, a habit read from other edits) and came out otherwise was never asked
+ * for: "asked Slow, got Medium" about a pace nobody asked was noise.
+ */
 export function journeyCheck(finals: readonly FinalField[], facts: EditFacts | null): { field: string; wanted: string; got: string }[] {
   if (!facts) return [];
   const out: { field: string; wanted: string; got: string }[] = [];
@@ -1331,6 +1339,7 @@ export function journeyCheck(finals: readonly FinalField[], facts: EditFacts | n
   for (const f of finals) {
     const def = FIELDS.get(f.id);
     if (!def?.fromFacts || f.id === "text.jumpZoom") continue;
+    if (f.how === "kept" && f.source !== undefined && !STRONG_SOURCES.includes(f.source)) continue;
     // A field of a feature that is off is not checked.
     const step = def.step;
     if (step !== "request" && step !== "script" && f.id !== onField(step) && on.get(onField(step)) === "no") continue;
