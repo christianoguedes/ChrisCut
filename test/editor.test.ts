@@ -295,12 +295,15 @@ describe("timeline editing", () => {
     let p = await project();
     expect(p.tracks.length).toBe(4);
     const id = p.tracks[3].id;
-    await page.locator(".tl-head").nth(2).hover(); // first track row (topmost = new track)
-    await page.locator(".tl-head").nth(2).locator(`button[aria-label="${t("timeline.hideTrack")}"]`).click();
+    // The new track is the top one: its row comes right after the "new track" lane's.
+    const head = page.locator(`.tl-head[data-track="${id}"]`);
+    expect(await page.locator(".tl-head[data-track]").first().getAttribute("data-track")).toBe(id);
+    await head.hover();
+    await head.locator(`button[aria-label="${t("timeline.hideTrack")}"]`).click();
     p = await project();
     expect(p.tracks.find((tt) => tt.id === id)!.hidden).toBe(true);
-    await page.locator(".tl-head").nth(2).hover();
-    await page.locator(".tl-head").nth(2).locator(`button[aria-label="${t("timeline.deleteTrack")}"]`).click();
+    await head.hover();
+    await head.locator(`button[aria-label="${t("timeline.deleteTrack")}"]`).click();
     expect((await project()).tracks.length).toBe(3);
   });
 });

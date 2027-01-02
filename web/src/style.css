@@ -398,7 +398,7 @@ body.tl-resizing, body.tl-resizing * { cursor: row-resize !important; user-selec
 .tl-lane { position: relative; }
 .tl-lane.off { opacity: .45; }
 .tl-lane.locked { background: repeating-linear-gradient(135deg, transparent 0 8px, #ffffff06 8px 16px); }
-.tl-drop { color: #5d646e; font-size: 11px; padding: 9px 12px; border-bottom: 0; }
+.tl-drop { color: #5d646e; font-size: 11px; padding: 9px 12px; }
 .tl-clip {
   position: absolute; top: 3px; bottom: 3px; border-radius: 4px; overflow: hidden;
   font-size: 11px; color: #fff; background: var(--video); box-shadow: inset 0 0 0 1px #ffffff22; cursor: grab;

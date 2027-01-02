@@ -581,6 +581,11 @@ describe("dragging a library file to the timeline", () => {
     const pps = c1.width / 2;
     const v1 = await box('[data-lane="v1"]');
     const nl = await box('[data-lane="new"]');
+    // The "new track" lane is above the tracks, where a new track is made (it was under them, and a
+    // video dropped "below" everything came out covering everything); its row of the heads is beside it.
+    const top = await box(`[data-lane="${original.tracks.at(-1)!.id}"]`);
+    expect(Math.abs(nl.y + nl.height - top.y)).toBeLessThan(2);
+    expect(Math.abs((await box(".tl-head-drop")).y - nl.y)).toBeLessThan(2);
 
     // A photo: 5 s (DEFAULT_IMAGE_DURATION), over c1 and c2 on v1.
     let from = center(await box(libItem("logo")));
@@ -595,7 +600,7 @@ describe("dragging a library file to the timeline", () => {
     expect(await ghost().evaluate((el) => [el.parentElement?.dataset.lane, el.classList.contains("over")])).toEqual(["v1", true]);
     await shot("library-drag-over.png");
 
-    // Below the tracks: a new track, nothing covered; the drop puts the clip where it was drawn.
+    // On the lane above the tracks: a new track, nothing covered; the drop puts the clip where it was drawn.
     await page.mouse.move(to.x + pps * 0.4, nl.y + nl.height / 2);
     await expect.poll(() => ghost().evaluate((el) => [el.parentElement?.dataset.lane, el.classList.contains("over")])).toEqual(["new", false]);
     g = await box(".tl-ghost");
@@ -606,6 +611,11 @@ describe("dragging a library file to the timeline", () => {
     expect(added).toMatchObject({ asset: "logo", duration: 5 });
     expect(p.tracks.length).toBe(original.tracks.length + 1);
     expect(Math.abs(added.start - (g.x - c1.x) / pps)).toBeLessThan(0.05);
+    // The track made is the top one: right under the lane the file was dropped on.
+    expect(added.track).toBe(p.tracks.at(-1)!.id);
+    const made = await box(`[data-lane="${added.track}"]`);
+    const lane = await box('[data-lane="new"]');
+    expect(Math.abs(made.y - (lane.y + lane.height))).toBeLessThan(2);
 
     // A video: its whole file (4 s); its end snaps to c2's end (4 s) when it comes near.
     await reset();

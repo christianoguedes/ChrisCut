@@ -255,7 +255,7 @@ export class TimelineView {
     const width = (duration + TAIL_S) * this.pps;
     this.content.style.width = `${Math.max(width, this.scroll.clientWidth)}px`;
     const stretches = this.stretchLane();
-    this.content.replaceChildren(this.ruler(duration), ...(stretches ? [stretches] : []), this.subtitleLane(p), ...this.trackLanes(p), this.dropLane(), this.markShade, this.playhead, this.guide);
+    this.content.replaceChildren(this.ruler(duration), ...(stretches ? [stretches] : []), this.subtitleLane(p), this.dropLane(), ...this.trackLanes(p), this.markShade, this.playhead, this.guide);
     this.drawMarks();
     this.heads.replaceChildren(...this.headRows(p));
     this.askHeight(`${p.tracks.length}|${this.laneH}|${stretches ? 1 : 0}`);
@@ -1263,6 +1263,11 @@ export class TimelineView {
     return out;
   }
 
+  /**
+   * Where a file is dropped to get a track of its own. It sits above the tracks because that is
+   * where the new track is made (on top of the others): at the bottom, a video dropped "under"
+   * everything came out covering everything.
+   */
   private dropLane(): HTMLElement {
     const d = div("tl-lane tl-drop");
     d.dataset.lane = "new";
@@ -1295,6 +1300,8 @@ export class TimelineView {
       this.store.select({ kind: "subtitles" });
     };
     rows.push(subs);
+    // The row of the "new track" lane: above the tracks, where a new track is made.
+    rows.push(div("tl-head tl-head-drop"));
 
     for (let i = p.tracks.length - 1; i >= 0; i--) {
       const tt = p.tracks[i];
@@ -1327,7 +1334,6 @@ export class TimelineView {
       );
       rows.push(h);
     }
-    rows.push(div("tl-head tl-head-drop"));
     return rows;
   }
 
@@ -2024,8 +2030,8 @@ export class TimelineView {
   }
 
   /**
-   * Where a dragged library file lands: the track under the pointer ("new" below the
-   * tracks or over the captions) and the start under the pointer, snapped by
+   * Where a dragged library file lands: the track under the pointer ("new" on its own lane above
+   * the tracks, over the captions or under the last track) and the start under the pointer, snapped by
    * whichever of its two edges is nearer a snap point (Alt: no snapping).
    * The first file of an empty timeline starts at 0: the empty lanes are one second
    * wide, and a start under the pointer left a fraction of a second of black before it.
