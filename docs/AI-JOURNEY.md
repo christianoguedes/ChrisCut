@@ -257,7 +257,7 @@ export interface JourneyDraft {
 | `moveBeat(d, id, to: number): JourneyDraft` | 12.4: puts the line `id` at position `to` (0-based, in the list as drawn), by the rule of the script's layout; sets `ordered`; for a `sequence`, re-sorts `request.material` to follow the lines. An unknown id or the same position returns `d` itself (no history entry). |
 | `removeBeat(d, id): JourneyDraft`, `restoreBeat(d, id): JourneyDraft` | S4 controls 11 and 4. `removeBeat` moves the line to `removedBeats` and records `removedAfter[id]`; for a `camera` line with `words` it adds the line's token keys to `text.cut`. `restoreBeat` puts it back after the line `removedAfter[id]` when that line is still in the script, else at the end (for `layers` and `single`: at its own `start`, the list stays sorted), and takes its token keys out of `text.cut`. |
 | `canReorder(d, project, assistant: boolean): boolean` | 12.4: can the lines be dragged? `true` with an assistant signed in. Without one: only when `script.layout === "sequence"`, `placeMaterial` places the material itself (it is not already on the timeline) and no two `camera` lines keep speech of the same file; then the order of the lines is the order of the files, which code applies. |
-| `beatStarts(script): number[]` | The start time of each beat: the running sum of `seconds` for a `sequence`; `beat.start` for `layers` and `single`. |
+| `beatStarts(script): number[]` | The start time of each beat: the running sum of `seconds` for a `sequence`; `beat.start` for `layers` and `single`. An `overlay` line of a sequence is an insert: it plays over the other lines at its own `start`, adds no length and is no shot (`playsOver`, `sequenceSeconds`, `shotsOf`, `lineStarts`, `isAnimated` in `src/core/journey.ts`: every sum and count of the script goes through them). |
 | `draftFinals(d): { fields: { id; final; how }[]; steps: { id: StepId; on: boolean; visited: boolean }[] }` | What the build sends (AI plan 9.9). |
 | `stale(d, project): boolean` | `d.baseKey !== null && d.request.scope === "video" && contentKey(project) !== d.baseKey` and the draft has no build (running or ended: what a build changes is the plan applied, never "stale"): the timeline changed under the plan (6.8). |
 
@@ -671,7 +671,7 @@ export interface DirectorScript {
   1. For each `camera` beat with `words`: `kept` = the seconds of its range that are not cut. `kept < 0.4` → the beat goes to `removed`. Else `seconds = round(kept, 1)`; and `says` becomes the kept words' text (≤ 600).
   2. Kept speech of at least 1.5 s that no beat's `words` covers becomes a new `camera` beat (`id` = the next free `bN`, `title` = the first 6 words, `shows` = the file's name, `how` = "", `basis: "material"`, `uses: ["footage"]`), inserted right after the line of the same file whose `words.to` is the nearest before it; when there is none, before the first line of that file; when the file has no line, at the end. The lines that exist are **never** moved here: their order may be the person's (12.4).
   3. Beats without `words` (animations, b-roll, overlays) never change here.
-  4. `script.seconds` = the new sum (for `sequence`).
+  4. `script.seconds` = the new sum (for `sequence`; its inserts add nothing: `sequenceSeconds`).
   The Text step calls it after every change; the Script step calls it once when it mounts.
 
 ### 7.4 What the build's block carries

@@ -1,6 +1,6 @@
 /** S4. Script: the idea of the video, line by line (docs/AI-JOURNEY.md 12). */
 import { beatMoment, beatStarts, canReorder, cutKeys, leftOut, moveBeat, removeBeat, restoreBeat, setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
-import { DURATION_BUCKETS, type ScriptBeat } from "../../../../../src/core/journey.js";
+import { DURATION_BUCKETS, playsOver, sequenceSeconds, shotsOf, type ScriptBeat } from "../../../../../src/core/journey.js";
 import { t, tn } from "../../../../../src/i18n/index.js";
 import { api } from "../../../api.js";
 import { h } from "../../dom.js";
@@ -134,9 +134,14 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       return;
     }
     band.className = "jm-band";
+    // The lines in a row share the band; an insert is a strip over the part of it that it covers.
+    const row = shotsOf(s);
+    const total = Math.max(0.1, s.seconds);
     band.replaceChildren(
-      ...s.beats.map((b) => {
-        const seg = h("button", { type: "button", class: `jm-band-seg${open === b.id ? " open" : ""}`, "data-beat": b.id, "aria-label": b.title, style: `flex:${Math.max(0.2, b.seconds)};background:${TYPE_COLOR[b.type]}` });
+      ...s.beats.map((b, i) => {
+        const over = playsOver(s.layout, b) && !row.includes(b);
+        const place = over ? `left:${(starts[i] / total) * 100}%;width:${Math.max(1.5, (Math.min(b.seconds, total - starts[i]) / total) * 100)}%` : `flex:${Math.max(0.2, b.seconds)}`;
+        const seg = h("button", { type: "button", class: `jm-band-seg${over ? " over" : ""}${open === b.id ? " open" : ""}`, "data-beat": b.id, "aria-label": b.title, style: `${place};background:${TYPE_COLOR[b.type]}` });
         seg.onclick = () => openLine(b.id, true);
         return seg;
       }),
@@ -525,7 +530,7 @@ function editBeat(d: JourneyDraft, id: string, patch: Partial<ScriptBeat>): Jour
   const s = d.script;
   if (!s) return d;
   const beats = s.beats.map((b) => (b.id === id ? { ...b, ...patch } : b));
-  const seconds = s.layout === "sequence" ? Math.round(beats.reduce((x, b) => x + b.seconds, 0) * 10) / 10 : s.seconds;
+  const seconds = s.layout === "sequence" ? sequenceSeconds(beats) : s.seconds;
   return { ...d, script: { ...s, beats, seconds } };
 }
 

@@ -1,7 +1,7 @@
 /** S6. Narration: the text as it will be said, and the voice chosen by listening (docs/AI-JOURNEY.md 14). Nothing is generated here. */
 import { setField, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
 import { beatStarts } from "../../../../../src/core/journey-draft.js";
-import type { ScriptBeat } from "../../../../../src/core/journey.js";
+import { sequenceSeconds, type ScriptBeat } from "../../../../../src/core/journey.js";
 import { speechSeconds } from "../../../../../src/core/tts-estimate.js";
 import { getLocale, t, tn } from "../../../../../src/i18n/index.js";
 import { api, type TtsVoiceListView, type TtsVoiceView } from "../../../api.js";
@@ -146,7 +146,7 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
       ctx.update((d) => {
         const s = d.script!;
         const beats = s.beats.map((x) => (x.id === b.id ? { ...x, seconds: to } : x));
-        return { ...d, script: { ...s, beats, seconds: s.layout === "sequence" ? Math.round(beats.reduce((a, x) => a + x.seconds, 0) * 10) / 10 : s.seconds } };
+        return { ...d, script: { ...s, beats, seconds: s.layout === "sequence" ? sequenceSeconds(beats) : s.seconds } };
       });
       paint();
     };

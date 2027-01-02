@@ -17,9 +17,11 @@ import {
   STEP_ORDER,
   fieldDef,
   hasReview,
+  lineStarts,
   lookFields,
   onField,
   reviewField,
+  sequenceSeconds,
   type DirectorScript,
   type FinalField,
   type JourneyPlan,
@@ -543,21 +545,14 @@ export function syncScriptToText(script: DirectorScript, doc: ScriptDoc, cuts: R
   }
   const changed = removed.length > 0 || beats.length !== script.beats.length || beats.some((b, i) => b !== script.beats[i]);
   if (!changed) return { script, removed };
-  const seconds = script.layout === "sequence" ? round1(beats.reduce((s, b) => s + b.seconds, 0)) : script.seconds;
+  const seconds = script.layout === "sequence" ? sequenceSeconds(beats) : script.seconds;
   return { script: { ...script, beats, seconds }, removed };
 }
 
 // ------------------------------------------------------------------ the script's lines
 
-/** The start time of each beat: the running sum for a sequence, `start` for layers and single. */
-export function beatStarts(script: DirectorScript): number[] {
-  let run = 0;
-  return script.beats.map((b) => {
-    const s = script.layout === "sequence" ? run : (b.start ?? run);
-    run = s + b.seconds;
-    return round1(s);
-  });
-}
+/** The start time of each beat: the running sum for a sequence (its inserts at their own time), `start` for layers and single. */
+export const beatStarts = (script: DirectorScript): number[] => lineStarts(script);
 
 /**
  * The moment of its file that shows a line (thumbnails, the Framing step): inside its words, else
@@ -596,6 +591,8 @@ export function moveBeat(d: JourneyDraft, id: string, to: number): JourneyDraft 
       return y;
     });
   }
+  // An insert of a sequence moved by hand plays from the point of the order it was put at.
+  if (s.layout === "sequence" && b.type === "overlay") next = beats.map((x, i) => (x === b ? { ...x, start: sequenceSeconds(beats.slice(0, i).filter((y) => y.type !== "overlay")) } : x));
   let material = d.request.material;
   if (s.layout === "sequence") {
     const order: string[] = [];
@@ -617,7 +614,7 @@ export function removeBeat(d: JourneyDraft, id: string, doc?: ScriptDoc): Journe
   const beats = s.beats.filter((x) => x.id !== id);
   const keys = b.type === "camera" && doc ? beatKeys(b, doc) : [];
   const cut = keys.length ? [...d.text.cut, ...keys.filter((k) => !d.text.cut.includes(k))] : d.text.cut;
-  const seconds = s.layout === "sequence" ? round1(beats.reduce((t, x) => t + x.seconds, 0)) : s.seconds;
+  const seconds = s.layout === "sequence" ? sequenceSeconds(beats) : s.seconds;
   return {
     ...d,
     script: { ...s, beats, seconds },
@@ -647,7 +644,7 @@ export function restoreBeat(d: JourneyDraft, id: string, doc?: ScriptDoc): Journ
   const keys = new Set(b.type === "camera" && doc ? beatKeys(b, doc) : []);
   const removedAfter = { ...d.removedAfter };
   delete removedAfter[id];
-  const seconds = s.layout === "sequence" ? round1(beats.reduce((t, x) => t + x.seconds, 0)) : s.seconds;
+  const seconds = s.layout === "sequence" ? sequenceSeconds(beats) : s.seconds;
   return {
     ...d,
     script: { ...s, beats, seconds },

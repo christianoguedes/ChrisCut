@@ -362,7 +362,9 @@ input.jm-c.other { width: 220px; border-style: solid; border-color: var(--accent
 .jm-script-head > .jm-idea { font-size: 14px; line-height: 1.45; }
 .jm-script-head > .jm-idea { align-items: flex-start; }
 .jm-script-tools { display: flex; align-items: center; gap: 6px; }
-.jm-band { display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: var(--panel-2); cursor: pointer; }
+.jm-band { position: relative; display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: var(--panel-2); cursor: pointer; }
+/* An insert of a sequence (a logo, a lower third): a strip over the lines it plays on. */
+.jm-band-seg.over { position: absolute; top: 0; height: 7px; border-right: 0; opacity: 1; }
 .jm-band-seg { min-width: 4px; border: 0; border-right: 1px solid var(--bg); opacity: .85; }
 .jm-band-seg:hover, .jm-band-seg.on { opacity: 1; }
 .jm-band-bg { background: var(--panel-2); }

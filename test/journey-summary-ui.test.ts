@@ -12,6 +12,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
 import { folderName } from "../src/core/folder-names.js";
 import { value, type JourneyDraft } from "../src/core/journey-draft.js";
+import { t, tn } from "../src/i18n/index.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import type { VisionQuery } from "../src/server/visual-log-ai.js";
@@ -57,6 +58,8 @@ const planQuery = ((params: { prompt: AsyncIterable<{ message: { content: unknow
             beats: [
               { id: "b3", title: "Bom dia", seconds: 4, shows: "fala", how: "fechado", uses: ["footage"], type: "camera", words: sentence("good") },
               { id: "b4", title: "Natal", seconds: 3, shows: "fala", how: "fechado", uses: ["footage"], type: "camera", words: sentence("are") },
+              // As a real plan wrote it: something kept on screen the whole edit, as a line as long as the edit.
+              { id: "b5", title: "Selo no canto", seconds: 15, shows: "o selo", how: "", uses: [], type: "overlay", source: "fala", start: 0, place: "top-right" },
               anim,
             ],
           },
@@ -123,9 +126,38 @@ describe("Edit with AI: a summary the planner only described", () => {
     // The summary was asked once, with the instruction, though the step first turned the speech into lines.
     await expect.poll(() => prompts.filter((p) => p.includes("<instruction>")).length).toBe(1);
     expect(prompts.find((p) => p.includes("<instruction>"))).toMatch(/summary/i);
-    await expect.poll(async () => (await draft()).script?.beats.map((b) => b.id)).toEqual(["b3", "b4", "b2"]);
+    await expect.poll(async () => (await draft()).script?.beats.map((b) => b.id)).toEqual(["b3", "b4", "b5", "b2"]);
     // What the summary leaves out is struck in the text.
     await expect.poll(() => page.locator(".jm-main .sv-mark.sv-struck").count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  it("what stays on screen over the lines adds no length and is no shot: the footer, the band and the summary say the edit's own numbers", async () => {
+    const s = (await draft()).script!;
+    const row = s.beats.filter((b) => b.id !== "b5");
+    const long = Math.round(row.reduce((n, b) => n + b.seconds, 0) * 10) / 10;
+    expect(s.seconds).toBe(long);
+    await page.evaluate(() => window.chrisCut.journey.go("script"));
+    await page.waitForFunction(() => window.chrisCut.journey.screen === "script");
+    // Three lines in a row share the band; the insert is a strip over them, from the start.
+    await expect.poll(() => page.locator(".jm-band .jm-band-seg").count()).toBe(4);
+    const over = page.locator('.jm-band .jm-band-seg.over[data-beat="b5"]');
+    expect(await page.locator(".jm-band .jm-band-seg.over").count()).toBe(1);
+    const band = (await page.locator(".jm-band").boundingBox())!;
+    const strip = (await over.boundingBox())!;
+    expect(Math.abs(strip.x - band.x)).toBeLessThan(2);
+    expect(strip.width).toBeGreaterThan(band.width - 3);
+    expect(strip.height).toBeLessThan(band.height / 2);
+    expect(await page.locator(".jm-foot .jm-count").textContent()).toContain(tn("journey.count.beats", 3));
+    await page.evaluate(() => window.chrisCut.journey.go("summary"));
+    await page.waitForFunction(() => window.chrisCut.journey.screen === "summary");
+    const tiles = await page.locator(".jm-tiles .jm-tile").evaluateAll((els) => els.map((e) => [e.querySelector("b")!.textContent, e.querySelector("span")!.textContent]));
+    expect(tiles).toContainEqual(["3", tn("journey.review.beats", 3)]);
+    // One animation to make (the closing one): the insert shows a file.
+    expect(tiles).toContainEqual(["1", tn("journey.review.animations", 1)]);
+    expect(tiles[0]).toEqual([`0:${String(Math.floor(long + 1e-6)).padStart(2, "0")}`, t("journey.review.length")]);
+    // Every line is still listed, the insert at its own time.
+    expect(await page.locator(".jm-rline").count()).toBe(4);
     expect(errors).toEqual([]);
   });
 });

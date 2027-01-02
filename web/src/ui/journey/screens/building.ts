@@ -1,7 +1,7 @@
 /** S9. Building: the only moment something is made (docs/AI-JOURNEY.md 17). */
 import type { AutoEditRun } from "../../../../../src/core/auto-edit.js";
 import { contentKey } from "../../../../../src/core/content-key.js";
-import { buildProgress } from "../../../../../src/core/journey.js";
+import { buildProgress, isAnimated } from "../../../../../src/core/journey.js";
 import { buildTranslation, cutKeys, draftFinals, prebuild, textPhrases, value, type JourneyDraft } from "../../../../../src/core/journey-draft.js";
 import { t } from "../../../../../src/i18n/index.js";
 import { api, withEnvelope, type ApiFailure, type JourneyBuild } from "../../../api.js";
@@ -102,7 +102,7 @@ registerBuilder(startBuild);
 export function expectedLines(d: JourneyDraft): BusyStage[] {
   const { fields, steps } = draftFinals(d);
   const out: BusyStage[] = [{ id: "cut", label: t("journey.building.cut"), state: "done" }];
-  const anims = (d.script?.beats ?? []).filter((b) => b.type === "animation" || b.type === "scene" || b.type === "moment" || b.type === "overlay");
+  const anims = (d.script?.beats ?? []).filter(isAnimated);
   const lang = value(d, "captions.language");
   for (const id of d.script ? buildProgress(steps, d.script, fields) : ["check"]) {
     if (id === "cuts") continue;

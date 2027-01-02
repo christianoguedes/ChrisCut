@@ -85,6 +85,55 @@ export interface DirectorScript {
   background?: { source?: string; seconds: number; shows: string };
 }
 
+/**
+ * A line of a sequence that plays OVER the others instead of after them: an insert (`overlay`: a
+ * logo in a corner, a lower third, the music). It adds nothing to the length and is no shot of
+ * its own; it sits at its `start`, else where it is in the order.
+ */
+export const playsOver = (layout: DirectorScript["layout"], b: Pick<ScriptBeat, "type">): boolean => layout === "sequence" && b.type === "overlay";
+
+/**
+ * The length of a sequence: its lines one after the other. The inserts play over them (a logo
+ * and the music of a 30 s edit, each written as a line of 30 s, made it read 1:30). A script of
+ * inserts alone has nothing under them: it lasts as long as they would in a row, as before.
+ */
+export function sequenceSeconds(beats: readonly Pick<ScriptBeat, "type" | "seconds">[]): number {
+  const row = beats.filter((b) => b.type !== "overlay");
+  return Math.round((row.length ? row : beats).reduce((n, b) => n + b.seconds, 0) * 10) / 10;
+}
+
+/** The lines that are shots of the edit: all of them, less a sequence's inserts (while it has other lines). */
+export function shotsOf(s: Pick<DirectorScript, "layout" | "beats">): ScriptBeat[] {
+  if (s.layout !== "sequence") return s.beats;
+  const row = s.beats.filter((b) => b.type !== "overlay");
+  return row.length ? row : s.beats;
+}
+
+/**
+ * A line the build has to animate: an animation, a scene or a moment, and an insert that shows
+ * no file of the material (a title, a lower third). A logo or a music file put on top is no
+ * animation to make.
+ */
+export const isAnimated = (b: Pick<ScriptBeat, "type" | "source">): boolean => b.type === "animation" || b.type === "scene" || b.type === "moment" || (b.type === "overlay" && !b.source);
+
+/**
+ * The start time of each line. A sequence: the running sum of its lines; an insert keeps its own
+ * `start` (else the point of the order it is at), moved back when it would end after the edit.
+ * Layers and single: `start`, else right after the line before.
+ */
+export function lineStarts(script: Pick<DirectorScript, "layout" | "beats">): number[] {
+  const round = (x: number) => Math.round(x * 10) / 10;
+  const inserts = script.layout === "sequence" && script.beats.some((b) => b.type !== "overlay");
+  const total = inserts ? sequenceSeconds(script.beats) : 0;
+  let run = 0;
+  return script.beats.map((b) => {
+    if (inserts && b.type === "overlay") return round(Math.max(0, Math.min(b.start ?? run, total - b.seconds)));
+    const s = script.layout === "sequence" ? run : (b.start ?? run);
+    run = s + b.seconds;
+    return round(s);
+  });
+}
+
 const txt = (max: number) => z.string().transform((s) => cleanLine(s, max));
 const BeatSchema = z.object({
   id: z.string().regex(/^b\d{1,3}$/),
@@ -126,7 +175,8 @@ export function normaliseScript(s: DirectorScriptInput, materialType: (id: strin
     const type = b.type ?? (b.source && materialType(b.source) === "video" ? "camera" : "animation");
     const beat: ScriptBeat = { ...b, type, how: b.how ?? "", uses: b.uses ?? [], ...(b.alt ? { alt: b.alt.slice(0, 2) } : {}) } as ScriptBeat;
     if ((type === "overlay" || type === "moment") && beat.start === undefined) beat.start = run;
-    run += b.seconds;
+    // An insert of a sequence plays over the lines: what follows it starts where it is.
+    if (!(layout === "sequence" && type === "overlay")) run += b.seconds;
     return beat;
   });
   const out: DirectorScript = { title: s.title, seconds: s.seconds, beats, layout, ...(s.idea ? { idea: s.idea } : {}), ...(layout === "layers" && s.background ? { background: s.background } : {}) };
@@ -894,8 +944,8 @@ export function validateProposal(ctx: JourneyContext, answer: Proposal): ValidPr
     .filter((b) => b.seconds > 0);
   const valid = script.beats.length ? script : null;
   if (valid) {
-    const sum = valid.beats.reduce((n, b) => n + b.seconds, 0);
-    if (valid.layout === "sequence" && Math.abs(sum - valid.seconds) > SCRIPT_SECONDS_TOLERANCE * Math.max(sum, 1)) valid.seconds = Math.round(sum * 10) / 10;
+    const sum = sequenceSeconds(valid.beats);
+    if (valid.layout === "sequence" && Math.abs(sum - valid.seconds) > SCRIPT_SECONDS_TOLERANCE * Math.max(sum, 1)) valid.seconds = sum;
     // Ids unique, in order.
     const seen = new Set<string>();
     valid.beats.forEach((b, i) => {
@@ -974,7 +1024,7 @@ export function buildProgress(steps: { id: StepId; on: boolean }[], script: Dire
   if (!on("text") && ordered && script.beats.some((b) => b.words)) out.push("cuts");
   if (yes("broll.on") || script.beats.some((b) => b.type === "broll" || b.uses.includes("broll"))) out.push("broll");
   for (const s of ["framing", "narration", "captions"] as const) if (on(s)) out.push(s);
-  if (script.beats.some((b) => b.type === "animation" || b.type === "overlay" || b.type === "scene" || b.type === "moment")) out.push("animations");
+  if (script.beats.some(isAnimated)) out.push("animations");
   if (on("music")) out.push("music");
   out.push("check");
   return out;
@@ -1077,10 +1127,13 @@ export function journeyPlanBlock(
   out.push(`script (${fmtT(s.seconds)} s, ${s.layout}):`);
   if (s.idea) out.push(`idea: ${s.idea}`);
   if (s.layout === "layers" && s.background) out.push(`background: ${s.background.source ? `[${s.background.source}] ` : ""}${fmtT(s.background.seconds)} s · ${s.background.shows}`);
-  let at = 0;
+  const starts = lineStarts(s);
   s.beats.forEach((beat, i) => {
-    const start = beat.start ?? at;
-    const parts = [`${i + 1}. [${beat.id}] ${beat.type}`, `${fmtT(start)}–${fmtT(start + beat.seconds)} s`, beat.title];
+    const start = starts[i]!;
+    // An insert of a sequence plays over the lines: it is said so, and it ends with the edit at the latest.
+    const over = playsOver(s.layout, beat) && shotsOf(s).length < s.beats.length;
+    const end = over ? Math.min(start + beat.seconds, Math.max(s.seconds, start)) : start + beat.seconds;
+    const parts = [`${i + 1}. [${beat.id}] ${beat.type}${over ? " (over the lines: adds no length)" : ""}`, `${fmtT(start)}–${fmtT(end)} s`, beat.title];
     if (beat.source) parts.push(`file: [${beat.source}]`);
     if (beat.shows) parts.push(`shows: ${beat.shows}`);
     if (beat.how) parts.push(`how: ${beat.how}`);
@@ -1091,7 +1144,6 @@ export function journeyPlanBlock(
     if (beat.says) parts.push(`says: "${beat.says}"`);
     if (beat.uses.length) parts.push(`uses: ${beat.uses.join(", ")}`);
     out.push(parts.join(" · "));
-    if (s.layout === "sequence") at += beat.seconds;
   });
   out.push("</journey-plan>");
   return out.join("\n");

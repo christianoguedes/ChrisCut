@@ -335,6 +335,27 @@ describe("moving, removing and putting back lines", () => {
     expect(restoreBeat(gone, "b2", doc).script!.beats.map((b) => b.id)).toEqual(["b3", "b2"]);
   });
 
+  it("a sequence's inserts (a logo, a lower third): no length when lines are removed, restored or moved; a moved one plays from where it was put", () => {
+    const logo = { id: "b8", title: "Logo", seconds: 30, shows: "", how: "", uses: [], type: "overlay" as const, source: "logo", start: 0 };
+    const third = { id: "b9", title: "Name", seconds: 2, shows: "", how: "", uses: [], type: "overlay" as const, start: 0.4 };
+    const row = script2().beats;
+    const long = row.reduce((n, b) => n + b.seconds, 0);
+    const s: DirectorScript = { ...script2(), seconds: long, beats: [...row, logo, third] };
+    const base = { ...draft(), script: s };
+    const { doc } = textDoc(empty(), base, sources, scripts);
+    // The logo is as long as it was written and still inside the edit; the lower third at its own time.
+    expect(beatStarts(s).slice(row.length)).toEqual([0, 0.4]);
+    const r = removeBeat(base, row[1].id, doc);
+    expect(r.script!.seconds).toBe(row[0].seconds);
+    expect(restoreBeat(r, row[1].id, doc).script!.seconds).toBe(long);
+    expect(removeBeat(base, "b8", doc).script!.seconds).toBe(long);
+    // Put between the two lines, the lower third plays from the start of the second.
+    const m = moveBeat(base, "b9", 1);
+    expect(m.script!.beats.map((b) => b.id)).toEqual([row[0].id, "b9", row[1].id, "b8"]);
+    expect(beatStarts(m.script!)).toEqual([0, row[0].seconds, row[0].seconds, 0]);
+    expect(m.script!.seconds).toBe(long);
+  });
+
   it("canReorder: with an assistant always; without, only a sequence code places with one line per file", () => {
     const d: JourneyDraft = { ...draft(), script: { ...script2(), beats: [script2().beats[0], { ...script2().beats[1], id: "b2", words: { asset: "outra", from: 0.5, to: 3 } }] } };
     expect(canReorder(d, placed(), true)).toBe(true);

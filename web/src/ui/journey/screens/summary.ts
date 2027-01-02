@@ -1,4 +1,5 @@
 /** S8b. Summary: everything decided on one screen, before anything is made; the build starts here (docs/AI-JOURNEY.md 17.0). */
+import { isAnimated, shotsOf } from "../../../../../src/core/journey.js";
 import { leftOut, value } from "../../../../../src/core/journey-draft.js";
 import { t, tn } from "../../../../../src/i18n/index.js";
 import { h } from "../../dom.js";
@@ -9,8 +10,6 @@ import { blockRow, editBlocks, scriptRows, tile } from "../edit-parts.js";
 import { registerJourneyScreen } from "../journey-mode.js";
 import { nextSpec } from "../step-footer.js";
 import type { JourneyCtx } from "../types.js";
-
-const ANIMATED = new Set(["animation", "scene", "moment", "overlay"]);
 
 function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx): () => void {
   const { main, side } = host;
@@ -36,12 +35,13 @@ function mount(host: { main: HTMLElement; side: HTMLElement }, ctx: JourneyCtx):
     const d = ctx.draft();
     const s = d.script;
     if (!s || !d.plan) return;
-    const animations = s.beats.filter((b) => ANIMATED.has(b.type)).length;
+    const animations = s.beats.filter(isAnimated).length;
+    const shots = shotsOf(s).length;
     const aspect = value(d, "format.aspect");
     tiles.replaceChildren(
       tile(fmtClock(s.seconds), t("journey.review.length")),
       ...(aspect ? [tile(aspect, t("journey.review.format"))] : []),
-      tile(String(s.beats.length), tn("journey.review.beats", s.beats.length)),
+      tile(String(shots), tn("journey.review.beats", shots)),
       ...(animations ? [tile(String(animations), tn("journey.review.animations", animations))] : []),
     );
     const fields = new Map(Object.entries(d.fields).map(([id, f]) => [id, f.final]));

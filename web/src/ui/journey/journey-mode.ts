@@ -9,7 +9,7 @@ import { draftBegun,
   type JourneyDraft, type JourneyScreenId,
 } from "../../../../src/core/journey-draft.js";
 import { PAUSE_CUT_DEFAULT } from "../../../../src/core/text-journey.js";
-import { STEP_ORDER, stretchSpan, type JourneyStart, type StepId, type Stretch } from "../../../../src/core/journey.js";
+import { STEP_ORDER, shotsOf, stretchSpan, type JourneyStart, type StepId, type Stretch } from "../../../../src/core/journey.js";
 import { resolveTimeline } from "../../../../src/core/timeline.js";
 import { buildScript, type ScriptDoc, type ScriptSources } from "../../../../src/core/script.js";
 import type { SourceInfo } from "../../../../src/core/timeline.js";
@@ -979,7 +979,7 @@ export class JourneyMode {
     }
     this.footExtra.replaceChildren(...(f.extra ? [f.extra] : []));
     const d = this.draft();
-    const count = f.count ?? (d.script ? `${tn("journey.count.beats", d.script.beats.length)} · ${fmtClock(d.script.seconds)}` : "");
+    const count = f.count ?? (d.script ? `${tn("journey.count.beats", shotsOf(d.script).length)} · ${fmtClock(d.script.seconds)}` : "");
     this.footCount.textContent = count;
     this.footCount.hidden = !count || !d.plan;
     const reopened = !!this.reopenCopy && !!d.build && this.current?.id !== "review" && this.current?.id !== "building";

@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 import {
   allowedValue,
   fieldHow,
+  isAnimated,
   journeyCheck,
   journeyPlanBlock,
+  lineStarts,
   MUSIC_LEVEL_VOLUME,
   musicLevelOf,
   buildProgress,
@@ -18,6 +20,8 @@ import {
   ProposalSchema,
   resolvePlan,
   routineReady,
+  sequenceSeconds,
+  shotsOf,
   stepApplies,
   validateProposal,
   type DirectorScript,
@@ -290,6 +294,36 @@ describe("validateProposal", () => {
     expect(v.script!.beats[1].type).toBe("animation");
     expect(v.script!.layout).toBe("sequence");
   });
+  // A real plan of a 30 s summary: eight passages, then the logo and the music written as lines of 30 s.
+  const withInserts = (extra: NonNullable<Proposal["script"]>["beats"] = []): NonNullable<Proposal["script"]> => ({ title: "T", seconds: 86.7, layout: "sequence", beats: [
+    { id: "b1", title: "Hook", seconds: 12, shows: "x", how: "", uses: ["footage"], source: "cam", type: "camera" as const, words: { asset: "cam", from: 10, to: 22 } },
+    { id: "b2", title: "Point", seconds: 14.7, shows: "y", how: "", uses: ["footage"], source: "cam", type: "camera" as const, words: { asset: "cam", from: 40, to: 54.7 } },
+    { id: "b3", title: "Logo", seconds: 30, shows: "the logo", how: "", uses: [], source: "logo", type: "overlay" as const, start: 0, place: "top-right" as const },
+    { id: "b4", title: "Music", seconds: 30, shows: "", how: "", uses: ["music"], source: "song", type: "overlay" as const, start: 0 },
+    ...extra,
+  ] });
+  it("an insert of a sequence (a logo, the music) plays over the lines: no length, no shot, no animation to make", () => {
+    const cc = ctxOf({ material: [interview, { id: "logo", type: "image", name: "logo.png" }, { id: "song", type: "audio", name: "song.mp3", seconds: 60, speech: "no" }] as MaterialFile[] });
+    const v = validateProposal(cc, proposal({ script: withInserts([{ id: "b5", title: "Name", seconds: 4, shows: "a lower third", how: "", uses: ["animation"], type: "overlay" as const }]) }));
+    const script = v.script!;
+    expect(script.seconds).toBe(26.7);
+    expect(sequenceSeconds(script.beats)).toBe(26.7);
+    expect(shotsOf(script).map((b) => b.id)).toEqual(["b1", "b2"]);
+    // The logo and the music show a file; the lower third is made.
+    expect(script.beats.filter(isAnimated).map((b) => b.id)).toEqual(["b5"]);
+    // Each insert at its own time and inside the edit: the lower third, written last with no time, ends with it.
+    expect(lineStarts(script)).toEqual([0, 12, 0, 0, 22.7]);
+    const all = (["text", "music"] as const).map((id) => ({ id, on: true }));
+    expect(buildProgress(all, { ...script, beats: script.beats.slice(0, 4) })).not.toContain("animations");
+    expect(buildProgress(all, script)).toContain("animations");
+    // Inserts alone: nothing under them, so they count as lines in a row, as before.
+    const alone = script.beats.slice(2, 4);
+    expect(sequenceSeconds(alone)).toBe(60);
+    expect(shotsOf({ layout: "sequence", beats: alone })).toHaveLength(2);
+    // Layers and single keep every line and their own times.
+    expect(shotsOf({ layout: "layers", beats: script.beats })).toHaveLength(5);
+    expect(lineStarts({ layout: "layers", beats: [{ ...script.beats[2]!, start: 3 }, { ...script.beats[3]!, start: undefined }] })).toEqual([3, 33]);
+  });
   it("the question is dropped when its field is resolved", () => {
     const cc = ctxOf({ request: "two lines" });
     const v = validateProposal(cc, proposal({ asked: [{ field: "captions.lines", value: "two", quote: "two lines" }], ask: { question: "How many lines?", options: ["one", "two"], field: "captions.lines" } }));
@@ -415,6 +449,21 @@ describe("the build's block", () => {
     expect(buildProgress(noText, script)).toEqual(["framing", "narration", "captions", "animations", "music", "check"]);
     expect(buildProgress(noText, script, [], true)).toEqual(["cuts", "framing", "narration", "captions", "animations", "music", "check"]);
     expect(buildProgress([], { ...script, beats: [] })).toEqual(["check"]);
+  });
+
+  it("an insert of a sequence is written at its own time, over the lines, inside the edit", () => {
+    const c = ctxOf({ material: [interview, { id: "logo", type: "image", name: "logo.png" }] as MaterialFile[] });
+    const script = validateProposal(c, proposal({ script: { title: "T", seconds: 56, layout: "sequence", beats: [
+      { id: "b1", title: "Hook", seconds: 12, shows: "x", how: "", uses: ["footage"], source: "cam", type: "camera", words: { asset: "cam", from: 10, to: 22 } },
+      { id: "b2", title: "Logo", seconds: 30, shows: "the logo", how: "", uses: [], source: "logo", type: "overlay", start: 0 },
+      { id: "b3", title: "Point", seconds: 14, shows: "y", how: "", uses: ["footage"], source: "cam", type: "camera", words: { asset: "cam", from: 40, to: 54 } },
+    ] } })).script!;
+    const block = journeyPlanBlock(resolvePlan(c, null), { fields: [], steps: [], script });
+    expect(block).toContain("script (26 s, sequence):");
+    expect(block).toContain("1. [b1] camera · 0–12 s · Hook");
+    expect(block).toContain("2. [b2] overlay (over the lines: adds no length) · 0–26 s · Logo");
+    // The line after the insert starts where the one before it ended.
+    expect(block).toContain("3. [b3] camera · 12–26 s · Point");
   });
 
   it("has the steps, fields with their sources, done, decisions, order; never because", () => {
