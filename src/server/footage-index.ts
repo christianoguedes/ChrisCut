@@ -270,25 +270,33 @@ export async function readModelFrame(src: FrameSource, time: number, signal?: Ab
   return out.subarray(0, FRAME_BYTES);
 }
 
-/** A small JPEG of a file at `time` (a search result's picture): at most `side` px on its longer side. */
+/**
+ * A small JPEG of a file at `time` (a search result's picture): at most `side` px on its longer side.
+ * A file's sound often runs a little past its last picture (its length is the longer of the two), so a time
+ * near the end may hold no frame: the picture is then the last one before it.
+ */
 export async function thumbJpeg(src: FrameSource, time: number, side = 320, signal?: AbortSignal): Promise<Buffer> {
   const at = src.image ? 0 : Math.max(0, Math.min(time, Math.max(0, src.duration - 0.05)));
   const scale = `scale=w='if(gte(iw,ih),min(iw,${side}),-2)':h='if(gte(iw,ih),-2,min(ih,${side}))':flags=bicubic:out_range=full,format=yuv420p`;
-  const proc = ffmpegProcess(
-    [
-      ...(src.image ? [] : ["-ss", String(at)]),
-      "-i", src.file, "-frames:v", "1", "-an", "-sn",
-      "-vf", `${src.colour}${scale}`,
-      "-color_range", "pc", "-strict", "unofficial", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1",
-    ],
-    signal,
-  );
-  const chunks: Buffer[] = [];
-  for await (const c of proc.child.stdout as AsyncIterable<Buffer>) chunks.push(c);
-  await proc.done;
-  const out = Buffer.concat(chunks);
-  if (!out.length) throw new Error(t("footage.noFrames"));
-  return out;
+  const tries = src.image ? [0] : [...new Set([at, Math.max(0, at - 0.5), Math.max(0, at - 2), 0])];
+  for (const second of tries) {
+    const proc = ffmpegProcess(
+      [
+        ...(src.image ? [] : ["-ss", String(second)]),
+        "-i", src.file, "-frames:v", "1", "-an", "-sn",
+        "-vf", `${src.colour}${scale}`,
+        "-color_range", "pc", "-strict", "unofficial", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1",
+      ],
+      signal,
+    );
+    const chunks: Buffer[] = [];
+    for await (const c of proc.child.stdout as AsyncIterable<Buffer>) chunks.push(c);
+    await proc.done;
+    const out = Buffer.concat(chunks);
+    if (out.length) return out;
+    signal?.throwIfAborted();
+  }
+  throw new Error(t("footage.noFrames"));
 }
 
 // ---------------------------------------------------------------------------

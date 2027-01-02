@@ -21,7 +21,7 @@ import { CACHE_DIR } from "../src/core/proxy.js";
 import { t } from "../src/i18n/index.js";
 import type { Project } from "../src/schema/project.js";
 import { fileFingerprint } from "../src/server/file-fingerprint.js";
-import { FOOTAGE_MODEL_VERSION, footageFolder, footageIndexFile, frameSource, indexMedia, readFootageIndex, siglipEmbedder, type FootageEmbedder } from "../src/server/footage-index.js";
+import { FOOTAGE_MODEL_VERSION, footageFolder, footageIndexFile, frameSource, indexMedia, readFootageIndex, siglipEmbedder, thumbJpeg, type FootageEmbedder } from "../src/server/footage-index.js";
 import { FOOTAGE_MODEL } from "../src/server/footage-model.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
@@ -474,6 +474,24 @@ describe("the index in the background lane", () => {
     expect(await probe(shot)).toMatchObject({ width: 200, height: 300 });
     expect((await fetch(`${r.srv.url}/api/footage/thumb/nothing?t=1`)).status).toBe(404);
     expect((await fetch(`${r.srv.url}/api/footage/thumb/shots?t=x`)).status).toBe(400);
+  });
+
+  it("a file whose sound outlasts its picture: the moment after the last frame shows the last frame", async () => {
+    // A phone's video often ends like this: 2 s of picture, 3 s of sound (the file's length is the longer of the two).
+    const file = path.join(r.root, "tail.mp4");
+    await runFfmpeg([
+      "-f", "lavfi", "-i", "color=c=0x00ff00:s=320x180:r=30:d=2",
+      "-f", "lavfi", "-i", "sine=f=330:d=3:sample_rate=48000",
+      "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", file,
+    ]);
+    const info = await probe(file);
+    expect(info.duration).toBeGreaterThan(2.5);
+    // Where a clip's last frame is asked for (its end), there is sound and no picture.
+    const jpeg = await thumbJpeg(frameSource(r.root, info), info.duration - 0.05);
+    expect(jpeg.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    const shot = path.join(r.root, "tail.jpg");
+    await writeFile(shot, jpeg);
+    expect(await probe(shot)).toMatchObject({ width: 320, height: 180 });
   });
 
   it("a timeline full of clips asks for many pictures at once: each is answered, the same one made once", async () => {
