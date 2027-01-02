@@ -16,7 +16,7 @@ import { JOURNEY_FIELDS, type JourneyPlan, type Stretch } from "../src/core/jour
 import { recordAsks, type Learning } from "../src/core/learning.js";
 import type { AutoEditRun } from "../src/core/auto-edit.js";
 import type { Project } from "../src/schema/project.js";
-import { FIELD_MEANING, revisePrompt, reviseSystem, sampleLines, sentencesOf, snapToPauses, type JourneyStart } from "../src/server/journey.js";
+import { FIELD_MEANING, revisePrompt, reviseSystem, sampleLines, sentencesOf, snapToPauses, speechRow, type JourneyStart } from "../src/server/journey.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { UserSettings } from "../src/server/settings.js";
 import type { ChatItem, ChatState, ProjectSnapshot } from "../src/server/types.js";
@@ -57,6 +57,26 @@ describe("journey helpers", () => {
 });
 
 describe("a change asked with words (revise)", () => {
+  it("a row of the speech carries its sentence's exact times: a range copied from it keeps whole sentences", () => {
+    // Fast speech, words back to back (a local transcript), sentences that end off the whole second.
+    const said = "Só tem a frente, gente. Eu quero que a casa da tia seja a do Noel. Então bora decorar comigo? Primeiro comprei tecido.".split(" ");
+    const words = said.map((text, i) => word(i, text, 4.08 + i * 0.27, 4.08 + (i + 1) * 0.27));
+    const sentences = sentencesOf(words);
+    expect(sentences.map((x) => x.text)).toEqual(["Só tem a frente, gente.", "Eu quero que a casa da tia seja a do Noel.", "Então bora decorar comigo?", "Primeiro comprei tecido."]);
+    const rows = sentences.map((x) => speechRow("natal", x));
+    expect(rows[1]).toBe("[natal] 5.43–8.40  Eu quero que a casa da tia seja a do Noel.");
+    // What the model copies: the second sentence alone, then the second and third.
+    const range = (row: string) => /\] ([\d.]+)–([\d.]+) /.exec(row)!.slice(1).map(Number) as [number, number];
+    const kept = (from: number, to: number) => {
+      const r = snapToPauses(words, from, to)!;
+      return words.filter((w) => w.start >= r.from - 0.01 && w.end <= r.to + 0.01).map((w) => w.text).join(" ");
+    };
+    expect(kept(...range(rows[1]!))).toBe(sentences[1]!.text);
+    expect(kept(range(rows[1]!)[0], range(rows[2]!)[1])).toBe(`${sentences[1]!.text} ${sentences[2]!.text}`);
+    // The whole seconds the rows used to carry (5–8) cut inside both neighbours.
+    expect(kept(5, 8)).not.toBe(sentences[1]!.text);
+  });
+
   it("the request carries each line's words and the speech: a summary asked in the Text step has what to copy its lines from", () => {
     const plan = { kind: "talk", scope: "video", steps: [{ id: "text", on: true }], fields: {} } as unknown as JourneyPlan;
     const script = {
