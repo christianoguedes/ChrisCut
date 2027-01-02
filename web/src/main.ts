@@ -1309,6 +1309,8 @@ connectEvents(
     status.hidden = on;
     status.innerHTML = on ? "" : `<span class="dot"></span>${t("main.disconnected")}`;
     if (!on && wasConnected) showMessage(t("main.disconnected"), "error");
+    // Back again: the notice of the lost connection would be stale (any other message stays).
+    if (on && !$("message").hidden && $("message").querySelector(".message-text")?.textContent === t("main.disconnected")) hideMessage("user");
     wasConnected = on;
     if (on) {
       void chat.load();

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Page, type WebSocketRoute } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { frameSize, type Project } from "../src/schema/project.js";
@@ -88,6 +88,34 @@ describe("timeline editing", () => {
   it("shows no connection indicator while connected to the server", async () => {
     await expect.poll(() => page.locator("#status").isHidden()).toBe(true);
     expect(await page.locator("#status").textContent()).toBe("");
+  });
+
+  it("a lost connection says so; back again, its notice goes away by itself", async () => {
+    // A page of its own, whose link to the server the test can cut and give back.
+    const other = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      const links: WebSocketRoute[] = [];
+      let down = false;
+      await other.routeWebSocket(/\/api\/events/, (ws) => {
+        if (down) return void ws.close();
+        links.push(ws);
+        ws.connectToServer();
+      });
+      await other.goto(srv.url);
+      await other.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+      await expect.poll(() => other.locator("#status").isHidden()).toBe(true);
+      down = true;
+      await links[0]!.close();
+      await expect.poll(() => other.locator("#message").isVisible()).toBe(true);
+      expect(await other.locator("#message .message-text").textContent()).toBe(t("main.disconnected"));
+      expect(await other.locator("#status").isVisible()).toBe(true);
+      // The page keeps trying; once the server answers, nothing says "no connection" any more.
+      down = false;
+      await expect.poll(() => other.locator("#status").isHidden()).toBe(true);
+      await expect.poll(() => other.locator("#message").isHidden()).toBe(true);
+    } finally {
+      await other.close();
+    }
   });
 
   it("preview zoom: the magnifier sets a size (percent of the frame), Ctrl+wheel steps, Fit goes back", async () => {
