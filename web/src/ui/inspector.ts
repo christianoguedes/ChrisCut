@@ -249,6 +249,7 @@ type FoldKey = "vars" | "reframe" | "motion" | "crop";
 export class Inspector {
   private root = h("div", { class: "insp" });
   private lastKey = "";
+  private transcribed = new Set<string>();
   /** The clip panel's tab; remembered from one clip to the next. */
   private clipTab: ClipTab = "image";
   /** Foldable sections of the Image tab. `crop` undefined = open only when the clip has a crop. */
@@ -275,6 +276,14 @@ export class Inspector {
       window.addEventListener("pointerup", up, true);
       window.addEventListener("pointercancel", up, true);
     });
+  }
+
+  /** The files with a transcript (their clips are speech: no "lower under speech" switch to offer). */
+  setTranscribed(ids: Iterable<string>): void {
+    const next = new Set(ids);
+    const same = next.size === this.transcribed.size && [...next].every((id) => this.transcribed.has(id));
+    this.transcribed = next;
+    if (!same && this.store.project) this.render();
   }
 
   /** Re-renders unless the user is interacting with the inspector itself. */
@@ -774,10 +783,13 @@ export class Inspector {
 
   /**
    * Automatic ducking: on/off, how much it goes down, what it found, and
-   * "Lock as keyframes" / "Restore automatic".
+   * "Lock as keyframes" / "Restore automatic". Not offered on a clip that is
+   * the speech itself (its file was transcribed, or is known to speak): turned
+   * on there it lowered the voice under the other voices. One already on stays.
    */
-  private duckRows(c: Clip): HTMLElement {
+  private duckRows(c: Clip): HTMLElement | null {
     const d = c.audio.duck;
+    if (!d && (this.transcribed.has(c.asset) || !!this.store.snapshot.speech?.[c.asset]?.length)) return null;
     const wrap = h("div", { class: `fx duck${d ? " on" : ""}`, "data-duck": d ? (d.locked ? "locked" : "on") : "off" });
     const head = h(
       "div",

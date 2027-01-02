@@ -259,6 +259,7 @@ function loadTranscripts(): void {
   api.transcripts().then(
     (list) => {
       library.setTranscribed(list.map((t) => t.assetId));
+      inspector.setTranscribed(list.map((t) => t.assetId));
       text.setTranscripts(list);
       textMode.setTranscripts(list);
     },

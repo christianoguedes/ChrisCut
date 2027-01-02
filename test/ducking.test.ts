@@ -337,6 +337,14 @@ describe("ducking in the render and the editor", () => {
     // The timeline shades each stretch where the music goes down.
     expect(await page.locator(".tl-duck-zone").count()).toBe(n);
 
+    // The clip that is the speech has no such switch: on it, the voice would go down under the other voices.
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "f" }));
+    await page.locator('.insp-tabs button[data-tab="audio"]').click();
+    await insp.locator('[data-act="level-toggle"]').waitFor();
+    expect(await insp.locator('[data-act="duck-toggle"]').count()).toBe(0);
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "m" }));
+    await insp.locator('[data-act="duck-toggle"]').waitFor();
+
     await insp.locator('[data-act="duck-lock"]').click();
     await expect.poll(() => page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "m")!.audio.duck)).toEqual({ locked: true });
     const keys = await page.evaluate(() => window.chrisCut.store.project.clips.find((c) => c.id === "m")!.keyframes?.volume ?? []);
@@ -368,6 +376,25 @@ describe("ducking in the render and the editor", () => {
     await expect.poll(() => volumeAtTime(mid + 2)).toBeCloseTo(1, 3);
     expect(await insp.locator(".duck-state").count()).toBe(0);
     expect(t("ducking.title")).toBeTruthy();
+
+    // With nothing ducked no speech is looked for: a file nobody knows about still offers the switch...
+    await expect.poll(async () => (await snap()).speech).toBeUndefined();
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "f" }));
+    await page.locator('.insp-tabs button[data-tab="audio"]').click();
+    await expect.poll(() => insp.locator('[data-act="duck-toggle"]').count()).toBe(1);
+    // ...and a file with a transcript is speech: none.
+    const folder = path.join(dir, "proj", ".chris-cache", folderName("transcripts"));
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "fala.json"), JSON.stringify({ transcript: { assetId: "fala", language: "en", duration: 9, words: [{ text: "hello", start: 2.2, end: 2.6, type: "word" }], model: "x", engine: "local", createdAt: new Date().toISOString() }, analysis: null }));
+    await page.reload();
+    await page.waitForFunction(() => window.chrisCut?.state().clips > 0, null, { timeout: 90_000 });
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "f" }));
+    await page.locator('.insp-tabs button[data-tab="audio"]').click();
+    await insp.locator('[data-act="level-toggle"]').waitFor();
+    await expect.poll(() => insp.locator('[data-act="duck-toggle"]').count()).toBe(0);
+    // The music keeps it.
+    await page.evaluate(() => window.chrisCut.store.select({ kind: "clip", id: "m" }));
+    await expect.poll(() => insp.locator('[data-act="duck-toggle"]').count()).toBe(1);
     expect(errors).toEqual([]);
   });
 });
