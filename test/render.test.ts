@@ -7,6 +7,7 @@ import { loadProject, saveProject } from "../src/core/project-io.js";
 import { probe } from "../src/core/probe.js";
 import { render } from "../src/render/render.js";
 import { freshDir, near, pixelAt } from "./helpers.js";
+import { t } from "../src/i18n/index.js";
 
 let projectFile: string;
 
@@ -66,6 +67,7 @@ describe("render (end to end)", () => {
     lp.project.assets[0].path = "media/does-not-exist.mp4";
     const file = path.join(lp.dir, "broken.json");
     await writeFile(file, JSON.stringify(lp.project));
-    await expect(render(await loadProject(file))).rejects.toThrow(/asset "bruto"/);
+    // By the file's name and where it was, in the person's words.
+    await expect(render(await loadProject(file))).rejects.toThrow(t("library.missingFile", { name: "does-not-exist.mp4", path: path.join(lp.dir, "media", "does-not-exist.mp4") }));
   });
 });

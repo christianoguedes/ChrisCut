@@ -5,7 +5,7 @@
  * same step, and a transcript made for the file goes on counting.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdir, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { makeSample } from "../examples/make-sample.js";
@@ -15,7 +15,7 @@ import { t, tn } from "../src/i18n/index.js";
 import type { Project } from "../src/schema/project.js";
 import { startServer, type RunningServer } from "../src/server/server.js";
 import { mediaKey } from "../src/server/transcribe.js";
-import type { ProjectSnapshot } from "../src/server/types.js";
+import type { JobSummary, ProjectSnapshot } from "../src/server/types.js";
 import { missingAt } from "../src/core/missing-media.js";
 import { freshDir } from "./helpers.js";
 
@@ -157,5 +157,45 @@ describe("a file that left its place", () => {
     const r = await fetch(srv.url + "/api/transcripts/bruto");
     expect(r.status).toBe(200);
     expect(((await r.json()) as { transcript: { words: { text: string }[] } }).transcript.words[0]!.text).toBe("Olá.");
+  });
+});
+
+describe("a file that goes away while the editor is open", () => {
+  let one: RunningServer;
+  let home: string;
+  const jobEnd = async (id: string) => {
+    let job: JobSummary | undefined;
+    await expect.poll(async () => (job = ((await (await fetch(one.url + "/api/jobs")).json()) as JobSummary[]).find((j) => j.id === id))?.status, { timeout: 120_000 }).toMatch(/done|error/);
+    return job!;
+  };
+  const draft = async () => jobEnd(((await (await fetch(one.url + "/api/render", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ draft: true, range: { start: 0, end: 0.5 } }) })).json()) as JobSummary).id);
+
+  beforeAll(async () => {
+    home = await freshDir("relink-gone");
+    const file = await makeSample(home, { long: false });
+    // An old file of the library that no clip plays any more.
+    const project = JSON.parse(await readFile(file, "utf8")) as Project;
+    project.clips = project.clips.filter((c) => c.asset !== "logo");
+    await writeFile(file, JSON.stringify(project));
+    one = await startServer({ projectFile: file, port: 0, log: false, renderHyperframes: false });
+  }, 120_000);
+  afterAll(() => one?.close());
+
+  it("one that no clip plays never stops a render", async () => {
+    await rename(path.join(home, "media", "logo.png"), path.join(home, "media", "logo-old.png"));
+    const job = await draft();
+    expect(job.error ?? "").toBe("");
+    expect(job.status).toBe("done");
+  });
+
+  it("one on the timeline: the render says which file in plain words, and the editor shows it missing", async () => {
+    expect((await (await fetch(one.url + "/api/project")).json() as ProjectSnapshot).missing).not.toContain("broll");
+    const gone = path.join(home, "media", "broll.mp4");
+    await rename(gone, path.join(home, "media", "broll-renamed.mp4"));
+    const job = await draft();
+    expect(job.status).toBe("error");
+    expect(job.error).toBe(t("library.missingFile", { name: "broll.mp4", path: gone }));
+    // Red in the library, on the timeline and in the preview, each with "Locate file…".
+    await expect.poll(async () => ((await (await fetch(one.url + "/api/project")).json()) as ProjectSnapshot).missing).toContain("broll");
   });
 });

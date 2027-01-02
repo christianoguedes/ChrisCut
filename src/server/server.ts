@@ -1640,6 +1640,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     // "Standard volume": on for a final render unless turned off, never for a draft (a quick check of the edit).
     const standard = !o.draft && o.loudness !== false;
     const snap = lp;
+    // A file moved, renamed or deleted while the editor was open is still known here (its proxy
+    // keeps the preview going): the render is where it is noticed. The library, the timeline and
+    // the preview then say so, with "Locate file…", and the render fails by the file's name.
+    if (lp.project.assets.some((a) => a.type !== "remotion" && media.has(a.id) && !existsSync(assetPath(lp.dir, a.path)))) {
+      void refreshMedia().then(() => broadcast({ type: "project", reason: "media", snapshot: snapshot() }));
+    }
     const job: JobSummary = jobs.add("render", o.draft ? "render (draft)" : "render", ({ progress, signal }) =>
       render(snap, {
         voiceFile: (c, info, signal) => voices.ensure(c, info, signal),

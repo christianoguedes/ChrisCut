@@ -102,15 +102,22 @@ export function portablePath(dir: string, file: string): string {
   return path.resolve(file);
 }
 
-/** Probes every asset of the project. */
+/**
+ * Probes every asset of the project. A file that cannot be read stops only what plays it: one
+ * that no clip uses (red in the library until it is located) is left out of the answer, so an
+ * old file deleted from the disk never blocks a render of an edit that does not show it.
+ */
 export async function probeAssets(lp: LoadedProject, cache = new ProbeCache()): Promise<Map<string, MediaInfo>> {
   const out = new Map<string, MediaInfo>();
+  const played = new Set(lp.project.clips.map((c) => c.asset));
   await Promise.all(
     lp.project.assets.map(async (a) => {
       const file = assetPath(lp.dir, a.path);
       try {
         out.set(a.id, await cache.get(file));
       } catch (e) {
+        if (!played.has(a.id)) return;
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new Error(t("library.missingFile", { name: path.basename(file), path: file }));
         throw new Error(`asset "${a.id}" (${file}): ${(e as Error).message}`);
       }
     }),

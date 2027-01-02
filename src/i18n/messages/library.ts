@@ -17,6 +17,12 @@ export default {
   "library.empty": { en: "No files yet. Use “+” or drag files here.", pt: "Nenhum arquivo ainda. Use “+” ou arraste arquivos para cá.", es: "Todavía no hay archivos. Usa “+” o arrastra archivos aquí.", zh: "还没有文件。点击“+”或把文件拖到这里。" },
   "library.proxy": { en: "preparing…", pt: "preparando…", es: "preparando…", zh: "准备中…" },
   "library.transcribed": { en: "transcribed", pt: "transcrito", es: "transcrito", zh: "已转写" },
+  "library.missingFile": {
+    en: "{name} is on the timeline and was not found (moved, renamed or deleted?). Locate it in the library and try again. It was at {path}",
+    pt: "{name} está na timeline e não foi encontrado (movido, renomeado ou apagado?). Localize o arquivo na biblioteca e tente de novo. Ele estava em {path}",
+    es: "{name} está en la línea de tiempo y no se ha encontrado (¿movido, renombrado o borrado?). Localiza el archivo en la biblioteca e inténtalo de nuevo. Estaba en {path}",
+    zh: "时间线上的 {name} 找不到了（被移动、改名或删除了？）。请在素材库中重新找到它，然后重试。它原来在 {path}",
+  },
   "library.missing": { en: "file not found", pt: "arquivo não encontrado", es: "archivo no encontrado", zh: "找不到文件" },
   "library.itemTip": { en: "{path}\nDrag to the timeline", pt: "{path}\nArraste para a timeline", es: "{path}\nArrastra a la línea de tiempo", zh: "{path}\n拖到时间线上" },
   "library.openTranscript": { en: "Open the transcription (cut mistakes, pauses…)", pt: "Abrir a transcrição (cortes de erros, pausas…)", es: "Abrir la transcripción (cortar errores, pausas…)", zh: "打开转录（剪掉口误、停顿…）" },
