@@ -157,8 +157,9 @@ export interface RenderResult {
   /**
    * "Standard volume": what the mix measured (LUFS; null: silence), the gain
    * it got (dB) and what the finished sound measures. Absent: not asked for.
+   * `capped`: the mix was too quiet to reach the target (`MAX_MASTER_BOOST`).
    */
-  loudness?: { target: number; measured: number | null; gain: number; final: number | null };
+  loudness?: { target: number; measured: number | null; gain: number; final: number | null; capped?: true };
 }
 
 export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {}) {
@@ -337,7 +338,7 @@ export async function prepareRender(lp: LoadedProject, opts: RenderOptions = {})
   const encoder = opts.encoder ?? (opts.still ? "libx264" : await chooseEncoder(opts.acceleration));
   const scriptArgs = await filterScriptArgs("graph.txt");
   /** "Standard volume": the gain of the finished mix, once measured. */
-  const master: { value?: { gain: number; limit: boolean } } = {};
+  const master: { value?: { gain: number; limit: boolean; capped?: true } } = {};
   /** The plan of the whole render, or of one part of it (run in the part's own folder). */
   const planFor = (enc: H264Encoder, part?: PlanPart): RenderPlan => {
     const dir = part?.dir ?? workDir;
@@ -627,7 +628,7 @@ export async function render(lp: LoadedProject, opts: RenderOptions = {}): Promi
       const measured = await measureMix(prep, opts, opts.loudness);
       // Silence, or a mix already there: nothing to do, the render runs as without it.
       if (prep.master.value && !prep.master.value.gain && !prep.master.value.limit) prep.master.value = undefined;
-      if (measured) loudness = { target: opts.loudness, measured: measured.lufs, gain: prep.master.value?.gain ?? 0, final: measured.lufs };
+      if (measured) loudness = { target: opts.loudness, measured: measured.lufs, gain: prep.master.value?.gain ?? 0, final: measured.lufs, ...(prep.master.value?.capped ? { capped: true as const } : {}) };
     } catch (e) {
       if (opts.signal?.aborted) {
         if (!opts.keepTemp) await rm(workDir, { recursive: true, force: true });

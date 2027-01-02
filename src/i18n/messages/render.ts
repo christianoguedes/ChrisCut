@@ -8,6 +8,12 @@ export default {
   "render.loudnessTip": { en: "Brings the whole video to {lufs}, the volume YouTube, Instagram and TikTok play at. One gain for everything: the balance between voice and music stays as you edited it; only peaks that would distort are held", pt: "Deixa o vídeo inteiro em {lufs}, o volume em que YouTube, Instagram e TikTok tocam. Um ganho só para tudo: o equilíbrio entre voz e música fica como você editou; só os picos que estourariam são segurados", es: "Deja todo el video en {lufs}, el volumen al que reproducen YouTube, Instagram y TikTok. Una sola ganancia para todo: el equilibrio entre voz y música queda como lo editaste; solo se contienen los picos que saturarían", zh: "把整段视频调到 {lufs}，即 YouTube、Instagram 和 TikTok 的播放音量。整体只用一个增益：人声与音乐的平衡保持你剪辑时的样子；只压住会失真的峰值" },
   "render.loudnessDraft": { en: "Drafts keep the volume as edited", pt: "O rascunho mantém o volume como editado", es: "El borrador mantiene el volumen tal como se editó", zh: "草稿保持剪辑时的音量" },
   "render.loudnessWas": { en: "The mix measured {from}: {gain} for the whole video", pt: "A mixagem media {from}: {gain} no vídeo inteiro", es: "La mezcla medía {from}: {gain} en todo el video", zh: "混音原为 {from}：整段视频 {gain}" },
+  "render.loudnessCapped": {
+    en: "The mix was very quiet ({from}). It went up {gain}, the most the standard volume raises, so the noise does not come up with it. To reach {lufs}, raise the clips' volume or turn on Level volume",
+    pt: "A mixagem estava muito baixa ({from}). Subiu {gain}, o máximo que o volume padrão sobe, para o ruído não subir junto. Para chegar a {lufs}, aumente o volume dos clipes ou ligue Nivelar volume",
+    es: "La mezcla estaba muy baja ({from}). Subió {gain}, el máximo que sube el volumen estándar, para que el ruido no suba con ella. Para llegar a {lufs}, sube el volumen de los clips o activa Nivelar volumen",
+    zh: "混音非常小（{from}）。已提高 {gain}，这是标准音量的上限，以免噪声一并变大。要达到 {lufs}，请调高片段音量或开启“统一音量”",
+  },
   "render.loudnessKept": { en: "The mix was already at the standard volume", pt: "A mixagem já estava no volume padrão", es: "La mezcla ya estaba en el volumen estándar", zh: "混音已处于标准音量" },
   "render.performance": { en: "Performance", pt: "Desempenho", es: "Rendimiento", zh: "性能" },
   "render.chooseSpace": { en: " Choose…", pt: " Escolher…", es: " Elegir…", zh: " 选择…" },

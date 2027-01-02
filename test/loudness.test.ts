@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runFfmpeg } from "../src/core/ffmpeg.js";
-import { dbToFactor, applyLevel, gainLabel, LEVEL_TARGET, levelGain, LOUDNESS_TARGET, masterGain, parseEbur128, PEAK_CEILING, removeLevel, type LoudnessMeasure } from "../src/core/loudness.js";
+import { dbToFactor, applyLevel, gainLabel, LEVEL_TARGET, levelGain, LOUDNESS_TARGET, masterGain, MAX_MASTER_BOOST, parseEbur128, PEAK_CEILING, removeLevel, type LoudnessMeasure } from "../src/core/loudness.js";
 import { levelFactor } from "../src/core/animation.js";
 import { loadProject } from "../src/core/project-io.js";
 import { probe } from "../src/core/probe.js";
@@ -45,6 +45,7 @@ async function projectFile(name: string, clips: unknown[], assets: unknown[]): P
 beforeAll(async () => {
   dir = await freshDir("loudness");
   await tone("quiet.mp4", 0.25);
+  await tone("soft.mp4", 0.7);
   await tone("loud.mp4", 4);
 });
 
@@ -66,7 +67,10 @@ describe("the rules", () => {
     // Silence and near-silence are left alone; the gain has a limit.
     expect(masterGain({ lufs: null, peak: null })).toEqual({ gain: 0, limit: false });
     expect(masterGain({ lufs: -62, peak: -40 })).toEqual({ gain: 0, limit: false });
-    expect(masterGain({ lufs: -45, peak: -30 }).gain).toBe(24);
+    // A mix far too quiet goes up only so much (its noise would come up with it) and says it stopped short.
+    expect(masterGain({ lufs: -45, peak: -30 })).toEqual({ gain: MAX_MASTER_BOOST, limit: false, capped: true });
+    expect(masterGain({ lufs: LOUDNESS_TARGET - MAX_MASTER_BOOST, peak: -20 })).toEqual({ gain: MAX_MASTER_BOOST, limit: false });
+    expect(masterGain({ lufs: 12, peak: 0 }).gain).toBe(-24);
     expect(masterGain({ lufs: -20, peak: -10 }, -16)).toEqual({ gain: 4, limit: false });
   });
 
@@ -147,7 +151,7 @@ describe("the render", () => {
   });
 
   it("Standard volume: the finished video measures the target, in one run and in pieces alike", async () => {
-    const lp = await loadProject(await projectFile("standard.chris", [{ id: "c1", asset: "quiet", track: "v1", start: 0, in: 0, out: 6 }], assets));
+    const lp = await loadProject(await projectFile("standard.chris", [{ id: "c1", asset: "soft", track: "v1", start: 0, in: 0, out: 6 }], [{ id: "soft", type: "video", path: "soft.mp4" }]));
     const plain = await render(lp, { output: path.join(dir, "plain.mp4"), encoder: "libx264", pieces: false });
     expect(plain.loudness).toBeUndefined();
     const before = await measureLoudness(plain.output);
@@ -165,6 +169,19 @@ describe("the render", () => {
     }
     expect(results[0]).toEqual(results[1]);
   }, 180_000);
+
+  it("Standard volume raises a very quiet mix only so far, and the result says it stopped short", async () => {
+    const lp = await loadProject(await projectFile("far.chris", [{ id: "c1", asset: "quiet", track: "v1", start: 0, in: 0, out: 6 }], assets));
+    const before = await measureLoudness(path.join(dir, "quiet.mp4"));
+    expect(LOUDNESS_TARGET - before.lufs!).toBeGreaterThan(MAX_MASTER_BOOST + 2);
+    const r = await render(lp, { output: path.join(dir, "far-out.mp4"), encoder: "libx264", pieces: false, loudness: LOUDNESS_TARGET });
+    expect(r.loudness).toMatchObject({ gain: MAX_MASTER_BOOST, capped: true });
+    // The file is that much louder, still under the target, and the render says what it measures.
+    const after = await measureLoudness(r.output);
+    expect(Math.abs(after.lufs! - (before.lufs! + MAX_MASTER_BOOST))).toBeLessThan(0.7);
+    expect(after.lufs!).toBeLessThan(LOUDNESS_TARGET - 2);
+    expect(Math.abs(r.loudness!.final! - after.lufs!)).toBeLessThan(0.5);
+  }, 120_000);
 
   it("Standard volume holds the peaks under the ceiling when the gain would clip them", async () => {
     // A quiet tone with a short burst 30 dB over it every second: little loudness, high peaks.

@@ -1425,6 +1425,8 @@ dialog.renderizar .hint { margin: 0; }
 .rd-loud .rd-part-detail { margin-right: 4px; }
 .rd-loud-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text); }
 .rd-loud-badge .ii { display: inline-flex; color: var(--muted); }
+.rd-loud-badge.warn { border-color: var(--warn, #e0a030); }
+.rd-loud-badge.warn .ii { color: var(--warn, #e0a030); }
 .rd-part-detail { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .rd-summary {
   margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 9px 12px; border-radius: 8px;

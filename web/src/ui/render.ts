@@ -241,15 +241,23 @@ export class RenderDialog {
     this.result.hidden = false;
     if (job.status === "done") {
       this.go.disabled = false;
-      const r = job.result as { output: string; warnings?: string[]; encoder?: string; width?: number; height?: number; duration?: number; loudness?: { measured: number | null; gain: number; final: number | null } };
+      const r = job.result as { output: string; warnings?: string[]; encoder?: string; width?: number; height?: number; duration?: number; loudness?: { target?: number; measured: number | null; gain: number; final: number | null; capped?: boolean } };
       // "Standard volume": what the finished sound measures; where it came from is the tooltip.
       const lv = r.loudness;
       const loud =
         lv && lv.final !== null
           ? h(
               "span",
-              { class: "rd-loud-badge", "data-tip": lv.gain && lv.measured !== null ? t("render.loudnessWas", { from: fmtLufs(lv.measured), gain: gainLabel(lv.gain) }) : t("render.loudnessKept") },
-              inlineIcon("volume", 12),
+              {
+                class: `rd-loud-badge${lv.capped ? " warn" : ""}`,
+                "data-tip":
+                  lv.capped && lv.measured !== null
+                    ? t("render.loudnessCapped", { from: fmtLufs(lv.measured), gain: gainLabel(lv.gain), lufs: fmtLufs(lv.target ?? LOUDNESS_TARGET) })
+                    : lv.gain && lv.measured !== null
+                      ? t("render.loudnessWas", { from: fmtLufs(lv.measured), gain: gainLabel(lv.gain) })
+                      : t("render.loudnessKept"),
+              },
+              inlineIcon(lv.capped ? "warning" : "volume", 12),
               fmtLufs(lv.final),
             )
           : null;

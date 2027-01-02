@@ -10,7 +10,9 @@
  * - Standard volume (render): the finished mix is measured and brought to
  *   `LOUDNESS_TARGET` (-14 LUFS, what YouTube, Instagram, TikTok and Spotify
  *   play at). When the gain would push a peak over `PEAK_CEILING`, a limiter
- *   holds the peaks there (only those instants are touched).
+ *   holds the peaks there (only those instants are touched). A mix is never
+ *   raised more than `MAX_MASTER_BOOST`: a very quiet one ends under the
+ *   target and the result says so (`capped`).
  * - Level volume (clip): the clip's FILE is measured once and the clip plays
  *   at `LEVEL_TARGET`. The gain is stored on the clip (`audio.level.gain`, dB)
  *   so the preview, the timeline and the render need no measurement, and a
@@ -28,6 +30,12 @@ export const LEVEL_TARGET = -16;
 export const PEAK_CEILING = -1;
 /** Most a gain moves the sound, up or down (dB). */
 export const MAX_LOUDNESS_GAIN = 24;
+/**
+ * Most "Standard volume" raises a finished mix (dB). A mix that needs more is
+ * a recording's room noise or a mix set far too low: +24 dB on it made the
+ * hiss as loud as a voice. It goes up this much and the render says it stopped.
+ */
+export const MAX_MASTER_BOOST = 12;
 /** Under this (LUFS) there is nothing to measure: silence, or noise nobody wants made loud. */
 export const LOUDNESS_FLOOR = -50;
 
@@ -53,13 +61,15 @@ export function measurable(m: LoudnessMeasure): m is { lufs: number; peak: numbe
 
 /**
  * The one gain (dB) that brings a finished mix to `target`, and whether a
- * limiter must hold the peaks. Silence gets no gain.
+ * limiter must hold the peaks. Silence gets no gain. `capped`: the mix is so
+ * quiet that the gain stopped at `MAX_MASTER_BOOST`, short of the target.
  */
-export function masterGain(m: LoudnessMeasure, target = LOUDNESS_TARGET): { gain: number; limit: boolean } {
+export function masterGain(m: LoudnessMeasure, target = LOUDNESS_TARGET): { gain: number; limit: boolean; capped?: true } {
   if (!measurable(m)) return { gain: 0, limit: false };
-  const gain = round1(clamp(target - m.lufs));
+  const asked = round1(target - m.lufs);
+  const gain = round1(Math.min(clamp(asked), MAX_MASTER_BOOST));
   // Peak unknown: limit whenever the sound goes up.
-  return { gain, limit: m.peak === null ? gain > 0 : m.peak + gain > PEAK_CEILING };
+  return { gain, limit: m.peak === null ? gain > 0 : m.peak + gain > PEAK_CEILING, ...(asked > MAX_MASTER_BOOST ? { capped: true as const } : {}) };
 }
 
 /**
