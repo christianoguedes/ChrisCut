@@ -46,7 +46,7 @@ export function leftText(seconds: number | undefined): string {
 }
 
 export function fmtDuration(t: number): string {
-  const m = Math.floor(t / 60);
-  const s = Math.round(t % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
+  // The whole length is rounded first: rounding the seconds alone wrote 59.6 s as "0:60".
+  const n = Math.max(0, Math.round(t));
+  return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
 }

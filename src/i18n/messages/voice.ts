@@ -41,7 +41,7 @@ export default {
   "renderSrv.stageLoudness": { en: "measuring the volume", pt: "medindo o volume", es: "midiendo el volumen", zh: "正在测量音量" },
   "renderSrv.stageSpeech": { en: "finding the speech", pt: "procurando as falas", es: "buscando las voces", zh: "正在查找语音" },
   "ducking.job": { en: "Finding the speech: {label}", pt: "Procurando as falas: {label}", es: "Buscando las voces: {label}", zh: "正在查找语音：{label}" },
-  "ducking.title": { en: "Lower music when someone speaks", pt: "Abaixar a música quando alguém fala", es: "Bajar la música cuando alguien habla", zh: "有人说话时降低音乐" },
+  "ducking.title": { en: "Lower music under speech", pt: "Baixar a música na fala", es: "Bajar la música al hablar", zh: "有人说话时降低音乐" },
   "ducking.tip": { en: "The music goes down by itself while someone speaks in the other clips, and comes back up in the pauses. It follows the edit: move or trim the clips and it adjusts. (In pro editors this is called \"ducking\".)", pt: "A música abaixa sozinha enquanto alguém fala nos outros clipes e volta nas pausas. Acompanha a edição: mova ou corte os clipes e ela se ajusta. (Em editores profissionais isso se chama \"ducking\".)", es: "La música baja sola mientras alguien habla en los otros clips y vuelve a subir en las pausas. Sigue la edición: mueve o recorta los clips y se ajusta. (En los editores profesionales se llama \"ducking\".)", zh: "当其他片段中有人说话时，音乐会自动降低，停顿时再恢复。它会跟随剪辑：移动或修剪片段时会自动调整。（专业剪辑软件中称为“闪避”/ducking。）" },
   "ducking.amount": { en: "How much", pt: "Quanto", es: "Cuánto", zh: "降低幅度" },
   "ducking.amountTip": { en: "How much quieter the music gets under the speech.", pt: "Quanto a música abaixa sob a fala.", es: "Cuánto baja la música bajo la voz.", zh: "说话时音乐降低的幅度。" },

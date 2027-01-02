@@ -402,6 +402,11 @@ describe("script panel", () => {
     // Pauses over 2.5 s only: the 2.1 s one goes; "cut all" takes the rest.
     await page.locator('[data-act="text-pauses"]').click();
     const field = popPause();
+    // The popover's label is one line whatever its length (it wrapped in two with the inspector's 92 px).
+    const label = page.locator(".script-pop.te-pause-pop .f > span").first();
+    const oneLine = await label.evaluate((el) => el.getBoundingClientRect().height);
+    await label.evaluate((el) => (el.textContent = "Pausas de más de tanto"));
+    expect(await label.evaluate((el) => el.getBoundingClientRect().height)).toBe(oneLine);
     await field.click();
     await field.fill("2.5");
     await field.press("Enter");

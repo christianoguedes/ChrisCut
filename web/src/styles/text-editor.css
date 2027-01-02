@@ -120,6 +120,8 @@
 
 /* The "Cut pauses" popover. */
 .te-pause-pop { width: 260px; }
+/* Its label is one line in every language (the inspector's rows give a label 92 px). */
+.te-pause-pop .f > span:first-child { width: auto; white-space: nowrap; }
 
 /* ------------------------------------------------------------ Suggestions tab (E1.5) */
 .te-sugs { display: flex; flex-direction: column; gap: 14px; padding: 14px; color: var(--text); }
