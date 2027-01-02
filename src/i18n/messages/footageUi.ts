@@ -14,6 +14,8 @@ export default {
   "footageUi.weak": { en: "Weak match: it may not be there", pt: "Resultado fraco: pode não estar aí", es: "Coincidencia débil: puede que no esté ahí", zh: "匹配较弱：可能并不在这里" },
   "footageUi.fileTime": { en: "{time} in the file: this part is not in the edit\nOpens the file there", pt: "{time} no arquivo: este trecho não está na edição\nAbre o arquivo nesse ponto", es: "{time} en el archivo: esta parte no está en la edición\nAbre el archivo en ese punto", zh: "文件中的 {time}：这一段未用于剪辑\n在该处打开文件" },
   "footageUi.otherPlace": { en: "Also in the timeline at {time}", pt: "Também na timeline em {time}", es: "También en la línea de tiempo en {time}", zh: "也出现在时间线的 {time}" },
+  "footageUi.weakMore.one": { en: "Show {n} weak match", pt: "Ver {n} resultado fraco", es: "Ver {n} coincidencia débil", zh: "显示 {n} 个较弱的匹配" },
+  "footageUi.weakMore.other": { en: "Show {n} weak matches", pt: "Ver {n} resultados fracos", es: "Ver {n} coincidencias débiles", zh: "显示 {n} 个较弱的匹配" },
   "footageUi.none": { en: "Nothing found", pt: "Nada encontrado", es: "No se encontró nada", zh: "未找到任何内容" },
   "footageUi.looked.one": { en: "{indexed} of {n} file indexed", pt: "{indexed} de {n} arquivo indexado", es: "{indexed} de {n} archivo indexado", zh: "已索引 {indexed} / {n} 个文件" },
   "footageUi.looked.other": { en: "{indexed} of {n} files indexed", pt: "{indexed} de {n} arquivos indexados", es: "{indexed} de {n} archivos indexados", zh: "已索引 {indexed} / {n} 个文件" },

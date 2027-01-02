@@ -26,7 +26,7 @@ import { t } from "../../../src/i18n/index.js";
 import { api } from "../api.js";
 import type { EditorStore } from "../state/store.js";
 import { fmtDuration, h } from "./dom.js";
-import { clock, hitThumb, howIcon, lookedLine } from "./footage-search.js";
+import { clock, hitThumb, howIcon, lookedLine, onlyWeak, weakMore } from "./footage-search.js";
 import { icon, iconButton, inlineIcon, setIcon } from "./icons.js";
 
 export interface MediaWindowEnv {
@@ -224,6 +224,8 @@ export function openMediaWindow(env: MediaWindowEnv, assetId: string, at: MediaW
   let timer = 0;
   let seq = 0;
   let answered = "";
+  /** The query whose weak hits (all it found) were asked for. */
+  let weakShown = "";
 
   const showEmpty = (): void => void (emptyEl.hidden = !!input.value.trim() || scenes > 0 || rows.length > 0);
   function setActive(i: number): void {
@@ -243,7 +245,9 @@ export function openMediaWindow(env: MediaWindowEnv, assetId: string, at: MediaW
   function render(q: string, res: FootageSearchResponse): void {
     answered = q;
     hitsEl.dataset.q = q;
-    rows = res.hits.map((hit, i) => {
+    // Weak hits alone: "Nothing found", and one line that brings them.
+    const back = onlyWeak(res.hits) && weakShown !== q;
+    rows = (back ? [] : res.hits).map((hit, i) => {
       const el = h(
         "div",
         { class: `fq-hit${hit.weak ? " weak" : ""}`, role: "option", "data-source": hit.source, "data-peak": String(hit.peak), ...(hit.weak ? { "data-tip": t("footageUi.weak"), "data-weak": "1" } : {}), onclick: () => go(i) },
@@ -254,8 +258,8 @@ export function openMediaWindow(env: MediaWindowEnv, assetId: string, at: MediaW
       return { hit, el };
     });
     active = -1;
-    hitsEl.replaceChildren(...(rows.length ? rows.map((r) => r.el) : [h("div", { class: "fq-empty" }, t("footageUi.none"))]));
-    ticks.replaceChildren(...(timed ? res.hits.map((hit) => h("i", { class: hit.weak ? "weak" : "", style: { left: pct(hit.peak) } })) : []));
+    hitsEl.replaceChildren(...(rows.length ? rows.map((r) => r.el) : back ? weakMore(res.hits.length, () => ((weakShown = q), render(q, res))) : [h("div", { class: "fq-empty" }, t("footageUi.none"))]));
+    ticks.replaceChildren(...(timed && !back ? res.hits.map((hit) => h("i", { class: hit.weak ? "weak" : "", style: { left: pct(hit.peak) } })) : []));
     foot.replaceChildren(...[lookedLine(res)].filter((x): x is HTMLElement => !!x));
     showEmpty();
   }

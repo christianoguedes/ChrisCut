@@ -556,6 +556,41 @@ describe("with the model", () => {
     await closeSearch(r);
   });
 
+  it("only weak hits: the list says nothing was found, and one line (or ↓) brings them; Enter never jumps to one", async () => {
+    const { page } = r;
+    const q = "xylophone";
+    const res = await search(r, { q, scope: "timeline" });
+    expect(res.hits.length).toBeGreaterThan(0);
+    expect(res.hits.every((h) => h.weak)).toBe(true);
+    const before = (await editor(r)).time;
+    const drop = await ask(r, q);
+    expect(await drop.locator(".fq-hit").count()).toBe(0);
+    expect(await drop.locator(".fq-empty").textContent()).toBe(t("footageUi.none"));
+    const more = drop.locator('[data-act="fq-weak"]');
+    expect(await more.textContent()).toBe(tn("footageUi.weakMore", res.hits.length));
+    await shot(r, "search-only-weak");
+    // Enter does not go to a moment that is probably not it: it shows what there is.
+    await page.keyboard.press("Enter");
+    await expect.poll(() => drop.locator(".fq-hit.weak").count()).toBe(res.hits.length);
+    expect(await drop.locator(".fq-empty").count()).toBe(0);
+    expect((await editor(r)).time).toBe(before);
+    expect(await drop.locator(".fq-hit.on").count()).toBe(1);
+    // Asked for once: the same query keeps them on show (the index growing asks it again).
+    await page.locator(".tl-toolbar .fq-input").fill("");
+    await expect.poll(() => page.locator(".fq-drop").isVisible()).toBe(false);
+    // Another query starts held back again, and its line brings them with a click.
+    const other = await ask(r, "accordion");
+    expect(await other.locator(".fq-hit").count()).toBe(0);
+    await other.locator('[data-act="fq-weak"]').click();
+    await expect.poll(() => other.locator(".fq-hit.weak").count()).toBeGreaterThan(0);
+    // A real hit among weak ones: everything is listed as before.
+    const mixed = await ask(r, "purple elephant");
+    expect(await mixed.locator(".fq-hit:not(.weak)").count()).toBeGreaterThan(0);
+    expect(await mixed.locator(".fq-hit.weak").count()).toBeGreaterThan(0);
+    expect(await mixed.locator('[data-act="fq-weak"]').count()).toBe(0);
+    await closeSearch(r);
+  });
+
   it("the whole project can be searched: what is not in the edit comes apart and opens the media window at that moment", async () => {
     const { page } = r;
     await setScope(r, "library");

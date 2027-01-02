@@ -83,6 +83,19 @@ export function hitThumb(assetId: string, time: number, kind: string | undefined
   return box;
 }
 
+/** Every hit is a weak one: nothing that was asked for was really found. */
+export const onlyWeak = (hits: readonly Pick<FootageSearchHit, "weak">[]): boolean => hits.length > 0 && hits.every((x) => !!x.weak);
+
+/**
+ * What a list shows when every hit is weak: "Nothing found", and one line that brings the weak
+ * ones (a word that is nowhere in the footage listed twelve moments that "might" be it).
+ */
+export function weakMore(n: number, show: () => void): HTMLElement[] {
+  const more = h("button", { type: "button", class: "fq-weak-more", "data-act": "fq-weak" }, tn("footageUi.weakMore", n));
+  more.onclick = (e) => (e.stopPropagation(), show());
+  return [h("div", { class: "fq-empty" }, t("footageUi.none")), more];
+}
+
 /** The line that says how much was looked at (nothing when there was nothing to look at). */
 export function lookedLine(res: FootageSearchResponse): HTMLElement | null {
   const l = res.looked;
@@ -315,6 +328,9 @@ export class FootageSearch {
   private readonly screenOffer: ModelOffer;
   private scope: "timeline" | "library" = localStorage.getItem(SCOPE_KEY) === "library" ? "library" : "timeline";
   private rows: Row[] = [];
+  /** Weak hits kept back while they are all there is, and the query they were asked to show for. */
+  private weakRows: Row[] = [];
+  private weakShown = "";
   private active = -1;
   /** The query the list on show answers. */
   private answered = "";
@@ -451,6 +467,8 @@ export class FootageSearch {
       this.setBusy(false);
       this.answered = "";
       this.rows = [];
+      this.weakRows = [];
+      this.weakShown = "";
       this.drop.hidden = true;
       return;
     }
@@ -481,6 +499,7 @@ export class FootageSearch {
         this.setBusy(false);
         this.goWhenReady = false;
         this.rows = [];
+        this.weakRows = [];
         this.answered = q;
         this.drop.dataset.q = q;
         this.list.replaceChildren(h("div", { class: "fq-empty error", role: "alert" }, e.message));
@@ -536,8 +555,11 @@ export class FootageSearch {
     const rows = res.hits.map((hit) => this.row(hit));
     // One list, in the server's order (how likely each hit is what was asked): a hit outside the edit
     // looks different (the file's time) and opens the media window, but is not put apart.
-    this.rows = rows;
-    this.list.replaceChildren(...(this.rows.length ? this.rows.map((r) => r.el) : [h("div", { class: "fq-empty" }, t("footageUi.none"))]));
+    // Weak hits alone are kept back behind one line, until asked for (once per query).
+    const back = onlyWeak(res.hits) && this.weakShown !== q;
+    this.rows = back ? [] : rows;
+    this.weakRows = back ? rows : [];
+    this.list.replaceChildren(...(this.rows.length ? this.rows.map((r) => r.el) : back ? weakMore(rows.length, () => this.showWeak()) : [h("div", { class: "fq-empty" }, t("footageUi.none"))]));
     this.foot.replaceChildren(...[lookedLine(res)].filter((x): x is HTMLElement => !!x));
     this.offer.show(res.model);
     // One offer row at a time, the pictures' first; the meaning model's only where there is something said.
@@ -554,6 +576,17 @@ export class FootageSearch {
       this.goWhenReady = false;
       if (this.rows[0]) this.go(this.rows[0]);
     }
+  }
+
+  /** Brings the weak hits that were kept back (the line under "Nothing found", or ↓ / Enter in the field). */
+  private showWeak(): void {
+    if (!this.weakRows.length) return;
+    this.weakShown = this.answered;
+    this.rows = this.weakRows;
+    this.weakRows = [];
+    this.list.replaceChildren(...this.rows.map((r) => r.el));
+    this.active = -1;
+    this.setActive(0);
   }
 
   private setActive(i: number, scroll = true): void {
@@ -604,6 +637,7 @@ export class FootageSearch {
       if (this.drop.hidden) return this.showDrop();
       const n = this.rows.length;
       if (n) this.setActive((this.active + (e.key === "ArrowDown" ? 1 : -1) + n) % n);
+      else this.showWeak();
     } else if (e.key === "Enter") {
       e.preventDefault();
       const q = this.input.value.trim();
@@ -616,6 +650,7 @@ export class FootageSearch {
       }
       const row = this.rows[this.active] ?? this.rows[0];
       if (row) this.go(row);
+      else this.showWeak();
     }
   }
 
